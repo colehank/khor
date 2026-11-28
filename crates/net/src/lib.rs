@@ -7,5 +7,6 @@ pub mod configuration;
 pub mod endpoint;
 pub mod identity;
 pub mod path;
+pub mod request_timing;
 pub mod root;
 pub mod trust;

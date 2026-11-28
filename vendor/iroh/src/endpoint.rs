@@ -49,7 +49,7 @@ pub mod transports {
 
 use self::hooks::EndpointHooksList;
 pub use super::socket::{
-    BindError, DirectAddr, DirectAddrType,
+    BindError, DirectAddr, DirectAddrType, ForcedNetworkChange,
     remote_map::{
         HolepunchRound, Path, PathEvent, PathEventStream, PathList, PathListIter, PathListStream,
         PathMeasurement, RemoteInfo, TransportAddrInfo, TransportAddrUsage,
@@ -1806,6 +1806,21 @@ impl Endpoint {
             return;
         }
         self.inner.force_network_change(true).await;
+    }
+
+    /// Enqueues the same change and returns a receipt for use in diagnostics.
+    ///
+    /// The socket actor replies after its own handling. The relay health
+    /// check and QUIC path validation continue asynchronously.
+    #[doc(hidden)]
+    pub async fn observe_network_change_major(
+        &self,
+    ) -> tokio::sync::oneshot::Receiver<ForcedNetworkChange> {
+        let (done, receipt) = tokio::sync::oneshot::channel();
+        if !self.is_closed() {
+            self.inner.force_network_change_told(true, Some(done)).await;
+        }
+        receipt
     }
 
     // # Methods to update internal state.

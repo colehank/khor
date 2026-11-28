@@ -877,6 +877,88 @@ impl Resuming {
     }
 }
 
+/// Enables persistent timestamps and the foreground recovery experiment.
+#[cfg(target_os = "ios")]
+pub fn start_mobile_request_timing(root: &std::path::Path) -> std::io::Result<()> {
+    khor_net::request_timing::start(&root.join(".khor/request-timing.jsonl"))?;
+    observe_mobile_lifecycle("mobile_lifecycle", "launch");
+    Ok(())
+}
+
+#[cfg(target_os = "ios")]
+pub fn observe_mobile_lifecycle(phase: &str, state: &str) {
+    khor_net::carry::observe_lifecycle("local", phase, || serde_json::json!({"state": state}));
+}
+
+#[cfg(target_os = "ios")]
+pub fn observe_mobile_path(flags: u32) {
+    khor_net::carry::observe_lifecycle(
+        "local",
+        "mobile_path_change",
+        || serde_json::json!({"flags": flags}),
+    );
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Clone, Copy)]
+struct ForegroundTrial(u64);
+
+#[cfg(target_os = "ios")]
+impl ForegroundTrial {
+    fn wait_for_actor(self) -> bool {
+        self.0.is_multiple_of(2)
+    }
+
+    fn record(self, phase: &str, details: impl FnOnce() -> serde_json::Value) {
+        khor_net::carry::observe_lifecycle("local", phase, || {
+            serde_json::json!({
+                "trial": self.0,
+                "mode": if self.wait_for_actor() { "actor_receipt" } else { "queued" },
+                "step": details(),
+            })
+        });
+    }
+
+    async fn notify(self, endpoint: &iroh::Endpoint) {
+        let requested = std::time::Instant::now();
+        self.record("foreground_change_requested", || serde_json::json!({}));
+        let mut receipt = endpoint.observe_network_change_major().await;
+        self.record(
+            "foreground_change_queued",
+            || serde_json::json!({"elapsed_us": requested.elapsed().as_micros()}),
+        );
+
+        let observe =
+            async move {
+                match tokio::time::timeout(Duration::from_secs(2), &mut receipt).await {
+                Ok(Ok(done)) => self.record("foreground_actor_receipt", || {
+                    let since_requested = |at: std::time::Instant| {
+                        at.saturating_duration_since(requested).as_micros()
+                    };
+                    serde_json::json!({
+                        "actor_started_us": since_requested(done.started),
+                        "relay_check_requested_us": done.relay_check_requested.map(since_requested),
+                        "actor_finished_us": since_requested(done.finished),
+                        "rebound": done.rebound,
+                        "quic_notified": done.quic_notified,
+                    })
+                }),
+                Ok(Err(_)) => self.record("foreground_actor_no_receipt", || {
+                    serde_json::json!({"reason": "closed"})
+                }),
+                Err(_) => self.record("foreground_actor_no_receipt", || {
+                    serde_json::json!({"reason": "timeout"})
+                }),
+            }
+            };
+        if self.wait_for_actor() {
+            observe.await;
+        } else {
+            tokio::spawn(observe);
+        }
+    }
+}
+
 /// **The resident on `root` back in front**, in this process, without
 /// a restart (docs/IOS.md 第三步): its endpoint mended in place — sockets
 /// rebound on their ports, relay checked, paths pinged (net-r) — or, on
@@ -1784,6 +1866,8 @@ impl Node {
             Option<Answers>,
         );
         let mut resuming: Option<Vec<Waiting>> = None;
+        #[cfg(target_os = "ios")]
+        let mut foreground_trials = 0;
         let (bound_tx, mut bound_rx) = tokio::sync::mpsc::unbounded_channel::<(
             Result<std::sync::Arc<iroh::Endpoint>, String>,
             std::time::Instant,
@@ -2064,6 +2148,8 @@ impl Node {
                         );
                     }
                     Wake::Resume { ears, synced, each, mobile } => {
+                        #[cfg(target_os = "ios")]
+                        let experiment = mobile.is_none() && khor_net::request_timing::enabled();
                         if let Some(repair) = mobile {
                             if mobile_path.as_ref().is_none_or(|(path, _)| !repair.path.ptr_eq(&std::sync::Arc::downgrade(path)))
                                 || resting.load(std::sync::atomic::Ordering::Relaxed)
@@ -2113,14 +2199,41 @@ impl Node {
                         // stay for a closed endpoint and the deaf watch.
                         if hearing && ears.is_some() {
                             let begun = std::time::Instant::now();
+                            #[cfg(target_os = "ios")]
+                            let trial = experiment.then(|| {
+                                foreground_trials += 1;
+                                let trial = ForegroundTrial(foreground_trials);
+                                trial.record("foreground_resume_received", || serde_json::json!({}));
+                                trial
+                            });
                             node.wires.network_changed();
                             let (n, e, deaf) = (node.clone(), ep.clone(), deaf.clone());
                             services.spawn(async move {
+                                #[cfg(target_os = "ios")]
+                                match trial {
+                                    Some(trial) => trial.notify(&e).await,
+                                    None => e.network_change_major().await,
+                                }
+                                #[cfg(not(target_os = "ios"))]
                                 e.network_change_major().await;
+                                #[cfg(target_os = "ios")]
+                                if let Some(trial) = trial {
+                                    trial.record("foreground_sync_started", || serde_json::json!({}));
+                                }
                                 if let Some(ears) = ears {
                                     let _ = ears.send(Ok(()));
                                 }
                                 let out = n.sync_peers_telling(&e, true, each.as_slice()).await;
+                                #[cfg(target_os = "ios")]
+                                if let Some(trial) = trial {
+                                    trial.record("foreground_sync_finished", || {
+                                        serde_json::json!({
+                                            "elapsed_us": begun.elapsed().as_micros(),
+                                            "answered": out.iter().filter(|(_, result)| result.is_ok()).count(),
+                                            "tried": out.len(),
+                                        })
+                                    });
+                                }
                                 n.wires.note(
                                     None,
                                     crate::journal::What::Front { ms: crate::journal::ms(begun.elapsed()) },

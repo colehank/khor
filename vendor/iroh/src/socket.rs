@@ -1375,8 +1375,16 @@ impl EndpointInner {
     /// khor patch 16: a network change taken as told, not as netmon judges
     /// it ([`crate::Endpoint::network_change_major`]).
     pub(crate) async fn force_network_change(&self, is_major: bool) {
+        self.force_network_change_told(is_major, None).await;
+    }
+
+    pub(crate) async fn force_network_change_told(
+        &self,
+        is_major: bool,
+        done: Option<oneshot::Sender<ForcedNetworkChange>>,
+    ) {
         self.actor_sender
-            .send(ActorMessage::ForceNetworkChange(is_major))
+            .send(ActorMessage::ForceNetworkChange { is_major, done })
             .await
             .ok();
     }
@@ -1523,10 +1531,29 @@ enum ActorMessage {
     ),
     /// Re-evaluate direct addresses, e.g. after configured external addresses changed.
     DirectAddrRefresh,
-    ForceNetworkChange(bool),
+    ForceNetworkChange {
+        is_major: bool,
+        done: Option<oneshot::Sender<ForcedNetworkChange>>,
+    },
     CheckRelayConnections,
     #[cfg(not(wasm_browser))]
     CheckRelayForDemand(RelayUrl),
+}
+
+/// Timing of an explicitly observed socket actor network change.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ForcedNetworkChange {
+    /// When the socket actor began handling the queued change.
+    pub started: std::time::Instant,
+    /// When UDP rebind finished and the relay health check was requested.
+    pub relay_check_requested: Option<std::time::Instant>,
+    /// Whether rebind reported success, when this change requested one.
+    pub rebound: Option<bool>,
+    /// When the actor finished processing the change.
+    pub finished: std::time::Instant,
+    /// Whether QUIC was notified immediately, or is waiting for a usable route.
+    pub quic_notified: bool,
 }
 
 /// State for polling until a default route is available after a network change.
@@ -1773,7 +1800,7 @@ impl Actor {
                     );
                     current_netmon_state = state;
                     self.sock.metrics.socket.actor_link_change.inc();
-                    self.handle_network_change(is_major);
+                    self.handle_network_change(is_major, None);
                 }
                 _remote_id = self.remote_map.cleanup() => {},
                 _ = &mut notify_quic_network_change => {
@@ -1821,14 +1848,26 @@ impl Actor {
     ///
     /// This is triggered when the netmon actor detects a change in the local network
     /// interfaces, assigned IP addresses and routes.
-    fn handle_network_change(&mut self, is_major: bool) {
+    fn handle_network_change(
+        &mut self,
+        is_major: bool,
+        done: Option<oneshot::Sender<ForcedNetworkChange>>,
+    ) {
         debug!(is_major, "link change detected");
+        let started = done.as_ref().map(|_| std::time::Instant::now());
+        let mut rebound = None;
+        let mut relay_check_requested = None;
 
         if is_major {
-            if let Err(err) = self.transports_network_change.rebind() {
+            let result = self.transports_network_change.rebind();
+            if let Err(err) = &result {
                 warn!("failed to rebind transports: {err:?}");
             }
             self.transports_network_change.check_relay_connection();
+            if started.is_some() {
+                rebound = Some(result.is_ok());
+                relay_check_requested = Some(std::time::Instant::now());
+            }
 
             #[cfg(not(wasm_browser))]
             self.sock.dns_resolver.reset();
@@ -1837,7 +1876,8 @@ impl Actor {
             self.re_stun(UpdateReason::LinkChangeMinor);
         }
 
-        if self.has_usable_network() {
+        let quic_notified = self.has_usable_network();
+        if quic_notified {
             // This is considered a usable network change, propagate it to the QUIC stack
             // right away.
             self.call_notify_quic_network_change = None;
@@ -1855,6 +1895,15 @@ impl Actor {
                         Some(PendingNetworkChangeNotify::new(is_major));
                 }
             }
+        }
+        if let Some((done, started)) = done.zip(started) {
+            let _ = done.send(ForcedNetworkChange {
+                started,
+                relay_check_requested,
+                rebound,
+                finished: std::time::Instant::now(),
+                quic_notified,
+            });
         }
     }
 
@@ -1971,8 +2020,8 @@ impl Actor {
                     self.update_direct_addresses(report.as_ref());
                 }
             }
-            ActorMessage::ForceNetworkChange(is_major) => {
-                self.handle_network_change(is_major);
+            ActorMessage::ForceNetworkChange { is_major, done } => {
+                self.handle_network_change(is_major, done);
             }
             #[cfg(not(wasm_browser))]
             ActorMessage::CheckRelayForDemand(relay) => {
