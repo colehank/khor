@@ -11,8 +11,8 @@ from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-SOURCE = "a06b724d381f14879da04c9b97fe8b5c2ef3fa1b"
-BUILD = "1046.1.1"
+SOURCE = "927207f7fbc26165dafbec18b7fb543139fa3ddd"
+BUILD = "1053.1.1"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 
@@ -88,8 +88,9 @@ def main():
         package_ios(number=BUILD)
         app = Path("apps/gui/src-tauri/gen/apple/build/khor-gui_iOS.xcarchive/Products/Applications/Khor.app/Khor")
         with app.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            if binary.find(b"request-timing.jsonl") == -1:
-                raise ValueError("The signed iOS archive lacks the request timing recorder")
+            for marker in (b"request-timing.jsonl", b"foreground_actor_receipt"):
+                if binary.find(marker) == -1:
+                    raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
         upload()
     elif sys.argv[1:] == ["check-audience"]:
