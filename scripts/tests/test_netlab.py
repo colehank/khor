@@ -28,6 +28,7 @@ class NetlabRunnerTest(unittest.TestCase):
             "tc": "exit 0",
             "cargo": '''
 printf '%s\\n' "$*" >> "$NETLAB_CALLS"
+printf '%s\\n' "${CARGO_TARGET_DIR:-}" "${TMPDIR:-}" > "$NETLAB_PATHS"
 case " $* " in
     *' --no-run '*)
         if [ "$NETLAB_FIXTURE" = compile-fail ]; then
@@ -63,14 +64,19 @@ exit 99
             path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
             path.chmod(0o755)
 
-    def run_fixture(self, fixture, *filters):
+    def run_fixture(self, fixture, *filters, workspace=None):
+        workspace_env = (
+            {"NETLAB_ROOT": str(workspace), "NETLAB_RUN_DIR": "", "CARGO_TARGET_DIR": ""}
+            if workspace else {"NETLAB_RUN_DIR": str(self.root / "logs")}
+        )
         result = subprocess.run(
             ["sh", str(self.root / "scripts/netlab.sh"), *filters],
             env={
                 **os.environ,
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "NETLAB_TOOLS": str(self.bin.parent),
-                "NETLAB_RUN_DIR": str(self.root / "logs"),
+                **workspace_env,
+                "NETLAB_PATHS": str(self.root / "cargo-paths"),
                 "NETLAB_CALLS": str(self.root / "calls"),
                 "NETLAB_FIXTURE": fixture,
             },
@@ -108,6 +114,14 @@ exit 99
         self.assertTrue(any("Finished test profile" in p.read_text() for p in logs))
         self.assertTrue(any("[netlab-result] fixture" in p.read_text() for p in logs))
 
+    def test_workspace_contains_builds_temporary_state_and_logs(self):
+        workspace = self.root / "workspace with spaces"
+        self.assertEqual(self.run_fixture("pass", workspace=workspace), 0, self.output)
+        paths = (self.root / "cargo-paths").read_text().splitlines()
+        self.assertEqual(paths, [str(workspace / "target"), str(workspace / "t")])
+        self.assertTrue((workspace / "t").is_dir())
+        self.assertEqual(len(list((workspace / "runs").rglob("*.log"))), 2)
+
     def test_thread_budget_is_explicit_and_invalid_budget_runs_no_cargo(self):
         from unittest.mock import patch
         with patch.dict(os.environ, {"NETLAB_TEST_THREADS": "1"}):
@@ -117,6 +131,28 @@ exit 99
         with patch.dict(os.environ, {"NETLAB_TEST_THREADS": "zero"}):
             self.assertEqual(self.run_fixture("pass"), 2, self.output)
         self.assertEqual(self.calls, [])
+
+    def test_turing_checkout_and_runner_home_are_passed_to_ssh(self):
+        (self.bin / "uname").write_text("#!/bin/sh\necho Darwin\n")
+        for name in ("rsync", "ssh"):
+            script = self.bin / name
+            script.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$NETLAB_REMOTE_CALLS"\n')
+            script.chmod(0o755)
+        calls = self.root / "storage-calls"
+        result = subprocess.run(
+            ["/bin/sh", str(self.root / "scripts/netlab.sh"), "case"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+                 "NETLAB_REMOTE_CALLS": str(calls)},
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        forwarded = calls.read_text()
+        self.assertIn('mkdir -p "$HOME/khor-netlab/src/runner"', forwarded)
+        self.assertIn("turing:khor-netlab/src/runner/", forwarded)
+        self.assertIn(
+            'NETLAB_ROOT="$HOME/khor-netlab" sh "$HOME/khor-netlab/src/runner/scripts/netlab.sh"',
+            forwarded,
+        )
 
     def test_remote_filters_are_literal_and_ssh_failure_propagates(self):
         (self.bin / "uname").write_text("#!/bin/sh\necho Darwin\n")
