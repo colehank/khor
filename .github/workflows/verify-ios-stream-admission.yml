@@ -32,4 +32,4 @@ jobs:
           cache-dependency-path: apps/gui/package-lock.json
       - run: npm ci --prefix apps/gui
       - run: npm run build --prefix apps/gui
-      - run: cargo check --locked -p khor-gui --lib --features net-diagnostics --target aarch64-apple-ios
+      - run: cargo check --locked -p khor-gui --lib --target aarch64-apple-ios
