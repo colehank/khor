@@ -3951,35 +3951,11 @@ impl Node {
                 .paths()
                 .iter()
                 .any(|p| p.is_selected() && p.is_relay());
-        let (stalled, notice) = if watch_stall {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            (Some(tx), Some(rx))
+        let outcome = if watch_stall {
+            Box::pin(self.exchange_directory_with_backup(ep, d, req, line, by)).await
         } else {
-            (None, None)
-        };
-        let original = self.exchange_on_inner(line, req, None, Some(by), stalled);
-        tokio::pin!(original);
-        let outcome = match notice {
-            Some(notice) => tokio::select! {
-                biased;
-                result = &mut original => result,
-                Ok(()) = notice => {
-                    let alternate = self.read_directory_on_direct_backup(ep, d, req, by);
-                    tokio::pin!(alternate);
-                    tokio::select! {
-                        biased;
-                        result = &mut original => match result {
-                            Ok(_) => result,
-                            Err(_) => alternate.await.map_or(result, Ok),
-                        },
-                        result = &mut alternate => match result {
-                            Some(reply) => Ok(reply),
-                            None => original.await,
-                        },
-                    }
-                }
-            },
-            None => original.await,
+            self.exchange_on_inner(line, req, None, Some(by), None)
+                .await
         };
         match outcome {
             Err(Miss::Unreached(_)) if req.is_reading() => {
@@ -3999,6 +3975,38 @@ impl Node {
                     .map_err(Miss::words)
             }
             other => other.map_err(Miss::words),
+        }
+    }
+
+    /// Keep both waiting futures out of the normal request's inline state.
+    async fn exchange_directory_with_backup(
+        &self,
+        ep: &iroh::Endpoint,
+        d: &DeviceInfo,
+        req: &Request,
+        line: &Line,
+        by: tokio::time::Instant,
+    ) -> Result<Response, Miss> {
+        let (stalled, notice) = tokio::sync::oneshot::channel();
+        let mut original =
+            Box::pin(self.exchange_on_inner(line, req, None, Some(by), Some(stalled)));
+        tokio::select! {
+            biased;
+            result = &mut original => result,
+            Ok(()) = notice => {
+                let mut alternate = Box::pin(self.read_directory_on_direct_backup(ep, d, req, by));
+                tokio::select! {
+                    biased;
+                    result = &mut original => match result {
+                        Ok(_) => result,
+                        Err(_) => alternate.await.map_or(result, Ok),
+                    },
+                    result = &mut alternate => match result {
+                        Some(reply) => Ok(reply),
+                        None => original.await,
+                    },
+                }
+            }
         }
     }
 
