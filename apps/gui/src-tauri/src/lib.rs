@@ -1138,8 +1138,18 @@ async fn history_projection(
 /// One machine's directory, for the files landing. Async because the
 /// machine may be far away (the same reason `pair` is).
 #[tauri::command]
-async fn ls(machine: String, path: String) -> Result<khor_gui_core::files::DirListing, String> {
-    khor_gui_core::files::ls(&Node::root_from_env(), &machine, &path).await
+async fn ls(
+    machine: String,
+    path: String,
+    timing_id: Option<u64>,
+) -> Result<khor_gui_core::files::DirListing, String> {
+    let root = Node::root_from_env();
+    khor_node::directory_timing::record(
+        &root,
+        timing_id,
+        khor_gui_core::files::ls(&root, &machine, &path),
+    )
+    .await
 }
 
 /// Takes a file into this machine's downloads; answers where it landed.

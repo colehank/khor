@@ -1008,6 +1008,7 @@ pub(crate) async fn call_target(
     op: Op,
     mut refresh: impl FnMut() -> Option<Target>,
 ) -> Result<Reply, String> {
+    crate::directory_timing::mark(crate::directory_timing::Stage::IpcStarted);
     let (name, deadline) = (op.name(), op.deadline());
     let began = tokio::time::Instant::now();
     let by = crate::deadline::earlier(Some(began + deadline))
@@ -1070,6 +1071,8 @@ pub(crate) async fn call_target(
                     _ => return Err(msg::serve_unreachable(refused.unwrap_or_else(silent))),
                 }
             };
+        crate::directory_timing::mark(crate::directory_timing::Stage::IpcConnected);
+        let _timing = crate::directory_timing::handoff(&stream);
         exchange(stream, target, op, by, timed_out).await
     };
     match crate::deadline::wait(Some(by), attempt).await {
@@ -1095,6 +1098,7 @@ async fn exchange(
     if crate::deadline::expired(Some(by)) {
         return Err(timed_out());
     }
+    crate::directory_timing::mark(crate::directory_timing::Stage::IpcWriting);
     if leased {
         let header = lease::header(frame.len(), by)?;
         stream
@@ -1109,6 +1113,7 @@ async fn exchange(
     if !leased {
         stream.shutdown().await.map_err(msg::cant_close_stream)?;
     }
+    crate::directory_timing::mark(crate::directory_timing::Stage::IpcWritten);
     let mut bytes = Vec::new();
     (&mut stream)
         .take(MAX_FRAME as u64)

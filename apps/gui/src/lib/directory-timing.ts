@@ -8,11 +8,14 @@ interface Navigation {
   machine: string;
   path: string;
   clicked: number;
+  id?: number;
+  invokedAt?: number;
   submitted?: number;
   replied?: number;
 }
 
 let pending: Navigation | undefined;
+let lastId = 0;
 
 export function beginDirectoryTiming(machine: string, path: string) {
   if (enabled) pending = { machine, path, clicked: performance.now() };
@@ -26,7 +29,14 @@ export function startDirectoryRequest(machine: string, path: string) {
   const navigation = pendingDirectoryTiming(machine);
   if (navigation?.path !== path || navigation.submitted !== undefined) return;
   navigation.submitted = performance.now();
-  return () => { navigation.replied = performance.now(); };
+  // Keep IDs monotonic within the page, including during a wall clock step.
+  lastId = Math.max(Date.now(), lastId + 1);
+  navigation.id = lastId;
+  return {
+    id: lastId,
+    invoked: () => { navigation.invokedAt = Date.now(); },
+    replied: () => { navigation.replied = performance.now(); },
+  };
 }
 
 export function reportDirectoryTiming(navigation: Navigation, outcome: "visible" | "refused") {
@@ -36,6 +46,8 @@ export function reportDirectoryTiming(navigation: Navigation, outcome: "visible"
   const { clicked, submitted, replied } = navigation;
   const result = {
     at: Date.now(),
+    id: navigation.id ?? null,
+    invokedAt: navigation.invokedAt ?? null,
     outcome,
     clickToEndMs: Math.round(now - clicked),
     clickToSubmitMs: submitted === undefined ? null : Math.round(submitted - clicked),

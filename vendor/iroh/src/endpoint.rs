@@ -936,6 +936,8 @@ pub enum ConnectWithOptsError {
     InvalidAlpn,
     #[error("Initial custom address must be supplied in EndpointAddr")]
     InvalidInitialCustomAddr,
+    #[error("Initial IP address must be supplied in EndpointAddr")]
+    InvalidInitialIpAddr,
 }
 
 #[allow(missing_docs)]
@@ -1129,6 +1131,12 @@ impl Endpoint {
         // Connecting to ourselves is not supported.
         ensure!(endpoint_id != self.id(), ConnectWithOptsError::SelfConnect);
         ensure!(!alpn.is_empty(), ConnectWithOptsError::InvalidAlpn);
+        if let Some(initial) = options.initial_ip_addr {
+            ensure!(
+                endpoint_addr.addrs.contains(&TransportAddr::Ip(initial)),
+                ConnectWithOptsError::InvalidInitialIpAddr
+            );
+        }
         if let Some(initial) = &options.initial_custom_addr {
             ensure!(
                 endpoint_addr
@@ -1168,10 +1176,15 @@ impl Endpoint {
             .static_config
             .create_client_config(alpn_protocols, transport_config.clone());
 
-        let dest_addr = options.initial_custom_addr.as_ref().map_or_else(
-            || mapped_addr.private_socket_addr(),
-            |custom| self.inner.custom_socket_addr(custom),
-        );
+        let dest_addr = options
+            .initial_ip_addr
+            .or_else(|| {
+                options
+                    .initial_custom_addr
+                    .as_ref()
+                    .map(|custom| self.inner.custom_socket_addr(custom))
+            })
+            .unwrap_or_else(|| mapped_addr.private_socket_addr());
         let server_name = &tls::name::encode(endpoint_id);
         let connect =
             self.inner
@@ -1931,6 +1944,7 @@ pub struct ConnectOptions {
     transport_config: Option<QuicTransportConfig>,
     additional_alpns: Vec<Vec<u8>>,
     initial_custom_addr: Option<CustomAddr>,
+    initial_ip_addr: Option<SocketAddr>,
 }
 
 impl ConnectOptions {
@@ -1939,6 +1953,15 @@ impl ConnectOptions {
     /// cached candidates and post-handshake path selection are unchanged.
     pub fn with_initial_custom_addr(mut self, addr: CustomAddr) -> Self {
         self.initial_custom_addr = Some(addr);
+        self.initial_ip_addr = None;
+        self
+    }
+
+    /// Starts this handshake on an IP address supplied in the EndpointAddr.
+    /// The connection still authenticates the same endpoint ID.
+    pub fn with_initial_ip_addr(mut self, addr: SocketAddr) -> Self {
+        self.initial_ip_addr = Some(addr);
+        self.initial_custom_addr = None;
         self
     }
 

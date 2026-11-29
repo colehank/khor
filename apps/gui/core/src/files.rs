@@ -41,8 +41,11 @@ pub struct DirRow {
 /// One machine's directory — the call `khor ls` makes. Async because
 /// the machine may be far away and the answer rides a dial.
 pub async fn ls(root: &Path, machine: &str, path: &str) -> Result<DirListing, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let (path, entries, truncated) = n.ls_of(machine, path).await?;
+    use khor_node::directory_timing::{Stage, mark};
+    mark(Stage::OpenStarted);
+    let n = Node::open(root.to_path_buf());
+    mark(Stage::OpenFinished);
+    let (path, entries, truncated) = n?.ls_of(machine, path).await?;
     Ok(DirListing {
         path,
         entries: entries

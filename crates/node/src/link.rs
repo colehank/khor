@@ -2456,6 +2456,13 @@ impl Node {
     ) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
         let request = ipc::lease::read(&mut stream).await?;
+        let timing = if request.handoff.cookie == cookie
+            && matches!(request.handoff.op, ipc::Op::Ls { .. })
+        {
+            stream.peer_addr().ok().zip(stream.local_addr().ok())
+        } else {
+            None
+        };
         let by = request.by;
         let (mut reader, mut writer) = stream.into_split();
         ipc::lease::within(&mut reader, by, async {
@@ -2483,7 +2490,8 @@ impl Node {
                 (Ok(handoff), Ok(permit)) => {
                     // Keep the large operation-dispatch future out of the lease
                     // combinators' inline state and the worker's polling stack.
-                    Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone())).await
+                    let run = Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone()));
+                    crate::directory_timing::receive(timing, run).await
                 }
                 (Err(why), _) => ipc::Reply::Refused { why },
                 (_, Err(why)) => ipc::Reply::Refused { why: why.clone() },
@@ -3800,7 +3808,7 @@ impl Node {
     /// skip the retirement, so a dead wire was handed out again for
     /// 100 s of 29.5 s hangs.
     pub(crate) async fn exchange_on(&self, line: &Line, req: &Request) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, None, crate::deadline::current())
+        self.exchange_on_inner(line, req, None, crate::deadline::current(), None)
             .await
     }
 
@@ -3810,7 +3818,7 @@ impl Node {
         req: &Request,
         attempt: &mut DocAttempt,
     ) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current())
+        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current(), None)
             .await
     }
 
@@ -3820,6 +3828,7 @@ impl Node {
         req: &Request,
         attempt: Option<&mut DocAttempt>,
         by: Option<tokio::time::Instant>,
+        stalled: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<Response, Miss> {
         let mut guard = RetireUnheard::new(&self.wires, line);
         let budget = wires::budget_for(req.budget(), &line.conn);
@@ -3834,6 +3843,7 @@ impl Node {
                 attempt,
                 Some(&guard),
                 endpoint.as_deref().map(|ep| (ep, self)),
+                stalled,
             ),
         )
         .await
@@ -3921,7 +3931,47 @@ impl Node {
         line: &Line,
         by: tokio::time::Instant,
     ) -> Result<Response, String> {
-        match self.exchange_on_inner(line, req, None, Some(by)).await {
+        let watch_stall = matches!(req, Request::Ls { .. } | Request::SatLs { .. })
+            && matches!(
+                crate::journal::by_now(),
+                crate::journal::By::Ask | crate::journal::By::Forced
+            )
+            && line
+                .conn
+                .paths()
+                .iter()
+                .any(|p| p.is_selected() && p.is_relay());
+        let (stalled, notice) = if watch_stall {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        let original = self.exchange_on_inner(line, req, None, Some(by), stalled);
+        tokio::pin!(original);
+        let outcome = match notice {
+            Some(notice) => tokio::select! {
+                biased;
+                result = &mut original => result,
+                Ok(()) = notice => {
+                    let alternate = self.read_directory_on_direct_backup(ep, d, req, by);
+                    tokio::pin!(alternate);
+                    tokio::select! {
+                        biased;
+                        result = &mut original => match result {
+                            Ok(_) => result,
+                            Err(_) => alternate.await.map_or(result, Ok),
+                        },
+                        result = &mut alternate => match result {
+                            Some(reply) => Ok(reply),
+                            None => original.await,
+                        },
+                    }
+                }
+            },
+            None => original.await,
+        };
+        match outcome {
             Err(Miss::Unreached(_)) if req.is_reading() => {
                 if crate::deadline::expired(Some(by)) {
                     return Err(unreached_words(&d.name, DialFailure::CallerExpired));
@@ -3934,12 +3984,79 @@ impl Node {
                     .line_to_by(ep, d, wires::Proto::Main, Some(by.into_std()))
                     .await
                     .map_err(|e| unreached_words(&d.name, e))?;
-                self.exchange_on_inner(&line, req, None, Some(by))
+                self.exchange_on_inner(&line, req, None, Some(by), None)
                     .await
                     .map_err(Miss::words)
             }
             other => other.map_err(Miss::words),
         }
+    }
+
+    /// A second handshake on a known IP uses the resident endpoint's identity
+    /// and sockets, but has its own initial route. Keep the old wire available
+    /// to every other request. Only a directory reply wins the race.
+    async fn read_directory_on_direct_backup(
+        &self,
+        ep: &iroh::Endpoint,
+        d: &DeviceInfo,
+        req: &Request,
+        by: tokio::time::Instant,
+    ) -> Option<Response> {
+        let addr = self.dial_addr(&d.id, &d.addrs, &[]).ok()?;
+        let first = *addr.ip_addrs().next()?;
+        let second = addr
+            .ip_addrs()
+            .find(|ip| ip.is_ipv4() != first.is_ipv4())
+            .or_else(|| addr.ip_addrs().nth(1))
+            .copied();
+        let _recovery = self.wires.begin_directory_recovery(addr.id)?;
+        self.wires
+            .counts
+            .reads_retried
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for ip in std::iter::once(first).chain(second) {
+            self.transfer_admission(d).ok()?;
+            if crate::deadline::expired(Some(by)) {
+                return None;
+            }
+            let dial_by = by.min(tokio::time::Instant::now() + Duration::from_millis(1_250));
+            let options = iroh::endpoint::ConnectOptions::new().with_initial_ip_addr(ip);
+            let dial = async {
+                ep.connect_with_opts(addr.clone(), ALPN, options)
+                    .await
+                    .ok()?
+                    .await
+                    .ok()
+            };
+            khor_net::carry::observe_lifecycle(
+                addr.id,
+                "directory_backup_dial",
+                || serde_json::json!({"family": if ip.is_ipv4() { "ipv4" } else { "ipv6" }}),
+            );
+            let Ok(Some(conn)) = crate::deadline::wait(Some(dial_by), dial).await else {
+                continue;
+            };
+            self.wires.transferring(&conn);
+            self.transfer_admission(d).ok()?;
+            let budget = wires::budget_for(req.budget(), &conn);
+            let reply = crate::deadline::wait(
+                Some(by),
+                exchange_inner(&conn, &d.name, req, budget, None, None, None, None),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            if matches!(reply, Response::Dir { .. }) {
+                khor_net::carry::observe_lifecycle(
+                    addr.id,
+                    "directory_backup_replied",
+                    || serde_json::json!({"wire": conn.stable_id()}),
+                );
+                return Some(reply);
+            }
+            return None;
+        }
+        None
     }
 
     fn pull_peer(
@@ -10338,6 +10455,7 @@ impl Node {
         machine: &str,
         path: &str,
     ) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
+        crate::directory_timing::mark(crate::directory_timing::Stage::DirectoryStarted);
         // `""` is this machine, the spelling every other verb takes
         // (`resolve_or_here`); through `resolve` alone it was refused as
         // 「这个机器名进不了路径」 — the directory picker's 本机 row
@@ -14023,6 +14141,7 @@ impl Miss {
 
 /// How often an exchange looks at whether its wire has been heard.
 const LIVENESS_BEAT: Duration = Duration::from_millis(250);
+const DIRECTORY_UNACKED_BEFORE_BACKUP: Duration = Duration::from_secs(2);
 
 /// Local receipt for one Doc attempt; no wire field or transport retry.
 #[derive(Default)]
@@ -14059,7 +14178,7 @@ async fn exchange(
 ) -> Result<Response, Miss> {
     crate::deadline::wait(
         crate::deadline::current(),
-        exchange_inner(conn, who, req, budget, None, None, None),
+        exchange_inner(conn, who, req, budget, None, None, None, None),
     )
     .await
     .map_err(|_| Miss::CallerExpired)?
@@ -14161,6 +14280,7 @@ async fn exchange_inner(
     mut attempt: Option<&mut DocAttempt>,
     owner: Option<&RetireUnheard<'_>>,
     resident: Option<(&iroh::Endpoint, &Node)>,
+    mut stalled: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Result<Response, Miss> {
     let frame = proto::encode_request(req).map_err(Miss::Garbled)?;
     if let Some(attempt) = attempt.as_deref_mut() {
@@ -14172,6 +14292,9 @@ async fn exchange_inner(
     let mut relay_checked = false;
     let mut relay_compared = false;
     let mut route_compared = false;
+    let watch_ack = stalled.is_some();
+    let written_at = std::sync::OnceLock::<tokio::time::Instant>::new();
+    let acknowledged = std::sync::atomic::AtomicBool::new(false);
     // When every path was asked whether it is there, and how long the
     // answers get (`wires::ask_every_path`).
     let mut asked: Option<(tokio::time::Instant, Duration)> = None;
@@ -14212,10 +14335,25 @@ async fn exchange_inner(
                 })
             });
         }
-        let bytes = recv
-            .read_to_end(MAX_FRAME)
-            .await
-            .map_err(|e| lost(msg::no_answer(e)))?;
+        let reply = recv.read_to_end(MAX_FRAME);
+        tokio::pin!(reply);
+        let bytes = if watch_ack {
+            let _ = written_at.set(tokio::time::Instant::now());
+            tokio::select! {
+                biased;
+                result = &mut reply => result,
+                confirmed = send.stopped() => {
+                    if confirmed.is_ok() {
+                        // FIN acknowledged or explicitly stopped by the peer.
+                        acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    reply.await
+                }
+            }
+        } else {
+            reply.await
+        }
+        .map_err(|e| lost(msg::no_answer(e)))?;
         let response = match attempt.as_deref_mut() {
             Some(attempt) => proto::answer_doc_observed(&bytes, &mut attempt.response_body),
             None => proto::answer(&bytes),
@@ -14229,9 +14367,18 @@ async fn exchange_inner(
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            biased;
             out = &mut work => return out,
             _ = beat.tick() => {
                 let now = tokio::time::Instant::now();
+                if stalled.is_some()
+                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
+                    && !acknowledged.load(std::sync::atomic::Ordering::Relaxed)
+                    && conn.paths().iter().any(|p| p.is_selected() && p.is_relay())
+                    && let Some(notify) = stalled.take()
+                {
+                    let _ = notify.send(());
+                }
                 let seen = wires::heard_count(conn);
                 if seen != count {
                     count = seen;
@@ -15090,6 +15237,7 @@ mod dial_budget {
     mod peer_contact;
     mod probe;
     mod pull_window_wire;
+    mod relay_no_ack;
     mod wire;
 
     async fn fixture() -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
@@ -15097,11 +15245,18 @@ mod dial_budget {
     }
 
     async fn fixture_for(peer_id: String) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
+        fixture_on_relay(peer_id, "http://127.0.0.1:9").await
+    }
+
+    async fn fixture_on_relay(
+        peer_id: String,
+        relay: &str,
+    ) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".khor")).unwrap();
         std::fs::write(
             root.path().join(".khor/relays.json"),
-            r#"{"relays":[{"url":"http://127.0.0.1:9"}],"only_mine":true}"#,
+            serde_json::json!({"relays":[{"url":relay}],"only_mine":true}).to_string(),
         )
         .unwrap();
         let node = Node::open_hosting(root.path().to_path_buf(), "budget", false).unwrap();
