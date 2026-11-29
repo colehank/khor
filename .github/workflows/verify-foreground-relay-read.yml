@@ -1,0 +1,73 @@
+name: Verify foreground relay reads
+
+on:
+  push:
+    branches: [verify/foreground-relay-read-20261129]
+
+permissions:
+  contents: read
+
+jobs:
+  relay-read-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Confirm the regression on the previous product source
+        shell: bash
+        run: |
+          mkdir -p apps/gui/dist/assets
+          printf '%s\n' '// native regression' > apps/gui/dist/assets/index-netlab.js
+          printf '%s\n' '<!doctype html><script type="module" src="/assets/index-netlab.js"></script>' > apps/gui/dist/index.html
+          git diff HEAD^^ HEAD^ -- crates/node/src/link.rs crates/node/src/wires.rs > "$RUNNER_TEMP/change.diff"
+          python3 - "$RUNNER_TEMP/change.diff" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          retained = []
+          for f in re.split(r"(?=^diff --git )", p.read_text(), flags=re.M):
+              if not f:
+                  continue
+              header, *hunks = re.split(r"(?=^@@ )", f, flags=re.M)
+              kept = [h for h in hunks if "fixture_on_relay" not in h]
+              if kept:
+                  retained.append(header + "".join(kept))
+          p.write_text("".join(retained))
+          PY
+          git apply -R "$RUNNER_TEMP/change.diff"
+          log="$RUNNER_TEMP/relay-read-red.log"
+          case=link::dial_budget::admission::a_directory_with_no_stream_credit_recovers_over_the_same_relay
+          if cargo test --locked -p khor-node --lib "$case" -- --exact --nocapture > "$log" 2>&1; then
+            tail -80 "$log"
+            exit 1
+          fi
+          tail -80 "$log"
+          grep -F 'running 1 test' "$log"
+          grep -F 'the cached relay wire is stuck: Elapsed' "$log"
+      - name: Verify the candidate and the acknowledged slow-response control
+        shell: bash
+        run: |
+          git restore crates/node/src/link.rs crates/node/src/wires.rs
+          log="$RUNNER_TEMP/relay-read-green.log"
+          if ! cargo test --locked -p khor-node --lib link::dial_budget::admission -- --test-threads=2 --nocapture > "$log" 2>&1; then
+            tail -100 "$log"
+            exit 1
+          fi
+          tail -40 "$log"
+          grep -F 'test result: ok. 3 passed; 0 failed' "$log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: foreground-relay-read-regression
+          path: |
+            ${{ runner.temp }}/relay-read-red.log
+            ${{ runner.temp }}/relay-read-green.log
+          retention-days: 7
