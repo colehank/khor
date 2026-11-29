@@ -2459,7 +2459,11 @@ impl Node {
         let timing = if request.handoff.cookie == cookie
             && matches!(request.handoff.op, ipc::Op::Ls { .. })
         {
-            stream.peer_addr().ok().zip(stream.local_addr().ok())
+            stream
+                .peer_addr()
+                .ok()
+                .zip(stream.local_addr().ok())
+                .and_then(crate::directory_timing::receive)
         } else {
             None
         };
@@ -2490,8 +2494,7 @@ impl Node {
                 (Ok(handoff), Ok(permit)) => {
                     // Keep the large operation-dispatch future out of the lease
                     // combinators' inline state and the worker's polling stack.
-                    let run = Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone()));
-                    crate::directory_timing::receive(timing, run).await
+                    Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone(), timing)).await
                 }
                 (Err(why), _) => ipc::Reply::Refused { why },
                 (_, Err(why)) => ipc::Reply::Refused { why: why.clone() },
@@ -2519,12 +2522,13 @@ impl Node {
         ep: &iroh::Endpoint,
         op: ipc::Op,
         response: Option<crate::session_content::remote::ResponsePermit>,
+        timing: Option<std::sync::Arc<crate::directory_timing::Trace>>,
     ) -> ipc::Reply {
         let (name, deadline) = (op.name(), op.deadline());
         let mine = deadline.saturating_sub(Duration::from_millis(500));
         let by = crate::deadline::earlier(Some(tokio::time::Instant::now() + mine))
             .expect("an operation supplies its deadline");
-        let operation = crate::deadline::scope(by, self.run_handoff(ep, op, response));
+        let operation = crate::deadline::scope(by, self.run_handoff(ep, op, response, timing));
         match tokio::time::timeout_at(by, operation).await {
             Ok(reply) if !crate::deadline::expired(Some(by)) => reply,
             _ => {
@@ -2546,6 +2550,7 @@ impl Node {
         ep: &iroh::Endpoint,
         op: ipc::Op,
         response: Option<crate::session_content::remote::ResponsePermit>,
+        timing: Option<std::sync::Arc<crate::directory_timing::Trace>>,
     ) -> ipc::Reply {
         match op {
             ipc::Op::SessionImport { home, action } => {
@@ -2666,14 +2671,19 @@ impl Node {
                     Err(why) => ipc::Reply::Refused { why },
                 }
             }
-            ipc::Op::Ls { machine, path } => match self.ls_with(ep, &machine, &path).await {
-                Ok((path, entries, truncated)) => ipc::Reply::Dir {
-                    path,
-                    entries,
-                    truncated,
-                },
-                Err(why) => ipc::Reply::Refused { why },
-            },
+            ipc::Op::Ls { machine, path } => {
+                if let Some(trace) = timing {
+                    trace.mark(crate::directory_timing::Stage::DirectoryStarted);
+                }
+                match self.ls_with(ep, &machine, &path).await {
+                    Ok((path, entries, truncated)) => ipc::Reply::Dir {
+                        path,
+                        entries,
+                        truncated,
+                    },
+                    Err(why) => ipc::Reply::Refused { why },
+                }
+            }
             ipc::Op::Pull { machine, path, dir } => {
                 match self
                     .pull_path_with(ep, &machine, &path, std::path::Path::new(&dir))

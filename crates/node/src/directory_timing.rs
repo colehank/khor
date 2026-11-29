@@ -31,42 +31,45 @@ const STAGES: [&str; 9] = [
     "replied",
 ];
 
-#[derive(Default)]
-struct Trace {
+pub(crate) struct Trace {
+    started: Instant,
     marks: Mutex<[Option<u64>; STAGES.len()]>,
 }
 
+impl Trace {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            marks: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn mark(&self, stage: Stage) {
+        let elapsed = self.started.elapsed().as_micros() as u64;
+        self.marks.lock().unwrap_or_else(|p| p.into_inner())[stage as usize].get_or_insert(elapsed);
+    }
+}
+
 tokio::task_local! {
-    static TIMING: (Arc<Trace>, Instant);
+    static TIMING: Arc<Trace>;
 }
 
 type SocketPair = (SocketAddr, SocketAddr);
-type Timing = (Arc<Trace>, Instant);
 
 // The app and its resident share a process on iOS. Match the two ends by
 // their loopback socket pair. Older residents get the usual request frame.
-static HANDOFFS: LazyLock<Mutex<HashMap<SocketPair, Timing>>> = LazyLock::new(Mutex::default);
+static HANDOFFS: LazyLock<Mutex<HashMap<SocketPair, Arc<Trace>>>> = LazyLock::new(Mutex::default);
 
 pub fn mark(stage: Stage) {
-    let _ = TIMING.try_with(|(trace, started)| {
-        let elapsed = started.elapsed().as_micros() as u64;
-        trace.marks.lock().unwrap_or_else(|p| p.into_inner())[stage as usize]
-            .get_or_insert(elapsed);
-    });
+    let _ = TIMING.try_with(|trace| trace.mark(stage));
 }
 
 pub async fn record<T>(root: &Path, id: Option<u64>, work: impl Future<Output = T>) -> T {
     let Some(id) = id else { return work.await };
-    let started = Instant::now();
     let command_at = crate::now_ms();
-    let trace = Arc::new(Trace::default());
-    let result = TIMING
-        .scope((trace.clone(), started), async {
-            let result = work.await;
-            mark(Stage::Replied);
-            result
-        })
-        .await;
+    let trace = Arc::new(Trace::new());
+    let result = TIMING.scope(trace.clone(), work).await;
+    trace.mark(Stage::Replied);
     let marks = *trace.marks.lock().unwrap_or_else(|p| p.into_inner());
     let mut values = serde_json::Map::new();
     for (stage, value) in STAGES.into_iter().zip(marks) {
@@ -109,22 +112,13 @@ pub(crate) fn handoff(stream: &tokio::net::TcpStream) -> Option<HandoffGuard> {
     Some(HandoffGuard(key))
 }
 
-pub(crate) async fn receive<T>(pair: Option<SocketPair>, work: impl Future<Output = T>) -> T {
-    let timing = pair.and_then(|key| {
-        HANDOFFS
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&key)
-    });
-    let Some(timing) = timing else {
-        return work.await;
-    };
-    TIMING
-        .scope(timing, async {
-            mark(Stage::ResidentReceived);
-            work.await
-        })
-        .await
+pub(crate) fn receive(pair: SocketPair) -> Option<Arc<Trace>> {
+    let trace = HANDOFFS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&pair)?;
+    trace.mark(Stage::ResidentReceived);
+    Some(trace)
 }
 
 #[cfg(test)]
@@ -136,8 +130,8 @@ mod tests {
     async fn one_directory_trace_follows_its_local_request_to_the_resident() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let trace = Arc::new(Trace::default());
-        let client = TIMING.scope((trace.clone(), Instant::now()), async {
+        let trace = Arc::new(Trace::new());
+        let client = TIMING.scope(trace.clone(), async {
             let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
             mark(Stage::IpcConnected);
             let _guard = handoff(&stream).unwrap();
@@ -149,12 +143,11 @@ mod tests {
         let resident = async {
             let (mut stream, peer) = listener.accept().await.unwrap();
             assert_eq!(stream.read_u8().await.unwrap(), 1);
-            let pair = Some((peer, stream.local_addr().unwrap()));
-            receive(pair, async {
-                mark(Stage::DirectoryStarted);
-                stream.write_all(&[2]).await.unwrap();
-            })
-            .await;
+            let pair = (peer, stream.local_addr().unwrap());
+            let received = receive(pair).unwrap();
+            assert!(Arc::ptr_eq(&trace, &received));
+            received.mark(Stage::DirectoryStarted);
+            stream.write_all(&[2]).await.unwrap();
         };
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             tokio::join!(client, resident);
