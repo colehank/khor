@@ -99,6 +99,7 @@ import {
 import { useDayStrips, useStripWidth } from "@/hooks/use-day-strips";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
+import { pollQueue } from "@/lib/poll-queue";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
 import { useAllSessionTabs, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
@@ -812,6 +813,8 @@ export default function App() {
   // the rows and the machines ask again at once, the way `hidden` makes
   // them (`use-woken`).
   const woken = useWoken();
+  const pollSessions = useMemo(pollQueue, [arrangeBy]);
+  const pollDevices = useMemo(pollQueue, []);
 
   // **Telling the resident a face is on screen** (round NET-6): its pump
   // syncs every 5 s while one is and every 30 s while none is, and a face
@@ -850,16 +853,10 @@ export default function App() {
     // a lock is for.
     if (lock.locked) return;
     let live = true;
-    // **One question at a time, for the same reason the device beat has**
-    // (see the note there, audit/net.md F4): the beat is 2 s and a busy node can
-    // take longer than that, so asking on every beat stacks readings whose
-    // answers land in any order and the newest-looking one may be the oldest.
-    // It also kept the window asking while an earlier answer was still being
-    // drawn, which is felt as the list flickering under the pointer.
-    let asking = false;
-    const tick = () => {
-      if (asking) return;
-      asking = true;
+    // The queue outlives this effect, so successive node:woken events
+    // owe only one fresh read after the one already in flight.
+    const read = async () => {
+      if (!live) return;
       const request = ++sessionRequest.current;
       // Counted where the call is made, not where it lands: a read that never
       // answers and a read that was never asked for are different bugs, and
@@ -868,7 +865,7 @@ export default function App() {
       w.__sessionCalls = (w.__sessionCalls ?? 0) + 1;
       // Upstream's draft sync rides the same expression (it must happen before
       // the read answers, or a draft written this instant is not yet visible).
-      (syncSessionDrafts(), fetchSessions(arrangeBy))
+      return (syncSessionDrafts(), fetchSessions(arrangeBy))
         .then((rows) => {
           if (!live || request < sessionApplied.current) return;
           sessionApplied.current = request;
@@ -910,13 +907,10 @@ export default function App() {
           const w = window as unknown as { __sessionReadError?: string };
           w.__sessionReadError = said;
           if (live && request >= sessionApplied.current) setStale(true);
-        })
-        .finally(() => {
-          asking = false;
         });
     };
-    tick();
-    const t = setInterval(tick, hidden ? HIDDEN_MS : POLL_MS);
+    pollSessions(read, true);
+    const t = setInterval(() => pollSessions(read), hidden ? HIDDEN_MS : POLL_MS);
     return () => {
       live = false;
       clearInterval(t);
@@ -935,7 +929,7 @@ export default function App() {
     // is the one that notices first. **A road that could break for
     // `devices` alone would go unsaid here** — if one ever exists, the
     // sentence belongs where the failure is, not on the busiest caller.
-  }, [arrangeBy, hidden, woken, lock.locked]);
+  }, [arrangeBy, hidden, woken, lock.locked, pollSessions]);
 
   // **The machines, at the pace of whichever screen is up.** The vitals
   // in a row move every few seconds and the machines landing draws them;
@@ -943,17 +937,11 @@ export default function App() {
   // not move (`UNWATCHED_MS`).
   useEffect(() => {
     let live = true;
-    // **One question at a time.** The beat is 2 s and the node may take
-    // up to its 5 s deadline, so asking on every beat stacked three
-    // questions whose answers landed in any order — the road word on a
-    // row flipped between two readings that were both seconds old
-    // (audit/net.md F4). A beat that finds a question still out skips;
-    // the answer that comes is the newest there is.
-    let asking = false;
-    const tick = () => {
-      if (asking) return;
-      asking = true;
-      fetchDevices()
+    // A busy node can take longer than the beat. Keep one active read
+    // even when the visible screen or the node's wake state changes.
+    const read = async () => {
+      if (!live) return;
+      return fetchDevices()
         .then((rows) => {
           if (!live) return;
           setDevices(rows);
@@ -962,14 +950,11 @@ export default function App() {
         // Silent on purpose: 「后端连不上」 belongs to the rows above,
         // which asks more often and would already be saying it. The rows
         // already on screen stay — the last reading, not a blank.
-        .catch(() => {})
-        .finally(() => {
-          asking = false;
-        });
+        .catch(() => {});
     };
-    tick();
+    pollDevices(read, true);
     const t = setInterval(
-      tick,
+      () => pollDevices(read),
       hidden ? HIDDEN_MS : landing === "devices" ? POLL_MS : UNWATCHED_MS,
     );
     return () => {
@@ -978,11 +963,11 @@ export default function App() {
     };
     // **Arriving at the machines landing is a fetch, not a wait**: the
     // landing is a dependency, so stepping onto it rebuilds this effect
-    // and the ask above the interval runs immediately. That is the same
+    // and asks now or after the read already in flight. That is the same
     // property the rows rely on for `hidden`, and it is why the slow
     // beat is not felt on arrival — only by a card left open, which is
     // the machines landing and therefore fast again.
-  }, [hidden, woken, landing]);
+  }, [hidden, woken, landing, pollDevices]);
 
   // Also covers tab switching, restoration and sessions opened by links. A
   // later poll alone is not a new look; useSessionAttention separately confirms
