@@ -44,7 +44,7 @@ jobs:
           tail -80 "$log"
           grep -F 'running 1 test' "$log"
           grep -F 'active metadata reads must leave room to open a directory: Elapsed' "$log"
-      - name: Confirm the same directory opens with the candidate
+      - name: Confirm directory and terminal setup work with the candidate
         run: |
           git checkout HEAD -- crates/node/src/link.rs crates/node/src/wires.rs
           test_name=link::dial_budget::admission::a_remote_directory_can_open_while_metadata_reads_are_stalled
@@ -55,3 +55,21 @@ jobs:
           fi
           tail -30 "$log"
           grep -F 'test result: ok. 1 passed; 0 failed' "$log"
+
+      - name: Check nearby dial, relay selection and cancellation contracts
+        run: cargo test --locked -p khor-node --lib link::dial_budget -- --test-threads=4
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22.19.0'
+      - run: npm ci --prefix apps/gui
+      - run: npm run test:types --prefix apps/gui
+      - run: npm run test:unit --prefix apps/gui
+      - run: npm run build --prefix apps/gui
