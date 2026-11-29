@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 5
+          fetch-depth: 12
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.95.0
       - name: Prepare exact baseline with only the regression test
@@ -56,6 +56,12 @@ jobs:
           tail -30 "$log"
           grep -F 'test result: ok. 1 passed; 0 failed' "$log"
 
+      - name: Enable unprivileged namespaces for isolated cancellation tests
+        run: |
+          if ! unshare --user --map-root-user --net true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            unshare --user --map-root-user --net true
+          fi
       - name: Check nearby dial, relay selection and cancellation contracts
         run: cargo test --locked -p khor-node --lib link::dial_budget -- --test-threads=4
 
@@ -95,14 +101,16 @@ jobs:
           fi
           sudo apt-get update -qq
           sudo apt-get install -y -qq nftables conntrack tcpdump tmux
+      - name: Verify the runner keeps its paths under an explicit root
+        run: python3 scripts/tests/test_netlab.py
       - name: Exercise first foreground directory read after an idle relay
-        run: NETLAB_RUN_DIR="$RUNNER_TEMP/khor-topology" sh scripts/netlab.sh p8_alpha_phase0 --ignored
+        run: NETLAB_ROOT="$RUNNER_TEMP/khor-topology" sh scripts/netlab.sh p8_alpha_phase0 --ignored
       - name: Keep forty directory reads working across a silently stalled relay TCP flow
-        run: NETLAB_RUN_DIR="$RUNNER_TEMP/khor-topology" sh scripts/netlab.sh c1_real_reads_continue_when_the_active_relay_tcp_flow_is_silent --ignored
+        run: NETLAB_ROOT="$RUNNER_TEMP/khor-topology" sh scripts/netlab.sh c1_real_reads_continue_when_the_active_relay_tcp_flow_is_silent --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: netlab-topology
-          path: ${{ runner.temp }}/khor-topology
+          path: ${{ runner.temp }}/khor-topology/runs
           if-no-files-found: warn
           retention-days: 7
