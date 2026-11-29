@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 120
     environment: apple-testflight
     env:
-      SOURCE: 50e3a87322f51e97692ddb123575b8a12d6c5bdf
+      SOURCE: 2819be632aa370ff0c65676c8ca16341de18cc2c
       CARGO_BUILD_JOBS: '3'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -37,8 +37,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          gh api 'repos/colehank/khor/actions/runs/46225782138' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
-          printf '%s\tpush\t.github/workflows/verify-ios-stream-admission.yml\tsuccess\n' 5a08c03e6430cc7cb919430c85dfa317bc7d67bf > "$RUNNER_TEMP/expected-verification"
+          gh api 'repos/colehank/khor/actions/runs/46253123251' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
+          printf '%s\tpush\t.github/workflows/verify-ios-foreground-relay-stages.yml\tsuccess\n' bcb1328f3189e032589445d04b89545530f775c8 > "$RUNNER_TEMP/expected-verification"
           cmp "$RUNNER_TEMP/expected-verification" "$RUNNER_TEMP/ios-verification"
           python3 scripts/release_manifest.py build-env
           sudo xcode-select -s /Applications/Xcode_26.5.app
