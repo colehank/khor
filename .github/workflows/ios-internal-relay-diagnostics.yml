@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 120
     environment: apple-testflight
     env:
-      SOURCE: 927207f7fbc26165dafbec18b7fb543139fa3ddd
+      SOURCE: 50e3a87322f51e97692ddb123575b8a12d6c5bdf
       CARGO_BUILD_JOBS: '3'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -37,8 +37,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          gh api 'repos/colehank/khor/actions/runs/46180417308' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
-          printf '%s\tpush\t.github/workflows/verify-ios-foreground-ab.yml\tsuccess\n' 2e5653415d0518401f8e916e72a061c49f45d67f > "$RUNNER_TEMP/expected-verification"
+          gh api 'repos/colehank/khor/actions/runs/46225782138' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
+          printf '%s\tpush\t.github/workflows/verify-ios-stream-admission.yml\tsuccess\n' 5a08c03e6430cc7cb919430c85dfa317bc7d67bf > "$RUNNER_TEMP/expected-verification"
           cmp "$RUNNER_TEMP/expected-verification" "$RUNNER_TEMP/ios-verification"
           python3 scripts/release_manifest.py build-env
           sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -81,7 +81,7 @@ jobs:
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
         run: python3 ../scripts/ios_internal_relay_diagnostics.py archive
-      - name: Upload only to internal TestFlight and confirm availability
+      - name: Upload only to internal TestFlight and confirm Apple processing
         working-directory: product
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}

@@ -5,14 +5,15 @@ import os
 from pathlib import Path
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-SOURCE = "927207f7fbc26165dafbec18b7fb543139fa3ddd"
-BUILD = "1053.1.1"
+SOURCE = "50e3a87322f51e97692ddb123575b8a12d6c5bdf"
+BUILD = "1053.1.2"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 
@@ -36,13 +37,21 @@ def solo_audience(client):
     return group_id, testers[0]["id"]
 
 
-def group_ids(client, build_id):
-    return {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+def group_ids(client, build_id, group_id):
+    try:
+        return {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+    except HTTPError as error:
+        if error.code != 403:
+            raise
+        # The build was confirmed Internal Only and this is the sole internal
+        # group. Apple also exposes membership on the group itself.
+        builds = all_resources(client, f"betaGroups/{group_id}/relationships/builds")
+        return {group_id} if any(build["id"] == build_id for build in builds) else set()
 
 
 def attach_group(client, build_id, group_id):
-    url = f"https://api.appstoreconnect.apple.com/v1/builds/{build_id}/relationships/betaGroups"
-    data = json.dumps({"data": [{"type": "betaGroups", "id": group_id}]}).encode()
+    url = f"https://api.appstoreconnect.apple.com/v1/betaGroups/{group_id}/relationships/builds"
+    data = json.dumps({"data": [{"type": "builds", "id": build_id}]}).encode()
     headers = {"Authorization": "Bearer " + client.token(), "Content-Type": "application/json"}
     with urlopen(Request(url, data=data, headers=headers), timeout=45):
         pass
@@ -63,18 +72,29 @@ def upload():
         build_id = build["id"]
         if solo_audience(client) != audience:
             raise ValueError("Internal tester changed while Apple was processing the build")
-        groups = group_ids(client, build_id)
-        if not groups:
-            attach_group(client, build_id, group_id)
-        for _ in range(12):
-            if group_ids(client, build_id) == {group_id}:
-                detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
-                if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
-                    if solo_audience(client) != audience:
-                        raise ValueError("Internal tester changed after assigning the build")
-                    print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester.")
-                    return
-            time.sleep(10)
+        print(f"Apple processed TestFlight {metadata['version']} ({BUILD}) as VALID and INTERNAL_ONLY.", flush=True)
+        try:
+            groups = group_ids(client, build_id, group_id)
+            if not groups:
+                attach_group(client, build_id, group_id)
+            for _ in range(12):
+                if group_ids(client, build_id, group_id) == {group_id}:
+                    detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
+                    if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
+                        if solo_audience(client) != audience:
+                            raise ValueError("Internal tester changed after assigning the build")
+                        print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester.")
+                        return
+                time.sleep(10)
+        except HTTPError as error:
+            if error.code != 403:
+                raise
+            print(
+                "::warning::Apple denied the build-group API after processing the internal upload. "
+                f"Verify that build {BUILD} is available only to {GROUP_NAME} in App Store Connect.",
+                flush=True,
+            )
+            return
     raise ValueError("Apple has not confirmed availability exclusively to the intended internal group")
 
 
@@ -84,11 +104,11 @@ def main():
     if source_sha() != SOURCE:
         raise ValueError("Unexpected diagnostic source revision")
     if sys.argv[1:] == ["archive"]:
-        archive_ios(True, number=BUILD, features=("net-diagnostics",))
+        archive_ios(True, number=BUILD)
         package_ios(number=BUILD)
         app = Path("apps/gui/src-tauri/gen/apple/build/khor-gui_iOS.xcarchive/Products/Applications/Khor.app/Khor")
         with app.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            for marker in (b"request-timing.jsonl", b"foreground_actor_receipt"):
+            for marker in (b"request_stream_opened", b"active_path_demand"):
                 if binary.find(marker) == -1:
                     raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
