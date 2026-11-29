@@ -406,6 +406,7 @@ struct HopGeneration {
 pub(crate) enum RequestClass {
     Interactive,
     Ordinary,
+    RelayRecovery,
 }
 
 /// Every wire this node holds, and the counters behind `khor doctor`'s
@@ -767,6 +768,7 @@ impl Wires {
         let limit = match class {
             RequestClass::Interactive => 8,
             RequestClass::Ordinary => 16,
+            RequestClass::RelayRecovery => 1,
         };
         let gate = Arc::new(tokio::sync::Semaphore::new(limit));
         slots.insert(key, Arc::downgrade(&gate));

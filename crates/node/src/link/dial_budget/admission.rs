@@ -159,3 +159,144 @@ async fn a_remote_directory_can_open_while_metadata_reads_are_stalled() {
     ));
     background.abort_all();
 }
+
+async fn relay_directory_fixture(
+    stream_credit: u32,
+) -> (
+    iroh_relay::server::Server,
+    iroh::Endpoint,
+    iroh::Endpoint,
+    String,
+) {
+    use iroh::endpoint::{QuicTransportConfig, RelayMode, VarInt};
+    use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let relay_url = url.parse::<iroh::RelayUrl>().unwrap();
+    let mode = RelayMode::Custom(
+        [std::sync::Arc::new(iroh::RelayConfig::from(relay_url))]
+            .into_iter()
+            .collect(),
+    );
+    let endpoint = |credit| {
+        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(mode.clone())
+            .alpns(vec![ALPN.to_vec()])
+            .clear_ip_transports()
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .max_concurrent_bidi_streams(VarInt::from_u32(credit))
+                    .build(),
+            )
+    };
+    let client = endpoint(8).bind().await.unwrap();
+    let server = endpoint(stream_credit).bind().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(client.online(), server.online());
+    })
+    .await
+    .unwrap();
+    (relay, client, server, url)
+}
+
+async fn reply_to_directory(
+    mut send: iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+    delay: Duration,
+) {
+    let frame = recv.read_to_end(MAX_FRAME).await.unwrap();
+    let Request::Ls { path } = proto::question(&frame).unwrap() else {
+        panic!("expected a directory request");
+    };
+    tokio::time::sleep(delay).await;
+    let response = proto::encode(&Response::Dir {
+        path,
+        entries: Vec::new(),
+        truncated: false,
+    })
+    .unwrap();
+    send.write_all(&response).await.unwrap();
+    send.finish().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_with_no_stream_credit_recovers_over_the_same_relay() {
+    let (_relay, client, server, url) = relay_directory_fixture(0).await;
+    let (_root, node, peer, _unused) = fixture_on_relay(server.id().to_string(), &url).await;
+    let (line, original) = tokio::join!(
+        node.line_to(&client, &peer, wires::Proto::Main),
+        accept(&server),
+    );
+    let line = line.map_err(|e| unreached_words(&peer.name, e)).unwrap();
+    assert!(
+        line.conn
+            .paths()
+            .iter()
+            .any(|p| p.is_relay() && p.is_selected())
+    );
+
+    let (answer, served) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_secs(7),
+            node.ls_with(&client, &peer.name, "/foreground"),
+        ),
+        tokio::time::timeout(Duration::from_secs(7), async {
+            let retry = accept(&server).await;
+            retry.set_max_concurrent_bi_streams(iroh::endpoint::VarInt::from_u32(1));
+            let (send, recv) = retry.accept_bi().await.unwrap();
+            reply_to_directory(send, recv, Duration::ZERO).await;
+            retry.closed().await;
+        }),
+    );
+    assert_eq!(
+        answer.expect("the cached relay wire is stuck").unwrap().0,
+        "/foreground"
+    );
+    served.unwrap();
+    assert!(original.close_reason().is_none());
+    assert_eq!(
+        node.wires
+            .live(&peer.id, wires::Proto::Main)
+            .unwrap()
+            .stable_id(),
+        line.conn.stable_id()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_directory_is_not_replayed_while_the_relay_is_healthy() {
+    let (_relay, client, server, url) = relay_directory_fixture(1).await;
+    let (_root, node, peer, _unused) = fixture_on_relay(server.id().to_string(), &url).await;
+    let (line, original) = tokio::join!(
+        node.line_to(&client, &peer, wires::Proto::Main),
+        accept(&server),
+    );
+    let line = line.map_err(|e| unreached_words(&peer.name, e)).unwrap();
+    assert!(
+        line.conn
+            .paths()
+            .iter()
+            .any(|p| p.is_relay() && p.is_selected())
+    );
+
+    let server_reply = async {
+        let (send, recv) = original.accept_bi().await.unwrap();
+        reply_to_directory(send, recv, Duration::from_secs(3)).await;
+    };
+    let (answer, (), retry) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_secs(7),
+            node.ls_with(&client, &peer.name, "/slow")
+        ),
+        server_reply,
+        tokio::time::timeout(Duration::from_secs(4), server.accept()),
+    );
+    assert_eq!(answer.unwrap().unwrap().0, "/slow");
+    assert!(
+        retry.is_err(),
+        "a slow application reply must keep its original stream"
+    );
+}

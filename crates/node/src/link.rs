@@ -3800,7 +3800,7 @@ impl Node {
     /// skip the retirement, so a dead wire was handed out again for
     /// 100 s of 29.5 s hangs.
     pub(crate) async fn exchange_on(&self, line: &Line, req: &Request) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, None, crate::deadline::current())
+        self.exchange_on_inner(line, req, None, crate::deadline::current(), None)
             .await
     }
 
@@ -3810,7 +3810,7 @@ impl Node {
         req: &Request,
         attempt: &mut DocAttempt,
     ) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current())
+        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current(), None)
             .await
     }
 
@@ -3820,6 +3820,7 @@ impl Node {
         req: &Request,
         attempt: Option<&mut DocAttempt>,
         by: Option<tokio::time::Instant>,
+        relay_stalled: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<Response, Miss> {
         let budget = wires::budget_for(req.budget(), &line.conn);
         let queued = tokio::time::Instant::now();
@@ -3870,6 +3871,7 @@ impl Node {
                 attempt,
                 Some(&guard),
                 endpoint.as_deref().map(|ep| (ep, self)),
+                relay_stalled,
             ),
         )
         .await
@@ -3957,7 +3959,62 @@ impl Node {
         line: &Line,
         by: tokio::time::Instant,
     ) -> Result<Response, String> {
-        match self.exchange_on_inner(line, req, None, Some(by)).await {
+        let recovery = matches!(req, Request::Ls { .. } | Request::SatLs { .. })
+            && crate::journal::by_now() == crate::journal::By::Ask
+            && line
+                .conn
+                .paths()
+                .iter()
+                .any(|path| path.is_selected() && path.is_relay())
+            && self
+                .wires
+                .live(&line.id, line.proto)
+                .is_some_and(|active| active.stable_id() == line.conn.stable_id());
+        let (stalled, receiver) = if recovery {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        let request = self.exchange_on_inner(line, req, None, Some(by), stalled);
+        tokio::pin!(request);
+        let result = match receiver {
+            Some(receiver) => tokio::select! {
+                biased;
+                outcome = &mut request => outcome,
+                Ok(()) = receiver => {
+                    let gate = self.wires.request_slots(&d.id, wires::RequestClass::RelayRecovery);
+                    if let Ok(_permit) = gate.try_acquire_owned() {
+                        // Keep the shared wire and its other operations alive.
+                        // Both requests retain the original caller deadline.
+                        khor_net::carry::observe_lifecycle(&d.id, "relay_read_retry", || {
+                            serde_json::json!({
+                                "wire": line.conn.stable_id(),
+                                "connection_tag": connection_trace_tag(&line.conn),
+                                "reason": "request_not_acknowledged",
+                                "threshold_ms": RELAY_READ_RECOVERY_AFTER.as_millis(),
+                            })
+                        });
+                        let retry = self.retry_stalled_relay_read(ep, d, req, by);
+                        tokio::pin!(retry);
+                        return tokio::select! {
+                            biased;
+                            outcome = &mut request => match outcome {
+                                Ok(reply) => Ok(reply),
+                                Err(original) => retry.await.or_else(|_| Err(original.words())),
+                            },
+                            outcome = &mut retry => match outcome {
+                                Ok(reply) => Ok(reply),
+                                Err(_) => request.await.map_err(Miss::words),
+                            },
+                        };
+                    }
+                    request.await
+                },
+            },
+            None => request.await,
+        };
+        match result {
             Err(Miss::Unreached(_)) if req.is_reading() => {
                 if crate::deadline::expired(Some(by)) {
                     return Err(unreached_words(&d.name, DialFailure::CallerExpired));
@@ -3970,12 +4027,35 @@ impl Node {
                     .line_to_by(ep, d, wires::Proto::Main, Some(by.into_std()))
                     .await
                     .map_err(|e| unreached_words(&d.name, e))?;
-                self.exchange_on_inner(&line, req, None, Some(by))
+                self.exchange_on_inner(&line, req, None, Some(by), None)
                     .await
                     .map_err(Miss::words)
             }
             other => other.map_err(Miss::words),
         }
+    }
+
+    async fn retry_stalled_relay_read(
+        &self,
+        ep: &iroh::Endpoint,
+        d: &DeviceInfo,
+        req: &Request,
+        by: tokio::time::Instant,
+    ) -> Result<Response, ()> {
+        self.wires
+            .counts
+            .reads_retried
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let isolated = crate::deadline::wait(
+            Some(by),
+            self.transfer_line_within(ep, d, Duration::from_secs(5)),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+        self.exchange_on_inner(&isolated.0, req, None, Some(by), None)
+            .await
+            .map_err(|_| ())
     }
 
     fn pull_peer(
@@ -14059,6 +14139,7 @@ impl Miss {
 
 /// How often an exchange looks at whether its wire has been heard.
 const LIVENESS_BEAT: Duration = Duration::from_millis(250);
+const RELAY_READ_RECOVERY_AFTER: Duration = Duration::from_secs(2);
 
 /// Local receipt for one Doc attempt; no wire field or transport retry.
 #[derive(Default)]
@@ -14095,7 +14176,7 @@ async fn exchange(
 ) -> Result<Response, Miss> {
     crate::deadline::wait(
         crate::deadline::current(),
-        exchange_inner(conn, who, req, budget, None, None, None),
+        exchange_inner(conn, who, req, budget, None, None, None, None),
     )
     .await
     .map_err(|_| Miss::CallerExpired)?
@@ -14221,6 +14302,7 @@ async fn exchange_inner(
     mut attempt: Option<&mut DocAttempt>,
     owner: Option<&RetireUnheard<'_>>,
     resident: Option<(&iroh::Endpoint, &Node)>,
+    mut relay_stalled: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Result<Response, Miss> {
     let frame = proto::encode_request(req).map_err(Miss::Garbled)?;
     if let Some(attempt) = attempt.as_deref_mut() {
@@ -14228,6 +14310,8 @@ async fn exchange_inner(
     }
     let sent = tokio::time::Instant::now();
     let stream_opened = std::sync::atomic::AtomicBool::new(false);
+    let request_acknowledged = std::sync::atomic::AtomicBool::new(false);
+    let watch_ack = relay_stalled.is_some();
     let mut count = wires::heard_count(conn);
     let mut heard: Option<tokio::time::Instant> = None;
     let mut relay_checked = false;
@@ -14274,10 +14358,25 @@ async fn exchange_inner(
                 })
             });
         }
-        let bytes = recv
-            .read_to_end(MAX_FRAME)
-            .await
-            .map_err(|e| lost(msg::no_answer(e)))?;
+        let reply = recv.read_to_end(MAX_FRAME);
+        tokio::pin!(reply);
+        let bytes = if watch_ack {
+            tokio::select! {
+                biased;
+                result = &mut reply => result,
+                confirmed = send.stopped() => {
+                    // The peer has acknowledged this stream or explicitly
+                    // stopped it. Neither calls for replay on a second wire.
+                    if confirmed.is_ok() {
+                        request_acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    reply.await
+                },
+            }
+        } else {
+            reply.await
+        }
+        .map_err(|e| lost(msg::no_answer(e)))?;
         let response = match attempt.as_deref_mut() {
             Some(attempt) => proto::answer_doc_observed(&bytes, &mut attempt.response_body),
             None => proto::answer(&bytes),
@@ -14325,6 +14424,18 @@ async fn exchange_inner(
                 // the same stream is waiting. Keep slow peer work separate
                 // from delayed or unacknowledged transport packets.
                 let waited = now.duration_since(sent);
+                if waited >= RELAY_READ_RECOVERY_AFTER
+                    && !request_acknowledged.load(std::sync::atomic::Ordering::Relaxed)
+                    && relay_stalled.is_some()
+                    && conn.paths().iter().any(|path| path.is_selected() && path.is_relay())
+                {
+                    // This deadline is for the individual safe read. A
+                    // slow handshake's RTT must not extend it, and another
+                    // stream's ACK must not satisfy it.
+                    if let Some(stalled) = relay_stalled.take() {
+                        let _ = stalled.send(());
+                    }
+                }
                 if (!relay_compared || !route_compared)
                     && waited >= crate::tunnel::RELAY_DEMAND_AFTER
                     && let Some((endpoint, node)) = resident
@@ -15166,11 +15277,18 @@ mod dial_budget {
     }
 
     async fn fixture_for(peer_id: String) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
+        fixture_on_relay(peer_id, "http://127.0.0.1:9").await
+    }
+
+    async fn fixture_on_relay(
+        peer_id: String,
+        relay: &str,
+    ) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".khor")).unwrap();
         std::fs::write(
             root.path().join(".khor/relays.json"),
-            r#"{"relays":[{"url":"http://127.0.0.1:9"}],"only_mine":true}"#,
+            serde_json::json!({"relays":[{"url":relay}],"only_mine":true}).to_string(),
         )
         .unwrap();
         let node = Node::open_hosting(root.path().to_path_buf(), "budget", false).unwrap();
