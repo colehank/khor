@@ -39,22 +39,38 @@ def solo_audience(client):
 
 def group_ids(client, build_id, group_id):
     try:
-        return {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+        groups = {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+        if groups:
+            return groups
     except HTTPError as error:
         if error.code != 403:
             raise
-        # The build was confirmed Internal Only and this is the sole internal
-        # group. Apple also exposes membership on the group itself.
-        builds = all_resources(client, f"betaGroups/{group_id}/relationships/builds")
-        return {group_id} if any(build["id"] == build_id for build in builds) else set()
+    # An Internal Only build can only belong to internal groups. The group
+    # relationship can show the build even when the build relationship is empty.
+    builds = all_resources(client, f"betaGroups/{group_id}/relationships/builds")
+    return {group_id} if any(build["id"] == build_id for build in builds) else set()
 
 
-def attach_group(client, build_id, group_id):
-    url = f"https://api.appstoreconnect.apple.com/v1/betaGroups/{group_id}/relationships/builds"
-    data = json.dumps({"data": [{"type": "builds", "id": build_id}]}).encode()
+def add_relationship(client, path, resource_type, resource_id):
+    url = f"https://api.appstoreconnect.apple.com/v1/{path}"
+    data = json.dumps({"data": [{"type": resource_type, "id": resource_id}]}).encode()
     headers = {"Authorization": "Bearer " + client.token(), "Content-Type": "application/json"}
     with urlopen(Request(url, data=data, headers=headers), timeout=45):
         pass
+
+
+def attach_group(client, build_id, group_id):
+    try:
+        add_relationship(client, f"betaGroups/{group_id}/relationships/builds", "builds", build_id)
+    except HTTPError as error:
+        if error.code not in {403, 409, 422}:
+            raise
+        groups = group_ids(client, build_id, group_id)
+        if groups == {group_id}:
+            return
+        if groups:
+            raise ValueError("Apple reported an unexpected testing group") from error
+        add_relationship(client, f"builds/{build_id}/relationships/betaGroups", "betaGroups", group_id)
 
 
 def upload():
@@ -73,29 +89,27 @@ def upload():
         if solo_audience(client) != audience:
             raise ValueError("Internal tester changed while Apple was processing the build")
         print(f"Apple processed TestFlight {metadata['version']} ({BUILD}) as VALID and INTERNAL_ONLY.", flush=True)
-        try:
-            groups = group_ids(client, build_id, group_id)
-            if not groups:
+        assignment_error = None
+        if not group_ids(client, build_id, group_id):
+            try:
                 attach_group(client, build_id, group_id)
-            for _ in range(12):
-                if group_ids(client, build_id, group_id) == {group_id}:
-                    detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
-                    if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
-                        if solo_audience(client) != audience:
-                            raise ValueError("Internal tester changed after assigning the build")
-                        print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester.")
-                        return
-                time.sleep(10)
-        except HTTPError as error:
-            if error.code != 403:
-                raise
-            print(
-                "::warning::Apple denied the build-group API after processing the internal upload. "
-                f"Verify that build {BUILD} is available only to {GROUP_NAME} in App Store Connect.",
-                flush=True,
-            )
-            return
-    raise ValueError("Apple has not confirmed availability exclusively to the intended internal group")
+            except HTTPError as error:
+                if error.code not in {403, 409, 422}:
+                    raise
+                assignment_error = error
+        for _ in range(12):
+            groups = group_ids(client, build_id, group_id)
+            if groups and groups != {group_id}:
+                raise ValueError("Apple reported an unexpected testing group")
+            if groups == {group_id}:
+                detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
+                if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
+                    if solo_audience(client) != audience:
+                        raise ValueError("Internal tester changed after assigning the build")
+                    print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester.")
+                    return
+            time.sleep(10)
+    raise ValueError("Apple has not confirmed availability exclusively to the intended internal group") from assignment_error
 
 
 def main():
