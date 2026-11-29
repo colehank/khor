@@ -401,6 +401,13 @@ struct HopGeneration {
     changed_at: Option<Instant>,
 }
 
+/// Requests that need a slot while the same peer's ordinary work is pending.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RequestClass {
+    Interactive,
+    Ordinary,
+}
+
 /// Every wire this node holds, and the counters behind `khor doctor`'s
 /// account of them.
 #[derive(Default)]
@@ -411,6 +418,7 @@ pub(crate) struct Wires {
     slots: Mutex<HashMap<(String, Proto), Slot>>,
     dialing: Mutex<HashMap<(String, Proto), DialLock>>,
     pending_dials: Mutex<HashMap<String, std::sync::Weak<PendingDialState>>>,
+    request_slots: Mutex<HashMap<(String, RequestClass), std::sync::Weak<tokio::sync::Semaphore>>>,
     /// Coalesces foreground path probes requested by simultaneous streams.
     route_demands: Mutex<HashMap<iroh::EndpointId, Instant>>,
     directory_recoveries: Mutex<HashSet<iroh::EndpointId>>,
@@ -756,6 +764,29 @@ impl Wires {
                         .as_ref()
                         .is_some_and(|conn| conn.close_reason().is_none())
             })
+    }
+
+    /// Admission follows this peer between successive held Main wires.
+    /// Keep both classes below the peer's normal 32 request seats and leave
+    /// room for other users of the QUIC connection.
+    pub(crate) fn request_slots(
+        &self,
+        id: &str,
+        class: RequestClass,
+    ) -> Arc<tokio::sync::Semaphore> {
+        let mut slots = self.request_slots.lock().unwrap_or_else(|p| p.into_inner());
+        let key = (id.to_owned(), class);
+        if let Some(present) = slots.get(&key).and_then(std::sync::Weak::upgrade) {
+            return present;
+        }
+        slots.retain(|_, gate| gate.strong_count() != 0);
+        let limit = match class {
+            RequestClass::Interactive => 8,
+            RequestClass::Ordinary => 16,
+        };
+        let gate = Arc::new(tokio::sync::Semaphore::new(limit));
+        slots.insert(key, Arc::downgrade(&gate));
+        gate
     }
 
     pub(crate) fn begin_route_demand(&self, peer: iroh::EndpointId) -> bool {
