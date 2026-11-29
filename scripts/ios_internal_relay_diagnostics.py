@@ -37,13 +37,21 @@ def solo_audience(client):
     return group_id, testers[0]["id"]
 
 
-def group_ids(client, build_id):
-    return {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+def group_ids(client, build_id, group_id):
+    try:
+        return {group["id"] for group in all_resources(client, f"builds/{build_id}/relationships/betaGroups")}
+    except HTTPError as error:
+        if error.code != 403:
+            raise
+        # The build was confirmed Internal Only and this is the sole internal
+        # group. Apple also exposes membership on the group itself.
+        builds = all_resources(client, f"betaGroups/{group_id}/relationships/builds")
+        return {group_id} if any(build["id"] == build_id for build in builds) else set()
 
 
 def attach_group(client, build_id, group_id):
-    url = f"https://api.appstoreconnect.apple.com/v1/builds/{build_id}/relationships/betaGroups"
-    data = json.dumps({"data": [{"type": "betaGroups", "id": group_id}]}).encode()
+    url = f"https://api.appstoreconnect.apple.com/v1/betaGroups/{group_id}/relationships/builds"
+    data = json.dumps({"data": [{"type": "builds", "id": build_id}]}).encode()
     headers = {"Authorization": "Bearer " + client.token(), "Content-Type": "application/json"}
     with urlopen(Request(url, data=data, headers=headers), timeout=45):
         pass
@@ -66,11 +74,11 @@ def upload():
             raise ValueError("Internal tester changed while Apple was processing the build")
         print(f"Apple processed TestFlight {metadata['version']} ({BUILD}) as VALID and INTERNAL_ONLY.", flush=True)
         try:
-            groups = group_ids(client, build_id)
+            groups = group_ids(client, build_id, group_id)
             if not groups:
                 attach_group(client, build_id, group_id)
             for _ in range(12):
-                if group_ids(client, build_id) == {group_id}:
+                if group_ids(client, build_id, group_id) == {group_id}:
                     detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
                     if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
                         if solo_audience(client) != audience:
