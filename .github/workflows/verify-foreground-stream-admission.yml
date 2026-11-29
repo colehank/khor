@@ -1,0 +1,57 @@
+name: Verify foreground stream admission
+
+on:
+  push:
+    branches: [verify/foreground-stream-admission-20261129]
+
+permissions:
+  contents: read
+
+jobs:
+  before-after:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Prepare exact baseline with only the regression test
+        run: |
+          base=1848839f52bd9a13f1cb071ebaf25b0f1c67c0c6
+          test "$(git rev-parse HEAD^)" = "$base"
+          for path in crates/node/src/link.rs crates/node/src/wires.rs; do
+            git show "$base:$path" > "$path"
+          done
+          sed -i '/^    mod cached_quotas;/i\    mod admission;' crates/node/src/link.rs
+          mkdir -p apps/gui/dist/assets
+          printf '%s\n' '// native regression' > apps/gui/dist/assets/index-netlab.js
+          printf '%s\n' '<!doctype html><script type="module" src="/assets/index-netlab.js"></script>' > apps/gui/dist/index.html
+      - name: Confirm the original code times out with metadata streams held
+        run: |
+          log="$RUNNER_TEMP/admission-red.log"
+          test_name=link::dial_budget::admission::a_remote_directory_can_open_while_metadata_reads_are_stalled
+          if cargo test --locked -p khor-node --lib "$test_name" -- --exact --nocapture > "$log" 2>&1; then
+            tail -50 "$log"
+            exit 1
+          fi
+          tail -80 "$log"
+          grep -F 'running 1 test' "$log"
+          grep -F 'active metadata reads must leave room to open a directory: Elapsed' "$log"
+      - name: Confirm the same directory opens with the candidate
+        run: |
+          git checkout HEAD -- crates/node/src/link.rs crates/node/src/wires.rs
+          test_name=link::dial_budget::admission::a_remote_directory_can_open_while_metadata_reads_are_stalled
+          log="$RUNNER_TEMP/admission-green.log"
+          if ! cargo test --locked -p khor-node --lib "$test_name" -- --exact --nocapture > "$log" 2>&1; then
+            tail -80 "$log"
+            exit 1
+          fi
+          tail -30 "$log"
+          grep -F 'test result: ok. 1 passed; 0 failed' "$log"

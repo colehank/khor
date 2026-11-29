@@ -3821,8 +3821,22 @@ impl Node {
         attempt: Option<&mut DocAttempt>,
         by: Option<tokio::time::Instant>,
     ) -> Result<Response, Miss> {
-        let mut guard = RetireUnheard::new(&self.wires, line);
         let budget = wires::budget_for(req.budget(), &line.conn);
+        let queued = tokio::time::Instant::now();
+        let end = queued + budget;
+        let by = crate::deadline::earlier(by);
+        let admit_by = by.map_or(end, |by| by.min(end));
+        let gate = self.wires.request_slots(&line.id, request_class(req));
+        let _permit = crate::deadline::wait(Some(admit_by), gate.acquire_owned())
+            .await
+            .map_err(|_| Miss::CallerExpired)?
+            .expect("the node does not close its request semaphore");
+        let budget = budget.saturating_sub(queued.elapsed());
+        if budget.is_zero() {
+            return Err(Miss::CallerExpired);
+        }
+        // Time spent in the local queue says nothing about the peer's wire.
+        let mut guard = RetireUnheard::new(&self.wires, line);
         let endpoint = self.ears.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let out = crate::deadline::wait(
             by,
@@ -14065,6 +14079,22 @@ async fn exchange(
     .map_err(|_| Miss::CallerExpired)?
 }
 
+fn request_class(req: &Request) -> wires::RequestClass {
+    match req {
+        Request::Ls { .. }
+        | Request::SatLs { .. }
+        | Request::Open { .. }
+        | Request::OpenOnce { .. }
+        | Request::OpenAgent { .. }
+        | Request::OpenAgentOnce { .. }
+        | Request::OpenShellOnce { .. }
+        | Request::OpenTerminalOnce { .. }
+        | Request::NewShellRun { .. }
+        | Request::Reach { .. } => wires::RequestClass::Interactive,
+        _ => wires::RequestClass::Ordinary,
+    }
+}
+
 fn observed_operation(req: &Request) -> Option<&'static str> {
     match req {
         Request::Ls { .. } | Request::SatLs { .. } => Some("directory"),
@@ -15085,6 +15115,7 @@ impl Node {
 mod dial_budget {
     use super::*;
 
+    mod admission;
     mod cached_quotas;
     mod initial_custom;
     mod peer_contact;
