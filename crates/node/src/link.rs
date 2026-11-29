@@ -971,6 +971,12 @@ pub async fn resting(root: &std::path::Path) -> Option<bool> {
     answer_rx.await.ok()
 }
 
+/// Starts the bounded local trace used by the internal iPhone diagnostic build.
+#[cfg(target_os = "ios")]
+pub fn start_mobile_request_timing(root: &std::path::Path) -> std::io::Result<()> {
+    khor_net::request_timing::start(&root.join(".khor/relay-request-timing.jsonl"))
+}
+
 /// Closes the endpoint under the resumable serve on `root` and leaves
 /// it closed — **what a suspension does to a phone's ears**, done on
 /// purpose so a test can prove [`resume`] cures it (`tests/resume.rs`).
@@ -10454,6 +10460,10 @@ impl Node {
         machine: &str,
         path: &str,
     ) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
+        let began = std::time::Instant::now();
+        khor_net::carry::observe_lifecycle(machine, "directory_local_started", || {
+            serde_json::json!({})
+        });
         // `""` is this machine, the spelling every other verb takes
         // (`resolve_or_here`); through `resolve` alone it was refused as
         // 「这个机器名进不了路径」 — the directory picker's 本机 row
@@ -10464,6 +10474,11 @@ impl Node {
         }
         let all = self.routing_devices().await?;
         let target = Self::resolve_device(&all, machine)?;
+        khor_net::carry::observe_lifecycle(
+            &target.id,
+            "directory_peer_resolved",
+            || serde_json::json!({"elapsed_us":began.elapsed().as_micros()}),
+        );
         if crate::device_id_from_hex(&target.id)? == self.device() {
             let (at, entries, truncated) = self.list_here(path).await?;
             return Ok((at.display().to_string(), entries, truncated));
@@ -14311,7 +14326,9 @@ async fn exchange_inner(
     let sent = tokio::time::Instant::now();
     let stream_opened = std::sync::atomic::AtomicBool::new(false);
     let request_acknowledged = std::sync::atomic::AtomicBool::new(false);
-    let watch_ack = relay_stalled.is_some();
+    let watch_ack = relay_stalled.is_some()
+        || (khor_net::request_timing::enabled()
+            && matches!(req, Request::Ls { .. } | Request::SatLs { .. }));
     let mut count = wires::heard_count(conn);
     let mut heard: Option<tokio::time::Instant> = None;
     let mut relay_checked = false;
@@ -14369,6 +14386,16 @@ async fn exchange_inner(
                     // stopped it. Neither calls for replay on a second wire.
                     if confirmed.is_ok() {
                         request_acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if matches!(req, Request::Ls { .. } | Request::SatLs { .. }) {
+                            khor_net::carry::observe_lifecycle(conn.remote_id(), "request_acknowledged", || {
+                                serde_json::json!({
+                                    "wire":conn.stable_id(), "stream":send.id().to_string(),
+                                    "connection_tag":connection_trace_tag(conn),
+                                    "elapsed_us":sent.elapsed().as_micros(),
+                                    "outcome":if matches!(confirmed, Ok(None)) {"received"} else {"stopped"},
+                                })
+                            });
+                        }
                     }
                     reply.await
                 },

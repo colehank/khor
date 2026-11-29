@@ -135,19 +135,33 @@ pub fn observe_lifecycle(
     phase: &str,
     details: impl FnOnce() -> serde_json::Value,
 ) {
-    if std::env::var_os("KHOR_NET_DIAGNOSTICS").is_none() {
+    let stderr = std::env::var_os("KHOR_NET_DIAGNOSTICS").is_some();
+    let writer = crate::request_timing::for_phase(phase);
+    if !stderr && writer.is_none() {
         return;
     }
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    eprintln!(
-        "[khor-carried-lifecycle] {}",
-        serde_json::json!({
-            "schema": 1, "at": at, "pid": std::process::id(),
-            "peer": peer.to_string(), "phase": phase, "details": details(),
-        })
-    );
+    let details = details();
+    let writer = writer.filter(|_| {
+        !matches!(phase, "request_stream_opened" | "request_dispatched")
+            || details.get("operation").and_then(serde_json::Value::as_str) == Some("directory")
+    });
+    if !stderr && writer.is_none() {
+        return;
+    }
+    let record = serde_json::json!({
+        "schema": 1, "at": at, "pid": std::process::id(),
+        "mono_us": crate::request_timing::monotonic_us(),
+        "peer": peer.to_string(), "phase": phase, "details": details,
+    });
+    if stderr {
+        eprintln!("[khor-carried-lifecycle] {record}");
+    }
+    if let Some(writer) = writer {
+        let _ = writer.try_send(record);
+    }
 }
 
 impl Links {

@@ -5722,6 +5722,10 @@ pub fn run() {
     // command's, reads the kept answer instead of queueing onto main.
     #[cfg(target_os = "ios")]
     let _ = khor_node::hardware::fingerprint();
+    #[cfg(all(target_os = "ios", feature = "net-diagnostics"))]
+    if let Err(error) = khor_node::link::start_mobile_request_timing(&Node::root_from_env()) {
+        eprintln!("khor request timing: {error}");
+    }
 
     // The app embeds serve — the desktop is a full node, not a client
     // (one mesh, no client/server split). Running `khor serve` on the
