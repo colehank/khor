@@ -12,8 +12,8 @@ from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-SOURCE = "50e3a87322f51e97692ddb123575b8a12d6c5bdf"
-BUILD = "1053.1.2"
+SOURCE = "2819be632aa370ff0c65676c8ca16341de18cc2c"
+BUILD = "1053.1.3"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 
@@ -104,11 +104,11 @@ def main():
     if source_sha() != SOURCE:
         raise ValueError("Unexpected diagnostic source revision")
     if sys.argv[1:] == ["archive"]:
-        archive_ios(True, number=BUILD)
+        archive_ios(True, number=BUILD, features=("net-diagnostics",))
         package_ios(number=BUILD)
         app = Path("apps/gui/src-tauri/gen/apple/build/khor-gui_iOS.xcarchive/Products/Applications/Khor.app/Khor")
         with app.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            for marker in (b"request_stream_opened", b"active_path_demand"):
+            for marker in (b"relay-request-timing.jsonl", b"relay_read_retry", b"request_acknowledged"):
                 if binary.find(marker) == -1:
                     raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
