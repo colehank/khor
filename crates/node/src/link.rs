@@ -3821,8 +3821,44 @@ impl Node {
         attempt: Option<&mut DocAttempt>,
         by: Option<tokio::time::Instant>,
     ) -> Result<Response, Miss> {
-        let mut guard = RetireUnheard::new(&self.wires, line);
         let budget = wires::budget_for(req.budget(), &line.conn);
+        let queued = tokio::time::Instant::now();
+        let by = crate::deadline::earlier(by);
+        // The held wire is shared by background and interactive work.
+        // Dedicated file-transfer wires have their own credit and capacity.
+        let shared = self
+            .wires
+            .live(&line.id, line.proto)
+            .is_some_and(|active| active.stable_id() == line.conn.stable_id());
+        let _permit = if shared {
+            let end = queued + budget;
+            let admit_by = by.map_or(end, |by| by.min(end));
+            let gate = self.wires.request_slots(&line.id, request_class(req));
+            let admit = async {
+                tokio::select! {
+                    biased;
+                    error = line.conn.closed() => Err(Miss::Unreached(msg::cant_reach_named(
+                        &line.name, msg::cant_open_stream(error),
+                    ))),
+                    permit = gate.acquire_owned() => {
+                        Ok(permit.expect("the node does not close its request semaphore"))
+                    }
+                }
+            };
+            Some(
+                crate::deadline::wait(Some(admit_by), admit)
+                    .await
+                    .map_err(|_| Miss::CallerExpired)??,
+            )
+        } else {
+            None
+        };
+        let budget = budget.saturating_sub(queued.elapsed());
+        if budget.is_zero() {
+            return Err(Miss::CallerExpired);
+        }
+        // Time spent in the local queue says nothing about the peer's wire.
+        let mut guard = RetireUnheard::new(&self.wires, line);
         let endpoint = self.ears.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let out = crate::deadline::wait(
             by,
@@ -14065,6 +14101,30 @@ async fn exchange(
     .map_err(|_| Miss::CallerExpired)?
 }
 
+fn request_class(req: &Request) -> wires::RequestClass {
+    match req {
+        Request::Ls { .. }
+        | Request::SatLs { .. }
+        | Request::Open { .. }
+        | Request::OpenOnce { .. }
+        | Request::OpenAgent { .. }
+        | Request::OpenAgentOnce { .. }
+        | Request::OpenShellOnce { .. }
+        | Request::OpenTerminalOnce { .. }
+        | Request::NewShellRun { .. }
+        | Request::Reach { .. }
+        | Request::DropStop { .. }
+        | Request::ContentRead {
+            action: crate::session_content::remote::Action::Cancel { .. },
+        }
+        | Request::Execution {
+            action:
+                crate::execution::Action::Terminal(crate::terminal_control::Request::Input { .. }),
+        } => wires::RequestClass::Interactive,
+        _ => wires::RequestClass::Ordinary,
+    }
+}
+
 fn observed_operation(req: &Request) -> Option<&'static str> {
     match req {
         Request::Ls { .. } | Request::SatLs { .. } => Some("directory"),
@@ -14167,6 +14227,7 @@ async fn exchange_inner(
         attempt.started = true;
     }
     let sent = tokio::time::Instant::now();
+    let stream_opened = std::sync::atomic::AtomicBool::new(false);
     let mut count = wires::heard_count(conn);
     let mut heard: Option<tokio::time::Instant> = None;
     let mut relay_checked = false;
@@ -14187,6 +14248,7 @@ async fn exchange_inner(
             .open_bi()
             .await
             .map_err(|e| Miss::Unreached(msg::cant_reach_named(who, msg::cant_open_stream(e))))?;
+        stream_opened.store(true, std::sync::atomic::Ordering::Relaxed);
         khor_net::carry::observe_lifecycle(conn.remote_id(), "request_stream_opened", || {
             serde_json::json!({
                 "wire": conn.stable_id(), "stream": send.id().to_string(),
@@ -14272,9 +14334,15 @@ async fn exchange_inner(
                     if !relay_compared && let iroh::TransportAddr::Relay(relay) = path.remote_addr() {
                         relay_compared = endpoint.check_relay_for_demand(relay.clone());
                     }
+                    // Waiting for the peer to grant a stream may leave
+                    // no request packet unacknowledged. The safe read still
+                    // needs the normal, measured alternative-path check.
+                    let waiting_for_stream = !stream_opened.load(std::sync::atomic::Ordering::Relaxed)
+                        && req.is_reading()
+                        && request_class(req) == wires::RequestClass::Interactive;
                     if !route_compared
                         && matches!(crate::journal::by_now(), crate::journal::By::Ask | crate::journal::By::Forced)
-                        && (stats.unacked_since.is_some_and(|at| {
+                        && (waiting_for_stream || stats.unacked_since.is_some_and(|at| {
                             at.elapsed() >= crate::tunnel::RELAY_DEMAND_AFTER
                         }) || (stats.latest_rtt >= crate::tunnel::RELAY_DEMAND_AFTER
                             && stats.latest_rtt_sent.is_some_and(|at| at >= sent.into_std())))
@@ -15085,6 +15153,7 @@ impl Node {
 mod dial_budget {
     use super::*;
 
+    mod admission;
     mod cached_quotas;
     mod initial_custom;
     mod peer_contact;
