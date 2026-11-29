@@ -56,7 +56,10 @@ async fn a_remote_directory_can_open_while_metadata_reads_are_stalled() {
             }
         }
     })));
-    node.line_to(&ep, &peer, wires::Proto::Main).await.unwrap();
+    node.line_to(&ep, &peer, wires::Proto::Main)
+        .await
+        .map_err(|error| unreached_words(&peer.name, error))
+        .unwrap();
     let node = std::sync::Arc::new(node);
     let mut background = tokio::task::JoinSet::new();
     for index in 0..BACKGROUND_READS {

@@ -19,13 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 5
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.95.0
       - name: Prepare exact baseline with only the regression test
         run: |
           base=1848839f52bd9a13f1cb071ebaf25b0f1c67c0c6
-          test "$(git rev-parse HEAD^)" = "$base"
+          git merge-base --is-ancestor "$base" HEAD
           for path in crates/node/src/link.rs crates/node/src/wires.rs; do
             git show "$base:$path" > "$path"
           done

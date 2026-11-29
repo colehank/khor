@@ -750,7 +750,7 @@ impl Wires {
             })
     }
 
-    /// Admission is shared by all Main wires to this peer, including a redial.
+    /// Admission follows this peer between successive held Main wires.
     /// Keep both classes below the peer's normal 32 request seats and leave
     /// room for other users of the QUIC connection.
     pub(crate) fn request_slots(
