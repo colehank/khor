@@ -14255,9 +14255,9 @@ fn relay_ack_stalled(stats: &iroh::endpoint::PathStats, now: std::time::Instant)
     stats
         .unacked_since
         .is_some_and(|at| now.saturating_duration_since(at) >= stats.pto.saturating_mul(3))
-        && stats.latest_rtt_received.is_none_or(|at| {
-            now.saturating_duration_since(at) >= DIRECTORY_UNACKED_BEFORE_BACKUP
-        })
+        && stats
+            .latest_rtt_received
+            .is_none_or(|at| now.saturating_duration_since(at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
 }
 
 /// Local receipt for one Doc attempt; no wire field or transport retry.
@@ -15468,7 +15468,10 @@ mod dial_budget {
         assert!(Node::try_open(root.path().to_path_buf()).is_err());
 
         let (_, entries, _) = tokio::time::timeout(Duration::from_secs(3), async {
-            Node::ls_in_app(root.path(), "", dir).await.unwrap().unwrap()
+            Node::ls_in_app(root.path(), "", dir)
+                .await
+                .unwrap()
+                .unwrap()
         })
         .await
         .expect("the listing does not wait for another open permit");

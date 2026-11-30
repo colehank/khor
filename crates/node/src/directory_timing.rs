@@ -89,7 +89,7 @@ pub(crate) struct Trace {
 
 impl Trace {
     fn new() -> (Arc<Self>, watch::Receiver<Marks>) {
-        let (marks, updates) = watch::channel(Marks::default());
+        let (marks, updates) = watch::channel([None; STAGES.len()]);
         (
             Arc::new(Self {
                 started: Instant::now(),
@@ -218,7 +218,7 @@ async fn persist(
     command_at: u64,
     mut updates: watch::Receiver<Marks>,
 ) {
-    let mut written = Marks::default();
+    let mut written = [None; STAGES.len()];
     let mut ui = Some(timing);
     while updates.changed().await.is_ok() {
         let marks = *updates.borrow_and_update();
