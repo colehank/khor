@@ -611,3 +611,149 @@ async fn one_sided_relay_stall_recovers_the_original_session_creation() {
 async fn one_sided_relay_stall_recovers_the_original_file_slice() {
     replay_workload(RelayFault::OutboundDatagrams, false, Workload::File).await;
 }
+
+async fn replay_tunnel(connect: bool) {
+    let mut config = iroh_relay::server::ServerConfig::default();
+    config.relay = Some(iroh_relay::server::RelayConfig::new((
+        std::net::Ipv4Addr::LOCALHOST,
+        0,
+    )));
+    let relay = iroh_relay::server::Server::spawn(config).await.unwrap();
+    let address = relay.http_addr().unwrap();
+    let (gated_url, traffic, _gate) = relay_gate(address, RelayFault::OutboundDatagrams).await;
+    let alpn = khor_net::endpoint::TUNNEL_ALPN;
+    let server = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(relay_mode(&format!("http://{address}")))
+        .alpns(vec![alpn.to_vec()])
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(relay_mode(&gated_url))
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    let (client_conn, server_conn) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(
+            async {
+                client.online().await;
+                let address =
+                    iroh::EndpointAddr::new(server.id()).with_relay_url(gated_url.parse().unwrap());
+                client.connect(address, alpn).await.unwrap()
+            },
+            async {
+                server.online().await;
+                accept(&server).await
+            },
+        )
+    })
+    .await
+    .unwrap();
+    assert!(
+        client_conn
+            .paths()
+            .iter()
+            .any(|path| path.is_selected() && path.is_relay())
+    );
+
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = origin.local_addr().unwrap().to_string();
+    let _target = Aborts(Some(tokio::spawn(async move {
+        let (stream, _) = origin.accept().await.unwrap();
+        let (mut read, mut write) = stream.into_split();
+        tokio::io::copy(&mut read, &mut write).await.unwrap();
+    })));
+    let tunnel = server_conn.clone();
+    let _exit = Aborts(Some(tokio::spawn(async move {
+        let (send, recv) = tunnel.accept_bi().await.unwrap();
+        crate::tunnel::serve_stream(send, recv, true).await.unwrap();
+    })));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let borrow = Arc::new(crate::tunnel::Borrow::new(
+        client.clone(),
+        client_conn.clone(),
+    ));
+    let head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    let _entrance = Aborts(Some(tokio::spawn(async move {
+        if connect {
+            crate::tunnel::serve_proxy(borrow, listener, Arc::new(|_| {}))
+                .await
+                .unwrap();
+        } else {
+            crate::tunnel::serve_fixed(borrow, listener, target)
+                .await
+                .unwrap();
+        }
+    })));
+    let mut user = BufReader::new(TcpStream::connect(address).await.unwrap());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        if connect {
+            user.get_mut().write_all(head.as_bytes()).await.unwrap();
+            let mut line = String::new();
+            user.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("HTTP/1.1 200"));
+            loop {
+                line.clear();
+                assert!(user.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+        }
+        user.get_mut().write_all(b"warm").await.unwrap();
+        let mut warm = [0; 4];
+        user.read_exact(&mut warm).await.unwrap();
+        assert_eq!(&warm, b"warm");
+    })
+    .await
+    .unwrap();
+    traffic.frozen.store(true, Ordering::Release);
+    assert!(client.check_relay_for_demand(gated_url.parse().unwrap()));
+    let _reverse = Aborts(Some(tokio::spawn(async move {
+        let mut beat = tokio::time::interval(Duration::from_millis(125));
+        beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            beat.tick().await;
+            for path in server_conn.paths().iter().filter(|path| path.is_selected()) {
+                path.ping();
+            }
+        }
+    })));
+    let began = tokio::time::Instant::now();
+    user.get_mut().write_all(b"once").await.unwrap();
+    let mut echo = [0; 4];
+    let result = tokio::time::timeout(Duration::from_secs(6), user.read_exact(&mut echo)).await;
+    let reverse = traffic.old_reverse_datagrams.load(Ordering::Relaxed);
+    let pongs = traffic.old_pongs.load(Ordering::Relaxed);
+    let fresh = traffic.fresh_datagrams.load(Ordering::Relaxed);
+    eprintln!(
+        "relay stream recovery: connect={connect}, elapsed={:?}, pongs={pongs}, reverse={reverse}, fresh={fresh}",
+        began.elapsed()
+    );
+    assert!(pongs > 0 && reverse >= 4);
+    assert!(
+        matches!(result, Ok(Ok(_))),
+        "the original byte pipe must recover"
+    );
+    assert_eq!(&echo, b"once");
+    assert!(fresh > 0 && client_conn.close_reason().is_none());
+    user.get_mut().write_all(b"next").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), user.read_exact(&mut echo))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&echo, b"next", "the first write must not appear twice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_sided_relay_stall_recovers_a_fixed_terminal_pipe() {
+    replay_tunnel(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_sided_relay_stall_recovers_an_active_borrow_tunnel() {
+    replay_tunnel(true).await;
+}
