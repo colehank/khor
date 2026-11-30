@@ -612,7 +612,7 @@ async fn one_sided_relay_stall_recovers_the_original_file_slice() {
     replay_workload(RelayFault::OutboundDatagrams, false, Workload::File).await;
 }
 
-async fn replay_tunnel(connect: bool) {
+async fn replay_tunnel(connect: bool, half_close: bool) {
     let mut config = iroh_relay::server::ServerConfig::default();
     config.relay = Some(iroh_relay::server::RelayConfig::new((
         std::net::Ipv4Addr::LOCALHOST,
@@ -724,13 +724,16 @@ async fn replay_tunnel(connect: bool) {
     })));
     let began = tokio::time::Instant::now();
     user.get_mut().write_all(b"once").await.unwrap();
+    if half_close {
+        user.get_mut().shutdown().await.unwrap();
+    }
     let mut echo = [0; 4];
     let result = tokio::time::timeout(Duration::from_secs(6), user.read_exact(&mut echo)).await;
     let reverse = traffic.old_reverse_datagrams.load(Ordering::Relaxed);
     let pongs = traffic.old_pongs.load(Ordering::Relaxed);
     let fresh = traffic.fresh_datagrams.load(Ordering::Relaxed);
     eprintln!(
-        "relay stream recovery: connect={connect}, elapsed={:?}, pongs={pongs}, reverse={reverse}, fresh={fresh}",
+        "relay stream recovery: connect={connect}, half_close={half_close}, elapsed={:?}, pongs={pongs}, reverse={reverse}, fresh={fresh}",
         began.elapsed()
     );
     assert!(pongs > 0 && reverse >= 4);
@@ -740,20 +743,36 @@ async fn replay_tunnel(connect: bool) {
     );
     assert_eq!(&echo, b"once");
     assert!(fresh > 0 && client_conn.close_reason().is_none());
-    user.get_mut().write_all(b"next").await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), user.read_exact(&mut echo))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(&echo, b"next", "the first write must not appear twice");
+    if half_close {
+        let bytes = tokio::time::timeout(Duration::from_secs(2), user.read(&mut echo))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            bytes, 0,
+            "FIN arrives after the last bytes without a duplicate"
+        );
+    } else {
+        user.get_mut().write_all(b"next").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), user.read_exact(&mut echo))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&echo, b"next", "the first write must not appear twice");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_sided_relay_stall_recovers_a_fixed_terminal_pipe() {
-    replay_tunnel(false).await;
+    replay_tunnel(false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_sided_relay_stall_recovers_an_active_borrow_tunnel() {
-    replay_tunnel(true).await;
+    replay_tunnel(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_sided_relay_stall_recovers_a_half_closed_borrow_tunnel() {
+    replay_tunnel(true, true).await;
 }

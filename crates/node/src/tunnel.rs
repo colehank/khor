@@ -313,11 +313,26 @@ async fn splice(
         let _ = tw.shutdown().await;
     };
     let down = async {
-        let _ = match road {
-            Some(road) => copy_to_wire(&mut tr, &mut send, road).await,
-            None => tokio::io::copy(&mut tr, &mut send).await.map(|_| ()),
+        let progress = match road {
+            Some(road) => copy_to_wire(&mut tr, &mut send, road)
+                .await
+                .ok()
+                .map(|demand| (road, demand)),
+            None => {
+                let _ = tokio::io::copy(&mut tr, &mut send).await;
+                None
+            }
         };
-        let _ = send.finish();
+        if send.finish().is_ok()
+            && let Some((road, mut demand)) = progress
+            && (demand.pending.is_some() || demand.repair.is_some())
+        {
+            // The local writer can half-close while its final bytes and FIN
+            // still need transport recovery. The response half remains active.
+            let grace = crate::link::RELAY_STREAM_STALL_AFTER + RELAY_DEMAND_AFTER * 2;
+            let _ =
+                tokio::time::timeout(grace, watch_path(send.stopped(), road, &mut demand)).await;
+        }
     };
     tokio::join!(up, down);
 }
@@ -329,13 +344,13 @@ async fn copy_to_wire(
     input: &mut tokio::net::tcp::OwnedReadHalf,
     send: &mut SendStream,
     road: ActivePath<'_>,
-) -> std::io::Result<()> {
+) -> std::io::Result<PathDemand> {
     let mut buf = Box::new([0; 8192]);
     let mut demand = PathDemand::default();
     loop {
         let len = watch_path(input.read(buf.as_mut()), road, &mut demand).await?;
         if len == 0 {
-            return Ok(());
+            return Ok(demand);
         }
         if demand.pending.is_none() {
             demand.pending = pending_demand(road);
