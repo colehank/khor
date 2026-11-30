@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 120
     environment: apple-testflight
     env:
-      SOURCE: bae8e2c6b4ffb533c71ee83b9ad1b5bd92046477
+      SOURCE: b526f3cff72bbb51ac40f7718025cd610abb44a2
       CARGO_BUILD_JOBS: '3'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -31,14 +31,17 @@ jobs:
           ref: ${{ env.SOURCE }}
           path: product
           persist-credentials: false
-      - name: Verify diagnostic source and device SDK check
+      - name: Verify the diagnostic source and both successful checks
         working-directory: product
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          gh api 'repos/colehank/khor/actions/runs/46291032751' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
-          printf '%s\tpush\t.github/workflows/verify-ios-foreground-path-recovery.yml\tsuccess\n' fb598f80e29dfd77227d6e594bb0ab0af4d3f271 > "$RUNNER_TEMP/expected-verification"
+          gh api 'repos/colehank/khor/actions/runs/46370113624' --jq '[.head_sha,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/product-quality"
+          printf '%s\t.github/workflows/quality.yml\tsuccess\n' "$SOURCE" > "$RUNNER_TEMP/expected-quality"
+          cmp "$RUNNER_TEMP/expected-quality" "$RUNNER_TEMP/product-quality"
+          gh api 'repos/colehank/khor/actions/runs/46370151890' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
+          printf '%s\tpush\t.github/workflows/verify-ios-foreground-path-recovery.yml\tsuccess\n' a569aa4c10b68153dcee1bc41d0615f41a8113cf > "$RUNNER_TEMP/expected-verification"
           cmp "$RUNNER_TEMP/expected-verification" "$RUNNER_TEMP/ios-verification"
           python3 scripts/release_manifest.py build-env
           sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -73,6 +76,7 @@ jobs:
         run: |
           npm ci --prefix apps/gui
           npm run build --prefix apps/gui
+          grep -rq 'directory ui stage' apps/gui/dist/assets
       - name: Build and sign the diagnostic archive
         working-directory: product
         env:
