@@ -10,6 +10,30 @@ import ios_internal_relay_diagnostics as diagnostics
 
 
 class InternalRelayDiagnostics(unittest.TestCase):
+    def test_main_checks_the_workflow_source_pin_before_contacting_apple(self):
+        sha = "1" * 40
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main"}
+        with (
+            patch.dict(diagnostics.os.environ, env, clear=True),
+            patch.object(diagnostics.sys, "argv", ["diagnostics", "check-audience"]),
+            patch.object(diagnostics, "source_sha", return_value=sha),
+            patch.object(diagnostics, "AppleClient") as factory,
+            patch.object(diagnostics, "version", return_value="0.2.0"),
+            patch.object(diagnostics, "solo_audience", return_value=("group-1", "tester-1", True)),
+        ):
+            with self.assertRaisesRegex(ValueError, "Unexpected diagnostic source revision"):
+                diagnostics.main()
+            diagnostics.os.environ["SOURCE"] = "2" * 40
+            with self.assertRaisesRegex(ValueError, "Unexpected diagnostic source revision"):
+                diagnostics.main()
+            factory.assert_not_called()
+
+            diagnostics.os.environ["SOURCE"] = sha
+            client = factory.return_value.__enter__.return_value
+            client.find_build.return_value = None
+            diagnostics.main()
+            client.find_build.assert_called_once_with("0.2.0", diagnostics.BUILD)
+
     def test_only_one_internal_group_and_tester_are_allowed(self):
         client = Mock()
         group = {"id": "group-1", "attributes": {"isInternalGroup": True, "name": "khor-test"}}
