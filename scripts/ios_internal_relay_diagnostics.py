@@ -12,8 +12,8 @@ from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-SOURCE = "bae8e2c6b4ffb533c71ee83b9ad1b5bd92046477"
-BUILD = "1053.1.4"
+SOURCE = "b526f3cff72bbb51ac40f7718025cd610abb44a2"
+BUILD = "1053.1.5"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 
@@ -34,7 +34,8 @@ def solo_audience(client):
     testers = all_resources(client, f"betaGroups/{group_id}/relationships/betaTesters")
     if len(testers) != 1:
         raise ValueError("Expected exactly one internal tester")
-    return group_id, testers[0]["id"]
+    automatic = internal[0]["attributes"].get("hasAccessToAllBuilds") is True
+    return group_id, testers[0]["id"], automatic
 
 
 def group_ids(client, build_id, group_id):
@@ -79,9 +80,10 @@ def upload():
         raise ValueError("Unexpected signed internal archive metadata")
     with AppleClient() as client:
         audience = solo_audience(client)
-        group_id, _ = audience
-        if client.find_build(metadata["version"], BUILD) is None:
-            export_ios(ROOT, internal_only=True)
+        group_id, _, automatic = audience
+        if client.find_build(metadata["version"], BUILD) is not None:
+            raise ValueError(f"TestFlight build number {BUILD} is already in use")
+        export_ios(ROOT, internal_only=True)
         build = client.processed_build(metadata["version"], BUILD)
         if build["attributes"]["buildAudienceType"] != "INTERNAL_ONLY":
             raise ValueError("Apple did not mark this build Internal Only")
@@ -90,7 +92,7 @@ def upload():
             raise ValueError("Internal tester changed while Apple was processing the build")
         print(f"Apple processed TestFlight {metadata['version']} ({BUILD}) as VALID and INTERNAL_ONLY.", flush=True)
         assignment_error = None
-        if not group_ids(client, build_id, group_id):
+        if not automatic and not group_ids(client, build_id, group_id):
             try:
                 attach_group(client, build_id, group_id)
             except HTTPError as error:
@@ -98,15 +100,16 @@ def upload():
                     raise
                 assignment_error = error
         for _ in range(12):
-            groups = group_ids(client, build_id, group_id)
+            groups = set() if automatic else group_ids(client, build_id, group_id)
             if groups and groups != {group_id}:
                 raise ValueError("Apple reported an unexpected testing group")
-            if groups == {group_id}:
+            if automatic or groups == {group_id}:
                 detail = client.get("buildBetaDetails", **{"filter[build]": build_id})["data"]
                 if len(detail) == 1 and detail[0]["attributes"]["internalBuildState"] == "IN_BETA_TESTING":
                     if solo_audience(client) != audience:
                         raise ValueError("Internal tester changed after assigning the build")
-                    print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester.")
+                    method = "automatic distribution" if automatic else "group assignment"
+                    print(f"TestFlight {metadata['version']} ({BUILD}) is VALID, INTERNAL_ONLY and available to the sole internal tester via {method}.")
                     return
             time.sleep(10)
     raise ValueError("Apple has not confirmed availability exclusively to the intended internal group") from assignment_error
@@ -122,14 +125,18 @@ def main():
         package_ios(number=BUILD)
         app = Path("apps/gui/src-tauri/gen/apple/build/khor-gui_iOS.xcarchive/Products/Applications/Khor.app/Khor")
         with app.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            for marker in (b"directory native timing", b"resident_received", b"directory_backup_replied"):
+            for marker in (b"directory native stage", b"dial_lock_waiting", b"early_stream_opening", b"stream_opening"):
                 if binary.find(marker) == -1:
                     raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
         upload()
     elif sys.argv[1:] == ["check-audience"]:
         with AppleClient() as client:
-            solo_audience(client)
+            _, _, automatic = solo_audience(client)
+            if client.find_build(version(), BUILD) is not None:
+                raise ValueError(f"TestFlight build number {BUILD} is already in use")
+            print(f"Verified the existing solo internal group and unused build number {BUILD}. "
+                  f"Automatic distribution: {automatic}.", flush=True)
     else:
         raise ValueError("Expected check-audience, archive or upload")
 
