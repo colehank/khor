@@ -14,6 +14,7 @@ use khor_sync::chat;
 use khor_sync::devices::DeviceInfo;
 use khor_sync::store::Doc;
 
+use crate::directory_timing::{self, Stage as DirectoryStage};
 use crate::proto::{self, DocumentInventory, MAX_FRAME, Request, Response};
 use crate::{Node, ipc, wires};
 #[path = "link_pull_pool.rs"]
@@ -2672,10 +2673,12 @@ impl Node {
                 }
             }
             ipc::Op::Ls { machine, path } => {
-                if let Some(trace) = timing {
-                    trace.mark(crate::directory_timing::Stage::DirectoryStarted);
-                }
-                match self.ls_with(ep, &machine, &path).await {
+                let read = self.ls_with(ep, &machine, &path);
+                let result = match timing {
+                    Some(trace) => Box::pin(trace.scope(read)).await,
+                    None => read.await,
+                };
+                match result {
                     Ok((path, entries, truncated)) => ipc::Reply::Dir {
                         path,
                         entries,
@@ -3709,9 +3712,11 @@ impl Node {
         }
         let waited = std::time::Instant::now();
         let lock = self.wires.dial_lock(&d.id, proto);
+        directory_timing::mark(DirectoryStage::DialLockWaiting);
         let mut one = crate::deadline::wait(by, lock.lock())
             .await
             .map_err(|_| DialFailure::CallerExpired)?;
+        directory_timing::mark(DirectoryStage::DialLockAcquired);
         // A ready lock must not win after the caller's clock has run out.
         // Expiring a waiter neither changes the owner's result nor says
         // anything about the peer's reachability.
@@ -3739,6 +3744,7 @@ impl Node {
         let mut hop = self.hop_ahead(ep, d);
         let preparation: Option<HopPreparation<'_>> =
             if may_hop { Some(hop.as_mut()) } else { None };
+        directory_timing::mark(DirectoryStage::HandshakeStarted);
         let outcome = if may_hop {
             self.dial_preparing(
                 ep,
@@ -3941,6 +3947,7 @@ impl Node {
         line: &Line,
         by: tokio::time::Instant,
     ) -> Result<Response, String> {
+        directory_timing::mark(DirectoryStage::ConnectionReady);
         let watch_stall = matches!(req, Request::Ls { .. } | Request::SatLs { .. })
             && matches!(
                 crate::journal::by_now(),
@@ -3962,6 +3969,7 @@ impl Node {
                 if crate::deadline::expired(Some(by)) {
                     return Err(unreached_words(&d.name, DialFailure::CallerExpired));
                 }
+                directory_timing::mark(DirectoryStage::StreamRetry);
                 self.wires
                     .counts
                     .reads_retried
@@ -3994,6 +4002,7 @@ impl Node {
             biased;
             result = &mut original => result,
             Ok(()) = notice => {
+                directory_timing::mark(DirectoryStage::BackupStarted);
                 let mut alternate = Box::pin(self.read_directory_on_direct_backup(ep, d, req, by));
                 tokio::select! {
                     biased;
@@ -4065,6 +4074,7 @@ impl Node {
             .ok()?
             .ok()?;
             if matches!(reply, Response::Dir { .. }) {
+                directory_timing::mark(DirectoryStage::BackupReplied);
                 khor_net::carry::observe_lifecycle(
                     addr.id,
                     "directory_backup_replied",
@@ -4259,9 +4269,11 @@ impl Node {
         }
         let waited = std::time::Instant::now();
         let lock = self.wires.dial_lock(&d.id, wires::Proto::Main);
+        directory_timing::mark(DirectoryStage::DialLockWaiting);
         let Ok(mut one) = crate::deadline::wait(by, lock.lock()).await else {
             return Early::Failed(DialFailure::CallerExpired);
         };
+        directory_timing::mark(DirectoryStage::DialLockAcquired);
         if crate::deadline::expired(by) {
             return Early::Failed(DialFailure::CallerExpired);
         }
@@ -4298,6 +4310,7 @@ impl Node {
         );
         let started = std::time::Instant::now();
         let dial_by = tokio::time::Instant::now() + within;
+        directory_timing::mark(DirectoryStage::HandshakeStarted);
         let mut early_data = false;
         let attempt = async {
             if crate::deadline::expired(by) {
@@ -4335,15 +4348,26 @@ impl Node {
             early_data = true;
             let asked = Aborts(Some({
                 let (early, frame, budget) = (early.clone(), frame.clone(), req.budget());
+                let timing = directory_timing::current();
                 tokio::spawn(async move {
+                    let mark = |stage| {
+                        if let Some(trace) = &timing {
+                            trace.mark(stage);
+                        }
+                    };
+                    mark(DirectoryStage::EarlyStreamOpening);
                     let (mut send, mut recv) = early.open_bi().await.ok()?;
+                    mark(DirectoryStage::EarlyStreamOpened);
                     send.write_all(&frame).await.ok()?;
                     send.finish().ok()?;
+                    mark(DirectoryStage::EarlyRequestWritten);
                     let bytes = tokio::time::timeout(budget, recv.read_to_end(MAX_FRAME))
                         .await
                         .ok()?
                         .ok()?;
-                    Some((proto::answer(&bytes).ok()?, send.id()))
+                    let response = proto::answer(&bytes).ok()?;
+                    mark(DirectoryStage::EarlyResponseReceived);
+                    Some((response, send.id()))
                 })
             }));
             match early.handshake_completed().await.map_err(of_connecting)? {
@@ -4586,6 +4610,7 @@ impl Node {
                 Early::Failed(DialFailure::Refused(msg::resting_no_dial().to_owned()))
             }
             Ok(Ok((conn, asked))) => {
+                directory_timing::mark(DirectoryStage::ConnectionReady);
                 crate::roads::replied(&self.roads, &d.id, started.elapsed());
                 crate::roads::watch(
                     &self.roads,
@@ -10473,7 +10498,7 @@ impl Node {
         machine: &str,
         path: &str,
     ) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
-        crate::directory_timing::mark(crate::directory_timing::Stage::DirectoryStarted);
+        directory_timing::mark(DirectoryStage::DirectoryStarted);
         // `""` is this machine, the spelling every other verb takes
         // (`resolve_or_here`); through `resolve` alone it was refused as
         // 「这个机器名进不了路径」 — the directory picker's 本机 row
@@ -14323,11 +14348,20 @@ async fn exchange_inner(
             Miss::Garbled(e)
         }
     };
+    // An owner is present on the primary request. The independent backup
+    // reports its own stages so its progress cannot be mistaken for this stream's.
+    let mark = |stage| {
+        if owner.is_some() {
+            directory_timing::mark(stage);
+        }
+    };
     let work = async {
+        mark(DirectoryStage::StreamOpening);
         let (mut send, mut recv) = conn
             .open_bi()
             .await
             .map_err(|e| Miss::Unreached(msg::cant_reach_named(who, msg::cant_open_stream(e))))?;
+        mark(DirectoryStage::StreamOpened);
         khor_net::carry::observe_lifecycle(conn.remote_id(), "request_stream_opened", || {
             serde_json::json!({
                 "wire": conn.stable_id(), "stream": send.id().to_string(),
@@ -14344,6 +14378,7 @@ async fn exchange_inner(
             attempt.request_written = true;
         }
         send.finish().map_err(|e| lost(msg::cant_close_stream(e)))?;
+        mark(DirectoryStage::RequestWritten);
         if let Some(operation) = observed_operation(req) {
             khor_net::carry::observe_lifecycle(conn.remote_id(), "request_dispatched", || {
                 serde_json::json!({
@@ -14364,6 +14399,7 @@ async fn exchange_inner(
                     if confirmed.is_ok() {
                         // FIN acknowledged or explicitly stopped by the peer.
                         acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
+                        mark(DirectoryStage::TransportConfirmed);
                     }
                     reply.await
                 }
@@ -14377,6 +14413,7 @@ async fn exchange_inner(
             None => proto::answer(&bytes),
         }
         .map_err(Miss::Garbled)?;
+        mark(DirectoryStage::ResponseReceived);
         observe_workload_reply(conn, req, &response, send.id(), false, || sent.elapsed());
         Ok(response)
     };

@@ -45,6 +45,9 @@ pub async fn ls(root: &Path, machine: &str, path: &str) -> Result<DirListing, St
     mark(Stage::OpenStarted);
     let n = Node::open(root.to_path_buf());
     mark(Stage::OpenFinished);
+    if n.is_err() {
+        mark(Stage::OpenFailed);
+    }
     let (path, entries, truncated) = n?.ls_of(machine, path).await?;
     Ok(DirListing {
         path,

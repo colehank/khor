@@ -1,14 +1,14 @@
 import { faceNote, inApp } from "@/api";
 
-// Enabled for diagnostic builds. Keep only the most recent navigation and
-// report durations without retaining paths or device names in the log.
+// Enabled for diagnostic builds. Paths and machine names are held only to
+// correlate the active navigation, and never written to the log.
 const enabled = import.meta.env.VITE_KHOR_DIRECTORY_TIMING === "1";
 
 interface Navigation {
   machine: string;
   path: string;
   clicked: number;
-  id?: number;
+  id: number;
   invokedAt?: number;
   submitted?: number;
   replied?: number;
@@ -18,7 +18,12 @@ let pending: Navigation | undefined;
 let lastId = 0;
 
 export function beginDirectoryTiming(machine: string, path: string) {
-  if (enabled) pending = { machine, path, clicked: performance.now() };
+  if (!enabled) return;
+  const at = Date.now();
+  // Keep IDs monotonic within the page, including during a wall clock step.
+  lastId = Math.max(at, lastId + 1);
+  pending = { machine, path, clicked: performance.now(), id: lastId };
+  note("directory ui stage", { id: lastId, stage: "clicked", at });
 }
 
 export function pendingDirectoryTiming(machine: string) {
@@ -29,12 +34,13 @@ export function startDirectoryRequest(machine: string, path: string) {
   const navigation = pendingDirectoryTiming(machine);
   if (navigation?.path !== path || navigation.submitted !== undefined) return;
   navigation.submitted = performance.now();
-  // Keep IDs monotonic within the page, including during a wall clock step.
-  lastId = Math.max(Date.now(), lastId + 1);
-  navigation.id = lastId;
   return {
-    id: lastId,
-    invoked: () => { navigation.invokedAt = Date.now(); },
+    id: navigation.id,
+    invoked: () => {
+      const at = Date.now();
+      navigation.invokedAt = at;
+      note("directory ui stage", { id: navigation.id, stage: "invoked", at });
+    },
     replied: () => { navigation.replied = performance.now(); },
   };
 }
@@ -46,7 +52,7 @@ export function reportDirectoryTiming(navigation: Navigation, outcome: "visible"
   const { clicked, submitted, replied } = navigation;
   const result = {
     at: Date.now(),
-    id: navigation.id ?? null,
+    id: navigation.id,
     invokedAt: navigation.invokedAt ?? null,
     outcome,
     clickToEndMs: Math.round(now - clicked),
@@ -54,7 +60,11 @@ export function reportDirectoryTiming(navigation: Navigation, outcome: "visible"
     submitToReplyMs: submitted === undefined || replied === undefined ? null : Math.round(replied - submitted),
     replyToEndMs: replied === undefined ? null : Math.round(now - replied),
   };
-  const line = "directory timing " + JSON.stringify(result);
+  note("directory timing", result);
+}
+
+function note(kind: string, record: object) {
+  const line = kind + " " + JSON.stringify(record);
   if (inApp) void faceNote(line).catch(() => {});
   else console.info(line);
 }
