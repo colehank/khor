@@ -1,0 +1,60 @@
+name: Compare the two Office preview Lab artifacts
+on:
+  push:
+    branches: [verify/directory-progress-webkit-comparison]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b526f3cff72bbb51ac40f7718025cd610abb44a2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          run-id: 46285677668
+          artifact-ids: 15320821532
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ab-old
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          run-id: 46370113624
+          artifact-ids: 15356849157
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ab-candidate
+      - run: npm ci
+        working-directory: apps/gui
+      - name: Prepare the same browser engines and fonts
+        working-directory: apps/gui
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 install --no-install-recommends -y fonts-noto-cjk
+          npx playwright-core install --with-deps chromium webkit
+      - name: Compare unchanged test on the published test bundles
+        working-directory: apps/gui
+        run: |
+          mkdir -p "$RUNNER_TEMP/office-comparison"
+          for variant in old candidate; do
+            status=0
+            bundle="$RUNNER_TEMP/ab-$variant/developer-lab"
+            test -f "$bundle/lab-manifest.json"
+            if [ "$variant" = old ]; then sha=bae8e2c6b4ffb533c71ee83b9ad1b5bd92046477; else sha=b526f3cff72bbb51ac40f7718025cd610abb44a2; fi
+            python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["snapshot_commit"] == sys.argv[2]' "$bundle/lab-manifest.json" "$sha"
+            LAB_CHECKS=office-preview LAB_BUNDLE="$bundle" LAB_REPORT="$RUNNER_TEMP/office-comparison/$variant" node dev/lab/check-app.mjs || status=$?
+            printf '%s %s\n' "$variant" "$status" | tee -a "$RUNNER_TEMP/office-comparison/exit.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: office-preview-side-by-side
+          path: ${{ runner.temp }}/office-comparison
+          retention-days: 7
