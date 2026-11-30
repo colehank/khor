@@ -277,7 +277,81 @@ async fn reply_to_directory(
     send.finish().unwrap();
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Workload {
+    Directory,
+    Session,
+    File,
+}
+
+impl Workload {
+    fn request(self) -> Request {
+        match self {
+            Self::Directory => Request::Ls {
+                path: "/after-fault".into(),
+            },
+            Self::Session => Request::Open {
+                kind: "shell".into(),
+                title: "relay recovery".into(),
+                cwd: String::new(),
+                cmd: Vec::new(),
+                cols: 80,
+                rows: 24,
+            },
+            Self::File => Request::FetchPath {
+                path: "/file".into(),
+                offset: 0,
+            },
+        }
+    }
+
+    fn response(self, request: Request) -> Response {
+        match (self, request) {
+            (Self::Directory, Request::Ls { path }) => Response::Dir {
+                path,
+                entries: Vec::new(),
+                truncated: false,
+            },
+            (Self::Session, Request::Open { title, .. }) => {
+                assert_eq!(title, "relay recovery");
+                Response::Opened {
+                    session: "shell/accepted-once".into(),
+                }
+            }
+            (Self::File, Request::FetchPath { path, offset }) => {
+                assert_eq!((path.as_str(), offset), ("/file", 0));
+                Response::PathSlice {
+                    total: 3,
+                    at_ms: 1,
+                    bytes: b"abc".to_vec().into(),
+                }
+            }
+            _ => panic!("unexpected request for {self:?}"),
+        }
+    }
+
+    fn answered(self, reply: &Response) -> bool {
+        match (self, reply) {
+            (Self::Directory, Response::Dir { path, .. }) => path == "/after-fault",
+            (Self::Session, Response::Opened { session }) => session == "shell/accepted-once",
+            (
+                Self::File,
+                Response::PathSlice {
+                    total,
+                    at_ms,
+                    bytes,
+                },
+            ) => *total == 3 && *at_ms == 1 && bytes.as_slice() == b"abc",
+            _ => false,
+        }
+    }
+}
+
 async fn replay(fault: RelayFault, offer_direct: bool) {
+    replay_workload(fault, offer_direct, Workload::Directory).await;
+}
+
+async fn replay_workload(fault: RelayFault, offer_direct: bool, workload: Workload) {
     let freeze_relay = fault != RelayFault::None;
     let keep_control = fault != RelayFault::AllTraffic;
     let mut config = iroh_relay::server::ServerConfig::default();
@@ -402,26 +476,31 @@ async fn replay(fault: RelayFault, offer_direct: bool) {
             }
         })))
     });
-    let _slow_reply = if freeze_relay && !keep_control {
+    let delivered = Arc::new(AtomicU64::new(0));
+    let _reply = if freeze_relay && !keep_control {
         None
     } else {
         Some(Aborts(Some(tokio::spawn({
             let original = original.clone();
+            let delivered = delivered.clone();
             async move {
-                let (send, recv) = original.accept_bi().await.unwrap();
-                let delay = if freeze_relay {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(2_750)
-                };
-                reply_to_directory(send, recv, delay).await;
+                while let Ok((mut send, mut recv)) = original.accept_bi().await {
+                    let frame = recv.read_to_end(MAX_FRAME).await.unwrap();
+                    let reply = workload.response(proto::question(&frame).unwrap());
+                    delivered.fetch_add(1, Ordering::Relaxed);
+                    if !freeze_relay {
+                        tokio::time::sleep(Duration::from_millis(2_750)).await;
+                    }
+                    send.write_all(&proto::encode(&reply).unwrap())
+                        .await
+                        .unwrap();
+                    send.finish().unwrap();
+                }
             }
         }))))
     };
     let began = tokio::time::Instant::now();
-    let request = Request::Ls {
-        path: "/after-fault".into(),
-    };
+    let request = workload.request();
     let answer = node
         .ask_on_line_within(
             &client,
@@ -458,8 +537,8 @@ async fn replay(fault: RelayFault, offer_direct: bool) {
             );
         }
         assert!(
-            matches!(answer, Ok(Response::Dir { path, .. }) if path == "/after-fault"),
-            "the original QUIC request must get a directory reply through the replacement relay socket"
+            answer.as_ref().is_ok_and(|reply| workload.answered(reply)),
+            "the original QUIC request must get its {workload:?} reply through the replacement relay socket"
         );
         assert!(fresh > 0);
         assert_eq!(
@@ -472,6 +551,8 @@ async fn replay(fault: RelayFault, offer_direct: bool) {
             "recover the existing stream without an application retry"
         );
         assert!(line.conn.close_reason().is_none());
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(delivered.load(Ordering::Relaxed), 1);
     } else if freeze_relay {
         assert!(blocked_outbound > 0);
         if direct.is_some() {
@@ -519,4 +600,14 @@ async fn a_relay_with_live_control_and_stalled_peer_data_recovers_the_pending_st
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_relay_with_reverse_traffic_recovers_an_unacknowledged_request() {
     replay(RelayFault::OutboundDatagrams, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_sided_relay_stall_recovers_the_original_session_creation() {
+    replay_workload(RelayFault::OutboundDatagrams, false, Workload::Session).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_sided_relay_stall_recovers_the_original_file_slice() {
+    replay_workload(RelayFault::OutboundDatagrams, false, Workload::File).await;
 }
