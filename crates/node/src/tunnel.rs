@@ -215,8 +215,11 @@ async fn dial_inner(
     if let Some(road) = road {
         // The browser has already asked for a connection. Keep recovery
         // active while the target header is in flight, before splice starts.
-        let mut pending = pending_demand(road);
-        watch_path(exchange, road, &mut pending).await?;
+        let mut demand = PathDemand {
+            pending: pending_demand(road),
+            ..PathDemand::default()
+        };
+        watch_path(exchange, road, &mut demand).await?;
     } else {
         exchange.await?;
     }
@@ -328,67 +331,114 @@ async fn copy_to_wire(
     road: ActivePath<'_>,
 ) -> std::io::Result<()> {
     let mut buf = Box::new([0; 8192]);
-    let mut pending = None;
+    let mut demand = PathDemand::default();
     loop {
-        let len = watch_path(input.read(buf.as_mut()), road, &mut pending).await?;
+        let len = watch_path(input.read(buf.as_mut()), road, &mut demand).await?;
         if len == 0 {
             return Ok(());
         }
-        if pending.is_none() {
-            pending = pending_demand(road);
+        if demand.pending.is_none() {
+            demand.pending = pending_demand(road);
         }
-        watch_path(send.write_all(&buf[..len]), road, &mut pending).await?;
+        watch_path(send.write_all(&buf[..len]), road, &mut demand).await?;
     }
 }
 
-fn pending_demand(road: ActivePath<'_>) -> Option<(PathId, u64, Instant)> {
+#[derive(Default)]
+struct PathDemand {
+    pending: Option<PendingDemand>,
+    // Dropping the byte pipe also cancels a comparison that has yet to run.
+    repair: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingDemand {
+    path: PathId,
+    acks: u64,
+    began: Instant,
+    due: Instant,
+    check_relay_data: bool,
+}
+
+fn pending_demand(road: ActivePath<'_>) -> Option<PendingDemand> {
     let paths = road.connection.paths();
     let path = paths
         .iter()
         .find(|path| path.is_selected() && (path.is_relay() || road.node.is_some()))?;
-    Some((
-        path.id(),
-        path.stats().frame_rx.acks,
-        Instant::now() + RELAY_DEMAND_AFTER,
-    ))
+    let began = Instant::now();
+    Some(PendingDemand {
+        path: path.id(),
+        acks: path.stats().frame_rx.acks,
+        began,
+        due: began + RELAY_DEMAND_AFTER,
+        check_relay_data: false,
+    })
 }
 
 async fn watch_path<F: std::future::Future>(
     io: F,
     road: ActivePath<'_>,
-    pending: &mut Option<(PathId, u64, Instant)>,
+    demand: &mut PathDemand,
 ) -> F::Output {
     tokio::pin!(io);
-    while let Some((id, acks, due)) = *pending {
+    while let Some(pending) = demand.pending {
         tokio::select! {
             biased;
-            _ = tokio::time::sleep_until(due) => {
-                *pending = None;
+            _ = tokio::time::sleep_until(pending.due) => {
+                demand.pending = None;
                 let conn = road.connection;
                 let paths = conn.paths();
                 let Some(path) = paths.iter().find(|path| path.is_selected()) else { break };
                 let stats = path.stats();
                 let now = Instant::now();
-                if path.id() != id {
-                    // QUIC may move the already-written data to a different
-                    // path during the wait. Compare that path's own ACKs.
-                    if let Some(since) = stats.unacked_since {
-                        *pending = Some((path.id(), stats.frame_rx.acks,
-                            now.max(Instant::from_std(since) + RELAY_DEMAND_AFTER)));
+                if path.id() != pending.path {
+                    // The already-written bytes may now be on a different path.
+                    demand.repair = None;
+                    if let Some(since) = stats.unacked_since.map(Instant::from_std) {
+                        demand.pending = Some(PendingDemand {
+                            path: path.id(), acks: stats.frame_rx.acks, began: since,
+                            due: now.max(since + RELAY_DEMAND_AFTER), check_relay_data: false,
+                        });
                     }
                     continue;
                 }
-                let ack_progress = stats.frame_rx.acks != acks;
-                if let iroh::TransportAddr::Relay(relay) = path.remote_addr() {
+                let ack_progress = stats.frame_rx.acks != pending.acks;
+                if ack_progress {
+                    demand.repair = None;
+                }
+                let relay = match path.remote_addr() {
+                    iroh::TransportAddr::Relay(relay) => Some(relay),
+                    _ => None,
+                };
+                if pending.check_relay_data {
+                    if let Some(relay) = relay
+                        && crate::link::relay_ack_stalled(&stats, now.into_std())
+                    {
+                        let confirmed = Arc::default();
+                        if road.endpoint.check_relay_for_stalled_stream(relay.clone(), conn, &confirmed) {
+                            demand.repair = Some(confirmed);
+                        }
+                    }
+                    continue;
+                }
+                if let Some(relay) = relay {
                     let queued = !ack_progress && road.endpoint.check_relay_for_demand(relay.clone());
                     khor_net::carry::observe_lifecycle(conn.remote_id(), "tunnel_relay_demand", || {
                         serde_json::json!({"wire":conn.stable_id(), "ack_progress":ack_progress, "queued":queued})
                     });
+                    if let Some(since) = stats.unacked_since.map(Instant::from_std)
+                        && let Some(by_age) = since.checked_add(stats.pto.saturating_mul(3))
+                    {
+                        let quiet_from = stats.latest_rtt_received.map(Instant::from_std).unwrap_or(pending.began);
+                        let due = (pending.began.max(quiet_from) + crate::link::RELAY_STREAM_STALL_AFTER)
+                            .max(by_age);
+                        demand.pending = Some(PendingDemand {
+                            due: now.max(due), check_relay_data: true, ..pending
+                        });
+                    }
                 }
                 let recent_slow_ack = stats.latest_rtt >= RELAY_DEMAND_AFTER
-                    && stats.latest_rtt_sent.is_some_and(|at| {
-                        at >= (due - RELAY_DEMAND_AFTER).into_std()
-                    });
+                    && stats.latest_rtt_sent.is_some_and(|at| at >= pending.began.into_std());
                 let data_waiting = !ack_progress
                     && stats.unacked_since.is_some_and(|at| at < now.into_std());
                 if (data_waiting || recent_slow_ack)

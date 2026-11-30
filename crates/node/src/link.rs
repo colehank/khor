@@ -14247,17 +14247,20 @@ impl Miss {
 
 /// How often an exchange looks at whether its wire has been heard.
 const LIVENESS_BEAT: Duration = Duration::from_millis(250);
-const DIRECTORY_UNACKED_BEFORE_BACKUP: Duration = Duration::from_secs(2);
+pub(crate) const RELAY_STREAM_STALL_AFTER: Duration = Duration::from_secs(2);
 
 /// Measure the age of pending packets and ACK progress. The PTO counter
 /// depends on when the loss timer fires while reverse traffic is still active.
-fn relay_ack_stalled(stats: &iroh::endpoint::PathStats, now: std::time::Instant) -> bool {
+pub(crate) fn relay_ack_stalled(
+    stats: &iroh::endpoint::PathStats,
+    now: std::time::Instant,
+) -> bool {
     stats
         .unacked_since
         .is_some_and(|at| now.saturating_duration_since(at) >= stats.pto.saturating_mul(3))
         && stats
             .latest_rtt_received
-            .is_none_or(|at| now.saturating_duration_since(at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
+            .is_none_or(|at| now.saturating_duration_since(at) >= RELAY_STREAM_STALL_AFTER)
 }
 
 /// Local receipt for one Doc attempt; no wire field or transport retry.
@@ -14412,8 +14415,31 @@ async fn exchange_inner(
     let mut route_compared = false;
     let relay_send = std::sync::OnceLock::new();
     let written_at = std::sync::OnceLock::<tokio::time::Instant>::new();
-    let acknowledged = stalled
-        .is_some()
+    // Foreground operations can ask iroh to repair their current transport.
+    // The directory-only second request still requires a `stalled` receiver.
+    let watch_foreground_ack = owner.is_some()
+        && resident.is_some()
+        && matches!(
+            crate::journal::by_now(),
+            crate::journal::By::Ask | crate::journal::By::Forced
+        )
+        && matches!(
+            req,
+            Request::Open { .. }
+                | Request::OpenOnce { .. }
+                | Request::OpenAgent { .. }
+                | Request::OpenAgentOnce { .. }
+                | Request::OpenShellOnce { .. }
+                | Request::OpenTerminalOnce { .. }
+                | Request::NewShellRun { .. }
+                | Request::Fetch { .. }
+                | Request::FetchPath { .. }
+                | Request::FetchTree { .. }
+                | Request::SatFetchPath { .. }
+                | Request::SatFetchTree { .. }
+        )
+        && conn.paths().iter().any(|p| p.is_selected() && p.is_relay());
+    let acknowledged = (stalled.is_some() || watch_foreground_ack)
         .then(std::sync::Arc::<std::sync::atomic::AtomicBool>::default);
     // When every path was asked whether it is there, and how long the
     // answers get (`wires::ask_every_path`).
@@ -14518,7 +14544,7 @@ async fn exchange_inner(
                 }
                 if let Some(acknowledged) = &acknowledged
                     && !acknowledged.load(std::sync::atomic::Ordering::Relaxed)
-                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
+                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= RELAY_STREAM_STALL_AFTER)
                     && let Some(path) = conn.paths().iter().find(|p| p.is_selected() && p.is_relay())
                 {
                     if let Some(notify) = stalled.take() {
