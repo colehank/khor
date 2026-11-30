@@ -394,12 +394,11 @@ async function call<T>(
   cmd: string,
   args?: Record<string, unknown>,
   signal?: AbortSignal,
-  beforeInvoke?: () => void,
+  invokeArgs?: () => Record<string, unknown>,
 ): Promise<T> {
   if (inApp && (!bridge || (windowTransport && desktopCommands.has(cmd)))) {
     const { invoke } = await import("@tauri-apps/api/core");
-    beforeInvoke?.();
-    return invoke<T>(cmd, args);
+    return invoke<T>(cmd, invokeArgs ? { ...args, ...invokeArgs() } : args);
   }
   if (bridge) return post<T>(`${bridge}/${cmd}`, bridgeHeaders(), args, signal);
   // The web face. Same origin — the page came from here — so the
@@ -1623,8 +1622,10 @@ export const startHistoryExport = (transfer: string, id: string, binding: string
 
 /** One machine's directory — order, cap and the answered-about path
     all come from the node; `""` asks for that machine's home. */
-export const fetchLs = (machine: string, path: string, timing?: { id: number; invoked: () => void }) =>
-  call<DirListing>("ls", { machine, path, timingId: timing?.id }, undefined, timing?.invoked);
+export const fetchLs = (machine: string, path: string, timing?: {
+  invoked: () => { id: number; clickedAt: number; invokedAt: number };
+}) => call<DirListing>("ls", { machine, path }, undefined,
+  timing && (() => ({ timing: timing.invoked() })));
 /** Begin resolves the machine once; subsequent calls use its pinned DeviceId. */
 export const dirsBegin = (machine: string, scopes: DirWatchScope[]) =>
   call<DirWatchOpened>("dirs_begin", { machine, scopes });

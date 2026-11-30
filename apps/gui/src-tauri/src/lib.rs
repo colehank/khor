@@ -1141,12 +1141,12 @@ async fn history_projection(
 async fn ls(
     machine: String,
     path: String,
-    timing_id: Option<u64>,
+    timing: Option<khor_node::directory_timing::UiTiming>,
 ) -> Result<khor_gui_core::files::DirListing, String> {
     let root = Node::root_from_env();
     khor_node::directory_timing::record(
         &root,
-        timing_id,
+        timing,
         khor_gui_core::files::ls(&root, &machine, &path),
     )
     .await

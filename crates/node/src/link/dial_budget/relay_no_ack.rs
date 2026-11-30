@@ -329,6 +329,9 @@ async fn replay(fault: RelayFault, offer_direct: bool) {
             .any(|path| path.is_selected() && path.is_relay())
     );
 
+    let send = client
+        .watch_relay_send(server.id(), gated_url.parse().unwrap())
+        .unwrap();
     let warm = Request::Ls {
         path: "/before-fault".into(),
     };
@@ -342,6 +345,13 @@ async fn replay(fault: RelayFault, offer_direct: bool) {
     );
     served.unwrap();
     assert!(matches!(answer.unwrap(), Response::Dir { path, .. } if path == "/before-fault"));
+    let (offered, queued, flushed) = (
+        send.offered_at().unwrap(),
+        send.queued_at().unwrap(),
+        send.flushed_at().unwrap(),
+    );
+    assert!(offered <= queued && queued <= flushed);
+    drop(send);
 
     let direct = if offer_direct {
         let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)

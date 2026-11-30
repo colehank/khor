@@ -8,6 +8,7 @@ interface Navigation {
   machine: string;
   path: string;
   clicked: number;
+  clickedAt: number;
   id: number;
   invokedAt?: number;
   submitted?: number;
@@ -22,8 +23,7 @@ export function beginDirectoryTiming(machine: string, path: string) {
   const at = Date.now();
   // Keep IDs monotonic within the page, including during a wall clock step.
   lastId = Math.max(at, lastId + 1);
-  pending = { machine, path, clicked: performance.now(), id: lastId };
-  note("directory ui stage", { id: lastId, stage: "clicked", at });
+  pending = { machine, path, clicked: performance.now(), clickedAt: at, id: lastId };
 }
 
 export function pendingDirectoryTiming(machine: string) {
@@ -35,11 +35,10 @@ export function startDirectoryRequest(machine: string, path: string) {
   if (navigation?.path !== path || navigation.submitted !== undefined) return;
   navigation.submitted = performance.now();
   return {
-    id: navigation.id,
     invoked: () => {
-      const at = Date.now();
-      navigation.invokedAt = at;
-      note("directory ui stage", { id: navigation.id, stage: "invoked", at });
+      const invokedAt = Date.now();
+      navigation.invokedAt = invokedAt;
+      return { id: navigation.id, clickedAt: navigation.clickedAt, invokedAt };
     },
     replied: () => { navigation.replied = performance.now(); },
   };

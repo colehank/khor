@@ -586,6 +586,13 @@ enum Wake {
         each: Option<Answers>,
         mobile: Option<MobileRepair>,
     },
+    /// A directory read from the app sharing this resident's process.
+    AppDirectory {
+        op: Box<ipc::Op>,
+        by: tokio::time::Instant,
+        timing: Option<std::sync::Arc<directory_timing::Trace>>,
+        reply: tokio::sync::oneshot::Sender<ipc::Reply>,
+    },
     /// Close the endpoint under the serve and leave it closed ([`deafen`]).
     Deafen {
         done: tokio::sync::oneshot::Sender<()>,
@@ -1942,6 +1949,23 @@ impl Node {
                 }
                 Some(asked) = woken.recv() => match asked {
                     Wake::Shutdown { done } => { shutdown_reply = Some(done); break; },
+                    Wake::AppDirectory { op, by, timing, mut reply } => {
+                        let (n, e) = (node.clone(), ep.clone());
+                        services.spawn(async move {
+                            if let Some(trace) = &timing {
+                                trace.mark(DirectoryStage::ResidentReceived);
+                            }
+                            let operation = crate::deadline::scope(
+                                by,
+                                Box::pin(n.run_handoff_within(&e, *op, None, timing)),
+                            );
+                            tokio::select! {
+                                biased;
+                                _ = reply.closed() => {},
+                                answer = operation => { let _ = reply.send(answer); }
+                            }
+                        });
+                    }
                     // The test's stand-in for what a suspension does to a
                     // phone's endpoint: closed under the serve, nothing
                     // heard, nothing sent (`deafen`).
@@ -10441,6 +10465,53 @@ impl Node {
         }
     }
 
+    /// Read through the resident's current endpoint when the app runs it in
+    /// this process. The same handler and deadline serve loopback clients.
+    pub async fn ls_in_app(
+        root: &std::path::Path,
+        machine: &str,
+        path: &str,
+    ) -> Option<Result<(String, Vec<proto::DirEntry>, bool), String>> {
+        let door = door(root)?;
+        let op = ipc::Op::Ls {
+            machine: machine.to_owned(),
+            path: path.to_owned(),
+        };
+        let (name, budget) = (op.name(), op.deadline());
+        let by = crate::deadline::earlier(Some(tokio::time::Instant::now() + budget))
+            .expect("a directory read supplies its deadline");
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        directory_timing::mark(DirectoryStage::ResidentQueued);
+        if door
+            .send(Wake::AppDirectory {
+                op: Box::new(op),
+                by,
+                timing: directory_timing::current(),
+                reply,
+            })
+            .is_err()
+        {
+            return Some(Err(msg::serve_gone_midway().into()));
+        }
+        Some(match crate::deadline::wait(Some(by), answer).await {
+            Ok(Ok(reply)) => Self::directory_reply(reply),
+            Ok(Err(_)) => Err(msg::serve_gone_midway().into()),
+            Err(_) => Err(msg::serve_op_timed_out(name, budget.as_secs())),
+        })
+    }
+
+    fn directory_reply(reply: ipc::Reply) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
+        match reply {
+            ipc::Reply::Dir {
+                path,
+                entries,
+                truncated,
+            } => Ok((path, entries, truncated)),
+            ipc::Reply::Refused { why } => Err(why),
+            other => Err(msg::serve_non_answer(format_args!("{other:?}"))),
+        }
+    }
+
     /// A machine's directory listing, for the files landing. Routed the
     /// way every one-shot verb is: through the resident serve when one
     /// holds this key, on a bound-and-closed endpoint otherwise.
@@ -10456,15 +10527,7 @@ impl Node {
             })
             .await
         {
-            return match reply? {
-                ipc::Reply::Dir {
-                    path,
-                    entries,
-                    truncated,
-                } => Ok((path, entries, truncated)),
-                ipc::Reply::Refused { why } => Err(why),
-                other => Err(msg::serve_non_answer(format_args!("{other:?}"))),
-            };
+            return Self::directory_reply(reply?);
         }
         // **This machine answers without an endpoint.** Binding one is the
         // expensive half of a local listing — mDNS, a socket, and a
@@ -14347,6 +14410,7 @@ async fn exchange_inner(
     let mut relay_compared = false;
     let mut stalled_relay_checked = false;
     let mut route_compared = false;
+    let relay_send = std::sync::OnceLock::new();
     let written_at = std::sync::OnceLock::<tokio::time::Instant>::new();
     let acknowledged = stalled
         .is_some()
@@ -14384,6 +14448,13 @@ async fn exchange_inner(
                 "exchange_us": sent.elapsed().as_micros(),
             })
         });
+        if owner.is_some()
+            && let Some(trace) = directory_timing::current()
+            && let Some((endpoint, _)) = resident
+            && let Some(sample) = directory_timing::RelaySend::begin(trace, endpoint, conn)
+        {
+            let _ = relay_send.set(sample);
+        }
         send.write_all(&frame)
             .await
             .map_err(|e| lost(msg::cant_send(e)))?;
@@ -14419,8 +14490,11 @@ async fn exchange_inner(
             }
         } else {
             reply.await
+        };
+        if let Some(sample) = relay_send.get() {
+            sample.observe(conn);
         }
-        .map_err(|e| lost(msg::no_answer(e)))?;
+        let bytes = bytes.map_err(|e| lost(msg::no_answer(e)))?;
         let response = match attempt.as_deref_mut() {
             Some(attempt) => proto::answer_doc_observed(&bytes, &mut attempt.response_body),
             None => proto::answer(&bytes),
@@ -14439,6 +14513,9 @@ async fn exchange_inner(
             out = &mut work => return out,
             _ = beat.tick() => {
                 let now = tokio::time::Instant::now();
+                if let Some(sample) = relay_send.get() {
+                    sample.observe(conn);
+                }
                 if let Some(acknowledged) = &acknowledged
                     && !acknowledged.load(std::sync::atomic::Ordering::Relaxed)
                     && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
@@ -14458,6 +14535,7 @@ async fn exchange_inner(
                             acknowledged,
                         );
                         if stalled_relay_checked {
+                            mark(DirectoryStage::RelayRepairRequested);
                             khor_net::carry::observe_lifecycle(conn.remote_id(), "relay_stream_stall_check", || {
                                 serde_json::json!({"wire": conn.stable_id(), "waited_ms": now.duration_since(sent).as_millis()})
                             });
@@ -15366,6 +15444,35 @@ mod dial_budget {
             .await
             .unwrap();
         (root, node, peer, ep)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_app_directory_uses_its_resident_while_node_open_is_busy() {
+        let (root, node, _, _) = fixture().await;
+        let dir = root.path().join("directory");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("receipt"), b"present").unwrap();
+        let dir = dir.to_str().unwrap();
+        assert!(Node::ls_in_app(root.path(), "", dir).await.is_none());
+
+        let serving = tokio::spawn(node.serve_resumable());
+        let _serving = Aborts(Some(serving));
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while door(root.path()).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("resumable resident starts");
+        let _held = crate::doc_transfer_state::RootPermit::acquire(root.path()).unwrap();
+        assert!(Node::try_open(root.path().to_path_buf()).is_err());
+
+        let (_, entries, _) = tokio::time::timeout(Duration::from_secs(3), async {
+            Node::ls_in_app(root.path(), "", dir).await.unwrap().unwrap()
+        })
+        .await
+        .expect("the listing does not wait for another open permit");
+        assert!(entries.iter().any(|entry| entry.name == "receipt"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

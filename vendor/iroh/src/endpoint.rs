@@ -89,6 +89,7 @@ pub(crate) mod hooks;
 pub mod presets;
 pub(crate) mod quic;
 
+pub use crate::socket::transports::relay::send_watch::RelaySendWatch;
 #[cfg(not(wasm_browser))]
 pub use bind::{BindOpts, InvalidSocketAddr, ToSocketAddr};
 pub use hooks::{AfterHandshakeOutcome, BeforeConnectOutcome, EndpointHooks};
@@ -1793,6 +1794,12 @@ impl Endpoint {
     /// false when the endpoint is closed or its bounded actor inbox is full.
     pub fn check_relay_connections(&self) -> bool {
         !self.is_closed() && self.inner.check_relay_connections()
+    }
+
+    /// Observe the first datagram the endpoint offers to a relay for this peer.
+    /// A sample is optional and scoped to the returned watch's lifetime.
+    pub fn watch_relay_send(&self, peer: EndpointId, relay: RelayUrl) -> Option<RelaySendWatch> {
+        RelaySendWatch::new(self.id(), peer, relay)
     }
 
     /// Check the active connection to a selected relay when a request stays pending.

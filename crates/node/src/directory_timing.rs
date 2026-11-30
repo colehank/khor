@@ -17,6 +17,7 @@ pub enum Stage {
     IpcConnected,
     IpcWriting,
     IpcWritten,
+    ResidentQueued,
     ResidentReceived,
     DirectoryStarted,
     DialLockWaiting,
@@ -30,6 +31,11 @@ pub enum Stage {
     StreamOpening,
     StreamOpened,
     RequestWritten,
+    QuicStreamFrameSeen,
+    RelayDatagramOffered,
+    RelayDatagramQueued,
+    RelayDatagramFlushed,
+    RelayRepairRequested,
     TransportConfirmed,
     ResponseReceived,
     BackupStarted,
@@ -47,6 +53,7 @@ const STAGES: [&str; Stage::Replied as usize + 1] = [
     "ipc_connected",
     "ipc_writing",
     "ipc_written",
+    "resident_queued",
     "resident_received",
     "directory_started",
     "dial_lock_waiting",
@@ -60,6 +67,11 @@ const STAGES: [&str; Stage::Replied as usize + 1] = [
     "stream_opening",
     "stream_opened",
     "request_written",
+    "quic_stream_frame_seen",
+    "relay_datagram_offered",
+    "relay_datagram_queued",
+    "relay_datagram_flushed",
+    "relay_repair_requested",
     "transport_confirmed",
     "response_received",
     "backup_started",
@@ -88,7 +100,11 @@ impl Trace {
     }
 
     pub(crate) fn mark(&self, stage: Stage) {
-        let elapsed = self.started.elapsed().as_micros() as u64;
+        self.mark_at(stage, Instant::now());
+    }
+
+    fn mark_at(&self, stage: Stage, at: Instant) {
+        let elapsed = at.saturating_duration_since(self.started).as_micros() as u64;
         self.marks.send_if_modified(|marks| {
             let value = &mut marks[stage as usize];
             if value.is_some() {
@@ -101,6 +117,56 @@ impl Trace {
 
     pub(crate) fn scope<F: Future>(self: Arc<Self>, work: F) -> impl Future<Output = F::Output> {
         TIMING.scope(self, work)
+    }
+}
+
+/// Samples the held connection and one datagram during the request window.
+/// The QUIC counter is connection/path-wide, so concurrent streams may
+/// contribute to it. The relay queue and flush marks share one sample.
+pub(crate) struct RelaySend {
+    trace: Arc<Trace>,
+    watch: iroh::endpoint::RelaySendWatch,
+    path: iroh::endpoint::PathId,
+    stream_frames: u64,
+}
+
+impl RelaySend {
+    pub(crate) fn begin(
+        trace: Arc<Trace>,
+        endpoint: &iroh::Endpoint,
+        conn: &iroh::endpoint::Connection,
+    ) -> Option<Self> {
+        let paths = conn.paths();
+        let path = paths.iter().find(|p| p.is_selected() && p.is_relay())?;
+        let iroh::TransportAddr::Relay(url) = path.remote_addr() else {
+            return None;
+        };
+        let watch = endpoint.watch_relay_send(conn.remote_id(), url.clone())?;
+        Some(Self {
+            trace,
+            watch,
+            path: path.id(),
+            stream_frames: path.stats().frame_tx.stream,
+        })
+    }
+
+    pub(crate) fn observe(&self, conn: &iroh::endpoint::Connection) {
+        for (stage, at) in [
+            (Stage::RelayDatagramOffered, self.watch.offered_at()),
+            (Stage::RelayDatagramQueued, self.watch.queued_at()),
+            (Stage::RelayDatagramFlushed, self.watch.flushed_at()),
+        ] {
+            if let Some(at) = at {
+                self.trace.mark_at(stage, at);
+            }
+        }
+        if conn
+            .paths()
+            .iter()
+            .any(|path| path.id() == self.path && path.stats().frame_tx.stream > self.stream_frames)
+        {
+            self.trace.mark(Stage::QuicStreamFrameSeen);
+        }
     }
 }
 
@@ -122,11 +188,22 @@ pub(crate) fn current() -> Option<Arc<Trace>> {
     TIMING.try_with(Clone::clone).ok()
 }
 
-pub async fn record<T>(root: &Path, id: Option<u64>, work: impl Future<Output = T>) -> T {
-    let Some(id) = id else { return work.await };
+/// Recorded by the WebView and carried with the real directory invocation.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiTiming {
+    pub id: u64,
+    pub clicked_at: u64,
+    pub invoked_at: u64,
+}
+
+pub async fn record<T>(root: &Path, timing: Option<UiTiming>, work: impl Future<Output = T>) -> T {
+    let Some(timing) = timing else {
+        return work.await;
+    };
     let command_at = crate::now_ms();
     let (trace, updates) = Trace::new();
-    tokio::spawn(persist(root.to_owned(), id, command_at, updates));
+    tokio::spawn(persist(root.to_owned(), timing, command_at, updates));
     trace.mark(Stage::CommandEntered);
     let result = trace.clone().scope(work).await;
     trace.mark(Stage::Replied);
@@ -137,15 +214,27 @@ pub async fn record<T>(root: &Path, id: Option<u64>, work: impl Future<Output = 
 // stages. It owns no Trace, so cancellation closes it after the last mark.
 async fn persist(
     root: std::path::PathBuf,
-    id: u64,
+    timing: UiTiming,
     command_at: u64,
     mut updates: watch::Receiver<Marks>,
 ) {
     let mut written = Marks::default();
+    let mut ui = Some(timing);
     while updates.changed().await.is_ok() {
         let marks = *updates.borrow_and_update();
         let root = root.clone();
+        let ui = ui.take();
         let write = tokio::task::spawn_blocking(move || {
+            let id = timing.id;
+            if let Some(ui) = ui {
+                for (stage, at) in [("clicked", ui.clicked_at), ("invoked", ui.invoked_at)] {
+                    let line = format!(
+                        "directory ui stage {}",
+                        serde_json::json!({"id": id, "stage": stage, "at": at})
+                    );
+                    let _ = crate::doctor::note_face(&root, &line);
+                }
+            }
             for ((stage, mark), previous) in STAGES.into_iter().zip(marks).zip(written) {
                 if let (Some(elapsed_us), None) = (mark, previous) {
                     let line = format!(
@@ -247,7 +336,12 @@ mod tests {
         std::fs::create_dir(root.path().join(".khor")).unwrap();
         let command_root = root.path().to_owned();
         let command = tokio::spawn(async move {
-            record(&command_root, Some(17), async {
+            let timing = UiTiming {
+                id: 17,
+                clicked_at: 10,
+                invoked_at: 12,
+            };
+            record(&command_root, Some(timing), async {
                 mark(Stage::OpenStarted);
                 mark(Stage::DialLockWaiting);
                 std::future::pending::<()>().await;
@@ -267,6 +361,8 @@ mod tests {
         .await
         .unwrap();
         assert!(text.contains("\"id\":17"));
+        assert!(text.contains("\"stage\":\"clicked\""));
+        assert!(text.contains("\"stage\":\"invoked\""));
         assert!(text.contains("\"stage\":\"command_entered\""));
         assert!(text.contains("\"stage\":\"open_started\""));
         assert!(!text.contains("\"stage\":\"replied\""));

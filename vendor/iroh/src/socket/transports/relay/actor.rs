@@ -807,15 +807,27 @@ impl ActiveRelayActor {
                     self.reset_inactive_timeout();
                     // TODO(frando): can we avoid the clone here?
                     let metrics = self.metrics.clone();
-                    let packet_iter = send_datagrams_buf.drain(..).map(|item| {
-                        metrics.send_relay.inc_by(item.datagrams.contents.len() as _);
-                        Ok(ClientToRelayMsg::Datagrams {
-                            dst_endpoint_id: item.remote_endpoint,
-                            datagrams: item.datagrams,
-                        })
-                    });
-                    let mut packet_stream = n0_future::stream::iter(packet_iter);
-                    let fut = client_sink.send_all(&mut packet_stream);
+                    let fut = async {
+                        let mut samples = Vec::new();
+                        {
+                            let packet_iter = send_datagrams_buf.drain(..).map(|item| {
+                                metrics.send_relay.inc_by(item.datagrams.contents.len() as _);
+                                if let Some(sample) = item.sample {
+                                    samples.push(sample);
+                                }
+                                Ok(ClientToRelayMsg::Datagrams {
+                                    dst_endpoint_id: item.remote_endpoint,
+                                    datagrams: item.datagrams,
+                                })
+                            });
+                            let mut packet_stream = n0_future::stream::iter(packet_iter);
+                            client_sink.send_all(&mut packet_stream).await?;
+                        }
+                        for sample in samples {
+                            sample.flushed();
+                        }
+                        Ok(())
+                    };
                     self.run_sending(fut, &mut state, &mut client_stream).await?;
                 }
                 msg = client_stream.next() => {
@@ -1251,6 +1263,7 @@ pub(crate) struct RelaySendItem {
     pub(crate) url: RelayUrl,
     /// One or more datagrams to send.
     pub(crate) datagrams: Datagrams,
+    pub(super) sample: Option<Arc<super::send_watch::SendSample>>,
 }
 
 pub(super) struct RelayActor {
@@ -2017,6 +2030,7 @@ mod tests {
                         } = recv;
                         info!(from = %src.fmt_short(), "Received datagram");
                         let send = RelaySendItem {
+                            sample: None,
                             remote_endpoint: src,
                             url: relay_url.clone(),
                             datagrams,
@@ -2135,6 +2149,7 @@ mod tests {
         // Send a datagram to our echo endpoint.
         info!("first echo");
         let hello_send_item = RelaySendItem {
+            sample: None,
             remote_endpoint: peer_endpoint,
             url: relay_url.clone(),
             datagrams: Datagrams::from(b"hello"),
@@ -2441,6 +2456,7 @@ mod tests {
         let (peer_endpoint, _echo_endpoint_task) = start_echo_endpoint(relay_url.clone());
         let (msg_tx, datagram_send_tx, mut datagram_recv_rx, _task) = setup_relay_actor();
         let undialable = RelaySendItem {
+            sample: None,
             remote_endpoint: SecretKey::from_bytes(&[2u8; 32]).public(),
             url: "x://h/".parse().unwrap(),
             datagrams: Datagrams::from(b"lost"),
@@ -2450,6 +2466,7 @@ mod tests {
             .await
             .std_context("relay actor alive")?;
         let hello = RelaySendItem {
+            sample: None,
             remote_endpoint: peer_endpoint,
             url: relay_url,
             datagrams: Datagrams::from(b"hello"),

@@ -27,7 +27,7 @@ use crate::{
 pub(crate) mod custom;
 #[cfg(not(wasm_browser))]
 mod ip;
-mod relay;
+pub(crate) mod relay;
 
 use custom::{CustomEndpoint, CustomSender, CustomTransport};
 

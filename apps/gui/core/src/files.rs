@@ -42,13 +42,18 @@ pub struct DirRow {
 /// the machine may be far away and the answer rides a dial.
 pub async fn ls(root: &Path, machine: &str, path: &str) -> Result<DirListing, String> {
     use khor_node::directory_timing::{Stage, mark};
-    mark(Stage::OpenStarted);
-    let n = Node::open(root.to_path_buf());
-    mark(Stage::OpenFinished);
-    if n.is_err() {
-        mark(Stage::OpenFailed);
-    }
-    let (path, entries, truncated) = n?.ls_of(machine, path).await?;
+    let (path, entries, truncated) = match Node::ls_in_app(root, machine, path).await {
+        Some(reply) => reply?,
+        None => {
+            mark(Stage::OpenStarted);
+            let n = Node::open(root.to_path_buf());
+            mark(Stage::OpenFinished);
+            if n.is_err() {
+                mark(Stage::OpenFailed);
+            }
+            n?.ls_of(machine, path).await?
+        }
+    };
     Ok(DirListing {
         path,
         entries: entries
