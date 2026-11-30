@@ -13,7 +13,7 @@ from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
 SOURCE = "b526f3cff72bbb51ac40f7718025cd610abb44a2"
-BUILD = "1053.1.5"
+BUILD = "1053.1.6"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 

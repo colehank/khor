@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 120
     environment: apple-testflight
     env:
-      SOURCE: b526f3cff72bbb51ac40f7718025cd610abb44a2
+      SOURCE: b7fcb6221823b4c6b384d54cb9d12a57e69c1fb9
       CARGO_BUILD_JOBS: '3'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -37,11 +37,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          gh api 'repos/colehank/khor/actions/runs/46370113624' --jq '[.head_sha,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/product-quality"
+          gh api 'repos/colehank/khor/actions/runs/46454096945' --jq '[.head_sha,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/product-quality"
           printf '%s\t.github/workflows/quality.yml\tsuccess\n' "$SOURCE" > "$RUNNER_TEMP/expected-quality"
           cmp "$RUNNER_TEMP/expected-quality" "$RUNNER_TEMP/product-quality"
-          gh api 'repos/colehank/khor/actions/runs/46370151890' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
-          printf '%s\tpush\t.github/workflows/verify-ios-foreground-path-recovery.yml\tsuccess\n' a569aa4c10b68153dcee1bc41d0615f41a8113cf > "$RUNNER_TEMP/expected-verification"
+          gh api 'repos/colehank/khor/actions/runs/46454178829' --jq '[.head_sha,.event,.path,.conclusion]|@tsv' > "$RUNNER_TEMP/ios-verification"
+          printf '%s\tpush\t.github/workflows/verify-ios-foreground-path-recovery.yml\tsuccess\n' 42d354c14af746e1989a9a02156c7e08133199a8 > "$RUNNER_TEMP/expected-verification"
           cmp "$RUNNER_TEMP/expected-verification" "$RUNNER_TEMP/ios-verification"
           python3 scripts/release_manifest.py build-env
           sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -76,7 +76,7 @@ jobs:
         run: |
           npm ci --prefix apps/gui
           npm run build --prefix apps/gui
-          grep -rq 'directory ui stage' apps/gui/dist/assets
+          grep -rq 'directory timing' apps/gui/dist/assets
       - name: Build and sign the diagnostic archive
         working-directory: product
         env:
