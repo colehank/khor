@@ -15,11 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: "da57d7634064416392573086cdcee911ad329488"
+          ref: "b7fcb6221823b4c6b384d54cb9d12a57e69c1fb9"
           persist-credentials: false
       - name: Verify source and select device SDK
         run: |
-          test "$(git rev-parse HEAD)" = "da57d7634064416392573086cdcee911ad329488"
+          test "$(git rev-parse HEAD)" = "b7fcb6221823b4c6b384d54cb9d12a57e69c1fb9"
           sudo xcode-select -s /Applications/Xcode_26.5.app
           xcrun --sdk iphoneos --show-sdk-version
       - uses: dtolnay/rust-toolchain@1.95.0
