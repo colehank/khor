@@ -12,7 +12,6 @@ from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-SOURCE = "b526f3cff72bbb51ac40f7718025cd610abb44a2"
 BUILD = "1053.1.6"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
@@ -118,7 +117,8 @@ def upload():
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise ValueError("Internal diagnostic distribution requires trusted main CI")
-    if source_sha() != SOURCE:
+    expected_source = os.environ.get("SOURCE")
+    if not expected_source or source_sha() != expected_source:
         raise ValueError("Unexpected diagnostic source revision")
     if sys.argv[1:] == ["archive"]:
         archive_ios(True, number=BUILD)
