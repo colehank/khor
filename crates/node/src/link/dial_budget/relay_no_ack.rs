@@ -1,14 +1,28 @@
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader,
+};
 use tokio::net::{TcpListener, TcpStream};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelayFault {
+    None,
+    AllTraffic,
+    PeerDatagrams,
+    OutboundDatagrams,
+}
 
 #[derive(Default)]
 struct RelayTraffic {
     frozen: AtomicBool,
     discarded_outbound: AtomicU64,
     discarded_inbound: AtomicU64,
+    old_pongs: AtomicU64,
+    old_reverse_datagrams: AtomicU64,
+    fresh_datagrams: AtomicU64,
+    upgrades: AtomicU64,
 }
 
 async fn forward(
@@ -31,9 +45,103 @@ async fn forward(
     }
 }
 
+// The loopback relay uses one binary WebSocket frame per protocol message.
+// Keep the HTTP handshake and relay ping/pong intact; drop only datagrams
+// from sockets that already existed when the fault was activated.
+async fn forward_relay_frames(
+    read: impl AsyncRead + Unpin,
+    mut write: impl AsyncWrite + Unpin,
+    traffic: &RelayTraffic,
+    old_socket: bool,
+    fault: RelayFault,
+) -> std::io::Result<()> {
+    let mut read = BufReader::new(read);
+    let mut line = Vec::new();
+    let mut upgraded = false;
+    loop {
+        line.clear();
+        if read.read_until(b'\n', &mut line).await? == 0 {
+            return write.shutdown().await;
+        }
+        if line.starts_with(b"HTTP/1.1 101 ") {
+            traffic.upgrades.fetch_add(1, Ordering::Relaxed);
+            upgraded = true;
+        }
+        upgraded |= line.eq_ignore_ascii_case(b"Upgrade: websocket\r\n");
+        write.write_all(&line).await?;
+        if line == b"\r\n" {
+            break;
+        }
+    }
+    if !upgraded {
+        tokio::io::copy(&mut read, &mut write).await?;
+        return write.shutdown().await;
+    }
+    while let Some(first) = read.fill_buf().await?.first().copied() {
+        read.consume(1);
+        let second = read.read_u8().await?;
+        let mut header = vec![first, second];
+        let extended = match second & 0x7f {
+            126 => 2,
+            127 => 8,
+            _ => 0,
+        };
+        let mut length = u64::from(second & 0x7f);
+        if extended != 0 {
+            length = 0;
+            for _ in 0..extended {
+                let byte = read.read_u8().await?;
+                length = (length << 8) | u64::from(byte);
+                header.push(byte);
+            }
+        }
+        let mut mask = [0; 4];
+        if second & 0x80 != 0 {
+            read.read_exact(&mut mask).await?;
+            header.extend(mask);
+        }
+        assert!(length <= 1024 * 1024, "unexpected loopback frame size");
+        let mut payload = vec![0; length as usize];
+        read.read_exact(&mut payload).await?;
+        let kind = (first == 0x82)
+            .then(|| payload.first().map(|byte| byte ^ mask[0]))
+            .flatten();
+        if traffic.frozen.load(Ordering::Acquire) {
+            match (old_socket, kind) {
+                (true, Some(4 | 5)) => {
+                    traffic.discarded_outbound.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                (true, Some(6 | 7)) if fault == RelayFault::PeerDatagrams => {
+                    traffic.discarded_inbound.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                (true, Some(6 | 7)) => {
+                    traffic
+                        .old_reverse_datagrams
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                (true, Some(10)) => {
+                    traffic.old_pongs.fetch_add(1, Ordering::Relaxed);
+                }
+                (false, Some(4..=7)) => {
+                    traffic.fresh_datagrams.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+        }
+        write.write_all(&header).await?;
+        write.write_all(&payload).await?;
+    }
+    write.shutdown().await
+}
+
 /// Keep the client's TCP sockets open while suppressing relay traffic on
 /// that leg. A new QUIC connection using the same leg stalls as well.
-async fn relay_gate(upstream: std::net::SocketAddr) -> (String, Arc<RelayTraffic>, Aborts<()>) {
+async fn relay_gate(
+    upstream: std::net::SocketAddr,
+    fault: RelayFault,
+) -> (String, Arc<RelayTraffic>, Aborts<()>) {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -47,14 +155,22 @@ async fn relay_gate(upstream: std::net::SocketAddr) -> (String, Arc<RelayTraffic
                 result = listener.accept() => {
                     let (client, _) = result.unwrap();
                     let traffic = traffic_for_proxy.clone();
+                    let old_socket = !traffic.frozen.load(Ordering::Acquire);
                     connections.spawn(async move {
                         let relay = TcpStream::connect(upstream).await?;
                         let (client_read, client_write) = client.into_split();
                         let (relay_read, relay_write) = relay.into_split();
-                        tokio::try_join!(
-                            forward(client_read, relay_write, &traffic, &traffic.discarded_outbound),
-                            forward(relay_read, client_write, &traffic, &traffic.discarded_inbound),
-                        )?;
+                        if fault != RelayFault::AllTraffic {
+                            tokio::try_join!(
+                                forward_relay_frames(client_read, relay_write, &traffic, old_socket, fault),
+                                forward_relay_frames(relay_read, client_write, &traffic, old_socket, fault),
+                            )?;
+                        } else {
+                            tokio::try_join!(
+                                forward(client_read, relay_write, &traffic, &traffic.discarded_outbound),
+                                forward(relay_read, client_write, &traffic, &traffic.discarded_inbound),
+                            )?;
+                        }
                         Ok::<_, std::io::Error>(())
                     });
                 }
@@ -161,7 +277,9 @@ async fn reply_to_directory(
     send.finish().unwrap();
 }
 
-async fn replay(freeze_relay: bool, offer_direct: bool) {
+async fn replay(fault: RelayFault, offer_direct: bool) {
+    let freeze_relay = fault != RelayFault::None;
+    let keep_control = fault != RelayFault::AllTraffic;
     let mut config = iroh_relay::server::ServerConfig::default();
     config.relay = Some(iroh_relay::server::RelayConfig::new((
         std::net::Ipv4Addr::LOCALHOST,
@@ -169,7 +287,7 @@ async fn replay(freeze_relay: bool, offer_direct: bool) {
     )));
     let relay = iroh_relay::server::Server::spawn(config).await.unwrap();
     let upstream = relay.http_addr().unwrap();
-    let (gated_url, traffic, _proxy) = relay_gate(upstream).await;
+    let (gated_url, traffic, _proxy) = relay_gate(upstream, fault).await;
     let server_key = iroh::SecretKey::generate();
     let server = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(server_key.clone())
@@ -255,16 +373,38 @@ async fn replay(freeze_relay: bool, offer_direct: bool) {
     } else {
         None
     };
+    if keep_control {
+        *node.ears.lock().unwrap() = Some(Arc::new(client.clone()));
+    }
     let retries_before = node.wires.counts.reads_retried.load(Ordering::Relaxed);
+    let upgrades_before = traffic.upgrades.load(Ordering::Relaxed);
     traffic.frozen.store(freeze_relay, Ordering::Release);
-    let _slow_reply = if freeze_relay {
+    let _reverse_traffic = (fault == RelayFault::OutboundDatagrams).then(|| {
+        let original = original.clone();
+        Aborts(Some(tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(Duration::from_millis(125));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticks.tick().await;
+                for path in original.paths().iter().filter(|path| path.is_selected()) {
+                    path.ping();
+                }
+            }
+        })))
+    });
+    let _slow_reply = if freeze_relay && !keep_control {
         None
     } else {
         Some(Aborts(Some(tokio::spawn({
             let original = original.clone();
             async move {
                 let (send, recv) = original.accept_bi().await.unwrap();
-                reply_to_directory(send, recv, Duration::from_millis(2_750)).await;
+                let delay = if freeze_relay {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(2_750)
+                };
+                reply_to_directory(send, recv, delay).await;
             }
         }))))
     };
@@ -288,7 +428,41 @@ async fn replay(freeze_relay: bool, offer_direct: bool) {
         "relay-no-ack replay: direct={offer_direct}, elapsed={elapsed:?}, dropped_out={blocked_outbound}, dropped_in={blocked_inbound}, reply={answer:?}"
     );
     let retries = node.wires.counts.reads_retried.load(Ordering::Relaxed) - retries_before;
-    if freeze_relay {
+    if keep_control && freeze_relay {
+        let pongs = traffic.old_pongs.load(Ordering::Relaxed);
+        let fresh = traffic.fresh_datagrams.load(Ordering::Relaxed);
+        let old_reverse = traffic.old_reverse_datagrams.load(Ordering::Relaxed);
+        eprintln!(
+            "relay-data stall: fault={fault:?}, dropped={blocked_outbound}, old_pongs={pongs}, old_reverse={old_reverse}, fresh_datagrams={fresh}, elapsed={elapsed:?}"
+        );
+        assert!(
+            blocked_outbound > 0,
+            "must drop peer data on the old socket"
+        );
+        assert!(pongs > 0, "the old relay must still answer control pings");
+        if fault == RelayFault::OutboundDatagrams {
+            assert_eq!(blocked_inbound, 0);
+            assert!(
+                old_reverse >= 4,
+                "the old relay must forward reverse peer data"
+            );
+        }
+        assert!(
+            matches!(answer, Ok(Response::Dir { path, .. }) if path == "/after-fault"),
+            "the original QUIC request must get a directory reply through the replacement relay socket"
+        );
+        assert!(fresh > 0);
+        assert_eq!(
+            traffic.upgrades.load(Ordering::Relaxed),
+            upgrades_before + 1
+        );
+        assert!(elapsed < Duration::from_secs(5));
+        assert_eq!(
+            retries, 0,
+            "recover the existing stream without an application retry"
+        );
+        assert!(line.conn.close_reason().is_none());
+    } else if freeze_relay {
         assert!(blocked_outbound > 0);
         if direct.is_some() {
             assert!(
@@ -308,20 +482,31 @@ async fn replay(freeze_relay: bool, offer_direct: bool) {
             "an acknowledged request may be slow without a path failure"
         );
         assert!(elapsed >= Duration::from_millis(2_750));
+        assert_eq!(traffic.upgrades.load(Ordering::Relaxed), upgrades_before);
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_written_directory_without_ack_fails_when_its_only_relay_is_silent() {
-    replay(true, false).await;
+    replay(RelayFault::AllTraffic, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_written_directory_without_ack_recovers_on_a_live_direct_path() {
-    replay(true, true).await;
+    replay(RelayFault::AllTraffic, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_acknowledged_directory_does_not_open_a_backup_for_a_slow_reply() {
-    replay(false, true).await;
+    replay(RelayFault::None, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_with_live_control_and_stalled_peer_data_recovers_the_pending_stream() {
+    replay(RelayFault::PeerDatagrams, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_with_reverse_traffic_recovers_an_unacknowledged_request() {
+    replay(RelayFault::OutboundDatagrams, false).await;
 }

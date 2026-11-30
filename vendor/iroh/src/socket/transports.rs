@@ -526,9 +526,9 @@ impl NetworkChangeSender {
     }
 
     #[cfg(not(wasm_browser))]
-    pub(crate) fn check_relay_for_demand(&self, url: RelayUrl) {
+    pub(crate) fn check_relay_for_demand(&self, url: RelayUrl, demand: super::RelayDemand) {
         for relay in &self.relay {
-            relay.check_connection_for_demand(url.clone());
+            relay.check_connection_for_demand(url.clone(), demand.clone());
         }
     }
 

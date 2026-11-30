@@ -1799,7 +1799,29 @@ impl Endpoint {
     /// The relay actor compares the current connection with a fresh probe before replacing it.
     #[cfg(not(wasm_browser))]
     pub fn check_relay_for_demand(&self, relay: RelayUrl) -> bool {
-        !self.is_closed() && self.inner.check_relay_for_demand(relay)
+        !self.is_closed()
+            && self.inner.check_relay_for_demand(relay, socket::RelayDemand::Control)
+    }
+
+    /// Check a relay after a written QUIC stream has gone unacknowledged and
+    /// its selected relay path has timed out. Relay control pongs don't settle
+    /// this check. Set `confirmed` or drop its last strong reference when the
+    /// stream is acknowledged or the request ends, to cancel pending repair.
+    #[cfg(not(wasm_browser))]
+    pub fn check_relay_for_stalled_stream(
+        &self,
+        relay: RelayUrl,
+        connection: &Connection,
+        confirmed: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> bool {
+        !self.is_closed()
+            && self.inner.check_relay_for_demand(
+                relay,
+                socket::RelayDemand::Stream {
+                    connection: connection.weak_handle(),
+                    confirmed: Arc::downgrade(confirmed),
+                },
+            )
     }
 
     /// **A major network change, taken as told** (khor patch 16): the UDP

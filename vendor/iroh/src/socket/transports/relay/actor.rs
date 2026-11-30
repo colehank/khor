@@ -61,7 +61,7 @@ use tracing::{Instrument, Level, debug, error, event, info, info_span, instrumen
 use url::Url;
 
 #[cfg(not(wasm_browser))]
-use crate::dns::DnsResolver;
+use crate::{dns::DnsResolver, socket::RelayDemand};
 #[cfg(not(wasm_browser))]
 use n0_future::task::AbortOnDropHandle;
 use crate::{endpoint::RelayStatus, net_report::Report, socket::Metrics as SocketMetrics};
@@ -74,6 +74,10 @@ const RELAY_INACTIVE_CLEANUP_TIME: Duration = Duration::from_secs(60);
 /// The default QUIC max_idle_timeout is 30s, so setting that to half this time gives some
 /// chance of recovering.
 const PING_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Recent traffic from another peer vetoes repair of the shared socket.
+#[cfg(not(wasm_browser))]
+const PEER_DATA_QUIET: Duration = Duration::from_millis(1_100);
 
 /// Number of datagrams which can be sent to the relay server in one batch.
 ///
@@ -189,7 +193,7 @@ enum ActiveRelayMessage {
     /// always re-connect.
     CheckConnection { local_ips: Vec<IpAddr> },
     #[cfg(not(wasm_browser))]
-    CheckConnectionForDemand,
+    CheckConnectionForDemand(RelayDemand),
     /// Sets this relay as the home relay, or not.
     SetHomeRelay(bool),
     #[cfg(test)]
@@ -455,7 +459,7 @@ impl ActiveRelayActor {
             }
             ActiveRelayMessage::CheckConnection { .. } => {}
             #[cfg(not(wasm_browser))]
-            ActiveRelayMessage::CheckConnectionForDemand => {}
+            ActiveRelayMessage::CheckConnectionForDemand(_) => {}
             #[cfg(test)]
             ActiveRelayMessage::GetLocalAddr(sender) => {
                 sender.send(None).ok();
@@ -641,6 +645,10 @@ impl ActiveRelayActor {
             health_check: None,
             #[cfg(not(wasm_browser))]
             comparison: None,
+            #[cfg(not(wasm_browser))]
+            last_peer_data: None,
+            #[cfg(not(wasm_browser))]
+            previous_peer_data: None,
             endpoints_present: BTreeSet::new(),
             last_packet_src: None,
             pong_pending: None,
@@ -722,22 +730,27 @@ impl ActiveRelayActor {
                             }
                         }
                         #[cfg(not(wasm_browser))]
-                        ActiveRelayMessage::CheckConnectionForDemand => {
+                        ActiveRelayMessage::CheckConnectionForDemand(demand) => {
                             if !state.established
                                 || state.comparison.is_some()
                                 || self.last_fresh_comparison.is_some_and(|at| at.elapsed() < PING_INTERVAL)
+                                || !state.demand_is_current(&self.url, &demand)
                             {
                                 continue;
                             }
-                            // Coalesce overlapping hints. An old connection that
-                            // answers its ping never spends the fresh-probe budget.
-                            // A demand comparison must not reset the normal ping tracker,
-                            // whose timeout can retire the socket without a fresh probe.
+                            // Control checks share the current ping and leave its
+                            // deadline alone. A stalled QUIC stream already waited
+                            // for data; a relay control pong cannot settle that check.
                             let in_flight = state.health_check.as_ref().map(|check| check.data);
-                            let nonce = in_flight.unwrap_or_else(rand::random);
+                            let (nonce, wait) = match &demand {
+                                RelayDemand::Control => (
+                                    Some(in_flight.unwrap_or_else(rand::random)),
+                                    state.ping_tracker.ping_timeout().max(PEER_DATA_QUIET),
+                                ),
+                                RelayDemand::Stream { .. } => (None, Duration::ZERO),
+                            };
                             let opts = self.comparison_options.clone();
                             let url = self.url.clone();
-                            let wait = state.ping_tracker.ping_timeout().max(Duration::from_millis(1100));
                             let probe = AbortOnDropHandle::new(tokio::spawn(async move {
                                 time::sleep(wait).await;
                                 time::timeout(
@@ -747,8 +760,8 @@ impl ActiveRelayActor {
                                     ),
                                 ).await.unwrap_or(false)
                             }));
-                            state.comparison = Some(DemandComparison { nonce, probe });
-                            if in_flight.is_none() {
+                            state.comparison = Some(DemandComparison { demand, nonce, probe });
+                            if in_flight.is_none() && let Some(nonce) = nonce {
                                 let fut = client_sink.send(ClientToRelayMsg::Ping(nonce));
                                 self.run_sending(fut, &mut state, &mut client_stream).await?;
                             }
@@ -821,9 +834,8 @@ impl ActiveRelayActor {
                 compared = comparison => {
                     #[cfg(not(wasm_browser))]
                     {
-                        state.comparison = None;
                         self.last_fresh_comparison = Some(Instant::now());
-                        if matches!(compared, Ok(true)) {
+                        if state.finish_comparison(&self.url) && matches!(compared, Ok(true)) {
                             break Err(e!(RunError::DemandConnectionSlow));
                         }
                     }
@@ -886,6 +898,8 @@ impl ActiveRelayActor {
                 datagrams,
             } => {
                 trace!(len = datagrams.contents.len(), "received msg");
+                #[cfg(not(wasm_browser))]
+                state.receive_peer_data(remote_endpoint_id);
                 // If this is a new sender, register a route for this peer.
                 if state
                     .last_packet_src
@@ -1027,9 +1041,8 @@ impl ActiveRelayActor {
                 compared = comparison => {
                     #[cfg(not(wasm_browser))]
                     {
-                        state.comparison = None;
                         self.last_fresh_comparison = Some(Instant::now());
-                        if matches!(compared, Ok(true)) {
+                        if state.finish_comparison(&self.url) && matches!(compared, Ok(true)) {
                             break Err(e!(RunError::DemandConnectionSlow));
                         }
                     }
@@ -1067,6 +1080,10 @@ struct ConnectedRelayState {
     health_check: Option<HealthCheck>,
     #[cfg(not(wasm_browser))]
     comparison: Option<DemandComparison>,
+    #[cfg(not(wasm_browser))]
+    last_peer_data: Option<(EndpointId, Instant)>,
+    #[cfg(not(wasm_browser))]
+    previous_peer_data: Option<(EndpointId, Instant)>,
     /// Endpoints which are reachable via this relay server.
     endpoints_present: BTreeSet<EndpointId>,
     /// The [`EndpointId`] from whom we received the last packet.
@@ -1091,7 +1108,8 @@ struct ConnectedRelayState {
 #[cfg(not(wasm_browser))]
 #[derive(Debug)]
 struct DemandComparison {
-    nonce: [u8; 8],
+    demand: RelayDemand,
+    nonce: Option<[u8; 8]>,
     probe: AbortOnDropHandle<bool>,
 }
 
@@ -1146,6 +1164,47 @@ impl ConnectedRelayState {
         !check.saw_message
     }
 
+    #[cfg(not(wasm_browser))]
+    fn receive_peer_data(&mut self, peer: EndpointId) {
+        if self.last_peer_data.is_some_and(|(source, _)| source != peer) {
+            self.previous_peer_data = self.last_peer_data;
+        }
+        self.last_peer_data = Some((peer, Instant::now()));
+    }
+
+    #[cfg(not(wasm_browser))]
+    fn demand_is_current(&self, relay: &RelayUrl, demand: &RelayDemand) -> bool {
+        match demand {
+            RelayDemand::Control => true,
+            RelayDemand::Stream { connection, confirmed } => {
+                confirmed
+                    .upgrade()
+                    .is_some_and(|confirmed| !confirmed.load(Ordering::Acquire))
+                    && connection.upgrade().is_some_and(|connection| {
+                        let peer = connection.remote_id();
+                        let other_peer_active = [self.last_peer_data, self.previous_peer_data]
+                            .into_iter()
+                            .flatten()
+                            .any(|(source, at)| source != peer && at.elapsed() < PEER_DATA_QUIET);
+                        !other_peer_active
+                            && connection.close_reason().is_none()
+                            && connection.paths().iter().any(|path| {
+                                path.is_selected()
+                                    && matches!(path.remote_addr(), iroh_base::TransportAddr::Relay(url) if url == relay)
+                                    && path.stats().latest_rtt_received.is_none_or(|at| at.elapsed() >= PEER_DATA_QUIET)
+                            })
+                    })
+            }
+        }
+    }
+
+    #[cfg(not(wasm_browser))]
+    fn finish_comparison(&mut self, relay: &RelayUrl) -> bool {
+        self.comparison
+            .take()
+            .is_some_and(|comparison| self.demand_is_current(relay, &comparison.demand))
+    }
+
     fn receive_pong(&mut self, data: [u8; 8]) {
         self.ping_tracker.pong_received(data);
         if self
@@ -1156,7 +1215,7 @@ impl ConnectedRelayState {
             self.health_check = None;
         }
         #[cfg(not(wasm_browser))]
-        if self.comparison.as_ref().is_some_and(|comparison| comparison.nonce == data) {
+        if self.comparison.as_ref().is_some_and(|comparison| comparison.nonce == Some(data)) {
             self.comparison = None;
         }
     }
@@ -1181,7 +1240,7 @@ pub(super) enum RelayActorMessage {
     /// using RTT-based timeouts instead of the default 5s ping timeout.
     CheckConnectionAfterNetworkChange,
     #[cfg(not(wasm_browser))]
-    CheckConnectionForDemand(RelayUrl),
+    CheckConnectionForDemand(RelayUrl, RelayDemand),
 }
 
 #[derive(Debug, Clone)]
@@ -1480,9 +1539,9 @@ impl RelayActor {
                 self.maybe_close_relays_on_rebind().await;
             }
             #[cfg(not(wasm_browser))]
-            RelayActorMessage::CheckConnectionForDemand(url) => {
+            RelayActorMessage::CheckConnectionForDemand(url, demand) => {
                 if let Some(handle) = self.active_relays.get(&url) {
-                    let _ = handle.inbox_addr.try_send(ActiveRelayMessage::CheckConnectionForDemand);
+                    let _ = handle.inbox_addr.try_send(ActiveRelayMessage::CheckConnectionForDemand(demand));
                 }
             }
             RelayActorMessage::CheckConnectionAfterNetworkChange => {
@@ -2271,6 +2330,10 @@ mod tests {
             health_check: None,
             #[cfg(not(wasm_browser))]
             comparison: None,
+            #[cfg(not(wasm_browser))]
+            last_peer_data: None,
+            #[cfg(not(wasm_browser))]
+            previous_peer_data: None,
             endpoints_present: Default::default(),
             last_packet_src: None,
             pong_pending: None,

@@ -270,8 +270,8 @@ impl RelayNetworkChangeSender {
     }
 
     #[cfg(not(wasm_browser))]
-    pub(super) fn check_connection_for_demand(&self, url: RelayUrl) {
-        self.send_relay_actor(RelayActorMessage::CheckConnectionForDemand(url));
+    pub(super) fn check_connection_for_demand(&self, url: RelayUrl, demand: crate::socket::RelayDemand) {
+        self.send_relay_actor(RelayActorMessage::CheckConnectionForDemand(url, demand));
     }
 
     pub(super) fn rebind(&self) -> io::Result<()> {

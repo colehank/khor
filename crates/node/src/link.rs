@@ -14186,6 +14186,17 @@ impl Miss {
 const LIVENESS_BEAT: Duration = Duration::from_millis(250);
 const DIRECTORY_UNACKED_BEFORE_BACKUP: Duration = Duration::from_secs(2);
 
+/// Measure the age of pending packets and ACK progress. The PTO counter
+/// depends on when the loss timer fires while reverse traffic is still active.
+fn relay_ack_stalled(stats: &iroh::endpoint::PathStats, now: std::time::Instant) -> bool {
+    stats
+        .unacked_since
+        .is_some_and(|at| now.saturating_duration_since(at) >= stats.pto.saturating_mul(3))
+        && stats.latest_rtt_received.is_none_or(|at| {
+            now.saturating_duration_since(at) >= DIRECTORY_UNACKED_BEFORE_BACKUP
+        })
+}
+
 /// Local receipt for one Doc attempt; no wire field or transport retry.
 #[derive(Default)]
 struct DocAttempt {
@@ -14334,10 +14345,12 @@ async fn exchange_inner(
     let mut heard: Option<tokio::time::Instant> = None;
     let mut relay_checked = false;
     let mut relay_compared = false;
+    let mut stalled_relay_checked = false;
     let mut route_compared = false;
-    let watch_ack = stalled.is_some();
     let written_at = std::sync::OnceLock::<tokio::time::Instant>::new();
-    let acknowledged = std::sync::atomic::AtomicBool::new(false);
+    let acknowledged = stalled
+        .is_some()
+        .then(std::sync::Arc::<std::sync::atomic::AtomicBool>::default);
     // When every path was asked whether it is there, and how long the
     // answers get (`wires::ask_every_path`).
     let mut asked: Option<(tokio::time::Instant, Duration)> = None;
@@ -14390,7 +14403,7 @@ async fn exchange_inner(
         }
         let reply = recv.read_to_end(MAX_FRAME);
         tokio::pin!(reply);
-        let bytes = if watch_ack {
+        let bytes = if let Some(acknowledged) = &acknowledged {
             let _ = written_at.set(tokio::time::Instant::now());
             tokio::select! {
                 biased;
@@ -14398,7 +14411,7 @@ async fn exchange_inner(
                 confirmed = send.stopped() => {
                     if confirmed.is_ok() {
                         // FIN acknowledged or explicitly stopped by the peer.
-                        acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
+                        acknowledged.store(true, std::sync::atomic::Ordering::Release);
                         mark(DirectoryStage::TransportConfirmed);
                     }
                     reply.await
@@ -14426,13 +14439,30 @@ async fn exchange_inner(
             out = &mut work => return out,
             _ = beat.tick() => {
                 let now = tokio::time::Instant::now();
-                if stalled.is_some()
-                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
+                if let Some(acknowledged) = &acknowledged
                     && !acknowledged.load(std::sync::atomic::Ordering::Relaxed)
-                    && conn.paths().iter().any(|p| p.is_selected() && p.is_relay())
-                    && let Some(notify) = stalled.take()
+                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= DIRECTORY_UNACKED_BEFORE_BACKUP)
+                    && let Some(path) = conn.paths().iter().find(|p| p.is_selected() && p.is_relay())
                 {
-                    let _ = notify.send(());
+                    if let Some(notify) = stalled.take() {
+                        let _ = notify.send(());
+                    }
+                    if !stalled_relay_checked
+                        && relay_ack_stalled(&path.stats(), now.into_std())
+                        && let Some((endpoint, _)) = resident
+                        && let iroh::TransportAddr::Relay(relay) = path.remote_addr()
+                    {
+                        stalled_relay_checked = endpoint.check_relay_for_stalled_stream(
+                            relay.clone(),
+                            conn,
+                            acknowledged,
+                        );
+                        if stalled_relay_checked {
+                            khor_net::carry::observe_lifecycle(conn.remote_id(), "relay_stream_stall_check", || {
+                                serde_json::json!({"wire": conn.stable_id(), "waited_ms": now.duration_since(sent).as_millis()})
+                            });
+                        }
+                    }
                 }
                 let seen = wires::heard_count(conn);
                 if seen != count {
