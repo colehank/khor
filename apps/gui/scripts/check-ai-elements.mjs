@@ -40,6 +40,22 @@ const native = projectAcp(encoded([{ ...editStart, content: [] }, { sessionUpdat
 assert.equal(native.items[0].patches[0].text, codexPatch.diff);
 assert.equal(native.items[0].diff, null, "a Codex patch is not a fabricated complete file");
 assert.equal(native.items[0].where[0], "/work/file");
+const codexShell = (actions, kind = "execute") => ({
+  sessionUpdate: "tool_call", toolCallId: "command", title: "bash", kind,
+  rawInput: { command: "sed -n '1,8p' README.md" },
+  rawOutput: { type: "commandExecution", commandActions: actions },
+});
+const [codexRead] = projectAcp(encoded([
+  codexShell([{ type: "read", name: "README.md" }]),
+  { sessionUpdate: "tool_call_update", toolCallId: "command", content: [] },
+])).items;
+assert.deepEqual(codexRead.commandAction, { type: "read", subject: "README.md" });
+assert.equal(codexRead.raw.command, "sed -n '1,8p' README.md", "the underlying shell command remains in the details");
+for (const action of [{ type: "listFiles", path: "src" }, { type: "search", query: "history" }]) {
+  assert.equal(projectAcp(encoded([codexShell([action])])).items[0].commandAction.type, action.type);
+}
+assert.equal(projectAcp(encoded([codexShell([{ type: "read" }, { type: "unknown" }])])).items[0].commandAction, undefined);
+assert.equal(projectAcp(encoded([codexShell([{ type: "search" }], "edit")])).items[0].commandAction, undefined);
 assert.deepEqual(projectAcp(["bad-json", "null", "{}"]), { items: [], plan: [] });
 for (const [before, after] of [
   ["a\nx\nz\n", "a\ny\nz\n"], ["a\n", "a\nx\n"], [null, "new file\n"], ["old\n", ""],
@@ -64,7 +80,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const note = (sessionUpdate, rest) => ({ kind: "note", update: { update: { sessionUpdate, ...rest } } });
 const thought = (text) => note("agent_thought_chunk", { content: { type: "text", text } });
 const longPath = `/work/${"nested-project/".repeat(12)}src/session.ts`;
-const history = (sessionUpdate, rest) => ({ ...note(sessionUpdate, rest), kind: "note" });
+const messageTime = Date.UTC(2026, 10, 28, 9, 14);
+const history = (sessionUpdate, rest) => ({ ...note(sessionUpdate, rest), at_ms: messageTime });
 const reviewFrames = () => [
   history("user_message_chunk", { content: { type: "text", text: "修一下工作区里的撤销快捷键，切换文件后也要保留编辑状态。" } }),
   history("agent_message_chunk", { content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
@@ -239,6 +256,13 @@ try {
     await page.locator("[data-list] [data-row-open]").filter({ hasText: "Elements A" }).click();
     const reasoning = page.locator("[data-reasoning-toggle]").first();
     await reasoning.waitFor();
+    const stop = page.locator("[data-chat-stop]");
+    const confirmation = page.locator('[data-chat-turn-progress="confirmation"]');
+    await stop.waitFor();
+    assert.equal(await page.locator("[data-chat-turn-progress], [data-chat-busy-for]").count(), 0, "streaming reasoning has no separate busy row");
+    const textBounds = await page.locator("[data-chat-input]").boundingBox();
+    const controlsBounds = await page.locator("[data-composer-actions]").boundingBox();
+    assert(textBounds.y + textBounds.height <= controlsBounds.y, "the composer gives the prompt a separate row above its actions");
     await page.waitForFunction(() => document.querySelector("[data-reasoning-toggle]")?.getAttribute("aria-expanded") === "true");
     queue.push(note("session_info_update", {title:"hi"}), thought("\n路径和权限都需要确认。"));
     await page.getByText("路径和权限都需要确认。", { exact: false }).waitFor();
@@ -278,10 +302,50 @@ try {
     await checkDisclosureMotion(page, toggle);
     await toggle.click();
     assert.equal(await tool.locator("[data-tool-out]").count(), 0, "collapsed output is unmounted");
-    queue.push(note("tool_call", { toolCallId: "no-details", title: "Search project", kind: "search", status: "completed" }));
-    await page.waitForFunction(() => document.querySelectorAll("[data-chat-tool]").length === 2);
-    assert.equal(await page.locator("[data-chat-tool]").nth(1).locator("button").count(), 0, "no empty disclosure");
+    queue.push(note("agent_message_chunk", { content: { type: "text", text: " \n " } }),
+      note("tool_call", { toolCallId: "no-details", title: "Search project", kind: "search", status: "in_progress" }));
+    const activity = page.locator("[data-chat-older-tools]");
+    const preview = activity.locator('[data-chat-activity-preview="no-details"]');
+    await preview.waitFor();
+    assert.equal(await activity.locator("[data-tool-group-enter] [data-tool-count-exit]").textContent(), "1");
+    assert.match(await preview.locator("[data-tool-preview-exit]").textContent(), /Read/);
+    assert.match(await preview.textContent(), /Search project/);
+    const previewIcon = preview.locator("svg.lucide-search");
+    const previewSpinner = preview.locator("svg.lucide-loader-circle");
+    await previewIcon.waitFor();
+    await previewSpinner.waitFor();
+    queue.push(note("tool_call_update", { toolCallId: "no-details", status: "completed" }));
+    await previewSpinner.waitFor({state: "detached"});
+    assert.equal(await previewIcon.isVisible(), true, "the preview keeps the tool kind icon after execution");
+    assert.equal(await page.locator("[data-chat-tool]").count(), 0, "the collapsed activity owns the latest tool's preview");
+    assert.equal(await activity.locator("[data-chat-activity-count]").textContent(), "2", "whitespace chunks do not split activity");
+    assert.match(await activity.textContent(), /工具调用/);
+    assert.equal(await activity.getAttribute("aria-expanded"), "false");
+    await activity.click();
+    await page.locator('[data-tool-id="read-long"]').waitFor();
+    assert.equal(await preview.count(), 0, "expanded activity has no separate preview");
+    assert.equal(await page.locator('[data-tool-id="no-details"] button').count(), 0, "no empty disclosure");
+    const content = page.locator(`[id="${await activity.getAttribute("aria-controls")}"]`);
+    assert.deepEqual(await content.locator("[data-chat-tool]").evaluateAll(rows =>
+      rows.map(row => row.getAttribute("data-tool-id"))), ["read-long", "no-details"], "all tool calls are inside the activity in chronological order");
+    await activity.click();
+    await preview.waitFor();
+    assert.equal(await page.locator("[data-chat-tool]").count(), 0, "collapsing hides the complete list");
+    const animateCount = width >= 600;
+    if (animateCount) await page.emulateMedia({ reducedMotion: "no-preference" });
     queue.push(note("tool_call", { toolCallId: "edit-file", title: "Edit src/session.ts", kind: "edit", status: "completed", rawInput: { file_path: "/work/src/session.ts" }, content: [{ type: "diff", path: "/work/src/session.ts", oldText: "const shared = true;\nconst value = 1;\nexport { value };\n", newText: "const shared = true;\nconst value = 2;\nexport { value };\n" }] }));
+    await activity.locator('[data-chat-activity-preview="edit-file"]').waitFor();
+    const currentCount = activity.locator("[data-chat-activity-count]");
+    const previousCount = activity.locator("[data-tool-count-exit]");
+    assert.equal(await currentCount.textContent(), "3");
+    assert.equal(await previousCount.getAttribute("aria-hidden"), "true");
+    assert.equal(await currentCount.evaluate(el => getComputedStyle(el).animationName), animateCount ? "tool-count-enter" : "none");
+    const currentPreview = activity.locator("[data-tool-preview-enter]");
+    assert.match(await currentPreview.textContent(), /Edit src/);
+    assert.equal(await currentPreview.evaluate(el => getComputedStyle(el).animationName), animateCount ? "tool-preview-enter" : "none");
+    assert.equal(await previousCount.evaluate(el => getComputedStyle(el).display), animateCount ? "block" : "none");
+    if (animateCount) await page.emulateMedia({ reducedMotion: "reduce" });
+    await activity.click();
     const edit = page.locator('[data-chat-tool][data-tool-kind="edit"]');
     await edit.locator("[data-tool-toggle]").click();
     await edit.locator("[data-diff-before]").first().waitFor();
@@ -300,7 +364,12 @@ try {
     await plan.locator("button").click();
     await page.waitForFunction(() => [...document.querySelectorAll("[data-plan-entry]")].every((el) => el.getAttribute("data-plan-status") === "completed"));
     await checkDisclosureMotion(page, plan.locator("button"));
+    await page.locator("[data-chat-input]").fill("等待期间保留的草稿");
     queue.push({ kind: "ask", ask: 31, title: `允许读取 ${longPath}？`, options: [["allow-once", "仅允许本次读取这个文件"], ["deny", "拒绝读取，保留当前工作区不变"]] });
+    await confirmation.waitFor();
+    assert.equal(await page.locator("[data-chat-box] [data-ask-active]").count(), 1);
+    assert.equal(await page.locator("[data-chat-scroll] [data-ask-active]").count(), 0);
+    assert.equal(await page.locator("[data-chat-input]").isVisible(), false);
     let option = page.locator('[data-ask-option="allow-once"]'); await option.click();
     await page.locator("[data-chat-ask] [role=alert]").waitFor();
     assert.equal(requests.length, 1); await option.click();
@@ -325,13 +394,25 @@ try {
     queue.push({ kind: "answered", ask: 31, option: "deny" });
     await page.waitForFunction(() => document.querySelector("[data-ask-answer]")?.textContent === "拒绝读取，保留当前工作区不变");
     assert.equal(await page.locator("[data-ask-option]").count(), 0, "authoritative reply settles confirmation");
+    await confirmation.waitFor({ state: "detached" });
+    assert(await stop.isVisible(), "answering a permission request returns to the running turn");
+    assert.equal(await page.locator("[data-chat-turn-progress]").count(), 0);
+    assert.equal(await page.locator("[data-chat-input]").inputValue(),"等待期间保留的草稿");
+    await page.locator("[data-chat-input]").fill("");
     await checkDisclosureMotion(page, page.locator("[data-chat-ask] [data-slot=trace-collapsible-trigger]"));
     queue.push({ kind: "ask", ask: 32, title: "需要选择下一步", options: [["allow", "允许"], ["deny", "拒绝"]] });
     await page.locator('[data-ask-option="deny"]').click();
     queue.push({ kind: "answered", ask: 32, option: "deny" }, { kind: "turn", stop: "EndTurn" });
     await page.waitForFunction(() => document.querySelectorAll("[data-ask-option]").length === 0);
     queue.push({ kind: "ask", ask: 34, title: "已结束的权限请求", options: [["allow", "允许"]] }, { kind: "answered", ask: 34, option: null });
-    await page.getByText("请求已结束", { exact: true }).waitFor();
+    const permissionActivity = page.locator("[data-chat-permissions-toggle]");
+    await page.waitForFunction(() => document.querySelector("[data-chat-permissions-toggle] [data-chat-activity-count]")?.textContent === "3");
+    assert.equal(await page.locator("[data-ask-answer]").count(), 0, "handled permissions collapse independently of tools");
+    await permissionActivity.click();
+    assert.deepEqual(await page.locator("[data-chat-permissions] [data-ask-answer]").allTextContents(), [
+      "拒绝读取，保留当前工作区不变", "拒绝", "请求已结束",
+    ]);
+    await permissionActivity.click();
     const overflow = await page.evaluate(() => ({ viewport: innerWidth, width: document.documentElement.scrollWidth, column: document.querySelector("[data-chat-column]").getBoundingClientRect().right }));
     assert(overflow.width <= overflow.viewport && overflow.column <= overflow.viewport, JSON.stringify(overflow));
     // Review the initial, open permission state as well as the decision.
@@ -351,9 +432,13 @@ try {
     await firstRow.waitFor({ state: "attached" });
     if (await firstRow.isVisible()) await firstRow.click();
     const change = page.locator('[data-tool-id="review-edit"]');
+    await page.locator("[data-chat-activity]").filter({has: page.locator('[data-chat-activity-preview="review-test"]')}).locator("[data-chat-older-tools]").click();
     await change.locator("[data-tool-toggle]").click();
     await change.locator("[data-diff-before]").first().waitFor();
     await page.locator('[data-ask-option="allow-once"]').waitFor();
+    const preamble = page.locator("[data-chat-message]").filter({hasText: "我先检查编辑器的快捷键绑定"});
+    await preamble.waitFor();
+    assert.equal(await preamble.locator("[data-message-actions]").count(), 0, "intermediate prose has no message actions even outside the completed disclosure");
     const geometry = await page.locator('[data-chat-column] [data-slot="trace-icon"] svg').evaluateAll((icons) => icons.map((icon) => {
       const a = icon.getBoundingClientRect(), b = icon.parentElement.getBoundingClientRect();
       return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
@@ -367,6 +452,40 @@ try {
     assert(disclosureGap >= 0 && disclosureGap <= 12, "disclosure sits beside its label");
     await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = 0; });
     await page.screenshot({ path: join(out, `${name}.png`) });
+    if (width >= 600) {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin: `http://127.0.0.1:${port}`});
+      const reply = page.locator("[data-chat-message] [data-message-actions]").filter({hasText: "快捷键和编辑历史已经接好"});
+      await reply.focus();
+      const copy = reply.locator("[data-message-copy]");
+      await copy.waitFor();
+      const replyBody = reply.locator("[data-md]").first();
+      const assertAlignedReply = async () => {
+        const glyph = await copy.locator("svg").boundingBox(), body = await replyBody.boundingBox();
+        assert(glyph && body && Math.abs(glyph.x - body.x) <= 1 && glyph.y >= body.y + body.height,
+          "the visible copy glyph aligns with the left edge of the answer below its body");
+      };
+      await assertAlignedReply();
+      await copy.press("Enter");
+      await page.locator('[data-chat-message] [data-copy-state="copied"]').waitFor();
+      await assertAlignedReply();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /快捷键和编辑历史已经接好/);
+      await reply.and(page.locator('[data-copy-state="idle"]')).waitFor({timeout: 4000});
+      const time = reply.locator("[data-message-time]");
+      assert.equal(await time.getAttribute("datetime"), new Date(messageTime).toISOString());
+      assert((await copy.boundingBox()).x < (await time.boundingBox()).x, "assistant copy comes before the timestamp");
+      assert.equal(await reply.locator("[data-message-toolbar] button").count(),1,"the hover toolbar has only the copy action");
+      const prompt = page.getByRole("article", {name: "你", exact: true}).filter({hasText: "修一下工作区里的撤销快捷键"});
+      const userActions = prompt.locator("[data-message-actions]");
+      await userActions.hover();
+      const userCopy = userActions.locator("[data-message-copy]");
+      const userTime = userActions.locator("[data-message-time]");
+      await userCopy.waitFor();
+      assert.equal(await userTime.getAttribute("datetime"), new Date(messageTime).toISOString());
+      assert((await userTime.boundingBox()).x < (await userCopy.boundingBox()).x, "user timestamp comes before copy");
+      const bubble = await prompt.locator("[data-said]").boundingBox(), glyph = await userCopy.locator("svg").boundingBox();
+      assert(bubble && glyph && Math.abs(bubble.x + bubble.width - glyph.x - glyph.width) <= 1 && glyph.y >= bubble.y + bubble.height,
+        "the visible copy glyph aligns with the right edge of the user bubble");
+    }
     await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.locator("[data-chat-bottom]").waitFor({ state: "hidden" });
     const chatScroll = page.locator('[data-chat-scroll]');
@@ -422,14 +541,26 @@ try {
     assert(tailGap <= 2, `tail follows animated streaming growth, gap=${tailGap}`);
     assert.equal(await bottom.count(), 0, 'following streamed growth hides the return control');
     const reading = page.getByText("阅读记录 18。这里保留足够长的历史，用于检查展开与流式回复时的位置。", { exact: true });
-    await page.locator("[data-chat-scroll]").evaluate((el) => {
+    const composer = page.locator("[data-chat-box]");
+    const composerTop = (await composer.boundingBox()).y;
+    const readingTop = await page.locator("[data-chat-scroll]").evaluate((el) => {
       const paragraph = [...el.querySelectorAll("p")].find((p) => p.textContent?.startsWith("阅读记录 18。"));
-      el.scrollTop += paragraph.getBoundingClientRect().top - el.getBoundingClientRect().top - 80;
+      const target = el.getBoundingClientRect().top + 80;
+      el.scrollTop += paragraph.getBoundingClientRect().top - target;
       el.dispatchEvent(new Event("scroll"));
+      return target;
     });
-    const readingTop = (await reading.boundingBox()).y;
+    const readingFrames = reading.evaluate(async paragraph => {
+      const positions = [];
+      for (let frame = 0; frame < 8; frame++) {
+        await new Promise(requestAnimationFrame);
+        positions.push(paragraph.getBoundingClientRect().top);
+      }
+      return positions;
+    });
     const ring = bottom.locator('[data-chat-bottom-ring]'), dot = bottom.locator('[data-chat-bottom-dot]');
     await ring.waitFor();
+    assert(Math.abs((await composer.boundingBox()).y - composerTop) <= 2, "the composer stays in place while reading history");
     const ringStyle = await ring.evaluate(el => {
       const style = getComputedStyle(el);
       return { animation: style.animationName, width: parseFloat(style.borderTopWidth), top: style.borderTopColor, side: style.borderRightColor };
@@ -439,24 +570,73 @@ try {
     assert.equal(await dot.count(), 0, 'streaming has not completed');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await ring.evaluate(el => getComputedStyle(el).animationName), 'none');
-    const chunk = text => note('agent_message_chunk', { content: { type: 'text', text } });
-    queue.push(chunk('第一段增量已显示。'));
-    await page.getByText('第一段增量已显示。', { exact: true }).waitFor({ state: 'attached' });
+    const deliverChunk = async text => {
+      const painted = page.waitForResponse(async response =>
+        response.url().endsWith('/history_page') && (await response.text()).includes(text));
+      queue.push(note('agent_message_chunk', { content: { type: 'text', text } }));
+      await painted;
+    };
+    await deliverChunk('第一段增量已显示。');
+    const positions = await readingFrames;
+    assert(positions.every(top => Math.abs(top - readingTop) <= 2),
+      `reading position stays still across measured frames: ${readingTop} -> ${positions.join(', ')}`);
     assert(Math.abs((await reading.boundingBox()).y - readingTop) <= 2, 'text chunks leave the reader in place');
     queue.push(note("plan", { entries: Array.from({ length: 20 }, (_, i) => ({ content: `新增计划 ${i}`, status: "pending" })) }));
     await page.getByText("新增计划 19", { exact: true }).waitFor({ state: "attached" });
     await page.waitForTimeout(100);
     assert(Math.abs((await reading.boundingBox()).y - readingTop) <= 2, "reading history keeps its paragraph in place when the plan above changes height");
-    queue.push(chunk('第二段增量已显示。'));
-    await page.getByText('第二段增量已显示。', { exact: false }).waitFor({ state: 'attached' });
-    assert.equal(await ring.count(), 1, 'answer rendered before the turn completed');
+    await deliverChunk('第二段增量已显示。');
+    assert.equal(await ring.count(), 1, 'the source delivered the answer while the reader remains away');
     queue.push({ kind: 'turn', stop: 'EndTurn' });
     await dot.waitFor();
+    await stop.waitFor({ state: "detached" });
+    assert(await confirmation.isVisible(), "an unresolved prompt still needs attention after output ends");
     assert.equal(await ring.count(), 0, 'completed turn retires the ring');
     assert(Math.abs((await reading.boundingBox()).y - readingTop) <= 2, 'completion leaves the reader in place');
     await bottom.click();
     await bottom.waitFor({ state: 'hidden' });
+    await page.getByText('第一段增量已显示。', { exact: false }).waitFor();
+    await page.getByText('第二段增量已显示。', { exact: false }).waitFor();
     assert(await chatScroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 2), 'returning acknowledges completion and reaches the tail');
+    queue.push(
+      note("user_message_chunk", { content: { type: "text", text: "验证完成后的工具分组" } }),
+      note("tool_call", { toolCallId: "archived-read", title: "Read report", kind: "read", status: "completed" }),
+      note("agent_message_chunk", { content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
+      note("tool_call", { toolCallId: "archived-search", title: "Search report", kind: "search", status: "completed" }),
+      note("tool_call", { toolCallId: "archived-check", title: "Run check", kind: "execute", status: "completed" }),
+      note("agent_message_chunk", { content: { type: "text", text: "报告核对完成。" } }),
+      { kind: "turn", stop: "EndTurn" },
+    );
+    const finalAnswer = page.getByText("报告核对完成。", { exact: true });
+    await finalAnswer.waitFor();
+    const completed = page.locator("[data-chat-completed-work]").last();
+    const completedToggle = completed.locator("[data-chat-completed-toggle]");
+    const archivedGroups = completed.locator("[data-chat-archived-tools]");
+    assert.equal(await completedToggle.getAttribute("aria-expanded"), "false");
+    await completedToggle.click();
+    const processMessage = completed.locator("[data-chat-message]").filter({hasText: "已读到报告，接下来核对两项检查。"});
+    await processMessage.getByText("check report", { exact: true }).waitFor();
+    assert.equal(await processMessage.locator("[data-message-actions], [data-copy-text]").count(), 0, "expanded process prose has no copy controls");
+    const verticalPadding = el => parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom);
+    const finalMessage = page.locator("[data-chat-message]").filter({hasText: "报告核对完成。"});
+    assert(await processMessage.evaluate(verticalPadding) < await finalMessage.evaluate(verticalPadding), "process prose is more compact than a final reply");
+    assert.equal(await finalMessage.locator("[data-message-actions]").count(), 1, "the completed reply keeps its copy action");
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur());
+    assert(await finalMessage.locator("[data-message-copy]").isVisible(), "the newest finished answer exposes Copy at rest");
+    assert.equal(await page.locator("[data-chat-column] [data-message-copy]:visible").count(), 1);
+
+    assert.equal(await archivedGroups.count(), 2, "intermediate prose separates archived tool groups");
+    assert.equal(await completed.locator("[data-chat-tool]").count(), 0, "the first layer keeps every tool folded");
+    await archivedGroups.first().click();
+    await completed.locator('[data-tool-id="archived-read"]').waitFor();
+    assert.equal(await archivedGroups.last().getAttribute("aria-expanded"), "false");
+    await archivedGroups.first().click();
+    await archivedGroups.last().click();
+    assert.deepEqual(await completed.locator("[data-chat-tool]").evaluateAll(rows => rows.map(row => row.dataset.toolId)),
+      ["archived-search", "archived-check"], "the second layer opens one group in chronological order");
+    await completedToggle.click();
+    assert.equal(await finalAnswer.isVisible(), true, "the final answer stays outside both disclosures");
     // Different sessions may use the same numeric ask ID. The local
     // optimistic answer must not make the next session unanswerable.
     otherQueue = [ { kind: "ask", ask: 31, title: "Another session", options: [["different", "另一会话的选项"]] }];

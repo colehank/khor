@@ -2986,7 +2986,15 @@ content_no_source = "没有可读取的会话记录"
 content_unreadable = "会话记录暂时无法读取"
 content_remote_not_connected = "尚未连接到这台机器的会话内容来源"
 history_older = "加载更早内容"
+history_tool_calls = "工具调用"
+history_permission_activity = "已处理的权限"
 history_newer = "加载后续内容"
+history_turn_index = "轮次索引"
+history_turn_favorites = "收藏的轮次"
+history_turn_save = "收藏轮次"
+history_turn_remove = "取消收藏轮次"
+history_turn_empty = "这段记录里没有轮次"
+history_turn_preview = "轮次预览"
 history_record = "读取原始记录"
 history_record_note = "这段内容尚未展开，可按需分段读取"
 history_record_next = "读取下一段"
@@ -3914,20 +3922,8 @@ new-session-seen-unasked = "尚未查询"
 new-session-seen-cannot = "它不支持列出对话（协议中这一项是可选的）"
 new-session-seen-none = "它没有任何对话"
 chat-readonly = "只读会话"
-# The running turn, in the conversation, with how long it has been
-# running. **The duration is the whole reason this sentence exists.**
-#
-# Before it, the indicator appeared only until the first chunk landed,
-# on the reasoning that the stream itself then says the turn is alive.
-# That is true of a turn that is *printing* and false of the case a
-# person actually wonders about: a tool call two minutes deep prints
-# nothing, and a stream that has stopped moving looks exactly like a
-# stream that has finished. So it stands for the whole turn now, and it
-# carries the one fact the stream cannot carry.
-#
-# 忙碌 rather than a seventh word invented here: this is the same state
-# the row wears, in the conversation (docs/UX.md 状态呈现).
-chat-busy-for = "忙碌 {0}"
+chat-turn-view-process = "查看过程"
+chat-turn-duration = "用时 {0}"
 # The confirms for changing a session's form, both directions
 # (`SessionsList` 转为对话 / 转为终端). One body, two forms — what ends
 # is the form khor is holding, never the conversation, and each
@@ -5447,6 +5443,7 @@ chat-empty = "这里还没有可显示的消息"
 # 当标签,因为条目本身就长得像计划,一个说明它是什么的标签是在解释实现。
 chat-reasoning-active = "正在思考"
 chat-tool-read = "读取"
+chat-tool-list-files = "列出文件"
 chat-tool-run = "运行"
 chat-tool-input = "参数"
 chat-confirmation = "需要你的确认"
@@ -5462,6 +5459,17 @@ chat-plan = "计划"
 #
 # 词用 agent 自己的口径,不另起中文名:`plan` 在 claude 那边就叫计划模式,
 # 用户在别处见过它,这个面没有资格改名。
+chat-access-current = "执行权限：{0}"
+chat-access-per-tool = "逐项确认"
+chat-access-per-tool-note = "只读工具直接运行，其他工具每次执行前都需要你确认"
+chat-access-ask = "请求批准"
+chat-access-ask-note = "编辑文件或访问互联网前询问"
+chat-access-workspace = "工作区访问"
+chat-access-workspace-note = "可编辑工作区文件，写入其他位置或联网前询问"
+chat-access-review = "帮我批准"
+chat-access-review-note = "仅对检测到的风险操作请求批准"
+chat-access-full = "完全访问权限"
+chat-access-full-note = "可访问互联网和电脑上的任何文件"
 chat-mode-plan = "只读不改"
 chat-mode-accept-edits = "自动接受编辑"
 chat-mode-bypass = "全部自动批准"
@@ -5545,6 +5553,7 @@ chat-who-context = "上下文"
 # terminal's scrollback wears the same pair, and a key called `chat-*`
 # on a terminal is how a reader ends up grepping for the wrong surface.
 to-bottom = "回到底部"
+to-top = "回到顶部"
 new-below = "有新消息"
 chat-bottom-replying = "回到底部，正在回复"
 chat-bottom-complete = "回到底部，回复已完成"
@@ -5718,6 +5727,9 @@ switch-tabs = "{0} 个标签页"
 deck-all-tabs = "全部标签"
 deck-gesture = "上滑打开全部标签，长按后左右轻拨切换，回中暂停，松手确认；上方向键打开全部标签"
 deck-gesture-down = "下滑打开全部标签，长按后左右轻拨切换，回中暂停，松手确认；下方向键打开全部标签"
+session-header-open = "打开会话底栏：{0}"
+session-header-hold = "长按后左右拨动选择会话。向下拉可新建，继续下拉可查看全部会话。松手确认，回到按下处松手取消。下方向键查看全部会话。"
+session-header-all = "全部会话"
 deck-preview = "候选：{0}"
 # The address bar's name, standing in as its hint. **One control, two
 # states** — a resting face, and a box with completions once it is

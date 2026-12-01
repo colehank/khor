@@ -5,6 +5,7 @@ export type AcpTool = {
   id: string; title: string; kind: string; status: string; raw: unknown;
   where: string[]; diff: AcpDiff | null; out: string | null;
   diffs?: AcpDiff[]; patches?: AcpPatch[]; media?:AcpResource[];
+  commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:string;error:string|null};
 export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string};
@@ -91,6 +92,17 @@ export type AcpUpdate = {
   entries?: { content?: string; status?: string; priority?: string }[];
 };
 
+/** The Codex app server parses simple shell actions. Use its facts for
+ * display and leave mixed or unknown commands under the original tool kind. */
+function codexCommandAction(raw: Record<string, unknown>, kind: AcpUpdate["kind"]): AcpTool["commandAction"] {
+  if ((kind && kind !== "execute") || raw.type !== "commandExecution" ||
+    !Array.isArray(raw.commandActions) || raw.commandActions.length !== 1) return;
+  const action = raw.commandActions[0] as { type?: unknown; name?: unknown; path?: unknown; query?: unknown } | null;
+  if (!action || (action.type !== "read" && action.type !== "listFiles" && action.type !== "search")) return;
+  const subject = action.type === "read" ? action.name ?? action.path : action.type === "search" ? action.query ?? action.path : action.path;
+  return { type: action.type, subject: typeof subject === "string" && subject.trim() ? subject : null };
+}
+
 function details(u: AcpUpdate) {
   const content = Array.isArray(u.content) ? u.content : [];
   const diffs: AcpDiff[] = content.filter((c) => c.type === "diff" && typeof c.newText === "string").map((c) => ({ path: c.path ?? "", old: c.oldText ?? null, next: c.newText! }));
@@ -101,7 +113,9 @@ function details(u: AcpUpdate) {
   const texts = content.flatMap((c) => c.type === "content" && c.content?.type === "text" && typeof c.content.text === "string" ? [c.content.text] : c.type==='content'&&typeof c.content?.resource?.text==='string'?[c.content.resource.text]:[]);
   const media=content.flatMap(c=>c.type==='content'&&c.content&&c.content.type!=='text'?[contentResource(c.content)]:[]);
   const rawText = "content" in u || u.rawOutput == null ? null : typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);
-  return { diffs, patches, ...(media.length?{media}:{}), out: texts.length ? texts.join("\n") : patches.length ? null : rawText };
+  const commandAction = codexCommandAction(raw, u.kind);
+  return { diffs, patches, ...(media.length?{media}:{}), ...(commandAction ? { commandAction } : {}),
+    out: texts.length ? texts.join("\n") : patches.length ? null : rawText };
 }
 
 export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], u: AcpUpdate, paintUser = true): boolean {
@@ -168,11 +182,85 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
       diff: clearsContent ? null : data.diffs[0] ?? at.diff,
       diffs: clearsContent ? [] : data.diffs.length ? data.diffs : at.diffs,
       patches: u.rawOutput != null ? data.patches : at.patches,
+      ...(u.kind && u.kind !== "execute" ? { commandAction: undefined } : data.commandAction ? { commandAction: data.commandAction } : {}),
       ...(replacesContent&&(at.media||data.media)?{media:data.media??[]}:{}),
       out: replacesContent || u.rawOutput != null ? data.out : at.out };
     return true;
   }
   return false;
+}
+
+/** Process before a finished turn's final answer. Keep leading user attachments and
+ * an answer followed by more tool work in the main transcript. */
+export function completedTurnProcess(items: readonly AcpItem[]) {
+  const first = items.findIndex(item => item.who !== "resource");
+  let final = items.length - 1;
+  while (final > first) {
+    const item = items[final];
+    if (item.who === "agent" && item.text.trim()) break;
+    final--;
+  }
+  if (first < 0 || final <= first || items.slice(final + 1).some(item => item.who === "tool")) return;
+  const process = items.slice(first, final);
+  if (process.some(item => item.who === "user" || item.who === "resource") || !process.some(item => item.who === "tool")) return;
+  return { first, final };
+}
+
+export function turnElapsed(start?: number | null, end?: number | null) {
+  return start != null && end != null && Number.isFinite(start) && Number.isFinite(end) && end >= start
+    ? end - start : undefined;
+}
+
+/** Prose before further tool work or a later reply belongs to the process.
+ * A native message boundary can split prose within the same turn. */
+export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "boundary"; turn?: string; missing?: boolean }>(
+  items: readonly T[], awaitingReply = false,
+) {
+  const process = new Set<T>();
+  let candidate: T | undefined;
+  let latest: T | undefined;
+  for (const item of items) {
+    if (item.who === "agent") {
+      if (!item.text.trim()) continue;
+      if (candidate) process.add(candidate);
+      candidate = item;
+    } else if (item.who === "tool") {
+      if (candidate) process.add(candidate);
+      candidate = undefined;
+    } else if (item.who === "user" || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
+      // Native histories may start the next prompt without an explicit turn end.
+      if (candidate && (item.who === "user" || (item.who === "boundary" && item.turn === "EndTurn"))) latest = candidate;
+      candidate = undefined;
+    }
+  }
+  if (awaitingReply && candidate) process.add(candidate);
+  else if (candidate) latest = candidate;
+  return { process, latest };
+}
+
+type ActivityItem = AcpItem | { who: "ask"; answer: string | null } | { who: "sys" };
+
+export function groupAgentActivity(items: readonly ActivityItem[], { contiguousTools = false } = {}) {
+  const groups = new Map<number, { kind: "tools" | "permissions"; indices: number[] }>();
+  const owner = new Map<number, number>();
+  let tools: number[] | undefined;
+  let permissions: number[] | undefined;
+  for (const [index, item] of items.entries()) {
+    if ((contiguousTools && item.who !== "tool") || item.who === "user" || item.who === "ask" ||
+        (item.who === "agent" && item.text.trim())) tools = undefined;
+    if (item.who !== "ask" || item.answer === null) permissions = undefined;
+    let indices: number[];
+    if (item.who === "tool") {
+      if (!tools) groups.set(index, { kind: "tools", indices: tools = [] });
+      indices = tools;
+    } else if (item.who === "ask" && item.answer !== null) {
+      if (!permissions) groups.set(index, { kind: "permissions", indices: permissions = [] });
+      indices = permissions;
+    } else continue;
+    indices.push(index);
+    owner.set(index, indices[0]);
+  }
+  return { groups, owner };
 }
 
 export function projectAcp(updates: readonly string[]) {
@@ -187,4 +275,10 @@ export function projectAcp(updates: readonly string[]) {
     } catch { /* An older or damaged optional display record must not lose the turn. */ }
   }
   return { items, plan };
+}
+
+/** A completed receipt may contain only tools, or only legacy stdout. */
+export function hasTranscriptReply(updates: readonly string[], fallback: string) {
+  const { items } = projectAcp(updates);
+  return !!agentReplies(items).latest || (!!fallback.trim() && !items.some(item => item.who === "agent" && item.text.trim()));
 }

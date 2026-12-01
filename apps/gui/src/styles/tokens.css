@@ -385,6 +385,8 @@
   /* A menu opened from glass: the same grey, denser, so its chosen row
      can be white too. */
   --glass-menu: rgba(232, 232, 227, 0.92);
+  --scroll-return-surface: #e8e8e3;
+  --scroll-return-tint: rgba(232, 232, 227, 0.92);
   --glass-blur: blur(28px) saturate(1.85);
   /* **A head with content under it is a bar of the ground's own glass**
      (round HEADS, 2026-10-03; `app.css` `[data-band]`): the ground at a
@@ -2112,6 +2114,8 @@
   --glass-sel-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), inset 1px 0 0 rgba(90, 170, 255, 0.14), inset -1px 0 0 rgba(255, 205, 80, 0.12);
   --glass-sel-rim: conic-gradient(rgba(255, 255, 255, 0.22) 0deg, rgba(255, 255, 255, 0.03) 70deg, rgba(255, 255, 255, 0.14) 140deg, rgba(255, 255, 255, 0.02) 210deg, rgba(255, 255, 255, 0.04) 270deg, rgba(255, 255, 255, 0.42) 320deg, rgba(255, 255, 255, 0.22) 360deg);
   --glass-menu: rgba(40, 40, 38, 0.88);
+  --scroll-return-surface: #282826;
+  --scroll-return-tint: rgba(40, 40, 38, 0.88);
   --band: rgba(0, 0, 0, 0.72);
 
   /* ── the same separation as light, arrived at from the other side ──

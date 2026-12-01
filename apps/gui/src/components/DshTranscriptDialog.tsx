@@ -1,3 +1,4 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { useEffect, useRef, useState } from "react";
 
 import { dshTranscript, type DshLine } from "@/api";
@@ -67,6 +68,7 @@ export function DshTranscriptDialog({
       alive.current = false;
     };
   }, [open, id]);
+  const rows = useVirtualRows(lines ?? [], (_line, index) => index, 64);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogHeader>
@@ -78,12 +80,12 @@ export function DshTranscriptDialog({
         ) : lines === null ? (
           <RegionState state="loading-never" />
         ) : (
-          lines.map((line, index) => (
-            <div key={index} data-dsh-line={line.who} className="mb-in">
+          <VirtualRows items={lines} rows={rows}>{line => (
+            <div data-dsh-line={line.who} className="mb-in">
               <span className="text-caption text-muted-foreground">{who(line)}</span>
               <div className="whitespace-pre-wrap break-words text-body">{line.text}</div>
             </div>
-          ))
+          )}</VirtualRows>
         )}
       </div>
       <TaskActions

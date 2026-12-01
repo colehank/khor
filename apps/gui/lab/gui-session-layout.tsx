@@ -46,7 +46,7 @@ function Lab(){
     <aside className="layout-lab-controls" onChangeCapture={captureDraft}>
       <p className="layout-lab-eyebrow">KHOR · LAB</p><h1>会话操作区</h1>
       <div className="layout-lab-preview-actions"><a href="#layout-lab-preview">查看预览 ↓</a><a href={src} target="_blank" rel="noreferrer">打开全屏 ↗</a></div>
-      <p>GUI 使用右下头像，长按后轻推建立中立位，再沿弧拨动预选。终端底部药丸和点击头像展开的药丸保留左右拖动。最多五项候选通过缩小和变暗表达远近；GUI 标题在头像左侧、头像靠右，底部标题在头像下方。操控轨迹放在候选弧外侧。</p>
+      <p>轻点左上方的头像或标题打开内容底栏。长按后左右拨动选择会话，下拉新建，继续下拉查看全部。</p>
       <label>会话<select aria-label="会话" value={session} onChange={e=>setSession(e.target.value)}>{scenes.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
       <label>窗口数量<select aria-label="窗口数量" value={count} onChange={e=>setCount(e.target.value)}><option value="3">3 个窗口</option><option value="4">4 个窗口</option><option value="5">5 个窗口</option></select></label>
       <label>尺寸<select aria-label="尺寸" value={width} onChange={e=>setWidth(e.target.value)}>{sizes.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
@@ -54,8 +54,7 @@ function Lab(){
       <label className="layout-lab-check"><input type="checkbox" checked={keyboard} onChange={e=>setKeyboard(e.target.checked)}/>模拟键盘升起</label>
       <label className="layout-lab-check"><input type="checkbox" checked={attachment} onChange={e=>setAttachment(e.target.checked)}/>附带示例文件</label>
       {session==='wide/all'&&<label className="layout-lab-check"><input type="checkbox" checked={approval} onChange={e=>setApproval(e.target.checked)}/>演示 Khor 待审批</label>}
-      <p className="layout-lab-note">当前预览直接使用正式组件：右下头像与倾斜扇形，终端及展开药丸保持左右拨动。</p>
-      <p className="layout-lab-note">{session==='shell/layout-lab'?'终端药丸：快速横滑直接切换；长按左右拨动循环，回中暂停、反向倒退。操控轨迹在候选上方，上推远后松手打开全部标签，回撤恢复。':'右侧头像：长按轻推建立中立位，再沿弧拨动预选，保持偏移按三档速度循环翻选，回中暂停、反向倒退，松手确认；向左上推远展开列表，回撤恢复扫选。顺序与药丸一致，预选不打开中间内容。'}会话内切换保留各自的文字草稿。预览不连接真实智能体；键盘与安全区是浏览器模拟。</p>
+      <p className="layout-lab-note">{session==='shell/layout-lab'?'终端药丸：快速横滑直接切换；长按左右拨动循环，回中暂停、反向倒退。操控轨迹在候选上方，上推远后松手打开全部标签，回撤恢复。':'长按头像向下滑，松手切换会话。底行左侧新建，右侧查看全部。'}会话内切换保留各自的文字草稿。预览不连接真实智能体；键盘与安全区是浏览器模拟。</p>
       {wide&&<p className="layout-lab-note">宽屏沿用顶部标签，切换到窄屏查看本轮布局。</p>}
       <p className="layout-lab-note">已验收方案的正式组件预览；示例数据与真实账户隔离。</p>
     </aside>

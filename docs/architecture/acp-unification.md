@@ -34,7 +34,7 @@ Context 是占用量快照，不能用累计账单 tokens 代替。模型切换�
 
 调度员模式向第三方 ACP 注入标准 Khor MCP server；内置 Claude/Codex 继续保留原生调度说明和权限行为。Pi 的 Rust 审批边界保留。
 
-Khor 的审批入口在 `khor_agent::McpSession`，不依赖 Pi 是否自带权限弹窗。修改操作先保存 `AgentApproval` 并阻塞执行，GUI 的 `KhorAgentResult` 展示实际工具与参数；答复绑定 run 和 ask。取消／停止会撤销待答请求，随后到达的旧批准不能执行工具。当前仅有固定的「逐项确认」策略，没有实现 Khor 自身的自动授权档位；顶部菜单明确展示这个边界。
+Khor 的审批入口在 `khor_agent::McpSession`，不依赖 Pi 是否自带权限弹窗。修改操作先保存 `AgentApproval` 并阻塞执行，GUI 的 `KhorAgentResult` 展示实际工具与参数；答复绑定 run 和 ask。取消／停止会撤销待答请求，随后到达的旧批准不能执行工具。当前仅有固定的「逐项确认」策略，没有实现 Khor 自身的自动授权档位；输入框左下角显示当前策略，点开可查看审批范围。
 
 恢复优先使用代理声明的 session/resume，否则使用 load。close、delete、logout 按能力开放；删除记录有单独确认。client filesystem 和 terminal 继续关闭：连接 GUI 的手机不承担执行机器的文件访问和进程运行。
 

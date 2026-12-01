@@ -2,11 +2,12 @@ import {DECK_ACTION_REACH,DECK_HANDOFF} from '../../src/lib/deck-intent.ts';
 import assert from 'node:assert/strict';
 
 export async function checkMobileNavigation(page,scene,items,capture,operation='browse') {
-  const gui=scene==='gui',content=scene==='content';
-  const reach=DECK_ACTION_REACH[gui?'right':'bottom'];
-  const selector=gui?'[data-lab-fan-avatar]:visible':content?'[data-content-visible="true"] [data-deck-band]:visible':'[data-session-screen] > [data-session-bar] [data-deck-band]:visible';
+  const content=scene==='content';
+  const reach=DECK_ACTION_REACH.bottom;
+  const selector=content?'[data-content-visible="true"] [data-deck-band]:visible':'[data-session-screen] > [data-session-bar] [data-deck-band]:visible';
   const trigger=page.locator(selector).first();
   const bounds=await trigger.boundingBox();assert(bounds,'The production navigation control must be visible');
+  const fromHeader=await trigger.evaluate(el=>!!el.closest('[data-session-header]'));
   const origin={x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2};
   const touch=await trigger.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--touch')));
   const session=await page.context().newCDPSession(page);
@@ -19,9 +20,9 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     await send('touchStart',origin);
     await page.locator('[data-lab-left-fan]').waitFor();
   };
-  const move=async(dx,dy)=>{await send('touchMove',{x:origin.x+dx,y:origin.y+dy});};
+  const move=async(dx,dy)=>{await send('touchMove',{x:origin.x+dx,y:origin.y+(fromHeader?-dy:dy)});};
   const action=async(distance)=>{
-    await move(gui?-distance*Math.SQRT1_2:0,gui?-distance*Math.SQRT1_2:-distance);
+    await move(0,-distance);
   };
   const before=await snapshot();
   const created=()=>page.waitForFunction(async({content,n})=>{
@@ -39,7 +40,35 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
       await capture('created');return;
     }
     await start();
-    if(gui){await move(-touch,-touch);await move(-touch,-2*touch);}else await move(-36,0);
+    const fan=page.locator('[data-lab-left-fan]');
+    const order=await fan.evaluate(el=>{
+      const bounds=sel=>el.querySelector(sel).getBoundingClientRect();
+      const selected=bounds('[data-selected] .lab-fan-face');
+      const others=[...el.querySelectorAll('[data-lab-fan-session]:not([data-selected]) .lab-fan-face')];
+      const faces=[...el.querySelectorAll('[data-lab-fan-session]')];
+      return {
+        currentY:selected.y+selected.height/2,
+        otherY:others.map(face=>{const r=face.getBoundingClientRect();return r.y+r.height/2;}),
+        top:Math.min(...faces.map(face=>face.getBoundingClientRect().top)),
+        bottom:Math.max(...faces.map(face=>face.getBoundingClientRect().bottom)),
+        upright:faces.every(face=>face.querySelector('.lab-fan-face').getBoundingClientRect().bottom<=face.querySelector('[data-lab-fan-title]').getBoundingClientRect().top+1),
+        nearTop:bounds('[data-lab-fan-new]').top,nearBottom:bounds('[data-lab-fan-new]').bottom,
+        farTop:bounds('[data-lab-fan-overview]').top,farBottom:bounds('[data-lab-fan-overview]').bottom
+      };
+    });
+    assert(order.upright,'Each session title is below its avatar');
+    if(fromHeader){
+      assert(order.otherY.every(y=>y>order.currentY),'Header hold places the current session at the apex of an inverted U');
+      assert(order.bottom<=order.nearTop && order.nearBottom<=order.farTop,'New and All follow the candidates in downward order');
+      if(order.otherY.length===4){
+        const [outerLeft,innerLeft,innerRight,outerRight]=order.otherY;
+        assert(outerLeft>innerLeft && Math.abs(outerLeft-outerRight)<1 && Math.abs(innerLeft-innerRight)<1,'Both sides of the arc descend equally regardless of title wrapping');
+      }
+    }else{
+      assert(order.otherY.every(y=>y<order.currentY),'Bottom hold places the current session at the bottom of the U');
+      assert(order.top>=order.nearBottom && order.nearTop>=order.farBottom,'New and All follow the candidates in upward order');
+    }
+    await move(-36,0);
     await page.waitForFunction(()=>Number(document.querySelector('[data-lab-left-fan]')?.getAttribute('data-fan-pulse'))>=1);
     if(items===2)await page.waitForFunction(()=>Number(document.querySelector('[data-lab-left-fan]')?.getAttribute('data-fan-pulse'))>=3);
     const geometry=await page.evaluate(()=>{
@@ -63,7 +92,8 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     assert(geometry.current?.onAvatar&&!geometry.current.inTitle,'Current session is marked on its avatar, outside the title');
     const {badge,avatar}=geometry.current;
     assert((badge.left+badge.right)/2<(avatar.left+avatar.right)/2&&(badge.top+badge.bottom)/2>(avatar.top+avatar.bottom)/2,'The current-session check sits at the avatar lower left');
-    assert(geometry.titles.length>=3,'Both sides of a two-tab cycle remain visible');
+    assert(geometry.titles.length>=Math.min(items,3),'Visible identities include the adjacent sessions');
+    assert.equal(new Set(geometry.ids).size,geometry.ids.length,'A short cycle shows each identity once');
     assert.equal(geometry.collision,false,'Action prompts must stay outside full candidate identities, including entering avatars');
     for(const r of [...geometry.identities,...geometry.actions])assert(r.left>=-1&&r.right<=geometry.width+1&&r.top>=0&&r.bottom<=geometry.height+1,'Arc identities and actions must fit the actual App viewport');
     assert.deepEqual(await snapshot(),before,'Following and cycling only preview; the opened state remains unchanged');
@@ -113,7 +143,7 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     assert.deepEqual(await snapshot(),before,'Releasing the entry handoff keeps the opened session');
     await start();await action(touch*(reach.create+.4));await page.locator('[data-lab-fan-new][data-active]').waitFor();
     const parked=await anchor.boundingBox();
-    await move(gui?-touch*(reach.create+.4)*Math.SQRT1_2-touch*.1:touch*.15,gui?-touch*(reach.create+.4)*Math.SQRT1_2:-touch*(reach.create+.4));
+    await move(touch*.15,-touch*(reach.create+.4));
     await action(touch*(reach.overview-DECK_HANDOFF.exchange/2));
     await page.locator('[data-lab-fan-bond][data-connected]').waitFor();
     const exchange=await page.locator('[data-lab-fan-actions]').getAttribute('data-transfer');

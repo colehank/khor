@@ -3177,7 +3177,7 @@ export default function App() {
       if (!go) return;
       const at = document.activeElement;
       if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at instanceof HTMLElement && at.isContentEditable)) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]')) return;
       e.preventDefault();
       go();
     };

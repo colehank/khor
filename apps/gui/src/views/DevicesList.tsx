@@ -424,6 +424,7 @@ export function DevicesList({
           above the rows it will join. Draws nothing while nobody waits. */}
       <PendingStrip />
       <SideList
+        virtual
         rows={side}
         loading={loading}
         query={query}

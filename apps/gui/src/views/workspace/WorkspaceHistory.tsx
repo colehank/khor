@@ -1,3 +1,5 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { Fragment, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { fetchGitHistory, said } from "@/api";
 import { Waiting } from "@/components/RegionState";
@@ -39,28 +41,13 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
   );
   const needle = query.trim().toLocaleLowerCase();
   const commits = current?.data.commits.filter(commit => `${commit.id} ${commit.subject} ${commit.author}`.toLocaleLowerCase().includes(needle)) ?? [];
-  let previous = "";
   return <div key={place} ref={reading} data-workspace-log data-files-list aria-busy={view.busy} className="min-h-0 flex-1 overflow-y-auto">
     {current !== null && liveHead?.known && liveHead.id !== current.data.head && <div data-workspace-log-updated className="flex items-center justify-between gap-in px-page py-in text-caption text-muted-foreground">
       <span>{gui.git_history_updated}</span>
       <button type="button" disabled={view.busy} onClick={() => memory.invalidate()} className="min-h-touch text-foreground disabled:opacity-50">{gui.file_reread}</button>
     </div>}
-    {current === null && view.busy ? <Waiting since={since} /> : current !== null && <div data-workspace-log-list>{commits.map(commit => {
-      const day = new Date(commit.when_ms).toLocaleDateString();
-      const startsDay = day !== previous;
-      previous = day;
-      return <Fragment key={commit.id}>
-        {startsDay && <div data-workspace-log-day className="text-caption text-muted-foreground">{day}</div>}
-        <button type="button" data-workspace-log-commit={commit.id} data-open={active === commit.id}
-          onClick={() => onOpen(commit, false)} onDoubleClick={() => onOpen(commit, true)}
-          className="workspace-log-row w-full min-w-0 text-left text-callout hover:bg-fill data-[open=true]:bg-fill-strong">
-          <span className="block truncate text-foreground">{commit.subject}{commit.cut && "…"}</span>
-          <span className="flex min-w-0 gap-in text-caption text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate">{commit.author} · {commit.id.slice(0, 7)}</span><span className="flex-none">{ago(commit.when_ms)}</span>
-          </span>
-        </button>
-      </Fragment>;
-    })}{commits.length === 0 && <p className="px-page py-in text-callout text-muted-foreground">{gui.no_matches}</p>}</div>}
+    {current === null && view.busy ? <Waiting since={since} /> : current !== null && <div data-workspace-log-list><CommitRows key={place} commits={commits} active={active} onOpen={onOpen} />{commits.length === 0 && <p className="px-page py-in text-callout text-muted-foreground">{gui.no_matches}</p>}</div>}
+    <ScrollToTop />
     {view.error !== null && <div data-workspace-log-error className="px-page py-in text-callout">
       <p role="alert" className="text-state-failed">{view.error}</p>
       <button type="button" disabled={view.busy} onClick={() => { void memory.retry(request); }} className="min-h-touch text-foreground disabled:opacity-50">{gui.region_retry}</button>
@@ -73,4 +60,28 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
         onClick={() => { void memory.go(current.index + 1, request); }} className="min-h-touch rounded-sm px-in hover:bg-fill disabled:opacity-50">{gui.git_history_older}</button>
     </nav>}
   </div>;
+}
+
+function CommitRows({ commits, active, onOpen }: {
+  commits: GitCommitSummary[];
+  active: string | null;
+  onOpen: (commit: GitCommitSummary, pinned: boolean) => void;
+}) {
+  const rows = useVirtualRows(commits, commit => commit.id, 64);
+  return <VirtualRows items={commits} rows={rows}>{(commit, index) => {
+      const day = new Date(commit.when_ms).toLocaleDateString();
+      const previous = commits[index - 1];
+      const startsDay = !previous || day !== new Date(previous.when_ms).toLocaleDateString();
+      return <Fragment key={commit.id}>
+        {startsDay && <div data-workspace-log-day className="text-caption text-muted-foreground">{day}</div>}
+        <button type="button" data-workspace-log-commit={commit.id} data-open={active === commit.id}
+          onClick={() => onOpen(commit, false)} onDoubleClick={() => onOpen(commit, true)}
+          className="workspace-log-row w-full min-w-0 text-left text-callout hover:bg-fill data-[open=true]:bg-fill-strong">
+          <span className="block truncate text-foreground">{commit.subject}{commit.cut && "…"}</span>
+          <span className="flex min-w-0 gap-in text-caption text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">{commit.author} · {commit.id.slice(0, 7)}</span><span className="flex-none">{ago(commit.when_ms)}</span>
+          </span>
+        </button>
+      </Fragment>;
+    }}</VirtualRows>;
 }

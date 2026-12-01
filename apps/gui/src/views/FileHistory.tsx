@@ -1,3 +1,5 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
+import { ScrollToTop } from "@/components/ScrollToTop";
 // **One file's git 历史** (round UX-4, the file page's 「…」): the commits
 // that changed it, as a sheet; a row opens that revision read-only where
 // the file was, and 「与当前比较」 is the diff view the file already has,
@@ -84,6 +86,8 @@ export function HistorySheet({
   const key = machine + "\0" + path + "\0" + repo;
   const [record, setRecord] = useState<{key:string;log:GitLog}|null>(null);
   const log = record?.key === key ? record.log : null;
+  const commits = log?.commits ?? [];
+  const rows = useVirtualRows(commits, commit => commit.id, repo ? 78 : 56);
   const scroller = useRef<HTMLDivElement>(null);
   const position = useRef({key,top:0});
   if(position.current.key !== key)position.current={key,top:0};
@@ -118,7 +122,7 @@ export function HistorySheet({
           <div className="px-in text-callout text-muted-foreground">{gui.file_history_none}</div>
         ) : (
           <div className="flex min-w-0 flex-col">
-            {log.commits.map((c) =>
+            <VirtualRows items={commits} rows={rows}>{c =>
               repo ? (
                 <CommitRow
                   key={c.id}
@@ -144,11 +148,12 @@ export function HistorySheet({
                   <span className="font-mono">{shortId(c)}</span> · {c.author} · {ago(c.when_ms)}
                 </span>
               </button>
-              ),
-            )}
+              )
+            }</VirtualRows>
             {log.more && <div className="px-in py-in text-callout text-muted-foreground">{gui.file_history_more}</div>}
           </div>
         )}
+        <ScrollToTop />
         </DialogBody>
         {narrow ? <HistoryDeck title={repo ? gui.commit_history : gui.file_history} subtitle={basename(path)} onBack={()=>onOpenChange(false)}/> : <DialogFooter><Button variant="ghost" onClick={()=>onOpenChange(false)}>{gui.back}</Button></DialogFooter>}
       </TaskOverlay>

@@ -74,6 +74,10 @@ try {
      const info=payload.text==='/session',id=info?'session-info':payload.session===A?'task-a':'task-b';
      const message=record(id,payload.text,true);
      if(info){message.command.status='done';message.command.ended_at_ms=Date.now();message.command.stdout='Messages: 1';}
+     else message.command.agent.updates=[
+      {sessionUpdate:'tool_call',toolCallId:'device-list',title:'mcp__khor__devices',kind:'read',status:'completed',rawInput:{}},
+      {sessionUpdate:'tool_call',toolCallId:'session-list',title:'mcp__khor__sessions',kind:'read',status:'in_progress',rawInput:{}},
+     ].map(update=>JSON.stringify(update));
      histories.get(payload.session).push(message);result.run=id;
     }
     else if(action==='stop'){const item=histories.get(payload.session).find(m=>m.id===payload.run);item.command.status='done';item.command.ended_at_ms=Date.now();}
@@ -107,7 +111,18 @@ try {
   assert.deepEqual(first[0].args.payload.selection,{account:account.id,model:'explicit-model'});
   assert.equal(first[0].args.machine,home);assert.equal(account.default_model,'fixture-model');
   await page.locator('[data-chat-composer]').fill('Task A');await page.locator('[data-chat-composer]').press('Enter');
-  await page.locator('[data-khor-agent-turn=task-a]').waitFor();await page.locator('[data-chat-stop]').click();
+  const taskA=page.locator('[data-khor-agent-turn=task-a]');
+  await taskA.waitFor();
+  const tools=taskA.locator('[data-chat-older-tools]');
+  await tools.locator('[data-chat-activity-preview="session-list"]').waitFor();
+  assert.equal(await taskA.locator('[data-chat-tool]').count(),0);
+  await tools.click();
+  assert.deepEqual(await taskA.locator('[data-chat-tool]').evaluateAll(rows=>rows.map(row=>row.dataset.toolId)),['device-list','session-list']);
+  const stop=page.locator('[data-chat-stop]');
+  assert.equal(await taskA.getAttribute('aria-busy'),'true');
+  assert.equal(await page.locator('[data-chat-turn-progress], [data-chat-busy-for]').count(),0,'a running Khor turn has no separate busy row');
+  await stop.click();
+  await stop.waitFor({state:'detached'});
   assert.equal(calls.find(c=>c.cmd==='khor_agent'&&c.args.action==='stop').args.payload.session,A);
   await page.evaluate(()=>window.showNew());await choose('khor');await page.locator('[data-new-session-name]').fill('Manual B');
   await page.locator('[data-new-session-create]').click();await page.locator('[data-chat-composer]').waitFor();

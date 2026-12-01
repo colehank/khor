@@ -28,6 +28,7 @@ import { RemoveDialog } from "@/components/RemoveDialog";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconBack, IconFiles, IconCheck, IconPreview } from "@/components/icons";
 import { RowMenu } from "@/components/RowMenu";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { Button } from "@/components/ui/button";
 import { cli, gui } from "@/gen/catalog";
 import { pathDrag } from "@/lib/path-drag";
@@ -546,13 +547,14 @@ export function FilesPane({
             )}
           </>
         )}
+        <ScrollToTop />
       </div>
     </section>
   );
 }
 
 
-/** Machine browsing and attachment drafts share one file row geometry. */
+/** Machine browsing and attachment selection share one file row geometry. */
 export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,onEnter,onOpen}:{name:string;dir:boolean;size:number|null;detail?:string;selected:boolean;disabled?:boolean;onChoose:()=>void;onEnter:()=>void;onOpen?:()=>void}){
  return <div data-files-entry={dir?"dir":"file"} data-files-name={name} className={cn("flex min-h-touch min-w-0 items-center gap-in border-b px-row text-callout",selected&&"bg-fill-strong")}>
   <button type="button" disabled={disabled&&!dir} onClick={onEnter} className="flex min-h-touch min-w-0 flex-1 items-center gap-in text-left">

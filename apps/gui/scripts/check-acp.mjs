@@ -275,9 +275,7 @@ const probe = () => {
   });
   const title = document.querySelector("[data-chat-title]");
   const modeEl = document.querySelector("[data-lab-execution-badge]");
-  const pendingFiles = [...document.querySelectorAll("[data-chat-pending-file]")].map(el => ({
-    name: el.getAttribute("data-chat-pending-file"), placed: el.getAttribute("data-placed") === "true", path: el.getAttribute("title"),
-  }));
+  const pendingFiles = [...document.querySelectorAll("[data-chat-pending-file]")].map(el => el.getAttribute("data-chat-pending-file"));
   const hasInput = !!document.querySelector("[data-chat-input]");
   return {
     lines, failedToken, paragraphs,
@@ -336,9 +334,27 @@ try {
   // Read current production controls through the same actions a person takes.
   // This replaces retired composer metadata; no values come from the fixture feed.
   const inspectControls = async (page) => {
+    const permissionButton=page.locator('[data-chat-mode-menu]');
+    let modeMenu=null;
+    if (await permissionButton.count() && await permissionButton.isEnabled()) {
+      await permissionButton.click();
+      const modes=page.locator('[data-chat-mode-list]');
+      const picked=modes.getByRole('menuitemradio',{checked:true});
+      modeMenu={id:await picked.getAttribute('data-mode-option'),text:await picked.getAttribute('aria-label'),menuRole:await modes.getAttribute('role')};
+      await page.keyboard.press('Escape');
+      await modes.waitFor({state:'hidden'});
+    }
+    const modeFact=await page.locator('[data-chat-mode]').allTextContents();
     await page.locator('[data-lab-session-settings]').click();
     const menu = page.locator('[data-lab-preferences]');
     await menu.waitFor();
+    const options=[];
+    const selectedModel=menu.getByRole('menuitemradio',{checked:true});
+    if(await selectedModel.count()) {
+      options.push({id:await selectedModel.locator('..').getAttribute('data-session-choice'),
+        text:await selectedModel.getAttribute('aria-label'),value:await selectedModel.getAttribute('data-option-value'),menuRole:await menu.getAttribute('role')});
+    }
+    await menu.locator('[data-session-more-settings]').click();
     const root = await menu.evaluate((element) => {
       const facts = Object.fromEntries([...element.querySelectorAll('.composer-lab-fact')].map(row =>
         [...row.children].map(child => (child.textContent ?? '').trim())));
@@ -354,8 +370,6 @@ try {
       };
     });
     const cost = await page.evaluate(() => document.body.innerText.match(/.{0,12}(\$|USD|0\.39).{0,12}/)?.[0] ?? '');
-    const options = [];
-    let modeMenu = null;
     for (const control of root.controls) {
       if (control.role === 'menuitemcheckbox') {
         options.push(control);
@@ -378,7 +392,7 @@ try {
     const modelReported = await menu.locator('[data-lab-model-id]').textContent();
     await page.keyboard.press('Escape');
     await menu.waitFor({state: 'hidden'});
-    return {modeMenu, options, permission: modeMenu?.text ?? root.facts['执行权限'] ?? null,
+    return {modeMenu, options, permission: modeMenu?.text ?? modeFact[0] ?? root.facts['执行权限'] ?? null,
       agentIdentity: root.agentIdentity, modelReported,
       usage: root.facts['上下文'] === undefined ? null : {share: root.facts['上下文'], cost},
     };
@@ -447,6 +461,9 @@ try {
     await wait(900);
     await page.locator("[data-list] [data-row-open]").nth(0).click();
     await wait(1200);
+    if (!override || openTools) {
+      for (const toggle of await page.locator('[data-chat-older-tools][aria-expanded="false"]').all()) await toggle.click();
+    }
     if (openTools) {
       // **Opened for real, not asserted from a flag.** A line that
       // wears `data-tool-open=no` is claiming it can open; only
@@ -476,11 +493,20 @@ try {
         const box = document.querySelector("[data-chat-input]");
         box?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
       });
-      await wait(600);
-      for (const name of ['shot.png','main.rs']) await page.locator(`[data-chat-pending-file="${name}"][data-placed="true"]`).waitFor();
+      const stack=page.locator('[data-composer-attachment-count="2"]');
+      await stack.click();
+      for (const name of ['shot.png','main.rs']) await page.locator(`[data-chat-pending-file="${name}"]`).waitFor();
+      assert.equal(uploads.length,0,'Files stay in the draft until Send');
+      await stack.click();
     }
     const controls = await inspectControls(page);
     const out = {...await page.evaluate(probe), ...controls};
+    if (paste && !send) {
+      assert(await page.locator('[data-chat-send]').isDisabled(),'A draft waits for the agent handshake before sending');
+      await page.locator('[data-chat-input]').press('Enter');
+      assert.equal(sent.length,0);
+      assert.equal(uploads.length,0);
+    }
     if (send) {
       await page.locator("[data-chat-input]").fill("看看这个");
       await page.locator("[data-chat-send]").click();
@@ -692,8 +718,8 @@ try {
 
   // ── batch 3b: paths plus independent inline image gate ───────────
   // The existing path-upload contract is independent of both capability
-  // bits. Five combinations still exercise actual paste/upload/chip/send;
-  // only images controls the additional inline image payload.
+  // bits. Only images controls the additional inline image payload. A
+  // draft created before the handshake waits for it before uploading.
   for (const [label, agentFrame, wantInline] of [
     ["images only", { kind: "agent", name: "reg", replays: true, images: true, embeds: false, lists: false, needs_login: false }, true],
     ["files only", { kind: "agent", name: "reg", replays: true, images: false, embeds: true, lists: false, needs_login: false }, false],
@@ -702,7 +728,7 @@ try {
     ["not said yet", null, false],
   ]) {
     const m = await look({
-      scheme: "dark", motion: "no-preference", frames: agentFrame ? [agentFrame] : [], paste: true, send: true,
+      scheme: "dark", motion: "no-preference", frames: agentFrame ? [agentFrame] : [], paste: true, send: !!agentFrame,
     });
     if (m.errs.length) fail(`images/${label}: the page threw — ${m.errs[0]}`);
     if (!m.hasInput) {
@@ -710,10 +736,10 @@ try {
       continue;
     }
     const names = ['main.rs', 'shot.png'];
+    assert.deepEqual([...m.pendingFiles].sort(),names,'Both pasted files appear in the draft');
+    if (!agentFrame) continue;
     if (m.uploads.length !== 2 || JSON.stringify(m.uploads.map(file => file.name).sort()) !== JSON.stringify(names) || m.uploads.some(file => file.bytes <= 0))
       fail(`attach/${label}: expected two completed nonempty uploads, got ${JSON.stringify(m.uploads)}`);
-    if (m.pendingFiles.length !== 2 || JSON.stringify(m.pendingFiles.map(file => file.name).sort()) !== JSON.stringify(names) || m.pendingFiles.some(file => !file.placed || !m.uploads.some(upload => upload.name === file.name && upload.path === file.path)))
-      fail(`attach/${label}: expected two placed chips naming actual returned paths, got ${JSON.stringify(m.pendingFiles)}`);
     const body = m.sent[0];
     if (m.sent.length !== 1 || !body) {
       fail(`attach/${label}: one Send must produce exactly one chat_say, got ${m.sent.length}`);
@@ -724,7 +750,7 @@ try {
     const inline = body.images ?? [];
     if (inline.length !== (wantInline ? 1 : 0) || (wantInline && (inline[0]?.[0] !== 'image/png' || !inline[0]?.[1])))
       fail(`attach/${label}: inline image must independently follow images=${wantInline}: ${JSON.stringify(inline)}`);
-    else console.log(`attach · ${label}: two completed uploads / two placed chips / both returned paths sent / inline=${inline.length}`);
+    else console.log(`attach · ${label}: two completed uploads / two draft files / both returned paths sent / inline=${inline.length}`);
   }
 
   // ── batch 4: the wizard reaches what only the CLI could ──────────

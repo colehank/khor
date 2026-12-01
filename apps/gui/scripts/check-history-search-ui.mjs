@@ -227,7 +227,16 @@ try {
   passed('giant context stays bounded and full-part copy refuses truncation');
 
   await page.locator('[data-chat-bottom]').click();
-  await until(() => page.locator('[data-history-records] button').count().then(count => count >= 2), 'latest raw references');
+  await page.locator('[data-history-key]').filter({hasText:'A row 1299'}).waitFor();
+  const transcript = page.locator('[data-chat-scroll]');
+  const viewport = await transcript.boundingBox();
+  assert(viewport);
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  for (let attempt = 0; attempt < 6 && await page.locator('[data-history-records] button').count() < 2; attempt++) {
+    await page.mouse.wheel(0, -viewport.height * 0.65);
+    await page.waitForTimeout(100);
+  }
+  await until(() => page.locator('[data-history-records] button').count().then(count => count >= 2), 'raw references mount when approached in the latest history');
   const rawReference = page.locator('[data-history-records] button').nth(1);
   const rawDisclosure = rawReference.locator('xpath=ancestor::details[1]');
   await rawDisclosure.locator(':scope > summary').click();

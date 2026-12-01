@@ -315,6 +315,26 @@ input[type="search"]::-webkit-search-decoration {
   display: none;
 }
 
+[data-turn-index-scroll] {
+  scrollbar-width: none;
+}
+[data-turn-index-scroll]::-webkit-scrollbar {
+  display: none;
+}
+[data-turn-flash] {
+  position: relative;
+  isolation: isolate;
+}
+[data-turn-flash-layer] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--fill-strong);
+  pointer-events: none;
+  opacity: 0;
+}
+
 /* Portal seats stay mounted, but an empty seat must not reserve a gap. */
 [data-tab-extras]:has(> :only-child:empty) {
   display: none;
@@ -424,7 +444,145 @@ input[type="search"]::-webkit-search-decoration {
   touch-action: pan-x;
 }
 [data-composer-text] {
+  max-height: min(var(--chat-box), calc(var(--app-h, 100dvh) / 4));
+  overflow-y: auto;
   overscroll-behavior: contain;
+}
+[data-chat-box]:has(> [data-composer-attachment-preview]) {
+  padding-top: var(--glass-btn);
+  /* Let the attachment panel sample the conversation outside this capsule. */
+  isolation: isolate;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-chat-box]:has(> [data-composer-attachment-preview])::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+[data-attachment-chip] {
+  position: relative;
+  flex: none;
+  width: var(--composer-item);
+  height: var(--composer-item);
+  pointer-events: none;
+}
+[data-attachment-chip-face] {
+  position: absolute;
+  inset: var(--hair);
+}
+[data-attachment-chip-face], [data-attachment-art] {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--popover);
+}
+:is([data-attachment-chip-face], [data-attachment-art]) > :is([data-file-kind], svg) {
+  width: 60%;
+  height: 60%;
+}
+[data-attachment-chip][data-stacked] > :first-child {
+  z-index: 2;
+  transform: translateX(var(--hair)) rotate(9deg);
+}
+[data-attachment-chip-face]:nth-child(2) {
+  z-index: 1;
+  transform: translateX(calc(-1 * var(--gap-xxs))) rotate(-9deg);
+}
+[data-attachment-chip-face]:nth-child(3) {
+  transform: translateX(calc(-1 * var(--gap-in))) rotate(-16deg);
+}
+[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-chip-face] { opacity: 0; }
+[data-attachment-toggle-label] { transition: transform var(--dur-240) var(--ease-move); }
+[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-toggle-label] {
+  transform: translateX(calc(-1 * var(--composer-item) - var(--gap-in)));
+}
+[data-composer-attachment-details] {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-inline-end: var(--gap-row);
+  inset-block-end: calc(100% + var(--gap-row));
+  display: flex;
+  flex-direction: column;
+  max-width: var(--dialog-w);
+  background: var(--glass-menu);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--dur-180) var(--ease-out), visibility 0s var(--dur-240);
+}
+[data-chat-box]:has(> [data-scroll-to-bottom]) > [data-composer-attachment-details] {
+  inset-inline-end: calc(var(--glass-btn) + var(--gap-in));
+}
+[data-composer-attachment-details][data-expanded] {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+[data-composer-attachment-list] {
+  min-height: 0;
+  min-width: 0;
+  max-height: min(calc(5 * var(--touch)), calc(var(--app-h, 100dvh) / 3));
+  padding: var(--gap-xxs);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+}
+[data-attachment-row] {
+  padding-inline-end: var(--gap-xxs);
+  border-radius: var(--radius-md);
+}
+[data-attachment-row] + [data-attachment-row] {
+  position: relative;
+}
+[data-attachment-row] + [data-attachment-row]::before {
+  content: "";
+  position: absolute;
+  inset-inline: calc(var(--gap-in) + var(--ctl-lg) + var(--gap-row)) var(--gap-in);
+  top: 0;
+  height: var(--hair);
+  background: var(--border);
+  pointer-events: none;
+}
+[data-attachment-art] {
+  flex: none;
+  width: var(--ctl-lg);
+  height: var(--ctl-lg);
+}
+[data-attachment-row]:focus-within { background: var(--fill); }
+@media (hover: hover) and (pointer: fine) {
+  [data-attachment-row]:hover { background: var(--fill); }
+  [data-attachment-remove] { opacity: 0; transition: opacity var(--dur-120) var(--ease-out); }
+  [data-attachment-row]:is(:hover, :focus-within) [data-attachment-remove] { opacity: 1; }
+}
+[data-attachment-save-location] {
+  padding: var(--gap-in) var(--gap-row);
+  border-top: var(--hair) solid var(--border);
+}
+@supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
+  [data-composer-attachment-details] { background: var(--popover); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-composer-attachment-details] {
+    background: var(--popover);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-composer-attachment-details], [data-attachment-toggle-label] { transition: none; }
 }
 
 /* **A selected row: a grey block, not the brand** (2026-09-27, the
@@ -1146,7 +1304,7 @@ aside[data-side] {
    The line carries `data-word="busy"` because that is the fact, and
    the rule above would then pulse the title — a title people are
    reading, and a moving one is harder to read than a still one. The
-   mark beside it (`ToolDot`) is what the motion is for: it says
+   mark beside it is what the motion is for: it says
    nothing but "still going", so it costs nothing to animate. */
 [data-chat-tool][data-word="busy"] [data-word-text] {
   animation: none;
@@ -2192,6 +2350,24 @@ aside[data-side] {
   }
 }
 
+[data-scroll-return] {
+  --glass: var(--scroll-return-tint);
+  --glass-rim: var(--border);
+}
+[data-scroll-return]:active:not(:disabled) {
+  opacity: 1;
+}
+@supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
+  [data-scroll-return] { --glass: var(--scroll-return-surface); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-scroll-return] {
+    --glass: var(--scroll-return-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* **Under a finger, nothing to press is smaller than 44 × 44** (the
    audit fix plan F1.5; N02, SYS-16). The drawing keeps its size; what
    grows is the hit box, a transparent `::after` at least 44 each way
@@ -2240,15 +2416,15 @@ aside[data-side] {
 }
 
 /* A menu cut by its height fades at the cut edge (V15). */
-[data-menu-viewport][data-cut-bottom] {
+:is([data-menu-viewport],[data-turn-index-scroll])[data-cut-bottom] {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-menu)), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-menu)), transparent);
 }
-[data-menu-viewport][data-cut-top]:not([data-cut-bottom]) {
+:is([data-menu-viewport],[data-turn-index-scroll])[data-cut-top]:not([data-cut-bottom]) {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu));
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu));
 }
-[data-menu-viewport][data-cut-top][data-cut-bottom] {
+:is([data-menu-viewport],[data-turn-index-scroll])[data-cut-top][data-cut-bottom] {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu), #000 calc(100% - var(--fade-menu)), transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu), #000 calc(100% - var(--fade-menu)), transparent);
 }
@@ -3149,10 +3325,65 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 [data-keyboard-compact] .hg-button { min-width: 0; flex-basis: 0; padding-inline: var(--gap-xxs); }
 [data-keyboard-compact] .hg-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
-/* A phone discovers message operations by long press. A mouse reveals them
-   on the same message, and keyboard focus keeps them reachable. */
-[data-message-toolbar]{display:none}
-@media(hover:hover) and (pointer:fine){
- [data-message-toolbar]{display:flex;visibility:hidden;pointer-events:none}
- [data-message-actions]:is(:hover,:focus-within) [data-message-toolbar]{visibility:visible;pointer-events:auto}
+/* Roll the count inside its existing line box so a new tool cannot move the row. */
+[data-tool-count-exit], [data-tool-preview-exit] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-tool-count-enter] { animation: tool-count-enter var(--dur-180) var(--ease-out) both; }
+  [data-tool-count-exit] {
+    display: block;
+    animation: tool-count-exit var(--dur-180) var(--ease-out) both;
+  }
+  [data-tool-group-enter] { animation: tool-group-enter var(--dur-180) var(--ease-out) both; }
+  [data-tool-preview-enter] { animation: tool-preview-enter var(--dur-180) var(--ease-out) both; }
+  [data-tool-preview-exit] {
+    display: flex;
+    animation: tool-preview-exit var(--dur-180) var(--ease-out) both;
+  }
+}
+@keyframes tool-group-enter {
+  from { opacity: 0; grid-template-columns: 0fr; }
+  to { opacity: 1; grid-template-columns: 1fr; }
+}
+@keyframes tool-preview-enter {
+  from { opacity: 0; transform: translateY(35%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tool-preview-exit {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-35%); }
+}
+@keyframes tool-count-enter {
+  from { opacity: 0; transform: translateY(65%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tool-count-exit {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-65%); }
+}
+
+/* The session selects its completed answer before the transcript is virtualized. */
+[data-message-toolbar] {
+  display: none;
+  /* Let the hit target extend into the gutter so its centered glyph meets the message edge. */
+  --copy-edge-offset: calc((var(--icon-mark) - var(--hit)) / 2);
+}
+[data-message-toolbar="start"] > [data-message-copy] { margin-inline-start: var(--copy-edge-offset); }
+[data-message-toolbar="end"] > [data-message-copy] { margin-inline-end: var(--copy-edge-offset); }
+[data-latest-reply] > [data-message-toolbar] { display: flex; }
+@media (pointer: coarse) {
+  [data-latest-reply] > [data-message-toolbar] { min-height: var(--touch); }
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-message-actions] > [data-message-toolbar] { display: flex; visibility: hidden; }
+  [data-latest-reply] > [data-message-toolbar] { visibility: visible; }
+
+  /* Keep the slot in the flow while the pointer or keyboard changes rows. */
+  [data-chat-column]:has([data-message-actions]:hover) [data-latest-reply] > [data-message-toolbar],
+  [data-chat-column][data-message-focus]:has([data-message-actions]:focus-within) [data-message-actions] > [data-message-toolbar] {
+    visibility: hidden;
+  }
+  [data-chat-column]:not([data-message-focus]:has([data-message-actions]:focus-within)) [data-message-actions]:hover > [data-message-toolbar],
+  [data-chat-column][data-message-focus]:has([data-message-actions]:focus-within) [data-message-actions]:focus-within > [data-message-toolbar] {
+    visibility: visible;
+  }
 }

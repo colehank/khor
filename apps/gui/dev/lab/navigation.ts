@@ -127,7 +127,7 @@ export function navigationFixture(devices: DeviceRow[], origin: string, seeded: 
     return documents.get(key)!;
   };
   const handles = new Set(['tabs_list','tabs_open','tabs_go','tabs_focus','tabs_close','tabs_pin','tabs_reorder',
-    'recents','recent_visit','git_diff','dirs_begin','dirs_wait','dirs_leave','git_history','git_branches','git_explore','git_log','git_commit','git_blame','git_show','workspaces','ls','mkdir','rename_path','read_text','stat_text','write_text','preview','touched','checkout','git_status','code_here','trash_here','git_windows','code_windows']);
+    'recents','recent_visit','git_diff','dirs_begin','dirs_wait','dirs_leave','git_history','git_branches','git_explore','git_log','git_commit','git_blame','git_show','workspaces','ws_pin','ls','mkdir','rename_path','read_text','stat_text','write_text','preview','touched','checkout','git_status','code_here','trash_here','git_windows','code_windows']);
   return {
     handles: (command: string) => handles.has(command),
     request(command: string, input: Record<string, unknown>): unknown {
@@ -256,6 +256,12 @@ export function navigationFixture(devices: DeviceRow[], origin: string, seeded: 
         ]} satisfies GitCommitShow;
       }
       if (command === 'workspaces') return workspaces;
+      if (command === 'ws_pin') {
+        const row = workspaces.find(workspace => workspace.device === input.device && workspace.path === input.path);
+        if (!row) throw new FixtureRefusal('Workspace not found');
+        row.pinned = input.on === true;
+        return null;
+      }
       if (command === 'ls') return {path:pathOf(input),...directory(input)};
       if (command === 'mkdir') {
         const path=pathOf(input);relative({...input,path});

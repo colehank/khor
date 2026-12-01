@@ -48,3 +48,10 @@ Files khor's interface ships that were made by others, with their licences.
 
 - Renders embedded PDF previews from the original bytes.
 - Licence: Apache-2.0 — `licenses/pdfjs/LICENSE`. Font and decoder notices ship alongside their assets.
+
+## TanStack Virtual
+
+- Virtualized lists use `@tanstack/react-virtual` 3.14.31 and
+  `@tanstack/virtual-core` 3.19.16.
+- Licence: MIT, Copyright (c) 2021-present Tanner Linsley.
+  The app ships the notice in `licenses/tanstack-virtual/LICENSE`.

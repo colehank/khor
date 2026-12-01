@@ -1,4 +1,4 @@
-/** Shared mobile pill: ordinary direct swipe, held joystick, upward overview. */
+/** Shared session controls. The header mirrors vertical travel into the bottom selector. */
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type PointerEvent} from 'react';
 import {MidName,TabAvatar,type TabFace} from '@/browse/TabStrip';
 import {PillFace} from '@/components/ContentDeck';
@@ -10,19 +10,21 @@ import {feel} from '@/lib/haptics';
 import {stillMotion} from '@/lib/travel';
 import {useDeckPosition} from '@/hooks/use-deck-position';
 import {readDeckContactLayout,sameDeckContactLayout,type DeckContactLayout} from '@/lib/deck-contact';
+import {DECK_ACTION_REACH} from '@/lib/deck-intent';
 import {deckScrubber,DEFAULT_DECK_TUNING,holdTiming,nearbySlots,type DeckScrubState} from '@/lib/deck-scrub';
 import {deckJoystick,DECK_JOYSTICK_DEFAULTS,type DeckJoystickState,type DeckJoystickTuning} from '@/lib/deck-joystick';
 import {DeckExplore} from './SessionExplore';
 import './deck-band.css';
 
-type Drag={pointer:number;touch:boolean;touchId:number|null;title:boolean;x:number;layout:DeckContactLayout;route:'joystick'|'swipe'};
+type Drag={pointer:number;touch:boolean;touchId:number|null;title:boolean;x:number;y:number;verticalScale:number;layout:DeckContactLayout;route:'joystick'|'swipe'};
 export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=DECK_JOYSTICK_DEFAULTS,renderFace,placement='bottom'}: {
   faces:TabFace[];active:string;onFocus:(id:string)=>void;onTitle?:()=>void;onOverview?:()=>void;onNew?:()=>void;
   /** Isolated fixtures can tune one contact; the App uses the approved defaults. */
   tuning?:DeckJoystickTuning;
   renderFace?:(face:TabFace,role:'prev'|'cur'|'next')=>ReactNode;
-  placement?:'top'|'bottom';
+  placement?:'top'|'bottom'|'header';
 }) {
+  const header=placement==='header';
   const upward=placement==='bottom';
   const gesture=upward?gui.deck_gesture:gui.deck_gesture_down;
   const band=useRef<HTMLDivElement>(null),drag=useRef<Drag|null>(null),pendingTap=useRef(false);
@@ -89,18 +91,30 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
     if(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[data-band-control]'))return;
     if(window.getSelection()?.isCollapsed===false)return;
     pendingTap.current=false;
-    drag.current={pointer:e.pointerId,touch:e.pointerType==='touch',touchId:null,title:!!(e.target instanceof Element&&e.target.closest('[data-band-seg="cur"]')),x:e.clientX,layout:readDeckContactLayout(band.current),route:'joystick'};
-    // Both recognizers start at touch-down, preserving the old swipe's
-    // velocity history. Only the joystick may claim a stationary hold.
     const cs=getComputedStyle(band.current),step=parseFloat(cs.getPropertyValue('--glass-btn'))+3*parseFloat(cs.getPropertyValue('--gap-pane'));
+    const touch=parseFloat(cs.getPropertyValue('--touch'))||44;
+    let verticalScale=1;
+    if(header){
+      // On a landscape phone the software keyboard can sit closer than the far detent.
+      const viewport=window.visualViewport;
+      const viewportBottom=(viewport?.offsetTop??0)+(viewport?.height??innerHeight);
+      const screenBottom=band.current.closest('[data-session-screen]')?.getBoundingClientRect().bottom??viewportBottom;
+      const available=Math.min(screenBottom,viewportBottom)-e.clientY-touch/2;
+      verticalScale=Math.max(1,DECK_ACTION_REACH.bottom.overview*touch/Math.max(touch,available));
+    }
+    drag.current={pointer:e.pointerId,touch:e.pointerType==='touch',touchId:null,title:header||!!(e.target instanceof Element&&e.target.closest('[data-band-seg="cur"]')),
+      x:e.clientX,y:e.clientY,verticalScale,layout:readDeckContactLayout(band.current),route:'joystick'};
     engine.start(e.clientX,e.clientY,band.current.clientWidth,step);
-    steer.start(e.clientX,upward?e.clientY:-e.clientY,parseFloat(cs.getPropertyValue('--touch'))||44);e.preventDefault();band.current.setPointerCapture(e.pointerId);
+    steer.start(e.clientX,0,touch);e.preventDefault();band.current.setPointerCapture(e.pointerId);
   };
   const moving=(e:PointerEvent)=>{
     const d=drag.current;if(!d||d.pointer!==e.pointerId)return;
     if(d.route==='joystick'){
-      steer.move(e.clientX,upward?e.clientY:-e.clientY);
-      if(steer.read().phase==='swipe'){
+      const dy=(e.clientY-d.y)*(upward?1:-1);
+      steer.move(e.clientX,dy*(steer.read().phase==='steering'?d.verticalScale:1));
+      const phase=steer.read().phase;
+      if(header&&(phase==='swipe'||phase==='pull')){cancel();return;}
+      if(phase==='swipe'){
         d.route='swipe';steer.cancel();
         engine.move(e.clientX,e.clientY);
       }else if(steer.read().phase==='idle')cancel();
@@ -166,7 +180,7 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
     <div ref={band} data-deck-band data-band-size={faces.length} data-band-past={past||undefined} data-band-phase={exploring?'rail':steering.phase==='pending'?'pending':state.mode}
       data-band-steer-phase={steering.phase} data-band-direction={exploring?steering.direction:state.direction} data-band-preview={faces[exploring?steering.preview:state.preview]?.id}
       data-band-tier={steering.tier} data-band-interval={steering.interval} data-band-pulse={steering.pulse} data-band-overview={steering.overview}
-      data-sheet-hold={!!onOverview||exploring||undefined} className="deck-band relative h-full min-w-0 flex-1 overflow-hidden"
+      data-sheet-hold={!!onOverview||exploring||undefined} className={cn("deck-band relative min-w-0",header?"max-w-full":"h-full flex-1 overflow-hidden")}
       tabIndex={onOverview&&!onTitle?0:undefined} role={onOverview&&!onTitle?'button':undefined} aria-label={onOverview&&!onTitle?gui.switch_tabs(faces.length):undefined}
       aria-description={onOverview&&!onTitle?gesture:undefined}
       style={{touchAction:'none'}} onPointerDown={down} onPointerMove={moving} onPointerUp={e=>finish(e.pointerId)} onPointerCancel={lost} onLostPointerCapture={lost}
@@ -175,7 +189,12 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
         if(onOverview&&(e.key===(upward?'ArrowUp':'ArrowDown')||!onTitle&&(e.key==='Enter'||e.key===' '))){e.preventDefault();onOverview();}
         else if(faces.length&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();focusDirection.current=e.key==='ArrowRight'?1:-1;focus((at+focusDirection.current+faces.length)%faces.length);}}}
       onContextMenu={e=>{if(state.mode!=='idle'||steering.phase!=='idle')e.preventDefault();}}>
-      {faces.length>0&&slots.map(({slot,index})=>{
+      {header && faces[at] && <button type="button" data-session-identity data-deck-title
+        aria-label={gui.session_header_open(faces[at].label)} aria-description={gui.session_header_hold}
+        onClick={onTitleClick} className="flex min-h-touch max-w-full items-center gap-in text-left text-headline">
+        {renderFace?.(faces[at],'cur')}
+      </button>}
+      {!header&&faces.length>0&&slots.map(({slot,index})=>{
         const f=faces[index],role=slot===anchor?'cur':slot<anchor?'prev':'next',offset=slot-position;
         return <div key={slot} data-band-id={f.id} data-band-seg={role} aria-hidden={f.id!==active||undefined}
           className="deck-band-face absolute inset-0 flex items-center overflow-hidden text-foreground will-change-transform"
@@ -185,6 +204,6 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
       })}
       {selecting&&<span data-band-count className="deck-band-count" aria-hidden="true">{state.preview+1}/{faces.length}</span>}
     </div>
-    {exploring&&<DeckExplore placement={placement} band={band} faces={faces} state={steering} origin={drag.current?.x??0} reach={tuning.reach} overview={!!onOverview} create={!!onNew}/>}
+    {exploring&&<DeckExplore fromHeader={header} placement={placement==='header'?'bottom':placement} band={band} faces={faces} state={steering} origin={drag.current?.x??0} reach={tuning.reach} overview={!!onOverview} create={!!onNew}/>}
   </>;
 }

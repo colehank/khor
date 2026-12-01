@@ -1,5 +1,6 @@
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
+import {hasTranscriptReply} from '@/lib/acp-view';
 import {MessageActions} from '@/components/MessageActions';
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {composerFiles,composerReady} from '@/lib/composer-files';
@@ -7,7 +8,7 @@ import type {CommandRecord} from '@/gen/bindings/CommandRecord';
 import {KhorHeader,SessionAdd,KhorSend} from '@/views/SessionPreferences';
 import {sessionDrafts, syncSessionDrafts, useSessionDraft} from '@/hooks/use-session-draft';
 import {useUpdateBlocker} from '@/lib/update-readiness';
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   compose,
@@ -26,7 +27,7 @@ import {
   type SessionRow,
 } from "@/api";
 import { PathCut } from "@/components/PathCut";
-import { FilePreview, PendingChips } from "@/views/chat-files";
+import { ComposerAttachments, FilePreview } from "@/views/chat-files";
 import {useKhorFiles} from '@/views/khor-files';
 import {AttachmentPicker,AttachmentDestination} from '@/views/TermFiles';
 import {pathAttachment,type Attachment} from '@/lib/term-attachments';
@@ -38,8 +39,9 @@ import { cli, gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
 import { YIELD_MS } from "@/lib/tempo";
 import { BarSeat } from "@/components/SessionBar";
-import { Composer, COMPOSER_TEXT, useGrowingText } from "@/views/Composer";
+import { Composer, COMPOSER_TEXT, ModeSeat } from "@/views/Composer";
 import { imeKey } from "@/lib/ime";
+import { IconShield } from "@/components/icons";
 import { ConsoleResult } from "@/views/Console";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommands, matchingAgentCommands} from '@/lib/agent-commands';
@@ -76,6 +78,13 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const [agent, setAgent] = useState<KhorAgentView | null>(null);
   const agentHome = useRef('');
   const runningAgent=log?.messages.reduce<CommandRecord|null>((last,m)=>m.command?.agent&&(m.command.status==='running'||m.command.status==='blocked')?m.command:last,null)??null;
+  const latestReplyId = useMemo(() => {
+    const messages = log?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const command = messages[i].command;
+      if (command?.status === "done" && command.agent && hasTranscriptReply(command.agent.updates, command.stdout)) return messages[i].id;
+    }
+  }, [log?.messages]);
   const agentUpdates=log?.messages.flatMap(m=>{const a=m.command?.agent;return a&&a.model===agent?.config?.model?a.updates:[];})??[];
   const { scroller, column, following: stickToEnd, away, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
   const atEnd = !away;
@@ -83,7 +92,6 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   /** The box, for the keyboard's switch (`TermKeys`). */
   const box = useRef<HTMLTextAreaElement | null>(null);
   // As tall as its lines, up to the capsule's ceiling (V05).
-  useGrowingText(box, draft);
 
   const refresh = useCallback(() => {
     void khorAgent("read", id === 'wide/all' ? agentHome.current : '', {session:id}).then((value) => {
@@ -179,7 +187,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       const over=x>=bounds.left&&x<=bounds.right&&y>=bounds.top&&y<=bounds.bottom;
       if(event.payload.type!=='drop'){setDropping(over);return;}
       setDropping(false);
-      if(over&&event.payload.paths.length){attachments.addLocalPaths(event.payload.paths);setAttachmentsOpen(true);}
+      if(over&&event.payload.paths.length){attachments.addLocalPaths(event.payload.paths);setRefused(null);}
     });
     // The subscription belongs to this conversation; preparation resolves home again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -199,9 +207,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     });
   };
 
-  const send = async (retry=false):Promise<boolean> => {
+  const send = async ():Promise<boolean> => {
     if(sendLock.current||sending||attachments.busy)return false;
-    if(retry)for(const item of pendingFiles.snapshot())attachments.retry(item.key);
     const chosen=pendingFiles.snapshot(),text=draft.trim();
     if((!text&&!chosen.length)||!composerReady(chosen))return false;
     const agentPrompt=text.startsWith('/')||(id==='wide/all'?text.length>0&&chosen.length===0:text.length>0||chosen.length>0);
@@ -235,8 +242,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     <div ref={dropBox} data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
       onDragOver={event=>{if(!active||!event.dataTransfer.types.includes('Files'))return;event.preventDefault();setDropping(true);}}
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropping(false);}}
-      onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);attach();}catch(error){setRefused(said(error));}}}>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);setRefused(null);}catch(error){setRefused(said(error));}}}>
+      <div data-scroll-viewport className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scroller}
         // The deck folds while the messages are read (UX-13, `lib/deck-fold`).
@@ -274,6 +281,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             key={m.id}
             session={id}
             m={m}
+            latestReply={m.id === latestReplyId}
             stamp={stampFor(m, i === 0 ? null : shownMsgs[i - 1])}
             machine={landsOn}
             me={machines.find((r) => r.me)?.id ?? ""}
@@ -285,7 +293,6 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
         ))}
         </div>
       </div>
-      {away && <ScrollToBottom data-machine-chat-bottom onClick={toBottom}/>}
       </div>
       {/* The node's refusal, where the act was started (the pin's rule):
           a target not reachable names the machine, and nothing was sent. */}
@@ -300,34 +307,43 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           the writing is. On the narrow face it sits above the deck
           (`components/SessionBar`, 2026-10-13), like the agent composer. */}
       <DraftAlternatives draftKey={`khor:${id}`} />
-      <BarSeat at="above"><KhorHeader session={id} view={agent} onChanged={setAgent} disabled={!!(runningAgent)} updates={agentUpdates} />
+      <BarSeat at="above">
       <div className="flex-none px-row pt-in pb-in">
       <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
-        {pending.length>0&&<AttachmentDestination machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy}/>}
         <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
           replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},
-          send:()=>send(true),dropFiles:attachments.addFiles,busy:sending||attachments.busy,progress:null}}/>
-        <PendingChips key={id} items={pending} onRemove={attachments.remove} onRetry={key=>{attachments.retry(key);setRefused(null);}} onAdd={attach} busy={sending||attachments.busy} machine={home?.name??landsOn} here={attachmentMachine===null}/>
-        <Composer
-          lead={
+          dropFiles:attachments.addFiles,busy:sending||attachments.busy,progress:null}}/>
+        {runningAgent?.status === "blocked" && (
+          <div data-chat-turn-progress="confirmation" className="flex items-center gap-in pb-xxs text-caption text-state-blocked">
+            <IconShield className="size-4" />{gui.chat_confirmation}
+          </div>
+        )}
+        <Composer stacked
+          floating={away && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
+          attachmentPreview={<ComposerAttachments key={id} items={pending}
+            onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
+            onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}
+            machine={home?.name??landsOn} here={attachmentMachine===null}
+            destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy}/>}
+          />}
+          lead={<>
             <SessionAdd onAttach={attach} />
-          }
+            <ModeSeat current="per-tool" word={gui.chat_access_per_tool} currentNote={gui.chat_access_per_tool_note}/>
+          </>}
           trail={
-            // Drawn only once there is something to send (progressive
-            // disclosure: never a dimmed control).
-            // **The keyboard stays up after a note** (P7, 2026-10-03, the
-            // owner's ruling): the press does not take the focus from the
-            // text, so the next line is typed at once, as in Messages.
-            <KhorSend session={id} record={runningAgent} onStopped={refresh} ready={ready} blocked={!composerReady(pending)} sending={sending} onSend={send} />
+            <>
+              <KhorHeader session={id} view={agent} onChanged={setAgent} disabled={!!runningAgent} updates={agentUpdates} />
+              <KhorSend session={id} record={runningAgent} onStopped={refresh} ready={ready} blocked={!composerReady(pending)} sending={sending} onSend={send} />
+            </>
           }
         >
         <textarea
           ref={box}
           data-chat-composer
-          onPaste={event=>{const files=[...event.clipboardData.files];if(!files.length)return;event.preventDefault();try{attachments.addFiles(files);attach();}catch(error){setRefused(said(error));}}}
+          onPaste={event=>{const files=[...event.clipboardData.files];if(!files.length)return;event.preventDefault();try{attachments.addFiles(files);setRefused(null);}catch(error){setRefused(said(error));}}}
           aria-label={gui.message_text}
           aria-controls={choices.length?commandMenuId:undefined}
           aria-activedescendant={choices.length?`${commandMenuId}-${Math.min(pick,choices.length-1)}`:undefined}
@@ -379,7 +395,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           // its own (`ui/textarea`): the size belongs to the column this
           // sits in, and a person should write in the size they read in.
           data-composer-text
-          className={COMPOSER_TEXT}
+          className={`${COMPOSER_TEXT} w-full flex-none`}
         />
         </Composer>
 
@@ -433,6 +449,7 @@ function MsgLine({
   session,
   m,
   stamp,
+  latestReply,
   machine,
   me,
   onOnly,
@@ -443,6 +460,7 @@ function MsgLine({
   session: string;
   m: ChatMsgRow;
   stamp: string | null;
+  latestReply: boolean;
   machine: string;
   /** This machine's device id: its own move is the chip's to say. */
   me: string;
@@ -473,13 +491,13 @@ function MsgLine({
         {m.retracted ? (
           <div className="text-caption text-muted-foreground">{cli.retracted}</div>
         ) : m.command ? (
-          <ConsoleResult session={session} command={m.command} onSession={onSession} linked={linked} />
+          <ConsoleResult session={session} command={m.command} latestReply={latestReply} onSession={onSession} linked={linked} />
         ) : m.text !== null ? (
           // **A word longer than the bubble breaks inside the bubble**
           // (afix-a; the audit's S2: a long URL ran past the bubble and
           // off a phone's screen, its tail unreadable). `anywhere`, so a
           // URL with no break of its own still wraps.
-          <MessageActions text={m.text} align={m.from_me?'end':'start'}><div
+          <MessageActions text={m.text} atMs={m.at_ms} align={m.from_me?'end':'start'}><div
             data-msg-text
             className={cn(
               "whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg px-3 py-1.5 text-read-ink",

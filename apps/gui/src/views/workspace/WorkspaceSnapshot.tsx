@@ -2,6 +2,7 @@ import { Fragment, useRef, useState } from "react";
 import { exploreGit, said, type GitExploreResult } from "@/api";
 import { CodeEditor } from "@/components/CodeEditor.lazy";
 import { RegionState } from "@/components/RegionState";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { gui } from "@/gen/catalog";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,7 @@ export function WorkspaceSnapshotTree(props: TreeProps) {
     <section data-git-snapshot-tree className="flex h-full min-w-0 flex-col">
       <div data-files-list className="min-h-0 flex-1 overflow-y-auto">
         <SnapshotDirectory {...props} path="" depth={0} narrow={narrow} />
+        <ScrollToTop />
       </div>
     </section>
   );

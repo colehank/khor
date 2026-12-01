@@ -7,11 +7,14 @@ import {cn} from '@/lib/utils';
 type ReplyStatus = 'replying' | 'complete';
 
 /** The same floating return control for agent chat, Khor chat and terminal history. */
-export function ScrollToBottom({fresh=false,replyStatus,className,...props}:Omit<ComponentProps<typeof GlassCircle>,'children'>&{fresh?:boolean;replyStatus?:ReplyStatus}){
+export function ScrollToBottom({fresh=false,replyStatus,placement='viewport',className,...props}:Omit<ComponentProps<typeof GlassCircle>,'children'>&{
+  fresh?:boolean;replyStatus?:ReplyStatus;placement?:'viewport'|'composer';
+}){
   const label = replyStatus === 'replying' ? gui.chat_bottom_replying
     : replyStatus === 'complete' ? gui.chat_bottom_complete : fresh ? gui.new_below : gui.to_bottom;
   return <GlassCircle {...props} aria-label={props['aria-label'] ?? label} tipSide="top"
-    data-scroll-to-bottom data-fresh={fresh} className={cn('absolute bottom-in right-row z-10',className)}>
+    data-scroll-return data-scroll-to-bottom data-fresh={fresh}
+    className={cn('absolute z-10',placement==='composer'?'bottom-full right-0 mb-in':'bottom-in right-row',className)}>
     <IconArrow to="down"/>
     {replyStatus === 'replying' && <span aria-hidden="true" data-chat-bottom-ring
       className="pointer-events-none absolute -inset-xxs rounded-full border-(length:--badge-stroke) border-transparent border-t-state-busy motion-safe:animate-spin" />}

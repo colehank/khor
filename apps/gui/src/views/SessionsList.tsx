@@ -552,6 +552,7 @@ export function SessionsList({
   return (
     <>
     <SideList
+      virtual
       rows={side}
       loading={loading}
       query={query}

@@ -41,6 +41,7 @@ import { IconBack, IconBranch, IconHistory, IconMore, IconEye } from "@/componen
 import { GlassCapsule, GlassCircle } from "@/components/Glass";
 import { DeeperHeads, NarrowHead, SideSeat } from "@/components/SideHead";
 import { ListPane } from "@/components/ListPane";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { PaneBar, type ArrangeOption } from "@/components/PaneBar";
 import { PathCrumbs } from "@/components/PathCrumbs";
 import { RegionLead } from "@/components/Region";
@@ -1822,6 +1823,7 @@ export function Hits({
           {cli.search_more}
         </div>
       )}
+      <ScrollToTop />
     </div>
   );
 }

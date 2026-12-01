@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceField } from "@/components/ui/choice-field";
 import { PiAccountDialog, PiModelField } from "@/views/PiAccount";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogDescription, DialogBody } from "@/components/ui/dialog";
+import { MessageActions } from "@/components/MessageActions";
 import { Markdown } from "@/components/Markdown";
 import { Bubble, BubbleContent } from "@/components/ui/ai/bubble";
 import { AgentConfirmation } from "@/components/ai-elements/agent";
@@ -63,8 +64,8 @@ export function KhorAgentSettings({ view, onChanged, disabled: running, openRequ
   </>;
 }
 
-export function KhorAgentResult({ record: c, session="wide/all" }: { session?:string;record: CommandRecord }) {
-  const [error, setError] = useState<string | null>(null), [acting, setActing] = useState(false);
+export function KhorAgentResult({ record: c, latestReply, session="wide/all" }: { session?:string;record: CommandRecord;latestReply?:boolean }) {
+  const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [full,setFull]=useState<{id:string;binding:string}|null>(null),[fullBusy,setFullBusy]=useState(false);
   const mounted=useRef(true);
@@ -78,21 +79,26 @@ export function KhorAgentResult({ record: c, session="wide/all" }: { session?:st
     }catch(failure){if(mounted.current)setError(said(failure));}finally{if(mounted.current)setFullBusy(false);}
   };
   const busy = c.status === "running" || c.status === "blocked", ask = c.agent?.approval;
-  const action = async (name: string, extra: Record<string, unknown> = {}) => {
-    if (acting) return;
-    setActing(true); setError(null);
-    try { await khorAgent(name, c.owner, { run: c.id, ...extra, session }); }
-    catch (e) { setError(said(e)); }
-    finally { setActing(false); }
-  };
-  const word = ({ running: "busy", blocked: "blocked", done: "done", failed: "failed", interrupted: "errored", cancelled: "idle" } as Record<string, string>)[c.status] ?? "idle";
+  const outcome = ({ failed: "failed", interrupted: "errored", cancelled: "idle" } as Record<string, string>)[c.status];
+  const runDetails = [
+    c.agent?.model && `${gui.agent_model} ${c.agent.model}`,
+    c.owner_name && gui.console_owner(c.owner_name),
+  ].filter(Boolean).join(" · ");
   return <article data-khor-agent-turn={c.id} data-khor-agent-status={c.status} aria-busy={busy} className="min-w-0 space-y-row text-read">
-    <Bubble align="end" variant="muted"><BubbleContent data-khor-agent-prompt className="text-read"><Markdown text={c.line} /></BubbleContent></Bubble>
-    <div className="flex items-baseline gap-in text-caption text-secondary-foreground"><span>khor</span><span className="min-w-0 flex-1 truncate">{c.agent?.model} · {c.owner_name}</span><StatusWord word={word} />{busy && <Button data-khor-agent-stop variant="ghost" size="sm" disabled={acting} onClick={() => void action("stop")}>{gui.page_stop}</Button>}</div>
-    <AgentTranscript updates={c.agent?.updates ?? []} busy={busy} fallback={c.stdout} onOpenFile={setFile} />
+    <MessageActions text={c.line} atMs={c.started_at_ms} align="end">
+      <div className="flex justify-end">
+        <Bubble align="end" variant="muted"><BubbleContent data-khor-agent-prompt className="text-read"><Markdown text={c.line} /></BubbleContent></Bubble>
+      </div>
+    </MessageActions>
+    {outcome && <div className="flex justify-end text-caption"><StatusWord word={outcome} /></div>}
+    <AgentTranscript latestReply={latestReply} updates={c.agent?.updates ?? []} busy={busy} fallback={c.stdout} completed={c.status === "done" && !c.agent?.updates_truncated}
+      startedAt={c.started_at_ms} completedAt={c.ended_at_ms} onOpenFile={setFile} />
     <div className="flex items-center gap-in text-caption">{c.agent?.updates_truncated&&<span className="text-muted-foreground">{gui.agent_detail_cut}</span>}<Button size="sm" variant="ghost" disabled={fullBusy} onClick={()=>void readFull()}>查看完整内容</Button></div>
     <Dialog open={full!==null} onOpenChange={open=>{if(!open)setFull(null);}}><TaskOverlay purpose="preview" scrollable>
-      <DialogHeader><DialogTitle>完整内容</DialogTitle></DialogHeader>
+      <DialogHeader>
+        <DialogTitle>完整内容</DialogTitle>
+        {runDetails && <DialogDescription data-khor-run-details>{runDetails}</DialogDescription>}
+      </DialogHeader>
       <DialogBody className="flex min-h-0 flex-col">{full&&<ChatView id={full.id} still binding={full.binding} home={c.owner} machine={c.owner_name} category="khor" watch={busy}/>}</DialogBody>
     </TaskOverlay></Dialog>
     {c.stderr && <p className="text-callout text-secondary-foreground">{c.stderr}</p>}

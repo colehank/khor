@@ -39,7 +39,7 @@
 // the desktop shell is a WKWebView, and a growth rule the browser
 // silently ignores would leave the box one line tall in the app while
 // looking correct in the Chrome the verification drives. The caller
-// grows it by measuring instead (`ChatView`).
+// grows it by measuring instead (`useComposeLayout`).
 import * as React from "react";
 
 import { cn } from "@/lib/utils";

@@ -63,6 +63,8 @@ const ON_TOP = [
   '[role="alertdialog"]',
   '[role="menu"]',
   '[role="listbox"]',
+  "[data-mobile-content-sheet]",
+  "[data-deck-selector]",
 ]
   .map((role) => `${role}${OPEN}`)
   .join(", ");
@@ -84,6 +86,8 @@ export function useKeysTo(field: RefObject<HTMLElement | null>, on: boolean) {
       const opening = e.key === "Process" || e.keyCode === 229;
       if (!opening && e.key.length !== 1) return;
       const active = document.activeElement;
+      // Space activates a focused button on keyup, so focus must stay there.
+      if (e.key === " " && active?.closest('button, [role="button"]')) return;
       if (takesText(active)) return;
       if (active?.closest(ON_TOP) || document.querySelector(ON_TOP)) return;
       const box = field.current;

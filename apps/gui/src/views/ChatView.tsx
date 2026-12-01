@@ -1,3 +1,5 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
+import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import {pathAttachment,type Attachment} from "@/lib/term-attachments";
 import {agentPresentation} from '@/lib/acp-session';
@@ -28,10 +30,10 @@ import {
   type ChatFrame,
   type Miss,
 } from "@/api";
-import { AgentContent } from "@/components/ai-elements/content";
+import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
 import { Bubble, BubbleContent } from "@/components/ui/ai/bubble";
 import { IconSearch } from "@/components/icons";
-import { AgentConfirmation, AgentPlan, ToolDot, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
+import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
 import { Markdown } from "@/components/Markdown";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
@@ -43,26 +45,27 @@ import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import { BarSeat } from "@/components/SessionBar";
 import { sessionMark } from "@/components/BrandIcons";
-import { FileCard, PendingChips, usePendingFiles } from "@/views/chat-files";
+import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
-import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, useGrowingText, type AddOption, type Who } from "@/views/Composer";
-import { lasting, word } from "@/words";
+import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
+import { word } from "@/words";
 import { imeKey } from "@/lib/ime";
-import { applyAcpUpdate } from "@/lib/acp-view";
+import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommandUpdate, matchingAgentCommands, type AgentCommand} from '@/lib/agent-commands';
 
 import { historyApi } from '@/lib/history-api';
 import { HistorySearch } from '@/components/history/HistorySearch';
+import { HistoryTurnRail } from '@/components/history/HistoryTurnRail';
+import type { TurnLocation } from '@/lib/history-turns';
 import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
-import { projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
+import { completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
 import {historyRecordSlots} from '@/lib/history-record-presentation';
-import {Fragment} from 'react';
 import {useRecordTools,recordToolKey} from '@/hooks/use-record-tools';
 
 /** Live control/state waits stay responsive while idle polling backs off. */
@@ -95,7 +98,7 @@ type Item = (
       answer: string | null;
     }
   | { who: "sys"; text: string }
-  | { who: "seal" }) & { historyRecords?:HistoryItem["historyRecords"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
+  | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
 
 /** Canonical pages own all body content. Live paint holds only current
  * optimistic inputs and bounded control notices; unresolved permissions remain actionable. */
@@ -570,32 +573,6 @@ function eat(out: Item[], frame: ChatFrame, paintUser: boolean): boolean {
   return applyAcpUpdate(out, u, paintUser);
 }
 
-/**
- * How long the running turn has been running, ticking once a second.
- *
- * **Its own component because a clock must not repaint a
- * conversation.** The first version held `now` in `ChatView` and
- * re-rendered the whole item list every second — on top of the live
- * poll, and for a number four characters wide. Here the tick is local:
- * one text node changes, and the stream above it is not touched.
- *
- * The interval exists only while this is mounted, which is only while a
- * turn runs — an idle conversation has no timer at all.
- */
-function BusyFor({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [since]);
-  return (
-    <span data-chat-busy-for style={{ color: "var(--state-busy)" }}>
-      {gui.chat_busy_for(lasting(Math.max(0, now - since)))}
-    </span>
-  );
-}
-
 /** One poll's worth of frames, folded into the picture. Answers the
     same object when nothing was painted, so React stops there. */
 function absorb(paint: Painting, frames: ChatFrame[]): Painting {
@@ -646,8 +623,11 @@ export function ChatView({
   const historyExport = useHistoryExport(id, sourceBinding);
   const [findingHistory, setFindingHistory] = useState(false);
   const stopHistorySearch = useRef<(() => void) | null>(null);
-  const historyMatch = useRef<FindHit | null>(null);
+  const historyMatch = useRef<Pick<FindHit, "entry" | "before"> | null>(null);
   const [matchedEntry, setMatchedEntry] = useState<string | null>(null);
+  const [turnArrival, setTurnArrival] = useState<{ location: TurnLocation; phase: "seek" | "flash" } | null>(null);
+  const [turnBubble, setTurnBubble] = useState<HTMLDivElement | null>(null);
+  const animatedTurn = useRef<typeof turnArrival>(null);
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
   const historyAnchor = useRef<{ key: string; top: number; ticket: number; point: HistoryTextPoint | null } | null>(null);
@@ -675,11 +655,6 @@ export function ChatView({
   useEffect(() => offerTabAct(id, { kind: "reload", run: () => setAttempt((n) => n + 1) }), [id]);
   const [inTurn, setInTurn] = useState(false);
   const [turnStatus,setTurnStatus]=useState('');
-  /** When the running turn started. Cleared with the turn, so a
-      finished conversation counts nothing — and see `waiting` below for
-      why a duration is the one thing worth adding to a screen that
-      already shows the stream. */
-  const [turnSince, setTurnSince] = useState<number | null>(null);
   /** This conversation's own context window, as the agent last reported
       it. `null` until an agent says — never a default: the whole reason
       the 垫片 learns the size instead of tabulating it is that a made-up
@@ -699,8 +674,8 @@ export function ChatView({
   const settingReceipt=useRef<(token:string,error:string|null)=>void>(()=>{});
   const [controlError,setControlError]=useState<string|null>(null);
   const control=(operation:string,payload:Record<string,unknown>={})=>withChat(view => view.control(crypto.randomUUID(),operation,payload)).catch(e=>setControlError(String(e)));
-  /** The directory on the conversation's machine its files go to, picked
-      above the box (「存到」, `SendInto`); `null` is its receive location.
+  /** The directory on the conversation's machine its files go to, chosen
+      in attachment details. `null` is its receive location.
       Read when the draft is sent; selection does not write to the target. */
   const [into, setInto] = useState<string | null>(null);
   /** The files going along with the line being written (round CHAT,
@@ -756,7 +731,7 @@ export function ChatView({
   // back does — and a single flag would have to pick one of those to
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
-  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint);
+  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true);
   const rememberReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
@@ -872,6 +847,7 @@ export function ChatView({
     setPaint(BLANK);
     setCaptureWhy(null);
     setHistoryBinding(null); setFindingHistory(false); setMatchedEntry(null); historyMatch.current = null;
+    setTurnArrival(null);
     setLoaded(false);
     setInteractions([]);setProtocol(null);setNotice(null);setControlError(null);setSettings(null);setUsage(null);
     let cursor = 0;
@@ -910,6 +886,7 @@ export function ChatView({
           setPaint(previous => acceptHistory(previous, historyEntries(state.window), historyReferences(state.window), state.reset));
           if (state.reset) {
             setFindingHistory(false); setMatchedEntry(null); historyMatch.current = null;
+            setTurnArrival(null);
             historyAnchor.current = null;resumeReading.current=null;readingPlaces.delete(readingKey(id,readBinding));
             setHistoryEpoch(epoch => epoch + 1); setOpen(new Set()); toBottom();
           }
@@ -1111,7 +1088,6 @@ export function ChatView({
                 setTurnStatus(f.stop === 'Cancelled' ? '已停止' : '回复完成');
                 if (f.stop !== 'Cancelled') markReplyComplete();
               }
-              if(f.kind==='ask'||f.kind==='elicit')setTurnStatus('等待确认');
             }
             for (const f of batch.frames) {
               if (f.kind === "agent") {
@@ -1247,21 +1223,6 @@ export function ChatView({
     };
   }, [binding, id, still, ended, attempt, watch, markReplyComplete]);
 
-  useLayoutEffect(() => {
-    const anchor = historyAnchor.current;
-    const element = scroller.current;
-    if (!anchor || !element) return;
-    const node = [...element.querySelectorAll<HTMLElement>('[data-history-key]')]
-      .find(candidate => candidate.dataset.historyKey === anchor.key);
-    if (node) {
-      acceptRestoredPosition(anchor.ticket, () => {
-        const item = paint.past.find(item => (item.displayKey ?? item.historyKey) === anchor.key);
-        if (!anchor.point || !item || !restoreHistoryTextPoint(node, element, anchor.point, item))
-          element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.top;
-      });
-    }
-    historyAnchor.current = null;
-  }, [paint, acceptRestoredPosition]);
   useEffect(()=>{
     const element=dropBox.current as (HTMLDivElement&{__find?:()=>boolean})|null;
     if(!element||!sourceBinding)return;
@@ -1279,27 +1240,17 @@ export function ChatView({
     });
     resumeReading.current=null;
   },[paint,history,acceptRestoredPosition]);
-  const jumpHistoryMatch = (hit: FindHit) => {
+  const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null;
+    setTurnArrival(null);
     historyMatch.current = hit; setMatchedEntry(hit.entry);
     void historyView.current?.at(hit.before);
   };
-  useLayoutEffect(() => {
-    const match = historyMatch.current;
-    if (!match || history?.busy) return;
-    if (history?.error) { historyMatch.current = null; return; }
-    const element = scroller.current;
-    const item = paint.past.find(item => item.historyEntries.includes(match.entry));
-    const node = [...(element?.querySelectorAll<HTMLElement>('[data-history-key]') ?? [])]
-      .find(candidate => candidate.dataset.historyKey === (item?.displayKey ?? item?.historyKey));
-    if (!node) return;
-    if (item?.who === 'tool') setOpen(previous => new Set([...previous, item.id]));
-    node.scrollIntoView({ block: 'center' });
-    historyMatch.current = null;
-  }, [paint, history?.busy, history?.error]);
 
   const loadOlderHistory = (preserveLatest=false) => {
+    const request = historyView.current?.older();
+    if (!request) return false;
     const element = scroller.current;
     // A speculative page while following latest belongs to the live tail.
     // Only an explicit older-reading intent may restore a text anchor later.
@@ -1315,10 +1266,12 @@ export function ChatView({
       }
       following.current = false; readingLatest.current = false;
     }
-    void historyView.current?.older();
+    return true;
   };
 
-  useHistoryPrefetch(scroller,history,loadOlderHistory,()=>{void historyView.current?.newer();},readingLatest);
+  // A short positioned page can expose both edges. Let the selected bubble
+  // arrive and finish its highlight before either edge requests another page.
+  useHistoryPrefetch(scroller,turnArrival ? null : history,loadOlderHistory,()=>!!historyView.current?.newer(),readingLatest);
 
   const latestBody = useMemo(() => history
     ? latestHistoryBody(paint.past, historyEntries(history.window)) : null, [paint.past, history?.window]);
@@ -1341,26 +1294,9 @@ export function ChatView({
     if (shorter) pollNow.current();
   }, [inTurn, hidden]);
 
-  /**
-   * The running turn's clock: started when a turn starts, stopped when
-   * it stops, ticking once a second in between.
-   *
-   * **Derived from `inTurn` rather than set beside it.** A turn begins
-   * and ends in four places (a `turning` frame, a `Turn` frame, a send
-   * that threw, and the send itself), and a clock started at three of
-   * them is a clock that is sometimes null while a turn runs — the kind
-   * of drift nothing goes red for. One effect, one source.
-   *
-   * The ticking lives in `BusyFor`, which is mounted only while a turn
-   * runs — so an idle conversation carries no timer, and a running one
-   * repaints one text node rather than its whole stream.
-   */
-  useEffect(() => {
-    setTurnSince(inTurn ? Date.now() : null);
-  }, [inTurn]);
-
-  // The box is as tall as what has been typed into it (`useGrowingText`).
-  useGrowingText(box, text, still, gone);
+  const canConfirm = !still && !gone;
+  const pendingAsks = useMemo(() => paint.live.filter(item => item.who === "ask" && item.answer === null), [paint.live]);
+  const awaitingConfirmation = canConfirm && (pendingAsks.length > 0 || interactions.length > 0);
 
   /** A paste: the files on the clipboard go along with the line. */
   const takePaste = (e: React.ClipboardEvent) => {
@@ -1427,7 +1363,7 @@ export function ChatView({
         return;
       }
       setDropping(false);
-      if (over && e.payload.paths.length > 0) {files.addLocalPaths(e.payload.paths);setAttachmentsOpen(true);}
+      if (over && e.payload.paths.length > 0) files.addLocalPaths(e.payload.paths);
     });
     // `files`' adders are fresh closures each render; the subscription
     // is per conversation, and the adders read only setters and `id`.
@@ -1476,39 +1412,41 @@ export function ChatView({
   const who: Who = {
     Mark: sessionMark("gui", category),
     name: agentName(category, facts?.name ?? null),
-    model: modelOption?configValueName(modelOption):modelOf(settings),
+    model: modelOption ? configValueName(modelOption) : modelOf(settings),
     usage: usage ? { used: usage.used, size: usage.size } : null,
   };
   /** The mode: a menu where the agent offers modes; the word alone where
       it only reports one that is not the ordinary one; nothing else. */
-  const modeSeat = settings?.modes ? (
-    <ModeSeat
-      current={settings.modes.currentModeId}
-      word={modeWord(settings.modes.currentModeId, settings.modes.availableModes)}
-      // **The menu always holds the mode the session is in** (V09). One
-      // the agent went into by itself and does not list (claude's own
-      // `auto`) heads the menu, chosen, and is not pressable.
-      choices={[
-        ...(settings.modes.availableModes.some((m) => m.id === settings.modes?.currentModeId)
-          ? []
-          : [
-              {
-                id: settings.modes.currentModeId,
-                name: modeWord(settings.modes.currentModeId, settings.modes.availableModes),
-                note: modeNote(settings.modes.currentModeId, settings.modes.availableModes),
-                fixed: true,
-              },
-            ]),
-        ...settings.modes.availableModes.map((m) => ({
-          id: m.id,
-          name: modeWord(m.id, settings.modes?.availableModes ?? []),
-          note: modeNote(m.id, settings.modes?.availableModes ?? []),
-        })),
-      ]}
-      onPick={v=>settingRequest.request({key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)})}
-    />
-  ) : mode !== null && modeSaid(mode) !== null ? (
-    <ModeSeat current={mode} word={modeSaid(mode) ?? mode} />
+  const configMode = addOptions.find((o): o is Extract<AddOption,{kind:'values'}> => o.kind==='values' && o.category==='mode');
+  const settingsLocked = inTurn || awaitingConfirmation || settingRequest.pending;
+  const legacyModes=settings?.modes;
+  const modeId=configMode?.current ?? legacyModes?.currentModeId ?? mode;
+  const provider=agentPresentation((category || protocol?.agentInfo?.name || facts?.name || '').replace(/^@agentclientprotocol\//,'')).name;
+  const advertisedModes:ModeListed[]=configMode
+    ? configMode.values.map(v=>({id:v.value,name:v.name,description:v.note}))
+    : legacyModes?.availableModes ?? [];
+  const permissionChoice=(id:string)=>{
+    if(provider==='Codex'){
+      switch(id){
+        case 'read-only': return {id,name:gui.chat_access_ask,note:gui.chat_access_ask_note};
+        case 'workspace':
+        case 'workspace-write': return {id,name:gui.chat_access_workspace,note:gui.chat_access_workspace_note};
+        case 'agent': return {id,name:gui.chat_access_review,note:gui.chat_access_review_note};
+        case 'full-access':
+        case 'agent-full-access': return {id,name:gui.chat_access_full,note:gui.chat_access_full_note};
+      }
+    }
+    if(provider==='Claude' || !configMode){
+      return {id,name:modeWord(id,advertisedModes),note:modeNote(id,advertisedModes)};
+    }
+    const reported=advertisedModes.find(m=>m.id===id);
+    return {id,name:reported?.name??id,note:reported?.description??null};
+  };
+  const currentPermission=modeId ? permissionChoice(modeId) : null;
+  const modeSeat = currentPermission && (legacyModes || configMode || modeSaid(currentPermission.id)) ? (
+    <ModeSeat current={currentPermission.id} word={currentPermission.name} currentNote={currentPermission.note} disabled={settingsLocked}
+      choices={advertisedModes.map(m=>permissionChoice(m.id))}
+      onPick={configMode?.onPick ?? (legacyModes ? v=>settingRequest.request({key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)}) : undefined)}/>
   ) : null;
 
   const issueDraft = (draft: ChatDraft) => {
@@ -1518,7 +1456,7 @@ export function ChatView({
     });
   };
   const hasComposerContent=!!text.trim()||files.items.length>0||docs.length>0;
-  const canSend=hasComposerContent&&!inTurn&&!gone&&files.ready&&facts!==null&&!facts.needsLogin;
+  const canSend=hasComposerContent&&!inTurn&&!gone&&!awaitingConfirmation&&files.ready&&facts!==null&&!facts.needsLogin;
   const say = async () => {
     const line = text.trim();
     if (!canSend||sendingDraft.current) return false;
@@ -1546,7 +1484,7 @@ export function ChatView({
     setInTurn(true);
     for(const item of prepared)files.remove(item.key);
     setDocs(current=>current.filter(document=>!docs.includes(document)));
-    setPaint(previous => ({...previous, live: boundedLive([...previous.live, {who: "user", text: full, token: draft.token}])}));
+    setPaint(previous => ({...previous, live: boundedLive([...previous.live, {who: "user", text: full, token: draft.token, atMs: Date.now()}])}));
     sent.current = line;
     lastSay.current = draft;
     setUnsent(null);
@@ -1562,7 +1500,7 @@ export function ChatView({
     sessionDrafts.retry(previous.token, draft.token);
     discardChatDraft(id, previous.token, previous.owner);
     setInTurn(true);
-    setPaint(paint => ({...paint, live: boundedLive([...paint.live, {who: "user", text: draft.full, token: draft.token}])}));
+    setPaint(paint => ({...paint, live: boundedLive([...paint.live, {who: "user", text: draft.full, token: draft.token, atMs: Date.now()}])}));
     sent.current = draft.text.trim();
     lastSay.current = draft;
     setUnsent(null);
@@ -1574,7 +1512,7 @@ export function ChatView({
   // a space means the command is chosen and what follows is its
   // argument, which is the agent's business and not this menu's.
   const commandMenuId=useId();
-  const menu = matchingAgentCommands(commands, text);
+  const menu = awaitingConfirmation ? [] : matchingAgentCommands(commands, text);
   const complete = (name: string) => {
     // A trailing space: it closes the menu and leaves room for an
     // argument, and `say` trims it back off for a command that takes
@@ -1590,39 +1528,239 @@ export function ChatView({
   const items = useMemo(
     () =>
       [...paint.past, ...paint.live].filter(
-        (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal",
+        (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal" && !(canConfirm && i.who === "ask" && i.answer === null),
       ),
-    [paint],
+    [paint, canConfirm],
   );
   const sourceReferences=useMemo(()=>history?historyReferences(history.window):[],[history?.window]);
   const recordOwner=JSON.stringify([id,sourceBinding,historyEpoch]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
+  const activity = useMemo(() => groupAgentActivity(items), [items]);
+  const awaitingReply = inTurn && !still && history?.window.latest === true;
+  const { processKeys, latestReplyKey } = useMemo(() => {
+    const { process, latest } = agentReplies(paint.projection?.steps ?? paint.past, awaitingReply);
+    return {
+      processKeys: new Set([...process].flatMap(item => "historyKey" in item ? [item.historyKey] : [])),
+      latestReplyKey: latest && "historyKey" in latest ? latest.historyKey : undefined,
+    };
+  }, [paint.projection, paint.past, awaitingReply]);
+  const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
+  const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const readingEntry = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
+  const completed = useMemo(() => {
+    const groups = new Map<number, { indices: number[]; elapsed?: number }>();
+    const owner = new Map<number, number>();
+    if (!paint.projection) return {groups, owner};
+    const positions = new Map(items.map((item, index) => [item.historyKey, index]));
+    for (const work of completedHistoryWork(paint.projection.steps)) {
+      const indices = work.keys.map(key => positions.get(key) ?? -1);
+      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
+      const first = indices[0];
+      const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
+      const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
+      // Keep the active reading position when a live turn seals in the background.
+      if (!openedWork.has(key) && !includesEntry(matchedEntry) && includesEntry(readingEntry)) continue;
+      groups.set(first, {indices, elapsed: work.elapsed});
+      for (const index of indices) owner.set(index, first);
+    }
+    return {groups, owner};
+  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch]);
+  const timeline = useMemo(() => items.flatMap((item, i) => {
+    const first = completed.owner.get(i) ?? activity.owner.get(i);
+    if (first !== undefined && first !== i && !recordSlots[i]?.length) return [];
+    const key = item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
+    return [{ i, key: `${historyEpoch}:${key}` }];
+  }).concat(recordSlots[items.length]?.length ? [{ i: items.length, key: `${historyEpoch}:records` }] : []),
+  [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
+  const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
+  const searchIndex = typeof searchItem === "number" && searchItem >= 0
+    ? timeline.findIndex(row => row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
+  const turnItem = turnArrival ? items.findIndex(item => item.historyEntries?.includes(turnArrival.location.entry)) : -1;
+  const turnIndex = turnItem < 0 ? -1 : timeline.findIndex(row => row.i === turnItem);
+  const virtualRows = useVirtualRows(timeline, row => row.key, 68, {
+    retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
+    scrollSelector: "[data-chat-scroll]",
+    follow: following.current,
+  });
+  useLayoutEffect(() => {
+    // useChatScroll already preserves the visible DOM anchor while reading.
+    // Applying the row's measured delta as well moves the paragraph twice.
+    virtualRows.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = away ? () => false : undefined;
+  }, [virtualRows.virtualizer, away]);
+  const jumpHistoryTurn = (turn: TurnLocation) => {
+    following.current = false; readingLatest.current = false;
+    historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;
+    setMatchedEntry(null);
+    setTurnArrival({ location: turn, phase: "seek" });
+    if (history?.busy || !items.some(item => item.historyEntries?.includes(turn.entry)))
+      void historyView.current?.at(turn.before);
+  };
+  const turnScroll = virtualRows.virtualizer.scrollElement;
+  useLayoutEffect(() => {
+    if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll) return;
+    if (history?.error || turnIndex < 0) {
+      setTurnArrival(null);
+      return;
+    }
+    virtualRows.virtualizer.scrollToIndex(turnIndex, { align: "center", behavior: "instant" });
+    const item = items[turnItem];
+    if (item.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
+  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, items, turnScroll, virtualRows.virtualizer]);
+  useLayoutEffect(() => {
+    if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll || !turnBubble) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || entry.intersectionRatio === 0) return;
+      observer.disconnect();
+      setTurnArrival(current => current === turnArrival ? { ...current, phase: "flash" } : current);
+    }, { root: turnScroll, threshold: 0.01 });
+    observer.observe(turnBubble);
+    return () => observer.disconnect();
+  }, [turnArrival, history?.busy, turnScroll, turnBubble]);
+  useLayoutEffect(() => {
+    const layer = turnBubble?.querySelector<HTMLElement>("[data-turn-flash-layer]");
+    if (turnArrival?.phase !== "flash" || animatedTurn.current === turnArrival || !turnBubble || !layer) return;
+    animatedTurn.current = turnArrival;
+    const style = getComputedStyle(turnBubble);
+    const duration = cssTimeMs(style.getPropertyValue("--dur-420")) + cssTimeMs(style.getPropertyValue("--dur-240"));
+    const animation = layer.animate([
+      { opacity: 0, easing: "ease-in-out" },
+      { opacity: 1, offset: 0.38, easing: "ease-in-out" },
+      { opacity: 0 },
+    ], { duration, fill: "both" });
+    const settle = () => setTurnArrival(current => current === turnArrival ? null : current);
+    void animation.finished.then(settle, settle);
+    return () => animation.cancel();
+  }, [turnArrival, turnBubble]);
+  useLayoutEffect(() => {
+    const anchor = historyAnchor.current;
+    const element = scroller.current;
+    if (!anchor || !element) return;
+    const node = [...element.querySelectorAll<HTMLElement>('[data-history-key]')]
+      .find(candidate => candidate.dataset.historyKey === anchor.key);
+    if (node) {
+      acceptRestoredPosition(anchor.ticket, () => {
+        virtualRows.virtualizer.measureElement(node.closest("[data-index]"));
+        const item = paint.past.find(item => (item.displayKey ?? item.historyKey) === anchor.key);
+        if (!anchor.point || !item || !restoreHistoryTextPoint(node, element, anchor.point, item))
+          element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.top;
+      });
+    }
+    historyAnchor.current = null;
+  }, [paint, acceptRestoredPosition, virtualRows.virtualizer]);
+
+  useLayoutEffect(() => {
+    const match = historyMatch.current;
+    if (!match || history?.busy) return;
+    if (history?.error) { historyMatch.current = null; return; }
+    if (searchIndex < 0 || typeof searchItem !== "number" || !virtualRows.virtualizer.scrollElement) return;
+    const item = items[searchItem];
+    if (item.who === "tool") setOpen(previous => new Set([...previous, item.id]));
+    if (completed.owner.has(searchItem)) {
+      const element = scroller.current;
+      const target = element && [...element.querySelectorAll<HTMLElement>('[data-history-key]')]
+        .find(node => node.dataset.historyKey === (item.displayKey ?? item.historyKey));
+      if (element && target) {
+        element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - element.clientHeight / 2;
+      } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
+    } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
+    historyMatch.current = null;
+  });
+  const returningLatest = useRef(false);
+  useLayoutEffect(() => {
+    if (!returningLatest.current || history?.busy) return;
+    if (history?.error) returningLatest.current = false;
+    if (!history?.window.latest) return;
+    returningLatest.current = false;
+    virtualRows.virtualizer.scrollToEnd({ behavior: "instant" });
+    toBottom();
+    historyView.current?.wake();
+  });
   const recordContent=(slot:number)=>sourceBinding&&recordSlots[slot]?.map(reference=><HistoryRecordContent
     key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
     reference={reference} exporter={historyExport} onOpenFile={openFile} owner={recordOwner}
     existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
-  // **A turn is running — for the whole of it, and for how long.**
-  //
-  // 忙碌 in the conversation, wearing the state's own clothes rather
-  // than restating them: no hue of its own, the mark beside it carries
-  // the breath keyframe and the reduced-motion guard (`ToolDot`,
-  // app.css). Reusing the word is also why no seventh one gets invented
-  // here — this is not a new thing called "thinking".
-  //
-  // **The rule this replaces**: it used to appear only until the first
-  // chunk landed, on the reasoning that "the stream itself is then the
-  // indicator and a second one would be noise". True of a turn that is
-  // *printing*; false of the case a person actually asks about. A tool
-  // call two minutes deep prints nothing, and **a stream that has
-  // stopped moving looks exactly like a stream that has finished** —
-  // the reader is left with a static screen and no way to tell which.
-  //
-  // So it stands for the whole turn, and it carries the one fact the
-  // stream cannot: how long. That is also what keeps it from being
-  // noise — it is not restating what is already on screen.
-  const waiting = inTurn;
+  const renderItem = (original: typeof items[number], index: number) => {
+    const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;
+    const item=original.who==='tool'&&patch?{...original,...patch,
+      title:patch.title&&patch.title!==original.id?patch.title:original.title,
+      kind:patch.kind&&patch.kind!=='other'?patch.kind:original.kind,
+      raw:patch.raw===undefined?original.raw:patch.raw,
+      where:patch.where?.length?patch.where:original.where}:original;
+    const content = item.who === "user" ? (
+      // **The files a line carried are cards under it** (round CHAT
+      // item 2), not the `@<path>` lines the agent was told them
+      // in (`lib/paths`).
+      (() => {
+        const { words, paths } = splitAttachments(item.text);
+        return (
+          <div role="article" aria-label="你" key={item.displayKey ?? item.historyKey ?? index} className="flex flex-col items-end gap-in py-row">
+            {words && <MessageActions text={words} atMs={item.atMs} align="end"><div className="flex justify-end">
+              <Bubble align="end" variant="muted"><BubbleContent data-said className="text-read"
+                ref={index === turnItem ? setTurnBubble : undefined}
+                data-turn-flash={index === turnItem && turnArrival?.phase === "flash" ? "" : undefined}>
+                <Markdown text={words} />
+                {index === turnItem && turnArrival?.phase === "flash" && <span data-turn-flash-layer aria-hidden="true"/>}
+              </BubbleContent></Bubble>
+            </div></MessageActions>}
+            {paths.map((p, j) => (
+              <FileCard
+                key={`${j} ${p}`}
+                machine={home ?? ""}
+                shown={home ?? ""}
+                path={p}
+                onOpen={() => openFile(p)}
+              />
+            ))}
+          </div>
+        );
+      })()
+    ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
+      <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={item}
+        streaming={awaitingReply && item === latestBody} process={item.historyKey !== undefined && processKeys.has(item.historyKey)}
+        active={inTurn} atMs={item.atMs}
+        latestReply={history?.window.latest && latestReplyKey !== undefined && item.historyKey === latestReplyKey}
+        open={item.who === "tool" && open.has(item.id)} onOpenFile={openFile}
+        onOpenChange={(shown) => { if (item.who === "tool") setOpen((now) => {
+          const next = new Set(now); if (shown) next.add(item.id); else next.delete(item.id); return next;
+        }); }} />
+    ) : item.who === "ask" ? (
+      <AgentConfirmation
+        key={`${id}:${item.ask}`}
+        title={item.title}
+        options={item.options}
+        answer={item.answer}
+        canAnswer={!still && !gone}
+        onAnswer={(option) => withChat(view => view.answer(item.ask, option))}
+      />
+    ) : (
+      <div key={item.displayKey ?? item.historyKey ?? index} className="text-caption" style={{ color: "var(--state-errored)" }}>
+        {item.text}
+      </div>
+    );
+    return item.historyKey ? <div key={item.displayKey ?? item.historyKey} data-history-key={item.displayKey ?? item.historyKey}
+      className={matchedEntry && item.historyEntries?.includes(matchedEntry) ? 'rounded-md bg-brand-wash' : undefined}>{content}</div> : content;
+  };
+  const sessionPreferences = {
+    who, mode: modeSeat, options: addOptions.filter(option=>option!==configMode), protocol, onControl: control,
+    disabled: settingsLocked, pending: settingRequest.pending,
+  };
+  const returnToBottom = (away || (history?.loaded && !history.window.latest)) && (
+    <ScrollToBottom data-chat-bottom fresh={fresh} placement={still || gone ? "viewport" : "composer"}
+      replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
+      onClick={() => {
+        setTurnArrival(null);
+        if (history && !history.window.latest) {
+          returningLatest.current = true;
+          void historyView.current?.latest(true);
+        } else {
+          virtualRows.virtualizer.scrollToEnd({ behavior: "instant" });
+          toBottom();
+          historyView.current?.wake();
+        }
+      }}/>
+  );
   return (
     <LinkHomeProvider value={chatHome}>
     <div
@@ -1653,14 +1791,16 @@ export function ChatView({
         if (!canAttach || e.dataTransfer.files.length === 0) return;
         e.preventDefault();
         files.addFiles([...e.dataTransfer.files]);
-        setAttachmentsOpen(true);
       }}
     >
-      <span className="sr-only" role="status">{turnStatus}</span>
       <div className="relative flex min-h-0 flex-1 flex-col">
       {!findingHistory && historyExport.notice && <p role="status" className="px-row text-caption">{historyExport.notice}</p>}
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
+      <div data-scroll-viewport className="flex min-h-0 flex-1">
+      {sourceBinding && history?.loaded && paint.projection && <HistoryTurnRail
+        key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history.window}
+        steps={paint.projection.steps} onJump={jumpHistoryTurn}/>}
       <div
         ref={scroller}
         data-chat-scroll
@@ -1671,7 +1811,7 @@ export function ChatView({
           rememberReading();
         }}
         onClickCapture={captureDisclosure}
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
       >
         {/* **The reading column, and the one place it is set.** The pane
             is as wide as the window lets it be; a line of prose is not.
@@ -1741,63 +1881,54 @@ export function ChatView({
             {gui.chat_empty}
           </div>
         )}
-        {items.map((original, i) => {
-          const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;
-          const item=original.who==='tool'&&patch?{...original,...patch,
-            title:patch.title&&patch.title!==original.id?patch.title:original.title,
-            kind:patch.kind&&patch.kind!=='other'?patch.kind:original.kind,
-            raw:patch.raw===undefined?original.raw:patch.raw,
-            where:patch.where?.length?patch.where:original.where}:original;
-          const content = item.who === "user" ? (
-            // **The files a line carried are cards under it** (round CHAT
-            // item 2), not the `@<path>` lines the agent was told them
-            // in (`lib/paths`).
-            (() => {
-              const { words, paths } = splitAttachments(item.text);
-              return (
-                <div role="article" aria-label="你" key={item.displayKey ?? item.historyKey ?? i} className="flex flex-col items-end gap-in py-row">
-                  {words && <MessageActions text={words} align="end"><div className="flex justify-end">
-                    <Bubble align="end" variant="muted"><BubbleContent data-said className="text-read"><Markdown text={words} /></BubbleContent></Bubble>
-                  </div></MessageActions>}
-                  {paths.map((p, j) => (
-                    <FileCard
-                      key={`${j} ${p}`}
-                      machine={home ?? ""}
-                      shown={home ?? ""}
-                      path={p}
-                      onOpen={() => openFile(p)}
-                    />
-                  ))}
-                </div>
-              );
-            })()
-          ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
-            <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${i}`)} item={item}
-              streaming={inTurn && !still && history?.window.latest === true && item === latestBody} active={inTurn}
-              open={item.who === "tool" && open.has(item.id)} onOpenFile={openFile}
-              onOpenChange={(shown) => { if (item.who === "tool") setOpen((now) => {
-                const next = new Set(now); if (shown) next.add(item.id); else next.delete(item.id); return next;
-              }); }} />
-          ) : item.who === "ask" ? (
-            <AgentConfirmation
-              key={`${id}:${item.ask}`}
-              title={item.title}
-              options={item.options}
-              answer={item.answer}
-              canAnswer={!still && !gone}
-              onAnswer={(option) => withChat(view => view.answer(item.ask, option))}
-            />
-          ) : (
-            <div key={item.displayKey ?? item.historyKey ?? i} className="text-caption" style={{ color: "var(--state-errored)" }}>
-              {item.text}
-            </div>
-          );
-          // Live confirmations retain their in-flight owner while source pages
-          // insert body content before them. Array position is not request identity.
-          const itemKey = item.who === 'ask' ? `${id}:ask:${item.ask}` : item.displayKey ?? item.historyKey ?? i;
-          return <Fragment key={`${historyEpoch}:${itemKey}`}>{recordContent(i)}{item.historyKey ? <div data-history-key={item.displayKey ?? item.historyKey} className={matchedEntry && item.historyEntries?.includes(matchedEntry) ? 'rounded-md bg-brand-wash' : undefined}>{content}</div> : content}</Fragment>;
-        })}
-        {recordContent(items.length)}
+        <VirtualRows items={timeline} rows={virtualRows} rowClassName="pb-1">{({i, key}) => {
+          if (i === items.length) return recordContent(i);
+          const original = items[i];
+          const work = completed.groups.get(i);
+          if (work) {
+            const matchedIndex = typeof searchItem === "number" ? work.indices.indexOf(searchItem) : -1;
+            const matched = matchedIndex >= 0;
+            const expanded = matched || (openedWork.get(key) ?? work.indices.some(index => {
+              const item = items[index];
+              return item.who === "tool" && open.has(item.id);
+            }));
+            return <CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
+              if (matched && !next) setMatchedEntry(null);
+              setOpenedWork(previous => new Map(previous).set(key,next));
+            }}>
+              <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
+                renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
+                groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
+                onGroupOpenChange={(toolId, next) =>
+                  setOpenedActivities(previous => new Map(previous).set(JSON.stringify([key, toolId]), next))}
+                matchedIndex={matchedIndex} onClearMatch={() => setMatchedEntry(null)} />
+            </CompletedTurnActivity>;
+          }
+          const group = activity.groups.get(i);
+          const owner = activity.owner.get(i);
+          if (owner !== undefined && owner !== i) return recordContent(i);
+          if (!group || (group.kind === "permissions" && group.indices.length === 1))
+            return <>{recordContent(i)}{renderItem(original, i)}</>;
+          const tools = group.kind === "tools";
+          const single = group.indices.length === 1;
+          const latest = tools ? items[group.indices.at(-1)!] : undefined;
+          const matchedTool = tools && !!matchedEntry && group.indices.some(index => items[index].historyEntries?.includes(matchedEntry));
+          const expanded = matchedTool || (openedActivities.get(key) ?? (tools && group.indices.some(index => {
+            const tool = items[index];
+            return tool.who === "tool" && open.has(tool.id);
+          })));
+          return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
+            {recordContent(i)}
+            <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
+              latest={latest?.who === "tool" ? latest : undefined} active={inTurn}
+              onOpenChange={next => {
+                if (matchedTool && !next) setMatchedEntry(null);
+                setOpenedActivities(previous => new Map(previous).set(key, next));
+              }}>
+              {(single || expanded) && group.indices.map(index => renderItem(items[index], index))}
+            </AgentActivityDisclosure>
+          </div>;
+        }}</VirtualRows>
         {history && !history.window.latest && <Button size="sm" disabled={history.busy}
           onClick={() => void historyView.current?.newer()}>{gui.history_newer}</Button>}
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
@@ -1812,33 +1943,10 @@ export function ChatView({
             <Button size="sm" variant="ghost" data-chat-draft-drop onClick={() => discardDraft(draft)} className="min-h-touch pointer-fine:min-h-ctl-md">{gui.chat_discard_draft}</Button>
           </div>
         ))}
-        {interactions.map(({ask,request})=><AgentInteraction key={`${id}:${ask}`} request={request} onAnswer={response=>withChat(view => view.respond(ask,response))}/>)}
-        {waiting && (
-          <div data-chat-thinking className="flex items-center gap-1.5 text-caption">
-            <ToolDot status="in_progress" />
-            {turnSince === null ? (
-              <span data-chat-busy-for style={{ color: "var(--state-busy)" }}>
-                {word("busy")}
-              </span>
-            ) : (
-              <BusyFor since={turnSince} />
-            )}
-          </div>
-        )}
         </div>
       </div>
-      {/* The way back to the tail. It hangs over the conversation rather
-          than inside it: a strip that took a row of its own would move
-          the text under it every time somebody scrolled. Absent at the
-          bottom — that is what makes it able to go to zero, and it is
-          why the fresh flag is cleared in the same breath. */}
-      {(away || (history?.loaded && !history.window.latest)) && <ScrollToBottom data-chat-bottom fresh={fresh}
-        replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
-        onClick={() => {
-          toBottom();
-          if (history && !history.window.latest) void historyView.current?.latest();
-          else historyView.current?.wake();
-        }}/>}
+      </div>
+      {(still || gone) && returnToBottom}
       </div>
       {/* **On the narrow face the footer is the session bar's second
           row** (`components/SessionBar`, 2026-10-02: 「where a terminal
@@ -1846,7 +1954,7 @@ export function ChatView({
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
       <DraftAlternatives draftKey={`gui:${id}`} />
-      <BarSeat at="above">{unifiedSession && <AcpHeader who={who} mode={modeSeat} options={addOptions} protocol={protocol} onControl={control} disabled={inTurn||settingRequest.pending} pending={settingRequest.pending} />}
+      <BarSeat at="above">{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {/* A recorded past has no channel to speak into: no input, and
@@ -1958,42 +2066,12 @@ export function ChatView({
           {/* Where a file put from here lands on the conversation's
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
-          {home !== null && files.items.length > 0 && (
-            <AttachmentDestination machine={machine??null} into={into} onInto={setInto} busy={files.busy}/>
-          )}
-          {sending && (
-            <div data-chat-sending className="px-2 pb-1 text-caption tabular-nums text-muted-foreground">
-              {gui.chat_sending((sending[0] / 1e6).toFixed(1), (sending[1] / 1e6).toFixed(1))}
-            </div>
-          )}
           <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
-            machine:machine??null,cwd:null,into,onInto:setInto,filesOnly:true,action:'完成',selected:attachmentSources,
+            machine:machine??null,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,
             add:files.addSources,
             remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
             replace:(item,file)=>{const key=pendingKeyFor(item);if(key)files.replace(key,file);},
-            send:async()=>{if(!canSend)return false;return await say()===true;},dropFiles:files.addFiles,busy:files.busy,progress:null}}/>
-          <PendingChips key={id} items={files.items} onAdd={()=>setAttachmentsOpen(true)} onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}} onReplace={files.replace} onRetry={key=>{files.retry(key);setControlError(null);}} busy={files.busy} machine={home ?? machine ?? ""} here={machine === null} />
-          {docs.length > 0 && (
-            <div data-chat-shots className="flex flex-wrap items-center gap-1.5 px-2 pb-1 text-caption">
-              {docs.map(([name], i) => (
-                <span
-                  key={`d${i}`}
-                  data-chat-doc
-                  className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-muted-foreground"
-                >
-                  {gui.chat_file(name)}
-                  <button
-                    data-chat-doc-drop
-                    aria-label={gui.remove}
-                    className="min-h-touch min-w-touch px-1 pointer-fine:min-h-0 pointer-fine:min-w-0"
-                    onClick={() => setDocs((now) => now.filter((_, k) => k !== i))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+            dropFiles:files.addFiles,busy:files.busy,progress:null}}/>
           <div className="relative flex items-end">
             {/* The agent's own commands, above the box that will carry
                 them. Absolute so opening it does not push the
@@ -2015,26 +2093,38 @@ export function ChatView({
                 }}
               />
             )}
-            <Composer
-              lead={
-                <SessionAdd
-                  onAttach={canAttach&&!files.busy ? () => setAttachmentsOpen(true) : undefined}
-                />
-              }
-              // The seat gives way while there is text to send, where the
-              // text would otherwise keep too little (a phone with the
-              // longest mode word); it is back when the box is empty or a
-              // turn runs.
-              seatYields={!inTurn && !!text.trim()}
+            <Composer stacked
+              floating={returnToBottom}
+              attachmentPreview={<ComposerAttachments key={id} items={files.items} documents={docs}
+                onRemoveDocument={index=>setDocs(now=>now.filter((_, i)=>i!==index))}
+                onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}}
+                onRetry={key=>{files.retry(key);setControlError(null);}}
+                busy={files.busy} machine={home ?? machine ?? ""} here={machine === null}
+                destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy}/>}
+              />}
+              attachments={sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
+                  {gui.chat_sending((sending[0] / 1e6).toFixed(1), (sending[1] / 1e6).toFixed(1))}
+                </div>}
+              confirmation={awaitingConfirmation ? <>
+                {pendingAsks.map(item => item.who === "ask" && <AgentConfirmation key={`${id}:${item.ask}`}
+                  title={item.title} options={item.options} answer={null} canAnswer embedded
+                  onAnswer={option => withChat(view => view.answer(item.ask, option))}/>)}
+                {interactions.map(({ask,request}) => <AgentInteraction key={`${id}:${ask}`} request={request}
+                  embedded onAnswer={response => withChat(view => view.respond(ask,response))}/>)}
+              </> : null}
+              lead={<>
+                <SessionAdd onAttach={canAttach&&!awaitingConfirmation&&!files.busy ? () => setAttachmentsOpen(true) : undefined}/>
+                {modeSeat}
+              </>}
               trail={
                 <>
-                  {!unifiedSession && modeSeat}
+                  {unifiedSession && <AcpHeader {...sessionPreferences} composer/>}
                   {!unifiedSession && <WhoSeat who={who} tip={!coarse} />}
                   {/* Send only while there is something to send and the
                       agent can take it; during a turn the interrupt
                       stands in its seat. At rest with an empty box,
                       neither: the mode is the capsule's last thing. */}
-                  {!inTurn && hasComposerContent && (
+                  {!inTurn && !awaitingConfirmation && hasComposerContent && (
                     <SendSeat onSend={say} disabled={!canSend} busy={files.busy} keepFocus={files.items.length > 0} />
                   )}
                   {inTurn && (
@@ -2127,7 +2217,7 @@ export function ChatView({
                 }
               }}
               data-composer-text
-              className={COMPOSER_TEXT}
+              className={`${COMPOSER_TEXT} flex-none px-in`}
             />
             </Composer>
           </div>
@@ -2137,6 +2227,7 @@ export function ChatView({
       </div>
       )}
       </BarSeat>
+      <span className="sr-only" role="status">{awaitingConfirmation ? gui.chat_confirmation : turnStatus}</span>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}
