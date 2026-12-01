@@ -15,7 +15,7 @@ import { StatusWord } from "@/components/StatusWord";
 import { Button } from "@/components/ui/button";
 import { BarSeat } from "@/components/SessionBar";
 import { gui } from "@/gen/catalog";
-import type { AcpResource } from "@/lib/acp-view";
+import { hasTranscriptReply, type AcpResource } from "@/lib/acp-view";
 
 type Part = { text?: string; raw?: string; url?: string; data?: unknown; filename?: string; mediaType?: string };
 type TranscriptMessage = { id: string; role: "user" | "agent"; parts: Part[]; updates?: string[] | null; trace_partial?: boolean };
@@ -79,8 +79,25 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
     void read();
     return () => { stopped = true; clearTimeout(timer); };
   }, [row.id, active, hidden, attempt]);
+  const { latestReply, lastPrompt } = useMemo(() => {
+    let latestReply: TranscriptMessage | undefined;
+    let lastPrompt = -1;
+    const messages = readout?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.role === "user") {
+        if (lastPrompt < 0) lastPrompt = i;
+      } else if ((lastPrompt >= 0 || readout?.state === "completed") &&
+          (message.parts.some(part => part.text?.trim()) || hasTranscriptReply(message.updates ?? [], ""))) {
+        latestReply = message;
+        break;
+      }
+    }
+    return { latestReply, lastPrompt };
+  }, [readout]);
   const openFile = (path: string) => askOpenPath(row.home,path,false,null,row.id);
   return <section ref={root} data-child-session data-child-session-readonly data-child-session-ref={row.id} className="relative flex min-h-0 flex-1 flex-col">
+    <div data-scroll-viewport className="flex min-h-0 flex-1 flex-col">
     <div ref={scroller} data-chat-scroll onScroll={onScroll} onClickCapture={captureDisclosure} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
       <div ref={column} data-chat-column data-selectable className="mx-auto w-full max-w-measure space-y-1 break-words text-read">
         {failure && <div role="status" className="flex items-center gap-in py-in text-callout text-muted-foreground"><span>{failure}</span><Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button></div>}
@@ -92,12 +109,13 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
           {readout.exit!=null&&<p data-child-command-exit className="text-caption text-muted-foreground">{gui.command_history_exit(String(readout.exit))}</p>}
           {readout.truncated&&<p className="text-caption text-muted-foreground">{gui.child_task_output_truncated}</p>}
         </section>}
-        {readout?.messages.map(message => {
+        {readout?.messages.map((message, index) => {
+          const streaming = !readout.terminal && index > lastPrompt;
           const text = message.parts.filter(part=>typeof part.text==="string").map(part=>part.text!).join("\n");
           return <div key={message.id} data-child-session-message={message.id} data-child-session-role={message.role}>
-            {message.role === "agent" && message.updates?.length ? <AgentTranscript updates={message.updates} busy={false} fallback="" onOpenFile={openFile}/> : null}
+            {message.role === "agent" && message.updates?.length ? <AgentTranscript latestReply={message === latestReply} updates={message.updates} busy={streaming} fallback="" separateReply={!!text.trim()} onOpenFile={openFile}/> : null}
             {text && (message.role === "user" ? <div role="article" aria-label="你" className="flex flex-col items-end gap-in py-row"><MessageActions text={text} align="end"><div className="flex justify-end"><Bubble align="end" variant="muted"><BubbleContent data-said className="text-read"><Markdown text={text}/></BubbleContent></Bubble></div></MessageActions></div> :
-              <AgentContent item={{who:"agent",text}} streaming={false} active={false} open={false} onOpenChange={()=>{}} onOpenFile={openFile}/>)}
+              <AgentContent latestReply={message === latestReply} item={{who:"agent",text}} streaming={streaming} active={false} open={false} onOpenChange={()=>{}} onOpenFile={openFile}/>)}
             {message.parts.filter(part=>typeof part.text!=="string").map((part,index)=><ResourcePart key={index} part={part} onOpenFile={openFile}/>)}
             {message.trace_partial && <p className="py-in text-caption text-muted-foreground">{gui.child_session_trace_partial}</p>}
           </div>;
@@ -108,6 +126,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
         </section>)}
         {readout && readout.kind!=="command" && readout.messages.length===0 && !readout.artifacts?.length && <p className="py-row text-callout text-muted-foreground">{gui.child_session_empty}</p>}
       </div>
+    </div>
     </div>
     {away&&<ScrollToBottom fresh={fresh} onClick={toBottom}/>}
     <BarSeat at="above"><div className="flex min-h-touch flex-none items-center gap-in px-row py-in text-caption text-muted-foreground">

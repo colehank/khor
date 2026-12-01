@@ -1,39 +1,60 @@
-import {useEffect,useLayoutEffect,useRef,type RefObject} from 'react';
+import { useCallback, useEffect, useLayoutEffect, type RefObject } from 'react';
 
 /** Hold the viewport still while a textarea temporarily measures at auto height. */
-export function keepComposeHeight(root:HTMLElement|null,measure:()=>void){
-  if(!root){measure();return;}
-  const minHeight=root.style.minHeight;
-  root.style.minHeight=`${root.getBoundingClientRect().height}px`;
-  try{measure();}finally{root.style.minHeight=minHeight;}
+function keepComposeHeight(root: HTMLElement, measure: () => void) {
+  const minHeight = root.style.minHeight;
+  root.style.minHeight = `${root.getBoundingClientRect().height}px`;
+  try {
+    measure();
+  } finally {
+    root.style.minHeight = minHeight;
+  }
 }
 
-/** Measure against the compact line, then give a wrapping draft the full
- * text row. Synchronous measurement avoids width/height oscillation. */
-export function useComposeLayout(ref:RefObject<HTMLDivElement|null>,enabled:boolean){
-  const measuring=useRef(false);
-  const measure=()=>{
-    const root=ref.current,field=root?.querySelector<HTMLTextAreaElement>('[data-composer-text]');if(!root||!field||measuring.current)return;
-    if(!enabled){root.removeAttribute('data-lab-compose-expanded');return;}
-    measuring.current=true;
-    try{keepComposeHeight(root,()=>{
-      root.removeAttribute('data-lab-compose-expanded');field.style.height='auto';
-      const css=getComputedStyle(field),line=parseFloat(css.lineHeight),padding=parseFloat(css.paddingTop)+parseFloat(css.paddingBottom);
-      const expanded=field.value.includes('\n')||field.scrollHeight>line+padding+2;
-      root.toggleAttribute('data-lab-compose-expanded',expanded);field.style.height='auto';field.style.height=`${field.scrollHeight}px`;
-    });}finally{measuring.current=false;}
-  };
-  useLayoutEffect(measure);
-  useEffect(()=>{
-    const root=ref.current;if(!enabled||!root)return;
-    let frame:number|null=null;
-    // Measuring can resize the observed capsule. Leave the observer's delivery
-    // cycle before writing its dimensions; input and React layout stay synchronous.
-    const observer=new ResizeObserver(()=>{
-      if(frame!==null)return;
-      frame=requestAnimationFrame(()=>{frame=null;measure();});
+/** Grow to the draft's wrapped height on both WebKit and Chromium. The
+ * inline deck composer gives wrapped text its own row before sizing it. */
+export function useComposeLayout(ref: RefObject<HTMLDivElement | null>, deck: boolean, stacked: boolean) {
+  const measure = useCallback(() => {
+    const root = ref.current;
+    const field = root?.querySelector<HTMLTextAreaElement>('[data-composer-text]');
+    if (!root || !field || field.offsetWidth === 0) return;
+    keepComposeHeight(root, () => {
+      if (deck && !stacked) root.removeAttribute('data-lab-compose-expanded');
+      field.style.height = 'auto';
+      let height = field.scrollHeight;
+      if (deck) {
+        const css = getComputedStyle(field);
+        const oneLine = parseFloat(css.lineHeight) + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
+        const expanded = field.value.includes('\n') || height > oneLine + 2;
+        root.toggleAttribute('data-lab-compose-expanded', expanded);
+        if (expanded && !stacked) height = field.scrollHeight;
+      } else {
+        root.removeAttribute('data-lab-compose-expanded');
+      }
+      field.style.height = `${height}px`;
     });
-    observer.observe(root);root.addEventListener('input',measure);
-    return()=>{observer.disconnect();if(frame!==null)cancelAnimationFrame(frame);root.removeEventListener('input',measure);};
-  },[enabled]);
+  }, [ref, deck, stacked]);
+  useLayoutEffect(measure);
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    let width = root.getBoundingClientRect().width;
+    let frame: number | null = null;
+    // A change in width can wrap the draft without a React render.
+    const observer = new ResizeObserver(() => {
+      const nextWidth = root.getBoundingClientRect().width;
+      if (nextWidth === width) return;
+      width = nextWidth;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        measure();
+      });
+    });
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [ref, measure]);
 }

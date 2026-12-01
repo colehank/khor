@@ -172,14 +172,20 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
    await page.locator('[data-terminal]').evaluate(node=>{const data=new DataTransfer();data.items.add(new File(['keyboard draft'],'keyboard.txt',{type:'text/plain'}));node.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));});await picker.waitFor();const band=await picker.boundingBox();assert.equal(Math.round(band.height),232,'The picker fills the reserved keyboard band');assert.equal(Math.round(band.y+band.height),height,'The picker ends at the window bottom');const shortLayout=await picker.evaluate(node=>({height:node.getBoundingClientRect().height,regions:Object.fromEntries(['[data-files-actions]','[data-files-source]','[data-files-selection]','[data-files-selection-scroll]','[data-attachment-destination]'].map(selector=>[selector,node.querySelector(selector).getBoundingClientRect().height]))}));assert(shortLayout.regions['[data-files-selection-scroll]']>=44,'The shorter keyboard panel still exposes a full selected-file touch row: '+JSON.stringify(shortLayout));await image('keyboard');await unchanged('replacement for simulated keyboard');await picker.locator('[data-files-cancel]').click();await picker.waitFor({state:'hidden'});
   }
   await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&machines=3&environment=${encodeURIComponent(JSON.stringify(environment))}`);await page.locator('[data-chat-input]:visible').waitFor();await page.locator('[data-lab-add]:visible').click();await picker.waitFor();assert.equal(await page.locator('[data-lab-attachments]').count(),0,'GUI plus opens the shared picker directly');await measurePanel('gui-'+width,'[data-chat-searchable]:visible');assertPanelWidths();
+  const chip=page.locator('[data-composer-attachment-preview]');
+  const done=picker.locator('[data-files-done]');
   if(!mobile){
-   await picker.locator('[data-files-cancel]').click();await picker.waitFor({state:'hidden'});
+   await done.click();await picker.waitFor({state:'hidden'});
    const input=page.locator('[data-chat-input]:visible');await input.fill('Message with a dropped file');
    await page.locator('[data-chat-searchable]:visible').evaluate(node=>{const data=new DataTransfer();data.items.add(new File(['chat attachment'],'chat.txt',{type:'text/plain'}));node.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));});
-   await picker.waitFor();assert.equal(await input.inputValue(),'Message with a dropped file','Direct drops preserve the current message');
+   await chip.waitFor();assert.equal(await picker.count(),0,'Direct drops stay in the compact draft preview');
+   assert.equal(await input.inputValue(),'Message with a dropped file','Direct drops preserve the current message');
+   await page.locator('[data-lab-add]:visible').click();await picker.waitFor();
   }else await choose({name:'chat.txt',mimeType:'text/plain',buffer:Buffer.from('chat attachment')});
   await selected('chat.txt').waitFor();await image('gui');
-  assert.equal((await api('__ai_preview/attachment-events')).length,0);await green();await picker.locator('[data-files-send]').click();await picker.waitFor({state:'hidden'});
+  await done.click();await picker.waitFor({state:'hidden'});assert.match(await chip.innerText(),/chat.txt/);
+  assert.equal((await api('__ai_preview/attachment-events')).length,0);
+  await page.locator('[data-chat-box] [data-chat-send]').click();
   await page.waitForFunction(async()=>((await(await fetch('/api/__ai_preview/says',{method:'POST',body:'{}'})).json()).length>0));assert((await api('__ai_preview/attachment-events')).some(e=>e.operation==='chat_put'&&e.name==='chat.txt'&&e.content==='chat attachment'));await page.screenshot({path:path.join(report,name+'-gui.png')});
   const layoutIssues=[];
   for(const sample of previewLayouts)if(Math.abs(sample.file.left-sample.frame.left)>1||Math.abs(sample.file.width-sample.frame.width)>1)layoutIssues.push({issue:'File preview must use the complete content-sheet width',...sample});

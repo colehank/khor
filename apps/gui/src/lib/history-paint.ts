@@ -1,12 +1,13 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
-import { applyAcpUpdate, type AcpItem, type AcpUpdate } from './acp-view';
+import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
 import { gui } from '@/gen/catalog';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
 export type HistoryItem = (AcpItem | { who: 'sys'; text: string }) & {
   historyKey: string;
   displayKey?: string;
+  atMs?: number;
   /** Contributions belong only to the currently retained bounded window. */
   historyEntries: string[];
   historyRecords: { entry: string; record: HistoryRecordRef | null }[];
@@ -26,7 +27,13 @@ export function historyReferenceBetween(reference: HistoryRecordRef, left?: Hist
   return true;
 }
 
-export type HistoryPaintStep = HistoryItem | AcpItem | { who: 'boundary' };
+export type HistoryPaintStep = HistoryItem | AcpItem | {
+  who: 'boundary'; turn?: string; atMs?: number; missing?: boolean;
+};
+
+function timeOf(entry: HistoryEntry) {
+  return 'at_ms' in entry && typeof entry.at_ms === 'number' ? entry.at_ms : undefined;
+}
 /** The caller owns this temporary fold. Streaming readers use the exact same
  * normalization and grouping step, then retire no-longer-needed contributions. */
 export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
@@ -36,14 +43,14 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
   // concatenate the visible fragments across it into an invented message.
   if (references.length && (!record || (previousRecord && references.some(reference =>
     historyReferenceBetween(reference, previousRecord, record)))))
-    out.push({who:'boundary'});
+    out.push({who:'boundary', missing: true});
   const nextRecord = record ?? previousRecord;
   const frame = entry.frame;
   if (frame.kind === 'capture_gap') {
     out.push({who: 'sys', text: gui.history_capture_gap(1), historyKey: `${entry.key}:capture`, historyEntries: [entry.key], historyRecords: [{entry: entry.key, record}]});
     return nextRecord;
   }
-  if (frame.kind === 'turn') { out.push({who: 'boundary'}); return nextRecord; }
+  if (frame.kind === 'turn') { out.push({who: 'boundary', turn: frame.stop, atMs: timeOf(entry)}); return nextRecord; }
   if (frame.kind !== 'note')
     return nextRecord;
   const carried = frame.update as {
@@ -63,12 +70,14 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
   for (let index = 0; index < out.length; index += 1) {
     if (out[index].who === 'boundary' || out[index] === before[index]) continue;
     const prior = before[index] as HistoryItem | undefined, next = out[index];
+    const atMs = prior?.atMs ?? timeOf(entry);
     const from=prior && 'text' in prior ? prior.text.length : 0;
     const spans='text' in next
       ? prior?.historyTextSpans===null || (prior?.historyTextSpans?.length ?? 0)>=512 ? null
         : [...(prior?.historyTextSpans ?? []),{entry:entry.key,from,to:next.text.length}]
       : undefined;
     out[index] = { ...next,
+      ...(atMs === undefined ? {} : { atMs }),
       ...(spans===undefined ? {} : {historyTextSpans:spans}),
       historyKey: prior?.historyKey ?? `${entry.key}:${index - start}`,
       historyEntries: [...(prior?.historyEntries ?? []), entry.key],
@@ -102,6 +111,30 @@ export function projectHistory(entries: HistoryEntry[], references: HistoryRecor
   }
   const items = steps.filter((item): item is HistoryItem => item.who !== 'boundary');
   return { entries, references, steps, lastRecord, items };
+}
+
+export function completedHistoryWork(steps: readonly HistoryPaintStep[]) {
+  const turns: { keys: string[]; elapsed?: number }[] = [];
+  let prompt: HistoryItem | undefined;
+  let items: (AcpItem & { historyKey: string })[] = [];
+  for (const item of steps) {
+    if (item.who === 'boundary') {
+      if (prompt && item.turn === 'EndTurn') {
+        const range = completedTurnProcess(items);
+        if (range) turns.push({keys: items.slice(range.first, range.final).map(part => part.historyKey),
+          elapsed: turnElapsed(prompt.atMs, item.atMs)});
+      }
+      if (!item.turn && !item.missing) continue;
+      prompt = undefined;
+      items = [];
+    } else if ('historyKey' in item) {
+      if (item.who === 'user' || item.who === 'sys') {
+        prompt = item.who === 'user' ? item : undefined;
+        items = [];
+      } else if (prompt) items.push(item);
+    }
+  }
+  return turns;
 }
 
 export function paintHistory(entries: HistoryEntry[], references: HistoryRecordRef[] = []): HistoryItem[] {

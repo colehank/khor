@@ -10,9 +10,12 @@ const { EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries
 // Read the production AgentContent prop itself: this counterexample must fail
 // on the old overall-tail rule rather than on a missing helper/export.
 const chatSource = ts.createSourceFile('ChatView.tsx', readFileSync(resolve('src/views/ChatView.tsx'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let streamingExpression,controlFold;
+let streamingExpression, awaitingReplyExpression, controlFold;
 function findStreaming(node) {
   if(ts.isFunctionDeclaration(node)&&node.name?.text==='eat')controlFold=node.getText(chatSource);
+  if (ts.isVariableDeclaration(node) && node.name.getText(chatSource) === 'awaitingReply') {
+    awaitingReplyExpression = node.initializer?.getText(chatSource);
+  }
   if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(chatSource) === 'AgentContent') {
     const prop = node.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(chatSource) === 'streaming');
     streamingExpression = prop?.initializer?.expression?.getText(chatSource);
@@ -32,10 +35,12 @@ const eatControl=Function(ts.transpileModule(controlFold,{compilerOptions:{targe
  eatControl(rows,{...ask,ask:100},false);assert.equal(rows.length,2,'different pending requests stay independent');
 }
 assert(streamingExpression, 'production AgentContent streaming prop exists');
+assert(awaitingReplyExpression, 'production streaming state exists');
 const streamAt = (painted, entries, controls, flags = {}) => {
   const items = [...painted, ...controls], item = painted.at(-1), i = painted.length - 1;
   const latestBody = module.exports.latestHistoryBody?.(painted, entries) ?? null;
-  return Function('inTurn','still','history','item','i','items','latestBody', `return (${streamingExpression});`)(
+  return Function('inTurn','still','history','item','i','items','latestBody',
+    `const awaitingReply = (${awaitingReplyExpression}); return (${streamingExpression});`)(
     flags.inTurn ?? true, flags.still ?? false, {window:{latest:flags.latest ?? true}}, item, i, items, latestBody);
 };
 const note = (sessionUpdate, extra = {}) => ({ kind: 'note', update: { update: { sessionUpdate, ...extra } } });
@@ -54,16 +59,17 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const checks = [];
 {
-  const first = entry('old', 'Previous answer');
+  const first = {...entry('old', 'Previous answer'), at_ms: 1800000000000};
   const turn = {key:'finished', starts_message:true, record:null, frame:{kind:'turn', stop:'EndTurn'}};
-  const start = entry('start', 'New ');
-  const chunk = {...entry('chunk', 'answer'), starts_message:false};
+  const start = {...entry('start', 'New '), at_ms: 1800000001000};
+  const chunk = {...entry('chunk', 'answer'), starts_message:false, at_ms: 1800000002000};
   const previous = projectHistory([first, turn, start]);
   const appended = projectHistory([first, turn, start, chunk], [], previous);
   assert.strictEqual(appended.items[0], previous.items[0], 'streaming reuses the earlier projected message');
   assert.equal(previous.items.at(-1).text, 'New ', 'the prior projection stays unchanged');
   assert.deepEqual(appended.items, paintHistory([first, turn, start, chunk]));
   assert.equal(appended.items.at(-1).text, 'New answer');
+  assert.equal(appended.items.at(-1).atMs, start.at_ms, 'streamed messages keep their first recorded time');
   for (const entries of [[start, chunk], [entry('older'), first, turn, start, chunk], [first, turn, entry('start', 'Reset '), chunk]]) {
     assert.deepEqual(projectHistory(entries, [], appended).items, paintHistory(entries), 'eviction, prepend and changed input refold the window');
   }
@@ -71,6 +77,21 @@ const checks = [];
   assert.deepEqual(projectHistory([first, turn, start, chunk], refs, appended).items, paintHistory([first, turn, start, chunk], refs), 'new source references can change grouping');
 }
 const test = (name, run) => checks.push([name, run]);
+test('only a complete turn folds its tools and intermediate text before the final answer', () => {
+ const prompt = {...entry('prompt'), at_ms: 1000, frame: note('user_message_chunk', {content: {type:'text',text:'question'}})};
+ const tool = {...entry('tool'), starts_message:false, frame: note('tool_call', {toolCallId:'read', kind:'read', status:'completed'})};
+ const progress = entry('progress', 'Checking the file');
+ const final = entry('answer', 'The requested result');
+ const turn = {...entry('turn'), at_ms: 39000, frame:{kind:'turn', stop:'EndTurn'}};
+ const feed = [prompt, progress, tool, final, turn];
+ const work = list => module.exports.completedHistoryWork(projectHistory(list).steps);
+ assert.deepEqual(work(feed), [{keys:['progress:0','tool:0'],elapsed:38000}]);
+ assert.deepEqual(work(feed.slice(0,-1)), []);
+ assert.deepEqual(work(feed.slice(1)), []);
+ assert.deepEqual(work([prompt, progress, tool, final, {...turn, frame:{kind:'turn',stop:'Cancelled'}}]), []);
+ assert.deepEqual(work([prompt, progress, final, tool, turn]), []);
+ assert.deepEqual(work([prompt, progress, tool, final, {...turn, at_ms:undefined}]), [{keys:['progress:0','tool:0'],elapsed:undefined}]);
+});
 test('canonical active body is independent of retained live permission and optimistic suffixes', () => {
   const done = {key:'opaque-finished',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}};
   const thought = {...entry('opaque-current'), starts_message:false, frame:note('agent_thought_chunk',
@@ -110,6 +131,30 @@ test('prefetch identity advances with each opaque history cursor',()=>{
  assert.notEqual(first.direction+':'+first.cursor,next.direction+':'+next.cursor,'permission true cannot substitute for a cursor');
  assert.equal(module.exports.historyPrefetchTarget(w,false,true,true),null);
  assert.deepEqual(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),{direction:'newer',cursor:'after:tail'});
+});
+test('scrolling toward newer history wins when both paging edges are visible', () => {
+  const w = receive(EMPTY, page('middle', { more: true }), 'tail');
+  assert.deepEqual(module.exports.historyPrefetchTarget(w, true, true, false, false, true),
+    { direction: 'newer', cursor: 'after:middle' });
+  assert.deepEqual(module.exports.historyPrefetchTarget(w, true, true, false, true),
+    { direction: 'older', cursor: 'before:middle' });
+});
+test('returning from a positioned read reuses the still-warm live tail', async () => {
+  let state;
+  const calls = [];
+  const source = { page: async cursor => {
+    calls.push(cursor);
+    return cursor ? page('middle', {more: true}) : page('tail');
+  }, dispose: async () => ({failures: 0, lastError: null}) };
+  const reader = historyReader(source, next => {state = next;}, () => true, {schedule: () => 0, cancel: () => {}});
+  await reader.start();
+  const tail = state.window;
+  await reader.at('before:middle');
+  assert.equal(state.window.latest, false);
+  await reader.latest(true);
+  assert.equal(state.window, tail);
+  assert.deepEqual(calls, [null, 'before:middle']);
+  await reader.dispose();
 });
 test('contiguous streamed short pages retain a viewport-sized history within the existing budget',()=>{
  const chunk=(from,to)=>({entries:Array.from({length:to-from},(_,i)=>entry(String(from+i))),references:[],

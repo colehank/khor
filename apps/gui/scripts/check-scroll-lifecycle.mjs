@@ -457,12 +457,16 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
     evidence.newMessage = await samples(page, selector);
     assertTail(evidence.newMessage, 'New messages with keyboard open');
     const inputBefore = await input.evaluate(el => el.getBoundingClientRect().height);
-    await input.fill(Array.from({ length: 10 }, (_, i) => `保留草稿 ${i + 1}`).join('\n'));
+    await input.fill('保留会自动换行的草稿。'.repeat(100));
     await page.waitForFunction(height => document.querySelector('[data-composer-text]').getBoundingClientRect().height > height + 10, inputBefore);
+    const draftSize = await input.evaluate(el => ({ height: el.clientHeight, content: el.scrollHeight, cap: parseFloat(getComputedStyle(el).maxHeight) }));
+    assert(Math.abs(draftSize.height - draftSize.cap) < 1, 'Wrapped draft stops growing at its height cap');
+    assert(draftSize.content > draftSize.height, 'Long draft can scroll inside the composer');
     await frames(page);
     evidence.composerGrowth = await samples(page, selector);
     assertTail(evidence.composerGrowth, 'Growing composer');
     await input.fill('');
+    assert(Math.abs(await input.evaluate(el => el.getBoundingClientRect().height) - inputBefore) < 1, 'Clearing the draft restores a single line');
     await keyboard(page, 0, evidence, 'keyboardCloseFrames');
     evidence.keyboardClose = await samples(page, selector);
     assertTail(evidence.keyboardCloseFrames, 'During keyboard closing');

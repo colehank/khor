@@ -17,7 +17,8 @@ import type {Waiting} from '../../src/gen/bindings/Waiting';
 import providers from '../../../agent/providers.json';
 
 type Frame = Record<string, unknown>;
-const update = (sessionUpdate: string, rest: Record<string, unknown>): Frame => ({
+type NoteFrame = { kind: "note"; update: { update: { sessionUpdate: string; [key: string]: unknown } } };
+const update = (sessionUpdate: string, rest: Record<string, unknown>): NoteFrame => ({
   kind: "note", update: { update: { sessionUpdate, ...rest } },
 });
 const text = (value: string) => ({ content: { type: "text", text: value } });
@@ -40,17 +41,129 @@ const editorSource = (updated: boolean) => [
   "const extensions = [", ...(updated ? ["  history(),", "  keymap.of([...historyKeymap, ...defaultKeymap]),"] : ["  keymap.of(defaultKeymap),"]),
   "  languageSupport,", "];", "", "export function createEditor(doc: string) {", "  return EditorState.create({", "    doc,", "    extensions,", "  });", "}", "",
 ].join("\n");
-function sample(index: number): Frame[] {
-  if (index === 3) return [{ ...boot(), name: "Codex" },
-    update("user_message_chunk", text("检查结果，并展示实际修改的补丁。")),
-    update("agent_thought_chunk", text("工具与补丁来自 Codex app-server 的结构化事件；补丁保留原来的范围与行号。")),
-    update("tool_call", { toolCallId: "codex-command", title: "npm run editor-history", kind: "execute", status: "in_progress", rawInput: { command: "npm run editor-history", cwd: "/preview" } }),
-    update("tool_call_update", { toolCallId: "codex-command", status: "completed", content: [{ type: "content", content: { type: "text", text: "3 checks passed" } }] }),
-    update("tool_call", { toolCallId: "codex-patch", title: "fileChange", kind: "edit", status: "completed", locations: [{ path: "/preview/project/src/CodeEditor.tsx" }], rawOutput: { changes: [{ path: "/preview/project/src/CodeEditor.tsx", kind: { type: "update" }, diff: "@@ -12,4 +12,5 @@\n const extensions = [\n-  keymap.of(defaultKeymap),\n+  history(),\n+  keymap.of([...historyKeymap, ...defaultKeymap]),\n   languageSupport,\n ];" }] } }),
-    update("plan", { entries: [{ content: "检查快捷键", status: "completed" }, { content: "验证修改", status: "completed" }] }),
-    update("agent_message_chunk", text("检查完成。展开工具可看到执行结果与原始补丁；未把补丁片段当成完整文件。")),
+type Provider = "codex" | "claude";
+const editorPath = "/preview/project/src/CodeEditor.tsx";
+const output = (value: string) => ({ type: "content", ...text(value) });
+
+// Replay synthetic ACP frames in the shape published by each adapter. Khor's normal reader
+// pairs the starts and results and groups them around intermediate messages.
+function providerTurn(provider: Provider, prefix: string, streamText = false): NoteFrame[] {
+  function codexTool(
+    id: string, title: string, kind: string, item: { type: string; [key: string]: unknown },
+    rawInput: unknown, result: string, failed = false,
+  ): NoteFrame[] {
+    const toolCallId = prefix + id;
+    const command = item.type === "commandExecution";
+    const fileChange = item.type === "fileChange";
+    const mcp = item.type === "mcpToolCall";
+    const locations = fileChange ? [{ path: editorPath }] : [];
+    const common = { toolCallId, title, kind, rawInput, locations };
+    const raw = { id: toolCallId, ...item, ...(item.type !== "webSearch" ? { status: "inProgress" } : {}) };
+    const resultFields = command ? { exitCode: failed ? 1 : 0, aggregatedOutput: result }
+      : mcp ? { result: { content: [text(result).content] } } : {};
+    const status = failed ? "failed" : "completed";
+    return [
+      update("tool_call", { ...common, status: "in_progress", rawOutput: raw, content: [] }),
+      update("tool_call_update", { ...common, status,
+        rawOutput: { ...raw, ...(item.type !== "webSearch" ? { status } : {}), ...resultFields },
+        content: result ? [output(result)] : [] }),
+    ];
+  }
+
+  function command(id: string, name: string, action: object, result: string, failed = false) {
+    const rawInput = { command: name, cwd: "/preview/project" };
+    return codexTool(id, name, "execute",
+      { type: "commandExecution", ...rawInput, commandActions: [action] }, rawInput, result, failed);
+  }
+
+  function claudeTool(
+    id: string, title: string, kind: string, rawInput: { file_path?: string; [key: string]: unknown },
+    result: string, failed = false, diff?: { oldText: string; newText: string },
+  ): NoteFrame[] {
+    const toolCallId = prefix + id;
+    return [
+      update("tool_call", { toolCallId, title, kind, rawInput, status: "in_progress",
+        ...(rawInput.file_path ? { locations: [{ path: rawInput.file_path }] } : {}),
+        ...(diff ? { content: [{ type: "diff", path: rawInput.file_path, ...diff }] } : {}) }),
+      update("tool_call_update", { toolCallId, status: failed ? "failed" : "completed", content: [output(result)] }),
+    ];
+  }
+
+  const reply = (value: string) => (streamText ? value.match(/[\s\S]{1,6}/gu) ?? [] : [value])
+    .map(chunk => update("agent_message_chunk", text(chunk)));
+  const outline = reply("我先找出编辑器文件，再检查撤销快捷键的注册方式。");
+  const progress = reply("定位到快捷键配置了。接下来更新历史扩展并运行检查。");
+  const followUp = reply("浏览器测试通过，原生窗口检查缺少运行环境。我再查询编辑器文档和工作区记录。");
+  const final = reply("撤销和重做的浏览器测试已通过。原生窗口检查仍待运行。");
+  const check = "npm run editor-history";
+  const nativeCheck = "npm run editor-history-native";
+  const failure = "Native window harness is unavailable.";
+  const docQuery = "CodeMirror historyKeymap";
+  const issueInput = { query: "editor undo" };
+  const issueResult = "EDITOR-24: keep undo history when switching files.";
+  const oldText = "  keymap.of(defaultKeymap),";
+  const newText = "  history(),\n  keymap.of([...historyKeymap, ...defaultKeymap]),";
+  const code = "const extensions = [keymap.of(defaultKeymap), languageSupport];";
+
+  if (provider === "codex") {
+    return [...outline,
+      ...command("list", "rg --files src", { type: "listFiles", path: "src" }, "src/CodeEditor.tsx\nsrc/EditorPanel.tsx"),
+      ...command("read", "sed -n '1,80p' src/CodeEditor.tsx", { type: "read", name: "CodeEditor.tsx", path: editorPath }, code),
+      ...command("search", "rg historyKeymap src", { type: "search", query: "historyKeymap", path: "src" }, "src/CodeEditor.tsx:3:import { historyKeymap } from \"@codemirror/commands\";"),
+      ...progress,
+      ...codexTool("patch", "fileChange", "edit", { type: "fileChange", changes: [{
+        path: editorPath, kind: { type: "update" },
+        diff: "@@ -12,4 +12,5 @@\n const extensions = [\n-" + oldText + "\n+" + newText.replace("\n", "\n+") + "\n   languageSupport,\n ];",
+      }] }, null, ""),
+      ...command("command", check, { type: "unknown", command: check }, "3 checks passed"),
+      ...command("native", nativeCheck, { type: "unknown", command: nativeCheck }, failure, true),
+      ...followUp,
+      ...codexTool("web", "webSearch", "search", { type: "webSearch", query: docQuery, action: { type: "search", query: docQuery } }, null, ""),
+      ...codexTool("mcp", "lookup_issue", "other", { type: "mcpToolCall", server: "workspace", tool: "lookup_issue", arguments: issueInput }, issueInput, issueResult),
+      ...final,
+    ];
+  }
+
+  return [
+    ...(streamText ? [
+      update("agent_thought_chunk", text("先检查编辑器的快捷键，")),
+      update("agent_thought_chunk", text("再确认切换文件时历史记录有没有被重置。")),
+    ] : []),
+    ...outline,
+    ...claudeTool("tool-search", "ToolSearch workspace", "search", { query: "workspace" }, "Found mcp__workspace__lookup_issue."),
+    ...claudeTool("glob", "Glob src/**/*.tsx", "search", { pattern: "src/**/*.tsx" }, "src/CodeEditor.tsx\nsrc/EditorPanel.tsx"),
+    ...claudeTool("read", "Read src/CodeEditor.tsx", "read", { file_path: editorPath }, code),
+    ...claudeTool("grep", "Grep historyKeymap", "search", { pattern: "historyKeymap", path: "src" }, "src/CodeEditor.tsx:3:import { historyKeymap } from \"@codemirror/commands\";"),
+    ...progress,
+    ...claudeTool("edit", "Edit src/CodeEditor.tsx", "edit", { file_path: editorPath, old_string: oldText, new_string: newText },
+      "Updated src/CodeEditor.tsx.", { oldText, newText }),
+    ...claudeTool("bash", "Bash " + check, "execute", { command: check }, "3 checks passed"),
+    ...claudeTool("native", "Bash " + nativeCheck, "execute", { command: nativeCheck }, failure, true),
+    ...followUp,
+    ...claudeTool("web", "WebSearch " + docQuery, "search", { query: docQuery }, "https://codemirror.net/docs/ref/#commands.historyKeymap"),
+    ...(streamText ? claudeTool("fetch", "WebFetch CodeMirror", "fetch", { url: "https://codemirror.net/docs/ref/#commands.historyKeymap" },
+      "Use the history extension and historyKeymap together.") : []),
+    ...claudeTool("mcp", "mcp__workspace__lookup_issue", "other", issueInput, issueResult),
+    ...final,
   ];
-  if (index === 2) return [boot(), update("user_message_chunk", text("演示一轮流式思考和回复。")),];
+}
+function providerSample(provider: Provider): Frame[] {
+  const completedAt = Date.now();
+  return [
+    { ...boot(), name: provider === "codex" ? "Codex" : "Claude" },
+    {...update("user_message_chunk", text("检查编辑器的撤销快捷键，修复后验证。")), at_ms: completedAt - 38_000},
+    ...providerTurn(provider, provider + "-"),
+    ...(provider === "claude" ? ["读取编辑器源码", "修改快捷键配置", "运行浏览器测试", "查询工作区记录"].flatMap((title, i) => [
+      { kind: "ask", ask: 300 + i, title, options: [["allow", "允许"], ["deny", "拒绝"]] },
+      { kind: "answered", ask: 300 + i, option: "allow" },
+    ]) : []),
+    { kind: "turn", stop: "EndTurn", at_ms: completedAt },
+  ];
+}
+
+function sample(index: number): Frame[] {
+  if (index === 3) return providerSample("codex");
+  if (index === 2) return [boot(), update("user_message_chunk", text("修复撤销快捷键，验证切换文件时编辑历史也能保留。"))];
   if (index === 1) return [boot(),
     update("user_message_chunk", text("检查这次改动，并在发布前让我确认。")),
     update("agent_message_chunk", text("代码检查已经完成，正在等待最后一项确认。")),
@@ -64,11 +177,11 @@ function sample(index: number): Frame[] {
     update("tool_call", { toolCallId: "preview-edit", title: "Edit CodeEditor.tsx", kind: "edit", status: "completed", content: [{ type: "diff", path: "/preview/project/src/CodeEditor.tsx", oldText: editorSource(false), newText: editorSource(true) }] }),
     update("tool_call", { toolCallId: "preview-test", title: "Run npm run editor-history", kind: "execute", status: "completed", rawInput: { command: "npm run editor-history" }, content: [{ type: "content", content: { type: "text", text: "✓ undo / redo\n✓ switch files\n✓ return from preview\n3 checks passed" } }] }),
     update("tool_call", { toolCallId: "preview-error", title: "Run native window check", kind: "execute", status: "failed", rawInput: { command: "npm run editor-history-native" }, content: [{ type: "content", content: { type: "text", text: "This preview does not start native applications.\nOpen the confirmation below to inspect the approval UI." } }] }),
-    update("agent_message_chunk", text("快捷键和编辑历史已接好。\n\n- **⌘Z / ⇧⌘Z** 交给当前编辑器\n- 每个文件保留自己的撤销历史\n- 源码与预览切换不会重置历史\n\n浏览器检查已通过，原生窗口检查需要另行确认。")), { kind: "ask", ask: 101, title: "打开独立窗口，验证系统菜单的撤销与重做？", options: [["allow-once", "本次允许"], ["deny", "暂不运行"]] },
+    update("agent_message_chunk", text("快捷键和编辑历史已接好。\n\n- **⌘Z / ⇧⌘Z** 交给当前编辑器\n- 每个文件保留自己的撤销历史\n- 源码与预览切换不会重置历史\n\n浏览器检查已通过，原生窗口检查需要另行确认。")),
   ];
 }
 
-export function createLabFixture(terminal = true, options: {origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;relayPaths?:boolean} = {}) {
+export function createLabFixture(terminal = true, options: {origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
   const ids = defaultIds.map((id,index)=>index===4 ? options.khorSession??id : index===3&&options.dsh?'gui/dsh-review':id);
   const devices = labDevices(device,options.machines ?? 3);
   if (options.relayPaths) {
@@ -77,7 +190,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     if (devices[5]) Object.assign(devices[5], {hop:"forwarded", via:devices[1].shown, paused:false, rtt_ms:33});
   }
   const importFrames=new Map<string,Frame[]>();
-  const importReaders=new Map<string,ReturnType<typeof canonicalChatFixture>>();
+  const snapshotReaders=new Map<string,ReturnType<typeof canonicalChatFixture>>();
   const imports = sessionImportFixture(devices.map(device=>device.id));
   const pairing = pairingFixture(devices, labDevices(device, 6));
   const navigation = navigationFixture(devices, options.origin ?? 'http://127.0.0.1:23776', options.content ?? false, options.items ?? 3, options.page ?? false);
@@ -116,6 +229,37 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       {id:'reasoning',name:'思考方式',category:'thought_level',type:'select',currentValue:'standard',options:[{value:'standard',name:'标准'},{value:'deep',name:'深入'}]},
     ],
   }));
+  // These two scenes follow the external adapters' v1 settings shape. Model
+  // lists are short samples; permission IDs and dependent option IDs are real.
+  const select=(id:string,name:string,category:string,currentValue:string,choices:string[][])=>({
+    id,name,category,type:'select',currentValue,options:choices.map(([value,label])=>({value,name:label??value})),
+  });
+  const providerMode=(index:number,current:string,choices:string[][])=>{
+    preferences[index].modes={currentModeId:current,availableModes:choices.map(([id,name])=>({id,name,description:''}))};
+    return select('mode','Mode','mode',current,choices);
+  };
+  const effortChoices=(levels:string[])=>levels.map(value=>[value,value]);
+  const codexModelOptions=(model:string)=>model==='gpt-6.1-terra'?[
+    select('reasoning_effort','Reasoning effort','thought_level','xhigh',effortChoices(['low','medium','high','xhigh','max','ultra'])),
+    select('fast-mode','Fast mode','model_config','off',[['off','Off'],['on','On']]),
+  ]:[];
+  if(options.codexAcp){
+    preferences[3].model='gpt-6.2-astra';
+    preferences[3].options=[
+      providerMode(3,'agent',[['read-only','Read-only'],['workspace-write','Workspace access'],['agent','Auto review'],['agent-full-access','Full access']]),
+      select('collaboration_mode','Collaboration mode','collaboration_mode','default',[['default','Default'],['plan','Plan']]),
+      select('model','Model','model',preferences[3].model,[['gpt-6.2-astra','6.2 Astra'],['gpt-6.1-terra','6.1 Terra']]),
+    ];
+  }
+  if(options.claudeCode){
+    preferences[0].model='opus';
+    preferences[0].options=[
+      providerMode(0,'default',[['default','Manual'],['acceptEdits','Accept edits'],['plan','Plan'],['auto','Auto'],['bypassPermissions','Bypass permissions']]),
+      select('model','Model','model','opus',[['default','Default (recommended)'],['opus','Opus'],['sonnet','Sonnet']]),
+      select('effort','Effort','thought_level','default',effortChoices(['default','low','medium','high','xhigh','max'])),
+      select('fast','Fast mode','model_config','off',[['off','Off'],['on','On']]),
+    ];
+  }
   if(options.dsh){
     preferences[3].model='["deepseek-official","deepseek-flash"]';
     preferences[3].options=[
@@ -126,6 +270,21 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       {id:'reasoning_effort',name:'Reasoning effort',category:'thought_level',type:'select',currentValue:'off',options:[{value:'off',name:'Off'},{value:'high',name:'High'}]},
     ];
   }
+  const applyOption=(index:number,id:string,value:string|boolean)=>{
+    const state=preferences[index], option=state.options.find(o=>o.id===id);
+    if(!option)return;
+    (option as {currentValue:unknown}).currentValue=value;
+    if(option.category==='mode')state.modes.currentModeId=String(value);
+    if(option.category!=='model')return;
+    state.model=String(value);
+    if(options.codexAcp && index===3){
+      state.options=state.options.filter(o=>o.id!=='reasoning_effort' && o.id!=='fast-mode').concat(codexModelOptions(state.model));
+    }
+    if(options.claudeCode && index===0){
+      state.options=state.options.filter(o=>o.id!=='fast');
+      if(state.model==='opus')state.options.push(select('fast','Fast mode','model_config','off',[['off','Off'],['on','On']]));
+    }
+  };
   const initialPreferences=structuredClone(preferences);
   const sessionSettings=(i:number)=>options.dsh&&i===3?{...preferences[i],modes:null}:preferences[i];
   const sampleWithSettings=(i:number)=>{
@@ -136,28 +295,34 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       update('tool_call',{toolCallId:'dsh-read',title:'read',kind:'other',status:'in_progress'}),
       update('tool_call_update',{toolCallId:'dsh-read',status:'completed'}),
       update('agent_message_chunk',text('KHOR_DSH_PREVIEW_VERIFIED')),
+      {kind:'turn',stop:'EndTurn'},
     ];
-    const source=sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
+    const claudeCode=options.claudeCode&&i===0;
+    const source=claudeCode?providerSample("claude"):sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0&&!claudeCode?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
   let frames = ids.map((_, i) => sampleWithSettings(i));
   const historyStats={pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
   const makeCanonical = () => canonicalChatFixture({pageSize:options.pageSize??128,ids: ids.slice(0, 4),
     takeFrames: (id: string) => {
       const index = ids.indexOf(id);
-      return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index));
+      return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index))
+        .map(frame => frame.kind === "note" && frame.at_ms === undefined ? { ...frame, at_ms: Date.now() } : frame);
     },
-    onOpen: (id: string) => {const index = ids.indexOf(id);if (index === 2 && generation[index] === 0) run(index);},
+    onOpen: (id: string) => {const index = ids.indexOf(id);if (index === 2 && generation[index] === 0) run(index, "claude");},
   });
   let canonical = makeCanonical();
   const streaming = new Set<number>();
   const generation = ids.map(() => 0);
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  const initialKhorUpdates = [
+  const khorReplay = [
     { sessionUpdate: "agent_thought_chunk", ...text("先查看网络中的设备，再读取目标机器的会话。") },
-    { sessionUpdate: "tool_call", toolCallId: "khor-devices", title: "mcp__khor__devices", kind: "read", status: "completed", rawInput: {}, content: [{ type: "content", content: { type: "text", text: "验收环境 · online\n临时测试设备 · online" } }] },
-    { sessionUpdate: "tool_call", toolCallId: "khor-sessions", title: "mcp__khor__sessions", kind: "read", status: "completed", rawInput: { machine: "临时测试设备" }, content: [{ type: "content", content: { type: "text", text: "fixture-session · idle" } }] },
-    { sessionUpdate: "agent_message_chunk", ...text("**网络检查完成**。两台设备在线，目标机器有一个空闲会话。\n\n这是隔离示例，不连接实际设备或执行命令。") },
-  ].map((u) => JSON.stringify(u));
-  let khorUpdates = [...initialKhorUpdates];
+    { sessionUpdate: "tool_call", toolCallId: "khor-devices", title: "mcp__khor__devices", kind: "read", status: "in_progress", rawInput: {} },
+    { sessionUpdate: "tool_call_update", toolCallId: "khor-devices", status: "completed", content: [output("验收环境 · online\n临时测试设备 · online")] },
+    { sessionUpdate: "tool_call", toolCallId: "khor-sessions", title: "mcp__khor__sessions", kind: "read", status: "in_progress", rawInput: { machine: "临时测试设备" } },
+    { sessionUpdate: "tool_call_update", toolCallId: "khor-sessions", status: "completed", content: [output("fixture-session · idle")] },
+    { sessionUpdate: "agent_message_chunk", ...text("**网络检查完成**。两台设备在线，目标机器有一个空闲会话。") },
+    { sessionUpdate: "agent_message_chunk", ...text("\n\n这是隔离示例，不连接实际设备或执行命令。") },
+  ].map(event => JSON.stringify(event));
+  let khorUpdates = [...khorReplay];
   const account = { id: "fixture", name: "示例模型账户", home: device.id, home_name: device.name, provider: "anthropic", default_model: "claude-sonnet-4-6", configured: true, base_url: null, auth_type: "api_key" };
   const modelAccounts = [account,...quota.filter(row=>['deepseek','openrouter'].includes(row.reading.provider)).map(row=>({
     ...account,id:row.reading.account,name:row.reading.name,home:row.reading.home,home_name:row.home_name,
@@ -165,6 +330,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
   }))];
   let modelConfig = { home: device.id, account: account.id, model: account.default_model, options:{thought_level:"medium",auto_compaction:true} };
   let khorRunning=false,khorPrompt='看看网络里的设备与会话。';
+  let khorEpoch=0,khorStartedAt=Date.now()-2000,khorEndedAt=Date.now(),khorModel=modelConfig.model;
   let khorApproval:{id:string;tool:string;arguments:string}|null=null;
   const khorAnswers:unknown[]=[];
   let jobCounter = 0;
@@ -194,9 +360,30 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     }
     const p = body.payload ?? {};
     const models = labModels(modelAccounts.find(account=>account.id===(p.account??modelConfig.account))?.provider??'anthropic');
-    if(body.action==='prompt'){attachmentEvents.push({operation:'khor_prompt',session:p.session,text:p.text,machine:body.machine});khorRunning=true;khorPrompt=String(p.text);later(()=>{khorRunning=false;},10000);return view();}
-    if(body.action==='stop'){khorRunning=false;khorApproval=null;return view();}
-    if(body.action==='answer'&&p.run==='khor-preview-run'&&p.ask===khorApproval?.id){khorAnswers.push({ask:p.ask,allow:p.allow});khorApproval=null;khorRunning=false;return view();}
+    if(body.action==='history'&&p.run==='khor-preview-run'){
+      const id=`gui/lab-khor-history-${khorEpoch}-${khorUpdates.length}`;
+      if(!snapshotReaders.has(id)){
+        const snapshot: Frame[] = [
+          {...update('user_message_chunk',text(khorPrompt)),at_ms:khorStartedAt},
+          ...khorUpdates.map(receipt=>({kind:'note',update:{update:JSON.parse(receipt)}})),
+          ...(!khorRunning ? [{kind:'turn',stop:'EndTurn',at_ms:khorEndedAt}] : []),
+        ];
+        snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>snapshot.splice(0)}));
+      }
+      return view({id,binding:'import-fixture:'+id});
+    }
+    if(body.action==='prompt'){
+      attachmentEvents.push({operation:'khor_prompt',session:p.session,text:p.text,machine:body.machine});
+      const epoch=++khorEpoch;
+      khorStartedAt=Date.now();khorRunning=true;khorModel=modelConfig.model;khorPrompt=String(p.text);khorUpdates=[];
+      khorReplay.forEach((event,index)=>later(()=>{
+        if(epoch===khorEpoch)khorUpdates.push(event);
+      },200+index*850));
+      later(()=>{if(epoch===khorEpoch){khorRunning=false;khorEndedAt=Date.now();}},200+khorReplay.length*850);
+      return view();
+    }
+    if(body.action==='stop'){khorEpoch++;khorRunning=false;khorEndedAt=Date.now();khorApproval=null;return view();}
+    if(body.action==='answer'&&p.run==='khor-preview-run'&&p.ask===khorApproval?.id){khorAnswers.push({ask:p.ask,allow:p.allow});khorApproval=null;khorRunning=false;khorEndedAt=Date.now();return view();}
     if (body.action === "configure") { modelConfig = { home: body.machine, account: p.account, model: p.model,options:{thought_level:"medium",auto_compaction:true} }; return view(); }
     if (body.action !== "manage") return view();
     if (p.operation === "children") {
@@ -282,21 +469,40 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     enabled:row=>{try{return JSON.parse(readSetting('khor.notification-preferences')??'{}').preferences?.[JSON.stringify([row.execution_home,row.id])]!==false;}catch{return true;}},
   });
   const khorReceipt = () => ({ id: "khor-preview-run", at_ms: previewAt, from: device.name, from_me: true, to: [], text: null, files: null, note: null, unknown: null, retracted: false,
-    command: { id: "khor-preview-run", line: khorPrompt, owner: device.id, owner_name: device.name, status: khorApproval ? "blocked" : khorRunning ? "running" : "done", started_at_ms: Date.now() - 2000, ended_at_ms: khorRunning ? null : Date.now(), stdout: "", stderr: "", data_json: null, session: null, error: null,
-      agent: { model: "fixture-model", approval: khorApproval, updated_at_ms: 100, updates: khorUpdates, updates_truncated: false } } });
+    command: { id: "khor-preview-run", line: khorPrompt, owner: device.id, owner_name: device.name, status: khorApproval ? "blocked" : khorRunning ? "running" : "done", started_at_ms: khorStartedAt, ended_at_ms: khorRunning ? null : khorEndedAt, stdout: "", stderr: "", data_json: null, session: null, error: null,
+      agent: { model: khorModel, approval: khorApproval, updated_at_ms: 100, updates: khorUpdates, updates_truncated: false } } });
   const later = (fn: () => void, ms: number) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms); timers.add(timer);
   };
-  function run(index: number, message = "这是上游组件的流式回复。思考、工具结果与正文分别呈现，界面使用同一套组件和图标。") {
+  function run(index: number, provider?: Provider) {
     if (streaming.has(index)) return;
     streaming.add(index); frames[index].push({ kind: "turning" });
     const revision = ++generation[index];
     const publish = (frame: Frame) => { if (generation[index] === revision) frames[index].push(frame); };
+    const finish = () => {
+      if (generation[index] !== revision) return;
+      publish({ kind: "turn", stop: "EndTurn", at_ms: Date.now() });
+      streaming.delete(index);
+    };
+    if (provider) {
+      const streamText = index === 2;
+      const steps = providerTurn(provider, `${provider}-${revision}-`, streamText);
+      let at = 300;
+      for (const frame of steps) {
+        later(() => publish(frame), at);
+        const type = frame.update.update.sessionUpdate;
+        // Give each running tool a visible interval between streamed text chunks.
+        at += streamText && type === "tool_call" ? 850 : streamText && type === "agent_message_chunk" ? 180 : 420;
+      }
+      later(finish, at);
+      return;
+    }
     const thought = ["先检查输入。", "\n确认消息、思考与工具调用各自的状态。", "\n使用上游的文字与展开方式，不替换成应用诊断图标。"];
     thought.forEach((part, i) => later(() => publish(update("agent_thought_chunk", text(part))), 300 + i * 650));
+    const message = "收到。这是验收环境的示例回复，没有调用模型或执行命令。你可以展开上面的工具调用，检查输出与复制按钮。";
     const chunks = message.match(/.{1,5}/gu) ?? [];
     chunks.forEach((part, i) => later(() => publish(update("agent_message_chunk", text(part))), 2500 + i * 180));
-    later(() => { if (generation[index] !== revision) return; frames[index].push({ kind: "turn", stop: "EndTurn" }); streaming.delete(index); }, 2800 + chunks.length * 180);
+    later(finish, 2800 + chunks.length * 180);
   }
   const appUpdate: Omit<AppUpdateStatus, "received" | "total"> & {received:number;total:number|null} = {source:'direct',phase:'idle',current:'0.2.0',built_from:null,source_commit:null,available:null,
     notes:'',received:0,total:null,checked_at:null,failure:null,retry:undefined,blocked:[],companions:[],restart_required:false,
@@ -314,18 +520,18 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     request(path: string, body: Record<string, any> = {}): unknown {
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
-        if(reply.kind==='imported'&&!importReaders.has(reply.id)){
+        if(reply.kind==='imported'&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
           importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
-          importReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+          snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
         return reply;
       }
-      if(importReaders.has(String(body.id))){
+      if(snapshotReaders.has(String(body.id))){
         const id=String(body.id);
         if(path==='session_content')return {kind:'available',binding:'import-fixture:'+id,following:false,capture:null};
         if(path==='chat_say'){importFrames.get(id)?.push(update('user_message_chunk',text(String(body.text))),update('agent_message_chunk',text('此回复只属于新分支。')));return null;}
-        const projected=importReaders.get(id)!.answer(path,body);
+        const projected=snapshotReaders.get(id)!.answer(path,body);
         if(projected){try{return structuredClone(projected.value);}finally{projected.finish?.();}}
       }
       if(path==='__ai_preview/import-calls')return imports.calls;
@@ -350,7 +556,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           modelConfig={home:device.id,account:account.id,model:account.default_model,options:{thought_level:"medium",auto_compaction:true}};
           frames = ids.map((_, i) => sampleWithSettings(i));
           canonical = makeCanonical();
-          khorUpdates = [...initialKhorUpdates];
+          khorStartedAt=Date.now()-2000;khorEndedAt=Date.now();khorModel=modelConfig.model;khorUpdates = [...khorReplay];
         return true;
       }
       if(path==='__ai_preview/poll-mode'){pollMode=String(body.mode??'ok');return pollMode;}
@@ -444,7 +650,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "__ai_preview/history-stats":answer=historyStats;break;
           case "__ai_preview/notification-ready":answer=notices.ready;break;
           case "__ai_preview/notification":answer=notices.trigger(body.burst===true);break;
-          case "__ai_preview/khor-approval":khorRunning=body.pending!==false;khorApproval=body.pending===false?null:{id:`approval-${++jobCounter}`,tool:"close",arguments:JSON.stringify({session:"fixture-session",machine:"临时测试设备"})};answer=khorApproval;break;
+          case "__ai_preview/khor-approval":khorEpoch++;khorRunning=body.pending!==false;khorApproval=body.pending===false?null:{id:`approval-${++jobCounter}`,tool:"close",arguments:JSON.stringify({session:"fixture-session",machine:"临时测试设备"})};answer=khorApproval;break;
           case "__ai_preview/khor-long": khorUpdates = [...initialKhorUpdates, JSON.stringify({ sessionUpdate: "agent_message_chunk", ...text(String(body.text ?? "")) })]; answer = true; break;
           case "__ai_preview/khor-answers":answer=khorAnswers;break;
           case "__ai_preview/acp": frames[index].push(...(Array.isArray(body.frames)?body.frames:[]));answer=true;break;
@@ -457,7 +663,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
               applySetting(()=>{
                 if(!refused){const payload=body.payload??{};
                   if(body.operation==='set_mode')preferences[index].modes.currentModeId=String(payload.mode);
-                  else{const option=preferences[index].options.find(option=>option.id===payload.option);if(option)(option as {currentValue:unknown}).currentValue=payload.value;if(payload.option==='model')preferences[index].model=String(payload.value);}
+                  else applyOption(index,payload.option,payload.value);
                   frames[index].push({kind:'settings',settings:structuredClone(sessionSettings(index))});
                 }
                 frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:null,error:refused?'setting-refused':null});
@@ -481,9 +687,9 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
             answer = [...editorRevisions.values()]; break;
           }
           case "sessions": {
-            const rows: SessionRow[] = ids.map((id, i) => ({id, kind: i === 4 ? 'broadcast' : 'gui', title: options.longHistory&&i===0?'长对话历史 · 240轮':options.dsh&&i===3?'DeepSeek Harness · 文件校验':titles[i],
+            const rows: SessionRow[] = ids.map((id, i) => ({id, kind: i === 4 ? 'broadcast' : 'gui', title: options.longHistory&&i===0?'长对话历史 · 240轮':options.dsh&&i===3?'DeepSeek Harness · 文件校验':options.claudeCode&&i===0?'Claude Code · 工具与测试':titles[i],
               activity: [], observation_owner: options.notices||options.noticeBurst?null:device.id, content_locator: null, imported: false, quiet: false,
-              word: streaming.has(i)||i===2 ? 'busy' : i===1 ? 'blocked' : 'idle', at_ms: previewAt-i*45_000, unread:i===1 ? 3 : 0, source: null, pinned:i===0,
+              word: streaming.has(i) ? 'busy' : i===1 ? 'blocked' : 'idle', at_ms: previewAt-i*45_000, unread:i===1 ? 3 : 0, source: null, pinned:i===0,
               stale: false, category: i === 4 ? 'khor' : i === 3 ? options.dsh?'dsh':'codex' : 'claude', group: '', face: devices[i%Math.max(1,devices.length)]?.face??null,
               hosted: true, can_control: true, attachable: false, dead: false, last: '隔离示例 · 不连接真实智能体',
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
@@ -514,7 +720,13 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case 'sync_now': answer = []; break;
           case 'day_strips': case 'page_icons': answer = {}; break;
           case 'face_here': break;
-          case "devices": answer = devices; break;
+          case "devices": answer = [...devices].sort((a, b) => Number(b.pinned) - Number(a.pinned)); break;
+          case "pin_device": {
+            const row = devices.find(device => device.name === body.machine);
+            if (!row) throw new FixtureRefusal('Machine not found');
+            row.pinned = body.on === true;
+            break;
+          }
           case "pending_list": answer = {rows:[],holds:false} satisfies Waiting; break;
           case "machine_log": answer = { messages: [khorReceipt()], broken: 0 }; break;
           case "khor_agent": answer = agentAction(body); break;
@@ -523,13 +735,32 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "chat_set_mode": applySetting(()=>{preferences[index].modes.currentModeId=String(body.mode);frames[index].push({kind:'settings',settings:structuredClone(preferences[index])});});break;
           case "chat_set_option": {
             applySetting(()=>{
-            const option=preferences[index].options.find(o=>o.id===body.option);
-            if(option)(option as {currentValue:unknown}).currentValue=body.value;
-            if(body.option==='model')preferences[index].model=String(body.value);
+            applyOption(index,body.option,body.value);
             frames[index].push({kind:'settings',settings:structuredClone(preferences[index])});});break;
           }
           case "chat_answer": later(() => frames[index].push({ kind: "answered", ask: body.ask, option: body.option }, update("agent_message_chunk", text(body.option === "deny" ? "已取消。这次预览没有执行任何系统操作。" : "已确认。此处仅演示确认状态，不执行系统操作。"))), 900); break;
-          case "chat_say": sentPrompts.push(structuredClone(body));if(typeof body.token==='string')frames[index].push({kind:'send_committed',token:body.token});run(index, "收到。这是验收环境的示例回复，没有调用模型或执行命令。你可以展开上面的工具调用，检查输出与复制按钮。"); break;
+          case "chat_say": {
+            sentPrompts.push(structuredClone(body));
+            const provider = index === 3 && !options.dsh ? "codex"
+              : index === 2 || (index === 0 && options.claudeCode) ? "claude" : undefined;
+            if (provider && !streaming.has(index)) {
+              const prompt = String(body.text ?? "");
+              frames[index].push(update("user_message_chunk", text(prompt)));
+              for (const [mimeType, data] of body.images ?? []) {
+                frames[index].push(update("user_message_chunk", { content: { type: "image", mimeType, data } }));
+              }
+              for (const [name, content] of body.files ?? []) {
+                frames[index].push(update("user_message_chunk", { content: { type: "resource", resource: { uri: `file://${name}`, text: content } } }));
+              }
+              if (typeof body.token === "string") frames[index].push({
+                kind: "prompt_recorded", turn: `${provider}-${generation[index] + 1}`, token: body.token,
+                start: 0, end: new TextEncoder().encode(prompt).length,
+              });
+            }
+            if (typeof body.token === "string") frames[index].push({ kind: "send_committed", token: body.token });
+            run(index, provider);
+            break;
+          }
           case "chat_stop": generation[index]++; streaming.delete(index); frames[index].push({ kind: "turn", stop: "Cancelled" }); break;
           // Explicit no-PIN fixture facts; a failed read never unlocks production.
           case "lock_state": answer = {on: false, has_pin: false, timeout_min: 0, timeouts: [0, 1, 5, 15, 60], pin_min: 6, system_door: false}; break;

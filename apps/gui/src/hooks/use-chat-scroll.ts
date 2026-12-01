@@ -12,7 +12,7 @@ const atBottom = (el: HTMLDivElement) => bottomOf(el) - scrollOffset(el) <= BOTT
 /** One scroll owner for streaming, disclosures, and viewport changes.
  * Layout-driven scroll events must not be mistaken for a reader leaving the tail.
  */
-export function useChatScroll(revision: unknown) {
+export function useChatScroll(revision: unknown, virtual = false) {
   const scroller = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null);
   const following = useRef(true), readingLatest = useRef(true), anchor = useRef<Anchor | null>(null);
   const layoutFrame = useRef(0), readerUntil = useRef(0), positionRevision = useRef(0);
@@ -26,9 +26,10 @@ export function useChatScroll(revision: unknown) {
     const el = scroller.current, body = column.current;
     if (!el || !body) return;
     const top = el.getBoundingClientRect().top;
-    const node = [...body.children].find((child) => child.getBoundingClientRect().bottom > top);
+    const nodes = virtual ? body.querySelectorAll("[data-virtual-list] > [data-index]") : body.children;
+    const node = [...nodes].find(child => child.getBoundingClientRect().bottom > top);
     anchor.current = node ? { node, top: node.getBoundingClientRect().top - top } : null;
-  }, []);
+  }, [virtual]);
   const releaseLayout = useCallback(() => {
     cancelAnimationFrame(layoutFrame.current);
     layoutFrame.current = 0;
@@ -180,8 +181,14 @@ export function useChatScroll(revision: unknown) {
     const focus = document.activeElement;
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));
+    const resized = el.scrollHeight !== position.current.height || el.clientHeight !== position.current.viewport;
+    if (virtual && !resized && !following.current && !composerOwnsLayout && atBottom(el) && scrollOffset(el) > position.current.top) {
+      releaseLayout();
+      readPosition();
+      return;
+    }
     // Native caret restoration can outlive composer focus; BODY is not a reader action.
-    if (composerOwnsLayout || layoutFrame.current || (following.current && performance.now() < layoutUntil.current) || el.scrollHeight !== position.current.height || el.clientHeight !== position.current.viewport) {
+    if (composerOwnsLayout || layoutFrame.current || ((virtual || following.current) && performance.now() < layoutUntil.current) || resized) {
       sync();
       return;
     }
@@ -189,7 +196,7 @@ export function useChatScroll(revision: unknown) {
   };
   const captureDisclosure = (event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
-    const button = event.target.closest('[data-slot="trace-collapsible-trigger"], [data-diff-expand]');
+    const button = event.target.closest('[data-slot="trace-collapsible-trigger"], [data-diff-expand], [data-chat-older-tools]');
     const el = scroller.current;
     if (!button || !el) return;
     const node = button.matches("[data-diff-expand]")

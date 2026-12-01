@@ -124,6 +124,7 @@ const LIVE = {
   attach: fit(1.19, 0.98, 13.22), // round
   // Fitted on the larger of its two states: upright, pinned, it is taller.
   pin: fit(2.87, 1.84, 11.29), // round
+  bookmark: fit(1.2, 1.2, 13.6),
   terminal: reshare(fit(2.45, 2.56, 11.1), PLAIN, LIGHT),
   chat: fit(1.6, 2.3, 12.8),
   // The deck's two (icon-a, 2026-10-09), computed rather than scanned: a
@@ -497,6 +498,23 @@ export function IconAppearance({ className }: IconProps) {
       <path data-body d="M12 5.8a6.2 6.2 0 0 1 0 12.4Z" />
     </RailGlyph>
   );
+}
+
+// A compact, unfilled family for the permission picker. The glyph seat
+// supplies the size for both the toolbar and the menu.
+const permissionMarks = {
+  ask: <path d="M5.9 7V4.4a1 1 0 0 1 2 0v2.3-3.9a1 1 0 0 1 2 0v3.9-3a1 1 0 0 1 2 0v3.5-1.6a1 1 0 0 1 2 0v3.6c0 3.3-1.7 5-4.5 5-1.9 0-3.1-.8-4.2-2.3L2.4 8.3c-.7-1 .6-2.1 1.4-1.4l2.1 1.7Z"/>,
+  plan: <><rect x="3" y="1.8" width="10" height="12.4" rx="1.8"/><path d="M5.4 5.5h5.2m-5.2 3h4m-4 3H8"/></>,
+  workspace: <path d="M1.5 5V3.9c0-.8.6-1.4 1.4-1.4h3l1.6 1.9h5.2c1 0 1.8.7 1.8 1.6v5.8c0 .9-.7 1.7-1.6 1.7H3.1c-.9 0-1.6-.8-1.6-1.7Z"/>,
+  edit: <><path d="M8 2.1H3.8c-.9 0-1.6.7-1.6 1.6v8.5c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6v-4"/><path d="m6.2 10 .6-2.5 5.7-5.7 1.8 1.8-5.7 5.8Z"/></>,
+  review: <><circle cx="8" cy="8" r="6.5"/><path d="m4.7 6 2 2-2 2m3.7.2h2.3"/></>,
+  full: <><path d="m8 1.5 5.8 2.1v4.1c0 3.2-2.1 5.4-5.8 6.8-3.7-1.4-5.8-3.6-5.8-6.8V3.6Z"/><path d="M8 4.8v3.8m0 2.3v.1"/></>,
+  deny: <><circle cx="8" cy="8" r="6.4"/><path d="m4 12 8-8"/></>,
+  custom: <><path d="M2 4h5m3.5 0H14M2 8h1.5M7 8h7M2 12h6m3.5 0H14"/><circle cx="8.6" cy="4" r="1.4"/><circle cx="5.2" cy="8" r="1.4"/><circle cx="9.7" cy="12" r="1.4"/></>,
+};
+export function IconPermission({symbol}: {symbol:keyof typeof permissionMarks}){
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={STROKE.line*16}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{permissionMarks[symbol]}</svg>;
 }
 
 /** 安全 = a shield. The plate a lock hangs on everywhere else, and the
@@ -939,6 +957,12 @@ export function IconPin({ className, pinned = false }: IconProps & { pinned?: bo
       </g>
     </Mark>
   );
+}
+
+export function IconBookmark({ className, marked = false }: IconProps & { marked?: boolean }) {
+  return <Mark className={className} live={LIVE.bookmark}>
+    <path fill={marked ? "currentColor" : "none"} d="M4.5 3.8c0-.7.5-1.3 1.2-1.3h4.6c.7 0 1.2.6 1.2 1.3v9.7L8 11.1l-3.5 2.4Z"/>
+  </Mark>;
 }
 
 /**

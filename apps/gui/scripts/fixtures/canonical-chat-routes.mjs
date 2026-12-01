@@ -39,11 +39,13 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
       // These five source facts are explicit in these scenarios. Original SDK
       // payloads stay untouched; real paintHistory performs all body folding.
       if (frame.kind === 'note' && BODY_NOTES.has(frame.update?.update?.sessionUpdate)) {
-        state.entries.push({key: `${state.entries.length}:0`, starts_message: false, record: null, frame});
+        state.entries.push({key: `${state.entries.length}:0`, starts_message: false, record: null, at_ms: frame.at_ms, frame});
         state.pending.push(PROMOTED_NOTES.has(frame.update.update.sessionUpdate)?{kind:'content_changed'}:frame);
       } else {
-        if (frame.kind === 'turn') state.entries.push({key: `${state.entries.length}:0`, starts_message: true, record: null, frame});
-        state.pending.push(frame);
+        if (frame.kind === 'turn' || frame.kind === 'prompt_recorded') {
+          state.entries.push({key: `${state.entries.length}:0`, starts_message: frame.kind === 'turn', record: null, at_ms: frame.at_ms, frame});
+        }
+        state.pending.push(frame.kind === 'prompt_recorded' ? {kind: 'content_changed'} : frame);
       }
     }
     return state;
@@ -88,6 +90,8 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
       const state = scenario(args.id);
       if (state.binding !== args.binding) throw new Error('fixture binding differs');
       if (command === 'history_begin') {
+        // A read-only snapshot can open history without a live attachment.
+        if (!state.opened) flush(args.id);
         const request = key();reads.set(request, {id: args.id, binding: args.binding, claimed: false, stopped: false});return {value: request};
       }
       const read = reads.get(args.requestKey);

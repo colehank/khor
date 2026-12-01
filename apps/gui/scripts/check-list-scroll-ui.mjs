@@ -12,17 +12,31 @@ const out = join(process.env.RUNNER_TEMP || tmpdir(), 'khor-list-scroll-evidence
 mkdirSync(out, {recursive: true});
 writeFileSync(join(fixture, 'index.html'), '<html data-narrow data-theme="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><div id="root"></div><script type="module" src="./probe.tsx"></script></html>');
 writeFileSync(join(fixture, 'probe.tsx'), `
-import React from 'react';import {createRoot} from 'react-dom/client';
+import React,{useState} from 'react';import {flushSync} from 'react-dom';import {createRoot} from 'react-dom/client';
 import {ListPane} from '/src/components/ListPane';import {SideList} from '/src/components/SideList';
 import {TooltipProvider} from '/src/components/ui/tooltip';import {band,followScrollEdge} from '/src/lib/scroll-edge';
 import '/src/styles/tokens.css';import '/src/styles/app.css';
 window.refreshes=0;window.actions=[];followScrollEdge();
-const rows=Array.from({length:50},(_,i)=>({id:'session-'+i,group:i<8?'pin':'',pinned:i<8,face:{art:<span>k</span>},title:'Session '+i,sub:'Latest message '+i,find:'Session '+i,
+const virtual=new URLSearchParams(location.search).has("virtual");
+const rows=Array.from({length:virtual?1000:50},(_,i)=>({id:'session-'+i,group:i<8?'pin':'',pinned:i<8,face:{art:<span>k</span>},title:'Session '+i,sub:'Latest message '+i,find:'Session '+i,
 menu:[{key:'pin',label:'置顶',run:()=>window.actions.push('pin')},{key:'delete',label:'删除',destructive:true,run:()=>window.actions.push('delete')}],onOpen:()=>{}}));
-createRoot(document.getElementById('root')).render(<TooltipProvider><div data-nav-host data-nav-shown className="relative flex h-screen flex-col overflow-hidden">
+function Probe(){
+const [items,setItems]=useState(rows);
+const [query,setQuery]=useState('');
+window.moveRow=(id,index,pinned=false)=>flushSync(()=>setItems(current=>{
+  const row=current.find(row=>row.id===id);
+  const next=current.filter(row=>row.id!==id);
+  next.splice(index,0,pinned?{...row,group:'pin',pinned}:row);
+  return next;
+}));
+window.filterList=setQuery;
+window.refreshRow=id=>setItems(current=>current.map(row=>row.id===id?{...row,sub:'Updated reading'}:row));
+return <TooltipProvider><div data-nav-host data-nav-shown className="relative flex h-screen flex-col overflow-hidden">
 <div ref={band} data-band data-side-l0 className="flex h-20 flex-none items-center px-page text-title">会话</div>
-<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ListPane mark="data-list" name="Sessions" pane={null} narrow onRefresh={async()=>{window.refreshes++;}}><SideList rows={rows} label={group=>group==='pin'?'置顶':'最近'}/></ListPane></div>
-</div></TooltipProvider>);
+<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ListPane mark="data-list" name="Sessions" pane={null} narrow onRefresh={async()=>{window.refreshes++;}}><SideList virtual={virtual} rows={items} query={query} label={group=>group==='pin'?'置顶':'最近'}/></ListPane></div>
+</div></TooltipProvider>;
+}
+createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 
 let server, browser;
@@ -90,6 +104,127 @@ try {
     await touch('touchend', 200, 360);
     await page.waitForFunction(() => window.refreshes === 1 && !document.querySelector('[data-pull-host]'));
     assert.deepEqual(await geometry(), before);
+    const returnTop = portBox.locator('[data-scroll-to-top]');
+    assert.equal(await returnTop.count(), 0, 'return to top stays hidden near the start');
+    await portBox.evaluate(el => {
+      el.scrollTop = el.clientHeight * 2;
+      const other = document.createElement('div');
+      other.dataset.otherScroll = '';
+      other.style.cssText = 'position:fixed;left:-200px;top:0;width:120px;height:80px;overflow:auto;pointer-events:none';
+      other.innerHTML = '<div style="height:400px"></div>';
+      document.body.append(other);
+      other.scrollTop = 100;
+    });
+    await returnTop.waitFor();
+    const measureReturn = () => returnTop.evaluate(async button => {
+      await new Promise(requestAnimationFrame);
+      await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
+      const style = getComputedStyle(button);
+      const glyph = getComputedStyle(button.querySelector('svg')).stroke;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', {willReadFrequently:true});
+      const pixel = (...layers) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const color of layers) {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      };
+      const luminance = rgb => rgb.slice(0, 3).map(value => value / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+      const contrasts = ['black', 'white'].map(backdrop => {
+        const surface = luminance(pixel(backdrop, style.backgroundColor));
+        const ink = luminance(pixel(backdrop, style.backgroundColor, glyph));
+        return (Math.max(ink, surface) + .05) / (Math.min(ink, surface) + .05);
+      });
+      return {
+        alpha: pixel(style.backgroundColor)[3] / 255,
+        rim: pixel(getComputedStyle(button, '::before').backgroundColor)[3],
+        contrast: Math.min(...contrasts),
+        blur: style.backdropFilter || style.webkitBackdropFilter,
+      };
+    });
+    for (const [theme, alpha] of [['light', .92], ['dark', .88]]) {
+      await page.evaluate(scheme => { document.documentElement.dataset.theme = scheme; }, theme);
+      const material = await measureReturn();
+      assert(Math.abs(material.alpha - alpha) < 1 / 255, `${theme} scrolling control uses dense glass: ${JSON.stringify(material)}`);
+      assert(material.rim > 0 && material.contrast >= 4.5, `${theme} rim and arrow must stay legible: ${JSON.stringify(material)}`);
+    }
+    if (name === 'chromium') {
+      const media = await page.context().newCDPSession(page);
+      await media.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+      const solid = await measureReturn();
+      assert.equal(solid.alpha, 1, 'reduced transparency draws a solid scrolling control');
+      assert.equal(solid.blur, 'none');
+      await media.send('Emulation.setEmulatedMedia', {features:[]});
+      await media.detach();
+    }
+    assert.equal(await page.locator('[data-other-scroll]').evaluate(el => el.scrollTop), 100, 'the independent scrollport starts away from the top');
+    const buttonBox = await returnTop.boundingBox();
+    const viewportBox = await portBox.boundingBox();
+    assert(buttonBox.y >= viewportBox.y && buttonBox.y + buttonBox.height < viewportBox.y + viewportBox.height,
+      'the return control floats inside its scrollport');
+    assert.deepEqual(await geometry(), before, 'revealing the control does not change the list height');
+    await returnTop.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-pane-body]').scrollTop === 0);
+    await returnTop.waitFor({state:'detached'});
+    assert.equal(await page.locator('[data-other-scroll]').evaluate(el => el.scrollTop), 100, 'the other scrollport keeps its place');
+    assert.equal(await portBox.evaluate(el => document.activeElement === el), true, 'keyboard focus returns to the list');
+    await page.goto(`http://127.0.0.1:${port}/${basename(fixture)}/index.html?virtual`);
+    await page.locator('[data-side-row="session-0"] [data-side-open]').focus();
+    assert(await page.locator('[data-side-row]').count() < 40, 'the long side list only mounts nearby rows');
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-999');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-998');
+    await page.keyboard.press('Home');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-side-group="pin"]'));
+    assert(await page.locator('[data-side-row]').count() < 40, 'jumping between the ends keeps the list virtual');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await portBox.evaluate(el => { el.scrollTop = 30_000; });
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-side-row]')]
+      .some(row => Number(row.dataset.sideRow.split('-').at(-1)) > 100));
+    const reading = await portBox.evaluate(el => {
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll('[data-side-row]')].find(row => row.getBoundingClientRect().bottom > top);
+      return row && { id: row.dataset.sideRow, offset: row.getBoundingClientRect().top - top };
+    });
+    assert(reading && Number(reading.id.split('-').at(-1)) > 100, 'scrolled into the middle of the collection');
+    const readingRow = page.locator(`[data-side-row="${reading.id}"]`);
+    const waitForAnchor = async () => {
+      try {
+        await page.waitForFunction(({id, offset}) => {
+          const el = document.querySelector('[data-pane-body]');
+          const row = el?.querySelector(`[data-side-row="${id}"]`);
+          return row && Math.abs(row.getBoundingClientRect().top - el.getBoundingClientRect().top - offset) < 2;
+        }, reading);
+      } catch (error) {
+        const current = await portBox.evaluate((el, id) => {
+          const row = el.querySelector(`[data-side-row="${id}"]`);
+          return { scroll: el.scrollTop, offset: row && row.getBoundingClientRect().top - el.getBoundingClientRect().top };
+        }, reading.id);
+        throw new Error(`Reading position moved from ${JSON.stringify(reading)} to ${JSON.stringify(current)}`, { cause: error });
+      }
+    };
+    await page.evaluate(id => window.refreshRow(id), reading.id);
+    await readingRow.getByText('Updated reading').waitFor();
+    await waitForAnchor();
+    await page.evaluate(() => window.moveRow('session-900', 10));
+    await waitForAnchor();
+    await page.evaluate(() => window.moveRow('session-10', 0, true));
+    await waitForAnchor();
+    const readingButton = readingRow.locator('[data-side-open]');
+    await readingButton.focus();
+    await page.evaluate(id => window.filterList(id.replace('session-', 'Session ')), reading.id);
+    await page.waitForFunction(() => document.querySelectorAll('[data-side-row]').length === 1);
+    assert.equal(await readingButton.evaluate(el => el === document.activeElement), true, 'a still matching row retains focus when the list becomes short');
+    await page.evaluate(() => window.filterList(''));
+    await page.waitForFunction(() => document.querySelectorAll('[data-side-row]').length > 1);
+    assert.equal(await readingButton.evaluate(el => el === document.activeElement), true, 'clearing the filter retains the focused row');
     assert.deepEqual(errors, []);
     results.push({engine: name, syntheticTouchBoundary: true, geometry: before, realIphoneGesture: 'pending'});
     await browser.close(); browser = null;

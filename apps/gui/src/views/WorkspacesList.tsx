@@ -669,6 +669,7 @@ export function WorkspacesList({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SideList
+        virtual
         // Never read and nothing remembered: the rows' skeleton (V18).
         loading={!known}
         rows={side}

@@ -1,4 +1,4 @@
-import {keepComposeHeight,useComposeLayout} from '@/hooks/use-compose-layout';
+import {useComposeLayout} from '@/hooks/use-compose-layout';
 import {useComposeNavigation} from '@/components/SessionBar';
 /**
  * **The conversation's input: one glass capsule** (the redesign,
@@ -14,13 +14,13 @@ import {useComposeNavigation} from '@/components/SessionBar';
  * controls stand on the last line — bottom-aligned, so typing does not
  * walk them up the screen.
  *
- * A note to a machine (`MachineChat`) uses the same capsule with no mode
- * and no interrupt.
+ * Agent conversations use two rows: the writing or confirmation
+ * surface, then the controls. Machine notes keep the inline variant.
  */
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { IconChevronDown, IconChevronRight, IconChevronUp, IconPlus } from "@/components/icons";
+import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
 import { arc, ARC0, SPAN } from "@/components/Face";
 import { Switch } from "@/components/settings/Switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -30,6 +30,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -56,27 +58,33 @@ const TEXT_FLOOR_SEAT = 120;
  * there is text to send (`seatYields`) and the text would keep less
  * than `TEXT_FLOOR_SEAT` — on a 390 phone with the longest mode word.
  *
- * **No model is written inside the capsule** (the owner, 2026-10-03, on
- * a Codex session: 「这里不要显示这个model水印」). The model is the who
- * seat's panel's and its tooltip's. ⚠️ 墓碑: `WhoInline`, the agent's
- * mark and the model id before the mode wherever the capsule had room —
- * read as a watermark, and before usage was known it stood the same
- * mark twice side by side with the seat's.
+ * The stacked variant has a dedicated control row and does not need
+ * this width-based decision.
  */
 export function Composer({
   lead,
   children,
   trail,
   seatYields = false,
+  stacked = false,
+  attachments,
+  attachmentPreview,
+  confirmation,
+  floating,
 }: {
   lead?: ReactNode;
   children: ReactNode;
   trail?: ReactNode;
   seatYields?: boolean;
+  stacked?: boolean;
+  attachments?: ReactNode;
+  attachmentPreview?: ReactNode;
+  confirmation?: ReactNode;
+  floating?: ReactNode;
 }) {
   const cap = useRef<HTMLDivElement>(null);
   const composeNavigation=useComposeNavigation();
-  useComposeLayout(cap,composeNavigation);
+  useComposeLayout(cap,composeNavigation,stacked);
   const [seatGone, setSeatGone] = useState(false);
   const seatW = useRef(0);
   const measure = useRef(() => {});
@@ -88,9 +96,9 @@ export function Composer({
     const inner = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     const seat = el.querySelector<HTMLElement>("[data-composer-seat]");
     if (seat && seat.offsetWidth > 0) seatW.current = seat.offsetWidth;
-    // Everything but the text, as drawn now.
+    // Controls that take space beside the text.
     const others = [...el.children].filter(
-      (k): k is HTMLElement => k instanceof HTMLElement && !k.hasAttribute("data-composer-text") && k.offsetWidth > 0,
+      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && k.offsetWidth > 0,
     );
     const free = inner - others.reduce((n, k) => n + k.offsetWidth + gap, 0);
     // With the seat back in, what the text would keep.
@@ -98,53 +106,47 @@ export function Composer({
     const gone = seatYields && seatW.current > 0 && withSeat < TEXT_FLOOR_SEAT;
     if (gone !== seatGone) setSeatGone(gone);
   };
-  useLayoutEffect(() => measure.current());
+  useLayoutEffect(() => { if (!stacked) measure.current(); });
   useEffect(() => {
+    if (stacked) return;
     const el = cap.current;
     if (!el) return;
     const ro = new ResizeObserver(() => measure.current());
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  const capsule = (
+  }, [stacked]);
+  return (
     <div
       ref={cap}
       data-chat-box
       data-lab-compose-input={composeNavigation||undefined}
       data-seat-gone={seatGone || undefined}
-      className="glass flex min-h-composer min-w-0 flex-1 items-end gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden"
+      data-chat-compose-stacked={stacked || undefined}
+      className={cn("glass relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
+        stacked ? "flex-col items-stretch" : "items-end")}
     >
-      {lead}
-      {children}
-      {trail}
+      {!confirmation && attachmentPreview}
+      {stacked ? <>
+        <div className={confirmation ? "hidden" : "flex min-w-0 flex-col gap-xxs"}>
+          {attachments}
+          {children}
+        </div>
+        {confirmation && <div data-chat-turn-progress="confirmation"
+          className="max-h-[min(40dvh,var(--chat-box))] overflow-y-auto overscroll-contain px-in">{confirmation}</div>}
+        <div data-composer-actions className="flex min-w-0 items-center gap-xxs">
+          {lead}
+          <span className="min-w-0 flex-1"/>
+          {trail}
+        </div>
+      </> : <>{lead}{children}{trail}</>}
+      {floating}
     </div>
   );
-  return composeNavigation?<div data-session-compose-row className="relative flex min-w-0 flex-1 items-end gap-in">{capsule}<span data-lab-composer-session-slot/></div>:capsule;
 }
 
-/**
- * **The capsule's text grows with what is typed** (V05): as tall as its
- * lines, up to `--chat-box`, measured — `field-sizing` would say it in
- * CSS and the Mac app's WKWebView does not have it. The height is
- * cleared first, or a tall box would never shrink back. One rule for
- * every capsule (the agent conversation's, a machine's notes).
- */
-export function useGrowingText(box: React.RefObject<HTMLTextAreaElement | null>, ...deps: unknown[]) {
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    keepComposeHeight(el.closest<HTMLElement>("[data-chat-box]"), () => {
-      el.style.height = "auto";
-      el.style.height = `${el.scrollHeight}px`;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-}
-
-/** The text inside the capsule: no box of its own, one line as tall as
-    the seats beside it, growing to `--chat-box` (the caller measures). */
+/** The text starts at the controls' height and scrolls once it reaches its cap. */
 export const COMPOSER_TEXT =
-  "min-h-composer-item max-h-chat-box min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-1 py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
+  "min-h-composer-item min-w-0 resize-none self-center border-0 bg-transparent px-1 py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
 
 /** **A glyph-only seat names itself** (W-V7): its word as a tooltip,
     wrapped around whatever trigger it already is. */
@@ -240,110 +242,75 @@ export type ModeChoice = {
   fixed?: boolean;
 };
 
-/** **Each agent's ordinary mode**, the one that wears no warning ink:
-    claude's `default` (asks before changes) and codex's `workspace` (free
-    inside the workspace, asks past it — `codexagent::PRESETS`). Any
-    other mode is a session that will do more, or less, than usual. */
-export const ORDINARY_MODES = new Set(["default", "workspace"]);
+function permissionSymbol(mode: string) {
+  switch (mode) {
+    case 'per-tool':
+    case 'default': return 'ask';
+    case 'read-only': return 'ask';
+    case 'plan': return 'plan';
+    case 'workspace-write':
+    case 'workspace': return 'workspace';
+    case 'acceptEdits': return 'edit';
+    case 'agent':
+    case 'auto': return 'review';
+    case 'bypassPermissions':
+    case 'agent-full-access':
+    case 'full-access': return 'full';
+    case 'dontAsk': return 'deny';
+    default: return 'custom';
+  }
+}
 
-/**
- * **The permission mode, a word with a chevron, and its menu in place.**
- *
- * ⚠️ 墓碑: it was a `PopupButton` above the box — 「a choice among values
- * is a popup button」 (components/PopupButton, 2026-09-28: the system's
- * menu, never one of our own drawing). The owner's picture overrules that
- * here (2026-10-02, Gemini's input: the mode is a word inside the
- * capsule, opening a menu of its own), and the menu is our glass one:
- * each mode's name and its description under it, the current one chosen.
- *
- * Any mode but the ordinary one wears `state-blocked`, as the marker did.
- * `choices` absent: the agent reports a mode it does not offer to change
- * — the word alone, not a button.
- */
-export function ModeSeat({
-  current,
-  word,
-  choices,
-  onPick,
-}: {
+export function PermissionLabel({mode, children, note, compact = false}: {
+  mode: string; children: ReactNode; note?: string | null; compact?: boolean;
+}) {
+  return <span data-permission-label={mode} className="inline-grid min-w-0 max-w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-in gap-y-xxs">
+    <span aria-hidden="true" className="permission-glyph"><IconPermission symbol={permissionSymbol(mode)}/></span>
+    <span data-permission-title className={compact ? "truncate" : undefined}>{children}</span>
+    {note && <small className="col-start-2">{note}</small>}
+  </span>;
+}
+
+/** The composer shows the current mode. Agents that advertise choices also get a menu. */
+export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false}: {
   current: string;
   word: string;
+  currentNote?: string | null;
   choices?: ModeChoice[];
   onPick?: (id: string) => void;
+  disabled?: boolean;
 }) {
-  const ink = ORDINARY_MODES.has(current) ? "text-muted-foreground" : "text-state-blocked";
-  if (!choices || !onPick) {
-    return (
-      <span data-chat-mode data-mode-id={current} className={cn("flex h-composer-item flex-none items-center px-2.5 text-callout", ink)}>
-        {word}
-      </span>
+  const ink = permissionSymbol(current) === "full" ? "text-destructive" : "text-muted-foreground";
+  const label = <PermissionLabel mode={current} compact>{word}</PermissionLabel>;
+  const triggerClass = cn("composer-inline-trigger flex min-w-0 items-center text-callout", ink);
+  const accessibleName = gui.chat_access_current(word);
+  if (!choices?.some(choice=>!choice.fixed) || !onPick) {
+    if (currentNote) return (
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass}>{label}</button>
+        </PopoverTrigger>
+        <PopoverContent align="start" side="top" aria-label={word} className="text-callout">{currentNote}</PopoverContent>
+      </Popover>
     );
+    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-callout", ink)}>{label}</span>;
   }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          data-slot="button"
-          data-chat-mode-menu
-          data-glass-hit
-          data-mode-id={current}
-          aria-label={`${gui.chat_mode}: ${word}`}
-          className={cn(
-            "flex h-composer-item flex-none items-center gap-1 rounded-full ps-2.5 pe-1.5 text-callout whitespace-nowrap",
-            "data-[state=open]:glass-sel data-[state=open]:pe-2.5",
-            ink,
-          )}
-        >
-          {word}
-          <IconChevronDown className="size-affordance" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side="top"
-        align="end"
-        // Out to the capsule's own end and 10 above it: the seat stands 6
-        // in from its rim.
-        alignOffset={-6}
-        sideOffset={16}
-        data-chat-mode-list
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        className="w-(--mode-menu-w)"
-      >
-        {choices.map((m) =>
-          m.fixed ? (
-            <div
-              key={m.id}
-              data-mode-option={m.id}
-              data-mode-fixed
-              data-on={m.id === current || undefined}
-              className="glass-sel flex min-h-menu-item flex-col items-start justify-center gap-0.5 rounded-menu-item px-row py-1.5"
-            >
-              <span className="text-body">{m.name}</span>
-              {m.note && <span className="text-caption text-pretty text-muted-foreground">{m.note}</span>}
-            </div>
-          ) : (
-          <DropdownMenuItem
-            key={m.id}
-            data-mode-option={m.id}
-            data-on={m.id === current || undefined}
-            onSelect={() => onPick(m.id)}
-            // **A title and its note are one pair** (W-V14): 2 between
-            // them, 12 to the next pair; the chosen piece says chosen, so
-            // the title keeps its weight.
-            className={cn(
-              "flex-col items-start justify-center !gap-0.5 py-1.5",
-              m.id === current && "glass-sel",
-            )}
-          >
-            <span className="text-body">{m.name}</span>
-            {m.note && <span className="text-caption text-pretty text-muted-foreground">{m.note}</span>}
-          </DropdownMenuItem>
-          ),
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <button type="button" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
+        disabled={disabled} className={triggerClass}>{label}</button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list className="w-(--mode-menu-w)">
+      <DropdownMenuRadioGroup aria-label="执行权限" value={current} onValueChange={id=>{if(!disabled && id!==current)onPick(id);}}>
+        {visibleChoices.map(choice=><DropdownMenuRadioItem key={choice.id} value={choice.id} disabled={disabled || choice.fixed}
+          indicator="check" aria-label={choice.name} aria-description={choice.note ?? undefined} data-mode-option={choice.id} data-full-access={permissionSymbol(choice.id)==='full'||undefined} data-mode-fixed={choice.fixed || undefined}
+          data-on={choice.id===current || undefined} className="composer-lab-choice">
+          <PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>
+        </DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
 /** One of the agent's own settings, as the ＋ menu draws it. */

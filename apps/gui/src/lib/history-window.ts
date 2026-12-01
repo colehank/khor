@@ -24,7 +24,9 @@ export function canPrefetchOlder(window:HistoryWindow,readingLatest:boolean,read
 }
 /** Keep the actual opaque cursor in the prefetch identity. A boolean
  * permission is shared by every older page and would stop after one read. */
-export function historyPrefetchTarget(window:HistoryWindow,nearTop:boolean,nearBottom:boolean,readingLatest:boolean,readerUp=false){
+export function historyPrefetchTarget(window:HistoryWindow,nearTop:boolean,nearBottom:boolean,readingLatest:boolean,readerUp=false,readerDown=false){
+ if(readerDown&&nearBottom&&!window.latest&&window.newer!==null)
+  return {direction:'newer' as const,cursor:window.newer};
  if(nearTop&&window.older!==null&&canPrefetchOlder(window,readingLatest,readerUp))
   return {direction:'older' as const,cursor:window.older};
  if(nearBottom&&!window.latest&&window.newer!==null)

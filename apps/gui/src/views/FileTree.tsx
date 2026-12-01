@@ -1,3 +1,5 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
+import { ScrollToTop } from "@/components/ScrollToTop";
 // The workspace's own tree (工作区批⑦). One project, one root, and no
 // way above it.
 //
@@ -698,6 +700,8 @@ export function FileTree({
     walk(root, 0);
     return out;
   }, [listings, expanded, root]);
+  const [draggingRow, setDraggingRow] = useState<string>();
+  const mountedRows = useVirtualRows(rows, row => row.full, 34, {retainedKey: naming?.at ?? draggingRow});
 
   /** Where the head's ＋ makes a name (2026-09-28): **VS Code's rule**.
       The row pressed last is the selection: a folder means inside it, a
@@ -742,7 +746,12 @@ export function FileTree({
       setWant(was => levels.every(path => was.has(path)) ? was : new Set([...was, ...levels]));
       const target = [...tree.querySelectorAll<HTMLButtonElement>('button[data-file-path]')]
         .find(row => sameFileLocation(row.dataset.filePath ?? "", request.path));
-      if (!target || !consumeFileLocation(request)) return;
+      const index = rows.findIndex(row => sameFileLocation(row.full, request.path));
+      if (!target) {
+        if (index >= 0) mountedRows.virtualizer.scrollToIndex(index, { align: "auto" });
+        return;
+      }
+      if (!consumeFileLocation(request)) return;
       const list = tree.querySelector<HTMLElement>('[data-files-list]');
       if (list) {
         const viewport = list.getBoundingClientRect();
@@ -750,7 +759,7 @@ export function FileTree({
         if (row.top < viewport.top) list.scrollTop += row.top - viewport.top;
         else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
       }
-      const row = rows.find(row => sameFileLocation(row.full, request.path));
+      const row = rows[index];
       if (row) setPicked({ full: row.full, dir: row.dir });
       target.focus({ preventScroll: true });
     };
@@ -762,7 +771,7 @@ export function FileTree({
     // changing. Observe its visibility owners, not every row mutation.
     const observer = new MutationObserver(schedule);
     for (let owner = treeElement.current; owner; owner = owner.parentElement) {
-      observer.observe(owner, { attributes: true, attributeFilter: ["inert", "hidden", "aria-hidden", "class", "style", "data-content-visible", "data-open"] });
+      observer.observe(owner, { childList: owner === treeElement.current, subtree: owner === treeElement.current, attributes: true, attributeFilter: ["inert", "hidden", "aria-hidden", "class", "style", "data-content-visible", "data-open"] });
     }
     const resize = new ResizeObserver(schedule);
     if (treeElement.current) resize.observe(treeElement.current);
@@ -775,7 +784,7 @@ export function FileTree({
       document.removeEventListener("visibilitychange", schedule);
       cancelAnimationFrame(frame);
     };
-  }, [machine, root, expanded, rows, hidden]);
+  }, [machine, root, expanded, rows, hidden, mountedRows.virtualizer]);
 
   const rootError = failed.get(root);
   return (
@@ -787,8 +796,12 @@ export function FileTree({
     <section ref={treeElement}
       onDragOver={dragOver}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null); }}
-      onDragEnd={() => setDropTarget(null)}
+      onDragStart={event => {
+        if (event.target instanceof Element) setDraggingRow(event.target.closest<HTMLElement>("[data-file-path]")?.dataset.filePath);
+      }}
+      onDragEnd={() => { setDraggingRow(undefined); setDropTarget(null); }}
       onDrop={event => {
+        setDraggingRow(undefined);
         if (!currentPathDrag()?.workspace) return;
         event.preventDefault();
         const source = droppedPath(event);
@@ -854,7 +867,7 @@ export function FileTree({
                 {nameBox(made(root, naming.kind), "")}
               </div>
             )}
-            {rows.map((r) => {
+            <VirtualRows items={rows} rows={mountedRows}>{r => {
               const mark = marks?.get(r.full);
               const on = expanded.has(r.full);
               // A name being typed into *this* directory sits directly
@@ -926,7 +939,7 @@ export function FileTree({
                   {adding}
                 </Fragment>
               );
-            })}
+            }}</VirtualRows>
             {/* A branch that refused, said where the branch is rather
                 than over the whole tree: the rest of the project is
                 still listed and still walkable. */}
@@ -984,6 +997,7 @@ export function FileTree({
             )}
           </>
         )}
+        <ScrollToTop />
       </div>
       {/* One dialog for the whole tree, not one per row: what is being
           asked about is state, and a sheet per row would be one mounted

@@ -1,3 +1,4 @@
+import { useVirtualRows } from "@/components/VirtualRows";
 import { Button } from "@/components/ui/button";
 import { gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
@@ -12,13 +13,40 @@ function StructuredData({ raw }: { raw: string }) {
   if (Array.isArray(value) && value.length > 0 && value.every((row) => typeof row === "object" && row !== null && !Array.isArray(row))) {
     const rows = value as Record<string, unknown>[];
     const columns = [...new Set(rows.flatMap(Object.keys))];
-    return <div className="overflow-x-auto"><table data-console-table className="w-full border-collapse text-left text-callout tabular-nums"><thead><tr>{columns.map((c) => <th key={c} className="border-b px-in py-1 font-title">{c}</th>)}</tr></thead><tbody>{rows.map((row, n) => <tr key={n}>{columns.map((c) => <td key={c} className="border-b px-in py-1 align-top whitespace-pre-wrap">{typeof row[c] === "string" ? row[c] : JSON.stringify(row[c]) ?? ""}</td>)}</tr>)}</tbody></table></div>;
+    return <ConsoleTable rows={rows} columns={columns} />;
   }
   return <pre data-console-json className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-callout">{JSON.stringify(value, null, 2)}</pre>;
 }
 
-export function ConsoleResult({ command: c, onSession, linked, session="wide/all" }: { session?:string;command: CommandRecord; onSession?: (id: string) => void; linked?: SessionRow }) {
-  if (c.agent) return <KhorAgentResult session={session} record={c} />;
+function ConsoleTable({ rows, columns }: { rows: Record<string, unknown>[]; columns: string[] }) {
+  const virtual = rows.length > 40;
+  const { setBody, virtualizer } = useVirtualRows<Record<string, unknown>, HTMLTableSectionElement>(
+    rows, (_row, index) => index, 36, {scrollSelector: "[data-chat-scroll]", enabled: virtual},
+  );
+  const renderRow = (row: Record<string, unknown>, index: number) => <tr key={index}
+    ref={virtual ? virtualizer.measureElement : undefined} data-index={index}>
+    {columns.map(column => <td key={column} className="border-b px-in py-1 align-top whitespace-pre-wrap break-words">
+      {typeof row[column] === "string" ? row[column] : JSON.stringify(row[column]) ?? ""}
+    </td>)}
+  </tr>;
+  const items = virtualizer.getVirtualItems();
+  const start = Math.max(0, (items[0]?.start ?? virtualizer.options.scrollMargin) - virtualizer.options.scrollMargin);
+  const end = Math.max(0, virtualizer.getTotalSize() - ((items.at(-1)?.end ?? virtualizer.options.scrollMargin) - virtualizer.options.scrollMargin));
+  const space = (height: number) => height > 0 && <tr aria-hidden="true"><td colSpan={columns.length} className="p-0" style={{ height }} /></tr>;
+  return <div className="overflow-x-auto">
+    <table data-console-table className={cn("w-full border-collapse text-left text-callout tabular-nums", virtual && "table-fixed")}>
+      <thead><tr>{columns.map(column => <th key={column} className="border-b px-in py-1 font-title break-words">{column}</th>)}</tr></thead>
+      <tbody ref={setBody}>
+        {virtual && space(start)}
+        {virtual ? items.map(item => renderRow(rows[item.index], item.index)) : rows.map(renderRow)}
+        {virtual && space(end)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+export function ConsoleResult({ command: c, onSession, linked, latestReply, session="wide/all" }: { session?:string;command: CommandRecord; latestReply?: boolean; onSession?: (id: string) => void; linked?: SessionRow }) {
+  if (c.agent) return <KhorAgentResult session={session} record={c} latestReply={latestReply} />;
   const status = ({ running: gui.console_running, done: gui.console_done, failed: gui.console_failed, interrupted: gui.console_interrupted, cancelled: gui.console_cancelled } as Record<string, string>)[c.status] ?? c.status;
   return (
     <section data-console-result={c.id} data-console-status={c.status} aria-busy={c.status === "running"} className="min-w-0 space-y-in rounded-lg border px-row py-in text-body">

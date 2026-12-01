@@ -75,17 +75,21 @@ export function labDevices(base: DeviceRow, count: number): DeviceRow[] {
     cpu_pct:8+index*11,cores:index===1?64:8,mem:{used:(4+index)*1024**3,total:(index===1?128:16)*1024**3},
     disk:{used:(80+index*20)*1024**3,total:512*1024**3},gpu:null,gpus:[],volumes:[],uptime_s:86400*(index+1),version:'0.0.0-lab'},
     age_ms:index===3?3_600_000:1000,mem_strain:null,disk_strain:null,vram_strain:null,volume_strains:[],stale:index===3?['cpu','mem','disk']:[]});
-  return Array.from({length:count},(_,index)=>({...base,
-    id:native.machine_ids[index],
-    name:names[index],shown:names[index],me:index===0,face:native.avatars[native.machine_ids[index]],vitals:readings(index),
-    pinned:index===1,paused:index===5,hosts:index<4,
-    hop:index===0 ? null : index===1 ? 'direct' : index===2 ? 'relay' : 'quiet',
-    heard_ms:index===0 ? null : index===3 ? 3_600_000 : 1000,
-    rtt_ms:index===1 ? 12 : index===2 ? 146 : null,
-    down_ms:index===3 ? 3_600_000 : null,last_hop:index===0 ? null : index===2 ? 'relay' : 'direct',
-    last_rtt_ms:index===0 ? null : index===2 ? 146 : 12,since_ms:index===0 ? null : 1_800_000,
-    relay:index===2 ? 'relay.example.test:443' : null,seat:{left:20+index*11,top:30+(index%3)*18},
-  }));
+  return Array.from({length:count},(_,index)=>{
+    const sample = index < names.length ? index : 1 + index % (names.length - 1);
+    const id = native.machine_ids[index] ?? 'f' + index.toString(16).padStart(63,'0');
+    const name = names[index] ?? `测试机器 ${index + 1}`;
+    return {...base,
+      id, name, shown:name, me:index===0,face:native.avatars[native.machine_ids[sample]],vitals:readings(sample),
+      pinned:index===1,paused:sample===5,hosts:index<4,
+      hop:sample===0 ? null : sample===1 ? 'direct' : sample===2 ? 'relay' : 'quiet',
+      heard_ms:sample===0 ? null : sample===3 ? 3_600_000 : 1000,
+      rtt_ms:sample===1 ? 12 : sample===2 ? 146 : null,
+      down_ms:sample===3 ? 3_600_000 : null,last_hop:sample===0 ? null : sample===2 ? 'relay' : 'direct',
+      last_rtt_ms:sample===0 ? null : sample===2 ? 146 : 12,since_ms:sample===0 ? null : 1_800_000,
+      relay:sample===2 ? 'relay.example.test:443' : null,seat:{left:20+sample*11,top:30+(index%3)*18},
+    };
+  });
 }
 
 export function labQuota(devices: DeviceRow[]): AccountRing[] {

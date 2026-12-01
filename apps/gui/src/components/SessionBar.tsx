@@ -1,5 +1,5 @@
-// GUI conversations use a model header and a bottom composer with an
-// independent session avatar. Terminals keep the shared bottom deck.
+// Narrow conversations show the session avatar and title in the header.
+// Model settings live by the composer. Terminals use the bottom deck.
 // **A session on the narrow face: the content on top, the way back and
 // the tabs at the foot** (2026-10-02, iOS 第三步 A).
 //
@@ -135,9 +135,9 @@ export function useInBar(): boolean {
 }
 
 export type SessionHeaderProps = {
+  onNew?: () => void;
   faces: TabFace[]; active: string; onFocus: (id: string) => void; onBack: () => void;
-  onOverview: () => void; barRef: RefObject<HTMLDivElement | null>; children: ReactNode; hidden: boolean;
-  onNew?: () => void; newLabel?: string;
+  onOpenContent: () => void; onOverview: () => void; barRef: RefObject<HTMLDivElement | null>; children: ReactNode; hidden: boolean;
 };
 
 export function SessionScreen({
@@ -404,7 +404,7 @@ export function SessionScreen({
   // up into it and the keyboard dropped under the thumb. The one lowering
   // rule is now the terminal's swipe, on its own scroller
   // (`TerminalPane`'s `swipeLowers`).
-  const deck = renderHeader ? renderHeader({faces, active, onFocus, onBack, onNew, newLabel, onOverview: () => setSheet(true), barRef: bar, hidden: away || contentMode, children: <span ref={setTrail} data-session-bar-trail className="flex flex-none items-center" />}) : (
+  const deck = renderHeader ? renderHeader({faces, active, onFocus, onBack, onNew, onOpenContent: onTitle ?? (() => setSheet(true)), onOverview: () => setSheet(true), barRef: bar, hidden: away || contentMode, children: <span ref={setTrail} data-session-bar-trail className="flex flex-none items-center empty:hidden" />}) : (
       <div
         ref={bar}
         data-session-bar

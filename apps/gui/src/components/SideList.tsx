@@ -1,3 +1,4 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { useStableListOrder } from "@/hooks/use-stable-list-order";
 // **The list inside every sidebar — one, for all five** (docs/SHELL.md
 // 第四轮 第 1 条:「所有展开的一级侧边栏内容显示逻辑要一致, 都是如session
@@ -23,14 +24,16 @@ import { useStableListOrder } from "@/hooks/use-stable-list-order";
 //
 // It came out of `SessionsList`, which was the one list that already
 // did all of this; the other four had each grown part of it.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/RegionState";
 import { DeleteDialog, type Pending } from "@/components/DeleteDialog";
 import { FaceMark, type FaceOf, type KindMark } from "@/components/FaceMark";
 import { IconChevronRight } from "@/components/icons";
 import { RowMenu, type RowAction } from "@/components/RowMenu";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { SwipeRow, useSwipeRows } from "@/components/SwipeRow";
+import { useCoarse } from "@/hooks/use-coarse";
 import { useNarrow } from "@/hooks/use-narrow";
 import { walkList } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -211,6 +214,7 @@ export function SideList({
   emptyHow,
   none,
   old,
+  virtual = false,
   mark,
   filtered = false,
   headData,
@@ -235,6 +239,7 @@ export function SideList({
   /** The words on the fold at the foot: how many are behind it, and
       the word for putting them back. Absent where a column has no old
       rows to fold. */
+  virtual?: boolean;
   old?: { more: (n: number) => string; less: string };
   /** An extra anchor on the list itself, for a column's older gates. */
   mark?: Data;
@@ -272,6 +277,7 @@ export function SideList({
   const fresh = searching ? shown : shown.filter((r) => !r.old);
   const aged = searching ? [] : shown.filter((r) => r.old);
   const [showOld, setShowOld] = useState(false);
+  const [wasLong, setWasLong] = useState(false);
   /**
    * Groups folded away, by key — so a fold survives a re-poll, a re-sort
    * and a filter that empties the group and then fills it again. **Every
@@ -408,8 +414,7 @@ export function SideList({
     }
   }
   const stop = (visible.find((r) => r.selected) ?? visible[0])?.id;
-  const one = (r: SideRow, prev: SideRow | undefined, size: number) => {
-    const open = !shutOf(r.group);
+  const one = (r: SideRow) => {
     // **The row of the redesign** (2026-10-02): the face, then the words
     // over an inset hairline that starts where the words do — Apple's
     // lists. `list-row` / `list-face` are the pointer's sizes (68 / 40
@@ -508,59 +513,7 @@ export function SideList({
     </div> : <button type="button" data-side-open {...r.openData} tabIndex={r.id === stop ? 0 : -1}
       onClick={r.onOpen} className={cn(rowClass,RING)}>{contents}</button>;
     return (
-      <Fragment key={keyOf.get(r) ?? r.id}>
-        {/* One rule where the pinned group ends and the rest begins
-            (docs/SHELL.md 第七轮 第 1 条), noticed between neighbours like
-            the heading below — so it is drawn only while both groups
-            have rows. A folded group's rows are not drawn but its last
-            one is still this row's neighbour, which leaves the rule
-            right under the heading. The seam's colour: `border-t` is
-            `--color-border`, the same token `ListPane`'s seam wears. */}
-        {/* ⚠️ 墓碑 (the redesign): a rule stood here between the pinned
-            group and the rest. Every row has its own hairline now, and
-            the next group's heading is the boundary. */}
-        {/* A heading starts where the group changes between neighbouring
-            rows: the rows arrive grouped, so this notices a boundary
-            rather than deciding one, and a heading can never be drawn
-            over nothing. It is also the group's handle; what pressing it
-            does next is said by the chevron and `aria-expanded`, and the
-            count shows only while the group is shut. */}
-        {/* **A group's extent is visible** (F2.2; N05, W07): once a group
-            stands above them, the rows in none get a heading of their
-            own, so a folded 置顶 does not seem to own the whole list. */}
-        {(r.group !== "" ? r.group !== prev?.group : prev !== undefined && prev.group !== "") && (
-          <button
-            type="button"
-            data-side-group={r.group}
-            data-group={r.group}
-            data-group-open={open}
-            {...headData?.(r.group)}
-            aria-expanded={open}
-            tabIndex={-1}
-            onClick={() => toggle(r.group)}
-            className={cn(
-              "flex min-h-touch w-full items-end gap-xxs pt-in pb-xxs text-left text-group text-muted-foreground",
-              narrow ? "px-group" : "rounded-md px-row",
-              RING,
-            )}
-          >
-            {/* The family's chevron at 12 (components/GroupHeader), right
-                when shut and turned a quarter when open — it is centred
-                on 8,8, so turned it IS `chevronDown`. Not the back arrow
-                turned: that path sits 0.4 off centre, which is what read
-                as crooked (2026-09-26「展开按钮的icon甚至都没有整齐」). */}
-            <IconChevronRight className={cn("size-affordance flex-none transition-transform", open && "rotate-90")} />
-            <span data-group-label className="min-w-0 truncate">{r.group === "" ? rest : label(r.group)}</span>
-            {/* The count only while the group is folded: open, its rows
-                are the count. */}
-            {!open && (
-              <span data-group-size className="ml-auto flex-none font-body tabular-nums">
-                {size}
-              </span>
-            )}
-          </button>
-        )}
-        {open && (
+      <>
           <SwipeRow
             actions={swipeOf(r)}
             full={r.swipe !== undefined}
@@ -596,20 +549,61 @@ export function SideList({
             {r.menu.length > 0 ? <RowMenu items={menuOf(r)}>{button}</RowMenu> : button}
             {r.after}
           </SwipeRow>
-        )}
-        {open && r.below && <div data-side-extension={r.id} className="min-w-0">{r.below}</div>}
-      </Fragment>
+        {r.below && <div data-side-extension={r.id} className="min-w-0">{r.below}</div>}
+      </>
     );
   };
-  /** One run of rows and the headings they declare. **A group is
-      counted inside its run**: the tail holds rows of its own, and a
-      heading above counting rows from below would point at things its
-      fold cannot show. */
-  const run = (list: SideRow[]) => {
+  const heading = (group: string, size: number, open: boolean) => (
+    <button
+      type="button"
+      data-side-group={group}
+      data-group={group}
+      data-group-open={open}
+      {...headData?.(group)}
+      aria-expanded={open}
+      tabIndex={-1}
+      onClick={() => toggle(group)}
+      className={cn(
+        "flex min-h-touch w-full items-end gap-xxs pt-in pb-xxs text-left text-group text-muted-foreground",
+        narrow ? "px-group" : "rounded-md px-row",
+        RING,
+      )}
+    >
+      <IconChevronRight className={cn("size-affordance flex-none transition-transform", open && "rotate-90")} />
+      <span data-group-label className="min-w-0 truncate">{group === "" ? rest : label(group)}</span>
+      {!open && <span data-group-size className="ml-auto flex-none font-body tabular-nums">{size}</span>}
+    </button>
+  );
+  // Each heading is measured under its own key. Its height stays with the
+  // group when pinning or filtering changes which row comes first.
+  const run = (list: SideRow[], section: "fresh" | "aged") => {
     const size = new Map<string, number>();
     for (const r of list) size.set(r.group, (size.get(r.group) ?? 0) + 1);
-    return list.map((r, i) => one(r, list[i - 1], size.get(r.group) ?? 0));
+    return list.flatMap<SideListEntry>((row, index) => {
+      const previous = list[index - 1];
+      const open = !shutOf(row.group);
+      const entries: SideListEntry[] = [];
+      if (row.group !== (previous?.group ?? "")) {
+        entries.push({ key: `group:${section}:${row.group}`, node: heading(row.group, size.get(row.group)!, open) });
+      }
+      if (open) entries.push({ key: `row:${keyOf.get(row)}`, row });
+      return entries;
+    });
   };
+  const fold = old && aged.length > 0 ? (
+    <button type="button" data-old-fold data-open={showOld} tabIndex={-1}
+      onClick={() => setShowOld(value => !value)}
+      className={cn("flex min-h-row-1 w-full items-center text-left text-caption text-tertiary hover:bg-fill",
+        narrow ? "px-group" : "rounded-md px-row", RING)}>
+      {showOld ? old.less : old.more(aged.length)}
+    </button>
+  ) : null;
+  const entries: SideListEntry[] = [...run(fresh, "fresh"), ...(fold ? [{ key: "old", node: fold }] : []), ...(showOld ? run(aged, "aged") : [])];
+  const long = virtual && entries.length > 40;
+  // Keep mounted rows and focus when a long list is temporarily narrowed.
+  if (long && !wasLong) setWasLong(true);
+  const render = (entry: SideListEntry) => "node" in entry ? entry.node : one(entry.row);
+  const tabEntry = entries.find(entry => "row" in entry && entry.row.id === stop)?.key;
   return (
     <div
       ref={element => { box.current = element; orderBox.current = element; }}
@@ -621,28 +615,97 @@ export function SideList({
       className={narrow ? "pb-in" : "px-in pb-in"}
     >
       <DeleteDialog pending={pending} onDone={() => setPending(null)} />
-      {run(fresh)}
-      {/* The fold at the foot. A control, not a heading: its word is
-          what pressing it does next. It never renders over nothing. */}
-      {old && aged.length > 0 && (
-        <button
-          type="button"
-          data-old-fold
-          data-open={showOld}
-          tabIndex={-1}
-          onClick={() => setShowOld((v) => !v)}
-          className={cn(
-            "flex min-h-row-1 w-full items-center text-left text-caption text-tertiary hover:bg-fill",
-            narrow ? "px-group" : "rounded-md px-row",
-            RING,
-          )}
-        >
-          {showOld ? old.less : old.more(aged.length)}
-        </button>
-      )}
-      {showOld && run(aged)}
+      {virtual && (long || wasLong)
+        ? <VirtualSideEntries entries={entries} render={render} tabEntry={tabEntry} />
+        : entries.map(entry => <Fragment key={entry.key}>{render(entry)}</Fragment>)}
+      <ScrollToTop />
     </div>
   );
+}
+
+type SideListEntry =
+  | { key: string; row: SideRow }
+  | { key: string; node: ReactNode };
+
+function VirtualSideEntries({ entries, render, tabEntry }: {
+  entries: SideListEntry[];
+  render: (entry: SideListEntry) => ReactNode;
+  tabEntry?: string;
+}) {
+  const coarse = useCoarse();
+  const [estimatedHeight, setEstimatedHeight] = useState(64);
+  useLayoutEffect(() => {
+    const height = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row"));
+    if (height > 0) setEstimatedHeight(height);
+  }, [coarse]);
+  const committed = useRef<{ entries: SideListEntry[]; scroller: HTMLElement | null; list: HTMLDivElement | null }>(null);
+  const previous = committed.current;
+  const changedOrder = previous && (previous.entries.length !== entries.length ||
+    previous.entries.some((entry, index) => {
+      const next = entries[index];
+      return entry.key !== next.key || ("row" in entry && "row" in next && entry.row.group !== next.row.group);
+    }));
+  const scroller = changedOrder ? previous?.scroller : null;
+  let anchor: { index: number; top: number } | undefined;
+  if (previous?.list && scroller && scroller.scrollTop > 0) {
+    const indexes = new Map(entries.map((entry, index) => [entry.key, index]));
+    const viewport = scroller.getBoundingClientRect();
+    for (const item of previous.list.querySelectorAll<HTMLElement>(":scope > [data-index]")) {
+      const rect = item.getBoundingClientRect();
+      if (rect.top >= viewport.bottom) break;
+      if (rect.bottom <= viewport.top) continue;
+      // A filter with no surviving visible rows starts at its first result.
+      anchor ??= { index: 0, top: 0 };
+      const before = previous.entries[Number(item.dataset.index)];
+      const index = indexes.get(before.key);
+      if (index === undefined) continue;
+      const after = entries[index];
+      // Keep a neighbour in place when the row itself moves to another group.
+      if ("row" in before && "row" in after && before.row.group !== after.row.group) continue;
+      anchor = { index, top: rect.top - viewport.top };
+      break;
+    }
+  }
+  const rows = useVirtualRows(entries, entry => entry.key, estimatedHeight, {retainedKey: tabEntry});
+  useLayoutEffect(() => {
+    const { body, virtualizer } = rows;
+    const scroller = virtualizer.scrollElement;
+    const list = body.current;
+    committed.current = { entries, scroller, list };
+    if (!anchor || !scroller || !list) return;
+    const rendered = list.querySelector(`:scope > [data-index="${anchor.index}"]`);
+    const start = rendered
+      ? scroller.scrollTop + rendered.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      : virtualizer.measurementsCache[anchor.index]?.start;
+    if (start !== undefined) virtualizer.scrollToOffset(Math.max(0, start - anchor.top), { behavior: "instant" });
+  });
+  const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !active.matches(WALK)) return;
+    const row = active.closest<HTMLElement>("[data-index]");
+    if (!row || row.parentElement !== event.currentTarget) return;
+    const index = Number(row.dataset.index);
+    const backwards = event.key === "ArrowUp" || event.key === "End";
+    const stops = [...row.querySelectorAll<HTMLElement>(WALK)];
+    const at = stops.indexOf(active);
+    const adjacent = event.key === "ArrowUp" ? stops[at - 1] : stops[at + 1];
+    let next = index;
+    switch (event.key) {
+      case "Home": next = 0; break;
+      case "End": next = entries.length - 1; break;
+      case "ArrowUp": if (!adjacent) next--; break;
+      case "ArrowDown": if (!adjacent) next++; break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (adjacent && next === index && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      adjacent.focus();
+      adjacent.scrollIntoView({ block: "nearest" });
+    } else if (next >= 0 && next < entries.length) rows.setFocus({ index: next, selector: WALK, last: backwards });
+  };
+  return <VirtualRows items={entries} rows={rows} onKeyDown={navigate}>{render}</VirtualRows>;
 }
 
 /**

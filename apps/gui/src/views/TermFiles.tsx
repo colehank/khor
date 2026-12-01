@@ -32,8 +32,9 @@ export type FilesRoad = {
   replace?: (entry: Attachment, file: File) => void;
   open?: () => void; close?: () => void; opened?: boolean;
   into?: string | null; onInto?: (path: string | null) => void;
-  filesOnly?: boolean; action?: string;
-  send: (entries: Attachment[], into?: string | null) => Promise<boolean>;
+  filesOnly?: boolean;
+  /** Draft pickers already retain the selection; only terminal pickers send it. */
+  send?: (entries: Attachment[], into?: string | null) => Promise<boolean>;
   dropFiles: (files: File[]) => void;
   busy: boolean; stopping?: boolean; progress: number | null; cancel?: () => void;
 };
@@ -115,7 +116,7 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
  const machineFor=(entry:Attachment)=>devices.find(d=>entry.from?d.name===entry.from:d.me);
  const browse=(entry:Attachment)=>{const machine=machineFor(entry);if(machine)setAt({machine,path:entry.device?'/':entry.path,root:entry.device?entry:undefined});};
  const send=async()=>{
-  if(road.busy||sending.current||!road.selected.length)return;
+  if(road.busy||sending.current||!road.selected.length||!road.send)return;
   sending.current=true;setError(null);
   try{
    // A native picker or preview can have taken focus. Restore it during
@@ -131,9 +132,11 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
   if(!terminalOverlay||event.button!==0||!document.activeElement?.matches('.xterm-helper-textarea'))return;
   if(event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=true]'))event.preventDefault();
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>
-  <div data-files-actions className="flex min-h-touch flex-none items-center justify-between">
-   <Button data-files-cancel variant="ghost" className="min-h-touch" disabled={road.stopping||(road.busy&&!road.cancel)} onClick={()=>road.busy?road.cancel?.():finish()}>{road.busy&&road.cancel?'取消传输':'取消'}</Button>
-   <Button data-files-send compactTouch variant={road.selected.length?"primary":"default"} className={road.selected.length?"min-h-touch":"min-h-touch text-muted-foreground"} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
+  <div data-files-actions className={cn("flex min-h-touch flex-none items-center",road.send?"justify-between":"justify-end")}>
+   {road.send ? <>
+    <Button data-files-cancel variant="ghost" className="min-h-touch" disabled={road.stopping||(road.busy&&!road.cancel)} onClick={()=>road.busy?road.cancel?.():finish()}>{road.busy&&road.cancel?'取消传输':'取消'}</Button>
+    <Button data-files-send compactTouch variant={road.selected.length?"primary":"default"} className={road.selected.length?"min-h-touch":"min-h-touch text-muted-foreground"} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
+   </> : <Button data-files-done compactTouch variant={road.selected.length?"primary":"default"} className="min-h-touch" disabled={road.busy||picking} onClick={()=>finish()}>完成</Button>}
   </div>
   <div data-attachment-split data-files-body className="flex min-h-0 flex-1 flex-col gap-row overflow-y-auto overscroll-contain pb-in">
    <section data-files-source className="flex flex-none flex-col gap-in" aria-labelledby={sourceTitle}>
@@ -228,13 +231,16 @@ function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,fi
  </div>;
 }
 /** Destination is contextual to the open conversation, not another form. */
-export function AttachmentDestination({machine,into,onInto,busy=false,className}:{machine:string|null;into:string|null;onInto:(path:string|null)=>void;busy?:boolean;className?:string}){
+export function AttachmentDestination({machine,into,onInto,busy=false,className,showLabel=false}:{machine:string|null;into:string|null;onInto:(path:string|null)=>void;busy?:boolean;className?:string;showLabel?:boolean}){
  const [target,setTarget]=useState<DeviceRow|null>(null);
  useEffect(()=>{let live=true;void fetchDevices().then(rows=>{if(live)setTarget(rows.find(row=>machine?row.name===machine:row.me)??null);},()=>{});return()=>{live=false;};},[machine]);
  return <SendInto machine={machine??''} name={target?.name??machine??''} into={into} onInto={onInto} render={({path,pick,reset})=><div data-attachment-destination className={cn("flex w-full min-w-0 flex-none items-center gap-in border-t",className)}>
   <div data-send-to-machine role="group" aria-label={`发送到 ${target?.shown??machine??'会话所在机器'}，保存文件夹：${path}`} title={`${target?.shown??machine??'会话所在机器'}：${path}`} className="flex min-w-0 flex-1 items-center gap-xxs text-callout text-muted-foreground">
    <MachineAvatar face={target?.face??null} className="size-kind-mark flex-none"/>
-   <span aria-hidden="true">：</span><span data-send-into-path className="min-w-0 flex-1 truncate">{path}</span>
+   {showLabel ? <span className="ml-xxs flex min-w-0 flex-1 flex-col">
+     <span className="truncate text-caption">发送到 {target?.shown}</span>
+     <span data-send-into-path className="truncate text-callout text-popover-foreground">{path}</span>
+   </span> : <><span aria-hidden="true">：</span><span data-send-into-path className="min-w-0 flex-1 truncate">{path}</span></>}
   </div>
   <Button variant="ghost" className="min-h-touch flex-none" data-send-into-change aria-label="更改附件保存位置" disabled={busy} onClick={pick}>更改</Button>
   {reset&&<Button variant="ghost" className="min-h-touch flex-none" data-send-into-reset disabled={busy} onClick={reset}>恢复默认</Button>}

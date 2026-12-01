@@ -27,4 +27,15 @@ for(const width of [320,390,430])for(const height of [160,230,290]){
  assert(lower.x<=f.originX-f.touch*.8&&lower.y<=f.originY-f.touch*1.2,'compact thumb path also stays inward and above its entry');
  for(let i=0;i<=40;i++){const p=outerPoint(f,extent*(-1+i/20));assert(p.x>=0&&p.x<=width&&p.y>=0&&p.y<=height,'shortened compact guide fits the available area');}checks++;
 }
+// The header drawing is reflected as a unit. In its drawing coordinates
+// every incoming identity and the neutral guide must clear the nearer action.
+for(const height of [163,200,221,240,300,310,330,350,410,425,450,680]){
+ const frame=fanFrame({left:0,top:0,width:390,height,touch:44,gap:12,originX:60,originY:0,placement:'bottom',pullDown:true});
+ const nearEdge=frame.createTarget.y+frame.touch*.8;
+ assert(outerPoint(frame,0).y>nearEdge);
+ for(const offset of [0,(frame.slots-1)/2,frame.slots/2]){
+  assert(fanPoint(frame,offset).y-frame.face*fanScale(offset)/2>nearEdge);
+ }
+ checks++;
+}
 console.log(`${checks} outer-control placement, adaptive titled identity bounds and action separation, inward return and compact-guide checks passed.`);

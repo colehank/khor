@@ -1,4 +1,5 @@
 import {handOff} from '../../src/lib/composer-handoff';
+import {composerFiles} from '../../src/lib/composer-files';
 import {createLabFixture} from './fixture';
 import {scenes, sessionIds, independentKhorSession, type Scene} from './scenes';
 import {configureLabBackend} from './backend-context';
@@ -40,10 +41,10 @@ const preview=query.has('environment')?readPreview(JSON.parse(query.get('environ
 const scene = scenes[runtime.scene];
 const khorSession = runtime.scene==='khor'||query.get('khor')==='independent' ? independentKhorSession : undefined;
 const items = Number(query.get('items') ?? 5), machines = Number(query.get('machines') ?? 3);
-if (![2,3,5].includes(items) || ![0,1,3,6].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6');
+if (![2,3,5].includes(items) || ![0,1,3,6,60].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6/60');
 const pageSize=query.has('short-pages')?4:128;
 let noticeDriver:{ready:()=>boolean;trigger:(burst:boolean)=>string[]}|undefined;
-const identity = `${query.get('history')??'default'}/${pageSize}/${query.has('handoff')}/${runtime.tree}/${runtime.scene}/${runtime.revision}/${items}/${machines}/${query.get('file')??''}/${khorSession??''}`;
+const identity = `${query.get('history')??'default'}/${pageSize}/${query.has('handoff')}/${query.has('attachments')}/${runtime.tree}/${runtime.scene}/${runtime.revision}/${items}/${machines}/${query.get('file')??''}/${khorSession??''}`;
 if (runtime.mode === 'frontend') {
   if (localStorage.getItem('khor.lab.identity') !== identity) {
     for (const key of Object.keys(localStorage)) if (key.startsWith('khor.')) localStorage.removeItem(key);
@@ -56,7 +57,7 @@ if (runtime.mode === 'frontend') {
     const landing = ['workspace','workspaces'].includes(runtime.scene) ? 'workspaces' : ['devices', 'pairing'].includes(runtime.scene) ? 'devices' : runtime.scene === 'browser' ? 'browser' : runtime.scene === 'quota' ? 'quota' : 'sessions';
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
   }
-  const fixture = createLabFixture(true, {settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',relayPaths:query.get('relay-paths')==='1'});
+  const fixture = createLabFixture(true, {settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
   // Seed the data boundary before App's first settings read. A later
   // theme write can otherwise lose to the previous page's saved answer.
   if(preview)fixture.request('set_config',{name:'theme',value:preview.theme});
@@ -173,6 +174,18 @@ if (runtime.mode === 'frontend' && runtime.scene === 'workspace') {
   setTimeout(() => observer.disconnect(),15000);
 }
 if(runtime.mode==='frontend'&&query.has('handoff'))handOff('terminal.txt','$ example\nSynthetic terminal output');
+if (runtime.mode === 'frontend' && query.has('attachments') && scene.session?.startsWith('gui/')) {
+  const {deviceAttachments} = await import('../../src/lib/term-attachments');
+  const draft = composerFiles(scene.session);
+  const files = [
+    new File(['# 输入框\n\n附件先进入草稿，发送时再传输。\n'], 'design.md', {type: 'text/markdown'}),
+    new File(['{"name":"attachment-preview","private":true}\n'], 'package.json', {type: 'application/json'}),
+  ];
+  draft.add(deviceAttachments(files, false, '这台设备').map(source => ({
+    key: draft.key(), name: source.name, size: source.size, source,
+    thumb: null, inline: null, path: null, error: null,
+  })));
+}
 Object.defineProperty(window, '__KHOR_LAB__', {value: Object.freeze(runtime)});
 await import('../../src/main');
 if(preview) {

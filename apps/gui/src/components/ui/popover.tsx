@@ -5,8 +5,7 @@
 // shadow + `radius-lg`, a hairline around it) instead of stock's
 // `rounded-md shadow-md`; motion rides our tokens; and the parts this app
 // has no use for yet (a close button) are left out rather than vendored
-// unused (the anchor apart from the trigger went with UX-36's day
-// hanging from the pill, UX-39 §4).
+// unused.
 //
 // **Non-modal, and that is Radix's default rather than a choice made
 // here**: nothing behind it is inert, focus is not trapped, a press
@@ -25,6 +24,8 @@ function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root
 function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
 }
+
+const PopoverAnchor = PopoverPrimitive.Anchor;
 
 function PopoverContent({
   className,
@@ -51,4 +52,4 @@ function PopoverContent({
 }
 
 
-export { Popover, PopoverTrigger, PopoverContent };
+export { Popover, PopoverAnchor, PopoverTrigger, PopoverContent };

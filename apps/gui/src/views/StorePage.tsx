@@ -360,6 +360,7 @@ export function StorePage({
           <SideList rows={[]} label={() => ""} empty={failed} mark={{ "data-list": "store", "data-store-failed": "" }} />
         ) : (
           <SideList
+            virtual
             rows={rows}
             query={query}
             loading={shown === null}

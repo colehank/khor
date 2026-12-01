@@ -1,3 +1,4 @@
+import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { useLayoutEffect, useRef, useState } from 'react';
 import { gui, speaking } from '@/gen/catalog';
 import { historyApi } from '@/lib/history-api';
@@ -8,6 +9,7 @@ import type { HistoryExportControl } from '@/hooks/use-history-export';
 import { imeKey } from '@/lib/ime';
 import { Button } from '@/components/ui/button';
 import { SideFind } from '@/components/SideFind';
+import { ScrollToTop } from '@/components/ScrollToTop';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuTrigger } from '@/components/ui/context-menu';
 
 /** A source/query owns one worker and its read leases. Results are one
@@ -99,6 +101,8 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
     const operation = exporter.run(hit.record);
     if (operation) exporting.current = operation;
   };
+  const hits = state?.hits ?? [];
+  const rows = useVirtualRows(hits, hit => `${hit.entry}:${hit.part}:${hit.from}`, 44);
   if (!open) return null;
   const busy = state?.busy || exporter.busy || copyBusy;
   return <div ref={root} data-history-search className="flex max-h-[50%] min-h-0 flex-none flex-col gap-in px-row py-in" onKeyDownCapture={event => {
@@ -114,15 +118,16 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
         <Button size="sm" disabled={!query || !!busy} onClick={begin}>{gui.search_open}</Button>
         <Button size="sm" variant="ghost" onClick={() => { clear(); onClose(); }}>{gui.close}</Button>
       </div>} />
-    <div className="min-h-0 flex-1 space-y-in overflow-y-auto text-caption">
+    <div className="min-h-0 flex-1 overflow-y-auto text-caption">
+      <div className="space-y-in">
       <p className="text-muted-foreground">{gui.history_find_scope}</p>
       {state?.busy && <p role="status">{gui.history_searching}</p>}
       {state?.error && <p role="alert" className="text-destructive">{gui.history_action_failed}</p>}
       {state?.reset && <p role="status">{gui.history_find_changed}</p>}
       {state && !state.busy && !state.hits.length && state.done && <p role="status">{gui.search_none}</p>}
-      {state?.hits.map((hit, index) => <ContextMenu key={`${hit.entry}:${hit.part}:${hit.from}`}>
+      <VirtualRows items={hits} rows={rows}>{(hit, index) => <ContextMenu>
         <ContextMenuTrigger asChild><Button data-history-find-hit size="sm" variant="ghost" disabled={!!busy}
-          className="h-auto w-full justify-start whitespace-pre-wrap break-all text-left" onClick={() => void inspect(hit)}>
+          className="mb-in h-auto w-full justify-start whitespace-pre-wrap break-all text-left" onClick={() => void inspect(hit)}>
           <span className="min-w-0"><span className="tabular-nums text-muted-foreground">{index + 1} · </span>{hit.snippet}</span>
         </Button></ContextMenuTrigger>
         <ContextMenuContent>
@@ -132,7 +137,7 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
             {!exporter.available && <ContextMenuLabel>{gui.history_export_unavailable}</ContextMenuLabel>}
           </>}
         </ContextMenuContent>
-      </ContextMenu>)}
+      </ContextMenu>}</VirtualRows>
       {state && !state.done && !state.error && !state.reset && <Button size="sm" disabled={!!busy} onClick={() => { setExcerpt(null); setNotice(null); current.current?.next(); }}>{gui.history_find_more}</Button>}
       {!!state?.unsearchedRanges && <p role="status" className="text-muted-foreground">{gui.history_find_partial}</p>}
       {(notice || exporter.notice) && <p role="status">{exporter.notice ?? notice}</p>}
@@ -141,6 +146,8 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
         <pre data-selectable className="overflow-auto whitespace-pre-wrap break-all">{excerpt.answer.text.slice(0, excerpt.hit.from - excerpt.answer.from)}<mark className="bg-brand-wash text-brand-ink">{excerpt.answer.text.slice(excerpt.hit.from - excerpt.answer.from, excerpt.hit.to - excerpt.answer.from)}</mark>{excerpt.answer.text.slice(excerpt.hit.to - excerpt.answer.from)}</pre>
         <Button size="sm" disabled={!!busy} onClick={() => void copy(excerpt.hit)}>{gui.history_copy}</Button>
       </section>}
+      </div>
+      <ScrollToTop />
     </div>
   </div>;
 }

@@ -37,7 +37,7 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,o
   let release: (()=>void)|null=null;let settled:AcpItem[]=[];
   void (async()=>{const leave=await admitHistoryRecord(stop.signal);try{
     const value=await presentHistoryRecord(source,reference,stop.signal);
-    if(!stop.signal.aborted){release=retainHistoryRecord(value);settled=value.filter((item):item is HistoryItem&AcpItem=>item.who!=='sys');tools.current(owner,reference,settled,true);const rect=host.current?.getBoundingClientRect(),scroll=host.current?.closest<HTMLElement>('[data-chat-scroll]');if(rect&&scroll&&rect.top<scroll.getBoundingClientRect().top)insertion.current={scroll,height:rect.height};setItems(value);}
+    if(!stop.signal.aborted){release=retainHistoryRecord(value);settled=value.filter((item):item is HistoryItem&AcpItem=>item.who!=='sys');tools.current(owner,reference,settled,true);const rect=host.current?.getBoundingClientRect(),scroll=host.current?.closest<HTMLElement>('[data-chat-scroll]');if(rect&&scroll&&!host.current?.closest("[data-virtual-list]")&&rect.top<scroll.getBoundingClientRect().top)insertion.current={scroll,height:rect.height};setItems(value);}
   }finally{leave();}})().catch(failure=>{
    if(!stop.signal.aborted)setError(failure instanceof Error?failure.message:String(failure));
   }).finally(()=>{void source.dispose();});

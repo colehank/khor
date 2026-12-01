@@ -10,27 +10,79 @@ export async function checkGuiExperience(browser,{port,report,engine}){
  try{
   await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&items=3&machines=1&short-pages&handoff`);
   const input=page.locator('[data-chat-input]:visible');await input.waitFor();
-  await page.locator('[data-chat-doc]').waitFor();
+  const attachments=page.locator('[data-composer-attachment-preview]');
+  const details=page.locator('[data-composer-attachment-details][data-expanded]');
+  await attachments.waitFor();
+  assert.match(await attachments.innerText(),/terminal.txt/);
   await page.waitForFunction(()=>{const send=document.querySelector('[data-chat-send]');return send&&!send.disabled;});
+  const actions=page.locator('[data-composer-actions]');
+  for(const [first,second] of [['[data-lab-add]','[data-chat-mode-menu]'],['[data-lab-dock-settings]','[data-chat-send]']]){
+   const a=await actions.locator(first).boundingBox(),b=await actions.locator(second).boundingBox();
+   const gap=await actions.evaluate(row=>parseFloat(getComputedStyle(row).columnGap));
+   assert(Math.abs(b.x-a.x-a.width-gap)<1,'Permission and model controls sit beside their respective actions');
+  }
+  for(const selector of ['[data-chat-mode-menu]','[data-lab-dock-settings]']){
+   assert.equal(await actions.locator(selector).evaluate(button=>getComputedStyle(button).backgroundColor),'rgba(0, 0, 0, 0)');
+  }
   assert.equal(await input.inputValue(),'','A document alone offers Send without dummy text');
   await input.fill('Draft belongs to the original session');
   await api('__ai_preview/upload-mode',{mode:'fail'});
   await page.locator('input[type=file]').last().setInputFiles({name:'failed.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic attachment')});
   await page.locator('[data-chat-send]').click();
-  const failed=page.locator('[data-chat-pending-file="failed.txt"]');await failed.getByRole('button',{name:'重试',exact:true}).waitFor();assert.match(await failed.innerText(),/发送失败/);
+  await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
+  assert.match(await attachments.innerText(),/发送失败/);
   assert.equal(await page.locator('[data-chat-send]').isDisabled(),true,'An upload failure blocks the entire send, including keyboard Enter');
   await input.press('Enter');assert.equal((await api('__ai_preview/says')).length,0);
   const original='gui/ai-elements-review',other='gui/ai-elements-plan';
   await page.locator(`[data-session-tabs] [data-tab-open="${other}"]`).click();
   await page.locator(`[data-session-tabs] [data-tab-open="${original}"]`).click();
-  await page.locator('[data-chat-doc]').waitFor();await failed.waitFor();
+  await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
   assert.equal(await input.inputValue(),'Draft belongs to the original session');
+  assert.equal(await details.count(),0);
+  const composer=page.locator('[data-chat-box]');
+  const collapsed=await composer.boundingBox();
+  const collapseArrow=attachments.locator('[data-attachment-toggle-label] > svg');
+  assert.equal(await collapseArrow.count(),0);
+  const movingCovers=attachments.evaluate(button=>new Promise(resolve=>{
+   button.addEventListener('click',()=>requestAnimationFrame(()=>{
+    resolve([...button.querySelectorAll('[data-attachment-chip-face]')].map(face=>
+     face.getAnimations().some(animation=>{
+      const frames=animation.effect.getKeyframes();
+      return frames[0]?.transform!==frames.at(-1)?.transform;
+     })));
+   }),{once:true});
+  }));
+  await attachments.click();
+  assert.deepEqual(await movingCovers,[true,true],'Both original covers travel from the pile to their previews');
+  assert.equal(await attachments.getAttribute('aria-expanded'),'true');
+  assert(await collapseArrow.isVisible());
+  assert.equal(await page.locator('[data-chat-box] [data-composer-attachment-details][data-expanded]').count(),1);
+  assert.deepEqual(await composer.boundingBox(),collapsed,'Expanding attachments leaves the composer in place');
+  const unfolded=await details.boundingBox();
+  assert.equal(unfolded.x,collapsed.x,'Attachment details align to the left edge of the composer');
+  assert(unfolded.y+unfolded.height<collapsed.y,'Attachment details unfold above the composer');
+  assert.equal(await page.getByRole('dialog').count(),0,'Expanding the attachments keeps the conversation interactive');
+  const rows=details.getByRole('list',{name:'已选附件'}).getByRole('listitem');
+  assert.equal(await rows.count(),2);
+  const firstRow=await rows.first().boundingBox(),secondRow=await rows.last().boundingBox();
+  const destination=details.locator('[data-attachment-save-location]');
+  assert.equal(firstRow.x,secondRow.x);
+  assert(secondRow.y>=firstRow.y+firstRow.height,'Files unfold vertically');
+  assert((await destination.boundingBox()).y>=secondRow.y+secondRow.height,'The destination follows the files');
+  assert.match(await destination.innerText(),/发送到/);
+  const failed=details.locator('[data-chat-pending-file="failed.txt"]');
+  assert.match(await failed.innerText(),/20 B/);
+  await failed.getByRole('button',{name:'重试',exact:true}).waitFor();assert.match(await failed.innerText(),/发送失败/);
+  await details.locator('[data-chat-doc]').waitFor();
   await failed.locator('[data-files-select]').click();
+  await input.click();await details.waitFor({state:'hidden'});
+  assert.equal(await collapseArrow.count(),0);
+  assert(await input.evaluate(field=>field===document.activeElement),'The outside click also focuses the composer');
   await page.waitForFunction(()=>{const send=document.querySelector('[data-chat-send]');return send&&!send.disabled;});
   // Read older pages using a real reader gesture, without touching Load older.
   const scroll=page.locator('[data-chat-scroll]:visible');await scroll.hover();
   for(let index=0;index<5;index++){await page.mouse.wheel(0,-1600);await page.waitForTimeout(200);}
-  await page.waitForFunction(()=>document.querySelectorAll('[data-chat-tool]').length>0);
+  await page.waitForFunction(()=>!!document.querySelector('[data-chat-tool], [data-chat-activity-preview]'));
   const thumbnail=page.locator('[data-chat-media-preview]');await thumbnail.waitFor();
   const thumbnailBox=await thumbnail.boundingBox();await thumbnail.click();
   await page.getByRole('dialog').waitFor();const preview=page.getByRole('dialog').locator('img');
@@ -54,6 +106,7 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await page.locator('[data-lab-session-settings]:visible').click();
   assert.equal(await page.locator('[data-lab-preferences] [data-history-find-open],[data-lab-preferences] [data-history-readable-export]').count(),0,'Conversation menus do not contain the removed find/export entries');
   await page.keyboard.press('Escape');
+  await page.locator('[data-lab-preferences]').waitFor({state:'hidden'});
   await input.press(await page.evaluate(()=>/Mac|iPhone|iPad/.test(navigator.userAgent))?'Meta+f':'Control+f');
   await page.locator('[data-history-search] input').waitFor();
   await page.waitForFunction(()=>document.activeElement?.matches('[data-history-search] input'));
@@ -61,7 +114,6 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await page.keyboard.press('Escape');
   await api('__ai_preview/settings-hold',{hold:true});
   await page.locator('[data-lab-session-settings]:visible').click();
-  await page.locator('[data-lab-option="model"]').click();
   await page.locator('[data-option-value="claude-opus-4-6"]').click();
   await page.getByRole('status').filter({hasText:'正在应用模型'}).waitFor();
   assert((await page.locator('[data-lab-session-settings]:visible').innerText()).includes('Sonnet'),'Queued transport does not replace the canonical model');
@@ -72,7 +124,6 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await page.keyboard.press('Escape');
   await api('__ai_preview/settings-refuse',{refuse:true});
   await page.locator('[data-lab-session-settings]:visible').click();
-  await page.locator('[data-lab-option="model"]').click();
   await page.locator('[data-option-value="claude-sonnet-4-6"]').click();
   const refusal=page.getByRole('alert').filter({hasText:'未能确认模型'});await refusal.waitFor();
   assert((await page.locator('[data-lab-session-settings]:visible').innerText()).includes('Opus'),'A correlated refusal preserves the authoritative value');
@@ -88,7 +139,8 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   assert.equal((await api('__ai_preview/says')).length,0,'Reconnect only resumes reads; it never resends a prompt');
   await api('__ai_preview/upload-mode',{mode:'ok'});
   await page.locator('input[type=file]').last().setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('This selected file can be previewed.')});
-  const card=page.locator('[data-chat-pending-file="notes.txt"]');
+  await attachments.click();
+  const card=details.locator('[data-chat-pending-file="notes.txt"]');
   await card.waitFor();assert.equal((await api('__ai_preview/attachment-events')).filter(event=>event.operation==='chat_put'&&event.name==='notes.txt').length,0,'A picked file remains local until explicit Send');
   await card.locator('[data-files-open]').click();
   const file=page.locator('[data-attachment-file]:visible');
@@ -98,9 +150,10 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await file.locator('[data-file-back]').click();
   await file.waitFor({state:'hidden'});
   await card.waitFor();
+  await attachments.click();await details.waitFor({state:'hidden'});
   await page.locator('[data-chat-send]').click();
   await page.waitForFunction(()=>document.activeElement?.matches('[data-chat-input]'));
-  await card.waitFor({state:'detached'});
+  await attachments.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   return {name:`GUI composer and reader ${engine}`,passed:true,errors};
  }catch(error){
@@ -153,7 +206,7 @@ export async function checkWorkspaceSessions(browser,{port,report,engine,mobile=
   }
   if(mobile){
    await page.locator(khor?'[data-ws-sessions] [data-machine-chat]':'[data-ws-sessions] [data-chat-input]').waitFor();
-   await page.locator('[data-ws-sessions] [data-lab-model-header]').waitFor();
+   await page.locator('[data-ws-sessions] [data-session-header]').waitFor();
    assert.equal(await page.locator('[data-workspace-session-tabs]:visible').count(),0);
    await page.evaluate(session=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{machine:'',path:'/preview/project/README.md',dir:false,line:null,session}})),khor?'wide/all':'gui/ai-elements-review');
    await page.locator('[data-content-visible="true"] [data-file-page]').waitFor();

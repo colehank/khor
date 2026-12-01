@@ -226,7 +226,7 @@ async function inspect(browser, scene, size, data = {}) {
       assert.match(await settings.getAttribute('aria-label'),/DeepSeek-V4.1-Flash/);
       assert(!(await settings.getAttribute('aria-label')).includes('deepseek-official'),'Opaque model routing data must not become the visible model name');
       assert(await page.locator('[data-brand-mark="dsh"]:visible').count(),'The active session must use the official Harness mark');
-      await settings.click();await page.locator('[data-lab-option="model"]').click();
+      await settings.click();
       await page.getByRole('menuitemradio',{name:'DeepSeek-V4-Pro',exact:true}).click();
       await page.waitForFunction(async()=>{
         const controls=await(await fetch('/api/__ai_preview/control-calls',{method:'POST',body:'{}'})).json();
@@ -321,7 +321,7 @@ async function inspect(browser, scene, size, data = {}) {
         await checkContentToolbar('page');
       }
     }
-    if (size.width < 500 && ['gui', 'codex'].includes(scene)) await page.waitForSelector('[data-session-compose-row]');
+    if (size.width < 500 && ['gui', 'codex'].includes(scene)) await page.waitForSelector('[data-session-header] [data-session-avatar]');
     await page.waitForTimeout(800);
     assert.equal(await page.locator('[data-fault]:visible').count(), 0, 'The production App must render without an error boundary');
     if (scene === 'workspace' && size.width < 500) {
@@ -472,24 +472,21 @@ async function inspect(browser, scene, size, data = {}) {
       assert.equal(await page.locator('[data-ws-mid] [data-session-bar]:visible').count(),1);
     }
     geometry = await page.evaluate(() => {
-      const row = document.querySelector('[data-session-compose-row]');
-      const avatar = document.querySelector('[data-lab-compose-avatar]');
-      const capsule = document.querySelector('[data-chat-box]');
-      const box = el => el ? {top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom} : null;
-      return {height: innerHeight, row: box(row), avatar: box(avatar), capsule: box(capsule), singleLine:!!capsule&&!capsule.hasAttribute('data-lab-compose-expanded'),composerSearch:document.querySelectorAll('[data-chat-box] [data-history-find-open]').length,avatarOutsideCapsule: !!avatar && !capsule?.contains(avatar), overflow: document.documentElement.scrollWidth > innerWidth + 1};
+      const box = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON();
+      return {height: innerHeight, header: box('[data-session-header]'), avatar: box('[data-session-header] [data-session-avatar]'),
+        title: box('[data-session-header-title]'), capsule: box('[data-chat-box]'),
+        composerSearch: document.querySelectorAll('[data-chat-box] [data-history-find-open]').length, overflow: document.documentElement.scrollWidth > innerWidth + 1};
     });
     if (size.width < 500 && ['gui', 'codex'].includes(scene)) {
-      if (!geometry.avatarOutsideCapsule) errors.push('Avatar must be the production sibling of the composer capsule');
-      if (geometry.row?.bottom > geometry.height + 1) errors.push('Production composer falls below the viewport');
+      assert(geometry.avatar && geometry.title && geometry.avatar.right<=geometry.title.left,'The avatar precedes the session title');
+      assert(geometry.capsule.bottom<=geometry.height+1,'Composer fits inside the viewport');
       assert.equal(geometry.composerSearch,0,'The composer no longer contains a search control');
-      if(geometry.singleLine){assert(Math.abs(geometry.avatar.bottom-geometry.capsule.bottom)<1,'Avatar and composer bottom edges align');assert(Math.abs((geometry.avatar.bottom-geometry.avatar.top)-(geometry.capsule.bottom-geometry.capsule.top))<1,'Single-line composer and session control share one height');}
     }
     if(data.fine){
-      const stale=await page.addStyleTag({content:'[data-lab-composer-session-slot],[data-lab-compose-avatar]{width:var(--glass-btn)!important;height:var(--glass-btn)!important}'});
-      const mismatch=await page.evaluate(()=>Math.abs(document.querySelector('[data-chat-box]').getBoundingClientRect().height-document.querySelector('[data-lab-compose-avatar]').getBoundingClientRect().height));
-      assert(mismatch>1,'The original fine-pointer sizing reproduces the reported mismatch');await stale.evaluate(el=>el.remove());
       const field=page.locator('[data-composer-text]');await field.fill('第一行\n第二行');await page.locator('[data-lab-compose-expanded]').waitFor();
-      const edges=await page.evaluate(()=>({input:document.querySelector('[data-chat-box]').getBoundingClientRect().bottom,avatar:document.querySelector('[data-lab-compose-avatar]').getBoundingClientRect().bottom}));assert(Math.abs(edges.input-edges.avatar)<1,'Multiline input retains bottom alignment');await page.screenshot({path:path.join(report,name+'-multiline.png')});await field.fill('');
+      const avatar=await page.locator('[data-session-avatar]').boundingBox(), input=await page.locator('[data-chat-box]').boundingBox();
+      assert(Math.abs(avatar.y-geometry.avatar.top)<1 && input.height>geometry.capsule.height,'Growing the composer leaves the avatar anchored in the header');
+      await page.screenshot({path:path.join(report,name+'-multiline.png')});await field.fill('');
     }
     if (geometry.overflow) errors.push('App overflows horizontally');
     if(data.pairing)await checkMachinePairing(page,phase=>page.screenshot({path:path.join(report,`${name}-${phase}.png`)}),message=>{

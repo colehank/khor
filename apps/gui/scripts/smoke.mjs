@@ -583,14 +583,13 @@ async function hangReading(page, dir, title, before) {
     }
   }
   const stopButton = await page.locator("[data-chat-stop]").count();
-  const thinking = await page.locator("[data-chat-thinking]").count();
   return [
     "hang/stop reading:",
     `  fake.hanging   = ${mark("fake.hanging")}`,
     `  fake.interrupt = ${mark("fake.interrupt")}`,
     `  since the stop = ${since}`,
     `  whole stream   = ${all}`,
-    `  on screen      = stop x${stopButton}, thinking x${thinking}`,
+    `  on screen      = stop x${stopButton}`,
   ].join("\n");
 }
 
@@ -5892,14 +5891,8 @@ for line in sys.stdin:
   //         the box grows with what is in it and stops at the ceiling
   //         tokens.css sets, and an Enter that belongs to an IME's
   //         composition is not a send;
-  //      b) a running turn takes the *sending*, not the typing: the box
-  //         still accepts a draft, the send says so by being
-  //         unpressable, a pressed Enter changes nothing, and the draft
-  //         is still there — character for character — when the turn is
-  //         over;
-  //      c) a turn that has produced nothing yet says so in the
-  //         conversation, wearing 忙碌's own paint and breath, and stays
-  //         legible under prefers-reduced-motion;
+  //      b) the user can draft during a turn and send after it ends;
+  //      c) the avatar and session row show activity during a quiet turn;
   //      d) leaving the tail offers the way back, says when something
   //         landed behind the reader's back, does not yank them, and
   //         goes to zero on arrival.
@@ -5984,8 +5977,8 @@ for line in sys.stdin:
   if ((await page.locator(boxSel).inputValue()) !== draft) {
     throw new Error("the box must still take text while a turn runs");
   }
-  if (!(await page.locator("[data-chat-send]").isDisabled())) {
-    throw new Error("a turn must make the send visibly unavailable, not silently inert");
+  if (await page.locator("[data-chat-send]").isVisible() || !(await page.locator("[data-chat-stop]").isVisible())) {
+    throw new Error("the composer must offer Stop while the agent is running");
   }
   const midTurn = await saidCount();
   await page.locator(boxSel).press("Enter");
@@ -5997,62 +5990,11 @@ for line in sys.stdin:
     throw new Error("a refused line must stay in the box, not be swallowed");
   }
 
-  // c) The running mark, in 忙碌's own clothes, **with how long it has
-  //    been running**. The colour is compared against a probe wearing
-  //    the token — neither the hue nor the word is written in this file.
-  //
-  //    The breath moved off the words and onto the mark beside them
-  //    (`ToolDot`): a title people are reading should not pulse, and a
-  //    dot that says nothing but "still going" costs nothing to animate.
-  await until("the running mark while the turn is open", 15_000, async () =>
-    (await page.locator("[data-chat-thinking]").count()) === 1,
-  );
-  const breathing = await page.locator("[data-chat-thinking]").evaluate((box) => {
-    const el = box.querySelector("[data-chat-busy-for]");
-    const dot = box.querySelector("[data-tool-dot]");
-    const probe = document.createElement("span");
-    probe.style.color = "var(--state-busy)";
-    document.body.appendChild(probe);
-    const want = getComputedStyle(probe).color;
-    probe.remove();
-    const s = getComputedStyle(el);
-    return {
-      color: s.color,
-      want,
-      animation: getComputedStyle(dot).animationName,
-      text: el.textContent,
-    };
-  });
-  if (breathing.color !== breathing.want) {
-    throw new Error(`the waiting mark must take busy's paint: ${breathing.color} vs ${breathing.want}`);
+  // c) While output is quiet, the avatar still reflects the running turn.
+  if (await page.locator('[data-chat-turn-progress="running"], [data-chat-busy-for]').count()) {
+    throw new Error("a running conversation has a redundant busy row");
   }
-  if (breathing.animation === "none") {
-    throw new Error("busy breathes — the waiting mark must carry the same keyframe");
-  }
-  // The word is the state machine's own, not a seventh one invented for
-  // this pane: what it says must be what a 忙碌 *row* says. Read off a
-  // row rather than off anything in this pane — the mark wears the same
-  // `data-word` attribute, so a selector that could match itself would
-  // compare the thing to itself and pass on any word at all.
-  // …and the front tab's halo says the same thing (批②; the header
-  // stopped carrying the word with 2026-09-02's 标题瘦身 — the tab is
-  // the second place now, key against key). **Both read in one call,
-  // and that is not tidiness.** These were two reads a moment apart,
-  // and the moment was inside a window that closes on its own: when
-  // the hanging turn ended between them one side had already moved to
-  // 完成 while the other in hand still said 忙碌, and the run failed
-  // reporting a disagreement that never existed at any single instant
-  // (账本: 要比较的数字必须一次调用取完).
-  //
-  // **Retried rather than snapshot, and still not vacuous.** The loop
-  // insists the pair agree *and* that the row is the busy one, so a
-  // window that has already closed keeps retrying and times out saying
-  // so — it cannot pass by finding 完成 on both sides. That matters:
-  // the first draft of the header half asserted on a quiet row, where a
-  // header hard-coded to 空闲 agreed with it and passed, measured on a
-  // break planted to make it fail. A word that only ever matches the
-  // default is not a word being read off the row.
-  const busyPair = await until(
+  await until(
     "the row and its tab wearing the same busy word inside one hanging turn",
     20_000,
     async () => {
@@ -6070,52 +6012,6 @@ for line in sys.stdin:
       return got.row && got.key === got.tab ? got : null;
     },
   );
-  const busyWord = busyPair.row;
-  if (!(breathing.text ?? "").trim().startsWith(busyWord)) {
-    throw new Error(`the running mark must say what a busy row says: ${breathing.text} vs ${busyWord}`);
-  }
-  // **The duration is the whole reason this mark stands for the whole
-  // turn**, so it has to be a clock and not a decoration. Read twice,
-  // far enough apart that the seconds rung must have moved; the fixture
-  // is hanging on purpose, so nothing else can end the turn in between.
-  //
-  // The wording is not asserted — it is `cli.age_seconds`, and this
-  // file spells no words. What is asserted is that it *changed*, which
-  // is the claim a frozen `Date.now()` would fail and a static string
-  // would fail too.
-  const firstRead = (breathing.text ?? "").trim();
-  await new Promise((r) => setTimeout(r, 2_500));
-  const secondRead = (
-    await page.locator("[data-chat-thinking] [data-chat-busy-for]").innerText()
-  ).trim();
-  if (secondRead === firstRead) {
-    throw new Error(
-      `the running mark's duration never moved: still ${JSON.stringify(firstRead)} after 2.5s — ` +
-        `a clock that does not tick is a label`,
-    );
-  }
-  if (!secondRead.startsWith(busyWord)) {
-    throw new Error(`and it must still be 忙碌 while it counts: ${secondRead}`);
-  }
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const stilled = await page.locator("[data-chat-thinking]").evaluate((box) => {
-    const dot = box.querySelector("[data-tool-dot]");
-    const el = box.querySelector("[data-chat-busy-for]");
-    const s = getComputedStyle(dot);
-    return {
-      animation: s.animationName,
-      opacity: getComputedStyle(el).opacity,
-      w: el.getBoundingClientRect().width,
-    };
-  });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  if (stilled.animation !== "none") {
-    throw new Error("reduced motion must stop the breath");
-  }
-  if (Number(stilled.opacity) !== 1 || stilled.w === 0) {
-    throw new Error(`stopped is not the same as gone: ${JSON.stringify(stilled)}`);
-  }
-
   await page.locator("[data-chat-stop]").click();
   await until("the turn ended", 20_000, async () =>
     (await page.locator("[data-chat-stop]").count()) === 0,
@@ -6123,9 +6019,6 @@ for line in sys.stdin:
   if ((await page.locator(boxSel).inputValue()) !== draft) {
     throw new Error("the draft must outlive the turn character for character");
   }
-  await until("the waiting mark gone with the turn", 10_000, async () =>
-    (await page.locator("[data-chat-thinking]").count()) === 0,
-  );
   // And it was a draft, not a corpse: it sends.
   await page.locator(boxSel).press("Enter");
   await until("the draft going out once the turn was over", 20_000, async () => {

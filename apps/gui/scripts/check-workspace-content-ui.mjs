@@ -106,7 +106,13 @@ try{
  assert.equal(box.history,box.close,`The history and Close glyphs must share a center: ${JSON.stringify(box)}`);assert.equal(box.widths[0],box.widths[1]);assert.equal(box.heights[0],box.heights[1]);
  const source=await page.evaluate(()=>window.__workspaceProbe.content.tabs[0].id);
  const browse=()=>page.locator('[data-tab-open="session"]').click();
- const browseHistory=async()=>{await browse();await picker.getByRole('button',{name:'提交历史',exact:true}).click();};
+ const browseHistory=async()=>{
+   await browse();
+   await picker.getByRole('button',{name:'提交历史',exact:true}).click();
+   const port=picker.locator('[data-workspace-log]');
+   await port.locator('[data-workspace-log-commit]').first().waitFor();
+   await port.evaluate(el=>{el.scrollTop=0;});
+ };
  await picker.getByRole('button',{name:'提交历史',exact:true}).click();
  await picker.locator('[data-workspace-log-commit]').first().waitFor();
  await picker.locator('[data-workspace-log-older]').click();await picker.locator('[data-workspace-log-commit]').filter({hasText:'Commit 41'}).waitFor();

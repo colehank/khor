@@ -130,10 +130,12 @@ fn published_manifest(
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Record<'a, T: Serialize> {
     Update {
+        at_ms: i64,
         turn: Option<&'a str>,
         notification: &'a T,
     },
     Prompt {
+        at_ms: i64,
         turn: &'a str,
         text: &'a str,
         images: &'a [(String, String)],
@@ -146,6 +148,7 @@ enum Record<'a, T: Serialize> {
         end: u64,
     },
     Turn {
+        at_ms: i64,
         turn: &'a str,
         outcome: Outcome,
         detail: Option<&'a str>,
@@ -471,6 +474,7 @@ impl Journal {
     pub fn note<T: Serialize>(&mut self, notification: &T) -> Result<(), String> {
         let turn = self.manifest.active_turn.clone();
         self.append(&Record::Update {
+            at_ms: jiff::Timestamp::now().as_millisecond(),
             turn: turn.as_deref(),
             notification,
         })
@@ -621,6 +625,7 @@ impl Journal {
             return Err("invalid journal client token".into());
         }
         let prompt: Record<'_, ()> = Record::Prompt {
+            at_ms: jiff::Timestamp::now().as_millisecond(),
             turn,
             text,
             images,
@@ -651,6 +656,7 @@ impl Journal {
             return Err("journal completion belongs to another turn".into());
         }
         let completion: Record<'_, ()> = Record::Turn {
+            at_ms: jiff::Timestamp::now().as_millisecond(),
             turn,
             outcome,
             detail,

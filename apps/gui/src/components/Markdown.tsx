@@ -642,6 +642,7 @@ export const Markdown = memo(function Markdown({
   machine,
   path,
   pictures = null,
+  copyCode = true,
 }: {
   text: string;
   className?: string;
@@ -654,6 +655,7 @@ export const Markdown = memo(function Markdown({
   path?: string;
   /** The pictures `attach` stood in for, by number. */
   pictures?: readonly string[] | null;
+  copyCode?: boolean;
 }) {
   const doc = path !== undefined;
   const needs = useMemo(() => needsOf(text, doc), [text, doc]);
@@ -679,9 +681,11 @@ export const Markdown = memo(function Markdown({
       {(!doc || ready) && (
         <FileAt.Provider value={file}>
           <Attached.Provider value={pictures}>
-            {blocks.map((b, i) => (
-              <Block key={i} text={b} kit={kit} />
-            ))}
+            <CopyCode.Provider value={copyCode}>
+              {blocks.map((b, i) => (
+                <Block key={i} text={b} kit={kit} />
+              ))}
+            </CopyCode.Provider>
           </Attached.Provider>
         </FileAt.Provider>
       )}
@@ -743,10 +747,13 @@ export const HtmlFragment = memo(function HtmlFragment({
   );
 });
 
+const CopyCode = createContext(true);
+
 function CopyableCode({children}:{children:ReactNode}){
  const pre=useRef<HTMLPreElement>(null);
+ const copy=useContext(CopyCode);
  return <div data-code-block className="my-2 min-w-0 rounded-md border bg-muted">
-  <div className="flex justify-end"><CopyText text={()=>pre.current?.textContent??''}/></div>
+  {copy && <div className="flex justify-end"><CopyText text={()=>pre.current?.textContent??''}/></div>}
   <pre ref={pre} className="overflow-x-auto px-3 py-2 font-mono text-mono">{children}</pre>
  </div>;
 }

@@ -65,6 +65,7 @@ pub struct Position {
 
 pub struct Event<T = Utterance> {
     pub position: Position,
+    pub at_ms: Option<i64>,
     pub payload: T,
 }
 
@@ -483,6 +484,26 @@ pub fn read_page<T>(
     parse_prepared(prepared, source, cursor, false, parse, cancelled)
 }
 
+fn record_time(text: &str) -> Option<i64> {
+    #[derive(Deserialize)]
+    struct Clock<'a> {
+        at_ms: Option<i64>,
+        #[serde(borrow)]
+        timestamp: Option<&'a str>,
+    }
+    if !text.contains("\"at_ms\"") && !text.contains("\"timestamp\"") {
+        return None;
+    }
+    let clock: Clock<'_> = serde_json::from_str(text).ok()?;
+    clock.at_ms.or_else(|| {
+        clock
+            .timestamp?
+            .parse::<jiff::Timestamp>()
+            .ok()
+            .map(|stamp| stamp.as_millisecond())
+    })
+}
+
 fn parse_older<T>(
     window: transcript_window::TranscriptWindow,
     observation: FileVersion,
@@ -513,7 +534,13 @@ fn parse_older<T>(
                     item: 0,
                 };
                 let text = String::from_utf8_lossy(bytes);
-                for (item, utterance) in parse(&text).into_iter().enumerate() {
+                let parsed = parse(&text);
+                let at_ms = if parsed.is_empty() {
+                    None
+                } else {
+                    record_time(&text)
+                };
+                for (item, utterance) in parsed.into_iter().enumerate() {
                     check_cancelled(cancelled)?;
                     if cursor.is_some_and(|cursor| {
                         range.start == cursor.position.start && item >= cursor.position.item
@@ -529,6 +556,7 @@ fn parse_older<T>(
                             end: range.end,
                             item,
                         },
+                        at_ms,
                         payload: utterance,
                     });
                 }
@@ -680,11 +708,14 @@ fn parse_forward<T>(
                 } else {
                     0
                 };
-                for (item, utterance) in parse(&String::from_utf8_lossy(bytes))
-                    .into_iter()
-                    .enumerate()
-                    .skip(skip)
-                {
+                let text = String::from_utf8_lossy(bytes);
+                let parsed = parse(&text);
+                let at_ms = if parsed.is_empty() {
+                    None
+                } else {
+                    record_time(&text)
+                };
+                for (item, utterance) in parsed.into_iter().enumerate().skip(skip) {
                     check_cancelled(cancelled)?;
                     if events.len() == EVENT_LIMIT {
                         newer = observation.cursor(
@@ -704,6 +735,7 @@ fn parse_forward<T>(
                             end: range.end,
                             item,
                         },
+                        at_ms,
                         payload: utterance,
                     });
                 }

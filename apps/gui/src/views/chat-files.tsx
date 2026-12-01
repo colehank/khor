@@ -1,4 +1,5 @@
 import { useFileHandoff } from "@/hooks/use-file-handoff";
+import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
 import { fileManagerLabel } from "@/lib/file-actions";
 // **Files in an agent conversation** (round CHAT, 2026-10-03, the owner:
@@ -31,14 +32,15 @@ import { fileManagerLabel } from "@/lib/file-actions";
 // sentences for what it will not draw — read only, with the three things
 // a person does next: open it where it lives, copy its path, and hand it
 // on (Finder on the Mac, the system's share sheet on a phone).
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal } from "@/api";
-import {AttachmentList} from "@/views/AttachmentList";
+import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
 import {deviceAttachments,pathAttachment,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
+import { IconChevronDown } from "@/components/icons";
 import { PathCut } from "@/components/PathCut";
 import { PathField } from "@/components/PathField";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -135,23 +137,139 @@ export function usePendingFiles(upload: {
     busy:preparing,ready:!preparing&&composerReady(items)};
 }
 
-/** Unsent files retain their independent preview and removal controls. */
-export function PendingChips({ items, onRemove, machine, here,onRetry,onAdd,busy=false }: {
+/** Fly each visible cover between its place in the pile and its own preview. */
+function moveAttachmentCovers(button: HTMLElement, details: HTMLElement, opening: boolean) {
+  const list = details.querySelector<HTMLElement>('[data-composer-attachment-list]');
+  const pile = button.querySelector<HTMLElement>('[data-attachment-chip]');
+  if (!list || !pile) return;
+  if (opening) list.scrollTop = 0;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const origin = pile.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  const style = getComputedStyle(button);
+  const duration = parseFloat(style.getPropertyValue('--dur-240'));
+  const easing = style.getPropertyValue('--ease-move').trim();
+  const icons = list.querySelectorAll<HTMLElement>('[data-attachment-art]');
+  pile.querySelectorAll<HTMLElement>('[data-attachment-chip-face]').forEach((face, index) => {
+    const target = icons[index];
+    if (!target) return;
+    const box = target.getBoundingClientRect();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (y < viewport.top || y > viewport.bottom || !box.height) return;
+    const previous = face.getAnimations()[0];
+    const current = getComputedStyle(face).transform;
+    previous?.cancel();
+    const stacked = getComputedStyle(face).transform;
+    const dx = x - origin.x - origin.width / 2;
+    const dy = y - origin.y - origin.height / 2;
+    const scale = target.offsetWidth / face.offsetWidth;
+    const expanded = `translate(${dx}px, ${dy}px) scale(${scale})`;
+    target.getAnimations().forEach(animation => animation.cancel());
+    target.animate([{opacity: 0}, {opacity: 0}], {duration});
+    face.animate([
+      { transform: previous ? current : opening ? stacked : expanded, opacity: 1 },
+      { transform: opening ? expanded : stacked, opacity: 1 },
+    ], { duration, easing });
+  });
+}
+
+/** Keep the writing surface compact while the draft owns its files. */
+export function ComposerAttachments({ items, onRemove, machine, here, onRetry, busy = false,
+  documents = [], onRemoveDocument, destination }: {
   items: Pending[];
   onRemove: (key: string) => void;
   machine: string;
   here: boolean;
-  onReplace?:(key:string,file:File)=>void;onRetry?:(key:string)=>void;onAdd?:()=>void;busy?:boolean;
+  onRetry?: (key: string) => void;
+  busy?: boolean;
+  documents?: [string, string][];
+  onRemoveDocument?: (index: number) => void;
+  destination?: ReactNode;
 }) {
-  const [looking, setLooking] = useState<string | null>(null);
-  if (items.length === 0) return null;
+  // Wait for the first expansion before loading file facts and destination.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [looking, setLooking] = useState<string | Attachment | null>(null);
+  const detailsId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  useFieldDismiss(open === true, () => {
+    // The portalled file preview and directory picker temporarily own all clicks.
+    if (details.current?.closest('[aria-hidden="true"]')) return [document.body];
+    return [trigger.current, details.current];
+  }, () => setOpen(false));
+  const count = items.length + documents.length;
+  useLayoutEffect(() => {
+    if (open !== null && trigger.current && details.current) moveAttachmentCovers(trigger.current, details.current, open);
+  }, [open]);
+  useEffect(() => { if (count === 0) setOpen(null); }, [count]);
+  if (count === 0) return null;
+  const first = items[0];
+  const name = first?.name ?? documents[0][0];
+  const covers = [
+    ...items.slice(0, 3).map(item => ({key: item.key, name: item.name, thumb: item.thumb, dir: item.source?.dir})),
+    ...documents.slice(0, Math.max(0, 3 - items.length)).map(([name], index) => ({key: `doc-${index}`, name, thumb: null, dir: false})),
+  ];
+  const failed = items.some(item => item.error);
+  const label = count === 1 ? `附件：${name}` : `${count} 个附件`;
   const chosen=items.find(item=>item.key===looking);
-  const chosenEntry=chosen?(chosen.source??(chosen.path?pathAttachment(chosen.path,here?null:machine,machine):null)):null;
+  const chosenEntry=typeof looking === "object" ? looking : chosen?.source ?? (chosen?.path ? pathAttachment(chosen.path,here?null:machine,machine) : null);
   return (
-    <div data-chat-pending className="max-h-48 min-w-0 overflow-y-auto overscroll-contain px-2 pb-in">
-      <AttachmentList items={items.map(item=>({...item,detail:item.reference?"引用原文件":item.source?.shown,busy:!!item.encoding||(!item.source&&item.path===null&&!item.error)}))} onOpen={setLooking} onRemove={key=>{if(looking===key)setLooking(null);onRemove(key);}} onAdd={onAdd} onRetry={onRetry} busy={busy}/>
+    <>
+        <button ref={trigger} type="button" data-composer-attachment-preview data-composer-attachment-count={count} data-attachment-failed={failed || undefined}
+          aria-label={failed ? `${label}，发送失败` : label}
+          aria-controls={detailsId} aria-expanded={open === true}
+          onMouseDown={event => {
+            const field = document.activeElement;
+            if (field?.matches("[data-composer-text]") && field.closest("[data-chat-box]") === event.currentTarget.closest("[data-chat-box]")) event.preventDefault();
+          }}
+          onClick={() => setOpen(current => !current)}
+          onKeyDown={event => {
+            if (event.key === "Escape" && open) {
+              event.stopPropagation();
+              setOpen(false);
+            }
+          }}
+          className="absolute -top-in left-row z-20 flex h-glass-btn max-w-[min(70%,20ch)] items-center gap-in rounded-md text-callout focus-visible:outline-2 focus-visible:outline-ring">
+          <span aria-hidden="true" data-attachment-chip data-stacked={count>1||undefined}>
+            {covers.map(item => <AttachmentCover key={item.key} name={item.name} thumb={item.thumb} dir={item.dir} stacked/>)}
+          </span>
+          <span data-attachment-toggle-label className="flex min-w-0 items-center gap-xxs">
+          {count === 1 && <span className="truncate rounded-md border bg-popover px-xxs">{name}</span>}
+          {count > 1 && <span aria-hidden="true" className="rounded-full border bg-popover px-xxs tabular-nums">{count}</span>}
+          {failed && <span aria-hidden="true" className="min-w-0 truncate text-destructive">发送失败</span>}
+          {open && <IconChevronDown centred className="size-kind-mark flex-none text-muted-foreground"/>}
+          </span>
+        </button>
+      <div ref={details} id={detailsId} role="region" aria-label="附件详情" data-composer-attachment-details data-expanded={open || undefined}
+        className="glass absolute z-10 rounded-xl text-popover-foreground"
+        inert={!open} onKeyDown={event => {
+          if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus({ preventScroll: true });
+        }}>
+        {open !== null && <>
+            <ul data-composer-attachment-list aria-label="已选附件">
+              {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,
+                detail:item.reference ? `${item.source?.shown ?? machine} · 引用原文件` : item.source?.shown}}
+                disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)}
+                onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
+              {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`}
+                item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
+                onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:"text/plain"})],false,gui.machine_here)[0])}
+                onRemove={()=>onRemoveDocument?.(index)}/>)}
+            </ul>
+            <div data-attachment-save-location>
+              {items.length > 0 && destination ? destination :
+                <span className="flex items-center gap-in py-in text-callout">
+                  <span className="text-muted-foreground">发送到</span>{items.length ? '会话所在机器' : '当前对话'}
+                </span>}
+            </div>
+        </>}
+      </div>
       <AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/>
-    </div>
+    </>
   );
 }
 

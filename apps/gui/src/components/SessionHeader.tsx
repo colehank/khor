@@ -1,24 +1,26 @@
-import {useLayoutEffect,useState} from 'react';
-import {createPortal} from 'react-dom';
-import {IconBack,IconCompose} from '@/components/icons';
+import {useLayoutEffect} from 'react';
+import {TabAvatar} from '@/browse/TabStrip';
+import {PillFace} from '@/components/ContentDeck';
+import {DeckBand} from '@/components/DeckBand';
+import {GlassCircle} from '@/components/Glass';
+import {band} from '@/lib/scroll-edge';
+import {IconBack} from '@/components/icons';
 import type {SessionHeaderProps} from '@/components/SessionBar';
 import {gui} from '@/gen/catalog';
-import {SessionFanNavigator} from './session-nav/fan';
 import '@/styles/session-layout.css';
 
-export function SessionHeader(props:SessionHeaderProps){
-  const {barRef,onBack,onNew,newLabel,children,hidden}=props,[slot,setSlot]=useState<Element|null>(null);
-  useLayoutEffect(()=>{
-    const root=barRef.current?.closest('[data-session-screen]');if(!root)return;
-    const find=()=>setSlot(root.querySelector('[data-lab-composer-session-slot]'));find();
-    const observer=new MutationObserver(find);observer.observe(root,{childList:true,subtree:true});return()=>observer.disconnect();
-  },[barRef,props.active]);
-  return <>
-    <header ref={barRef} data-session-bar data-session-deck data-lab-model-header style={hidden?{visibility:'hidden'}:undefined}>
-      <button type="button" className="lab-header-icon" data-lab-model-back aria-label={gui.back} onClick={onBack}><IconBack/></button>
-      <div data-lab-model-settings>{children}</div>
-      {onNew&&<button type="button" className="glass lab-compose-new" data-lab-new-session aria-label={newLabel??'新建会话'} onClick={onNew}><IconCompose/></button>}
-    </header>
-    {slot&&createPortal(<SessionFanNavigator {...props}/>,slot)}
-  </>;
+export function SessionHeader({barRef,onBack,children,hidden,faces,active,onFocus,onOpenContent,onOverview,onNew}:SessionHeaderProps){
+  useLayoutEffect(() => {
+    if (!hidden) return band(barRef.current);
+  }, [barRef, hidden]);
+  return <header ref={barRef} data-band={!hidden || undefined} data-band-reach data-session-bar data-session-deck data-session-header style={hidden?{visibility:'hidden'}:undefined}>
+    <GlassCircle data-lab-model-back aria-label={gui.back} onClick={onBack}><IconBack/></GlassCircle>
+    {!hidden && <DeckBand placement="header" faces={faces} active={active} onFocus={onFocus}
+      onTitle={onOpenContent} onOverview={onOverview} onNew={onNew}
+      renderFace={face=><>
+        <PillFace data-session-avatar aria-hidden="true"><TabAvatar f={face} bare="size-tab-face" seat="tab"/></PillFace>
+        <span data-session-header-title className="min-w-0 truncate">{face.label}</span>
+      </>}/>}
+    {children}
+  </header>;
 }

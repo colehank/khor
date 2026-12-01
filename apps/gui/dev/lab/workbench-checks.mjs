@@ -10,7 +10,7 @@ export async function checkWorkbench(browser,{port,report,engine,name='workbench
   const canvas=page.frameLocator('#storybook-preview-iframe'),frame=canvas.frameLocator('[data-lab-app-frame]');
   await canvas.locator('[data-lab-app-frame][data-lab-app-ready]').waitFor();
   await frame.locator('[data-composer-text]').fill('保留真实 App 草稿');
-  assert.equal(await frame.locator('[data-lab-model-header]').count(),0,'Wide App keeps its production tab navigation');
+  assert.equal(await frame.locator('[data-session-header]').count(),0,'Wide App keeps its production tab navigation');
   const initial=await frame.locator('html').getAttribute('data-lab-environment');
   assert.equal(JSON.parse(initial).material,'frost');
   assert.equal(await frame.locator('html').evaluate(el=>el.style.getPropertyValue('--window-opacity')),'20%');
@@ -26,15 +26,15 @@ export async function checkWorkbench(browser,{port,report,engine,name='workbench
   await page.screenshot({path:path.join(report,name+'-desktop-glass.png')});
   const customWidth=page.getByRole('row').filter({hasText:'自定义宽度'}).locator('input[type=number]');
   await customWidth.fill('390');await customWidth.press('Tab');
-  await frame.locator('[data-lab-model-header]:visible').waitFor();
+  await frame.locator('[data-session-header]:visible').waitFor();
   assert.equal(await frame.locator('html').evaluate(()=>innerWidth),390);
   assert.equal(JSON.parse(await frame.locator('html').getAttribute('data-lab-environment')).platform,'ios','Custom narrow sizes follow the production breakpoint');
   assert.equal(await frame.locator('html').getAttribute('data-window-transparent'),null);
   await customWidth.fill('0');await customWidth.press('Tab');
-  await frame.locator('[data-lab-model-header]').waitFor({state:'hidden'});
+  await frame.locator('[data-session-header]').waitFor({state:'hidden'});
   await page.getByRole('button',{name:/^Viewport size /}).click();
   await page.getByText('Mobile · 390 × 844',{exact:true}).click();
-  await frame.locator('[data-lab-model-header]:visible').waitFor();
+  await frame.locator('[data-session-header]:visible').waitFor();
   await frame.locator('html').evaluate(()=>new Promise(resolve=>setTimeout(resolve,100)));
   assert.equal(await frame.locator('html').evaluate(()=>innerWidth),390,'Use an actual iframe viewport, not a scaled desktop screenshot');
   assert.equal(await frame.locator('html').evaluate(()=>innerHeight),844,'Storybook panels must not shrink the requested device height');

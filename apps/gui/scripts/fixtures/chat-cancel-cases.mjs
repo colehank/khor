@@ -1,5 +1,19 @@
 import assert from 'node:assert/strict';
 export const extraCancelCases = ['new-draft-add', 'discard', 'multi-cancel', 'retry-token', 'discard-notice', 'add-notice', 'switched-notice', 'app-reopened-notice', 'discard-other-notice', 'stale-cancel-notice', 'cancel-notice', 'web-admission', 'unconfirmed', 'unconfirmed-then-cancel', 'lost-commit', 'keyed-switch', 'app-switch-close', 'app-close-late', 'narrow', 'app-narrow', 'old-owner-gone', 'late-switch-cancel', 'restart-unknown'];
+export async function draftContents(page) {
+  const preview = page.locator('[data-composer-attachment-preview]');
+  await preview.click();
+  const details = page.locator('[data-composer-attachment-details][data-expanded]');
+  await details.waitFor();
+  const contents = {
+    files: await details.locator('[data-chat-pending-file]').count(),
+    documents: await details.locator('[data-chat-doc]').count(),
+  };
+  await preview.click();
+  await details.waitFor({state:'hidden'});
+  return contents;
+}
+
 export async function exerciseCancellation(scenario, f) {
   const {page, draft, sent, session, emit, cancel, until, attach, evidence, engine} = f;
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -17,8 +31,7 @@ export async function exerciseCancellation(scenario, f) {
     await attach([{name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('new selected file')}]);
     await page.locator('[data-chat-draft-add]').click();
     assert.equal(await input.inputValue(), `${fresh}\n\n${draft}`);
-    assert.equal(await page.locator('[data-chat-pending-file]').count(), 3);
-    assert.equal(await page.locator('[data-chat-doc]').count(), 1);
+    assert.deepEqual(await draftContents(page), {files:3,documents:1});
     await page.locator('[data-chat-send]').click(); await until(async () => (await sends()).length === 2, 'merged input sends');
     const second = (await sends())[1];
     assert.notEqual(second.token, sent.token); assert.deepEqual(second.images, sent.images); assert.deepEqual(second.files, sent.files);
@@ -34,7 +47,7 @@ export async function exerciseCancellation(scenario, f) {
     await page.locator('[data-chat-draft-add]').first().click();
     await page.locator('[data-chat-draft-add]').first().click();
     assert.equal(await input.inputValue(), `third draft\n\n${draft}\n\n${fresh}`);
-    assert.equal(await page.locator('[data-chat-pending-file]').count(), 2); assert.equal(await page.locator('[data-chat-doc]').count(), 1);
+    assert.deepEqual(await draftContents(page), {files:2,documents:1});
     assert.equal(await rows.count(), 0);
   } else if (['discard-notice', 'add-notice', 'switched-notice', 'app-reopened-notice', 'discard-other-notice', 'stale-cancel-notice', 'cancel-notice'].includes(scenario)) {
     await emit([{kind: 'unsent', token: sent.token, miss: {kind: 'unreached', machine: null, raw: 'synthetic write failure'}}]);
@@ -47,8 +60,8 @@ export async function exerciseCancellation(scenario, f) {
     if (scenario === 'cancel-notice') {
       await page.evaluate(() => window.__capturedCancel());
       await until(async () => await input.inputValue() === draft, 'the current failure notice still hands its own draft back to the empty composer');
-      assert.equal(await rows.count(), 0); assert.equal(await page.locator('[data-chat-pending-file]').count(), 2);
-      assert.equal(await page.locator('[data-chat-doc]').count(), 1); assert.equal((await sends()).length, 1);
+      assert.equal(await rows.count(), 0); assert.deepEqual(await draftContents(page), {files:2,documents:1});
+      assert.equal((await sends()).length, 1);
       const notices = await page.evaluate(async id => (await import('/src/lib/pill-notices.ts')).noticesOf(id).map(n => n.id), session);
       assert(!notices.includes(`say:${sent.token}`));
     } else if (scenario === 'discard-other-notice' || scenario === 'stale-cancel-notice') {
@@ -104,7 +117,7 @@ export async function exerciseCancellation(scenario, f) {
     // Production api.ts has already received a successful HTTP null reply.
     await wait(100); await cancel(0);
     await until(async () => await input.inputValue() === draft, 'HTTP admission success must not release the pending snapshot');
-    assert.equal(await page.locator('[data-chat-pending-file]').count(), 2);
+    assert.equal((await draftContents(page)).files, 2);
   } else if (scenario === 'unconfirmed' || scenario === 'unconfirmed-then-cancel') {
     await page.evaluate(() => window.__cancelWire.sends[0].reject(new Error('synthetic RPC disconnected')));
     await until(async () => await page.locator('[data-reason=unconfirmed]').count() === 1, 'missing stable receipt becomes explicitly unconfirmed');
@@ -132,7 +145,7 @@ export async function exerciseCancellation(scenario, f) {
     await until(async () => await rows.count() === 1, 'alpha cancellation data survives an actual keyed unmount/remount');
     assert.equal(await input.inputValue(), fresh);
     await page.locator('[data-chat-draft-add]').click(); assert.equal(await input.inputValue(), `${fresh}\n\n${draft}`);
-    assert.equal(await page.locator('[data-chat-pending-file]').count(), 2);
+    assert.equal((await draftContents(page)).files, 2);
   } else if (scenario === 'narrow' || scenario === 'app-narrow') {
     // This transport fixture owns live controls, not the separately paged body.
     const prompt = 'Pending confirmation stays above the composer.';
@@ -147,9 +160,11 @@ export async function exerciseCancellation(scenario, f) {
     }, 'the narrow shell settled on its recovery entry');
     await until(async () => (await page.locator('body').innerText()).includes(prompt), 'the remounted renderer restored its pending confirmation');
     await page.screenshot({path: `${evidence}/${engine}-${scenario}-cancelled-draft.png`});
-    assert(await input.isVisible());
+    const confirmation = page.locator('[data-chat-box] [data-chat-turn-progress="confirmation"]');
+    assert(await confirmation.isVisible());
+    assert.equal(await input.isVisible(),false,'The confirmation takes the writing surface while the draft is retained');
     assert.equal(await input.inputValue(), fresh);
-    f.layout = await page.evaluate(() => ({input: document.querySelector('[data-chat-input]').getBoundingClientRect().toJSON(), row: document.querySelector('[data-chat-cancelled-draft]').getBoundingClientRect().toJSON(), width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth}));
+    f.layout = await page.evaluate(() => ({input: document.querySelector('[data-chat-box]').getBoundingClientRect().toJSON(), row: document.querySelector('[data-chat-cancelled-draft]').getBoundingClientRect().toJSON(), width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth}));
   } else if (scenario === 'app-switch-close') {
     await page.locator('[data-tab-open="gui/ai-elements-plan"]').click();
     await until(() => page.evaluate(() => window.__cancelWire.polls.some(p => !p.done && p.id === 'gui/ai-elements-plan')), 'actual App switched to its second session');
@@ -181,7 +196,7 @@ export async function exerciseCancellation(scenario, f) {
     await until(() => page.evaluate(() => window.__cancelWire.polls.filter(p => !p.done && p.id === 'alpha').length >= 2), 'alpha mounted its own new reader');
     await cancel(0);
     await until(async () => await input.inputValue() === draft, 'late original cancellation is restored by the current empty same-session composer');
-    assert.equal(await page.locator('[data-chat-pending-file]').count(), 2); assert.equal(await page.locator('[data-chat-doc]').count(), 1);
+    assert.deepEqual(await draftContents(page), {files:2,documents:1});
   } else if (scenario === 'old-owner-gone') {
     await page.evaluate(() => window.__cancelReact.switch());
     await until(() => page.evaluate(() => window.__cancelWire.polls.some(p => !p.done && p.id === 'beta')), 'keyed beta view mounted');

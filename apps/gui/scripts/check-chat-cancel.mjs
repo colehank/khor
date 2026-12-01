@@ -10,7 +10,7 @@ import {createServer} from 'vite';
 import {chromium, webkit} from 'playwright-core';
 
 import {installChatCancelWire} from './fixtures/chat-cancel-wire.mjs';
-import {extraCancelCases, exerciseCancellation} from './fixtures/chat-cancel-cases.mjs';
+import {draftContents, extraCancelCases, exerciseCancellation} from './fixtures/chat-cancel-cases.mjs';
 const known = ['stop-error', 'restore-empty', 'legacy-reconnect', 'old-receipt', 'legacy-receipt-first', ...extraCancelCases];
 const scenarios = process.env.CHAT_CANCEL_SCENARIOS?.split(',').filter(Boolean) ?? known;
 assert(scenarios.length && new Set(scenarios).size === scenarios.length, 'Select nonempty, distinct cancellation scenarios');
@@ -56,11 +56,12 @@ async function run(engine, name) {
     const http = app || scenario === 'web-admission';
     await page.addInitScript(installAttachmentLeases);
     await page.addInitScript(installChatCancelWire, {scenario, http});
+    const attachmentCount = () => page.evaluate(() => Number(document.querySelector('[data-composer-attachment-preview]')?.getAttribute('data-composer-attachment-count') ?? 0));
     const attach = async selected => {
-      const before = await page.locator('[data-chat-pending-file]').count();
+      const before = await attachmentCount();
       const uploads = await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length);
       await page.locator('[data-chat-file-input]').setInputFiles(selected);
-      await until(async () => await page.locator('[data-chat-pending-file]').count() === before + selected.length, 'selected files stay in the retained draft');
+      await until(async () => await attachmentCount() === before + selected.length, 'selected files stay in the retained draft');
       assert.equal(await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length),uploads,'Selection does not upload before explicit Send');
     };
     const emit = async (frames, gone = false, change = {}) => {
@@ -82,7 +83,7 @@ async function run(engine, name) {
         {name: 'tiny.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nJ0AAAAASUVORK5CYII=', 'base64')},
         {name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic file')},
       ]);
-      assert.equal(await page.locator('[data-chat-pending-file]').count(),2,'Both files are retained before sending');
+      assert.deepEqual(await draftContents(page), {files:2,documents:app?0:1},'Both files are retained before sending');
       await page.locator('[data-chat-send]').click();
       await until(() => page.evaluate(() => window.__cancelWire.sends.length === 1), 'real send reached production API');
       const sent = await page.evaluate(() => window.__cancelWire.sends[0].args);
@@ -124,11 +125,10 @@ async function run(engine, name) {
           await page.locator('[data-chat-retry]').click();
         }
         await until(async () => await page.locator('[data-chat-input]').inputValue() === draft, 'cancelled upload restores the exact original input');
-        assert.equal(await page.locator('[data-chat-pending-file]').count(),2);
+        assert.deepEqual(await draftContents(page), {files:2,documents:1});
         const restored=await page.evaluate(async session=>(await import('/src/lib/composer-files.ts')).composerFiles(session).snapshot().map(item=>item.path),session);
         assert.deepEqual(restored,['/fixture/inbox/tiny.png','/fixture/inbox/notes.txt'],'Cancellation restores both landed paths in the real session draft');
-        assert.equal(await page.locator('[data-chat-doc]').count(), 1);
-        const reused = await page.evaluate(() => [...document.querySelectorAll('[data-chat-pending-file] img')].some(img => window.__cancelWire.revoked.includes(img.src)));
+        const reused = await page.evaluate(() => [...document.querySelectorAll('[data-composer-attachment-preview] img')].some(img => window.__cancelWire.revoked.includes(img.src)));
         assert.equal(reused, false, 'restored thumbnails never reuse revoked object URLs');
       }
       assert.deepEqual(errors, []);

@@ -25,6 +25,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   let wakePending = false;
   let failed: {direction:HistoryDirection;before?:string|null;positioned:boolean}|null=null;
   let initialBefore: string | null = null;
+  // Retain the last contiguous live window while the reader moves through history.
+  let liveWindow: HistoryWindow | null = null;
   const publish = () => {
     if (!closed) changed(state);
   };
@@ -66,6 +68,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       const nextWindow = receiveHistoryPage(state.window, page, direction,cursor);
       state = { ...state, window: positioned && !page.reset ? { ...nextWindow, latest: false } : nextWindow, loaded: true,
         reset: page.reset, error: null };
+      if (page.reset) liveWindow = null;
+      if (state.window.latest) liveWindow = state.window;
     }
     catch (error) {
       if (closed || pending !== controller || controller.signal.aborted)
@@ -93,9 +97,18 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     },
     at: (before: string) => load('tail', before, true),
     retry: () => failed ? load(failed.direction,failed.before,failed.positioned) : load('tail'),
-    older: () => load('older'),
-    newer: () => load('newer'),
-    latest: () => load('tail', null),
+    older: () => pending || state.window.older === null ? null : load('older'),
+    newer: () => pending || state.window.newer === null ? null : load('newer'),
+    latest(preferCached = false) {
+      if (!preferCached || !liveWindow) return load('tail', null);
+      pending?.abort();
+      pending = null;
+      failed = null;
+      catchingUp = false;
+      state = { ...state, window: liveWindow, busy: false, error: null, reset: false };
+      publish();
+      schedule();
+    },
     record: source.record,
     wake() {
       wakePending = true;

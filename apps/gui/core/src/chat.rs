@@ -1230,6 +1230,10 @@ pub struct HistoryPage {
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryEntry {
+    /// Timestamp from the source record, when it contains one.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<i64>,
     /// True for a complete recorded message; false for a streamed ACP chunk.
     pub starts_message: bool,
     /// Exact parser-produced record provenance; scaffold projections have none.
@@ -1391,6 +1395,7 @@ fn body_projection_response(
             return Err("history request cancelled".into());
         }
         let entry = HistoryEntry {
+            at_ms: None,
             key: format!("projection:{index}"),
             starts_message,
             // A checked byte selection and caller-built scaffold do not prove
@@ -1600,6 +1605,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         };
         let entry = if let Some(frame) = frame {
             Some(HistoryEntry {
+                at_ms: event.at_ms,
                 key: format!("{}:{}", event.position.start, event.position.item),
                 starts_message,
                 record: Some(HistoryRecordRef {
