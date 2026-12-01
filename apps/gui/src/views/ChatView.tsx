@@ -1584,6 +1584,11 @@ export function ChatView({
     scrollSelector: "[data-chat-scroll]",
     follow: following.current,
   });
+  useLayoutEffect(() => {
+    // useChatScroll already preserves the visible DOM anchor while reading.
+    // Applying the row's measured delta as well moves the paragraph twice.
+    virtualRows.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = away ? () => false : undefined;
+  }, [virtualRows.virtualizer, away]);
   const jumpHistoryTurn = (turn: TurnLocation) => {
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;

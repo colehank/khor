@@ -543,12 +543,21 @@ try {
     const reading = page.getByText("阅读记录 18。这里保留足够长的历史，用于检查展开与流式回复时的位置。", { exact: true });
     const composer = page.locator("[data-chat-box]");
     const composerTop = (await composer.boundingBox()).y;
-    await page.locator("[data-chat-scroll]").evaluate((el) => {
+    const readingTop = await page.locator("[data-chat-scroll]").evaluate((el) => {
       const paragraph = [...el.querySelectorAll("p")].find((p) => p.textContent?.startsWith("阅读记录 18。"));
-      el.scrollTop += paragraph.getBoundingClientRect().top - el.getBoundingClientRect().top - 80;
+      const target = el.getBoundingClientRect().top + 80;
+      el.scrollTop += paragraph.getBoundingClientRect().top - target;
       el.dispatchEvent(new Event("scroll"));
+      return target;
     });
-    const readingTop = (await reading.boundingBox()).y;
+    const readingFrames = reading.evaluate(async paragraph => {
+      const positions = [];
+      for (let frame = 0; frame < 8; frame++) {
+        await new Promise(requestAnimationFrame);
+        positions.push(paragraph.getBoundingClientRect().top);
+      }
+      return positions;
+    });
     const ring = bottom.locator('[data-chat-bottom-ring]'), dot = bottom.locator('[data-chat-bottom-dot]');
     await ring.waitFor();
     assert(Math.abs((await composer.boundingBox()).y - composerTop) <= 2, "the composer stays in place while reading history");
@@ -568,6 +577,9 @@ try {
       await painted;
     };
     await deliverChunk('第一段增量已显示。');
+    const positions = await readingFrames;
+    assert(positions.every(top => Math.abs(top - readingTop) <= 2),
+      `reading position stays still across measured frames: ${readingTop} -> ${positions.join(', ')}`);
     assert(Math.abs((await reading.boundingBox()).y - readingTop) <= 2, 'text chunks leave the reader in place');
     queue.push(note("plan", { entries: Array.from({ length: 20 }, (_, i) => ({ content: `新增计划 ${i}`, status: "pending" })) }));
     await page.getByText("新增计划 19", { exact: true }).waitFor({ state: "attached" });

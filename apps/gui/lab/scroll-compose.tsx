@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {BarSeat,SessionScreen} from '@/components/SessionBar';
-import {Composer,COMPOSER_TEXT,useGrowingText} from '@/views/Composer';
+import {Composer,COMPOSER_TEXT} from '@/views/Composer';
 import {useChatScroll} from '@/hooks/use-chat-scroll';
 import {AgentReasoning} from '@/components/ai-elements/agent';
 import {Button} from '@/components/ui/button';
@@ -77,7 +77,6 @@ function Conversation({revision,epoch}:{revision:object;epoch:number}){
     void reader.start();
     return()=>{stopped=true;void reader.dispose();};
   },[scroller,readingLatest]);
-  useGrowingText(field,draft,epoch);
   useLayoutEffect(()=>{
     if(field.current&&document.querySelector('[data-chat-box]'))snapshot('conversation-layout-effect');
   });
