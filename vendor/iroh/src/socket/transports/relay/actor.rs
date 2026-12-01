@@ -2317,6 +2317,15 @@ mod tests {
             "fixture must admit repair"
         );
 
+        // Another request already asked for a control-plane comparison.
+        // Hold its probe pending so the stream check must supersede it.
+        let nonce = active
+            .start_demand_comparison(&mut state, RelayDemand::Control)
+            .expect("a control comparison is in flight");
+        let comparison = state.comparison.as_mut().expect("control comparison");
+        assert_eq!(comparison.nonce, Some(nonce));
+        comparison.probe = super::AbortOnDropHandle::new(tokio::spawn(std::future::pending()));
+
         let (entered, wait_entered) = oneshot::channel();
         let send = active.run_sending(
             async {
