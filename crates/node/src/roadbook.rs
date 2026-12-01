@@ -241,6 +241,11 @@ impl crate::Node {
     /// what is due written in one flush. A satellite has no road of its
     /// own (its sponsor speaks for it) and is left out.
     pub(crate) fn note_roads(&self) {
+        // A slow flush may overlap the next tick. Let the next free tick
+        // sample again so an older proposal cannot overwrite a newer one.
+        let Ok(_publication) = self.road_publication.try_lock() else {
+            return;
+        };
         let Ok(all) = self.devices() else { return };
         let me = self.device_str().to_owned();
         let now = Instant::now();

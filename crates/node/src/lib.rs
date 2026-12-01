@@ -514,6 +514,8 @@ pub struct Node {
     /// What this machine has written about its own roads, and what is
     /// waiting to settle (`roadbook`, round NET-12).
     pub(crate) roadbook: Arc<Mutex<roadbook::RoadBook>>,
+    /// Serializes the resident's road publication without blocking readers.
+    road_publication: tokio::sync::Mutex<()>,
     /// The session rows last sent each asker, by its id, with the digest
     /// of that frame (`proto::Response::SessionRowsSince`).
     pub(crate) rows_sent: Arc<Mutex<std::collections::HashMap<String, RowsSent>>>,
@@ -1297,6 +1299,7 @@ impl Node {
             egress: Arc::default(),
             deaf_said: Arc::default(),
             roadbook: Arc::default(),
+            road_publication: tokio::sync::Mutex::new(()),
             rows_sent: Arc::default(),
             wsfacts: Arc::default(),
             borrows: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
