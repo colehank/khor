@@ -332,6 +332,7 @@ pub fn face_notes_path(root: &Path) -> PathBuf {
 /// The notes file's bound: past it, the older half goes. Room for a few
 /// hundred swipes (item 61) without losing the attach they belong to.
 const FACE_NOTES_CAP: usize = 256 * 1024;
+static FACE_NOTES_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// **A line from a terminal, kept where `khor doctor` reads it** (item
 /// 33). The owner's phone failed in a way no simulator showed (a drag did
@@ -341,6 +342,7 @@ const FACE_NOTES_CAP: usize = 256 * 1024;
 /// per write; the newest are the `terminal` row's sentence.
 pub fn note_face(root: &Path, line: &str) -> std::io::Result<()> {
     use std::io::Write;
+    let _write = FACE_NOTES_WRITE.lock().unwrap_or_else(|p| p.into_inner());
     let path = face_notes_path(root);
     let stamp = jiff::Zoned::now().strftime("%m-%d %H:%M:%S").to_string();
     let line: String = line.chars().filter(|c| *c != '\n').take(400).collect();
@@ -348,11 +350,14 @@ pub fn note_face(root: &Path, line: &str) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(&path)?;
-    writeln!(f, "{stamp} {line}")?;
+    f.write_all(format!("{stamp} {line}\n").as_bytes())?;
     if f.metadata()?.len() as usize > FACE_NOTES_CAP {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let keep = text.len() - FACE_NOTES_CAP / 2;
-        let from = text[keep..].find('\n').map_or(text.len(), |i| keep + i + 1);
+        let text = std::fs::read(&path)?;
+        let keep = text.len().saturating_sub(FACE_NOTES_CAP / 2);
+        let from = text[keep..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(text.len(), |i| keep + i + 1);
         std::fs::write(&path, &text[from..])?;
     }
     Ok(())

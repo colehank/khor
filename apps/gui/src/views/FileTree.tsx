@@ -270,10 +270,10 @@ export function FileTree({
       requests.current.set(path, request);
       const latest = () => requests.current.get(path) === request;
       if (path === root) setRootAskedAt(Date.now());
-      const noteReply = startDirectoryRequest(machine, path);
-      fetchLs(machine, path)
+      const timing = startDirectoryRequest(machine, path);
+      fetchLs(machine, path, timing)
         .then((l) => {
-          noteReply?.();
+          timing?.replied();
           if (!latest()) return;
           setListings((was) => new Map(was).set(path, l));
           // An answer that lands after 停止等待 is still the answer.
@@ -285,7 +285,7 @@ export function FileTree({
           });
         })
         .catch((e: unknown) => {
-          noteReply?.();
+          timing?.replied();
           if (latest()) setFailed((was) => new Map(was).set(path, String(e instanceof Error ? e.message : e)));
         })
         .finally(() => {

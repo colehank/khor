@@ -43,6 +43,7 @@ pub mod cwd;
 pub mod day;
 mod deadline;
 pub mod delegation;
+pub mod directory_timing;
 mod doc_transfer_state;
 pub mod doctor;
 pub mod drops;

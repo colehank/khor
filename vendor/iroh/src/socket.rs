@@ -1388,8 +1388,10 @@ impl EndpointInner {
     }
 
     #[cfg(not(wasm_browser))]
-    pub(crate) fn check_relay_for_demand(&self, relay: RelayUrl) -> bool {
-        self.actor_sender.try_send(ActorMessage::CheckRelayForDemand(relay)).is_ok()
+    pub(crate) fn check_relay_for_demand(&self, relay: RelayUrl, demand: RelayDemand) -> bool {
+        self.actor_sender
+            .try_send(ActorMessage::CheckRelayForDemand(relay, demand))
+            .is_ok()
     }
 
     /// Resolves an [`EndpointAddr`] to an [`EndpointIdMappedAddr`] to connect to via [`EndpointInner::endpoint`].
@@ -1526,7 +1528,17 @@ enum ActorMessage {
     ForceNetworkChange(bool),
     CheckRelayConnections,
     #[cfg(not(wasm_browser))]
-    CheckRelayForDemand(RelayUrl),
+    CheckRelayForDemand(RelayUrl, RelayDemand),
+}
+
+#[cfg(not(wasm_browser))]
+#[derive(Clone, Debug)]
+pub(crate) enum RelayDemand {
+    Control,
+    Stream {
+        connection: crate::endpoint::WeakConnectionHandle,
+        confirmed: std::sync::Weak<AtomicBool>,
+    },
 }
 
 /// State for polling until a default route is available after a network change.
@@ -1975,8 +1987,8 @@ impl Actor {
                 self.handle_network_change(is_major);
             }
             #[cfg(not(wasm_browser))]
-            ActorMessage::CheckRelayForDemand(relay) => {
-                self.transports_network_change.check_relay_for_demand(relay);
+            ActorMessage::CheckRelayForDemand(relay, demand) => {
+                self.transports_network_change.check_relay_for_demand(relay, demand);
             }
             ActorMessage::CheckRelayConnections => {
                 self.transports_network_change.check_relay_connection();

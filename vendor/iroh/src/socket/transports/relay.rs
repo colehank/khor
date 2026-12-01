@@ -20,6 +20,7 @@ use super::{RecvInfo, Transmit};
 use crate::endpoint::RelayStatus;
 
 mod actor;
+pub(crate) mod send_watch;
 
 pub(crate) use self::actor::{
     Config as RelayActorConfig, HomeRelayWatch, RelayConnectionFailure, RelayConnectionState,
@@ -85,6 +86,7 @@ impl RelayTransport {
     pub(crate) fn create_sender(&self) -> RelaySender {
         RelaySender {
             sender: PollSender::new(self.relay_datagram_send_channel.clone()),
+            endpoint: self.my_endpoint_id,
         }
     }
 
@@ -270,8 +272,8 @@ impl RelayNetworkChangeSender {
     }
 
     #[cfg(not(wasm_browser))]
-    pub(super) fn check_connection_for_demand(&self, url: RelayUrl) {
-        self.send_relay_actor(RelayActorMessage::CheckConnectionForDemand(url));
+    pub(super) fn check_connection_for_demand(&self, url: RelayUrl, demand: crate::socket::RelayDemand) {
+        self.send_relay_actor(RelayActorMessage::CheckConnectionForDemand(url, demand));
     }
 
     pub(super) fn rebind(&self) -> io::Result<()> {
@@ -299,6 +301,7 @@ impl RelayNetworkChangeSender {
 #[derive(Debug, Clone)]
 pub(crate) struct RelaySender {
     sender: PollSender<RelaySendItem>,
+    endpoint: EndpointId,
 }
 
 impl RelaySender {
@@ -313,6 +316,7 @@ impl RelaySender {
         dest_endpoint: EndpointId,
         transmit: &Transmit<'_>,
     ) -> Poll<io::Result<()>> {
+        let sample = send_watch::offered(self.endpoint, dest_endpoint, &dest_url);
         match ready!(self.sender.poll_reserve(cx)) {
             Ok(()) => {
                 let contents = datagrams_from_transmit(transmit);
@@ -320,6 +324,7 @@ impl RelaySender {
                     remote_endpoint: dest_endpoint,
                     url: dest_url.clone(),
                     datagrams: contents,
+                    sample: sample.filter(|sample| sample.queued()),
                 };
                 match self.sender.send_item(item) {
                     Ok(()) => Poll::Ready(Ok(())),
@@ -385,6 +390,7 @@ mod tests {
             (
                 RelaySender {
                     sender: PollSender::new(sender),
+                    endpoint: SecretKey::from_bytes(&[0; 32]).public(),
                 },
                 receiver,
             )
