@@ -104,6 +104,8 @@ impl StorageIo {
 
     #[cfg(test)]
     pub(crate) fn test_network_mount(&mut self, target: PathBuf, within: Duration) {
+        // The fixture defines its network mount independently of the host.
+        self.mounts.clear();
         self.mounts.insert(
             0,
             Mount {
