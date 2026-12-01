@@ -47,6 +47,7 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
       <button type="button" disabled={view.busy} onClick={() => memory.invalidate()} className="min-h-touch text-foreground disabled:opacity-50">{gui.file_reread}</button>
     </div>}
     {current === null && view.busy ? <Waiting since={since} /> : current !== null && <div data-workspace-log-list><CommitRows key={place} commits={commits} active={active} onOpen={onOpen} />{commits.length === 0 && <p className="px-page py-in text-callout text-muted-foreground">{gui.no_matches}</p>}</div>}
+    <ScrollToTop />
     {view.error !== null && <div data-workspace-log-error className="px-page py-in text-callout">
       <p role="alert" className="text-state-failed">{view.error}</p>
       <button type="button" disabled={view.busy} onClick={() => { void memory.retry(request); }} className="min-h-touch text-foreground disabled:opacity-50">{gui.region_retry}</button>
@@ -58,7 +59,6 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
       <button type="button" data-workspace-log-older disabled={view.busy || view.refreshRequested || current.data.next === null}
         onClick={() => { void memory.go(current.index + 1, request); }} className="min-h-touch rounded-sm px-in hover:bg-fill disabled:opacity-50">{gui.git_history_older}</button>
     </nav>}
-    <ScrollToTop />
   </div>;
 }
 
