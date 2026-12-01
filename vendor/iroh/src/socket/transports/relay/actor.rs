@@ -894,10 +894,19 @@ impl ActiveRelayActor {
         demand: RelayDemand,
     ) -> Option<[u8; 8]> {
         if !state.established
-            || state.comparison.is_some()
             || self.last_fresh_comparison.is_some_and(|at| at.elapsed() < PING_INTERVAL)
             || !state.demand_is_current(&self.url, &demand)
         {
+            return None;
+        }
+        // The pending control ping says nothing about this stream's delivery.
+        // Its comparison yields to the stream check, which has its own probe.
+        if state.comparison.as_ref().is_some_and(|pending| {
+            !matches!(
+                (&pending.demand, &demand),
+                (RelayDemand::Control, RelayDemand::Stream { .. })
+            )
+        }) {
             return None;
         }
         // Control checks can reuse a pending ping without moving its deadline.
