@@ -71,10 +71,10 @@ fi
 if [ -n "${NETLAB_ROOT:-}" ]; then
     export TMPDIR="$NETLAB_ROOT/t"
     mkdir -p "$TMPDIR"
-    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$NETLAB_ROOT/target}
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$NETLAB_ROOT/target}"
     RUN=${NETLAB_RUN_DIR:-$NETLAB_ROOT/runs}
 else
-    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/khor-netlab-target/khor}
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/khor-netlab-target/khor}"
     RUN=${NETLAB_RUN_DIR:-/tmp/khor-netlab-run}
 fi
 
