@@ -74,7 +74,7 @@ jobs:
     needs: frontend
     if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ubuntu-apt
@@ -108,6 +108,12 @@ jobs:
           source.write_text(json.dumps(dict(schema=1, base_commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'), snapshot_commit=git('rev-parse', 'HEAD'), dirty=False)))
           subprocess.run([sys.executable, '../../scripts/khor_lab/package.py', '../..', os.environ['LAB_BUNDLE'], str(source)], check=True)
           PY
+      - name: Prepare Lab browser dependencies
+        working-directory: apps/gui
+        timeout-minutes: 34
+        env:
+          KHOR_LAB_CJK_FONTS: '1'
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Verify cross-screen behavior and source hot updates
         working-directory: apps/gui
         env:
@@ -119,16 +125,6 @@ jobs:
           npm run deck-scrub
           npm run session-navigation
           npm run session-follow
-          # Hosted runners also use regional EC2 mirrors in deb822 sources.
-          # Keep Playwright's apt child on the same bounded official source.
-          for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-            [ -f "$sources" ] || continue
-            sudo sed -i -E 's|https?://([[:alnum:]-]+\.)*archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$sources"
-          done
-          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' | sudo tee /etc/apt/apt.conf.d/80-khor-ci-network > /dev/null
-          sudo apt-get update
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 install --no-install-recommends -y fonts-noto-cjk
-          npx playwright-core install --with-deps chromium webkit
           FACE_ONLY=scan PAIRING_BUNDLE=dist npm run face
           FACE_ONLY=scan PAIRING_BUNDLE=dist PAIRING_WEBKIT=1 FACE_PORT=1459 npm run face
           node dev/lab/check-app.mjs
@@ -571,6 +567,7 @@ jobs:
       - run: npm run test:unit && npm run session-observation && npm run attachments && npm run test:types
       - run: npm run gates && npm run mobile:static
       - name: Prepare the browsers required by this interaction scope
+        timeout-minutes: 34
         id: interaction-browser
         env:
           KHOR_INTERACTION_SCOPE: ${{ inputs.interaction_scope }}
@@ -580,9 +577,9 @@ jobs:
             echo 'channel=chrome' >> "$GITHUB_OUTPUT"
           else
             if [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
-              node node_modules/playwright-core/cli.js install --with-deps chromium
+              bash ../../scripts/install-ci-playwright.sh chromium
             else
-              node node_modules/playwright-core/cli.js install --with-deps chromium webkit
+              bash ../../scripts/install-ci-playwright.sh chromium webkit
             fi
             echo 'channel=' >> "$GITHUB_OUTPUT"
           fi
