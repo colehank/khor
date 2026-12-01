@@ -1,0 +1,26 @@
+name: Verify Ubuntu Lab dependency mirrors
+on:
+  push:
+    branches: [verify/ubuntu-lab-mirrors-20261201]
+permissions:
+  contents: read
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        mirror: [archive.ubuntu.com, us.archive.ubuntu.com, azure.archive.ubuntu.com]
+    env:
+      MIRROR: ${{ matrix.mirror }}
+    steps:
+      - name: Measure the index and package downloads from this runner
+        shell: bash
+        run: |
+          base="https://$MIRROR/ubuntu"
+          for path in dists/noble/InRelease pool/main/i/icu/libicu-dev_74.2-1ubuntu3.2_amd64.deb; do
+            curl -4 --location --silent --show-error --connect-timeout 5 --max-time 25 \
+              --range 0-2097151 --output /dev/null \
+              --write-out '%{http_code} %{size_download} bytes in %{time_total}s (%{speed_download} bytes/s) %{url_effective}\n' \
+              "$base/$path" || true
+          done
