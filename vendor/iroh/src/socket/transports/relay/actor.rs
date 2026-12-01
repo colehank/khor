@@ -61,7 +61,7 @@ use tracing::{Instrument, Level, debug, error, event, info, info_span, instrumen
 use url::Url;
 
 #[cfg(not(wasm_browser))]
-use crate::dns::DnsResolver;
+use crate::{dns::DnsResolver, socket::RelayDemand};
 #[cfg(not(wasm_browser))]
 use n0_future::task::AbortOnDropHandle;
 use crate::{endpoint::RelayStatus, net_report::Report, socket::Metrics as SocketMetrics};
@@ -74,6 +74,10 @@ const RELAY_INACTIVE_CLEANUP_TIME: Duration = Duration::from_secs(60);
 /// The default QUIC max_idle_timeout is 30s, so setting that to half this time gives some
 /// chance of recovering.
 const PING_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Recent traffic from another peer vetoes repair of the shared socket.
+#[cfg(not(wasm_browser))]
+const PEER_DATA_QUIET: Duration = Duration::from_millis(1_100);
 
 /// Number of datagrams which can be sent to the relay server in one batch.
 ///
@@ -189,7 +193,7 @@ enum ActiveRelayMessage {
     /// always re-connect.
     CheckConnection { local_ips: Vec<IpAddr> },
     #[cfg(not(wasm_browser))]
-    CheckConnectionForDemand,
+    CheckConnectionForControlDemand,
     /// Sets this relay as the home relay, or not.
     SetHomeRelay(bool),
     #[cfg(test)]
@@ -207,6 +211,9 @@ enum ActiveRelayMessage {
 enum ActiveRelayPrioMessage {
     /// Returns whether or not this relay can reach the EndpointId.
     HasEndpointRoute(EndpointId, oneshot::Sender<bool>),
+    /// Comparing a fresh connection does not write to the current socket.
+    #[cfg(not(wasm_browser))]
+    CompareForStalledStream(RelayDemand),
 }
 
 /// Configuration needed to start an [`ActiveRelayActor`].
@@ -425,11 +432,7 @@ impl ActiveRelayActor {
                         warn!("Priority inbox closed, shutdown.");
                         return false;
                     };
-                    match msg {
-                        ActiveRelayPrioMessage::HasEndpointRoute(_peer, sender) => {
-                            sender.send(false).ok();
-                        }
-                    }
+                    self.handle_priority(msg, None);
                 }
                 msg = self.inbox.recv() => {
                     let Some(msg) = msg else {
@@ -455,7 +458,7 @@ impl ActiveRelayActor {
             }
             ActiveRelayMessage::CheckConnection { .. } => {}
             #[cfg(not(wasm_browser))]
-            ActiveRelayMessage::CheckConnectionForDemand => {}
+            ActiveRelayMessage::CheckConnectionForControlDemand => {}
             #[cfg(test)]
             ActiveRelayMessage::GetLocalAddr(sender) => {
                 sender.send(None).ok();
@@ -556,11 +559,7 @@ impl ActiveRelayActor {
                         warn!("Priority inbox closed, shutdown.");
                         break None;
                     };
-                    match msg {
-                        ActiveRelayPrioMessage::HasEndpointRoute(_peer, sender) => {
-                            sender.send(false).ok();
-                        }
-                    }
+                    self.handle_priority(msg, None);
                 }
                 res = &mut dialing_fut => {
                     match res {
@@ -641,6 +640,10 @@ impl ActiveRelayActor {
             health_check: None,
             #[cfg(not(wasm_browser))]
             comparison: None,
+            #[cfg(not(wasm_browser))]
+            last_peer_data: None,
+            #[cfg(not(wasm_browser))]
+            previous_peer_data: None,
             endpoints_present: BTreeSet::new(),
             last_packet_src: None,
             pong_pending: None,
@@ -683,12 +686,7 @@ impl ActiveRelayActor {
                         warn!("Priority inbox closed, shutdown.");
                         break Ok(());
                     };
-                    match msg {
-                        ActiveRelayPrioMessage::HasEndpointRoute(peer, sender) => {
-                            let has_peer = state.endpoints_present.contains(&peer);
-                            sender.send(has_peer).ok();
-                        }
-                    }
+                    self.handle_priority(msg, Some(&mut state));
                 }
                 _ = state.ping_tracker.timeout() => {
                     break Err(e!(RunError::PingTimeout));
@@ -722,33 +720,8 @@ impl ActiveRelayActor {
                             }
                         }
                         #[cfg(not(wasm_browser))]
-                        ActiveRelayMessage::CheckConnectionForDemand => {
-                            if !state.established
-                                || state.comparison.is_some()
-                                || self.last_fresh_comparison.is_some_and(|at| at.elapsed() < PING_INTERVAL)
-                            {
-                                continue;
-                            }
-                            // Coalesce overlapping hints. An old connection that
-                            // answers its ping never spends the fresh-probe budget.
-                            // A demand comparison must not reset the normal ping tracker,
-                            // whose timeout can retire the socket without a fresh probe.
-                            let in_flight = state.health_check.as_ref().map(|check| check.data);
-                            let nonce = in_flight.unwrap_or_else(rand::random);
-                            let opts = self.comparison_options.clone();
-                            let url = self.url.clone();
-                            let wait = state.ping_tracker.ping_timeout().max(Duration::from_millis(1100));
-                            let probe = AbortOnDropHandle::new(tokio::spawn(async move {
-                                time::sleep(wait).await;
-                                time::timeout(
-                                    Duration::from_millis(300),
-                                    crate::net_report::probe_fresh_relay_connection(
-                                        &opts.dns_resolver, url, opts.tls_config, opts.proxy_url.as_ref(),
-                                    ),
-                                ).await.unwrap_or(false)
-                            }));
-                            state.comparison = Some(DemandComparison { nonce, probe });
-                            if in_flight.is_none() {
+                        ActiveRelayMessage::CheckConnectionForControlDemand => {
+                            if let Some(nonce) = self.start_demand_comparison(&mut state, RelayDemand::Control) {
                                 let fut = client_sink.send(ClientToRelayMsg::Ping(nonce));
                                 self.run_sending(fut, &mut state, &mut client_stream).await?;
                             }
@@ -791,18 +764,38 @@ impl ActiveRelayActor {
                         warn!("Datagram inbox closed, shutdown");
                         break Ok(());
                     };
+                    if super::send_watch::active() {
+                        for sample in send_datagrams_buf
+                            .iter()
+                            .filter_map(|item| item.sample.as_ref())
+                        {
+                            sample.batch_started();
+                        }
+                    }
                     self.reset_inactive_timeout();
                     // TODO(frando): can we avoid the clone here?
                     let metrics = self.metrics.clone();
-                    let packet_iter = send_datagrams_buf.drain(..).map(|item| {
-                        metrics.send_relay.inc_by(item.datagrams.contents.len() as _);
-                        Ok(ClientToRelayMsg::Datagrams {
-                            dst_endpoint_id: item.remote_endpoint,
-                            datagrams: item.datagrams,
-                        })
-                    });
-                    let mut packet_stream = n0_future::stream::iter(packet_iter);
-                    let fut = client_sink.send_all(&mut packet_stream);
+                    let fut = async {
+                        let mut samples = Vec::new();
+                        {
+                            let packet_iter = send_datagrams_buf.drain(..).map(|item| {
+                                metrics.send_relay.inc_by(item.datagrams.contents.len() as _);
+                                if let Some(sample) = item.sample {
+                                    samples.push(sample);
+                                }
+                                Ok(ClientToRelayMsg::Datagrams {
+                                    dst_endpoint_id: item.remote_endpoint,
+                                    datagrams: item.datagrams,
+                                })
+                            });
+                            let mut packet_stream = n0_future::stream::iter(packet_iter);
+                            client_sink.send_all(&mut packet_stream).await?;
+                        }
+                        for sample in samples {
+                            sample.flushed();
+                        }
+                        Ok(())
+                    };
                     self.run_sending(fut, &mut state, &mut client_stream).await?;
                 }
                 msg = client_stream.next() => {
@@ -821,9 +814,8 @@ impl ActiveRelayActor {
                 compared = comparison => {
                     #[cfg(not(wasm_browser))]
                     {
-                        state.comparison = None;
                         self.last_fresh_comparison = Some(Instant::now());
-                        if matches!(compared, Ok(true)) {
+                        if state.finish_comparison(&self.url) && matches!(compared, Ok(true)) {
                             break Err(e!(RunError::DemandConnectionSlow));
                         }
                     }
@@ -868,14 +860,71 @@ impl ActiveRelayActor {
                     return;
                 }
                 Some(msg) = self.prio_inbox.recv() => {
-                    match msg {
-                        ActiveRelayPrioMessage::HasEndpointRoute(_peer, sender) => {
-                            sender.send(false).ok();
-                        }
-                    }
+                    self.handle_priority(msg, None);
                 }
             }
         }
+    }
+
+    fn handle_priority(
+        &self,
+        message: ActiveRelayPrioMessage,
+        state: Option<&mut ConnectedRelayState>,
+    ) {
+        match message {
+            ActiveRelayPrioMessage::HasEndpointRoute(peer, reply) => {
+                let present = state.is_some_and(|state| state.endpoints_present.contains(&peer));
+                reply.send(present).ok();
+            }
+            #[cfg(not(wasm_browser))]
+            ActiveRelayPrioMessage::CompareForStalledStream(demand) => {
+                if let Some(state) = state {
+                    self.start_demand_comparison(state, demand);
+                }
+            }
+        }
+    }
+
+    /// Starts a comparison. The returned nonce, when present, is sent on the
+    /// old socket for a control check. A stream check only uses a fresh socket.
+    #[cfg(not(wasm_browser))]
+    fn start_demand_comparison(
+        &self,
+        state: &mut ConnectedRelayState,
+        demand: RelayDemand,
+    ) -> Option<[u8; 8]> {
+        if !state.established
+            || state.comparison.is_some()
+            || self.last_fresh_comparison.is_some_and(|at| at.elapsed() < PING_INTERVAL)
+            || !state.demand_is_current(&self.url, &demand)
+        {
+            return None;
+        }
+        // Control checks can reuse a pending ping without moving its deadline.
+        let in_flight = state.health_check.as_ref().map(|check| check.data);
+        let (nonce, wait) = match &demand {
+            RelayDemand::Control => (
+                Some(in_flight.unwrap_or_else(rand::random)),
+                state.ping_tracker.ping_timeout().max(PEER_DATA_QUIET),
+            ),
+            RelayDemand::Stream { .. } => (None, Duration::ZERO),
+        };
+        let opts = self.comparison_options.clone();
+        let url = self.url.clone();
+        let probe = AbortOnDropHandle::new(tokio::spawn(async move {
+            time::sleep(wait).await;
+            let probe = crate::net_report::probe_fresh_relay_connection(
+                &opts.dns_resolver,
+                url,
+                opts.tls_config,
+                opts.proxy_url.as_ref(),
+            );
+            time::timeout(Duration::from_millis(300), probe)
+                .await
+                .unwrap_or(false)
+        }));
+        state.comparison = Some(DemandComparison { demand, nonce, probe });
+        nonce.filter(|_| in_flight.is_none())
     }
 
     fn handle_relay_msg(&mut self, msg: RelayToClientMsg, state: &mut ConnectedRelayState) {
@@ -886,6 +935,8 @@ impl ActiveRelayActor {
                 datagrams,
             } => {
                 trace!(len = datagrams.contents.len(), "received msg");
+                #[cfg(not(wasm_browser))]
+                state.receive_peer_data(remote_endpoint_id);
                 // If this is a new sender, register a route for this peer.
                 if state
                     .last_packet_src
@@ -998,12 +1049,7 @@ impl ActiveRelayActor {
                         warn!("Priority inbox closed, shutdown.");
                         break Ok(());
                     };
-                    match msg {
-                        ActiveRelayPrioMessage::HasEndpointRoute(peer, sender) => {
-                            let has_peer = state.endpoints_present.contains(&peer);
-                            sender.send(has_peer).ok();
-                        }
-                    }
+                    self.handle_priority(msg, Some(state));
                 }
                 res = &mut sending_fut => {
                     match res {
@@ -1027,9 +1073,8 @@ impl ActiveRelayActor {
                 compared = comparison => {
                     #[cfg(not(wasm_browser))]
                     {
-                        state.comparison = None;
                         self.last_fresh_comparison = Some(Instant::now());
-                        if matches!(compared, Ok(true)) {
+                        if state.finish_comparison(&self.url) && matches!(compared, Ok(true)) {
                             break Err(e!(RunError::DemandConnectionSlow));
                         }
                     }
@@ -1067,6 +1112,10 @@ struct ConnectedRelayState {
     health_check: Option<HealthCheck>,
     #[cfg(not(wasm_browser))]
     comparison: Option<DemandComparison>,
+    #[cfg(not(wasm_browser))]
+    last_peer_data: Option<(EndpointId, Instant)>,
+    #[cfg(not(wasm_browser))]
+    previous_peer_data: Option<(EndpointId, Instant)>,
     /// Endpoints which are reachable via this relay server.
     endpoints_present: BTreeSet<EndpointId>,
     /// The [`EndpointId`] from whom we received the last packet.
@@ -1091,7 +1140,8 @@ struct ConnectedRelayState {
 #[cfg(not(wasm_browser))]
 #[derive(Debug)]
 struct DemandComparison {
-    nonce: [u8; 8],
+    demand: RelayDemand,
+    nonce: Option<[u8; 8]>,
     probe: AbortOnDropHandle<bool>,
 }
 
@@ -1146,6 +1196,47 @@ impl ConnectedRelayState {
         !check.saw_message
     }
 
+    #[cfg(not(wasm_browser))]
+    fn receive_peer_data(&mut self, peer: EndpointId) {
+        if self.last_peer_data.is_some_and(|(source, _)| source != peer) {
+            self.previous_peer_data = self.last_peer_data;
+        }
+        self.last_peer_data = Some((peer, Instant::now()));
+    }
+
+    #[cfg(not(wasm_browser))]
+    fn demand_is_current(&self, relay: &RelayUrl, demand: &RelayDemand) -> bool {
+        match demand {
+            RelayDemand::Control => true,
+            RelayDemand::Stream { connection, confirmed } => {
+                confirmed
+                    .upgrade()
+                    .is_some_and(|confirmed| !confirmed.load(Ordering::Acquire))
+                    && connection.upgrade().is_some_and(|connection| {
+                        let peer = connection.remote_id();
+                        let other_peer_active = [self.last_peer_data, self.previous_peer_data]
+                            .into_iter()
+                            .flatten()
+                            .any(|(source, at)| source != peer && at.elapsed() < PEER_DATA_QUIET);
+                        !other_peer_active
+                            && connection.close_reason().is_none()
+                            && connection.paths().iter().any(|path| {
+                                path.is_selected()
+                                    && matches!(path.remote_addr(), iroh_base::TransportAddr::Relay(url) if url == relay)
+                                    && path.stats().latest_rtt_received.is_none_or(|at| at.elapsed() >= PEER_DATA_QUIET)
+                            })
+                    })
+            }
+        }
+    }
+
+    #[cfg(not(wasm_browser))]
+    fn finish_comparison(&mut self, relay: &RelayUrl) -> bool {
+        self.comparison
+            .take()
+            .is_some_and(|comparison| self.demand_is_current(relay, &comparison.demand))
+    }
+
     fn receive_pong(&mut self, data: [u8; 8]) {
         self.ping_tracker.pong_received(data);
         if self
@@ -1156,7 +1247,7 @@ impl ConnectedRelayState {
             self.health_check = None;
         }
         #[cfg(not(wasm_browser))]
-        if self.comparison.as_ref().is_some_and(|comparison| comparison.nonce == data) {
+        if self.comparison.as_ref().is_some_and(|comparison| comparison.nonce == Some(data)) {
             self.comparison = None;
         }
     }
@@ -1181,7 +1272,7 @@ pub(super) enum RelayActorMessage {
     /// using RTT-based timeouts instead of the default 5s ping timeout.
     CheckConnectionAfterNetworkChange,
     #[cfg(not(wasm_browser))]
-    CheckConnectionForDemand(RelayUrl),
+    CheckConnectionForDemand(RelayUrl, RelayDemand),
 }
 
 #[derive(Debug, Clone)]
@@ -1192,6 +1283,7 @@ pub(crate) struct RelaySendItem {
     pub(crate) url: RelayUrl,
     /// One or more datagrams to send.
     pub(crate) datagrams: Datagrams,
+    pub(super) sample: Option<Arc<super::send_watch::SendSample>>,
 }
 
 pub(super) struct RelayActor {
@@ -1480,9 +1572,20 @@ impl RelayActor {
                 self.maybe_close_relays_on_rebind().await;
             }
             #[cfg(not(wasm_browser))]
-            RelayActorMessage::CheckConnectionForDemand(url) => {
+            RelayActorMessage::CheckConnectionForDemand(url, demand) => {
                 if let Some(handle) = self.active_relays.get(&url) {
-                    let _ = handle.inbox_addr.try_send(ActiveRelayMessage::CheckConnectionForDemand);
+                    match demand {
+                        RelayDemand::Control => {
+                            let _ = handle
+                                .inbox_addr
+                                .try_send(ActiveRelayMessage::CheckConnectionForControlDemand);
+                        }
+                        demand @ RelayDemand::Stream { .. } => {
+                            let _ = handle
+                                .prio_inbox_addr
+                                .try_send(ActiveRelayPrioMessage::CompareForStalledStream(demand));
+                        }
+                    }
                 }
             }
             RelayActorMessage::CheckConnectionAfterNetworkChange => {
@@ -1518,6 +1621,9 @@ impl RelayActor {
         let handle = self
             .active_relay_handle_for_endpoint(&item.url, &item.remote_endpoint)
             .await;
+        if let Some(sample) = &item.sample {
+            sample.routed();
+        }
         match handle.datagrams_send_queue.try_send(item) {
             Ok(()) => None,
             Err(mpsc::error::TrySendError::Closed(_)) => {
@@ -1958,6 +2064,7 @@ mod tests {
                         } = recv;
                         info!(from = %src.fmt_short(), "Received datagram");
                         let send = RelaySendItem {
+                            sample: None,
                             remote_endpoint: src,
                             url: relay_url.clone(),
                             datagrams,
@@ -2050,6 +2157,136 @@ mod tests {
 
     #[tokio::test]
     #[traced_test]
+    async fn khor_stream_repair_can_interrupt_a_pending_relay_send() -> Result {
+        use super::{ActiveRelayHandle, ConnectedRelayState, PEER_DATA_QUIET};
+        use crate::{Endpoint, RelayMode, endpoint::presets, socket::RelayDemand};
+
+        const ALPN: &[u8] = b"khor/test/relay-write";
+        let (relay_map, url, _server) = test_utils::run_relay_server().await?;
+        let endpoint = || {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Custom(relay_map.clone()))
+                .clear_ip_transports()
+                .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        };
+        let client = endpoint().bind().await?;
+        let server = endpoint().alpns(vec![ALPN.to_vec()]).bind().await?;
+        let (connection, _accepted) = tokio::time::timeout(Duration::from_secs(6), async {
+            let (outgoing, incoming) = tokio::join!(
+                async {
+                    client.online().await;
+                    server.online().await;
+                    client.connect(server.addr(), ALPN).await
+                },
+                async { server.accept().await.unwrap().await.unwrap() },
+            );
+            (outgoing.unwrap(), incoming)
+        })
+        .await
+        .expect("loopback QUIC over Relay");
+
+        let (priority_tx, priority_rx) = mpsc::channel(8);
+        let (inbox_tx, inbox_rx) = mpsc::channel(16);
+        let (send_tx, send_rx) = mpsc::channel(16);
+        let (receive_tx, _receive_rx) = mpsc::channel(16);
+        let config = Config {
+            my_relay: Default::default(),
+            secret_key: SecretKey::from_bytes(&[3u8; 32]),
+            dns_resolver: DnsResolver::new(),
+            proxy_url: None,
+            ipv6_reported: Arc::new(AtomicBool::new(false)),
+            tls_config: CaTlsConfig::insecure_skip_verify()
+                .client_config(default_provider())
+                .expect("infallible"),
+            metrics: Default::default(),
+            relay_map: RelayMap::empty(),
+            configured_relays_only: false,
+            excluded_relay_hosts: Vec::new(),
+        };
+        let stop = CancellationToken::new();
+        let mut broker = RelayActor::new(config.clone(), receive_tx.clone(), stop.clone());
+        broker.active_relays.insert(
+            url.clone(),
+            ActiveRelayHandle {
+                prio_inbox_addr: priority_tx,
+                inbox_addr: inbox_tx,
+                datagrams_send_queue: send_tx,
+            },
+        );
+        let mut active = ActiveRelayActor::new(ActiveRelayActorOptions {
+            url: url.clone(),
+            prio_inbox_: priority_rx,
+            inbox: inbox_rx,
+            relay_datagrams_send: send_rx,
+            relay_datagrams_recv: receive_tx,
+            connection_opts: RelayConnectionOptions {
+                secret_key: config.secret_key,
+                dns_resolver: config.dns_resolver,
+                proxy_url: None,
+                prefer_ipv6: Arc::new(AtomicBool::new(false)),
+                tls_config: config.tls_config,
+                auth_token: None,
+            },
+            stop_token: stop,
+            metrics: config.metrics,
+            my_relay: config.my_relay,
+        });
+        let (mut stream, _sink) = active.dial_relay().await.unwrap().split();
+        let mut state = ConnectedRelayState {
+            ping_tracker: PingTracker::default(),
+            health_check: None,
+            comparison: None,
+            last_peer_data: None,
+            previous_peer_data: None,
+            endpoints_present: Default::default(),
+            last_packet_src: None,
+            pong_pending: None,
+            established: true,
+            rate_limited: false,
+            test_pong: None,
+        };
+        tokio::time::sleep(PEER_DATA_QUIET + Duration::from_millis(100)).await;
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let demand = RelayDemand::Stream {
+            connection: connection.weak_handle(),
+            confirmed: Arc::downgrade(&confirmed),
+        };
+        assert!(
+            state.demand_is_current(&url, &demand),
+            "fixture must admit repair"
+        );
+
+        let (entered, wait_entered) = oneshot::channel();
+        let send = active.run_sending(
+            async {
+                entered.send(()).unwrap();
+                std::future::pending::<std::result::Result<(), super::RunError>>().await
+            },
+            &mut state,
+            &mut stream,
+        );
+        let (result, ()) =
+            tokio::join!(tokio::time::timeout(Duration::from_secs(2), send), async {
+                wait_entered.await.unwrap();
+                broker
+                    .handle_msg(RelayActorMessage::CheckConnectionForDemand(url, demand))
+                    .await;
+            },);
+        let error = result
+            .expect("repair must interrupt a pending WebSocket send")
+            .expect_err("stalled socket must retire only after a fresh probe succeeds");
+        assert!(matches!(
+            error,
+            super::RelayConnectionError::Established {
+                source: super::RunError::DemandConnectionSlow { .. },
+                ..
+            }
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[traced_test]
     async fn test_active_relay_reconnect() -> Result {
         let (_relay_map, relay_url, _server) = test_utils::run_relay_server().await?;
         let (peer_endpoint, _echo_endpoint_task) = start_echo_endpoint(relay_url.clone());
@@ -2076,6 +2313,7 @@ mod tests {
         // Send a datagram to our echo endpoint.
         info!("first echo");
         let hello_send_item = RelaySendItem {
+            sample: None,
             remote_endpoint: peer_endpoint,
             url: relay_url.clone(),
             datagrams: Datagrams::from(b"hello"),
@@ -2271,6 +2509,10 @@ mod tests {
             health_check: None,
             #[cfg(not(wasm_browser))]
             comparison: None,
+            #[cfg(not(wasm_browser))]
+            last_peer_data: None,
+            #[cfg(not(wasm_browser))]
+            previous_peer_data: None,
             endpoints_present: Default::default(),
             last_packet_src: None,
             pong_pending: None,
@@ -2378,6 +2620,7 @@ mod tests {
         let (peer_endpoint, _echo_endpoint_task) = start_echo_endpoint(relay_url.clone());
         let (msg_tx, datagram_send_tx, mut datagram_recv_rx, _task) = setup_relay_actor();
         let undialable = RelaySendItem {
+            sample: None,
             remote_endpoint: SecretKey::from_bytes(&[2u8; 32]).public(),
             url: "x://h/".parse().unwrap(),
             datagrams: Datagrams::from(b"lost"),
@@ -2386,12 +2629,25 @@ mod tests {
             .send(undialable)
             .await
             .std_context("relay actor alive")?;
+        let source = SecretKey::from_bytes(&[1u8; 32]).public();
+        let watch =
+            super::super::send_watch::RelaySendWatch::new(source, peer_endpoint, relay_url.clone())
+                .expect("unique relay send watch");
+        let sample = super::super::send_watch::offered(source, peer_endpoint, &relay_url)
+            .expect("watch observes offered datagram");
+        assert!(sample.queued());
         let hello = RelaySendItem {
+            sample: Some(sample),
             remote_endpoint: peer_endpoint,
             url: relay_url,
             datagrams: Datagrams::from(b"hello"),
         };
         send_recv_echo(hello.clone(), &datagram_send_tx, &mut datagram_recv_rx).await?;
+        let queued = watch.queued_at().unwrap();
+        let routed = watch.routed_at().unwrap();
+        let batch_started = watch.batch_started_at().unwrap();
+        let flushed = watch.flushed_at().unwrap();
+        assert!(queued <= routed && routed <= batch_started && batch_started <= flushed);
 
         for _ in 0..100 {
             assert!(

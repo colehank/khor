@@ -14,6 +14,7 @@ use khor_sync::chat;
 use khor_sync::devices::DeviceInfo;
 use khor_sync::store::Doc;
 
+use crate::directory_timing::{self, Stage as DirectoryStage};
 use crate::proto::{self, DocumentInventory, MAX_FRAME, Request, Response};
 use crate::{Node, ipc, wires};
 #[path = "link_pull_pool.rs"]
@@ -584,6 +585,13 @@ enum Wake {
         /// Each machine's outcome as it lands, before the round is whole.
         each: Option<Answers>,
         mobile: Option<MobileRepair>,
+    },
+    /// A directory read from the app sharing this resident's process.
+    AppDirectory {
+        op: Box<ipc::Op>,
+        by: tokio::time::Instant,
+        timing: Option<std::sync::Arc<directory_timing::Trace>>,
+        reply: tokio::sync::oneshot::Sender<ipc::Reply>,
     },
     /// Close the endpoint under the serve and leave it closed ([`deafen`]).
     Deafen {
@@ -1941,6 +1949,23 @@ impl Node {
                 }
                 Some(asked) = woken.recv() => match asked {
                     Wake::Shutdown { done } => { shutdown_reply = Some(done); break; },
+                    Wake::AppDirectory { op, by, timing, mut reply } => {
+                        let (n, e) = (node.clone(), ep.clone());
+                        services.spawn(async move {
+                            if let Some(trace) = &timing {
+                                trace.mark(DirectoryStage::ResidentReceived);
+                            }
+                            let operation = crate::deadline::scope(
+                                by,
+                                Box::pin(n.run_handoff_within(&e, *op, None, timing)),
+                            );
+                            tokio::select! {
+                                biased;
+                                _ = reply.closed() => {},
+                                answer = operation => { let _ = reply.send(answer); }
+                            }
+                        });
+                    }
                     // The test's stand-in for what a suspension does to a
                     // phone's endpoint: closed under the serve, nothing
                     // heard, nothing sent (`deafen`).
@@ -2456,6 +2481,17 @@ impl Node {
     ) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
         let request = ipc::lease::read(&mut stream).await?;
+        let timing = if request.handoff.cookie == cookie
+            && matches!(request.handoff.op, ipc::Op::Ls { .. })
+        {
+            stream
+                .peer_addr()
+                .ok()
+                .zip(stream.local_addr().ok())
+                .and_then(crate::directory_timing::receive)
+        } else {
+            None
+        };
         let by = request.by;
         let (mut reader, mut writer) = stream.into_split();
         ipc::lease::within(&mut reader, by, async {
@@ -2483,7 +2519,7 @@ impl Node {
                 (Ok(handoff), Ok(permit)) => {
                     // Keep the large operation-dispatch future out of the lease
                     // combinators' inline state and the worker's polling stack.
-                    Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone())).await
+                    Box::pin(self.run_handoff_within(ep, handoff.op, permit.clone(), timing)).await
                 }
                 (Err(why), _) => ipc::Reply::Refused { why },
                 (_, Err(why)) => ipc::Reply::Refused { why: why.clone() },
@@ -2511,12 +2547,13 @@ impl Node {
         ep: &iroh::Endpoint,
         op: ipc::Op,
         response: Option<crate::session_content::remote::ResponsePermit>,
+        timing: Option<std::sync::Arc<crate::directory_timing::Trace>>,
     ) -> ipc::Reply {
         let (name, deadline) = (op.name(), op.deadline());
         let mine = deadline.saturating_sub(Duration::from_millis(500));
         let by = crate::deadline::earlier(Some(tokio::time::Instant::now() + mine))
             .expect("an operation supplies its deadline");
-        let operation = crate::deadline::scope(by, self.run_handoff(ep, op, response));
+        let operation = crate::deadline::scope(by, self.run_handoff(ep, op, response, timing));
         match tokio::time::timeout_at(by, operation).await {
             Ok(reply) if !crate::deadline::expired(Some(by)) => reply,
             _ => {
@@ -2538,6 +2575,7 @@ impl Node {
         ep: &iroh::Endpoint,
         op: ipc::Op,
         response: Option<crate::session_content::remote::ResponsePermit>,
+        timing: Option<std::sync::Arc<crate::directory_timing::Trace>>,
     ) -> ipc::Reply {
         match op {
             ipc::Op::SessionImport { home, action } => {
@@ -2658,14 +2696,21 @@ impl Node {
                     Err(why) => ipc::Reply::Refused { why },
                 }
             }
-            ipc::Op::Ls { machine, path } => match self.ls_with(ep, &machine, &path).await {
-                Ok((path, entries, truncated)) => ipc::Reply::Dir {
-                    path,
-                    entries,
-                    truncated,
-                },
-                Err(why) => ipc::Reply::Refused { why },
-            },
+            ipc::Op::Ls { machine, path } => {
+                let read = self.ls_with(ep, &machine, &path);
+                let result = match timing {
+                    Some(trace) => Box::pin(trace.scope(read)).await,
+                    None => read.await,
+                };
+                match result {
+                    Ok((path, entries, truncated)) => ipc::Reply::Dir {
+                        path,
+                        entries,
+                        truncated,
+                    },
+                    Err(why) => ipc::Reply::Refused { why },
+                }
+            }
             ipc::Op::Pull { machine, path, dir } => {
                 match self
                     .pull_path_with(ep, &machine, &path, std::path::Path::new(&dir))
@@ -3691,9 +3736,11 @@ impl Node {
         }
         let waited = std::time::Instant::now();
         let lock = self.wires.dial_lock(&d.id, proto);
+        directory_timing::mark(DirectoryStage::DialLockWaiting);
         let mut one = crate::deadline::wait(by, lock.lock())
             .await
             .map_err(|_| DialFailure::CallerExpired)?;
+        directory_timing::mark(DirectoryStage::DialLockAcquired);
         // A ready lock must not win after the caller's clock has run out.
         // Expiring a waiter neither changes the owner's result nor says
         // anything about the peer's reachability.
@@ -3721,6 +3768,7 @@ impl Node {
         let mut hop = self.hop_ahead(ep, d);
         let preparation: Option<HopPreparation<'_>> =
             if may_hop { Some(hop.as_mut()) } else { None };
+        directory_timing::mark(DirectoryStage::HandshakeStarted);
         let outcome = if may_hop {
             self.dial_preparing(
                 ep,
@@ -3800,7 +3848,7 @@ impl Node {
     /// skip the retirement, so a dead wire was handed out again for
     /// 100 s of 29.5 s hangs.
     pub(crate) async fn exchange_on(&self, line: &Line, req: &Request) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, None, crate::deadline::current())
+        self.exchange_on_inner(line, req, None, crate::deadline::current(), None)
             .await
     }
 
@@ -3810,7 +3858,7 @@ impl Node {
         req: &Request,
         attempt: &mut DocAttempt,
     ) -> Result<Response, Miss> {
-        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current())
+        self.exchange_on_inner(line, req, Some(attempt), crate::deadline::current(), None)
             .await
     }
 
@@ -3820,6 +3868,7 @@ impl Node {
         req: &Request,
         attempt: Option<&mut DocAttempt>,
         by: Option<tokio::time::Instant>,
+        stalled: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<Response, Miss> {
         let mut guard = RetireUnheard::new(&self.wires, line);
         let budget = wires::budget_for(req.budget(), &line.conn);
@@ -3834,6 +3883,7 @@ impl Node {
                 attempt,
                 Some(&guard),
                 endpoint.as_deref().map(|ep| (ep, self)),
+                stalled,
             ),
         )
         .await
@@ -3921,11 +3971,29 @@ impl Node {
         line: &Line,
         by: tokio::time::Instant,
     ) -> Result<Response, String> {
-        match self.exchange_on_inner(line, req, None, Some(by)).await {
+        directory_timing::mark(DirectoryStage::ConnectionReady);
+        let watch_stall = matches!(req, Request::Ls { .. } | Request::SatLs { .. })
+            && matches!(
+                crate::journal::by_now(),
+                crate::journal::By::Ask | crate::journal::By::Forced
+            )
+            && line
+                .conn
+                .paths()
+                .iter()
+                .any(|p| p.is_selected() && p.is_relay());
+        let outcome = if watch_stall {
+            Box::pin(self.exchange_directory_with_backup(ep, d, req, line, by)).await
+        } else {
+            self.exchange_on_inner(line, req, None, Some(by), None)
+                .await
+        };
+        match outcome {
             Err(Miss::Unreached(_)) if req.is_reading() => {
                 if crate::deadline::expired(Some(by)) {
                     return Err(unreached_words(&d.name, DialFailure::CallerExpired));
                 }
+                directory_timing::mark(DirectoryStage::StreamRetry);
                 self.wires
                     .counts
                     .reads_retried
@@ -3934,12 +4002,113 @@ impl Node {
                     .line_to_by(ep, d, wires::Proto::Main, Some(by.into_std()))
                     .await
                     .map_err(|e| unreached_words(&d.name, e))?;
-                self.exchange_on_inner(&line, req, None, Some(by))
+                self.exchange_on_inner(&line, req, None, Some(by), None)
                     .await
                     .map_err(Miss::words)
             }
             other => other.map_err(Miss::words),
         }
+    }
+
+    /// Keep both waiting futures out of the normal request's inline state.
+    async fn exchange_directory_with_backup(
+        &self,
+        ep: &iroh::Endpoint,
+        d: &DeviceInfo,
+        req: &Request,
+        line: &Line,
+        by: tokio::time::Instant,
+    ) -> Result<Response, Miss> {
+        let (stalled, notice) = tokio::sync::oneshot::channel();
+        let mut original =
+            Box::pin(self.exchange_on_inner(line, req, None, Some(by), Some(stalled)));
+        tokio::select! {
+            biased;
+            result = &mut original => result,
+            Ok(()) = notice => {
+                directory_timing::mark(DirectoryStage::BackupStarted);
+                let mut alternate = Box::pin(self.read_directory_on_direct_backup(ep, d, req, by));
+                tokio::select! {
+                    biased;
+                    result = &mut original => match result {
+                        Ok(_) => result,
+                        Err(_) => alternate.await.map_or(result, Ok),
+                    },
+                    result = &mut alternate => match result {
+                        Some(reply) => Ok(reply),
+                        None => original.await,
+                    },
+                }
+            }
+        }
+    }
+
+    /// A second handshake on a known IP uses the resident endpoint's identity
+    /// and sockets, but has its own initial route. Keep the old wire available
+    /// to every other request. Only a directory reply wins the race.
+    async fn read_directory_on_direct_backup(
+        &self,
+        ep: &iroh::Endpoint,
+        d: &DeviceInfo,
+        req: &Request,
+        by: tokio::time::Instant,
+    ) -> Option<Response> {
+        let addr = self.dial_addr(&d.id, &d.addrs, &[]).ok()?;
+        let first = *addr.ip_addrs().next()?;
+        let second = addr
+            .ip_addrs()
+            .find(|ip| ip.is_ipv4() != first.is_ipv4())
+            .or_else(|| addr.ip_addrs().nth(1))
+            .copied();
+        let _recovery = self.wires.begin_directory_recovery(addr.id)?;
+        self.wires
+            .counts
+            .reads_retried
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for ip in std::iter::once(first).chain(second) {
+            self.transfer_admission(d).ok()?;
+            if crate::deadline::expired(Some(by)) {
+                return None;
+            }
+            let dial_by = by.min(tokio::time::Instant::now() + Duration::from_millis(1_250));
+            let options = iroh::endpoint::ConnectOptions::new().with_initial_ip_addr(ip);
+            let dial = async {
+                ep.connect_with_opts(addr.clone(), ALPN, options)
+                    .await
+                    .ok()?
+                    .await
+                    .ok()
+            };
+            khor_net::carry::observe_lifecycle(
+                addr.id,
+                "directory_backup_dial",
+                || serde_json::json!({"family": if ip.is_ipv4() { "ipv4" } else { "ipv6" }}),
+            );
+            let Ok(Some(conn)) = crate::deadline::wait(Some(dial_by), dial).await else {
+                continue;
+            };
+            self.wires.transferring(&conn);
+            self.transfer_admission(d).ok()?;
+            let budget = wires::budget_for(req.budget(), &conn);
+            let reply = crate::deadline::wait(
+                Some(by),
+                exchange_inner(&conn, &d.name, req, budget, None, None, None, None),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            if matches!(reply, Response::Dir { .. }) {
+                directory_timing::mark(DirectoryStage::BackupReplied);
+                khor_net::carry::observe_lifecycle(
+                    addr.id,
+                    "directory_backup_replied",
+                    || serde_json::json!({"wire": conn.stable_id()}),
+                );
+                return Some(reply);
+            }
+            return None;
+        }
+        None
     }
 
     fn pull_peer(
@@ -4124,9 +4293,11 @@ impl Node {
         }
         let waited = std::time::Instant::now();
         let lock = self.wires.dial_lock(&d.id, wires::Proto::Main);
+        directory_timing::mark(DirectoryStage::DialLockWaiting);
         let Ok(mut one) = crate::deadline::wait(by, lock.lock()).await else {
             return Early::Failed(DialFailure::CallerExpired);
         };
+        directory_timing::mark(DirectoryStage::DialLockAcquired);
         if crate::deadline::expired(by) {
             return Early::Failed(DialFailure::CallerExpired);
         }
@@ -4163,6 +4334,7 @@ impl Node {
         );
         let started = std::time::Instant::now();
         let dial_by = tokio::time::Instant::now() + within;
+        directory_timing::mark(DirectoryStage::HandshakeStarted);
         let mut early_data = false;
         let attempt = async {
             if crate::deadline::expired(by) {
@@ -4200,15 +4372,26 @@ impl Node {
             early_data = true;
             let asked = Aborts(Some({
                 let (early, frame, budget) = (early.clone(), frame.clone(), req.budget());
+                let timing = directory_timing::current();
                 tokio::spawn(async move {
+                    let mark = |stage| {
+                        if let Some(trace) = &timing {
+                            trace.mark(stage);
+                        }
+                    };
+                    mark(DirectoryStage::EarlyStreamOpening);
                     let (mut send, mut recv) = early.open_bi().await.ok()?;
+                    mark(DirectoryStage::EarlyStreamOpened);
                     send.write_all(&frame).await.ok()?;
                     send.finish().ok()?;
+                    mark(DirectoryStage::EarlyRequestWritten);
                     let bytes = tokio::time::timeout(budget, recv.read_to_end(MAX_FRAME))
                         .await
                         .ok()?
                         .ok()?;
-                    Some((proto::answer(&bytes).ok()?, send.id()))
+                    let response = proto::answer(&bytes).ok()?;
+                    mark(DirectoryStage::EarlyResponseReceived);
+                    Some((response, send.id()))
                 })
             }));
             match early.handshake_completed().await.map_err(of_connecting)? {
@@ -4451,6 +4634,7 @@ impl Node {
                 Early::Failed(DialFailure::Refused(msg::resting_no_dial().to_owned()))
             }
             Ok(Ok((conn, asked))) => {
+                directory_timing::mark(DirectoryStage::ConnectionReady);
                 crate::roads::replied(&self.roads, &d.id, started.elapsed());
                 crate::roads::watch(
                     &self.roads,
@@ -10281,6 +10465,53 @@ impl Node {
         }
     }
 
+    /// Read through the resident's current endpoint when the app runs it in
+    /// this process. The same handler and deadline serve loopback clients.
+    pub async fn ls_in_app(
+        root: &std::path::Path,
+        machine: &str,
+        path: &str,
+    ) -> Option<Result<(String, Vec<proto::DirEntry>, bool), String>> {
+        let door = door(root)?;
+        let op = ipc::Op::Ls {
+            machine: machine.to_owned(),
+            path: path.to_owned(),
+        };
+        let (name, budget) = (op.name(), op.deadline());
+        let by = crate::deadline::earlier(Some(tokio::time::Instant::now() + budget))
+            .expect("a directory read supplies its deadline");
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        directory_timing::mark(DirectoryStage::ResidentQueued);
+        if door
+            .send(Wake::AppDirectory {
+                op: Box::new(op),
+                by,
+                timing: directory_timing::current(),
+                reply,
+            })
+            .is_err()
+        {
+            return Some(Err(msg::serve_gone_midway().into()));
+        }
+        Some(match crate::deadline::wait(Some(by), answer).await {
+            Ok(Ok(reply)) => Self::directory_reply(reply),
+            Ok(Err(_)) => Err(msg::serve_gone_midway().into()),
+            Err(_) => Err(msg::serve_op_timed_out(name, budget.as_secs())),
+        })
+    }
+
+    fn directory_reply(reply: ipc::Reply) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
+        match reply {
+            ipc::Reply::Dir {
+                path,
+                entries,
+                truncated,
+            } => Ok((path, entries, truncated)),
+            ipc::Reply::Refused { why } => Err(why),
+            other => Err(msg::serve_non_answer(format_args!("{other:?}"))),
+        }
+    }
+
     /// A machine's directory listing, for the files landing. Routed the
     /// way every one-shot verb is: through the resident serve when one
     /// holds this key, on a bound-and-closed endpoint otherwise.
@@ -10296,15 +10527,7 @@ impl Node {
             })
             .await
         {
-            return match reply? {
-                ipc::Reply::Dir {
-                    path,
-                    entries,
-                    truncated,
-                } => Ok((path, entries, truncated)),
-                ipc::Reply::Refused { why } => Err(why),
-                other => Err(msg::serve_non_answer(format_args!("{other:?}"))),
-            };
+            return Self::directory_reply(reply?);
         }
         // **This machine answers without an endpoint.** Binding one is the
         // expensive half of a local listing — mDNS, a socket, and a
@@ -10338,6 +10561,7 @@ impl Node {
         machine: &str,
         path: &str,
     ) -> Result<(String, Vec<proto::DirEntry>, bool), String> {
+        directory_timing::mark(DirectoryStage::DirectoryStarted);
         // `""` is this machine, the spelling every other verb takes
         // (`resolve_or_here`); through `resolve` alone it was refused as
         // 「这个机器名进不了路径」 — the directory picker's 本机 row
@@ -14023,6 +14247,21 @@ impl Miss {
 
 /// How often an exchange looks at whether its wire has been heard.
 const LIVENESS_BEAT: Duration = Duration::from_millis(250);
+pub(crate) const RELAY_STREAM_STALL_AFTER: Duration = Duration::from_secs(2);
+
+/// Measure the age of pending packets and ACK progress. The PTO counter
+/// depends on when the loss timer fires while reverse traffic is still active.
+pub(crate) fn relay_ack_stalled(
+    stats: &iroh::endpoint::PathStats,
+    now: std::time::Instant,
+) -> bool {
+    stats
+        .unacked_since
+        .is_some_and(|at| now.saturating_duration_since(at) >= stats.pto.saturating_mul(3))
+        && stats
+            .latest_rtt_received
+            .is_none_or(|at| now.saturating_duration_since(at) >= RELAY_STREAM_STALL_AFTER)
+}
 
 /// Local receipt for one Doc attempt; no wire field or transport retry.
 #[derive(Default)]
@@ -14059,7 +14298,7 @@ async fn exchange(
 ) -> Result<Response, Miss> {
     crate::deadline::wait(
         crate::deadline::current(),
-        exchange_inner(conn, who, req, budget, None, None, None),
+        exchange_inner(conn, who, req, budget, None, None, None, None),
     )
     .await
     .map_err(|_| Miss::CallerExpired)?
@@ -14161,6 +14400,7 @@ async fn exchange_inner(
     mut attempt: Option<&mut DocAttempt>,
     owner: Option<&RetireUnheard<'_>>,
     resident: Option<(&iroh::Endpoint, &Node)>,
+    mut stalled: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Result<Response, Miss> {
     let frame = proto::encode_request(req).map_err(Miss::Garbled)?;
     if let Some(attempt) = attempt.as_deref_mut() {
@@ -14171,7 +14411,36 @@ async fn exchange_inner(
     let mut heard: Option<tokio::time::Instant> = None;
     let mut relay_checked = false;
     let mut relay_compared = false;
+    let mut stalled_relay_checked = false;
     let mut route_compared = false;
+    let relay_send = std::sync::OnceLock::new();
+    let written_at = std::sync::OnceLock::<tokio::time::Instant>::new();
+    // Foreground operations can ask iroh to repair their current transport.
+    // The directory-only second request still requires a `stalled` receiver.
+    let watch_foreground_ack = owner.is_some()
+        && resident.is_some()
+        && matches!(
+            crate::journal::by_now(),
+            crate::journal::By::Ask | crate::journal::By::Forced
+        )
+        && matches!(
+            req,
+            Request::Open { .. }
+                | Request::OpenOnce { .. }
+                | Request::OpenAgent { .. }
+                | Request::OpenAgentOnce { .. }
+                | Request::OpenShellOnce { .. }
+                | Request::OpenTerminalOnce { .. }
+                | Request::NewShellRun { .. }
+                | Request::Fetch { .. }
+                | Request::FetchPath { .. }
+                | Request::FetchTree { .. }
+                | Request::SatFetchPath { .. }
+                | Request::SatFetchTree { .. }
+        )
+        && conn.paths().iter().any(|p| p.is_selected() && p.is_relay());
+    let acknowledged = (stalled.is_some() || watch_foreground_ack)
+        .then(std::sync::Arc::<std::sync::atomic::AtomicBool>::default);
     // When every path was asked whether it is there, and how long the
     // answers get (`wires::ask_every_path`).
     let mut asked: Option<(tokio::time::Instant, Duration)> = None;
@@ -14182,11 +14451,20 @@ async fn exchange_inner(
             Miss::Garbled(e)
         }
     };
+    // An owner is present on the primary request. The independent backup
+    // reports its own stages so its progress cannot be mistaken for this stream's.
+    let mark = |stage| {
+        if owner.is_some() {
+            directory_timing::mark(stage);
+        }
+    };
     let work = async {
+        mark(DirectoryStage::StreamOpening);
         let (mut send, mut recv) = conn
             .open_bi()
             .await
             .map_err(|e| Miss::Unreached(msg::cant_reach_named(who, msg::cant_open_stream(e))))?;
+        mark(DirectoryStage::StreamOpened);
         khor_net::carry::observe_lifecycle(conn.remote_id(), "request_stream_opened", || {
             serde_json::json!({
                 "wire": conn.stable_id(), "stream": send.id().to_string(),
@@ -14196,6 +14474,13 @@ async fn exchange_inner(
                 "exchange_us": sent.elapsed().as_micros(),
             })
         });
+        if owner.is_some()
+            && let Some(trace) = directory_timing::current()
+            && let Some((endpoint, _)) = resident
+            && let Some(sample) = directory_timing::RelaySend::begin(trace, endpoint, conn)
+        {
+            let _ = relay_send.set(sample);
+        }
         send.write_all(&frame)
             .await
             .map_err(|e| lost(msg::cant_send(e)))?;
@@ -14203,6 +14488,7 @@ async fn exchange_inner(
             attempt.request_written = true;
         }
         send.finish().map_err(|e| lost(msg::cant_close_stream(e)))?;
+        mark(DirectoryStage::RequestWritten);
         if let Some(operation) = observed_operation(req) {
             khor_net::carry::observe_lifecycle(conn.remote_id(), "request_dispatched", || {
                 serde_json::json!({
@@ -14212,15 +14498,35 @@ async fn exchange_inner(
                 })
             });
         }
-        let bytes = recv
-            .read_to_end(MAX_FRAME)
-            .await
-            .map_err(|e| lost(msg::no_answer(e)))?;
+        let reply = recv.read_to_end(MAX_FRAME);
+        tokio::pin!(reply);
+        let bytes = if let Some(acknowledged) = &acknowledged {
+            let _ = written_at.set(tokio::time::Instant::now());
+            tokio::select! {
+                biased;
+                result = &mut reply => result,
+                confirmed = send.stopped() => {
+                    if confirmed.is_ok() {
+                        // FIN acknowledged or explicitly stopped by the peer.
+                        acknowledged.store(true, std::sync::atomic::Ordering::Release);
+                        mark(DirectoryStage::TransportConfirmed);
+                    }
+                    reply.await
+                }
+            }
+        } else {
+            reply.await
+        };
+        if let Some(sample) = relay_send.get() {
+            sample.observe(conn);
+        }
+        let bytes = bytes.map_err(|e| lost(msg::no_answer(e)))?;
         let response = match attempt.as_deref_mut() {
             Some(attempt) => proto::answer_doc_observed(&bytes, &mut attempt.response_body),
             None => proto::answer(&bytes),
         }
         .map_err(Miss::Garbled)?;
+        mark(DirectoryStage::ResponseReceived);
         observe_workload_reply(conn, req, &response, send.id(), false, || sent.elapsed());
         Ok(response)
     };
@@ -14229,9 +14535,39 @@ async fn exchange_inner(
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            biased;
             out = &mut work => return out,
             _ = beat.tick() => {
                 let now = tokio::time::Instant::now();
+                if let Some(sample) = relay_send.get() {
+                    sample.observe(conn);
+                }
+                if let Some(acknowledged) = &acknowledged
+                    && !acknowledged.load(std::sync::atomic::Ordering::Relaxed)
+                    && written_at.get().is_some_and(|at| now.saturating_duration_since(*at) >= RELAY_STREAM_STALL_AFTER)
+                    && let Some(path) = conn.paths().iter().find(|p| p.is_selected() && p.is_relay())
+                {
+                    if let Some(notify) = stalled.take() {
+                        let _ = notify.send(());
+                    }
+                    if !stalled_relay_checked
+                        && relay_ack_stalled(&path.stats(), now.into_std())
+                        && let Some((endpoint, _)) = resident
+                        && let iroh::TransportAddr::Relay(relay) = path.remote_addr()
+                    {
+                        stalled_relay_checked = endpoint.check_relay_for_stalled_stream(
+                            relay.clone(),
+                            conn,
+                            acknowledged,
+                        );
+                        if stalled_relay_checked {
+                            mark(DirectoryStage::RelayRepairRequested);
+                            khor_net::carry::observe_lifecycle(conn.remote_id(), "relay_stream_stall_check", || {
+                                serde_json::json!({"wire": conn.stable_id(), "waited_ms": now.duration_since(sent).as_millis()})
+                            });
+                        }
+                    }
+                }
                 let seen = wires::heard_count(conn);
                 if seen != count {
                     count = seen;
@@ -15090,6 +15426,7 @@ mod dial_budget {
     mod peer_contact;
     mod probe;
     mod pull_window_wire;
+    mod relay_no_ack;
     mod wire;
 
     async fn fixture() -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
@@ -15097,11 +15434,18 @@ mod dial_budget {
     }
 
     async fn fixture_for(peer_id: String) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
+        fixture_on_relay(peer_id, "http://127.0.0.1:9").await
+    }
+
+    async fn fixture_on_relay(
+        peer_id: String,
+        relay: &str,
+    ) -> (tempfile::TempDir, Node, DeviceInfo, iroh::Endpoint) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".khor")).unwrap();
         std::fs::write(
             root.path().join(".khor/relays.json"),
-            r#"{"relays":[{"url":"http://127.0.0.1:9"}],"only_mine":true}"#,
+            serde_json::json!({"relays":[{"url":relay}],"only_mine":true}).to_string(),
         )
         .unwrap();
         let node = Node::open_hosting(root.path().to_path_buf(), "budget", false).unwrap();
@@ -15126,6 +15470,38 @@ mod dial_budget {
             .await
             .unwrap();
         (root, node, peer, ep)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_app_directory_uses_its_resident_while_node_open_is_busy() {
+        let (root, node, _, _) = fixture().await;
+        let dir = root.path().join("directory");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("receipt"), b"present").unwrap();
+        let dir = dir.to_str().unwrap();
+        assert!(Node::ls_in_app(root.path(), "", dir).await.is_none());
+
+        let serving = tokio::spawn(node.serve_resumable());
+        let _serving = Aborts(Some(serving));
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while door(root.path()).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("resumable resident starts");
+        let _held = crate::doc_transfer_state::RootPermit::acquire(root.path()).unwrap();
+        assert!(Node::try_open(root.path().to_path_buf()).is_err());
+
+        let (_, entries, _) = tokio::time::timeout(Duration::from_secs(3), async {
+            Node::ls_in_app(root.path(), "", dir)
+                .await
+                .unwrap()
+                .unwrap()
+        })
+        .await
+        .expect("the listing does not wait for another open permit");
+        assert!(entries.iter().any(|entry| entry.name == "receipt"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

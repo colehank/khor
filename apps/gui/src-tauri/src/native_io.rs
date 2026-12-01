@@ -194,6 +194,16 @@ fn parse<R: Runtime>(invoke: &Invoke<R>, name: &'static str) -> Result<Request, 
 /// A handled invoke is consumed; unknown commands retain their resolver and
 /// ACL for the generated handler. Submission precedes respond_async.
 pub(crate) fn dispatch<R: Runtime>(invoke: Invoke<R>) -> Result<(), Invoke<R>> {
+    if invoke.message.command() == "ls"
+        && let Ok(Some(timing)) =
+            argument::<_, Option<khor_node::directory_timing::UiTiming>>(&invoke, "ls", "timing")
+    {
+        let at = khor_node::road::now_ms();
+        tauri::async_runtime::spawn_blocking(move || {
+            let root = khor_node::Node::root_from_env();
+            khor_node::directory_timing::note_native_dispatch(&root, timing, at);
+        });
+    }
     dispatch_into(invoke, submit)
 }
 

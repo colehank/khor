@@ -51,7 +51,7 @@
 //! questions — the far side may be a one-shot verb with nobody serving
 //! its end. Both wires ride the one path state iroh keeps per machine.
 
-use std::collections::{HashMap, hash_map::RandomState};
+use std::collections::{HashMap, HashSet, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -413,6 +413,7 @@ pub(crate) struct Wires {
     pending_dials: Mutex<HashMap<String, std::sync::Weak<PendingDialState>>>,
     /// Coalesces foreground path probes requested by simultaneous streams.
     route_demands: Mutex<HashMap<iroh::EndpointId, Instant>>,
+    directory_recoveries: Mutex<HashSet<iroh::EndpointId>>,
     /// Replaced when all old-network dial waits are forgiven.
     hop_generation: Mutex<HopGeneration>,
     /// A network change not yet judged: wires not heard since it are
@@ -465,6 +466,21 @@ pub(crate) struct Wires {
     early_dial_observer: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     #[cfg(test)]
     early_failure_observer: Mutex<Option<tokio::sync::oneshot::Sender<String>>>,
+}
+
+pub(crate) struct DirectoryRecovery<'a> {
+    wires: &'a Wires,
+    peer: iroh::EndpointId,
+}
+
+impl Drop for DirectoryRecovery<'_> {
+    fn drop(&mut self) {
+        self.wires
+            .directory_recoveries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.peer);
+    }
 }
 
 #[cfg(test)]
@@ -752,6 +768,17 @@ impl Wires {
         } else {
             false
         }
+    }
+
+    pub(crate) fn begin_directory_recovery(
+        &self,
+        peer: iroh::EndpointId,
+    ) -> Option<DirectoryRecovery<'_>> {
+        self.directory_recoveries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(peer)
+            .then(|| DirectoryRecovery { wires: self, peer })
     }
 
     pub(crate) fn pending_dial(&self, id: &str) -> PendingDial {

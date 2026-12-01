@@ -12,6 +12,24 @@ and answers route queries while closing. The broad route-query timeout,
 send-queue limit and demand-triggered health checks remain local. Noq's
 stream-affinity scheduler is retained alongside Khor's per-path ACK policy.
 
+Foreground directory reads can request the same bounded relay comparison
+when a written stream remains unconfirmed and ACKs on its selected QUIC
+path have stalled. Relay control pongs still settle ordinary checks.
+The stream-triggered check preserves the socket if fresh path ACKs or
+traffic from another peer indicate progress, the operation ends, or the
+selected route changes. A successful fresh HTTP probe permits reconnecting
+to the same relay URL. The existing reconnect notification wakes QUIC loss
+recovery on the original connection. The scenarios filter peer datagrams on
+the old WebSocket while forwarding pongs, including an outbound-only fault
+with continuing reverse peer traffic.
+
+Directory timing can sample the first datagram a QUIC endpoint offers for a
+selected relay and peer, then stamp queue admission, relay queue selection,
+batch dequeue, and WebSocket flush.
+There are at most eight active watches, removed with the requesting scope.
+This tracks a transport boundary during the directory request and records no
+payloads. The offered packet can contain frames for concurrent streams.
+
 ## 1.4 升级候选（2026-11-12，尚未验收）
 
 本隔离树已将发布源码从1.2.0三方迁移至1.4.1；下文为原补丁历史，不代表仍基于旧版或全部必须保留。当前迁移与退出账目见[IROH-UPGRADE](../../docs/net-optimization/IROH-UPGRADE.md)。所有旧专属回归保留；新源编译和行为证据尚待，原绿不能沿用。
