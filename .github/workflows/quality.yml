@@ -74,7 +74,7 @@ jobs:
     needs: frontend
     if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ubuntu-apt
@@ -108,25 +108,6 @@ jobs:
           source.write_text(json.dumps(dict(schema=1, base_commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'), snapshot_commit=git('rev-parse', 'HEAD'), dirty=False)))
           subprocess.run([sys.executable, '../../scripts/khor_lab/package.py', '../..', os.environ['LAB_BUNDLE'], str(source)], check=True)
           PY
-      - name: Prepare Lab browser dependencies
-        working-directory: apps/gui
-        timeout-minutes: 34
-        run: |
-          install_dependencies() {
-            local archive=$1
-            # Keep the runner's signed Ubuntu sources and fail over only
-            # the archive used for browser system packages.
-            for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-              [ -f "$sources" ] || continue
-              sudo sed -i -E "s|https?://([[:alnum:]-]+\\.)*archive\\.ubuntu\\.com/ubuntu|$archive|g" "$sources" || return
-            done
-            timeout --kill-after=30s 15m bash -ec '
-              node node_modules/playwright-core/cli.js install --with-deps chromium webkit
-              sudo apt-get install --no-install-recommends -y fonts-noto-cjk
-            '
-          }
-          install_dependencies https://azure.archive.ubuntu.com/ubuntu ||
-            install_dependencies https://archive.ubuntu.com/ubuntu
       - name: Verify cross-screen behavior and source hot updates
         working-directory: apps/gui
         env:
@@ -138,6 +119,16 @@ jobs:
           npm run deck-scrub
           npm run session-navigation
           npm run session-follow
+          # Hosted runners also use regional EC2 mirrors in deb822 sources.
+          # Keep Playwright's apt child on the same bounded official source.
+          for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$sources" ] || continue
+            sudo sed -i -E 's|https?://([[:alnum:]-]+\.)*archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$sources"
+          done
+          printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' | sudo tee /etc/apt/apt.conf.d/80-khor-ci-network > /dev/null
+          sudo apt-get update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 install --no-install-recommends -y fonts-noto-cjk
+          npx playwright-core install --with-deps chromium webkit
           FACE_ONLY=scan PAIRING_BUNDLE=dist npm run face
           FACE_ONLY=scan PAIRING_BUNDLE=dist PAIRING_WEBKIT=1 FACE_PORT=1459 npm run face
           node dev/lab/check-app.mjs
