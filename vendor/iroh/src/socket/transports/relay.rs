@@ -390,6 +390,7 @@ mod tests {
             (
                 RelaySender {
                     sender: PollSender::new(sender),
+                    endpoint: SecretKey::from_bytes(&[0; 32]).public(),
                 },
                 receiver,
             )
