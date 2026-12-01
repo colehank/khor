@@ -111,22 +111,9 @@ jobs:
       - name: Prepare Lab browser dependencies
         working-directory: apps/gui
         timeout-minutes: 34
-        run: |
-          install_dependencies() {
-            local archive=$1
-            # Keep the runner's signed Ubuntu sources and fail over only
-            # the archive used for browser system packages.
-            for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-              [ -f "$sources" ] || continue
-              sudo sed -i -E "s|https?://([[:alnum:]-]+\\.)*archive\\.ubuntu\\.com/ubuntu|$archive|g" "$sources" || return
-            done
-            timeout --kill-after=30s 15m bash -ec '
-              node node_modules/playwright-core/cli.js install --with-deps chromium webkit
-              sudo apt-get install --no-install-recommends -y fonts-noto-cjk
-            '
-          }
-          install_dependencies https://azure.archive.ubuntu.com/ubuntu ||
-            install_dependencies https://archive.ubuntu.com/ubuntu
+        env:
+          KHOR_LAB_CJK_FONTS: '1'
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Verify cross-screen behavior and source hot updates
         working-directory: apps/gui
         env:
@@ -580,6 +567,7 @@ jobs:
       - run: npm run test:unit && npm run session-observation && npm run attachments && npm run test:types
       - run: npm run gates && npm run mobile:static
       - name: Prepare the browsers required by this interaction scope
+        timeout-minutes: 34
         id: interaction-browser
         env:
           KHOR_INTERACTION_SCOPE: ${{ inputs.interaction_scope }}
@@ -589,9 +577,9 @@ jobs:
             echo 'channel=chrome' >> "$GITHUB_OUTPUT"
           else
             if [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
-              node node_modules/playwright-core/cli.js install --with-deps chromium
+              bash ../../scripts/install-ci-playwright.sh chromium
             else
-              node node_modules/playwright-core/cli.js install --with-deps chromium webkit
+              bash ../../scripts/install-ci-playwright.sh chromium webkit
             fi
             echo 'channel=' >> "$GITHUB_OUTPUT"
           fi
