@@ -24,7 +24,8 @@ the old WebSocket while forwarding pongs, including an outbound-only fault
 with continuing reverse peer traffic.
 
 Directory timing can sample the first datagram a QUIC endpoint offers for a
-selected relay and peer, then stamp queue admission and WebSocket flush.
+selected relay and peer, then stamp queue admission, relay queue selection,
+batch dequeue, and WebSocket flush.
 There are at most eight active watches, removed with the requesting scope.
 This tracks a transport boundary during the directory request and records no
 payloads. The offered packet can contain frames for concurrent streams.

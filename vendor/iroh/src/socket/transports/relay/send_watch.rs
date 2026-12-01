@@ -14,16 +14,30 @@ const MAX_WATCHES: usize = 8;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static WATCHES: Mutex<Vec<(Key, Weak<SendSample>)>> = Mutex::new(Vec::new());
 
+pub(super) fn active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SendSample {
     offered: OnceLock<Instant>,
     queued: OnceLock<Instant>,
+    routed: OnceLock<Instant>,
+    batch_started: OnceLock<Instant>,
     flushed: OnceLock<Instant>,
 }
 
 impl SendSample {
     pub(super) fn queued(&self) -> bool {
         self.queued.set(Instant::now()).is_ok()
+    }
+
+    pub(super) fn routed(&self) {
+        let _ = self.routed.set(Instant::now());
+    }
+
+    pub(super) fn batch_started(&self) {
+        let _ = self.batch_started.set(Instant::now());
     }
 
     pub(super) fn flushed(&self) {
@@ -60,6 +74,16 @@ impl RelaySendWatch {
         self.sample.queued.get().copied()
     }
 
+    /// When the relay actor resolved the destination's active relay queue.
+    pub fn routed_at(&self) -> Option<Instant> {
+        self.sample.routed.get().copied()
+    }
+
+    /// When the active relay dequeued the batch for the WebSocket sink.
+    pub fn batch_started_at(&self) -> Option<Instant> {
+        self.sample.batch_started.get().copied()
+    }
+
     /// When the relay client's WebSocket flushed the sampled datagram.
     pub fn flushed_at(&self) -> Option<Instant> {
         self.sample.flushed.get().copied()
@@ -80,7 +104,7 @@ pub(super) fn offered(
     peer: EndpointId,
     relay: &RelayUrl,
 ) -> Option<Arc<SendSample>> {
-    if !ACTIVE.load(Ordering::Acquire) {
+    if !active() {
         return None;
     }
     let watches = WATCHES.lock().unwrap_or_else(|p| p.into_inner());

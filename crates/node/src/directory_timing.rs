@@ -34,6 +34,8 @@ pub enum Stage {
     QuicStreamFrameSeen,
     RelayDatagramOffered,
     RelayDatagramQueued,
+    RelayDatagramRouted,
+    RelayDatagramBatchStarted,
     RelayDatagramFlushed,
     RelayRepairRequested,
     TransportConfirmed,
@@ -70,6 +72,8 @@ const STAGES: [&str; Stage::Replied as usize + 1] = [
     "quic_stream_frame_seen",
     "relay_datagram_offered",
     "relay_datagram_queued",
+    "relay_datagram_routed",
+    "relay_datagram_batch_started",
     "relay_datagram_flushed",
     "relay_repair_requested",
     "transport_confirmed",
@@ -154,6 +158,11 @@ impl RelaySend {
         for (stage, at) in [
             (Stage::RelayDatagramOffered, self.watch.offered_at()),
             (Stage::RelayDatagramQueued, self.watch.queued_at()),
+            (Stage::RelayDatagramRouted, self.watch.routed_at()),
+            (
+                Stage::RelayDatagramBatchStarted,
+                self.watch.batch_started_at(),
+            ),
             (Stage::RelayDatagramFlushed, self.watch.flushed_at()),
         ] {
             if let Some(at) = at {
@@ -195,6 +204,15 @@ pub struct UiTiming {
     pub id: u64,
     pub clicked_at: u64,
     pub invoked_at: u64,
+}
+
+/// Captured at Tauri's invoke handler, before it schedules the directory command.
+pub fn note_native_dispatch(root: &Path, timing: UiTiming, at: i64) {
+    let line = format!(
+        "directory ui stage {}",
+        serde_json::json!({"id": timing.id, "stage": "native_dispatch", "at": at})
+    );
+    let _ = crate::doctor::note_face(root, &line);
 }
 
 pub async fn record<T>(root: &Path, timing: Option<UiTiming>, work: impl Future<Output = T>) -> T {
@@ -341,6 +359,7 @@ mod tests {
                 clicked_at: 10,
                 invoked_at: 12,
             };
+            note_native_dispatch(&command_root, timing, 13);
             record(&command_root, Some(timing), async {
                 mark(Stage::OpenStarted);
                 mark(Stage::DialLockWaiting);
@@ -363,6 +382,7 @@ mod tests {
         assert!(text.contains("\"id\":17"));
         assert!(text.contains("\"stage\":\"clicked\""));
         assert!(text.contains("\"stage\":\"invoked\""));
+        assert!(text.contains("\"stage\":\"native_dispatch\""));
         assert!(text.contains("\"stage\":\"command_entered\""));
         assert!(text.contains("\"stage\":\"open_started\""));
         assert!(!text.contains("\"stage\":\"replied\""));

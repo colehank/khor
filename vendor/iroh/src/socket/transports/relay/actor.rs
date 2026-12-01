@@ -764,6 +764,14 @@ impl ActiveRelayActor {
                         warn!("Datagram inbox closed, shutdown");
                         break Ok(());
                     };
+                    if super::send_watch::active() {
+                        for sample in send_datagrams_buf
+                            .iter()
+                            .filter_map(|item| item.sample.as_ref())
+                        {
+                            sample.batch_started();
+                        }
+                    }
                     self.reset_inactive_timeout();
                     // TODO(frando): can we avoid the clone here?
                     let metrics = self.metrics.clone();
@@ -1613,6 +1621,9 @@ impl RelayActor {
         let handle = self
             .active_relay_handle_for_endpoint(&item.url, &item.remote_endpoint)
             .await;
+        if let Some(sample) = &item.sample {
+            sample.routed();
+        }
         match handle.datagrams_send_queue.try_send(item) {
             Ok(()) => None,
             Err(mpsc::error::TrySendError::Closed(_)) => {
@@ -2618,13 +2629,25 @@ mod tests {
             .send(undialable)
             .await
             .std_context("relay actor alive")?;
+        let source = SecretKey::from_bytes(&[1u8; 32]).public();
+        let watch =
+            super::super::send_watch::RelaySendWatch::new(source, peer_endpoint, relay_url.clone())
+                .expect("unique relay send watch");
+        let sample = super::super::send_watch::offered(source, peer_endpoint, &relay_url)
+            .expect("watch observes offered datagram");
+        assert!(sample.queued());
         let hello = RelaySendItem {
-            sample: None,
+            sample: Some(sample),
             remote_endpoint: peer_endpoint,
             url: relay_url,
             datagrams: Datagrams::from(b"hello"),
         };
         send_recv_echo(hello.clone(), &datagram_send_tx, &mut datagram_recv_rx).await?;
+        let queued = watch.queued_at().unwrap();
+        let routed = watch.routed_at().unwrap();
+        let batch_started = watch.batch_started_at().unwrap();
+        let flushed = watch.flushed_at().unwrap();
+        assert!(queued <= routed && routed <= batch_started && batch_started <= flushed);
 
         for _ in 0..100 {
             assert!(
