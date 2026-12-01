@@ -142,18 +142,14 @@ impl RoadBook {
             } else {
                 SETTLE
             };
-            return self
-                .settle(to, &seen, now, hold)
-                .then(|| road(&seen));
+            return self.settle(to, &seen, now, hold).then(|| road(&seen));
         };
         if w.road != seen.road
             || w.relay != seen.relay
             || w.broken != seen.broken
             || w.via != seen.via
         {
-            return self
-                .settle(to, &seen, now, SETTLE)
-                .then(|| road(&seen));
+            return self.settle(to, &seen, now, SETTLE).then(|| road(&seen));
         }
         self.waiting.remove(to);
         let moved = match (w.ms, seen.ms) {
@@ -338,13 +334,15 @@ impl crate::Node {
             return;
         };
         let mut wrote = 0;
-        due.retain(|road| match loaded.doc.set_road(&me, &road.to, &to_json(road)) {
-            Ok(changed) => {
-                wrote += u64::from(changed);
-                true
-            }
-            Err(_) => false,
-        });
+        due.retain(
+            |road| match loaded.doc.set_road(&me, &road.to, &to_json(road)) {
+                Ok(changed) => {
+                    wrote += u64::from(changed);
+                    true
+                }
+                Err(_) => false,
+            },
+        );
         if due.is_empty() {
             return;
         }
@@ -607,7 +605,10 @@ mod tests {
         let first = start + SETTLE;
         let road = book.propose("peer", direct.clone(), first).unwrap();
         let retry = first + Duration::from_secs(1);
-        assert_eq!(book.propose("peer", direct.clone(), retry), Some(road.clone()));
+        assert_eq!(
+            book.propose("peer", direct.clone(), retry),
+            Some(road.clone())
+        );
         book.published(&road, retry);
         assert!(
             book.propose("peer", direct, retry + Duration::from_secs(1))
