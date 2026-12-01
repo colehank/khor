@@ -114,6 +114,25 @@ def upload():
     raise ValueError("Apple has not confirmed availability exclusively to the intended internal group") from assignment_error
 
 
+def check_visibility():
+    release = version()
+    with AppleClient() as client:
+        build = client.processed_build(release, BUILD, timeout=0)
+        if build["attributes"]["buildAudienceType"] != "INTERNAL_ONLY":
+            raise ValueError("Apple did not mark this build Internal Only")
+        group_id, _, automatic = solo_audience(client)
+        build_id = build["id"]
+        details = client.get(f"builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+        state = details["internalBuildState"]
+        print(f"TestFlight {release} ({BUILD}) is VALID and INTERNAL_ONLY. "
+              f"Apple beta state {state}. Automatic distribution {automatic}.", flush=True)
+        if state != "IN_BETA_TESTING" or (
+            not automatic and group_ids(client, build_id, group_id) != {group_id}
+        ):
+            raise ValueError("Apple has not confirmed availability exclusively to the intended internal group")
+        print(f"TestFlight {release} ({BUILD}) is available to the sole internal tester.")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise ValueError("Internal diagnostic distribution requires trusted main CI")
@@ -134,6 +153,8 @@ def main():
                     raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
         upload()
+    elif sys.argv[1:] == ["check-visibility"]:
+        check_visibility()
     elif sys.argv[1:] == ["check-audience"]:
         with AppleClient() as client:
             _, _, automatic = solo_audience(client)
@@ -142,7 +163,7 @@ def main():
             print(f"Verified the existing solo internal group and unused build number {BUILD}. "
                   f"Automatic distribution: {automatic}.", flush=True)
     else:
-        raise ValueError("Expected check-audience, archive or upload")
+        raise ValueError("Expected check-audience, check-visibility, archive or upload")
 
 
 if __name__ == "__main__":
