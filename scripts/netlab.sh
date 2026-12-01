@@ -5,19 +5,19 @@
 #   scripts/netlab.sh [--on <ssh-host>] [<test-name-filter>...]
 #
 # Off Linux it runs on `--on` (default turing): the working tree is
-# rsynced to that box's local disk and this script runs there. The lab
+# rsynced to that box and this script runs there. The lab
 # needs Linux network namespaces, entered unprivileged through a user
 # namespace; nothing here asks for root.
 #
-# On the box, everything is the lab's own: source and target under
-# /tmp/khor-netlab-*, never the NFS home and never the fleet's
-# /tmp/khor-src-* or /tmp/khor-target-*; no install, no `khor` of the
-# person's touched. `nft` and `conntrack` come from the distribution's
-# packages unpacked into $NETLAB_TOOLS (apt-get download, no root) when
+# On Turing, source and build output live in ~/khor-netlab. Other hosts
+# use /tmp/khor-netlab-* by default. A Linux caller can set NETLAB_ROOT
+# for build output, temporary state and logs. The lab uses scratch
+# homes and never installs or updates running Khor. Missing tools come
+# from the distribution's packages unpacked into $NETLAB_TOOLS (apt-get download, no root) when
 # the box has none.
 #
 # Output: the `[netlab-result]` lines, as a table, and the full log
-# beside it (`/tmp/khor-netlab-run/<time>.log` on the box).
+# in runs/ under NETLAB_ROOT, or /tmp/khor-netlab-run otherwise.
 set -eu
 
 HOST=turing
@@ -32,9 +32,16 @@ done
 
 if [ "$(uname -s)" != Linux ]; then
     REPO=$(cd "$(dirname "$0")/.." && pwd)
+    if [ "$HOST" = turing ]; then
+        ssh "$HOST" 'umask 077; mkdir -p "$HOME/khor-netlab/src/runner"'
+        REMOTE_SRC=khor-netlab/src/runner
+        remote='NETLAB_ROOT="$HOME/khor-netlab" sh "$HOME/khor-netlab/src/runner/scripts/netlab.sh"'
+    else
+        REMOTE_SRC=/tmp/khor-netlab-src
+        remote='sh /tmp/khor-netlab-src/scripts/netlab.sh'
+    fi
     rsync -a --delete --exclude /target --exclude node_modules --exclude .git \
-        --exclude /apps/gui/dist "$REPO/" "$HOST:/tmp/khor-netlab-src/"
-    remote='sh /tmp/khor-netlab-src/scripts/netlab.sh'
+        --exclude /apps/gui/dist "$REPO/" "$HOST:$REMOTE_SRC/"
     for arg do
         # The sentinel preserves trailing newlines through command substitution.
         quoted=$(printf '%sX' "$arg" | sed "s/'/'\\\\''/g")
@@ -58,7 +65,18 @@ SRC=$(cd "$(dirname "$0")/.." && pwd)
 TOOLS=${NETLAB_TOOLS:-$HOME/khor-netlab/tools}
 export PATH="$TOOLS/bin:$HOME/.cargo/bin:$PATH"
 export CARGO_INCREMENTAL=0
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/khor-netlab-target/khor}
+if [ -z "${NETLAB_ROOT:-}" ] && [ "$(hostname -s)" = turing ]; then
+    NETLAB_ROOT=$HOME/khor-netlab
+fi
+if [ -n "${NETLAB_ROOT:-}" ]; then
+    export TMPDIR="$NETLAB_ROOT/t"
+    mkdir -p "$TMPDIR"
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$NETLAB_ROOT/target}"
+    RUN=${NETLAB_RUN_DIR:-$NETLAB_ROOT/runs}
+else
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/khor-netlab-target/khor}"
+    RUN=${NETLAB_RUN_DIR:-/tmp/khor-netlab-run}
+fi
 
 # nft and conntrack, unpacked from the distribution's packages.
 if ! command -v nft >/dev/null 2>&1; then
@@ -78,7 +96,6 @@ fi
 command -v tc >/dev/null || [ -x /usr/sbin/tc ] || { echo "netlab: no tc (iproute2)" >&2; exit 1; }
 export PATH="$PATH:/usr/sbin:/sbin"
 
-RUN=${NETLAB_RUN_DIR:-/tmp/khor-netlab-run}
 mkdir -p "$RUN"
 RUN=$(mktemp -d "$RUN/$(date +%Y%m%d-%H%M%S).XXXXXX")
 BUILD_LOG="$RUN/build.log"
