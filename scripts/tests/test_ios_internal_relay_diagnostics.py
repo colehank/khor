@@ -34,6 +34,29 @@ class InternalRelayDiagnostics(unittest.TestCase):
             diagnostics.main()
             client.find_build.assert_called_once_with("0.2.0", diagnostics.BUILD)
 
+    def test_existing_build_can_be_checked_without_upload_or_group_assignment(self):
+        with (
+            patch.object(diagnostics, "version", return_value="0.2.0"),
+            patch.object(diagnostics, "AppleClient") as factory,
+            patch.object(diagnostics, "solo_audience", return_value=("group-1", "tester-1", True)),
+            patch.object(diagnostics, "export_ios") as export,
+            patch.object(diagnostics, "attach_group") as attach,
+        ):
+            client = factory.return_value.__enter__.return_value
+            client.processed_build.return_value = {
+                "id": "build-1", "attributes": {"buildAudienceType": "INTERNAL_ONLY"},
+            }
+            client.get.return_value = {"data": {"attributes": {"internalBuildState": "IN_BETA_TESTING"}}}
+            diagnostics.check_visibility()
+            client.processed_build.assert_called_once_with("0.2.0", diagnostics.BUILD, timeout=0)
+            client.get.assert_called_once_with("builds/build-1/buildBetaDetail")
+
+            client.get.return_value["data"]["attributes"]["internalBuildState"] = "READY_FOR_BETA_TESTING"
+            with self.assertRaisesRegex(ValueError, "has not confirmed availability"):
+                diagnostics.check_visibility()
+            export.assert_not_called()
+            attach.assert_not_called()
+
     def test_only_one_internal_group_and_tester_are_allowed(self):
         client = Mock()
         group = {"id": "group-1", "attributes": {"isInternalGroup": True, "name": "khor-test"}}

@@ -2,6 +2,11 @@ name: iOS internal relay diagnostics
 
 on:
   workflow_dispatch:
+    inputs:
+      check_visibility:
+        description: Check the existing build in App Store Connect without uploading
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,8 +17,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  visibility:
+    if: github.ref == 'refs/heads/main' && inputs.check_visibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: apple-testflight
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read the existing internal TestFlight build
+        env:
+          SOURCE: ${{ github.sha }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: python3 scripts/ios_internal_relay_diagnostics.py check-visibility
   testflight:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.check_visibility
     runs-on: macos-26
     timeout-minutes: 120
     environment: apple-testflight
