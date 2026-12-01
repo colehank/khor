@@ -18,8 +18,9 @@
 //!   since (`Link::down_ms`). A wire that closed idle — nothing asked of
 //!   it for a while — writes nothing at all, and a change it interrupted
 //!   starts settling again from the next live reading.
-//! - **The round trip is written only when it moved by more than a
-//!   quarter** of the last written value (38 → 41 no, 38 → 50 yes), and
+//! - **The first round-trip sample is written when it is measured.**
+//!   Later readings are written only when the value moved by more than a
+//!   quarter of the last written value (38 → 41 no, 38 → 50 yes), and
 //!   by at least [`MS_LEAST`], and then at most once per [`MS_FLOOR`] for
 //!   that machine.
 //! - **A machine never written is written `none` only after
@@ -163,7 +164,7 @@ impl RoadBook {
             (None, Some(_)) => true,
             _ => false,
         };
-        if moved && now.duration_since(w.ms_at) >= MS_FLOOR {
+        if moved && (w.ms.is_none() || now.duration_since(w.ms_at) >= MS_FLOOR) {
             return Some(road(&seen));
         }
         None
@@ -608,7 +609,31 @@ mod tests {
         let retry = first + Duration::from_secs(1);
         assert_eq!(book.propose("peer", direct.clone(), retry), Some(road.clone()));
         book.published(&road, retry);
-        assert!(book.propose("peer", direct, retry + Duration::from_secs(1)).is_none());
+        assert!(
+            book.propose("peer", direct, retry + Duration::from_secs(1))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_first_rtt_is_published_before_the_update_floor() {
+        let start = Instant::now();
+        let mut book = RoadBook::default();
+        book.start_from(&[Road::own("peer", RoadKind::Direct, None, None)], start);
+        let first = start + Duration::from_secs(1);
+        let road = book
+            .propose("peer", seen(RoadKind::Direct, Some(20)), first)
+            .unwrap();
+        assert_eq!(road.ms, Some(20));
+        book.published(&road, first);
+        assert!(
+            book.propose(
+                "peer",
+                seen(RoadKind::Direct, Some(50)),
+                first + Duration::from_secs(1),
+            )
+            .is_none()
+        );
     }
 
     impl RoadBook {
