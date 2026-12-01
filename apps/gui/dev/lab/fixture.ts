@@ -78,7 +78,7 @@ function providerTurn(provider: Provider, prefix: string, streamText = false): N
 
   function claudeTool(
     id: string, title: string, kind: string, rawInput: { file_path?: string; [key: string]: unknown },
-    result: string, failed = false, diff?: { oldText: string; newText: string },
+    result: string, {failed = false, diff}: {failed?: boolean; diff?: {oldText: string; newText: string}} = {},
   ): NoteFrame[] {
     const toolCallId = prefix + id;
     return [
@@ -136,9 +136,9 @@ function providerTurn(provider: Provider, prefix: string, streamText = false): N
     ...claudeTool("grep", "Grep historyKeymap", "search", { pattern: "historyKeymap", path: "src" }, "src/CodeEditor.tsx:3:import { historyKeymap } from \"@codemirror/commands\";"),
     ...progress,
     ...claudeTool("edit", "Edit src/CodeEditor.tsx", "edit", { file_path: editorPath, old_string: oldText, new_string: newText },
-      "Updated src/CodeEditor.tsx.", { oldText, newText }),
+      "Updated src/CodeEditor.tsx.", { diff: { oldText, newText } }),
     ...claudeTool("bash", "Bash " + check, "execute", { command: check }, "3 checks passed"),
-    ...claudeTool("native", "Bash " + nativeCheck, "execute", { command: nativeCheck }, failure, true),
+    ...claudeTool("native", "Bash " + nativeCheck, "execute", { command: nativeCheck }, failure, { failed: true }),
     ...followUp,
     ...claudeTool("web", "WebSearch " + docQuery, "search", { query: docQuery }, "https://codemirror.net/docs/ref/#commands.historyKeymap"),
     ...(streamText ? claudeTool("fetch", "WebFetch CodeMirror", "fetch", { url: "https://codemirror.net/docs/ref/#commands.historyKeymap" },
@@ -287,7 +287,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
   };
   const initialPreferences=structuredClone(preferences);
   const sessionSettings=(i:number)=>options.dsh&&i===3?{...preferences[i],modes:null}:preferences[i];
-  const sampleWithSettings=(i:number)=>{
+  const sampleWithSettings=(i:number): Frame[]=>{
     if(options.dsh&&i===3)return [
       {...boot(),name:'deepseek-harness-acp',replays:false,lists:true},
       {kind:'settings',settings:sessionSettings(i)},
@@ -651,7 +651,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "__ai_preview/notification-ready":answer=notices.ready;break;
           case "__ai_preview/notification":answer=notices.trigger(body.burst===true);break;
           case "__ai_preview/khor-approval":khorEpoch++;khorRunning=body.pending!==false;khorApproval=body.pending===false?null:{id:`approval-${++jobCounter}`,tool:"close",arguments:JSON.stringify({session:"fixture-session",machine:"临时测试设备"})};answer=khorApproval;break;
-          case "__ai_preview/khor-long": khorUpdates = [...initialKhorUpdates, JSON.stringify({ sessionUpdate: "agent_message_chunk", ...text(String(body.text ?? "")) })]; answer = true; break;
+          case "__ai_preview/khor-long": khorUpdates = [...khorReplay, JSON.stringify({ sessionUpdate: "agent_message_chunk", ...text(String(body.text ?? "")) })]; answer = true; break;
           case "__ai_preview/khor-answers":answer=khorAnswers;break;
           case "__ai_preview/acp": frames[index].push(...(Array.isArray(body.frames)?body.frames:[]));answer=true;break;
           case "__ai_preview/answers":answer=interactionAnswers;break;
