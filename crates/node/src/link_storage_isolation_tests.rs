@@ -191,22 +191,15 @@ async fn stalled_network_file_keeps_its_slot_while_a_fresh_wire_reads_local_file
 
     // An opener with O_NONBLOCK fails if the stalled request did not reach the kernel.
     use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&stalled)
-        .unwrap();
-    let recovered = tokio::time::timeout(Duration::from_secs(1), async {
-        loop {
-            let response = read_over_wire(&wire, &available).await;
-            if !matches!(response, Response::Refused { .. }) {
-                break response;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&stalled)
+            .unwrap();
+    };
+    let (recovered, ()) = tokio::join!(biased; read_over_wire(&wire, &available), release);
     assert!(
         matches!(recovered, Response::PathSlice { bytes, .. } if bytes.as_ref() == b"network ready")
     );

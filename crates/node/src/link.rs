@@ -9089,11 +9089,7 @@ impl Node {
     }
 
     async fn read_here(&self, path: &str, offset: u64) -> Result<(u64, u64, Vec<u8>), String> {
-        let path = path.to_owned();
-        self.storage_io
-            .file(&path)
-            .read(move || crate::files::read_slice(&path, offset))
-            .await
+        self.storage_io.read_slice(path.to_owned(), offset).await
     }
 
     async fn write_here(

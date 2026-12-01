@@ -10,6 +10,7 @@ use tokio::sync::{Semaphore, oneshot};
 
 const CONTROL_WITHIN: Duration = Duration::from_secs(2);
 const NETWORK_FILE_WITHIN: Duration = Duration::from_secs(3);
+const NETWORK_FILE_WORKERS: usize = 4;
 const RECEIPTS_WITHIN: Duration = Duration::from_millis(150);
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -21,6 +22,7 @@ pub(crate) struct StorageIo {
     pub(crate) receipts: Lane,
     local_files: Lane,
     network_files: Lane,
+    network_file_slices: Arc<Semaphore>,
     mounts: Vec<Mount>,
 }
 
@@ -32,7 +34,12 @@ impl Default for StorageIo {
             routing: Lane::new("khor-storage-routing", 4, Some(CONTROL_WITHIN)),
             receipts: Lane::new("khor-storage-receipts", 2, Some(RECEIPTS_WITHIN)),
             local_files: Lane::new("khor-storage-local", 16, None),
-            network_files: Lane::new("khor-storage-network", 4, Some(NETWORK_FILE_WITHIN)),
+            network_files: Lane::new(
+                "khor-storage-network",
+                NETWORK_FILE_WORKERS,
+                Some(NETWORK_FILE_WITHIN),
+            ),
+            network_file_slices: Arc::new(Semaphore::new(NETWORK_FILE_WORKERS - 1)),
             mounts: mounts(),
         }
     }
@@ -62,6 +69,39 @@ impl StorageIo {
         }
     }
 
+    pub(crate) async fn read_slice(
+        &self,
+        path: String,
+        offset: u64,
+    ) -> Result<(u64, u64, Vec<u8>), String> {
+        let network = self.network_path(Path::new(&path));
+        let read = move || crate::files::read_slice(&path, offset);
+        if !network {
+            return self.local_files.read(read).await;
+        }
+        // A pull can offer eight slices at once. Wait within the existing
+        // file deadline and reserve a worker for directory and metadata reads.
+        let within = self.network_files.within.unwrap_or(NETWORK_FILE_WITHIN);
+        let by = tokio::time::Instant::now() + within;
+        crate::deadline::scope(by, async {
+            let busy = || msg::storage_io_busy().to_owned();
+            let seat = crate::deadline::wait(
+                crate::deadline::current(),
+                self.network_file_slices.clone().acquire_owned(),
+            )
+            .await
+            .map_err(|_| busy())?
+            .map_err(|_| busy())?;
+            self.network_files
+                .admit(move || {
+                    let _seat = seat;
+                    read()
+                })
+                .await
+        })
+        .await
+    }
+
     #[cfg(test)]
     pub(crate) fn test_network_mount(&mut self, target: PathBuf, within: Duration) {
         self.mounts.insert(
@@ -72,6 +112,7 @@ impl StorageIo {
             },
         );
         self.network_files = Lane::new("khor-test-network-files", 1, Some(within));
+        self.network_file_slices = Arc::new(Semaphore::new(1));
     }
 
     fn network_path(&self, path: &Path) -> bool {
