@@ -18,8 +18,9 @@
 //!   since (`Link::down_ms`). A wire that closed idle — nothing asked of
 //!   it for a while — writes nothing at all, and a change it interrupted
 //!   starts settling again from the next live reading.
-//! - **The round trip is written only when it moved by more than a
-//!   quarter** of the last written value (38 → 41 no, 38 → 50 yes), and
+//! - **The first round-trip sample is written when it is measured.**
+//!   Later readings are written only when the value moved by more than a
+//!   quarter of the last written value (38 → 41 no, 38 → 50 yes), and
 //!   by at least [`MS_LEAST`], and then at most once per [`MS_FLOOR`] for
 //!   that machine.
 //! - **A machine never written is written `none` only after
@@ -124,9 +125,9 @@ impl RoadBook {
         }
     }
 
-    /// One beat's reading of the road to `to`; the road to write, when
-    /// one is due.
-    pub(crate) fn note(&mut self, to: &str, seen: Seen, now: Instant) -> Option<Road> {
+    /// One beat's reading of the road to `to`; the road to publish when
+    /// it is due. Publication is recorded only after the table is saved.
+    fn propose(&mut self, to: &str, seen: Seen, now: Instant) -> Option<Road> {
         let road = |s: &Seen| Road {
             broken: s.broken.clone(),
             via: s.via.clone(),
@@ -141,18 +142,14 @@ impl RoadBook {
             } else {
                 SETTLE
             };
-            return self
-                .settle(to, &seen, now, hold)
-                .then(|| self.wrote(to, &seen, now, road(&seen)));
+            return self.settle(to, &seen, now, hold).then(|| road(&seen));
         };
         if w.road != seen.road
             || w.relay != seen.relay
             || w.broken != seen.broken
             || w.via != seen.via
         {
-            return self
-                .settle(to, &seen, now, SETTLE)
-                .then(|| self.wrote(to, &seen, now, road(&seen)));
+            return self.settle(to, &seen, now, SETTLE).then(|| road(&seen));
         }
         self.waiting.remove(to);
         let moved = match (w.ms, seen.ms) {
@@ -163,8 +160,8 @@ impl RoadBook {
             (None, Some(_)) => true,
             _ => false,
         };
-        if moved && now.duration_since(w.ms_at) >= MS_FLOOR {
-            return Some(self.wrote(to, &seen, now, road(&seen)));
+        if moved && (w.ms.is_none() || now.duration_since(w.ms_at) >= MS_FLOOR) {
+            return Some(road(&seen));
         }
         None
     }
@@ -215,20 +212,19 @@ impl RoadBook {
         }
     }
 
-    fn wrote(&mut self, to: &str, seen: &Seen, now: Instant, road: Road) -> Road {
-        self.waiting.remove(to);
+    fn published(&mut self, road: &Road, now: Instant) {
+        self.waiting.remove(&road.to);
         self.written.insert(
-            to.to_owned(),
+            road.to.clone(),
             Written {
-                road: seen.road,
-                relay: seen.relay.clone(),
-                ms: seen.ms,
-                broken: seen.broken.clone(),
-                via: seen.via.clone(),
+                road: road.road,
+                relay: road.relay.clone(),
+                ms: road.ms,
+                broken: road.broken.clone(),
+                via: road.via.clone(),
                 ms_at: now,
             },
         );
-        road
     }
 }
 
@@ -245,6 +241,11 @@ impl crate::Node {
     /// what is due written in one flush. A satellite has no road of its
     /// own (its sponsor speaks for it) and is left out.
     pub(crate) fn note_roads(&self) {
+        // A slow flush may overlap the next tick. Let the next free tick
+        // sample again so an older proposal cannot overwrite a newer one.
+        let Ok(_publication) = self.road_publication.try_lock() else {
+            return;
+        };
         let Ok(all) = self.devices() else { return };
         let me = self.device_str().to_owned();
         let now = Instant::now();
@@ -270,7 +271,7 @@ impl crate::Node {
                             broken: r.broken,
                             via: None,
                         };
-                        if let Some(w) = book.note(&d.id, seen, now) {
+                        if let Some(w) = book.propose(&d.id, seen, now) {
                             due.push(w);
                         }
                     }
@@ -326,7 +327,7 @@ impl crate::Node {
                             .map(|t| t.as_micros().div_ceil(1000).min(u128::from(u16::MAX)) as u16)
                     },
                 };
-                if let Some(w) = book.note(&d.id, seen, now) {
+                if let Some(w) = book.propose(&d.id, seen, now) {
                     due.push(w);
                 }
             }
@@ -338,19 +339,29 @@ impl crate::Node {
             return;
         };
         let mut wrote = 0;
-        for w in &due {
-            if loaded
-                .doc
-                .set_road(&me, &w.to, &to_json(w))
-                .unwrap_or(false)
-            {
-                wrote += 1;
-            }
+        due.retain(
+            |road| match loaded.doc.set_road(&me, &road.to, &to_json(road)) {
+                Ok(changed) => {
+                    wrote += u64::from(changed);
+                    true
+                }
+                Err(_) => false,
+            },
+        );
+        if due.is_empty() {
+            return;
         }
         let mut store = loaded.store;
-        if store.flush(&loaded.doc).is_ok() {
-            WRITTEN.fetch_add(wrote, std::sync::atomic::Ordering::Relaxed);
+        if store.flush(&loaded.doc).is_err() {
+            return;
         }
+        drop(store);
+        let now = Instant::now();
+        let mut book = self.roadbook.lock().unwrap_or_else(|p| p.into_inner());
+        for road in due {
+            book.published(&road, now);
+        }
+        WRITTEN.fetch_add(wrote, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// This sponsor's road to satellite `sat`: `ssh` while its last
@@ -586,6 +597,56 @@ mod tests {
             ms,
             broken: None,
             via: None,
+        }
+    }
+
+    #[test]
+    fn a_settled_road_is_due_again_while_publication_has_not_succeeded() {
+        let start = Instant::now();
+        let mut book = RoadBook::default();
+        book.start_from(&[], start);
+        let direct = seen(RoadKind::Direct, Some(20));
+        assert!(book.propose("peer", direct.clone(), start).is_none());
+        let first = start + SETTLE;
+        let road = book.propose("peer", direct.clone(), first).unwrap();
+        let retry = first + Duration::from_secs(1);
+        assert_eq!(
+            book.propose("peer", direct.clone(), retry),
+            Some(road.clone())
+        );
+        book.published(&road, retry);
+        assert!(
+            book.propose("peer", direct, retry + Duration::from_secs(1))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_first_rtt_is_published_before_the_update_floor() {
+        let start = Instant::now();
+        let mut book = RoadBook::default();
+        book.start_from(&[Road::own("peer", RoadKind::Direct, None, None)], start);
+        let first = start + Duration::from_secs(1);
+        let road = book
+            .propose("peer", seen(RoadKind::Direct, Some(20)), first)
+            .unwrap();
+        assert_eq!(road.ms, Some(20));
+        book.published(&road, first);
+        assert!(
+            book.propose(
+                "peer",
+                seen(RoadKind::Direct, Some(50)),
+                first + Duration::from_secs(1),
+            )
+            .is_none()
+        );
+    }
+
+    impl RoadBook {
+        fn note(&mut self, to: &str, seen: Seen, now: Instant) -> Option<Road> {
+            let road = self.propose(to, seen, now)?;
+            self.published(&road, now);
+            Some(road)
         }
     }
 
