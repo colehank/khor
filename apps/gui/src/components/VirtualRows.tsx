@@ -66,6 +66,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     getScrollElement: () => geometry.element,
     getItemKey,
     estimateSize,
+    useAnimationFrameWithResizeObserver: true,
     overscan: 5,
     rangeExtractor,
     scrollMargin: geometry.margin,
