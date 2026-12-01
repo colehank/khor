@@ -97,7 +97,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ROUTE_QUERY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// khor patch 15: how long a datagram waits for room in one active relay's queue before
-/// it is dropped, as UDP would drop it; the relay actor sends nothing else meanwhile.
+/// it is dropped, as UDP would drop it.
 const QUEUE_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Time after which the [`ActiveRelayActor`] will drop undeliverable datagrams.
@@ -1511,9 +1511,12 @@ impl RelayActor {
         mut receiver: mpsc::Receiver<RelayActorMessage>,
         mut datagram_send_channel: mpsc::Receiver<RelaySendItem>,
     ) {
-        // When this future is present, it is sending pending datagrams to an
-        // ActiveRelayActor.  We can not process further datagrams during this time.
-        let mut datagram_send_fut = std::pin::pin!(MaybeFuture::None);
+        // One waiting datagram per active relay preserves the existing bounded
+        // wait without blocking another relay. The ingress queue bounds the
+        // total number of extra datagrams retained here.
+        let wait_limit = datagram_send_channel.max_capacity();
+        let mut pending_sends = FuturesUnorderedBounded::new(wait_limit);
+        let mut waiting_relays = BTreeSet::new();
 
         loop {
             tokio::select! {
@@ -1534,22 +1537,21 @@ impl RelayActor {
                     let cancel_token = self.cancel_token.child_token();
                     cancel_token.run_until_cancelled(self.handle_msg(msg)).await;
                 }
-                // Only poll for new datagrams if we are not blocked on sending them.
-                item = datagram_send_channel.recv(), if datagram_send_fut.is_none() => {
+                Some(url) = pending_sends.next(), if !pending_sends.is_empty() => {
+                    waiting_relays.remove(&url);
+                }
+                item = datagram_send_channel.recv() => {
                     let Some(item) = item else {
                         debug!("Datagram send channel dropped, shutting down.");
                         break;
                     };
                     let token = self.cancel_token.child_token();
-                    if let Some(Some(fut)) = token.run_until_cancelled(
-                        self.try_send_datagram(item)
+                    if let Some(Some((url, fut))) = token.run_until_cancelled(
+                        self.try_send_datagram(item, &waiting_relays, pending_sends.len() < wait_limit)
                     ).await {
-                        datagram_send_fut.as_mut().set_future(fut);
+                        waiting_relays.insert(url);
+                        pending_sends.push(fut);
                     }
-                }
-                // Only poll this future if it is in use.
-                _ = &mut datagram_send_fut, if datagram_send_fut.is_some() => {
-                    datagram_send_fut.as_mut().set_none();
                 }
             }
         }
@@ -1596,13 +1598,13 @@ impl RelayActor {
 
     /// Sends datagrams to the correct [`ActiveRelayActor`], or returns a future.
     ///
-    /// If the datagram can not be sent immediately, because the destination channel is
-    /// full, a future is returned that will complete once the datagrams have been sent to
-    /// the [`ActiveRelayActor`].
+    /// If the destination is full and has no waiting datagram, return a bounded send.
     async fn try_send_datagram(
         &mut self,
         item: RelaySendItem,
-    ) -> Option<impl Future<Output = ()> + use<>> {
+        waiting_relays: &BTreeSet<RelayUrl>,
+        can_wait: bool,
+    ) -> Option<(RelayUrl, impl Future<Output = RelayUrl> + use<>)> {
         let url = item.url.clone();
         if !self.config.relay_map.contains(&url)
             && (self.config.configured_relays_only
@@ -1618,11 +1620,15 @@ impl RelayActor {
             trace!(?url, "Relay denied by endpoint policy");
             return None;
         }
-        let handle = self
+        let (url, handle) = self
             .active_relay_handle_for_endpoint(&item.url, &item.remote_endpoint)
             .await;
         if let Some(sample) = &item.sample {
             sample.routed();
+        }
+        if waiting_relays.contains(&url) {
+            trace!(?url, "Dropped datagram(s): relay has a pending send.");
+            return None;
         }
         match handle.datagrams_send_queue.try_send(item) {
             Ok(()) => None,
@@ -1630,17 +1636,23 @@ impl RelayActor {
                 warn!(?url, "Dropped datagram(s): ActiveRelayActor closed.");
                 None
             }
-            Err(mpsc::error::TrySendError::Full(item)) => {
+            Err(mpsc::error::TrySendError::Full(item)) if can_wait => {
                 let sender = handle.datagrams_send_queue.clone();
+                let waiting_url = url.clone();
                 // khor patch 15: bounded, see `QUEUE_WAIT_TIMEOUT`.
                 let fut = async move {
                     match time::timeout(QUEUE_WAIT_TIMEOUT, sender.send(item)).await {
                         Ok(Ok(())) => {}
-                        Ok(Err(_)) => warn!(?url, "Dropped datagram(s): ActiveRelayActor closed."),
-                        Err(_) => warn!(?url, "Dropped datagram(s): ActiveRelayActor queue full."),
+                        Ok(Err(_)) => warn!(url = ?waiting_url, "Dropped datagram(s): ActiveRelayActor closed."),
+                        Err(_) => warn!(url = ?waiting_url, "Dropped datagram(s): ActiveRelayActor queue full."),
                     }
+                    waiting_url
                 };
-                Some(fut)
+                Some((url, fut))
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                trace!(?url, "Dropped datagram(s): pending relay send limit reached.");
+                None
             }
         }
     }
@@ -1696,9 +1708,9 @@ impl RelayActor {
         &mut self,
         url: &RelayUrl,
         remote_endpoint: &EndpointId,
-    ) -> ActiveRelayHandle {
+    ) -> (RelayUrl, ActiveRelayHandle) {
         if let Some(handle) = self.active_relays.get(url) {
-            return handle.clone();
+            return (url.clone(), handle.clone());
         }
 
         let mut found_relay: Option<RelayUrl> = None;
@@ -1737,7 +1749,7 @@ impl RelayActor {
             }
         }
         let url = found_relay.unwrap_or(url.clone());
-        self.active_relay_handle(url)
+        (url.clone(), self.active_relay_handle(url))
     }
 
     /// Returns the handle of the [`ActiveRelayActor`].
