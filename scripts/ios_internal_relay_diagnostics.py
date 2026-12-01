@@ -12,7 +12,7 @@ from apple_api import AppleClient
 from apple_release import archive_ios, export_ios, package_ios
 from release_manifest import source_sha, version
 
-BUILD = "1053.1.6"
+BUILD = "1053.1.7"
 GROUP_NAME = "khor-test"
 ROOT = Path("ios")
 
@@ -125,7 +125,11 @@ def main():
         package_ios(number=BUILD)
         app = Path("apps/gui/src-tauri/gen/apple/build/khor-gui_iOS.xcarchive/Products/Applications/Khor.app/Khor")
         with app.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
-            for marker in (b"directory native stage", b"dial_lock_waiting", b"early_stream_opening", b"stream_opening"):
+            for marker in (
+                b"directory native stage", b"dial_lock_waiting", b"early_stream_opening",
+                b"stream_opening", b"native_dispatch", b"relay_datagram_routed",
+                b"relay_datagram_batch_started",
+            ):
                 if binary.find(marker) == -1:
                     raise ValueError(f"The signed iOS archive lacks {marker.decode()}")
     elif sys.argv[1:] == ["upload"]:
