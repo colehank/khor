@@ -2126,13 +2126,7 @@ mod tests {
         Ok(())
     }
 
-    /// Starts a [`RelayActor`] and returns its inbox, both datagram queues and its task.
-    fn setup_relay_actor() -> (
-        mpsc::Sender<RelayActorMessage>,
-        mpsc::Sender<RelaySendItem>,
-        mpsc::Receiver<RelayRecvDatagram>,
-        AbortOnDropHandle<()>,
-    ) {
+    fn test_relay_actor() -> (RelayActor, mpsc::Receiver<RelayRecvDatagram>) {
         let (datagram_recv_tx, datagram_recv_rx) = mpsc::channel(16);
         let config = Config {
             my_relay: Default::default(),
@@ -2148,11 +2142,66 @@ mod tests {
             configured_relays_only: false,
             excluded_relay_hosts: Vec::new(),
         };
-        let actor = RelayActor::new(config, datagram_recv_tx, CancellationToken::new());
+        (RelayActor::new(config, datagram_recv_tx, CancellationToken::new()), datagram_recv_rx)
+    }
+
+    /// Starts a [`RelayActor`] and returns its inbox, both datagram queues and its task.
+    fn setup_relay_actor() -> (
+        mpsc::Sender<RelayActorMessage>,
+        mpsc::Sender<RelaySendItem>,
+        mpsc::Receiver<RelayRecvDatagram>,
+        AbortOnDropHandle<()>,
+    ) {
+        let (actor, datagram_recv_rx) = test_relay_actor();
         let (msg_tx, msg_rx) = mpsc::channel(128);
         let (datagram_send_tx, datagram_send_rx) = mpsc::channel(256);
         let task = AbortOnDropHandle::new(tokio::spawn(actor.run(msg_rx, datagram_send_rx)));
         (msg_tx, datagram_send_tx, datagram_recv_rx, task)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_relay_queue_does_not_block_another_relay() {
+        let (mut actor, _incoming) = test_relay_actor();
+        let slow: RelayUrl = "http://127.0.0.1:3001/".parse().unwrap();
+        let fast: RelayUrl = "http://127.0.0.1:3002/".parse().unwrap();
+        let mut attach = |url| {
+            let (prio_inbox_addr, prio) = mpsc::channel(1);
+            let (inbox_addr, inbox) = mpsc::channel(1);
+            let (datagrams_send_queue, datagrams) = mpsc::channel(1);
+            actor.active_relays.insert(
+                url,
+                super::ActiveRelayHandle { prio_inbox_addr, inbox_addr, datagrams_send_queue },
+            );
+            (prio, inbox, datagrams)
+        };
+        let (_slow_prio, _slow_inbox, mut slow_datagrams) = attach(slow.clone());
+        let (_fast_prio, _fast_inbox, mut fast_datagrams) = attach(fast.clone());
+        let (_control, control_rx) = mpsc::channel(1);
+        let (outbound, outbound_rx) = mpsc::channel(3);
+        let _task = AbortOnDropHandle::new(tokio::spawn(actor.run(control_rx, outbound_rx)));
+        let peer = SecretKey::from_bytes(&[2; 32]).public();
+
+        for url in [slow.clone(), slow.clone(), fast.clone()] {
+            outbound.try_send(RelaySendItem {
+                sample: None,
+                remote_endpoint: peer,
+                url,
+                datagrams: Datagrams::from(b"test"),
+            }).unwrap();
+        }
+
+        let deadline = Duration::from_millis(250);
+        let delivered = tokio::time::timeout(deadline, fast_datagrams.recv())
+            .await
+            .expect("a different relay can receive while the slow queue remains full")
+            .expect("the fast relay queue remains open");
+        assert_eq!(delivered.url, fast);
+        assert_eq!(slow_datagrams.recv().await.unwrap().url, slow);
+        let waiting = tokio::time::timeout(deadline, slow_datagrams.recv())
+            .await
+            .expect("the pending datagram can use the freed slot")
+            .expect("the slow relay queue remains open");
+        assert_eq!(waiting.url, slow);
     }
 
     #[tokio::test]
