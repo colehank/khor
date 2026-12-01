@@ -1,4 +1,5 @@
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
+import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import {pathAttachment,type Attachment} from "@/lib/term-attachments";
 import {agentPresentation} from '@/lib/acp-session';
@@ -1268,7 +1269,9 @@ export function ChatView({
     return true;
   };
 
-  useHistoryPrefetch(scroller,history,loadOlderHistory,()=>!!historyView.current?.newer(),readingLatest);
+  // A short positioned page can expose both edges. Let the selected bubble
+  // arrive and finish its highlight before either edge requests another page.
+  useHistoryPrefetch(scroller,turnArrival ? null : history,loadOlderHistory,()=>!!historyView.current?.newer(),readingLatest);
 
   const latestBody = useMemo(() => history
     ? latestHistoryBody(paint.past, historyEntries(history.window)) : null, [paint.past, history?.window]);
@@ -1615,7 +1618,7 @@ export function ChatView({
     if (turnArrival?.phase !== "flash" || animatedTurn.current === turnArrival || !turnBubble || !layer) return;
     animatedTurn.current = turnArrival;
     const style = getComputedStyle(turnBubble);
-    const duration = parseFloat(style.getPropertyValue("--dur-420")) + parseFloat(style.getPropertyValue("--dur-240"));
+    const duration = cssTimeMs(style.getPropertyValue("--dur-420")) + cssTimeMs(style.getPropertyValue("--dur-240"));
     const animation = layer.animate([
       { opacity: 0, easing: "ease-in-out" },
       { opacity: 1, offset: 0.38, easing: "ease-in-out" },

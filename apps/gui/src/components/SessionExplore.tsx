@@ -1,4 +1,5 @@
 import {useLayoutEffect,useState} from 'react';
+import {cssTimeMs} from '@/lib/css-time';
 import {DeckExplore as DefaultExplore} from './DeckExplore';
 import {FanLayer} from './session-nav/fan';
 import {fanFrame} from './session-nav/geometry';
@@ -46,7 +47,7 @@ function PillExplore({band,faces,state,origin,reach,create,fromHeader}:Props){
   const start={x:frame.originX,y:frame.originY};
   const action=state.intent==='new'?'new':state.overview?'overview':'fan';
   const fan:FanState={phase:action,lane:state.intent==='handoff'?'handoff':action,held:true,origin:start,point:{x:start.x+state.dx,y:start.y+state.dy},ids:faces.map(f=>f.id),hot:state.preview,position:state.position,target:state.target,armed:state.overview,cancelArmed:state.intent==='keep',direction:state.direction,tier:state.tier,interval:state.interval,pulse:state.pulse,deflection:Math.max(-1,Math.min(1,state.dx/reach)),cursor:state.cursor,acquired:true,opened:state.opened,intent:state.intent};
-  return <FanLayer overComposer={frame.overComposer} faces={faces} state={fan} frame={frame} phase={fan.phase} create={create} duration={parseFloat(getComputedStyle(band.current!).getPropertyValue('--dur-120'))}/>;
+  return <FanLayer overComposer={frame.overComposer} faces={faces} state={fan} frame={frame} phase={fan.phase} create={create} duration={cssTimeMs(getComputedStyle(band.current!).getPropertyValue('--dur-120'))}/>;
 }
 export function DeckExplore(props:Props){
   const screen=props.band.current&&exploreHost(props.band.current);

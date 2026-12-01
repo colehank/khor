@@ -1,4 +1,5 @@
 import { useFileHandoff } from "@/hooks/use-file-handoff";
+import { cssTimeMs } from "@/lib/css-time";
 import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -147,7 +148,7 @@ function moveAttachmentCovers(button: HTMLElement, details: HTMLElement, opening
   const origin = pile.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   const style = getComputedStyle(button);
-  const duration = parseFloat(style.getPropertyValue('--dur-240'));
+  const duration = cssTimeMs(style.getPropertyValue('--dur-240'));
   const easing = style.getPropertyValue('--ease-move').trim();
   const icons = list.querySelectorAll<HTMLElement>('[data-attachment-art]');
   pile.querySelectorAll<HTMLElement>('[data-attachment-chip-face]').forEach((face, index) => {

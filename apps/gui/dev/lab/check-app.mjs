@@ -264,25 +264,25 @@ async function inspect(browser, scene, size, data = {}) {
       assert.equal(focus.title, true, 'The gesture must begin on the actual address title');
       assert.equal(focus.focused, true, 'The address input must focus during the initiating tap, before animation frames');
       await page.screenshot({path:path.join(report,name+'-address.png')});
-      await body.locator('[data-content-edit-end]').click();
+      await body.locator('[data-content-edit-end]').tap();
       const before = await page.evaluate(async () => (await fetch('/api/tabs_list', {method: 'POST', body: JSON.stringify({kind: 'content'})})).json());
       const back = body.locator('[data-content-back]');
       assert.equal(await back.count(), 1, 'A session webpage must expose Back to its content picker');
-      await back.click();
+      await back.tap();
       await page.locator('[data-content-picker]:visible').waitFor();
       const after = await page.evaluate(async () => (await fetch('/api/tabs_list', {method: 'POST', body: JSON.stringify({kind: 'content'})})).json());
       assert.deepEqual(after.tabs.map(tab => tab.id), before.tabs.map(tab => tab.id), 'Back must preserve the content tab identities');
       const picker = page.locator('[data-content-picker]:visible');
       if (!(await picker.locator('.mobile-content-browser:not([hidden])').isVisible())) {
-        await picker.locator('[data-content-scope]').click();
-        await page.locator('[role="menuitem"][data-content-source="browser"]').click();
+        await picker.locator('[data-content-scope]').tap();
+        await page.locator('[role="menuitem"][data-content-source="browser"]').tap();
       }
-      await picker.locator(`[data-place="http://127.0.0.1:${port}/lab/example"]`).click();
+      await picker.locator(`[data-place="http://127.0.0.1:${port}/lab/example"]`).tap();
       await page.locator('[data-content-visible="true"] .mobile-content-page').waitFor();
-      await page.locator('[data-content-visible="true"] [data-content-back]').click();
-      await picker.locator('[data-content-scope]').click();
-      await page.locator('[role="menuitem"][data-content-source="workspace"]').click();
-      await picker.locator('[data-file-path="/preview/project/README.md"]').click();
+      await page.locator('[data-content-visible="true"] [data-content-back]').tap();
+      await picker.locator('[data-content-scope]').tap();
+      await page.locator('[role="menuitem"][data-content-source="workspace"]').tap();
+      await picker.locator('[data-file-path="/preview/project/README.md"]').tap();
       await page.locator('[data-content-visible="true"] .cm-editor, [data-content-visible="true"] [data-file-preview]').waitFor();
       const final = await page.evaluate(async () => (await fetch('/api/tabs_list', {method: 'POST', body: JSON.stringify({kind: 'content'})})).json());
       assert.deepEqual(final.tabs.map(tab => tab.id), before.tabs.map(tab => tab.id), 'Recent pages and workspace files must reuse the same content tab');
@@ -371,7 +371,9 @@ async function inspect(browser, scene, size, data = {}) {
         const childRows = await page.locator('[data-child-tasks="wide/all"] [data-child-task-row]').evaluateAll(rows =>
           rows.map(row => ({key:row.dataset.childTaskRow, device:row.querySelector('[data-child-task-face]').dataset.childTaskFace})));
         assert.equal(childRows[0].key, 'fixture-run/fixture-child-1', 'The waiting child leads the expanded tree');
-        for (const [index, device] of devices.slice(0,3).entries()) {
+        for (const [index, name] of ['验收环境','HPC-Linux','Mac mini 构建机'].entries()) {
+          const device = devices.find(row => row.name === name);
+          assert(device, `The child task's source machine ${name} is present`);
           assert.equal(childRows.find(row => row.key === 'fixture-run/fixture-child-'+index)?.device, device.id,
             'Child avatars follow machine identity as the rows reorder');
         }
@@ -436,7 +438,10 @@ async function inspect(browser, scene, size, data = {}) {
       }
       if(scene==='devices'&&machines===6){
         const devices=await page.evaluate(async()=> (await fetch('/api/devices',{method:'POST',body:'{}'})).json());
-        assert.deepEqual(devices.map(device=>device.vitals?.vitals.system),['macos','linux','macos','windows','ios','android']);
+        assert.deepEqual(Object.fromEntries(devices.map(device=>[device.name,device.vitals?.vitals.system])), {
+          '验收环境':'macos', 'HPC-Linux':'linux', 'Mac mini 构建机':'macos',
+          'Windows 笔记本':'windows', 'iPhone':'ios', 'Android 平板':'android',
+        });
         for(const device of devices){
           const row=page.locator(`[data-device="${device.name}"]`);
           assert.equal(await row.locator('[data-side-mark]').getAttribute('data-side-mark'),device.vitals.vitals.system,'Machine marks must come from the actual system facts');

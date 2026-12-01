@@ -116,6 +116,11 @@ export async function checkTurnRail(page,{report,name}){
  await tick.click();
  const target=transcript.locator('[data-said][data-turn-flash]').filter({hasText:prompt});
  await target.waitFor();
+ const pulse=await target.locator('[data-turn-flash-layer]').evaluate(layer=>{
+  const timing=layer.getAnimations()[0]?.effect?.getTiming();
+  return timing && {iterations:timing.iterations,duration:timing.duration};
+ });
+ assert(pulse?.iterations===1 && pulse.duration>=500 && pulse.duration<1000,'The selected turn flashes once for a visible fraction of a second in the production build');
  await page.waitForFunction(text=>{
   const transcript=document.querySelector('[data-chat-scroll]');
   const target=Array.from(transcript.querySelectorAll('[data-said][data-turn-flash]')).find(item=>item.textContent.includes(text));
