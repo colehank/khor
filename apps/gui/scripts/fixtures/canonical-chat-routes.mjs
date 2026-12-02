@@ -4,15 +4,18 @@ const BODY_NOTES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_
 // Match gui-core frame_of: these five become ContentChanged. Plans and
 // compaction facts are also recorded, but remain actual live Note receipts.
 const PROMOTED_NOTES=new Set(['user_message_chunk','agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update']);
-const COMMANDS = new Set(['attachment_begin', 'chat_open', 'chat_capture', 'chat_poll', 'chat_wait', 'chat_leave', 'history_begin', 'history_page', 'history_cancel']);
+const COMMANDS = new Set(['attachment_begin', 'chat_open', 'chat_capture', 'chat_poll', 'chat_wait', 'chat_leave', 'history_begin', 'history_page', 'history_turns', 'history_cancel']);
 
-export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) => {}, bindingPrefix = 'fixed-fixture',pageSize=128}) {
+/** @type {(entries: import('../../src/gen/bindings/HistoryEntry').HistoryEntry[], pageSize: number, cursor: (at: number) => string) => import('../../src/lib/history-turns').TurnPreview[] | null} */
+const noTurnDirectory = () => null;
+
+export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) => {}, bindingPrefix = 'fixed-fixture', pageSize = 128, projectTurns = noTurnDirectory}) {
   const known = new Set(ids);
   const scenarios = new Map(), views = new Map(), reads = new Map();
   let serial = 0;
   const key = () => (++serial).toString(16).padStart(32, '0');
   const scenario = id => {
-    if (!scenarios.has(id)) scenarios.set(id, {binding: `${bindingPrefix}:${id}`, entries: [], pending: [], cursor: 0, opened:false, snapshots:new Map()});
+    if (!scenarios.has(id)) scenarios.set(id, {binding: `${bindingPrefix}:${id}`, entries: [], bytes: 0, pending: [], cursor: 0, opened:false, snapshots:new Map()});
     return scenarios.get(id);
   };
   const cursor = offset => `fixture-offset:${offset}`;
@@ -25,6 +28,11 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
   };
   const flush = id => {
     const state = scenario(id);
+    const append = (frame, starts_message) => {
+      const entry = {key: `${state.entries.length}:0`, starts_message, record: null, at_ms: frame.at_ms, frame};
+      state.entries.push(entry);
+      state.bytes += new TextEncoder().encode(JSON.stringify(entry)).length + 1;
+    };
     for (const frame of takeFrames(id)) {
       const update=frame.kind==='note'?frame.update?.update:null;
       const fact=['agent','settings','capabilities','turning'].includes(frame.kind)?frame.kind
@@ -39,11 +47,11 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
       // These five source facts are explicit in these scenarios. Original SDK
       // payloads stay untouched; real paintHistory performs all body folding.
       if (frame.kind === 'note' && BODY_NOTES.has(frame.update?.update?.sessionUpdate)) {
-        state.entries.push({key: `${state.entries.length}:0`, starts_message: false, record: null, at_ms: frame.at_ms, frame});
+        append(frame, false);
         state.pending.push(PROMOTED_NOTES.has(frame.update.update.sessionUpdate)?{kind:'content_changed'}:frame);
       } else {
         if (frame.kind === 'turn' || frame.kind === 'prompt_recorded') {
-          state.entries.push({key: `${state.entries.length}:0`, starts_message: frame.kind === 'turn', record: null, at_ms: frame.at_ms, frame});
+          append(frame, frame.kind === 'turn');
         }
         state.pending.push(frame.kind === 'prompt_recorded' ? {kind: 'content_changed'} : frame);
       }
@@ -108,10 +116,24 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
       try {
         const at = offset(args.cursor, state.entries.length);
         if (at < 0 || at > state.entries.length) throw new Error('fixture cursor outside static entries');
+        if (command === 'history_turns') {
+          const snapshot = cursor(at);
+          if (state.directory?.snapshot !== snapshot)
+            state.directory = {snapshot, turns: projectTurns(state.entries.slice(0, at), pageSize, cursor)};
+          const turns = state.directory.turns;
+          if (!turns) return {value: {state: 'unsupported', snapshot: null, turns: [], older: null}, finish};
+          const prefix = `fixture-turns:${at}:`;
+          if (args.before != null && (typeof args.before !== 'string' || !args.before.startsWith(prefix)))
+            return {value: {state: 'reset', snapshot: null, turns: [], older: null}, finish};
+          const end = args.before == null ? turns.length : Number(args.before.slice(prefix.length));
+          if (!Number.isSafeInteger(end) || end < 0 || end > turns.length) throw new Error('invalid fixture turn cursor');
+          const start = Math.max(0, end - 32);
+          return {value: {state: 'ready', snapshot, turns: turns.slice(start, end), older: start ? prefix + start : null}, finish};
+        }
         const start = args.newer ? at : Math.max(0, at - pageSize);
         const end = args.newer ? Math.min(state.entries.length, at + pageSize) : at;
         const value = {entries: state.entries.slice(start, end), references: [], older: start ? cursor(start) : null,
-          newer: cursor(end), has_more: !!args.newer && end < state.entries.length, reset: false, encoded_bytes: 0};
+          newer: cursor(end), source_bytes: state.bytes, has_more: !!args.newer && end < state.entries.length, reset: false, encoded_bytes: 0};
         value.encoded_bytes = new TextEncoder().encode(JSON.stringify(value)).length + 32;
         if (value.encoded_bytes > 512 * 1024) throw new Error('static fixture projection exceeds page budget');
         return {value, finish};
@@ -122,7 +144,7 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
 
 export async function routeCanonicalChat(page, options) {
   const fixture = canonicalChatFixture(options);
-  await page.route(/\/(attachment_begin|chat_open|chat_capture|chat_poll|chat_wait|chat_leave|history_begin|history_page|history_cancel)(?:\?.*)?$/, async route => {
+  await page.route(/\/(attachment_begin|chat_open|chat_capture|chat_poll|chat_wait|chat_leave|history_begin|history_page|history_turns|history_cancel)(?:\?.*)?$/, async route => {
     const command = new URL(route.request().url()).pathname.split('/').at(-1);
     const args = route.request().postDataJSON() ?? {};
     let reply;

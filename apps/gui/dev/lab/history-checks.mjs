@@ -66,27 +66,27 @@ export async function checkTurnRail(page,{report,name}){
  await transcript.evaluate(element=>{element.scrollTop=element.scrollHeight;});
  const tailGap=element=>element.scrollHeight-element.clientHeight-element.scrollTop;
  const before=await transcript.evaluate(tailGap);
- await railScroll.evaluate(element=>{element.scrollTop=0;});
- await rail.locator('[data-index="0"] [data-turn-index-entry]').waitFor();
- const current=await ticks.evaluateAll(items=>items.map(item=>item.dataset.turnIndexEntry));
+ const stats=()=>page.evaluate(async()=>(await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).json());
+ const directory=await stats();
+ assert(directory.turnPages>=8,'All 240 turns come from bounded directory pages');
+ const rowHeight=await ticks.first().evaluate(tick=>tick.getBoundingClientRect().height);
+ assert.equal(Math.round(await railScroll.evaluate(rail=>rail.scrollHeight)/rowHeight),240,'All 240 real fixture prompts are navigable');
  assert.equal(await railScroll.evaluate(element=>element.hasAttribute('data-cut-top')&&getComputedStyle(element).maskImage!=='none'),true,'The upper edge suggests more history');
  assert.equal(await railScroll.evaluate(element=>getComputedStyle(element).scrollbarWidth),'none','The rail hides its native scrollbar');
  const glyph=await rail.locator('[data-turn-index-favorites] svg').boundingBox(),mark=await ticks.first().locator('[data-turn-tick]').boundingBox();
  assert(Math.abs(glyph.x+glyph.width/2-mark.x-mark.width/2)<1,'The favorite control and ticks share the same axis');
+ // Navigate the rail to an off-screen turn without paging the transcript.
  await railScroll.hover();
- const height=await railScroll.evaluate(element=>element.scrollHeight);
  await page.mouse.wheel(0,-240);
- await page.waitForFunction(old=>{
-  const element=document.querySelector('[data-turn-index-scroll]');
-  return element&&element.scrollHeight>old&&element.getAttribute('aria-busy')==='false';
- },height);
- const newTick=await page.waitForFunction(old=>Array.from(document.querySelectorAll('[data-turn-index-entry]'))
-  .map(item=>item.dataset.turnIndexEntry).findLast(entry=>!old.includes(entry)),current);
- const entry=await newTick.jsonValue();
+ await railScroll.evaluate(element=>{element.scrollTop=0;});
+ const firstTurn=rail.locator('[data-index="0"] [data-turn-index-entry]');
+ await firstTurn.waitFor();
+ const entry=await firstTurn.getAttribute('data-turn-index-entry');
+ assert.equal((await stats()).pages,directory.pages,'Exploring the turn index reads no transcript pages');
  const tick=rail.locator(`[data-turn-index-entry="${entry}"]`);
  const preview=page.locator(`[data-turn-preview="${entry}"][data-state="open"]`);
  const prompt=await tick.getAttribute('aria-label');
- assert(!current.includes(entry),'The rail loads a page beyond the currently loaded turns');
+ assert(prompt.startsWith('第1轮'),'The earliest prompt is available from the directory');
  await page.mouse.move(0,0);
  await page.waitForFunction(()=>!document.querySelector('[data-turn-proximity]'));
  await tick.evaluate(element=>element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
