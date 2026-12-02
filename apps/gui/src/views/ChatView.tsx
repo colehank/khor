@@ -120,7 +120,7 @@ function acceptHistory(previous: Painting, entries: Parameters<typeof projectHis
 }
 
 type HistoryTextPoint = { tail: number; sampleFrom: number; sample: string; top: number; entries: string[]; contribution: HistoryContributionPoint | null };
-type SavedReading={before:string;entry:string;top:number;point:HistoryTextPoint|null};
+type SavedReading = { before: string; windowEnd: string | null; entry: string; top: number; point: HistoryTextPoint | null };
 const readingPlaces=new Map<string,SavedReading>();
 const readingKey=(session:string,binding:string)=>JSON.stringify([session,binding]);
 
@@ -658,7 +658,7 @@ export function ChatView({
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
   const historyAnchor = useRef<{ key: string; ticket: number; top: number; point: HistoryTextPoint | null } | null>(null);
-  const resumeReading=useRef<{saved:SavedReading;ticket:number}|null>(null);
+  const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
   /** The agent's own commands, as of the last frame that carried a set. */
@@ -773,7 +773,9 @@ export function ChatView({
     if(!page)return;
     const entry=source??item.historyEntries.find(key=>page.entries.some(candidate=>candidate.key===key));
     if(!entry)return;
-    readingPlaces.delete(key);readingPlaces.set(key,{before:historyResumeCursor(history.window,entry)??page.newer,entry,top:node.getBoundingClientRect().top-top,point});
+    readingPlaces.delete(key);
+    readingPlaces.set(key, { before: historyResumeCursor(history.window, entry) ?? page.newer,
+      windowEnd: history.window.newer, entry, top: node.getBoundingClientRect().top - top, point });
     while(readingPlaces.size>64)readingPlaces.delete(readingPlaces.keys().next().value!);
   };
   // A page read keeps its last confirmed window while busy. Record that
@@ -1260,13 +1262,25 @@ export function ChatView({
   useLayoutEffect(()=>{
     const pending=resumeReading.current,element=scroller.current;
     if(!pending||!element||!history?.loaded||history.busy||history.error)return;
+    if(capturePositionTicket()!==pending.ticket){resumeReading.current=null;return;}
     const item=paint.past.find(item=>item.historyEntries.includes(pending.saved.entry));
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
+    // A short wire page can contain only the saved picture or paragraph.
+    // Restore enough of the previously visible window to place it at its
+    // saved height. Stop at the old boundary or as soon as the reader moves.
+    const cursor = history.window.newer;
+    const roomBelow = element.scrollHeight - element.clientHeight - element.scrollTop;
+    const needsRoom = !node || node.getBoundingClientRect().top - element.getBoundingClientRect().top - pending.saved.top > roomBelow + 1;
+    if (needsRoom && cursor && cursor !== pending.saved.windowEnd && cursor !== pending.requested
+      && !history.window.latest && historyWindowHasRoom(history.window)) {
+      pending.requested = cursor;
+      if (historyView.current?.newer(() => resumeReading.current === pending && capturePositionTicket() === pending.ticket)) return;
+    }
     if(node&&item)acceptRestoredPosition(pending.ticket,()=>{
       if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
     });
     resumeReading.current=null;
-  },[paint,history,acceptRestoredPosition]);
+  },[paint,history,capturePositionTicket,acceptRestoredPosition]);
   const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
     resetHistoryPrefetch();
     following.current = false; readingLatest.current = false;
