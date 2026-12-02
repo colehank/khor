@@ -29,6 +29,8 @@ pub enum Action {
         newer: bool,
         #[serde(default)]
         messages: bool,
+        #[serde(default)]
+        directory: bool,
     },
     Record {
         binding: ReadBinding,
@@ -47,10 +49,12 @@ fn serialize_window<S: serde::Serializer>(
     cursor: &Option<Cursor>,
     newer: &bool,
     messages: &bool,
+    directory: &bool,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
-    let mut fields = serializer.serialize_map(Some(if *messages { 5 } else { 4 }))?;
+    let mut fields =
+        serializer.serialize_map(Some(4 + usize::from(*messages) + usize::from(*directory)))?;
     fields.serialize_entry("binding", binding)?;
     fields.serialize_entry("request", request)?;
     // Named cursor fields also allow legacy owners to ignore the optional
@@ -60,6 +64,9 @@ fn serialize_window<S: serde::Serializer>(
     fields.serialize_entry("newer", newer)?;
     if *messages {
         fields.serialize_entry("messages", messages)?;
+    }
+    if *directory {
+        fields.serialize_entry("directory", directory)?;
     }
     fields.end()
 }
@@ -88,8 +95,12 @@ impl Action {
                 request,
                 cursor,
                 newer,
-                ..
+                messages,
+                directory,
             } => {
+                if *directory && (*messages || *newer) {
+                    return Err("invalid history turn directory request".into());
+                }
                 binding.validate()?;
                 super::requests::validate_token(request)?;
                 if *newer && cursor.is_none() {
@@ -161,6 +172,11 @@ pub enum Reply {
         source: String,
         chunk: RecordChunk,
     },
+    Turns {
+        source: String,
+        snapshot: Cursor,
+        read: super::turn_directory::Directory,
+    },
     Messages {
         source: String,
         read: crate::adaptor::transcript_page::messages::MessageRead,
@@ -169,7 +185,10 @@ pub enum Reply {
 impl Reply {
     pub(crate) fn wire_limit(&self) -> usize {
         match self {
-            Self::Window { .. } | Self::Messages { .. } | Self::Record { .. } => READ_WIRE_BYTES,
+            Self::Window { .. }
+            | Self::Messages { .. }
+            | Self::Turns { .. }
+            | Self::Record { .. } => READ_WIRE_BYTES,
             _ => METADATA_WIRE_BYTES,
         }
     }
@@ -221,6 +240,28 @@ impl Reply {
                 read.validate_request(cursor.as_ref(), *newer)
             }
             (
+                Self::Turns {
+                    source,
+                    snapshot,
+                    read,
+                },
+                Action::Window {
+                    binding,
+                    cursor,
+                    directory: true,
+                    ..
+                },
+            ) if source == &binding.source_id() => {
+                validate_cursor(binding, snapshot)?;
+                if cursor.as_ref().is_some_and(|c| c != snapshot)
+                    || (cursor.is_none()
+                        && snapshot.directory_position().start != snapshot.source_bytes())
+                {
+                    return Err("turn directory replied for a different snapshot".into());
+                }
+                read.validate(Some(snapshot))
+            }
+            (
                 Self::Record { source, chunk },
                 Action::Record {
                     binding,
@@ -270,6 +311,15 @@ impl Reply {
             Self::Window { source, read } => {
                 source_id(source)?;
                 read.validate()?;
+                READ_WIRE_BYTES
+            }
+            Self::Turns {
+                source,
+                snapshot,
+                read,
+            } => {
+                source_id(source)?;
+                read.validate(Some(snapshot))?;
                 READ_WIRE_BYTES
             }
             Self::Messages { source, read } => {
@@ -363,6 +413,7 @@ pub(crate) fn execute_here(
             cursor,
             newer,
             messages,
+            directory,
             ..
         } => {
             let source_id = binding.source_id();
@@ -375,8 +426,33 @@ pub(crate) fn execute_here(
             request.check()?;
             let source = open_source(root, home, &binding)?;
             request.check()?;
-            let (mut file, _) = source.open().map_err(|error| error.to_string())?;
+            let (mut file, parser) = source.open().map_err(|error| error.to_string())?;
             let stopped = || request.flag().load(std::sync::atomic::Ordering::Acquire);
+            if directory {
+                let snapshot = match cursor {
+                    Some(c) => c,
+                    None => crate::adaptor::transcript_page::FileVersion::of(&file)
+                        .map_err(|e| e.to_string())?
+                        .end_cursor(&source_id),
+                };
+                let read = super::turn_directory::read(
+                    root,
+                    &source_id,
+                    file,
+                    parser,
+                    matches!(source, super::ContentSource::Journal(_)),
+                    &snapshot,
+                    &stopped,
+                )?;
+                request.check()?;
+                let reply = Reply::Turns {
+                    snapshot,
+                    source: source_id,
+                    read,
+                };
+                reply.validate()?;
+                return Ok(reply);
+            }
             if messages && matches!(source, super::ContentSource::Journal(_)) {
                 if let Some(read) = crate::adaptor::transcript_page::messages::prepare(
                     root,
@@ -660,6 +736,7 @@ impl crate::Node {
             cursor: cursor.clone(),
             newer,
             messages,
+            directory: false,
         };
         let reply = self.content_read(action.clone()).await?;
         request.check()?;
@@ -695,6 +772,29 @@ impl crate::Node {
         .await
         .map_err(|error| format!("content parse worker failed: {error}"))?
         .map(|(page, _request)| page)
+    }
+    pub async fn content_turn_directory(
+        &self,
+        request: &std::sync::Arc<ClientRead>,
+        cursor: Option<Cursor>,
+    ) -> Result<(Option<Cursor>, super::turn_directory::Directory), String> {
+        request.check_node(self)?;
+        let action = Action::Window {
+            binding: request.binding.clone(),
+            request: request.token.clone(),
+            cursor,
+            newer: false,
+            messages: false,
+            directory: true,
+        };
+        let reply = self.content_read(action.clone()).await?;
+        request.check()?;
+        reply.validate_for(&action)?;
+        match reply {
+            Reply::Turns { snapshot, read, .. } => Ok((Some(snapshot), read)),
+            Reply::Window { .. } => Ok((None, super::turn_directory::Directory::Unsupported)),
+            _ => Err("content reader expected a turn directory".into()),
+        }
     }
     pub async fn content_record(
         &self,

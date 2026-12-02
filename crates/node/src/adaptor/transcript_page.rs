@@ -40,6 +40,22 @@ impl Cursor {
             && !self.waiting_for_append
     }
 
+    pub fn same_observation(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.file == other.file
+            && self.len == other.len
+            && self.modified == other.modified
+    }
+
+    pub fn directory_position(&self) -> &Position {
+        &self.position
+    }
+
+    pub fn at_position(&self, source: &str, position: Position) -> Result<Self, String> {
+        let mut cursor = self.seek_range(source, position.start, position.end)?;
+        cursor.position.item = position.item;
+        Ok(cursor)
+    }
     pub fn source_bytes(&self) -> u64 {
         self.len
     }
@@ -269,10 +285,21 @@ impl FileVersion {
         })
     }
 
-    fn changed(&self, cursor: &Cursor) -> bool {
+    pub(crate) fn changed(&self, cursor: &Cursor) -> bool {
         self.file != cursor.file
             || self.len < cursor.len
             || (self.len == cursor.len && self.modified != cursor.modified)
+    }
+
+    pub(crate) fn end_cursor(&self, source: &str) -> Cursor {
+        self.cursor(
+            source,
+            Position {
+                start: self.len,
+                end: self.len,
+                item: 0,
+            },
+        )
     }
 
     fn cursor(&self, source: &str, position: Position) -> Cursor {
@@ -551,7 +578,7 @@ pub fn read_page<T>(
     parse_prepared(prepared, source, cursor, false, parse, cancelled)
 }
 
-fn record_time(text: &str) -> Option<i64> {
+pub(crate) fn record_time(text: &str) -> Option<i64> {
     #[derive(Deserialize)]
     struct Clock<'a> {
         at_ms: Option<i64>,

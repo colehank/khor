@@ -23,6 +23,7 @@ pub(crate) mod message_store;
 mod message_wire_tests;
 #[path = "session_content/observations.rs"]
 mod observations;
+pub mod turn_directory;
 pub use observations::refuse_control;
 pub(crate) use observations::{ListedCandidate, Observation, ObservationKind};
 

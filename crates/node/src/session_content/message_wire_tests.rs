@@ -70,6 +70,7 @@ fn request(binding: &ReadBinding, messages: bool) -> Action {
         cursor: None,
         newer: false,
         messages,
+        directory: false,
     }
 }
 
@@ -96,6 +97,7 @@ fn legacy_window_requests_and_replies_round_trip_with_raw_and_message_clients() 
         &action,
         Action::Window {
             messages: false,
+            directory: false,
             newer: false,
             cursor: None,
             ..
@@ -223,12 +225,14 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
         cursor: Some(cursor),
         newer: true,
         messages: true,
+        directory: false,
     };
     let bytes = encode(&request).unwrap();
     let upgraded: Action = decode(&bytes).unwrap();
     let Action::Window {
         cursor: Some(retained),
         messages: true,
+        directory: false,
         newer: true,
         ..
     } = upgraded
@@ -253,6 +257,7 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
     let Action::Window {
         cursor: Some(unmarked),
         messages: false,
+        directory: false,
         newer: true,
         ..
     } = upgraded
@@ -264,4 +269,31 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
     for (field, value) in raw.as_object().unwrap() {
         assert_eq!(&unmarked[field], value);
     }
+}
+
+#[test]
+fn turn_directory_option_is_an_ordinary_bounded_window_to_a_legacy_owner() {
+    let binding = binding(ObservationNamespace::Native);
+    let mut action = request(&binding, false);
+    let Action::Window { directory, .. } = &mut action else {
+        unreachable!()
+    };
+    *directory = true;
+    let legacy: LegacyAction = decode(&encode(&action).unwrap()).unwrap();
+    assert!(matches!(
+        legacy,
+        LegacyAction::Window {
+            newer: false,
+            cursor: None,
+            ..
+        }
+    ));
+    let source = binding.source_id();
+    let mut file = tempfile::tempfile().unwrap();
+    let legacy_reply = LegacyReply::Window {
+        source: source.clone(),
+        read: transcript_page::prepare_read(&mut file, &source, None, false, &|| false).unwrap(),
+    };
+    let received: Reply = decode(&encode(&legacy_reply).unwrap()).unwrap();
+    received.validate_for(&action).unwrap(); // the caller maps this known legacy reply to Unsupported
 }

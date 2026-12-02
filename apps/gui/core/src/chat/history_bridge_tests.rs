@@ -253,7 +253,7 @@ fn seek_bridge_opens_the_first_page_and_validated_global_record_boundaries() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
-        [message("first"), message(&"中🙂".repeat(22_000))].concat(),
+        [b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"first\"}}\n".to_vec(), message(&"中🙂".repeat(22_000))].concat(),
     )
     .unwrap();
     let id = "observe/seek-fixture";
@@ -299,6 +299,43 @@ fn seek_bridge_opens_the_first_page_and_validated_global_record_boundaries() {
     let page = open(serde_json::Value::Null);
     let bytes = std::fs::metadata(&path).unwrap().len();
     assert_eq!(page["source_bytes"], bytes);
+    // Outline can open independently of the body and navigate by its own frozen cursor.
+    let mut directory = admitted(
+        "history_turns",
+        serde_json::json!({"cursor":null,"before":null}),
+    )
+    .unwrap();
+    for _ in 0..100 {
+        if directory["state"] != "building" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        directory = admitted(
+            "history_turns",
+            serde_json::json!({"cursor":directory["snapshot"],"before":null}),
+        )
+        .unwrap();
+    }
+    assert_eq!(directory["state"], "ready");
+    assert!(directory["snapshot"].is_string());
+    let frozen = admitted(
+        "history_turns",
+        serde_json::json!({"cursor":page["newer"],"before":null}),
+    )
+    .unwrap();
+    assert_eq!(directory["turns"], frozen["turns"]);
+    assert_eq!(directory["turns"][0]["prompt"], "first");
+    let target = open(directory["turns"][0]["before"].clone());
+    assert_eq!(target["entries"][0]["key"], directory["turns"][0]["entry"]);
+    assert_eq!(
+        directory["turns"][0]["reply"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        240
+    );
+
     let start = open(seek(&page["newer"], 0.0).unwrap());
     assert!(start["older"].is_null());
     assert_eq!(start["entries"][0]["key"], "0:0");

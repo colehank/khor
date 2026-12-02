@@ -321,6 +321,7 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
             request,
             cursor: None,
             messages: false,
+            directory: false,
             newer: false,
         },
         false,
@@ -382,6 +383,7 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
                 request: bad,
                 cursor: None,
                 messages: false,
+                directory: false,
                 newer: false
             }
         )
@@ -411,6 +413,7 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
                 request: extra,
                 cursor: None,
                 messages: false,
+                directory: false,
                 newer: false
             }
         )

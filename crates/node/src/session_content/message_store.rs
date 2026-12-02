@@ -16,7 +16,7 @@ mod ingest;
 #[cfg(test)]
 mod tests;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum PageError {
@@ -134,7 +134,18 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<()> {
 }
 
 fn database_path(root: &Path, source_id: &str) -> Result<std::path::PathBuf> {
-    let dir = root.join(".khor/cache/acp-messages-v2");
+    projection_path(root, source_id, true)
+}
+pub(super) fn projection_path(
+    root: &Path,
+    source_id: &str,
+    acp: bool,
+) -> Result<std::path::PathBuf> {
+    let dir = root.join(".khor/cache").join(if acp {
+        "acp-messages-v2"
+    } else {
+        "native-turns-v1"
+    });
     let mut directory = fs::DirBuilder::new();
     directory.recursive(true);
     #[cfg(unix)]
@@ -308,7 +319,7 @@ fn checkpoint(conn: &Connection) -> rusqlite::Result<Option<Checkpoint>> {
 
 // Detect a truncate-and-regrow between observations, in addition to normal file identity
 // and mtime checks. The journal writer only appends to a published generation.
-fn fingerprint(file: &mut File, end: u64) -> Result<Vec<u8>> {
+pub(super) fn fingerprint(file: &mut File, end: u64) -> Result<Vec<u8>> {
     let size = end.min(1024) as usize;
     let mut sample = [0_u8; 1024];
     let mut hash = blake3::Hasher::new();
@@ -393,4 +404,23 @@ fn select(
         complete_end,
         has_more,
     })
+}
+
+/// Safe extent in which folded agent-only blocks can be skipped by the turn directory.
+pub(super) fn trusted_extent(
+    conn: &Connection,
+    file: &mut File,
+    version: &FileVersion,
+) -> Result<u64> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoint')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(0);
+    }
+    let saved = checkpoint(conn)?;
+    let modified = format!("{}:{}", version.modified.0, version.modified.1);
+    Ok(verified_prefix(saved.as_ref(), version, &modified, file)?.map_or(0, |s| s.complete))
 }

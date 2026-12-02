@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod history_seek;
+mod history_turns;
+pub use history_turns::{HistoryTurn, HistoryTurns, history_turns};
 #[path = "chat_send.rs"]
 mod send;
 pub use history_seek::history_seek;

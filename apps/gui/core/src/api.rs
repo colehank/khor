@@ -693,6 +693,14 @@ pub fn answer(
             ))?;
             Ok("null".to_owned())
         }
+        "history_turns" => to_json(&rt.block_on(crate::chat::history_turns(
+            root,
+            &arg("id")?,
+            &arg("binding")?,
+            args.get("cursor").and_then(serde_json::Value::as_str),
+            args.get("before").and_then(serde_json::Value::as_str),
+            &arg("requestKey")?,
+        ))?),
         "history_seek" => to_json(
             &rt.block_on(crate::chat::history_seek(
                 root,
