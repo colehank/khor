@@ -406,15 +406,16 @@ test('turn directory reads metadata pages in order and stops at an already index
   const source=historySource('session',{begin:async()=>String(++sequence),cancel:async()=>{},
     turns:async(id,key,cursor,before)=>{
       calls.push({key,cursor,before});
-      if(calls.length===1)return {state:'building',turns:[],older:null};
-      return {state:'ready',...slices[before??cursor]};
+      if(calls.length===1)return {state:'building',turns:[],older:null,snapshot:'tail'};
+      return {state:'ready',snapshot:cursor,...slices[before??cursor]};
     },page:()=>assert.fail('the rail must not fetch transcript pages')});
   const signal=new AbortController().signal;
-  const first=await module.exports.readTurnDirectory(source,'tail',[],signal);
+  const first=await module.exports.readTurnDirectory(source,null,[],signal);
   assert.deepEqual(first.turns.map(row=>row.entry),[1,2,3,4,5].map(n=>n+':0'));
   const append=await module.exports.readTurnDirectory(source,'appended',first.turns,signal);
   assert.deepEqual(append.turns.map(row=>row.before),[1,2,3,4,5,6].map(n=>'jump-'+n));
   assert.deepEqual(calls.map(row=>row.before),[null,null,'second','first',null]);
+  assert.deepEqual(calls.map(row=>row.cursor),[null,'tail','tail','tail','appended']);
   assert.equal(new Set(calls.map(row=>row.key)).size,5);
   await source.dispose();
 });
