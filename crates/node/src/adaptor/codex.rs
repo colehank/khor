@@ -71,7 +71,7 @@ fn word_of(event: &str) -> Option<State> {
         // process survived. The turn is simply over.
         "turn_aborted" => Some(State::Idle),
         // An error with the process still alive — the definition of 中断.
-        "error" => Some(State::Errored),
+        "error" | "turn_failed" => Some(State::Errored),
         _ => None,
     }
 }
@@ -400,6 +400,13 @@ impl Codex {
 pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
     let payload = &record["payload"];
     match record["type"].as_str() {
+        Some("turn_context") => {
+            ["turn_id", "cwd", "model"].iter().all(|key| {
+                payload[*key]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())
+            }) && payload["sandbox_policy"].is_object()
+        }
         Some("compacted") => {
             payload["message"].is_string() || payload["replacement_history"].is_array()
         }
@@ -419,6 +426,31 @@ pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
     }
 }
 
+/// Read only the provider's public message field. A structured failure can
+/// also carry API diagnostics and request metadata that are not screen text.
+fn public_diagnostic(payload: &serde_json::Value) -> Option<super::claude::Utterance> {
+    use super::claude::{DiagnosticSeverity, Utterance};
+    let kind = payload["type"].as_str()?;
+    let nonblank = |value: &str| !value.trim().is_empty();
+    let reason = &payload["error"];
+    let detail = reason["message"]
+        .as_str()
+        .or_else(|| reason.as_str())
+        .filter(|s| nonblank(s));
+    let message = payload["message"].as_str().filter(|s| nonblank(s));
+    let (severity, text) = match kind {
+        "warning" => (DiagnosticSeverity::Warning, message?),
+        "error" => (DiagnosticSeverity::Error, message.or(detail)?),
+        "turn_failed" => (DiagnosticSeverity::Error, detail.or(message)?),
+        "task_complete" | "turn_complete" | "turn_aborted" => (DiagnosticSeverity::Error, detail?),
+        _ => return None,
+    };
+    Some(Utterance::Diagnostic {
+        severity,
+        text: text.to_owned(),
+    })
+}
+
 /// The rollout's lines as the shared replay shapes — **the one place
 /// codex's file format is read**, so the whole record and a followed
 /// tail cannot drift into two readings of the same bytes.
@@ -436,6 +468,10 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
             match v["type"].as_str() {
                 Some("event_msg") => {
                     let p = &v["payload"];
+                    if let Some(diagnostic) = public_diagnostic(p) {
+                        out.push(diagnostic);
+                        continue;
+                    }
                     match (p["type"].as_str(), p["message"].as_str()) {
                         (Some("user_message"), Some(m)) => out.push(Utterance::User(m.to_owned())),
                         (Some("agent_message"), Some(m)) => {
@@ -530,6 +566,13 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                         }
                     } else if p["type"] == "message" {
                         for content in p["content"].as_array().into_iter().flatten() {
+                            if p["role"] == "assistant"
+                                && content["type"] == "refusal"
+                                && let Some(text) =
+                                    content["refusal"].as_str().filter(|s| !s.trim().is_empty())
+                            {
+                                out.push(Utterance::Agent(text.to_owned()));
+                            }
                             if matches!(
                                 content["type"].as_str(),
                                 Some("input_image" | "output_image")

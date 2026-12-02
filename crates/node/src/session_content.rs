@@ -64,13 +64,21 @@ pub enum ContentEvent {
         end: u64,
     },
     LocalUserEcho,
+    LiveOnlyNotice,
     Reference,
 }
+pub enum ProjectedBody {
+    Note(serde_json::Value),
+    Diagnostic {
+        severity: crate::adaptor::claude::DiagnosticSeverity,
+        text: String,
+    },
+}
 /// Body-only normalization of a caller-built bounded scaffold. These are
-/// ordinary SDK notes, never trusted journal boundaries or send receipts.
+/// display content, never trusted journal boundaries or send receipts.
 pub struct BodyProjection {
-    /// Original item index, ordinary SDK notification, and message-start fact.
-    pub updates: Vec<(usize, serde_json::Value, bool)>,
+    /// Original item index, display content, and message-start fact.
+    pub entries: Vec<(usize, ProjectedBody, bool)>,
     pub transforms: Vec<BodyTransform>,
     pub complete: bool,
 }

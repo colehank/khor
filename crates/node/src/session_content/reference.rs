@@ -27,7 +27,7 @@ impl ContentReference {
         let (compact, replay_metadata) = {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(scaffold) else {
                 return Ok(super::BodyProjection {
-                    updates: Vec::new(),
+                    entries: Vec::new(),
                     transforms: Vec::new(),
                     complete: false,
                 });
@@ -45,11 +45,17 @@ impl ContentReference {
             )
         };
         let events = parser(&compact);
-        let mut updates = Vec::new();
+        let mut entries = Vec::new();
         let mut complete = replay_metadata || !events.is_empty();
         for (index, event) in events.into_iter().enumerate() {
-            use super::ContentEvent;
+            use super::{ContentEvent, ProjectedBody};
             match event {
+                ContentEvent::Native(crate::adaptor::claude::Utterance::Diagnostic {
+                    severity,
+                    text,
+                }) => {
+                    entries.push((index, ProjectedBody::Diagnostic { severity, text }, true));
+                }
                 ContentEvent::Native(utterance) => {
                     let (update, policy) = crate::cagent::replayed_scaffold(utterance);
                     if let Some(policy) = policy {
@@ -60,7 +66,11 @@ impl ContentReference {
                         });
                     }
                     if let Some(update) = update {
-                        updates.push((index, serde_json::json!({ "update": update }), true));
+                        entries.push((
+                            index,
+                            ProjectedBody::Note(serde_json::json!({ "update": update })),
+                            true,
+                        ));
                     } else {
                         complete = false;
                     }
@@ -68,8 +78,10 @@ impl ContentReference {
                 ContentEvent::Update {
                     update,
                     starts_message,
-                } => updates.push((index, update, starts_message)),
-                ContentEvent::LocalUserEcho | ContentEvent::Turn { .. } => {}
+                } => entries.push((index, ProjectedBody::Note(update), starts_message)),
+                ContentEvent::LocalUserEcho
+                | ContentEvent::LiveOnlyNotice
+                | ContentEvent::Turn { .. } => {}
                 // A scaffold cannot elevate an origin, gap or arbitrary raw
                 // record into a trusted system fact on the viewing client.
                 ContentEvent::Reference
@@ -78,7 +90,7 @@ impl ContentReference {
             }
         }
         Ok(super::BodyProjection {
-            updates,
+            entries,
             transforms,
             complete,
         })
@@ -364,33 +376,129 @@ fn decode<T: serde::de::DeserializeOwned>(encoded: &str) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn note(projection: &super::super::BodyProjection) -> &serde_json::Value {
+        let super::super::ProjectedBody::Note(note) = &projection.entries[0].1 else {
+            panic!("expected a projected SDK note");
+        };
+        note
+    }
+
+    #[test]
+    fn codex_diagnostics_preserve_public_text_and_refusals_remain_agent_content() {
+        use super::super::ProjectedBody;
+        use crate::adaptor::claude::DiagnosticSeverity::{Error, Warning};
+        let reference = ContentReference {
+            namespace: ObservationNamespace::Native,
+            agent: "codex".into(),
+            ..ContentReference::observed(&observed(9))
+        };
+        use serde_json::json;
+        for (payload, severity, expected) in [
+            (
+                json!({"type":"task_complete","error":{"message":"provider limit","codex_error_info":{"sensitive":"never show"}}}),
+                Error,
+                "provider limit",
+            ),
+            (
+                json!({"type":"turn_failed","error":"connection lost"}),
+                Error,
+                "connection lost",
+            ),
+            (
+                json!({"type":"error","message":"try again","error":{"message":"duplicate"}}),
+                Error,
+                "try again",
+            ),
+            (
+                json!({"type":"warning","message":"server restarting"}),
+                Warning,
+                "server restarting",
+            ),
+            (
+                json!({"type":"turn_complete","error":{"message":"large-marker"}}),
+                Error,
+                "large-marker",
+            ),
+        ] {
+            let input = json!({"type":"event_msg","payload":payload});
+            let projected = reference.body_projection(&input.to_string()).unwrap();
+            assert!(projected.complete);
+            assert!(
+                matches!(&projected.entries[..],[(0,ProjectedBody::Diagnostic{severity:level,text},true)] if *level==severity && text==expected)
+            );
+            let update = crate::replayed_update(
+                crate::adaptor::codex::utterances_of(&input.to_string())
+                    .pop()
+                    .unwrap(),
+            )
+            .unwrap();
+            let wire = serde_json::to_value(update).unwrap();
+            assert_eq!(wire["sessionUpdate"], "agent_message_chunk");
+            assert_eq!(wire["content"]["text"], expected);
+        }
+        for payload in [
+            json!({"type":"task_complete","error":null}),
+            json!({"type":"turn_complete","error":{"codex_error_info":"private"}}),
+            json!({"type":"error","message":"   "}),
+        ] {
+            let projection = reference
+                .body_projection(&json!({"type":"event_msg","payload":payload}).to_string())
+                .unwrap();
+            assert!(projection.entries.is_empty());
+        }
+        let refusal = json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"public assistant reply"}]}});
+        let projected = reference.body_projection(&refusal.to_string()).unwrap();
+        assert_eq!(
+            note(&projected)["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+        assert_eq!(
+            note(&projected)["update"]["content"]["text"],
+            "public assistant reply"
+        );
+        let context = json!({"type":"turn_context","payload":{"turn_id":"t","cwd":"/workspace","model":"m","sandbox_policy":{}}});
+        assert!(
+            reference
+                .body_projection(&context.to_string())
+                .unwrap()
+                .complete
+        );
+        assert!(
+            !reference
+                .body_projection(r#"{"type":"turn_context","payload":{}}"#)
+                .unwrap()
+                .complete
+        );
+        let acp = ContentReference::observed(&observed(9));
+        let notice = json!({"kind":"update","notification":{"sessionId":"s","update":{"sessionUpdate":"notice","severity":"warning","title":"transient"}}});
+        let projected = acp.body_projection(&notice.to_string()).unwrap();
+        assert!(projected.complete && projected.entries.is_empty());
+    }
+
     #[test]
     fn scaffold_projection_reuses_the_source_parser_without_promoting_system_facts() {
         let reference = ContentReference::observed(&observed(9));
         let prompt = r#"{"kind":"prompt","turn":"local","text":"marker","images":[],"files":[]}"#;
         let projected = reference.body_projection(prompt).unwrap();
         assert!(projected.complete);
-        assert_eq!(projected.updates.len(), 1);
-        assert_eq!(
-            projected.updates[0].1["update"]["content"]["text"],
-            "marker"
-        );
+        assert_eq!(projected.entries.len(), 1);
+        assert_eq!(note(&projected)["update"]["content"]["text"], "marker");
         assert!(
-            projected.updates[0].2,
+            projected.entries[0].2,
             "the validated prompt starts a complete message"
         );
         let chunk = r#"{"kind":"update","notification":{"sessionId":"native","update":{"sessionUpdate":"agent_message_chunk","messageId":"same-message","content":{"type":"text","text":"marker"}}}}"#;
         let streamed = reference.body_projection(chunk).unwrap();
         assert!(streamed.complete);
         assert!(
-            !streamed.updates[0].2,
+            !streamed.entries[0].2,
             "an SDK chunk does not invent a complete message boundary"
         );
-        assert_eq!(streamed.updates[0].1["update"]["messageId"], "same-message");
+        assert_eq!(note(&streamed)["update"]["messageId"], "same-message");
         let echo = r#"{"kind":"update","turn":"local","notification":{"sessionId":"native","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"marker"}}}}"#;
         let projected = reference.body_projection(echo).unwrap();
         assert!(projected.complete);
-        assert!(projected.updates.is_empty());
+        assert!(projected.entries.is_empty());
         for source_only in [
             "{",
             r#"{"kind":"prompt_origin","turn":"local","token":"client","start":1,"end":2}"#,
@@ -398,7 +506,7 @@ mod tests {
         ] {
             let projected = reference.body_projection(source_only).unwrap();
             assert!(!projected.complete);
-            assert!(projected.updates.is_empty());
+            assert!(projected.entries.is_empty());
         }
         assert!(
             reference
@@ -417,11 +525,11 @@ mod tests {
         let projected = native.body_projection(&scaffold).unwrap();
         assert!(projected.complete);
         assert_eq!(
-            projected.updates[0].1["update"]["content"]["text"],
+            note(&projected)["update"]["content"]["text"],
             "native marker"
         );
         assert!(
-            projected.updates[0].2,
+            projected.entries[0].2,
             "a native utterance remains a complete message"
         );
         assert!(!native.body_projection("{").unwrap().complete);
@@ -449,7 +557,7 @@ mod tests {
                 "item":{"type":"FileChange","id":"call-3"}}}),
         ] {
             let result = reference.body_projection(&record.to_string()).unwrap();
-            assert!(result.complete && result.updates.is_empty());
+            assert!(result.complete && result.entries.is_empty());
         }
         for record in [
             serde_json::json!({"type":"new_format","payload":{}}),
@@ -480,9 +588,12 @@ mod tests {
                     reference
                         .body_projection(&record.to_string())
                         .unwrap()
-                        .updates
+                        .entries
                 })
-                .map(|(_, update, _)| update)
+                .map(|(_, body, _)| match body {
+                    super::super::ProjectedBody::Note(update) => update,
+                    _ => panic!("expected a compaction update"),
+                })
                 .collect();
             assert_eq!(
                 updates,
@@ -507,7 +618,7 @@ mod tests {
             matches!(&projected.transforms[..], [super::super::BodyTransform::JsonString { pointer, parsed: true }] if pointer == "/payload/arguments")
         );
         assert_eq!(
-            projected.updates[0].1["update"]["rawInput"]["command"],
+            note(&projected)["update"]["rawInput"]["command"],
             "echo visible"
         );
         let fallback = serde_json::json!({"type":"response_item","payload":{"type":"function_call","name":"Bash",
@@ -542,7 +653,7 @@ mod tests {
         assert!(head.len() <= *max_bytes && head.len() + 7 > *max_bytes);
         assert!(head.starts_with("中😀"));
         assert_eq!(
-            projected.updates[0].1["update"]["content"][0]["content"]["text"],
+            note(&projected)["update"]["content"][0]["content"]["text"],
             output
         );
     }

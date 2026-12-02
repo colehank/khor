@@ -38,6 +38,12 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatFrame {
+    /// Public diagnostic in a native provider's recorded history.
+    Diagnostic {
+        #[ts(type = r#""error" | "warning""#)]
+        severity: khor_node::adaptor::claude::DiagnosticSeverity,
+        text: String,
+    },
     PromptRecorded {
         turn: String,
         token: String,
@@ -1350,7 +1356,7 @@ pub async fn history_projection(
             reference.body_projection(&scaffold)?
         } else {
             khor_node::session_content::BodyProjection {
-                updates: Vec::new(),
+                entries: Vec::new(),
                 transforms: Vec::new(),
                 complete: false,
             }
@@ -1392,11 +1398,15 @@ fn body_projection_response(
             .collect(),
         complete: projection.complete,
     };
-    if response.transforms.len() > 128 || encoded_size(&response.transforms)? > 16 * 1024 {
-        return Err("history projection facts exceed their metadata budget".into());
+    if response.transforms.len() > 128
+        || !encoded_size(&response.transforms).is_ok_and(|size| size <= 16 * 1024)
+    {
+        response.transforms.clear();
+        response.complete = false;
+        return Ok(response);
     }
     let mut bytes = encoded_size(&response)?;
-    for (index, update, starts_message) in projection.updates {
+    for (index, body, starts_message) in projection.entries {
         if cancelled() {
             return Err("history request cancelled".into());
         }
@@ -1407,7 +1417,14 @@ fn body_projection_response(
             // A checked byte selection and caller-built scaffold do not prove
             // physical JSONL boundaries; the raw lexer must establish those.
             record: None,
-            frame: ChatFrame::Note { update },
+            frame: match body {
+                khor_node::session_content::ProjectedBody::Note(update) => {
+                    ChatFrame::Note { update }
+                }
+                khor_node::session_content::ProjectedBody::Diagnostic { severity, text } => {
+                    ChatFrame::Diagnostic { severity, text }
+                }
+            },
         };
         let Ok(size) = encoded_size(&entry) else {
             response.complete = false;
@@ -1572,6 +1589,10 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             }
         );
         let frame = match payload {
+            ContentEvent::Native(khor_node::adaptor::claude::Utterance::Diagnostic {
+                severity,
+                text,
+            }) => Some(ChatFrame::Diagnostic { severity, text }),
             ContentEvent::Native(utterance) => {
                 let Some(update) = khor_node::replayed_update(utterance) else {
                     continue;
@@ -1624,6 +1645,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
                     })
                 }
             }
+            ContentEvent::LiveOnlyNotice => continue,
             ContentEvent::Reference | ContentEvent::LocalUserEcho => None,
         };
         let entry = if let Some(frame) = frame {
@@ -2302,6 +2324,31 @@ mod bounded_history_response_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn over_budget_projection_reports_an_incomplete_body_without_entries() {
+        use khor_node::session_content::{BodyProjection, BodyTransform};
+        let record = HistoryRecordRef {
+            start: 0,
+            end: 100,
+            missing_start: false,
+            missing_end: false,
+            item: None,
+            cursor: "s".into(),
+        };
+        let projection = BodyProjection {
+            entries: Vec::new(),
+            transforms: (0..129)
+                .map(|_| BodyTransform::JsonString {
+                    pointer: "/content".into(),
+                    parsed: true,
+                })
+                .collect(),
+            complete: true,
+        };
+        let result = body_projection_response(record, projection, &|| false).unwrap();
+        assert!(!result.complete && result.entries.is_empty() && result.transforms.is_empty());
     }
 
     #[test]

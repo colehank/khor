@@ -381,6 +381,64 @@ fn seek_bridge_opens_the_first_page_and_validated_global_record_boundaries() {
     drop(transport);
 }
 
+#[tokio::test]
+async fn native_public_diagnostics_reach_the_gui_for_inline_and_oversized_rollout_records() {
+    use serde_json::json;
+    isolate_terminal_probes();
+    let scratch = Scratch::new();
+    let node = Node::open(scratch.0.clone()).unwrap();
+    let native = "01a17c1a-a542-7822-b01d-82a832a158e6";
+    let path = scratch.0.join(format!(
+        ".codex/sessions/2026/10/29/rollout-2026-10-29T12-00-00-{native}.jsonl"
+    ));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let entry = |kind: &str, text: &str, padding: &str| json!({"type":"event_msg","payload":{"type":kind,"error":{"message":text,"additionalDetails":padding}}});
+    let small = entry("task_complete", "unavailable", "hidden");
+    let overflow = entry("turn_failed", "large diagnostic", &"x".repeat(70_000));
+    std::fs::write(&path, format!("{small}\n{overflow}\n")).unwrap();
+    let id = "native/diagnostics";
+    let binding = ReadBinding::new(
+        SessionId(id.into()),
+        ContentReference {
+            home: node.device(),
+            namespace: ObservationNamespace::Native,
+            agent: "codex".into(),
+            native_id: native.into(),
+        },
+    )
+    .unwrap();
+    let encoded = binding.encode().unwrap();
+    let lease = node.content_begin(&binding).await.unwrap();
+    let page = history_page(&scratch.0, id, &encoded, None, false, &lease)
+        .await
+        .unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&page.entries[0].frame).unwrap(),
+        json!({"kind":"diagnostic","severity":"error","text":"unavailable"})
+    );
+    let raw = &page.references[0];
+    let lease = node.content_begin(&binding).await.unwrap();
+    let projected = history_projection(
+        &scratch.0,
+        id,
+        &encoded,
+        &lease,
+        &raw.cursor,
+        raw.start,
+        raw.end,
+        Some(entry("turn_failed", "large diagnostic", "marker").to_string()),
+    )
+    .await
+    .unwrap();
+    assert!(projected.complete && projected.entries.len() == 1);
+    assert_eq!(
+        serde_json::to_value(&projected.entries[0].frame).unwrap(),
+        json!({"kind":"diagnostic","severity":"error","text":"large diagnostic"})
+    );
+    node.content_cancel(&binding, &lease).await.unwrap();
+}
+
 #[test]
 fn malformed_or_cross_view_selectors_fail_before_opening_a_node() {
     isolate_terminal_probes();
