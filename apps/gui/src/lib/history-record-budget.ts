@@ -1,3 +1,5 @@
+import {HistoryPreviewLimit} from './history-record-error';
+
 /** Shared display admission, separate from the small metadata/page cache.
  * At most two records decode at once; retained UTF16 bodies have one 64MiB
  * owner budget across mounted conversations and full-turn readers. */
@@ -17,12 +19,12 @@ export async function admitHistoryRecord(signal:AbortSignal){
 export function retainHistoryRecord(value:unknown){
  let bytes=0;
  const size=(part:unknown,depth=0)=>{
-  if(depth>128)throw new Error('内容层级过深');
+  if(depth>128)throw new HistoryPreviewLimit('内容层级过深');
   if(typeof part==='string')bytes+=part.length*2;
   else if(Array.isArray(part))for(const child of part)size(child,depth+1);
   else if(part&&typeof part==='object')for(const child of Object.values(part))size(child,depth+1);
  };
  size(value);
- if(retained+bytes>64*1024*1024)throw new Error('附件较多，滚动后可继续读取');
+ if(retained+bytes>64*1024*1024)throw new HistoryPreviewLimit('附件较多，滚动后可继续读取');
  retained+=bytes;let released=false;return()=>{if(!released){released=true;retained-=bytes;}};
 }
