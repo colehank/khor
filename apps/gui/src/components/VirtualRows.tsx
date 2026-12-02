@@ -2,17 +2,18 @@ import { Fragment, useCallback, useLayoutEffect, useRef, useState, type Key, typ
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 
 /** The list uses its existing scroll pane, including any header above it. */
-type VirtualRowsOptions = {
+type VirtualRowsOptions<T> = {
   retainedKey?: Key;
   scrollSelector?: string;
   enabled?: boolean;
   follow?: boolean;
   positioned?: boolean;
+  preserveFlowResize?: (row: T) => boolean;
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, preserveFlowResize }: VirtualRowsOptions<T> = {},
 ) {
   // Below two overscan bands every row can stay mounted. Let native flow
   // lay out long Markdown synchronously, keeping one owner of its position.
@@ -94,7 +95,9 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     // the fold. Keep that delta even during backward reading; growth of a
     // paragraph spanning the viewport belongs below the reader, not above.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
-      if (flow) return false;
+      // Flowing paragraphs use their text anchor on page commits. Independent
+      // deferred rows can also resize later, after that commit has finished.
+      if (flow && (items[item.index] === undefined || !preserveFlowResize?.(items[item.index]))) return false;
       const offset = instance.scrollOffset ?? 0;
       // A previous row's bottom padding can still cross the fold when the
       // first visible message is already the next one. Resizing above that
@@ -109,7 +112,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
     };
     return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
-  }, [virtualizer, positioned, flow]);
+  }, [virtualizer, positioned, flow, preserveFlowResize, items]);
   useLayoutEffect(() => {
     if (!focus || !body.current) return;
     const element = body.current.querySelector(`:scope > [data-index="${focus.index}"]`);

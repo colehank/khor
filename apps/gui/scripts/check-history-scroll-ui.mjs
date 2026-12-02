@@ -56,7 +56,7 @@ function transport(){
    const start=2029*1000, bytes=encoder.encode('{"kind":"test"}\n'),end=start+bytes.length;
    const record={start,end,cursor:'deferred',item:null,missing_start:false,missing_end:false};
    if(cmd==='history_projection'){
-    const entries = args.binding==='deferred-visible' && args.scaffold ? [{key:'projection:0',record,frame:{kind:'note',update:{update:{
+    const entries = args.binding.startsWith('deferred-visible') && args.scaffold ? [{key:'projection:0',record,frame:{kind:'note',update:{update:{
      sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Resolved body '+('Actual public content. '.repeat(270))}
     }}}}] : [];
     return {record,transforms:[],complete:!!args.scaffold,entries};
@@ -68,7 +68,7 @@ function transport(){
   if(cmd!=='history_page'){wire.unknown.push(cmd);throw new Error('Unexpected API '+cmd);}
   assertLease(args.requestKey);wire.calls.push({binding:args.binding,cursor:args.cursor,newer:args.newer});
   if(args.binding==='outline'&&args.cursor===null)await new Promise(resolve=>{wire.releaseTail=resolve;});
-  const count=args.binding==='short'?1:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
+  const count=args.binding==='short'?1:args.binding.startsWith('deferred-')?2064:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
   const start=args.newer?at:Math.max(0,at-64),end=args.newer?Math.min(count,at+64):at;
   const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>({
    key:index+':0',starts_message:args.binding==='short'||args.binding==='complete'||(args.binding!=='paragraph'&&index%7===0),
@@ -95,6 +95,11 @@ function transport(){
    }
    const compact=value.entries.find(entry=>entry.key==='2030:0');
    if(compact)compact.frame.update.update={sessionUpdate:'compaction_update',compactionId:'verified-public',status:'completed'};
+   if(args.binding.endsWith('-flow')){
+    value.entries=value.entries.filter(entry=>Number(entry.key.split(':')[0])>=2026&&Number(entry.key.split(':')[0])<=2033);
+    for(const entry of value.entries)if(entry.frame.update.update.content)entry.frame.update.update.content.text+='Long paragraph. '.repeat(330);
+    value.older=null;
+   }
   }
   if(wire.thinLanding===args.cursor && !args.newer){
    wire.thinLanding=null;
@@ -185,10 +190,11 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
     if(scene==='deferred'){
-     for(const kind of ['empty','visible']){
+     for(const kind of ['empty','visible','empty-flow','visible-flow']){
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=deferred-'+kind);
-      const view=page.locator('[data-chat-scroll]');await view.getByText(/Message 2047/).waitFor();
+      const view=page.locator('[data-chat-scroll]');await view.getByText(kind.endsWith('-flow')?/Message 2033/:/Message 2063/).waitFor();
       const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+      await page.mouse.wheel(0,-box.height*.25);await frame(page);
       const anchor=view.locator('[data-history-key]').filter({hasText:/^Message 2031/}).first();
       for(let i=0;i<10&&!await anchor.count();i++){await page.mouse.wheel(0,-box.height*.35);await frame(page);}
       await anchor.waitFor({state:'attached'});
@@ -202,9 +208,10 @@ try{
       assert.equal(await host.getByText('正在读取内容',{exact:true}).count(),0,'Unclassified records cannot create status rows');
       const rect=await host.boundingBox();
       assert(rect&&rect.height<1,'An unseen record must not invent layout height: '+rect?.height);
+      assert(await view.evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight>30),'The reader is parked in history');
       const top=await anchor.evaluate(n=>n.getBoundingClientRect().top);
       await page.evaluate(()=>window.__scrollWire.releaseRaw());
-      if(kind==='empty')await until(()=>host.count().then(n=>!n),'Empty source record disappears');
+      if(kind.startsWith('empty'))await until(()=>host.count().then(n=>!n),'Empty source record disappears');
       else await host.getByText(/^Resolved body/).waitFor({state:'attached'});
       await frame(page);await page.waitForTimeout(200);
       assert(Math.abs((await anchor.evaluate(n=>n.getBoundingClientRect().top))-top)<=2,kind+' projection moved a settled line');

@@ -615,6 +615,8 @@ function absorb(paint: Painting, frames: ChatFrame[]): Painting {
   return {...paint, live: boundedLive(live)};
 }
 
+const isDeferredRecordRow = (row: { reference?: HistoryRecordRef }) => !!row.reference;
+
 /** Every session reads bounded canonical pages; hosted sessions also keep a control attachment. */
 export function ChatView({
   id,
@@ -1673,6 +1675,7 @@ export function ChatView({
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,
+    preserveFlowResize: isDeferredRecordRow,
   });
   const jumpHistoryTurn = (turn: TurnLocation) => {
     cancelScrollSeek();
