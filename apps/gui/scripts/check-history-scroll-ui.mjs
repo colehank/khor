@@ -187,7 +187,7 @@ try{
      cursor:'page:1536', key:scene==='long'?'1540:0:0':'1537:0:0',
     };
     if(boundary){
-     if(viewport.width===1100)await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(c=>c.cursor==='page:1536')&&!Object.keys(window.__scrollWire.leases).length),'Initial turn scan settles');
+     await page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
      await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
     }
     for(let round=0;round<(boundary?96:40);round++){

@@ -12,6 +12,7 @@ import { EMPTY_HISTORY_WINDOW, historyEntries, historyReferences, receiveHistory
 
 const TICK_HEIGHT = 24;
 const RAIL_HEIGHT_PERCENT = 55;
+const railWidth = "w-6 shrink-0 md:w-[calc(var(--ctl-md)+var(--gap-in))]";
 
 function turnPage(page: HistoryPage) {
   const window = receiveHistoryPage(EMPTY_HISTORY_WINDOW, page, "tail");
@@ -224,10 +225,13 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     if (next < 0 || (event.key === "Home" && index === 0)) void loadOlder();
     rows.setFocus({ index: Math.max(0, Math.min(next, locations.length - 1)), selector: "[data-turn-index-entry]", last: false });
   };
-  if (!indexed.length && !older && !favorites.length) return null;
+  // Keep the reading column the same width if a tool-only archive has no
+  // prompts. Removing the gutter here rewraps a paragraph under the pointer.
+  if (!indexed.length && !older && !favorites.length)
+    return <div aria-hidden="true" data-turn-index-empty className={railWidth}/>;
 
   return <nav data-chat-turn-index aria-label={gui.history_turn_index}
-    className="flex w-6 shrink-0 flex-col justify-center gap-xxs py-in md:w-[calc(var(--ctl-md)+var(--gap-in))]">
+    className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
     <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-full self-start px-0 md:w-ctl-md"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}
       data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }}>
