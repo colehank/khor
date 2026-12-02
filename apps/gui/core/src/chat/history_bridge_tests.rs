@@ -236,6 +236,152 @@ fn readonly_bridge_uses_locator_binding_and_the_node_lease_owner() {
 }
 
 #[test]
+fn seek_bridge_opens_the_first_page_and_validated_global_record_boundaries() {
+    isolate_terminal_probes();
+    let root = Scratch::new();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let transport = rt.block_on(AdmissionTransport::start(&root.0));
+    let node = Node::open(root.0.clone()).unwrap();
+    let native = "01a17c1a-a542-7822-b01d-82a832a158e6";
+    let path = root.0.join(format!(
+        ".codex/sessions/2026/10/29/rollout-2026-10-29T12-00-00-{native}.jsonl"
+    ));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        [message("first"), message(&"中🙂".repeat(22_000))].concat(),
+    )
+    .unwrap();
+    let id = "observe/seek-fixture";
+    let binding = ReadBinding::new(
+        SessionId(id.to_string()),
+        ContentReference {
+            home: node.device(),
+            namespace: ObservationNamespace::Native,
+            agent: "codex".into(),
+            native_id: native.into(),
+        },
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    let binding = binding.as_str();
+    let admitted = |command: &str, mut args: serde_json::Value| {
+        let key = api(
+            &rt,
+            &root.0,
+            "history_begin",
+            serde_json::json!({"id":id,"binding":binding}),
+        )
+        .unwrap();
+        args["id"] = id.into();
+        args["binding"] = binding.into();
+        args["requestKey"] = key;
+        api(&rt, &root.0, command, args)
+    };
+    let open = |cursor| {
+        admitted(
+            "history_page",
+            serde_json::json!({"cursor": cursor, "newer":false}),
+        )
+        .unwrap()
+    };
+    let seek = |snapshot: &serde_json::Value, fraction| {
+        admitted(
+            "history_seek",
+            serde_json::json!({"cursor":snapshot, "fraction":fraction}),
+        )
+    };
+    let page = open(serde_json::Value::Null);
+    let bytes = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(page["source_bytes"], bytes);
+    let start = open(seek(&page["newer"], 0.0).unwrap());
+    assert!(start["older"].is_null());
+    assert_eq!(start["entries"][0]["key"], "0:0");
+    // The 154 kB second record has no LF in the target probe. The real
+    // legacy Record action finds its boundary without assembling the body.
+    let mid = open(seek(&page["newer"], 0.55).unwrap());
+    assert_eq!(mid["references"][0]["end"], bytes);
+    assert_eq!(mid["references"][0]["missing_start"], false);
+    assert!(seek(&page["newer"], 1.1).is_err());
+    let key = api(
+        &rt,
+        &root.0,
+        "history_begin",
+        serde_json::json!({"id":id,"binding":binding}),
+    )
+    .unwrap();
+    api(
+        &rt,
+        &root.0,
+        "history_cancel",
+        serde_json::json!({"id":id,"binding":binding,"requestKey":key}),
+    )
+    .unwrap();
+    let cancelled = api(&rt, &root.0, "history_seek", serde_json::json!({"id":id,"binding":binding,"requestKey":key,"cursor":page["newer"],"fraction":0.5})).unwrap_err();
+    assert!(cancelled.contains("cancelled or expired"), "{cancelled}");
+
+    let giant = [
+        message("before"),
+        message(&"x".repeat(5 * 1024 * 1024)),
+        message("after"),
+    ]
+    .concat();
+    std::fs::write(&path, &giant).unwrap();
+    let archive = open(serde_json::Value::Null);
+    let landed = open(seek(&archive["newer"], 0.5).unwrap());
+    assert!(
+        landed["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["end"] == giant.len() - message("after").len()
+                    && entry["missing_end"] == false
+            })
+    );
+    // More than one page of distinct records exercises top vs. middle,
+    // byte-position approximate selection, and an old append-only observation.
+    let mut whole = Vec::new();
+    let mut boundaries = Vec::new();
+    for i in 0..3000 {
+        whole.extend(message(&format!("position-{i}")));
+        boundaries.push(whole.len() as u64);
+    }
+    std::fs::write(&path, &whole).unwrap();
+    let tail = open(serde_json::Value::Null);
+    let first = open(seek(&tail["newer"], 0.0).unwrap());
+    assert!(first["older"].is_null());
+    assert_eq!(first["entries"][0]["key"], "0:0");
+    assert_eq!(first["entries"].as_array().unwrap().len(), 128);
+    for fraction in [0.25, 0.5, 0.75] {
+        let mid = open(seek(&tail["newer"], fraction).unwrap());
+        let last = mid["entries"].as_array().unwrap().last().unwrap()["record"]["end"]
+            .as_u64()
+            .unwrap();
+        assert!(boundaries.binary_search(&last).is_ok());
+        assert!(last.abs_diff((whole.len() as f64 * fraction) as u64) < 100);
+    }
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&message("later"))
+        .unwrap();
+    assert!(seek(&tail["newer"], 0.6).is_ok());
+    // The old source version cannot authorize a position in the replacement.
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    std::fs::write(&path, message("a new source")).unwrap();
+    assert!(seek(&tail["newer"], 0.6).unwrap_err().contains("changed"));
+    drop(transport);
+}
+
+#[test]
 fn malformed_or_cross_view_selectors_fail_before_opening_a_node() {
     isolate_terminal_probes();
     let root = Scratch::new();

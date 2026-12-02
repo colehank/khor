@@ -693,6 +693,18 @@ pub fn answer(
             ))?;
             Ok("null".to_owned())
         }
+        "history_seek" => to_json(
+            &rt.block_on(crate::chat::history_seek(
+                root,
+                &arg("id")?,
+                &arg("binding")?,
+                &arg("cursor")?,
+                args.get("fraction")
+                    .and_then(serde_json::Value::as_f64)
+                    .ok_or("invalid history seek fraction")?,
+                &arg("requestKey")?,
+            ))?,
+        ),
         "history_record" => to_json(&rt.block_on(crate::chat::history_record(
             root,
             &arg("id")?,

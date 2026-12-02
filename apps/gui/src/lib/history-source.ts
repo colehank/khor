@@ -4,6 +4,7 @@ import type { HistoryProjection } from '@/gen/bindings/HistoryProjection';
 type Transport = {
   begin: () => Promise<string>;
   cancel: (key: string) => Promise<unknown>;
+  seek?: (id: string, key: string, cursor: string, fraction: number) => Promise<string>;
   page: (id: string, key: string, cursor: string | null, newer: boolean) => Promise<HistoryPage>;
   record: (id: string, key: string, cursor: string, from: number) => Promise<HistoryRecordChunk>;
   project?: (id: string, key: string, cursor: string, start: number, end: number, scaffold: string | null) => Promise<HistoryProjection>;
@@ -73,6 +74,10 @@ export function historySource(id: string, transport: Transport) {
     return job;
   }
   return {
+    seek: (cursor: string, fraction: number, signal?: AbortSignal) => execute(key => {
+      if (!transport.seek) throw new Error('history seek transport unavailable');
+      return transport.seek(id, key, cursor, fraction);
+    }, signal),
     page: (cursor: string | null, newer = false, signal?: AbortSignal) => execute(key => transport.page(id, key, cursor, newer), signal),
     record: (cursor: string, from: number, signal?: AbortSignal) => execute(key => transport.record(id, key, cursor, from), signal),
     project: (cursor: string, start: number, end: number, scaffold: string | null, signal?: AbortSignal) => execute(key => {

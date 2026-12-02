@@ -19,8 +19,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod history_seek;
 #[path = "chat_send.rs"]
 mod send;
+pub use history_seek::history_seek;
 use send::{Sending, Stage, StopAction, StopSignal, StopWriter};
 
 use khor_node::gui_host::{Choice, GuiNote, GuiOp, write_op_guarded};
@@ -1218,6 +1220,10 @@ pub async fn session_content(
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryPage {
+    /// Byte length of the source observation used for this page.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_bytes: Option<u64>,
     pub entries: Vec<HistoryEntry>,
     pub older: Option<String>,
     pub newer: String,
@@ -1498,16 +1504,32 @@ pub async fn history_page(
     if cursor.is_some_and(|cursor| cursor.len() > 4096) {
         return Err("history cursor exceeds its byte budget".into());
     }
-    let cursor = cursor
+    let at_start = cursor.is_some_and(|value| value.starts_with(history_seek::FIRST_PAGE));
+    if at_start && newer {
+        return Err("first history page must be opened as a position".into());
+    }
+    let cursor: Option<khor_node::adaptor::transcript_page::Cursor> = cursor
+        .map(|value| {
+            value
+                .strip_prefix(history_seek::FIRST_PAGE)
+                .unwrap_or(value)
+        })
         .map(serde_json::from_str)
         .transpose()
         .map_err(|error| format!("invalid history cursor: {error}"))?;
+    if at_start && !cursor.as_ref().is_some_and(|cursor| cursor.is_file_start()) {
+        return Err("invalid first history page cursor".into());
+    }
     let node = content_node(root, Some(request.clone())).await?;
-    let page = node.content_page(&request, cursor, newer).await?;
+    let page = node
+        .content_page(&request, cursor, newer || at_start)
+        .await?;
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
         request.check()?;
-        let response = history_page_response(&id, page, newer, &|| request.check().is_err())?;
+        let forward = (newer || at_start) && !page.reset;
+        let response =
+            history_page_response(&id, page, forward, at_start, &|| request.check().is_err())?;
         request.check()?;
         Ok::<_, String>((response, request))
     })
@@ -1520,6 +1542,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     id: &str,
     mut page: khor_node::adaptor::transcript_page::Page<T>,
     ascending: bool,
+    at_start: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<HistoryPage, String> {
     let mut entries = Vec::new();
@@ -1658,7 +1681,9 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     if !ascending {
         entries.reverse();
     }
-    let older = if let Some(position) = &first_position {
+    let older = if at_start && !page.reset {
+        None
+    } else if let Some(position) = &first_position {
         if position.start == 0 && position.item == 0 {
             None
         } else {
@@ -1700,7 +1725,9 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     references.extend(expanded_references);
+    let source_bytes = page.newer.source_bytes();
     let mut response = HistoryPage {
+        source_bytes: (source_bytes < (1u64 << 53)).then_some(source_bytes),
         entries,
         older: older
             .map(|cursor| serde_json::to_string(&cursor))
@@ -2251,7 +2278,7 @@ mod bounded_history_response_tests {
                 &|| false,
             )
             .unwrap();
-            history_page_response("session", page, false, &|| false).unwrap()
+            history_page_response("session", page, false, false, &|| false).unwrap()
         }
         fn next(
             &self,
@@ -2268,7 +2295,7 @@ mod bounded_history_response_tests {
                 &|| false,
             )
             .unwrap();
-            history_page_response("session", page, true, &|| false).unwrap()
+            history_page_response("session", page, true, false, &|| false).unwrap()
         }
     }
     impl Drop for RecordFixture {
@@ -2418,7 +2445,7 @@ mod bounded_history_response_tests {
             &|| false,
         )
         .unwrap();
-        let response = history_page_response("alias", page, false, &|| false).unwrap();
+        let response = history_page_response("alias", page, false, false, &|| false).unwrap();
         assert_eq!(response.entries.len(), 3);
         assert!(
             matches!(&response.entries[0].frame,ChatFrame::Note {update} if update["update"]["content"][0]["newText"]=="new")
@@ -2464,7 +2491,7 @@ mod bounded_history_response_tests {
             &|| false,
         )
         .unwrap();
-        let response = history_page_response("view", page, false, &|| false).unwrap();
+        let response = history_page_response("view", page, false, false, &|| false).unwrap();
         assert!(response.entries.is_empty());
         assert_eq!(response.references.len(), 1);
         assert_eq!(
