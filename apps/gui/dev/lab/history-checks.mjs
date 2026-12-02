@@ -39,8 +39,14 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   await bottom.click();await page.waitForFunction(()=>{const e=document.querySelector('[data-chat-scroll]');return e&&Math.abs(e.scrollHeight-e.clientHeight-e.scrollTop)<2&&e.textContent.includes('第240轮');});
   atLatest={...await geometry(),io:await stats()};assert.equal(await bottom.count(),0);assert(atLatest.items<=512);
   await checkMessageActions(page,context,{mobile,engine,report,name});
-  if(mobile) assert.equal(await page.locator('[data-chat-turn-index]').isVisible(),false);
-  else await checkTurnRail(page,{report,name});
+  if(mobile){
+   const tick=page.locator('[data-turn-index-entry]').last();
+   await tick.tap();
+   const preview=page.locator('[data-turn-preview-jump]:visible');
+   const prompt=await preview.locator('span').first().innerText();
+   await preview.tap();
+   await page.locator('[data-said][data-turn-flash]').filter({hasText:prompt}).waitFor();
+  } else await checkTurnRail(page,{report,name});
  }catch(error){errors.push(String(error));await writeFile(path.join(report,name+'-body.txt'),(await page.locator('body').innerText()).slice(0,20000));}
  finally{await page.screenshot({path:path.join(report,name+'.png')});await writeFile(path.join(report,name+'-diagnosis.json'),JSON.stringify({fill,read,atLatest,current:await geometry().catch(()=>null),io:await stats().catch(()=>null),errors},null,2));await context.close();}
  return {name,fill,read,atLatest,errors};
