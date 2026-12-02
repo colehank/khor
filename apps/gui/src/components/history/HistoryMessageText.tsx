@@ -32,7 +32,7 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => () => { held.current?.release(); }, []);
+  useEffect(() => () => { held.current?.release(); held.current = undefined; }, []);
   useEffect(() => {
     if (!visible) {
       held.current?.release(); held.current = undefined;

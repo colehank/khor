@@ -1,6 +1,6 @@
 //! Actual MessagePack shapes exchanged with a pre-index owner/client.
 use crate::{
-    adaptor::transcript_page::{self, Cursor, PreparedRead},
+    adaptor::transcript_page::{self, PreparedRead},
     proto::{decode, encode},
     session_content::{
         ContentReference, ReadBinding,
@@ -18,9 +18,33 @@ enum LegacyAction {
     Window {
         binding: ReadBinding,
         request: String,
-        cursor: Option<Cursor>,
+        cursor: Option<LegacyCursor>,
         newer: bool,
     },
+}
+// Keep the pre-index cursor schema independent from the current Cursor. An
+// unknown trailing field in a positional MessagePack struct is not equivalent
+// to an unknown key in a struct encoded as a map.
+#[derive(Serialize, Deserialize)]
+struct LegacyCursor {
+    source: String,
+    file: String,
+    len: u64,
+    modified: (u64, u32),
+    position: LegacyPosition,
+    pending: Option<LegacyPending>,
+    waiting_for_append: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct LegacyPosition {
+    start: u64,
+    end: u64,
+    item: usize,
+}
+#[derive(Serialize, Deserialize)]
+struct LegacyPending {
+    start: u64,
+    missing_start: bool,
 }
 #[derive(Serialize, Deserialize)]
 enum LegacyReply {
@@ -154,4 +178,88 @@ fn indexed_replies_require_an_opted_in_acp_request_for_the_same_source() {
             .validate_for(&request(&native, true))
             .is_err()
     );
+}
+
+#[test]
+fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
+    let acp = binding(ObservationNamespace::Acp);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal");
+    let mut writer = File::create(&path).unwrap();
+    for text in ["A", "B"] {
+        writeln!(
+            writer,
+            "{}",
+            serde_json::json!({
+                "kind":"update","turn":"t","notification":{"sessionId":"s","update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}
+                }}
+            })
+        )
+        .unwrap();
+    }
+    let source = acp.source_id();
+    let cursor = transcript_page::messages::prepare(
+        root.path(),
+        &mut File::open(&path).unwrap(),
+        &source,
+        None,
+        false,
+        &|| false,
+    )
+    .unwrap()
+    .unwrap()
+    .into_page(&source, None, false, &|| false)
+    .unwrap()
+    .newer;
+    let expected = serde_json::to_value(&cursor).unwrap();
+    assert_eq!(expected["logical_tail_start"].as_u64(), Some(0));
+
+    let request = Action::Window {
+        binding: acp,
+        request: "a".repeat(32),
+        cursor: Some(cursor),
+        newer: true,
+        messages: true,
+    };
+    let bytes = encode(&request).unwrap();
+    let upgraded: Action = decode(&bytes).unwrap();
+    let Action::Window {
+        cursor: Some(retained),
+        messages: true,
+        newer: true,
+        ..
+    } = upgraded
+    else {
+        panic!("indexed client lost its tail cursor");
+    };
+    assert_eq!(serde_json::to_value(&retained).unwrap(), expected);
+
+    let legacy: LegacyAction = decode(&bytes).unwrap();
+    let LegacyAction::Window {
+        cursor: Some(old),
+        newer: true,
+        ..
+    } = &legacy
+    else {
+        panic!("legacy owner lost its raw continuation");
+    };
+    let mut raw = expected;
+    raw.as_object_mut().unwrap().remove("logical_tail_start");
+    assert_eq!(serde_json::to_value(old).unwrap(), raw);
+    let upgraded: Action = decode(&encode(&legacy).unwrap()).unwrap();
+    let Action::Window {
+        cursor: Some(unmarked),
+        messages: false,
+        newer: true,
+        ..
+    } = upgraded
+    else {
+        panic!("upgraded owner rejected the legacy positional cursor");
+    };
+    let unmarked = serde_json::to_value(unmarked).unwrap();
+    assert!(unmarked["logical_tail_start"].is_null());
+    for (field, value) in raw.as_object().unwrap() {
+        assert_eq!(&unmarked[field], value);
+    }
 }

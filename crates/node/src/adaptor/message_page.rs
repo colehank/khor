@@ -63,7 +63,19 @@ pub(crate) fn prepare(
     } else {
         cursor.map_or(observation.len, |c| c.len)
     };
-    let index = match message_store::page(root, source, file, boundary, forward, limit, cancelled) {
+    // Growing into a second transport block also changes the first block's
+    // metadata: both now belong to one seekable message. Reissue that block
+    // even if its bytes fit exactly before the previously observed EOF.
+    let previous_block = cursor
+        .filter(|c| forward && observation.len > c.len)
+        .and_then(|c| c.logical_tail_start)
+        .map(|start| Position {
+            start,
+            end: start,
+            item: 0,
+        });
+    let from = previous_block.as_ref().or(boundary);
+    let index = match message_store::page(root, source, file, from, forward, limit, cancelled) {
         Ok(index) => index,
         Err(message_store::PageError::CacheUnavailable(_)) => return Ok(None),
         Err(message_store::PageError::Read(error)) => return Err(error),
@@ -72,6 +84,16 @@ pub(crate) fn prepare(
         return Ok(None);
     }
     let mut rows = index.records;
+    if let Some(pos) = boundary.filter(|_| previous_block.is_some()) {
+        rows.retain(|row| {
+            row.end > pos.start
+                || (row.end == pos.start
+                    && row
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.message_end > pos.start))
+        });
+    }
     if !forward {
         rows.reverse();
     }
@@ -229,7 +251,12 @@ impl MessageRead {
                         // Only the tail follower can replace an already-visible
                         // block. An exact attach fence must exclude the prefix.
                         row.start < pos.start
-                            && row.end > pos.start
+                            && (row.end > pos.start
+                                || (row.end == pos.start
+                                    && row
+                                        .message
+                                        .as_ref()
+                                        .is_some_and(|range| range.end > pos.start)))
                             && c.logical_tail_start == Some(row.start)
                             && c.pending.is_none()
                             && pos.start == pos.end

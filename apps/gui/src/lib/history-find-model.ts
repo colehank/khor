@@ -233,9 +233,10 @@ export function historyFindBatch(raw: FindQuery) {
       const saved = matcher.checkpoint();
       const result = matcher.feed(text.slice(offset), 1);
       const entry = items[item].historyEntries[0];
+      const message = items[item].message?.range;
       const proposed = result.ranges.map(range => ({ before: page.newer,
         entry, part, ...range,
-        ...(items[item].message ? {message:items[item].message.range} : {}),
+        ...(message ? {message} : {}),
         complete: projection!.complete && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail), atTail,
         ...(plainHistoryText(items[item]) ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
           last:items[item].historyEntries.at(-1)!,ceiling,completeStart:true}} : {}),

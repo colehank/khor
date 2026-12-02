@@ -254,8 +254,12 @@ fn oversized_tool_output_keeps_an_exact_chunk_readable_reference() {
 
     // A bookmark issued by an old owner can also sit in the middle of
     // this giant raw record. The first page after upgrade must join that cut.
-    let legacy = log.raw(None, false);
-    let fragment = &legacy.references[0];
+    let tail = log.raw(None, false);
+    let legacy = log.raw(Some(tail.older.as_ref().unwrap()), false);
+    let fragment = legacy
+        .references
+        .first()
+        .expect("raw page inside the giant tool");
     let cut = legacy.cursor_before(Position {
         start: fragment.range.start,
         end: fragment.range.end,
@@ -280,4 +284,60 @@ fn a_tail_refresh_cannot_be_replayed_as_the_suffix_after_an_attach_fence() {
         .expect("active tail refresh");
     refresh.validate_request(Some(&tail.newer), true).unwrap();
     assert!(refresh.validate_request(Some(&cut), true).is_err());
+}
+
+#[test]
+fn empty_indexed_polls_preserve_raw_tail_and_unterminated_record_continuations() {
+    for waiting_for_newline in [false, true] {
+        let mut log = Journal::new();
+        log.append(&chunk("A"));
+        let cutoff = log.append(&chunk("B"));
+        if waiting_for_newline {
+            serde_json::to_writer(&mut log.writer, &chunk("C")).unwrap();
+        }
+        let raw = log.raw(None, false);
+        assert_eq!(texts(&raw), ["A", "B"]);
+        if waiting_for_newline {
+            assert!(raw.newer.waiting_for_append);
+            assert_eq!(raw.newer.position.start, cutoff);
+        }
+
+        let idle = log.indexed(Some(&raw.newer), true);
+        assert!(idle.events.is_empty());
+        if waiting_for_newline {
+            log.writer.write_all(b"\n").unwrap();
+        } else {
+            log.append(&chunk("C"));
+        }
+        assert!(
+            log.prepare(Some(&idle.newer), true).is_none(),
+            "the legacy reader still needs only the raw suffix"
+        );
+        let suffix = log.window(&idle.newer, true);
+        assert_eq!(texts(&suffix), ["C"]);
+        assert_eq!(suffix.events[0].position.start, cutoff);
+        assert!(log.window(&suffix.newer, true).events.is_empty());
+    }
+}
+
+#[test]
+fn a_tail_marker_for_an_earlier_text_block_cannot_replace_the_current_block() {
+    let mut log = Journal::new();
+    log.append(&chunk("earlier"));
+    log.append(&json!({"kind":"prompt","turn":"one","text":"next","images":[],"files":[]}));
+    let start = log.writer.stream_position().unwrap();
+    log.append(&chunk("A"));
+    log.append(&chunk("B"));
+    let tail = log.indexed(None, false);
+    let mut stale = serde_json::to_value(&tail.newer).unwrap();
+    assert_eq!(stale["logical_tail_start"].as_u64(), Some(start));
+    stale["logical_tail_start"] = 0.into();
+    let stale: Cursor = serde_json::from_value(stale).unwrap();
+    log.append(&chunk("C"));
+
+    let refresh = log.prepare(Some(&tail.newer), true).unwrap();
+    refresh.validate_request(Some(&tail.newer), true).unwrap();
+    assert!(refresh.validate_request(Some(&stale), true).is_err());
+    assert_eq!(texts(&log.window(&tail.newer, true)), ["ABC"]);
+    assert_eq!(texts(&log.window(&stale, true)), ["C"]);
 }
