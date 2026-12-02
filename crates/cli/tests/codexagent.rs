@@ -133,8 +133,16 @@ for line in sys.stdin:
         tid = f"turn-{turn_no}"
         open("fake.turn", "w").write(json.dumps(m["params"]))
         text = m["params"]["input"][0]["text"]
+        if text == "reject-start":
+            emit({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32003, "message": "public start problem", "data": {"debug":"private details"}}})
+            continue
         emit({"jsonrpc": "2.0", "id": m["id"], "result": {"turn": {"id": tid}}})
         note("turn/started", {"threadId": SID, "turn": {"id": tid}})
+        if text == "terminal-error":
+            note("warning", {"threadId":SID, "message":"public warning"})
+            note("error", {"threadId":SID,"turnId":tid,"willRetry":False,"error":{"message":"public terminal failure","additionalDetails":"private details"}})
+            note("turn/completed", {"threadId": SID, "turn": {"id": tid, "status": "failed", "error":{"message":"public terminal failure","additionalDetails":"private details"}}})
+            continue
         if "hang" in text:
             # Ends only when the client's stop arrives as turn/interrupt.
             for line in sys.stdin:
@@ -384,6 +392,29 @@ for line in sys.stdin:
         handle.set_mode("bypassPermissions").await.is_err(),
         "claude's ids are not codex's"
     );
+
+    for (prompt, expected) in [
+        ("reject-start", "public start problem"),
+        ("terminal-error", "public terminal failure"),
+    ] {
+        let error = handle
+            .prompt(prompt)
+            .await
+            .expect_err("provider failure must not become an ACP refusal");
+        assert!(
+            error.contains(expected) && !error.contains("private details"),
+            "{error}"
+        );
+    }
+    consumed_prefix(&handle, &drain).await;
+    {
+        let facts = notes.lock().unwrap().join("\n");
+        assert!(facts.contains("public warning") && facts.contains(r#""sessionUpdate":"notice""#));
+        assert!(
+            !facts.contains("public terminal failure"),
+            "the failure already reached the prompt caller"
+        );
+    }
 
     // The approval round-trip: the server request surfaces as an ACP
     // ask, and the answer lands on codex's own JSON-RPC id as accept.

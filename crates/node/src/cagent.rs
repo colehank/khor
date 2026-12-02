@@ -900,9 +900,13 @@ pub fn replayed(u: crate::adaptor::claude::Utterance) -> Option<SessionUpdate> {
         Utterance::User(t) => Some(SessionUpdate::UserMessageChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new(t)),
         ))),
-        Utterance::Agent(t) => Some(SessionUpdate::AgentMessageChunk(ContentChunk::new(
-            ContentBlock::Text(TextContent::new(t)),
-        ))),
+        // ACP notices are live-only. The portable session/load path can
+        // retain a native recording's public diagnostic as a text message.
+        Utterance::Agent(t) | Utterance::Diagnostic { text: t, .. } => {
+            Some(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text(TextContent::new(t)),
+            )))
+        }
         Utterance::Thought(t) => Some(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new(t)),
         ))),

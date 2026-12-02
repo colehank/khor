@@ -197,7 +197,9 @@ pub fn lines_of(text: &str) -> Vec<Line> {
                 text: result_line(&block),
             },
             // DSH does not produce Claude media blocks or Codex compaction items.
-            Utterance::Content { .. } | Utterance::Compaction(_) => continue,
+            Utterance::Content { .. } | Utterance::Compaction(_) | Utterance::Diagnostic { .. } => {
+                continue;
+            }
         };
         out.push(Line {
             who: line.who,

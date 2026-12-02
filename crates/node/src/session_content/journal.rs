@@ -1003,6 +1003,10 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             {
                 return vec![ContentEvent::Reference];
             }
+            // Older hosts recorded every session/update, including transient notices.
+            if notification["update"]["sessionUpdate"] == "notice" {
+                return vec![ContentEvent::LiveOnlyNotice];
+            }
             // This outer turn is written by the journal only after a local
             // prompt is persisted. An optional agent echo is source detail,
             // rather than a second user input; keep its exact raw record.

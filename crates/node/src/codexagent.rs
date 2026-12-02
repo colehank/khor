@@ -128,7 +128,8 @@ struct Shim {
     session: Mutex<Option<String>>,
     /// The pending `session/prompt`, resolved when `turn/completed`
     /// arrives. One at a time (`cagent`'s reason).
-    turn: Mutex<Option<oneshot::Sender<StopReason>>>,
+    turn: Mutex<Option<oneshot::Sender<Result<StopReason, String>>>>,
+    notices: AtomicBool,
     /// The running turn's id — `turn/interrupt` must name it.
     turn_id: Mutex<Option<String>>,
     /// A cancel was sent for the current turn; its completion, whatever
@@ -327,6 +328,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         child_pid: Mutex::new(None),
         session: Mutex::new(None),
         turn: Mutex::new(None),
+        notices: AtomicBool::new(false),
         turn_id: Mutex::new(None),
         interrupted: AtomicBool::new(false),
         history_required: AtomicBool::new(false),
@@ -338,6 +340,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
     });
     let s_new = shim.clone();
     let s_prompt = shim.clone();
+    let s_initialize = shim.clone();
     let s_load = shim.clone();
     let s_cancel = shim.clone();
     let s_mode = shim.clone();
@@ -349,6 +352,14 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         .name("khor-codexagent")
         .on_receive_request(
             async move |initialize: InitializeRequest, responder, _connection| {
+                s_initialize.notices.store(
+                    initialize
+                        .client_capabilities
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.notices.is_some()),
+                    Ordering::Release,
+                );
                 responder.respond(
                     InitializeResponse::new(initialize.protocol_version).agent_capabilities(
                         AgentCapabilities::new()
@@ -394,7 +405,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
             async move |prompt: PromptRequest, responder, connection| {
                 s_prompt.history_required.store(true, Ordering::SeqCst);
                 let input = turn_input(&prompt.prompt);
-                let (tx, rx) = oneshot::channel::<StopReason>();
+                let (tx, rx) = oneshot::channel();
                 {
                     let mut turn = s_prompt.turn.lock().unwrap();
                     if turn.is_some() {
@@ -441,13 +452,24 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                         }
                         Err(e) => {
                             if let Some(tx) = shim.turn.lock().unwrap().take() {
-                                let _ = tx.send(StopReason::Refusal);
+                                let _ = tx.send(Err(e));
                             }
-                            let _ = e;
                         }
                     }
-                    let reason = rx.await.unwrap_or(StopReason::Cancelled);
-                    responder.respond(PromptResponse::new(reason))
+                    match rx.await {
+                        Ok(Ok(reason)) => responder.respond(PromptResponse::new(reason)),
+                        Ok(Err(detail)) => {
+                            responder.respond_with_error(agent_client_protocol::Error::new(
+                                i32::from(
+                                    agent_client_protocol::schema::v1::ErrorCode::InternalError,
+                                ),
+                                detail,
+                            ))
+                        }
+                        Err(_) => responder.respond_with_internal_error(
+                            msg::codexagent_bad_answer("turn/completed"),
+                        ),
+                    }
                 })
             },
             agent_client_protocol::on_receive_request!(),
@@ -877,10 +899,11 @@ async fn drain(
     conn: &ConnectionTo<Client>,
 ) {
     let mut updates = updates::Updates::default();
+    let mut reported_error: Option<(String, String)> = None;
     while let Some(f) = frames.recv().await {
         if f.get("khor_child_gone").is_some() {
             if let Some(tx) = shim.turn.lock().unwrap().take() {
-                let _ = tx.send(StopReason::Refusal);
+                let _ = tx.send(Err(msg::codexagent_bad_answer("turn/completed")));
             }
             break;
         }
@@ -899,16 +922,56 @@ async fn drain(
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 answer_permission(&shim, conn, &sid, &f).await;
             }
+            "warning" | "error" => {
+                let params = &f["params"];
+                let text = if method == "warning" {
+                    &params["message"]
+                } else {
+                    &params["error"]["message"]
+                };
+                if let Some(text) = text.as_str().filter(|s| !s.trim().is_empty()) {
+                    if method == "error" && params["willRetry"] == false {
+                        // The same terminal error may also arrive in turn/completed.
+                        // Its turn ID lets us use the earlier text exactly once.
+                        if let Some(id) = params["turnId"].as_str().filter(|s| !s.is_empty()) {
+                            reported_error = Some((id.to_owned(), text.to_owned()));
+                        }
+                    } else if method == "warning" || params["willRetry"] == true {
+                        use agent_client_protocol::schema::v1::{
+                            ContentChunk, Notice, NoticeSeverity, TextContent,
+                        };
+                        let update = if shim.notices.load(Ordering::Acquire) {
+                            SessionUpdate::Notice(Notice::new(NoticeSeverity::Warning, text))
+                        } else {
+                            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                                TextContent::new(text),
+                            )))
+                        };
+                        let _ =
+                            conn.send_notification(SessionNotification::new(sid.clone(), update));
+                    }
+                }
+            }
             "turn/completed" => {
-                let status = f["params"]["turn"]["status"].as_str().unwrap_or("");
-                let reason =
-                    if shim.interrupted.swap(false, Ordering::SeqCst) || status == "interrupted" {
-                        StopReason::Cancelled
-                    } else if status == "completed" {
-                        StopReason::EndTurn
-                    } else {
-                        StopReason::Refusal
-                    };
+                let turn = &f["params"]["turn"];
+                let prior = reported_error
+                    .take()
+                    .filter(|(id, _)| turn["id"].as_str() == Some(id.as_str()));
+                let status = turn["status"].as_str();
+                let reason = if shim.interrupted.swap(false, Ordering::SeqCst)
+                    || status == Some("interrupted")
+                {
+                    Ok(StopReason::Cancelled)
+                } else if status == Some("completed") {
+                    Ok(StopReason::EndTurn)
+                } else {
+                    Err(turn["error"]["message"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| prior.map(|(_, text)| text))
+                        .unwrap_or_else(|| msg::codexagent_bad_answer("turn/completed")))
+                };
                 *shim.turn_id.lock().unwrap() = None;
                 if let Some(tx) = shim.turn.lock().unwrap().take() {
                     let _ = tx.send(reason);

@@ -49,6 +49,12 @@ GUI 与受托管终端的原生子进程使用同一解析结果。
   线程，便于安全转回 GUI。通过有时限的 `--help` 探测能力；普通用户终端命令不变。
 - 转为终端只支持有已知原生 CLI 和原生记录的会话。通用 ACP 代理不因此自动获得 TUI 入口。
 
+## 会话诊断
+
+Codex 原生历史中的公开错误和警告按记录顺序显示，保留来源位置与时间。失败轮次从 `error.message` 取正文。结构化元数据留在来源文件。同一文案可以出现在多个轮次，每次都保留。助手明确返回的拒绝正文按助手消息显示。
+
+ACP `session/prompt` 失败通过 JSON-RPC error 传回公开原因。Codex 适配器在收到完成或取消结果时分别返回 `end_turn` 或 `cancelled`。支持 `session.notices` 的客户端通过实时 `notice` 收到警告，Khor 只在当前连接显示。通过 ACP 加载 Codex 原生历史时，已记录的诊断以标准文本消息传给客户端。[ACP 提示轮次与会话更新](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+
 ## 验证
 
 常规门：
