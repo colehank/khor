@@ -19,11 +19,16 @@ pub enum Action {
         binding: ReadBinding,
         request: String,
     },
+    // A named map lets pre-index owners ignore the added option and return
+    // their ordinary raw window. New owners also accept the old positional form.
+    #[serde(serialize_with = "serialize_window")]
     Window {
         binding: ReadBinding,
         request: String,
         cursor: Option<Cursor>,
         newer: bool,
+        #[serde(default)]
+        messages: bool,
     },
     Record {
         binding: ReadBinding,
@@ -36,6 +41,29 @@ pub enum Action {
         request: String,
     },
 }
+fn serialize_window<S: serde::Serializer>(
+    binding: &ReadBinding,
+    request: &str,
+    cursor: &Option<Cursor>,
+    newer: &bool,
+    messages: &bool,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut fields = serializer.serialize_map(Some(if *messages { 5 } else { 4 }))?;
+    fields.serialize_entry("binding", binding)?;
+    fields.serialize_entry("request", request)?;
+    // Named cursor fields also allow legacy owners to ignore the optional
+    // proof that this reader already received an indexed tail block.
+    let cursor = serde_json::to_value(cursor).map_err(serde::ser::Error::custom)?;
+    fields.serialize_entry("cursor", &cursor)?;
+    fields.serialize_entry("newer", newer)?;
+    if *messages {
+        fields.serialize_entry("messages", messages)?;
+    }
+    fields.end()
+}
+
 impl Action {
     pub fn home(&self) -> DeviceId {
         match self {
@@ -60,6 +88,7 @@ impl Action {
                 request,
                 cursor,
                 newer,
+                ..
             } => {
                 binding.validate()?;
                 super::requests::validate_token(request)?;
@@ -124,13 +153,23 @@ pub enum Resolution {
 pub enum Reply {
     Resolved(Resolution),
     Accepted,
-    Window { source: String, read: PreparedRead },
-    Record { source: String, chunk: RecordChunk },
+    Window {
+        source: String,
+        read: PreparedRead,
+    },
+    Record {
+        source: String,
+        chunk: RecordChunk,
+    },
+    Messages {
+        source: String,
+        read: crate::adaptor::transcript_page::messages::MessageRead,
+    },
 }
 impl Reply {
     pub(crate) fn wire_limit(&self) -> usize {
         match self {
-            Self::Window { .. } | Self::Record { .. } => READ_WIRE_BYTES,
+            Self::Window { .. } | Self::Messages { .. } | Self::Record { .. } => READ_WIRE_BYTES,
             _ => METADATA_WIRE_BYTES,
         }
     }
@@ -165,6 +204,20 @@ impl Reply {
                 if source != &binding.source_id() {
                     return Err("history window belongs to another content binding".into());
                 }
+                read.validate_request(cursor.as_ref(), *newer)
+            }
+            (
+                Self::Messages { source, read },
+                Action::Window {
+                    binding,
+                    cursor,
+                    newer,
+                    messages: true,
+                    ..
+                },
+            ) if source == &binding.source_id()
+                && binding.reference().namespace == khor_core::ObservationNamespace::Acp =>
+            {
                 read.validate_request(cursor.as_ref(), *newer)
             }
             (
@@ -215,6 +268,11 @@ impl Reply {
             }
             Self::Resolved(Resolution::Unavailable(_)) | Self::Accepted => METADATA_WIRE_BYTES,
             Self::Window { source, read } => {
+                source_id(source)?;
+                read.validate()?;
+                READ_WIRE_BYTES
+            }
+            Self::Messages { source, read } => {
                 source_id(source)?;
                 read.validate()?;
                 READ_WIRE_BYTES
@@ -304,6 +362,7 @@ pub(crate) fn execute_here(
             binding,
             cursor,
             newer,
+            messages,
             ..
         } => {
             let source_id = binding.source_id();
@@ -317,6 +376,25 @@ pub(crate) fn execute_here(
             let source = open_source(root, home, &binding)?;
             request.check()?;
             let (mut file, _) = source.open().map_err(|error| error.to_string())?;
+            let stopped = || request.flag().load(std::sync::atomic::Ordering::Acquire);
+            if messages && matches!(source, super::ContentSource::Journal(_)) {
+                if let Some(read) = crate::adaptor::transcript_page::messages::prepare(
+                    root,
+                    &mut file,
+                    &source_id,
+                    cursor.as_ref(),
+                    newer,
+                    &stopped,
+                )? {
+                    let reply = Reply::Messages {
+                        source: source_id,
+                        read,
+                    };
+                    request.check()?;
+                    reply.validate()?;
+                    return Ok(reply);
+                }
+            }
             let read = crate::adaptor::transcript_page::prepare_read(
                 &mut file,
                 &source_id,
@@ -553,36 +631,62 @@ impl crate::Node {
         cursor: Option<Cursor>,
         newer: bool,
     ) -> Result<crate::adaptor::transcript_page::Page<super::ContentEvent>, String> {
+        self.read_page(request, cursor, newer, false).await
+    }
+    /// GUI history uses indexed messages for ACP journals. Native transcripts and
+    /// pre-index peers continue through the same validated raw-page parser.
+    pub async fn content_message_page(
+        &self,
+        request: &std::sync::Arc<ClientRead>,
+        cursor: Option<Cursor>,
+        newer: bool,
+    ) -> Result<crate::adaptor::transcript_page::Page<super::ContentEvent>, String> {
+        let messages =
+            request.binding.reference().namespace == khor_core::ObservationNamespace::Acp;
+        self.read_page(request, cursor, newer, messages).await
+    }
+    async fn read_page(
+        &self,
+        request: &std::sync::Arc<ClientRead>,
+        cursor: Option<Cursor>,
+        newer: bool,
+        messages: bool,
+    ) -> Result<crate::adaptor::transcript_page::Page<super::ContentEvent>, String> {
         request.check_node(self)?;
         let action = Action::Window {
             binding: request.binding.clone(),
             request: request.token.clone(),
             cursor: cursor.clone(),
             newer,
+            messages,
         };
         let reply = self.content_read(action.clone()).await?;
         request.check()?;
         reply.validate_for(&action)?;
-        let Reply::Window { source, read } = reply else {
-            return Err("content reader expected a history window".into());
-        };
         let parse = request.binding.reference().parser()?;
         let request = request.clone();
         tokio::task::spawn_blocking(move || {
             request.check()?;
-            let page = crate::adaptor::transcript_page::parse_prepared(
-                read,
-                &source,
-                cursor.as_ref(),
-                newer,
-                parse,
-                &|| {
-                    request
-                        .request
-                        .flag()
-                        .load(std::sync::atomic::Ordering::Acquire)
-                },
-            )?;
+            let stopped = || {
+                request
+                    .request
+                    .flag()
+                    .load(std::sync::atomic::Ordering::Acquire)
+            };
+            let page = match reply {
+                Reply::Window { source, read } => crate::adaptor::transcript_page::parse_prepared(
+                    read,
+                    &source,
+                    cursor.as_ref(),
+                    newer,
+                    parse,
+                    &stopped,
+                )?,
+                Reply::Messages { source, read } => {
+                    read.into_page(&source, cursor.as_ref(), newer, &stopped)?
+                }
+                _ => return Err("content reader expected a history window".into()),
+            };
             request.check()?;
             // Keep output and owner together if the waiting caller is dropped.
             Ok((page, request))

@@ -1238,8 +1238,28 @@ pub struct HistoryEntry {
     pub starts_message: bool,
     /// Exact parser-produced record provenance; scaffold projections have none.
     pub record: Option<HistoryRecordRef>,
+    /// End of the source bytes already represented by a folded block.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_end: Option<u64>,
+    /// Physical coverage for a semantic message split over multiple transport blocks.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<HistoryMessageRange>,
     pub key: String,
     pub frame: ChatFrame,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct HistoryMessageRange {
+    #[ts(type = "number")]
+    pub start: u64,
+    #[ts(type = "number")]
+    pub end: u64,
+    #[ts(type = "number")]
+    pub block_end: u64,
+    pub cursor: String,
 }
 
 #[derive(Serialize, TS)]
@@ -1401,6 +1421,8 @@ fn body_projection_response(
             // A checked byte selection and caller-built scaffold do not prove
             // physical JSONL boundaries; the raw lexer must establish those.
             record: None,
+            message: None,
+            source_end: None,
             frame: ChatFrame::Note { update },
         };
         let Ok(size) = encoded_size(&entry) else {
@@ -1503,7 +1525,7 @@ pub async fn history_page(
         .transpose()
         .map_err(|error| format!("invalid history cursor: {error}"))?;
     let node = content_node(root, Some(request.clone())).await?;
-    let page = node.content_page(&request, cursor, newer).await?;
+    let page = node.content_message_page(&request, cursor, newer).await?;
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
         request.check()?;
@@ -1604,7 +1626,26 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             ContentEvent::Reference | ContentEvent::LocalUserEcho => None,
         };
         let entry = if let Some(frame) = frame {
+            let message = page
+                .message_block(event.position.start)
+                .map(|(range, block_end)| {
+                    let first = khor_node::adaptor::transcript_page::Position {
+                        start: range.start,
+                        end: range.start,
+                        item: 0,
+                    };
+                    Ok::<_, String>(HistoryMessageRange {
+                        start: range.start,
+                        end: range.end,
+                        block_end,
+                        cursor: serde_json::to_string(&page.cursor_before(first))
+                            .map_err(|e| e.to_string())?,
+                    })
+                })
+                .transpose()?;
             Some(HistoryEntry {
+                source_end: page.folded_end(&event.position),
+                message,
                 at_ms: event.at_ms,
                 key: format!("{}:{}", event.position.start, event.position.item),
                 starts_message,

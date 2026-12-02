@@ -25,6 +25,8 @@ tempfile = "3"
 serde.workspace = true
 ts-rs = "10"
 serde_json.workspace = true
+# Owner-local, rebuildable ACP history projection. Bundle SQLite for all hosts.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "fallible_uint"] }
 toml_edit = "0.22.27"
 rmp-serde.workspace = true
 base64.workspace = true

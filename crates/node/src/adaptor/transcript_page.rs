@@ -9,6 +9,9 @@ use super::{
     transcript_window::{self, Record},
 };
 
+#[path = "message_page.rs"]
+pub(crate) mod messages;
+
 pub const EVENT_LIMIT: usize = 128;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -20,6 +23,9 @@ pub struct Cursor {
     position: Position,
     pending: Option<PendingRecord>,
     waiting_for_append: bool,
+    /// An indexed tail poll can refresh exactly the block it already delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logical_tail_start: Option<u64>,
 }
 
 impl Cursor {
@@ -45,6 +51,7 @@ impl Cursor {
             },
             pending: None,
             waiting_for_append: false,
+            logical_tail_start: None,
             ..self.clone()
         })
     }
@@ -84,9 +91,25 @@ pub struct Page<T = Utterance> {
     pub newer: Cursor,
     pub has_more: bool,
     origin: Cursor,
+    // Folded blocks retain their physical end for cursor_after. Large messages
+    // additionally carry the extent needed to seek all their transport blocks.
+    message_blocks: std::collections::BTreeMap<u64, (Option<Range<u64>>, u64)>,
 }
 
 impl<T> Page<T> {
+    /// Last source byte (exclusive) covered by a folded ACP block. The record
+    /// cursor itself continues to refer to exactly one original JSONL entry.
+    pub fn folded_end(&self, position: &Position) -> Option<u64> {
+        self.message_blocks
+            .get(&position.start)
+            .map(|(_, end)| *end)
+            .filter(|end| *end > position.end)
+    }
+    pub fn message_block(&self, start: u64) -> Option<(&Range<u64>, u64)> {
+        self.message_blocks
+            .get(&start)
+            .and_then(|(range, end)| range.as_ref().map(|range| (range, *end)))
+    }
     pub fn cursor_before(&self, position: Position) -> Cursor {
         Cursor {
             position,
@@ -94,7 +117,15 @@ impl<T> Page<T> {
         }
     }
     pub fn cursor_after(&self, mut position: Position) -> Cursor {
-        position.item += 1;
+        if let Some((_, end)) = self.message_blocks.get(&position.start) {
+            position = Position {
+                start: *end,
+                end: *end,
+                item: 0,
+            };
+        } else {
+            position.item += 1;
+        }
         Cursor {
             position,
             ..self.origin.clone()
@@ -104,10 +135,10 @@ impl<T> Page<T> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileVersion {
-    file: String,
-    len: u64,
-    modified: (u64, u32),
+pub(crate) struct FileVersion {
+    pub(crate) file: String,
+    pub(crate) len: u64,
+    pub(crate) modified: (u64, u32),
 }
 
 /// Capture only an already-published complete EOF. The writer and the
@@ -164,7 +195,7 @@ pub(crate) fn capture_eof(
 }
 
 impl FileVersion {
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let modified = metadata
             .modified()?
@@ -220,6 +251,7 @@ impl FileVersion {
             position,
             pending: None,
             waiting_for_append: false,
+            logical_tail_start: None,
         }
     }
 }
@@ -455,6 +487,7 @@ pub fn parse_prepared<T>(
                 newer: cursor.clone(),
                 has_more: false,
                 reset: false,
+                message_blocks: Default::default(),
                 origin: observation.cursor(
                     source,
                     Position {
@@ -653,6 +686,7 @@ fn parse_older<T>(
         reset,
         newer,
         has_more: false,
+        message_blocks: Default::default(),
         origin: observation.cursor(
             source,
             Position {
@@ -813,6 +847,7 @@ fn parse_forward<T>(
         has_more,
         reset: false,
         origin,
+        message_blocks: Default::default(),
     })
 }
 
