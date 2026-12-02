@@ -11,6 +11,8 @@ use super::{
 
 #[path = "message_page.rs"]
 pub(crate) mod messages;
+#[path = "native_window.rs"]
+pub(crate) mod native;
 
 pub const EVENT_LIMIT: usize = 128;
 

@@ -141,11 +141,8 @@ pub(super) fn projection_path(
     source_id: &str,
     acp: bool,
 ) -> Result<std::path::PathBuf> {
-    let dir = root.join(".khor/cache").join(if acp {
-        "acp-messages-v2"
-    } else {
-        "native-turns-v1"
-    });
+    let path = cache_file(root, source_id, acp);
+    let dir = path.parent().expect("cache path has a directory");
     let mut directory = fs::DirBuilder::new();
     directory.recursive(true);
     #[cfg(unix)]
@@ -156,10 +153,18 @@ pub(super) fn projection_path(
     directory
         .create(&dir)
         .map_err(|e| PageError::CacheUnavailable(e.to_string()))?;
-    Ok(dir.join(format!(
+    Ok(path)
+}
+pub(super) fn cache_file(root: &Path, source_id: &str, acp: bool) -> std::path::PathBuf {
+    let dir = root.join(".khor/cache").join(if acp {
+        "acp-messages-v2"
+    } else {
+        "native-turns-v1"
+    });
+    dir.join(format!(
         "{}.sqlite3",
         blake3::hash(source_id.as_bytes()).to_hex()
-    )))
+    ))
 }
 
 fn read_page(

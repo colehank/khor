@@ -172,6 +172,19 @@ impl Context {
         line: &str,
     ) -> Result<()> {
         let events = parse(line);
+        // Small complete records already go through the normal replay parser. Preserve a
+        // whole-source range for large known metadata so an arbitrary seek inside it
+        // never needs to find both distant record boundaries.
+        if events.is_empty()
+            && end - start >= crate::adaptor::transcript_window::INLINE_RECORD_BYTES as u64
+            && serde_json::from_str::<Value>(line)
+                .is_ok_and(|row| crate::adaptor::codex::is_replay_metadata(&row))
+        {
+            db.execute(
+                "INSERT INTO hidden_native_record VALUES(?1,?2)",
+                params![start, end],
+            )?;
+        }
         let at = if events.is_empty() {
             None
         } else {

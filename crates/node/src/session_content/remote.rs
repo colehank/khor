@@ -177,6 +177,10 @@ pub enum Reply {
         snapshot: Cursor,
         read: super::turn_directory::Directory,
     },
+    NativeWindow {
+        source: String,
+        read: crate::adaptor::transcript_page::native::NativeWindow,
+    },
     Messages {
         source: String,
         read: crate::adaptor::transcript_page::messages::MessageRead,
@@ -186,6 +190,7 @@ impl Reply {
     pub(crate) fn wire_limit(&self) -> usize {
         match self {
             Self::Window { .. }
+            | Self::NativeWindow { .. }
             | Self::Messages { .. }
             | Self::Turns { .. }
             | Self::Record { .. } => READ_WIRE_BYTES,
@@ -224,6 +229,19 @@ impl Reply {
                     return Err("history window belongs to another content binding".into());
                 }
                 read.validate_request(cursor.as_ref(), *newer)
+            }
+            (
+                Self::NativeWindow { source, read },
+                Action::Window {
+                    binding,
+                    cursor,
+                    newer,
+                    messages: true,
+                    directory: false,
+                    ..
+                },
+            ) if source == &binding.source_id() && is_native_codex(binding) => {
+                read.read.validate_request(cursor.as_ref(), *newer)
             }
             (
                 Self::Messages { source, read },
@@ -322,6 +340,11 @@ impl Reply {
                 read.validate(Some(snapshot))?;
                 READ_WIRE_BYTES
             }
+            Self::NativeWindow { source, read } => {
+                source_id(source)?;
+                read.validate()?;
+                READ_WIRE_BYTES
+            }
             Self::Messages { source, read } => {
                 source_id(source)?;
                 read.validate()?;
@@ -348,6 +371,10 @@ impl Reply {
         }
         Ok(())
     }
+}
+fn is_native_codex(binding: &ReadBinding) -> bool {
+    binding.reference().namespace == khor_core::ObservationNamespace::Native
+        && super::Provider::of(Some(&binding.reference().agent)) == Some(super::Provider::Codex)
 }
 fn source_id(source: &str) -> Result<(), String> {
     if source.is_empty() || source.len() > 128 {
@@ -480,6 +507,18 @@ pub(crate) fn execute_here(
                 &|| request.flag().load(std::sync::atomic::Ordering::Acquire),
             )?;
             request.check()?;
+            if messages && is_native_codex(&binding) {
+                let read = crate::adaptor::transcript_page::native::NativeWindow::prepare(
+                    root, &source_id, &mut file, read, &stopped,
+                )?;
+                let reply = Reply::NativeWindow {
+                    source: source_id,
+                    read,
+                };
+                request.check()?;
+                reply.validate()?;
+                return Ok(reply);
+            }
             Reply::Window {
                 source: source_id,
                 read,
@@ -718,8 +757,9 @@ impl crate::Node {
         cursor: Option<Cursor>,
         newer: bool,
     ) -> Result<crate::adaptor::transcript_page::Page<super::ContentEvent>, String> {
-        let messages =
-            request.binding.reference().namespace == khor_core::ObservationNamespace::Acp;
+        let messages = request.binding.reference().namespace
+            == khor_core::ObservationNamespace::Acp
+            || is_native_codex(&request.binding);
         self.read_page(request, cursor, newer, messages).await
     }
     async fn read_page(
@@ -752,6 +792,18 @@ impl crate::Node {
                     .load(std::sync::atomic::Ordering::Acquire)
             };
             let page = match reply {
+                Reply::NativeWindow { source, read } => {
+                    read.into_page(&source, cursor.as_ref(), newer, parse, &stopped)?
+                }
+                Reply::Window { source, read } if messages && is_native_codex(&request.binding) => {
+                    crate::adaptor::transcript_page::native::NativeWindow::legacy(read).into_page(
+                        &source,
+                        cursor.as_ref(),
+                        newer,
+                        parse,
+                        &stopped,
+                    )?
+                }
                 Reply::Window { source, read } => crate::adaptor::transcript_page::parse_prepared(
                     read,
                     &source,

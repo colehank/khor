@@ -22,6 +22,7 @@ const PREVIEW: usize = 160;
 const REPLY: usize = 240;
 const BATCH: u64 = 2 * 1024 * 1024;
 const SCHEMA:&str = "
+CREATE TABLE IF NOT EXISTS hidden_native_record(start INTEGER PRIMARY KEY,end INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS turn_index_state(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),file TEXT NOT NULL,mtime TEXT NOT NULL,
  observed INTEGER NOT NULL,complete INTEGER NOT NULL,signature BLOB NOT NULL,context TEXT NOT NULL,limited INTEGER
@@ -316,7 +317,7 @@ fn build(
         }
         if cp.is_none() {
             tx.execute_batch(
-                "DELETE FROM turns; DELETE FROM turn_preview; DELETE FROM turn_reply",
+                "DELETE FROM turns; DELETE FROM turn_preview; DELETE FROM turn_reply; DELETE FROM hidden_native_record",
             )?;
         }
         let start = cp.as_ref().map_or(0, |p| p.complete);
@@ -366,4 +367,51 @@ fn build(
             return Ok(());
         }
     }
+}
+
+/// The turn index already passes over the source. Consult only committed facts from the
+/// same file generation. Old/non-writable caches and a busy writer do not delay history.
+pub(crate) fn hidden_records(
+    root: &Path,
+    source: &str,
+    file: &mut File,
+    version: &FileVersion,
+    candidates: &[std::ops::Range<u64>],
+) -> Vec<std::ops::Range<u64>> {
+    fn lookup(
+        root: &Path,
+        source: &str,
+        file: &mut File,
+        version: &FileVersion,
+        candidates: &[std::ops::Range<u64>],
+    ) -> Result<Vec<std::ops::Range<u64>>> {
+        let path = message_store::cache_file(root, source, false);
+        let mut conn =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(Duration::ZERO)?;
+        let tx = conn.transaction()?;
+        let Some(cp) = checkpoint(&tx, file, version)? else {
+            return Ok(Vec::new());
+        };
+        let mut stmt=tx.prepare("SELECT start,end FROM hidden_native_record WHERE start<=?1 ORDER BY start DESC LIMIT 1")?;
+        let mut ranges = Vec::new();
+        for candidate in candidates {
+            if candidate.end > cp.complete {
+                continue;
+            }
+            let row = stmt
+                .query_row([candidate.start], |r| {
+                    Ok(r.get::<_, u64>(0)?..r.get::<_, u64>(1)?)
+                })
+                .optional()?;
+            if let Some(range) =
+                row.filter(|range| range.end >= candidate.end && range.end <= cp.complete)
+            {
+                ranges.push(range);
+            }
+        }
+        Ok(ranges)
+    }
+    // This sparse cache is an optimization; rows without a proof are left readable.
+    lookup(root, source, file, version, candidates).unwrap_or_default()
 }
