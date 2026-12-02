@@ -49,7 +49,7 @@ import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-fil
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
-import { word } from "@/words";
+import { SessionStatusLine } from "@/components/ai-elements/SessionStatusLine";
 import { imeKey } from "@/lib/ime";
 import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
@@ -64,7 +64,7 @@ import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
-import { completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
+import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
 import {historyRecordSlots} from '@/lib/history-record-presentation';
 import {useRecordTools,recordToolKey} from '@/hooks/use-record-tools';
@@ -98,7 +98,7 @@ type Item = (
           is not the same as "still asking". */
       answer: string | null;
     }
-  | { who: "sys"; text: string }
+  | SessionDiagnostic
   | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
 
 /** Canonical pages own all body content. Live paint holds only current
@@ -582,15 +582,14 @@ function eat(out: Item[], frame: ChatFrame, paintUser: boolean): boolean {
         ? gui.chat_refused_turn_in_flight
         : frame.why === "setting-refused"
           ? gui.chat_refused_setting
-          : gui.chat_refused_no_turn;
+          : frame.why === "no-turn" ? gui.chat_refused_no_turn : frame.why;
     out.push({ who: "sys", text: said });
     return true;
   }
   if (frame.kind === "turn") {
     // 中断 gets a line; the calm endings are the list row's to say.
-    if (frame.stop !== "EndTurn" && frame.stop !== "Cancelled") {
-      out.push({ who: "sys", text: word("errored") });
-    }
+    const diagnostic = turnDiagnostic(frame.stop);
+    if (diagnostic) out.push(diagnostic);
     // The seal stops the next turn's first words running into this
     // turn's last ones. It is filtered out before painting.
     out.push({ who: "seal" });
@@ -1124,8 +1123,8 @@ export function ChatView({
               if(f.kind==='turn'||f.kind==='gone')setInTurn(false);
               if(f.kind==='turning'){setInTurn(true);setTurnStatus('正在处理');}
               if (f.kind === 'turn') {
-                setTurnStatus(f.stop === 'Cancelled' ? '已停止' : '回复完成');
-                if (f.stop !== 'Cancelled') markReplyComplete();
+                setTurnStatus(turnDiagnostic(f.stop)?.text ?? (f.stop.toLowerCase() === 'cancelled' ? '已停止' : '回复完成'));
+                if (f.stop === 'EndTurn' || f.stop === 'end_turn') markReplyComplete();
               }
             }
             for (const f of batch.frames) {
@@ -1818,9 +1817,7 @@ export function ChatView({
         onAnswer={(option) => withChat(view => view.answer(item.ask, option))}
       />
     ) : (
-      <div key={item.displayKey ?? item.historyKey ?? index} className="text-caption" style={{ color: "var(--state-errored)" }}>
-        {item.text}
-      </div>
+      <SessionStatusLine key={item.displayKey ?? item.historyKey ?? index} text={item.text} severity={item.severity}/>
     );
     return item.historyKey ? <div key={item.displayKey ?? item.historyKey} data-history-key={item.displayKey ?? item.historyKey}
       className={matchedEntry && item.historyEntries?.includes(matchedEntry) ? 'rounded-md bg-brand-wash' : undefined}>{content}</div> : content;
