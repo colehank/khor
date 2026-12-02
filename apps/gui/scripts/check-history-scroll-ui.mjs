@@ -173,13 +173,15 @@ async function settleWheel(view){
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
 // which must legitimately change when a page is inserted or trimmed above it.
 function point(saved){
- const view=document.querySelector('[data-chat-scroll]'),top=view.getBoundingClientRect().top;
- const nodes=[...view.querySelectorAll('[data-history-key]')];
- const node=saved?nodes.find(node=>node.dataset.historyKey===saved.key):nodes.find(node=>node.getBoundingClientRect().bottom>top+20);
- if(!node)throw new Error('Visible reading row is missing');
- const text=[...node.querySelectorAll('p')].find(paragraph=>saved?paragraph.textContent===saved.text:paragraph.getBoundingClientRect().bottom>top+20);
- if(!text)throw new Error('Visible reading text is missing');
- return {key:node.dataset.historyKey,text:text.textContent,top:text.getBoundingClientRect().top-top,scrollTop:view.scrollTop,height:view.scrollHeight,viewport:view.clientHeight};
+ const view=document.querySelector('[data-chat-scroll]'),viewport=view.getBoundingClientRect();
+ const paragraphs=view.querySelectorAll('[data-history-key] p');
+ const text=[...paragraphs].find(paragraph=>{
+  if(saved)return paragraph.closest('[data-history-key]').dataset.historyKey===saved.key&&paragraph.textContent===saved.text;
+  const rect=paragraph.getBoundingClientRect();
+  return rect.height>0&&rect.bottom>viewport.top+20&&rect.top<viewport.bottom;
+ });
+ if(!text)throw new Error(saved?'Saved reading text is missing':'Visible reading text is missing');
+ return {key:text.closest('[data-history-key]').dataset.historyKey,text:text.textContent,top:text.getBoundingClientRect().top-viewport.top,scrollTop:view.scrollTop,height:view.scrollHeight,viewport:view.clientHeight};
 }
 let server,browser;const results=[],failures=[];
 try{
@@ -274,6 +276,16 @@ try{
      continue;
     }
     if(scene==='latency'){
+     // Linux WebKit can settle with the reading line in the previous row's bottom padding.
+     await page.setContent(`<div data-chat-scroll style="position:fixed;inset:0;overflow:auto">
+      <div style="height:12px"></div>
+      ${[1984,1985,1986].map(key=>`<div data-history-key="${key}" style="height:36px"><p style="height:24px;margin:0">Message ${key}</p></div>`).join('')}
+      <div style="height:100vh"></div>
+     </div>`);
+     await page.locator('[data-chat-scroll]').evaluate(view=>{view.scrollTop=57;});
+     const gapAnchor=await page.evaluate(point);
+     assert.equal(gapAnchor.key,'1986','Measure the next paragraph when the reading line falls in row padding');
+     assert.equal((await page.evaluate(point,gapAnchor)).top,gapAnchor.top);
      const open=async(blankPages,delay)=>{
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
       await emptyTurnIndex(page);
@@ -430,7 +442,7 @@ try{
     assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__scrollWire.unknown),[]);
     results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
     await page.screenshot({path:join(evidence,name+'.png')});
-   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire.calls,leases:window.__scrollWire.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
+   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
    finally{await context.close();}
    }
   }
