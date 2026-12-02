@@ -186,6 +186,32 @@ def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_docu
                 server.kill()
 
 
+def wait_for_terminal_paste(command, read_input, expected):
+    # A cold SpringBoard accessibility snapshot can take over a minute.
+    # Retry only the named consent button while observing the original tap.
+    deadline = time.monotonic() + 180
+    consent = 'not observed'
+    accepted = False
+    while True:
+        chunks = read_input()
+        if chunks:
+            if chunks != [expected]:
+                raise ValueError(f'Unexpected terminal input from a single paste tap: {chunks!r}')
+            return
+        if time.monotonic() >= deadline:
+            raise ValueError(f'A single tap delivered no iOS clipboard input (Allow Paste: {consent})')
+        if not accepted:
+            try:
+                command('/execute/sync', {'script': 'mobile: alert',
+                                          'args': [{'action': 'accept', 'buttonLabel': 'Allow Paste'}]})
+            except ValueError as error:
+                consent = str(error)
+            else:
+                accepted = True
+                consent = 'accepted'
+        time.sleep(.12)
+
+
 def terminal_keyboard_check(command, documents, simulator, report, *, paste_text=None):
     """Tap the production terminal in WKWebView and observe UIKit's keyboard."""
     samples = {}
@@ -339,25 +365,9 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             def copied_input():
                 return evaluate('return window.__tabProbe.slice();')
 
-            def paste_delivered_or_allowed():
-                if copied_input():
-                    return True
-                try:
-                    buttons = command('/execute/sync', {'script':'mobile: alert', 'args':[{'action':'getButtons'}]})
-                except ValueError:
-                    return False
-                if 'Allow Paste' not in buttons:
-                    return False
-                command('/execute/sync', {'script':'mobile: alert',
-                                          'args':[{'action':'accept', 'buttonLabel':'Allow Paste'}]})
-                return True
-
             for _ in range(2):
                 tap(button(selector))
-                wait_for(paste_delivered_or_allowed, bool, 'Paste produced no input or system permission prompt')
-                # The native clipboard callback runs after SpringBoard dismisses the prompt.
-                wait_for(copied_input, lambda chunks: chunks == [expected],
-                         'A single tap did not deliver the iOS clipboard to the terminal')
+                wait_for_terminal_paste(command, copied_input, expected)
                 evaluate('window.__tabProbe.length = 0;')
                 if not native_keyboard():
                     raise ValueError('Pasting dismissed the terminal keyboard')

@@ -14,7 +14,9 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         path.path.withCString { readTerminalPasteProbe($0) }
         Task { @MainActor in
-            for _ in 0 ..< 300 {
+            // UIKit may still be waiting for the person to allow the paste.
+            // The host bounds the complete tap, consent and delivery check.
+            while !Task.isCancelled {
                 if let data = try? Data(contentsOf: path) {
                     try? FileManager.default.removeItem(at: path)
                     let value = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
@@ -23,7 +25,6 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
                 }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            replyHandler(nil, "The clipboard read timed out")
         }
     }
 }
