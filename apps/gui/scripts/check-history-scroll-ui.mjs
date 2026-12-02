@@ -95,6 +95,9 @@ function transport(){
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 }
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
+// Synthetic scroll scenes contain only agent output. The turn rail walks the
+// same transport to the beginning before it can establish an empty index.
+const emptyTurnIndex=page=>page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
 const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
 // which must legitimately change when a page is inserted or trimmed above it.
@@ -125,6 +128,7 @@ try{
      await page.goto(url+'scrollbar');
      const bar=page.getByRole('scrollbar'),thumb=bar.locator('[data-history-thumb]'),scroll=page.locator('[data-chat-scroll]');
      await until(()=>bar.getAttribute('aria-valuenow').then(value=>value==='100'),'The true tail is at 100%');
+     await emptyTurnIndex(page);
      const box=await bar.boundingBox(),handle=await thumb.boundingBox();
      assert(handle.height/box.height<.05,'The handle represents the whole source');
      await page.mouse.move(box.x+box.width/2,handle.y+handle.height/2);
@@ -162,7 +166,7 @@ try{
     if(scene==='latency'){
      const open=async(blankPages,delay)=>{
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
-      if(viewport.width===1100)await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(c=>c.cursor==='page:1536')&&!Object.keys(window.__scrollWire.leases).length),'Initial turn discovery settles');
+      await emptyTurnIndex(page);
       const view=page.locator('[data-chat-scroll]');
       await until(()=>view.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),'Initial tail settles');
       await page.evaluate(({blankPages,delay})=>{window.__scrollWire.slow={blankPages,delay,requests:[]};},{blankPages,delay});
@@ -213,7 +217,7 @@ try{
     if(scene===scenes[0]){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
-     await page.waitForTimeout(350);
+     await emptyTurnIndex(page);
      const box=await scroll.boundingBox();
      await page.mouse.move(box.x+box.width*.45,box.y+box.height*.45);
      await page.evaluate(()=>window.__scrollWire.hold=true);
@@ -240,7 +244,7 @@ try{
      cursor:'page:1536', key:scene==='long'?'1540:0:0':'1537:0:0',
     };
     if(boundary){
-     await page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
+     await emptyTurnIndex(page);
      await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
     }
     for(let round=0;round<(boundary?96:40);round++){
@@ -286,9 +290,24 @@ try{
      await page.mouse.wheel(0,bounds.height);await page.waitForTimeout(80);
     }
     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');
-    await frame(page);const newerPoint=await page.evaluate(point);await page.evaluate(()=>window.__scrollWire.held());
-    for(let i=0;i<8;i++){await frame(page);const actual=await page.evaluate(point,newerPoint);
-     assert(Math.abs(actual.top-newerPoint.top)<=2,`NEWER_PAGE_JUMP: reading line moved from ${newerPoint.top} to ${actual.top}`);}
+    // IO remains held while WebKit finishes the initiating wheel. The oracle
+    // describes the line at commit time, exactly as the production reader does.
+    await scroll.evaluate(async el=>{
+     let top=el.scrollTop,stable=0;
+     for(let frames=0;frames<60;frames++){
+      await new Promise(requestAnimationFrame);
+      const next=el.scrollTop;
+      stable=next===top?stable+1:0;top=next;
+      if(stable>=3)return;
+     }
+     throw new Error('The reader was still moving with newer IO held');
+    });
+    const newerPoint=await page.evaluate(point);await page.evaluate(()=>window.__scrollWire.held());
+    const newerSamples=[];
+    for(let i=0;i<8;i++){await frame(page);newerSamples.push(await page.evaluate(point,newerPoint));}
+    writeFileSync(join(evidence,name+'-newer-anchor.json'),JSON.stringify({before:newerPoint,samples:newerSamples},null,2));
+    for(const actual of newerSamples)
+     assert(Math.abs(actual.top-newerPoint.top)<=2,`NEWER_PAGE_JUMP: reading line moved from ${newerPoint.top} to ${actual.top}`);
     results.push(name+' automatic newer paging preserves reading position');
     await page.locator('[data-chat-bottom]').click();
     await until(()=>scroll.evaluate((node,index)=>node.textContent.includes('Message '+index)&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2,appended),'Jump returns to the actual live tail');
