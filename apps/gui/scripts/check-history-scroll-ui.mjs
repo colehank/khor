@@ -388,7 +388,8 @@ try{
     for(let attempt=0;attempt<8&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
     }
-    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Approaching the top automatically holds the next older page');await frame(page);
+    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Approaching the top automatically holds the next older page');
+    await settleWheel(scroll);
     if(scene==='long'){
      // The first visible message starts in the previous wrapper's bottom
      // padding. Its reading line must survive even a delayed WebKit write.
@@ -403,7 +404,7 @@ try{
       const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
       view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
      },boundary.key);
-     await frame(page);
+     await settleWheel(scroll);
     }
     const before=await page.evaluate(point);
     if(scene==='long')assert.equal(before.key,boundary.key,'The retained boundary message is visible');
