@@ -78,6 +78,7 @@ function transport(){
    const i=slow.requests.length;
    slow.requests.push({cursor:args.cursor,top:view.scrollTop,viewport:view.clientHeight,at:performance.now()});
    if(i<slow.blankPages)value.entries=i%2===0?[]:[{...entries[0],frame:{kind:'turn',stop:'EndTurn'}}];
+   if(slow.blankPages && i===0)await new Promise(resolve=>{slow.release=resolve;});
    await new Promise(resolve=>setTimeout(resolve,slow.delay));
   }
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
@@ -99,6 +100,21 @@ const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await ch
 // same transport to the beginning before it can establish an empty index.
 const emptyTurnIndex=page=>page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
 const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+async function settleWheel(view){
+ await view.evaluate(async el=>{
+  // The compositor may keep scrolling for several frames after mouse.wheel
+  // resolves. Virtual rows may also finish measuring during that travel.
+  let top=el.scrollTop,height=el.scrollHeight;
+  const start=performance.now();let unchangedSince=start;
+  while(performance.now()-start<2000){
+   await new Promise(requestAnimationFrame);
+   if(el.scrollTop!==top||el.scrollHeight!==height){
+    top=el.scrollTop;height=el.scrollHeight;unchangedSince=performance.now();
+   }else if(performance.now()-unchangedSince>=120)return;
+  }
+  throw new Error('The reader was still moving with history IO held');
+ });
+}
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
 // which must legitimately change when a page is inserted or trimmed above it.
 function point(saved){
@@ -189,9 +205,10 @@ try{
      results.push(name+' up-scroll prefetch started with '+Math.round(first.top)+' px in reserve');
      const sparse=await open(2,100);
      await page.mouse.wheel(0,-100000); // one wheel input reaches the temporary top
-     await until(()=>page.evaluate(()=>window.__scrollWire.slow.requests.length>0),'One gesture requests the first sparse page');
-     await frame(page);
+     await until(()=>page.evaluate(()=>!!window.__scrollWire.slow.release),'One gesture requests the first sparse page');
+     await settleWheel(sparse);
      const before=await page.evaluate(point);
+     await page.evaluate(()=>window.__scrollWire.slow.release());
      await page.waitForTimeout(1400);
      const reads=await page.evaluate(()=>window.__scrollWire.slow.requests);
      const after=await page.evaluate(point,before);
@@ -292,16 +309,7 @@ try{
     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');
     // IO remains held while WebKit finishes the initiating wheel. The oracle
     // describes the line at commit time, exactly as the production reader does.
-    await scroll.evaluate(async el=>{
-     let top=el.scrollTop,stable=0;
-     for(let frames=0;frames<60;frames++){
-      await new Promise(requestAnimationFrame);
-      const next=el.scrollTop;
-      stable=next===top?stable+1:0;top=next;
-      if(stable>=3)return;
-     }
-     throw new Error('The reader was still moving with newer IO held');
-    });
+    await settleWheel(scroll);
     const newerPoint=await page.evaluate(point);await page.evaluate(()=>window.__scrollWire.held());
     const newerSamples=[];
     for(let i=0;i<8;i++){await frame(page);newerSamples.push(await page.evaluate(point,newerPoint));}
