@@ -23,7 +23,7 @@ import { useReadingSession, type SessionReading } from "@/hooks/use-session-atte
 import { offerTabAct } from "@/lib/tab-acts";
 import { failedNotice, offerNotice, rejoinNotice, type PillNotice } from "@/lib/pill-notices";
 import { takeHandOff, askOpenPath, askOpenUrl } from "@/lib/composer-handoff";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   inApp,
@@ -64,6 +64,7 @@ import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
 import { completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
+import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
 import {historyRecordSlots} from '@/lib/history-record-presentation';
 import {useRecordTools,recordToolKey} from '@/hooks/use-record-tools';
@@ -98,7 +99,7 @@ type Item = (
       answer: string | null;
     }
   | { who: "sys"; text: string }
-  | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
+  | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"]; message?:HistoryItem["message"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
 
 /** Canonical pages own all body content. Live paint holds only current
  * optimistic inputs and bounded control notices; unresolved permissions remain actionable. */
@@ -1752,7 +1753,11 @@ export function ChatView({
     key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
     reference={reference} onOpenFile={openFile} owner={recordOwner}
     existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
-  const renderItem = (original: typeof items[number], index: number) => {
+  const renderItem = (original: typeof items[number], index: number, fullText?: string): ReactNode => {
+    if (fullText === undefined && original.message && sourceBinding && 'text' in original) {
+      return <HistoryMessageText key={original.displayKey ?? original.historyKey} id={id} binding={sourceBinding}
+        coverage={original.message} text={original.text}>{text => renderItem(original,index,text)}</HistoryMessageText>;
+    }
     const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;
     const item=original.who==='tool'&&patch?{...original,...patch,
       title:patch.title&&patch.title!==original.id?patch.title:original.title,
@@ -1764,7 +1769,7 @@ export function ChatView({
       // item 2), not the `@<path>` lines the agent was told them
       // in (`lib/paths`).
       (() => {
-        const { words, paths } = splitAttachments(item.text);
+        const { words, paths } = splitAttachments(fullText ?? item.text);
         return (
           <div role="article" aria-label="你" key={item.displayKey ?? item.historyKey ?? index} className="flex flex-col items-end gap-in py-row">
             {words && <MessageActions text={words} atMs={item.atMs} align="end"><div className="flex justify-end">
@@ -1788,7 +1793,7 @@ export function ChatView({
         );
       })()
     ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
-      <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={item}
+      <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={fullText !== undefined && 'text' in item ? {...item,text:fullText} : item}
         streaming={awaitingReply && item === latestBody} process={item.historyKey !== undefined && processKeys.has(item.historyKey)}
         active={inTurn} atMs={item.atMs}
         latestReply={history?.window.latest && latestReplyKey !== undefined && item.historyKey === latestReplyKey}

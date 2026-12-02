@@ -73,6 +73,70 @@ export function historyResumeCursor(window:HistoryWindow,entry:string):string|nu
  const page=window.pages.find(page=>page.entries.some(candidate=>candidate.key===entry));
  return page?.checkpoints?.find(checkpoint=>checkpoint.entries.includes(entry))?.newer??page?.newer??null;
 }
+type SourceText = {entry:HistoryEntry; start:number; end:number; kind:string; indexed:boolean};
+
+function sourceText(entry: HistoryEntry): SourceText | null {
+  const ref = entry.record;
+  if (!ref || ref.item !== 0 || ref.missing_start || ref.missing_end || entry.frame.kind !== 'note') return null;
+  const update = (entry.frame.update as {update?:{sessionUpdate?:string;content?:{type?:string}}})?.update;
+  if (update?.content?.type !== 'text' || !['agent_message_chunk','user_message_chunk','agent_thought_chunk'].includes(update.sessionUpdate ?? '')) return null;
+  const end = entry.source_end ?? entry.message?.block_end;
+  return {entry,start:ref.start,end:end ?? ref.end,kind:update.sessionUpdate!,indexed:end !== undefined};
+}
+
+function covered(whole:SourceText, part:SourceText) {
+  return whole.indexed && whole.kind === part.kind && whole.start <= part.start && whole.end >= part.end;
+}
+
+/** An index can cover several raw records returned by an older or temporarily
+ * unavailable owner. Record ranges decide which copy survives, even if the
+ * cursor landed in the middle of the growing message. */
+function reconcileHistoryText(old: CachedHistoryPage[], page: HistoryPage, direction: 'older' | 'newer') {
+  const retired = new Set<HistoryEntry>(), shadowed = new Set<HistoryEntry>();
+  const all = old.flatMap(part => part.entries);
+  const indexed = (entry:HistoryEntry) => entry.source_end !== undefined || !!entry.message;
+  if (page.entries.some(indexed) || all.some(indexed)) {
+    const previous = all.map(sourceText).filter((value): value is SourceText => !!value);
+    let left = 0;
+    for (const entry of page.entries) {
+      const incoming = sourceText(entry);
+      if (!incoming) continue;
+      while (left < previous.length && previous[left].end <= incoming.start) left++;
+      for (let j = left; j < previous.length && previous[j].start < incoming.end; j++) {
+        const retained = previous[j];
+        const replace = covered(incoming,retained), keep = covered(retained,incoming);
+        if (replace && (!keep || direction === 'newer')) retired.add(retained.entry);
+        else if (keep) shadowed.add(incoming.entry);
+      }
+    }
+  }
+  // Opaque keys can also refresh an older source without byte coverage.
+  const last = old.at(-1)?.entries.at(-1), first = page.entries[0];
+  if (direction === 'newer' && last && first?.key === last.key && !shadowed.has(first)) retired.add(last);
+
+  const source: CachedHistoryPage[] = direction === 'older' ? [page,...old] : [...old,page];
+  if (!retired.size && !shadowed.size) return source;
+  const pages: CachedHistoryPage[] = [];
+  for (const original of source) {
+    const removed = original === page ? shadowed : retired;
+    const entries = original.entries.filter(entry => !removed.has(entry));
+    if (entries.length === original.entries.length) { pages.push(original); continue; }
+    if (!entries.length && !original.references.length) continue;
+    const {checkpoints:prior, ...wire} = original;
+    const keys = new Set(entries.map(entry => entry.key));
+    const checkpoints = prior?.map(c => ({...c, entries:c.entries.filter(key => keys.has(key))}))
+      .filter(c => c.entries.length);
+    // Old cursor/header overhead disappears along with superseded revisions.
+    const retained = {...wire, entries};
+    const encoded_bytes = new TextEncoder().encode(JSON.stringify(retained)).length;
+    pages.push({...retained, encoded_bytes, checkpoints});
+  }
+  const firstPage = pages[0], lastPage = pages.at(-1);
+  if (firstPage && firstPage.older !== source[0].older) pages[0] = {...firstPage, older:source[0].older};
+  if (lastPage && lastPage.newer !== source.at(-1)!.newer)
+    pages[pages.length - 1] = {...pages.at(-1)!, newer:source.at(-1)!.newer};
+  return pages;
+}
 /** Admit a bounded wire page before folding or rendering any of its entries. */
 export function receiveHistoryPage(window: HistoryWindow, page: HistoryPage, direction: HistoryDirection,requestedCursor?:string|null): HistoryWindow {
   if (!Number.isSafeInteger(page.encoded_bytes) || page.encoded_bytes < 0 || page.encoded_bytes > PAGE_BYTES
@@ -86,7 +150,7 @@ export function receiveHistoryPage(window: HistoryWindow, page: HistoryPage, dir
       newer: direction === 'newer' ? page.newer : window.newer,
       latest: direction === 'newer' ? !page.has_more : window.latest };
   }
-  let pages = direction === 'older' ? [page, ...window.pages] : [...window.pages, page];
+  let pages = reconcileHistoryText(window.pages, page, direction);
   // A growing, unfinished record replaces its previous reference-only page.
   // Preserve the original backward cursor while updating the pending range.
   if (direction === 'newer' && page.entries.length === 0 && window.pages.length) {

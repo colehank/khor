@@ -14,6 +14,7 @@ const utf8 = new TextEncoder();
 export type FindQuery = { text: string; caseSensitive: boolean };
 export type FindHit = {
   before: string;
+  message?: NonNullable<HistoryPage['entries'][number]['message']>;
   entry: string;
   part: number;
   from: number;
@@ -234,6 +235,7 @@ export function historyFindBatch(raw: FindQuery) {
       const entry = items[item].historyEntries[0];
       const proposed = result.ranges.map(range => ({ before: page.newer,
         entry, part, ...range,
+        ...(items[item].message ? {message:items[item].message.range} : {}),
         complete: projection!.complete && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail), atTail,
         ...(plainHistoryText(items[item]) ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
           last:items[item].historyEntries.at(-1)!,ceiling,completeStart:true}} : {}),

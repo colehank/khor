@@ -2,11 +2,13 @@ import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
 import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
 import { gui } from '@/gen/catalog';
+import { messageCoverage, type MessageCoverage } from './history-message';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
 export type HistoryItem = (AcpItem | { who: 'sys'; text: string }) & {
   historyKey: string;
   displayKey?: string;
+  message?: MessageCoverage;
   atMs?: number;
   /** Contributions belong only to the currently retained bounded window. */
   historyEntries: string[];
@@ -61,7 +63,12 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     return nextRecord;
   // The reader distinguishes complete native messages/prompts from streamed
   // ACP chunks. Record offsets alone cannot tell those two meanings apart.
-  if (entry.starts_message) out.push({ who: 'boundary' });
+  const tail = out.at(-1);
+  const lastSpan = tail && 'historyKey' in tail ? tail.message?.range.start : undefined;
+  const plain = ['agent_message_chunk', 'user_message_chunk', 'agent_thought_chunk'].includes(update.sessionUpdate ?? '')
+    && !Array.isArray(update.content) && update.content?.type === 'text';
+  if (entry.starts_message || (plain && lastSpan !== entry.message?.start &&
+    (lastSpan !== undefined || entry.message !== undefined))) out.push({ who: 'boundary' });
   const before = out.slice();
   const start = out.length;
   const orphan = update.sessionUpdate === 'tool_call_update'
@@ -79,7 +86,8 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     out[index] = { ...next,
       ...(atMs === undefined ? {} : { atMs }),
       ...(spans===undefined ? {} : {historyTextSpans:spans}),
-      historyKey: prior?.historyKey ?? `${entry.key}:${index - start}`,
+      ...(entry.message ? {message:messageCoverage(prior?.message, entry)} : {}),
+      historyKey: prior?.historyKey ?? (entry.message ? `${entry.message.start}:0:0` : `${entry.key}:${index - start}`),
       historyEntries: [...(prior?.historyEntries ?? []), entry.key],
       historyRecords: [...(prior?.historyRecords ?? []), {entry: entry.key, record}],
     } as HistoryItem;

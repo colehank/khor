@@ -86,7 +86,7 @@ function retire(out: HistoryPaintStep[]): HistoryPaintStep[] | null {
 
 export type ReplayCoverage = {complete: boolean; unsearched: number};
 const stopped: ReplayCoverage={complete:false,unsearched:0};
-type Fragment = {group: string; first: string; entry: string; pageBefore: string; text: string};
+type Fragment = {group: string; first: string; entry: string; pageBefore: string; text: string; message?: FindHit['message']};
 export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, whole = false): AsyncGenerator<Fragment, ReplayCoverage> {
   if(whole && range.ceiling.entry===null && range.ceiling.end===null)return {complete:false,unsearched:0};
   let page = checkedReplayPage(await io.page(range.before, range.forward));
@@ -133,7 +133,7 @@ export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, who
       if (started && last && plain(last)) {
         if(!selected)selected=last.historyKey;
         if (last.historyKey !== group) {group=last.historyKey;first=entry.key;}
-        if (last.text) yield {group,first,entry:entry.key,pageBefore:page.newer,text:last.text};
+        if (last.text) yield {group,first,entry:entry.key,pageBefore:page.newer,text:last.text,message:entry.message};
       } else if (started) group = '';
       const retained=retire(out);
       if(!retained)return {complete:false,unsearched:1};
@@ -177,6 +177,7 @@ export async function* replayHistoryQuery(range: HistoryReplay, query: FindQuery
           if(!origin)throw new Error('history replay match lost its source contribution');
           yield {before:origin.before,entry:origin.entry,part:0,...hit,
             snippet:findSnippet(tail+part.text,hit.from-base,hit.to-base),complete:false,
+            ...(part.message ? {message:part.message} : {}),
             replay:{...range,first:part.first}};
         }
       }

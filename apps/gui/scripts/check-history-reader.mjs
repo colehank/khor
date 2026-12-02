@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint', 'acp-view','chat-media','history-readable-export'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-message', 'acp-view','chat-media','history-readable-export'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
 const module = { exports: {} };
 Function('module', 'exports', built.outputFiles[0].text)(module, module.exports);
 const { EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries, historySource, historyReader, decodeRecordSection, paintHistory, projectHistory, projectAcp, retainHistoryIdentity, historyReferenceBetween, historyContributionPoint, historyContributionPresent } = module.exports;
@@ -197,6 +197,84 @@ test('packed history still evicts at the original entry budget and exposes a rel
  assert(historyEntries(w).length<=512);assert.equal(historyEntries(w)[0].key,'0');
  assert.equal(w.latest,false);assert.notEqual(w.newer,'at:600');assert.notEqual(w.newer,null);
  assert(w.pages.length<=8);assert(w.pages.reduce((n,p)=>n+p.encoded_bytes,0)<=2*1024*1024);
+});
+test('following a growing logical message replaces its previous body and resume cursor',()=>{
+  const growing = (i, includePrompt=false) => {
+    const entries = [...(includePrompt ? [entry('previous')] : []), entry('stable', 'x'.repeat(20000)+i)];
+    const response = {...page('stable'), entries, older:includePrompt ? null : 'at:'+i, newer:'at:'+(i+1)};
+    response.encoded_bytes = new TextEncoder().encode(JSON.stringify(response)).length+10;
+    return response;
+  };
+  let w=receive(EMPTY,growing(0,true),'tail');
+  for(let i=1;i<=200;i++) w=receive(w,growing(i),'newer',w.newer);
+  assert.deepEqual(historyEntries(w).map(e=>e.key),['previous','stable'],'updates cannot evict messages that still fit');
+  assert.equal(historyEntries(w)[1].frame.update.update.content.text,'x'.repeat(20000)+'200');
+  assert.equal(module.exports.historyResumeCursor(w,'stable'),'at:201','resume opens the latest admitted version');
+  assert.equal(w.pages.flatMap(p=>p.entries).length,2,'retain only one full copy of a growing body');
+  assert(w.pages.flatMap(p=>p.checkpoints??[]).length<=2,'replaced checkpoints cannot grow indefinitely');
+  assert(w.pages.reduce((n,p)=>n+p.encoded_bytes,0)<22000,'only retained bodies and cursor metadata consume the byte budget');
+});
+test('a logical message larger than the entire scrolling cache hydrates and copies from either edge', async () => {
+  const {readHistoryMessage} = module.exports;
+  const blockCount = 90, end = blockCount * 100;
+  const pieces = Array.from({length:blockCount},(_,i)=>String(i).padStart(4,'0')+'a'.repeat(32700)+'界');
+  const row = i => ({
+    ...entry(String(i*100)+':0',pieces[i]), starts_message:i===0,
+    record:{start:i*100,end:i*100+10,item:0,missing_start:false,missing_end:false,cursor:'raw:'+i},
+    message:{start:0,end,block_end:(i+1)*100,cursor:'from:0'},
+  });
+  const group = (start,count) => {
+    const entries=Array.from({length:count},(_,i)=>row(start+i));
+    return {...page('segment'),entries,older:start?'from:'+start:null,newer:'from:'+(start+count),
+      encoded_bytes:count*33000,has_more:start+count<blockCount};
+  };
+  const source={page:async(cursor,forward)=>{
+    assert.equal(forward,true);const start=Number(cursor.split(':')[1]);
+    return group(start,Math.min(3,blockCount-start));
+  }};
+  const signal=new AbortController().signal;
+  for(const start of [0,39,87]){
+    const [painted]=paintHistory(group(start,3).entries);
+    assert.equal(painted.historyKey,'0:0:0','same bubble identity regardless of visible block');
+    assert.equal(painted.message.from,start*100);
+    assert.equal(await readHistoryMessage(source,painted.message.range,signal),pieces.join(''));
+  }
+  const bad={page:async()=>({...group(0,2),entries:[row(0),row(2)]})};
+  await assert.rejects(readHistoryMessage(bad,row(0).message,signal),/range changed/);
+  const split=paintHistory([entry('prologue','before'),row(4),row(5),{...entry('epilogue','after'),starts_message:false}]);
+  assert.deepEqual(split.map(i=>i.text),['before',pieces[4]+pieces[5],'after']);
+});
+test('indexed coverage replaces an intervening legacy raw suffix in either reading direction', () => {
+  const block=(start,end,text,coverage)=>({...entry(start+':0',text),starts_message:false,
+    record:{start,end,item:0,missing_start:false,missing_end:false,cursor:'raw:'+start},
+    ...(coverage ? {source_end:coverage} : {})});
+  const packet=(entries,tag)=>({...page(tag),entries});
+  const a=block(0,10,'A',10), b=block(10,20,'B'), c=block(20,30,'C'), abcd=block(0,10,'ABCD',40);
+  const trace=(w)=>paintHistory(historyEntries(w)).map(x=>x.text);
+  let w=receive(EMPTY,packet([a],'a'),'tail');
+  w=receive(w,packet([b,c],'legacy'),'newer',w.newer);
+  assert.deepEqual(trace(w),['ABC']);
+  w=receive(w,packet([abcd],'current'),'newer',w.newer);
+  assert.deepEqual(trace(w),['ABCD']);
+  for(const direction of ['older','newer']){
+    const thinner=receive(w,packet([block(0,10,'A'),b,c],'old-peer'),direction,
+      direction==='newer'?w.newer:w.older);
+    assert.deepEqual(trace(thinner),['ABCD']);
+  }
+});
+test('an ordinary message becomes one indexed bubble as it crosses the first block boundary', () => {
+  const before = {...entry('0:0','A'), starts_message:false,
+    record:{start:0,end:10,item:0,missing_start:false,missing_end:false,cursor:'raw:0'}};
+  const range = {start:0,end:50,cursor:'first-block',block_end:40};
+  const first = {...before,frame:entry('0:0','ABCD').frame,starts_message:true,message:range,source_end:40};
+  const second = {...entry('40:0','E'),starts_message:false,record:{...before.record,start:40,end:50},
+    message:{...range,block_end:50},source_end:50};
+  const initial=receive(EMPTY,{...page('before'),entries:[before]},'tail');
+  const next=receive(initial,{...page('extended'),entries:[first,second]},'newer',initial.newer);
+  const items=paintHistory(historyEntries(next));
+  assert.deepEqual(items.map(item=>item.text),['ABCDE']);
+  assert.deepEqual(items[0].message,{range:second.message,from:0,contiguous:true});
+  assert.equal(items[0].historyKey,'0:0:0');
 });
 test('frame and byte caps independently evict', () => {
   let w = EMPTY;
