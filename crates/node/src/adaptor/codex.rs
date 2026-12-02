@@ -394,6 +394,31 @@ impl Codex {
     }
 }
 
+/// These Codex records have no replay utterance. Compaction snapshots hold
+/// model context. Completed tool summaries mirror tools whose calls and
+/// outputs the replay parser reads from response_item.
+pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
+    let payload = &record["payload"];
+    match record["type"].as_str() {
+        Some("compacted") => {
+            payload["message"].is_string() || payload["replacement_history"].is_array()
+        }
+        Some("response_item") if payload["type"] == "reasoning" => {
+            payload["encrypted_content"].is_string()
+                && payload["summary"].as_array().is_some_and(Vec::is_empty)
+        }
+        Some("event_msg") if payload["type"] == "item_completed" => {
+            let item = &payload["item"];
+            item["id"].is_string()
+                && matches!(
+                    item["type"].as_str(),
+                    Some("CommandExecution" | "McpToolCall" | "FileChange")
+                )
+        }
+        _ => false,
+    }
+}
+
 /// The rollout's lines as the shared replay shapes — **the one place
 /// codex's file format is read**, so the whole record and a followed
 /// tail cannot drift into two readings of the same bytes.
@@ -419,6 +444,11 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                         (Some("item_completed"), _) => {
                             let item = &p["item"];
                             let kind = item["type"].as_str();
+                            if kind == Some("ContextCompaction")
+                                && let Some(id) = item["id"].as_str().filter(|id| !id.is_empty())
+                            {
+                                out.push(Utterance::Compaction(id.to_owned()));
+                            }
                             if matches!(kind, Some("UserMessage" | "AgentMessage")) {
                                 let text = item["content"]
                                     .as_array()

@@ -726,6 +726,20 @@ test('valid JSON retains only source-proven physical record boundaries', async (
     await scanner.return();
   }
 });
+test('whole bookkeeping records are silent while an incomplete projection or missing selected item still fails',async()=>{
+ const bytes=new TextEncoder().encode('{"type":"compacted","payload":{"message":"state"}}');
+ const ref={cursor:'complete-empty',start:0,end:bytes.length,missing_start:false,missing_end:false,item:null};
+ let known=true;
+ const source={
+  page:async()=>{throw Error('unexpected paging');},
+  record:async(_cursor,from)=>({offset:from,next:null,data:Buffer.from(bytes.subarray(from)).toString('base64')}),
+  project:async()=>({record:ref,complete:known,entries:[],transforms:[]}),
+ };
+ assert.deepEqual(await presentHistoryRecord(source,ref,new AbortController().signal),[]);
+ await assert.rejects(presentHistoryRecord(source,{...ref,item:0},new AbortController().signal),/没有可显示/);
+ known=false;
+ await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal),/无法展开/);
+});
 test('semantic original records restore projected image data and text without raw JSON', async()=>{
  const image='abcd'.repeat(20000),message='中文🪷'.repeat(12000);
  const bytes=new TextEncoder().encode(JSON.stringify({image,message}));

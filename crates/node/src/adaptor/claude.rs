@@ -694,6 +694,7 @@ fn said_in(bytes: &[u8], parse: fn(&str) -> Vec<Utterance>) -> Option<String> {
             // preview line should say what was *said*, and skipping back to
             // the newest real sentence reads better than "Read".
             Utterance::Thought(_)
+            | Utterance::Compaction(_)
             | Utterance::Tool(_)
             | Utterance::ToolDone(_)
             | Utterance::Content { .. } => None,
@@ -731,6 +732,8 @@ pub enum Utterance {
     User(String),
     Agent(String),
     Thought(String),
+    /// A completed context compaction with the provider's stable identifier.
+    Compaction(String),
     Content {
         user: bool,
         block: serde_json::Value,

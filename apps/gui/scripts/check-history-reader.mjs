@@ -574,6 +574,23 @@ test('retry repeats the failed older cursor without jumping to the live tail',as
  await reader.start();await reader.older();assert(state.error);await reader.retry();
  assert.deepEqual(calls,[[null,false],['before:tail',false],['before:tail',false]]);assert.equal(state.error,null);await reader.dispose();
 });
+test('compaction stays at its first position and patches only its public summary', () => {
+ const update=(key,kind,body)=>({key,starts_message:false,record:null,frame:note(kind,{compactionId:'same',...body})});
+ const start=update('c1','compaction_update',{status:'in_progress'});
+ const text=value=>({type:'text',text:value});
+ const chunk=(key,content)=>update(key,'compaction_summary_chunk',{content});
+ const completed=update('c4','compaction_update',{status:'completed'});
+ const messages=[entry('intro'),start,chunk('c2',text('part')),entry('later'),chunk('c3',text(' two')),completed];
+ const result=paintHistory(messages);
+ assert.deepEqual(result.map(item=>item.who),['agent','compaction','agent']);
+ assert.deepEqual(result[1].summary,['part two']);
+ const replaced=update('replace','compaction_update',{status:'completed',summary:[text('new'),{type:'resource_link',uri:'file:///a',name:'a'}]});
+ const revised=paintHistory([...messages,replaced,chunk('final',text(' end'))])[1];
+ assert.deepEqual(revised.summary.map(part=>typeof part==='string'?part:part.name),['new','a',' end']);
+ const cleared=paintHistory([...messages,update('clear','compaction_update',{status:'completed',summary:null})])[1];
+ assert.deepEqual(cleared.summary,[]);
+});
+
 test('canonical plans retain separate turns and update only their own turn',()=>{
  const plan=(key,status)=>({key,starts_message:false,record:null,frame:note('plan',{entries:[{content:key.startsWith('first')?'First task':'Second task',status}]})});
  const items=paintHistory([entry('intro'),plan('first-a','pending'),plan('first-b','completed'),{key:'turn',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}},plan('second','pending')]);

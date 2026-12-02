@@ -18,7 +18,9 @@ export function HistoryRecordContent({id,binding,reference,onOpenFile,owner,exis
 }){
  const host=useRef<HTMLDivElement>(null),[visible,setVisible]=useState(false),[attempt,setAttempt]=useState(0);
  const [items,setItems]=useState<HistoryItem[]|null>(null),[error,setError]=useState('');
- const active=visible||requested;
+ const [emptyRecord,setEmptyRecord]=useState<string|null>(null);
+ const empty=emptyRecord===reference.cursor;
+ const active=!empty&&(visible||requested);
  const tools=useRef(onTools);tools.current=onTools;
  const [reservedHeight,setReservedHeight]=useState(0);
  const insertion=useRef<{scroll:HTMLElement;height:number}|null>(null);
@@ -35,12 +37,14 @@ export function HistoryRecordContent({id,binding,reference,onOpenFile,owner,exis
   let release: (()=>void)|null=null;let settled:AcpItem[]=[];
   void (async()=>{const leave=await admitHistoryRecord(stop.signal);try{
     const value=await presentHistoryRecord(source,reference,stop.signal);
+    if(!stop.signal.aborted&&!value.length){setEmptyRecord(reference.cursor);return;}
     if(!stop.signal.aborted){release=retainHistoryRecord(value);settled=value.filter((item):item is HistoryItem&AcpItem=>item.who!=='sys');tools.current(owner,reference,settled,true);const rect=host.current?.getBoundingClientRect(),scroll=host.current?.closest<HTMLElement>('[data-chat-scroll]');if(rect&&scroll&&!host.current?.closest("[data-virtual-list]")&&rect.top<scroll.getBoundingClientRect().top)insertion.current={scroll,height:rect.height};setItems(value);}
   }finally{leave();}})().catch(failure=>{
    if(!stop.signal.aborted)setError(failure instanceof Error?failure.message:String(failure));
   }).finally(()=>{void source.dispose();});
   return()=>{stop.abort();release?.();tools.current(owner,reference,settled,false);void source.dispose();};
  },[id,binding,reference.cursor,reference.start,reference.end,reference.item,active,attempt,owner]);
+ if(empty)return null;
  return <div ref={host} data-history-record-content style={{minHeight:visible&&items?undefined:reservedHeight||undefined}} className="min-h-touch py-in">
   {visible&&!items&&!error&&<p role="status" className="text-caption text-muted-foreground">正在读取内容</p>}
   {error&&<p role="status" className="text-caption text-muted-foreground">{gui.history_read_failed} <Button size="sm" variant="ghost" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button></p>}
