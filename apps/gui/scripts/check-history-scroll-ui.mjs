@@ -204,8 +204,12 @@ try{
     if(scene==='long'){
      // The first visible message starts in the previous wrapper's bottom
      // padding. Its reading line must survive even a delayed WebKit write.
-     await scroll.evaluate(el=>{el.scrollTop=0;});
-     await page.locator('[data-history-key="'+boundary.key+'"]').waitFor();
+     // A wheel may still be coasting in WebKit when the fixture freezes IO.
+     // Finish positioning the fixture before measuring any production response.
+     await until(()=>scroll.evaluate((el,key)=>{
+      el.scrollTop=0;
+      return !!el.querySelector('[data-history-key="'+key+'"]');
+     },boundary.key),'The held boundary is mounted for the anchor measurement');
      await frame(page);
      await page.evaluate(key=>{
       const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
