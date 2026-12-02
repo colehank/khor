@@ -44,12 +44,24 @@ export async function completeHistoryRecord(source: Pick<ReturnType<typeof histo
     proofCursor = piece.cursor;
   }
   cursor = reference.cursor;
+  let readThrough = start;
   while (missingEnd) {
     const value = await page(cursor, true);
     const piece = value.references.find(ref => ref.start <= end && ref.end >= end && (ref.start < end || ref.missing_start));
-    if (!piece) throw new Error('incomplete history record boundary');
-    end = piece.end; missingEnd = piece.missing_end;
-    proofCursor = piece.cursor;
+    if (piece) {
+      if (piece.missing_end && piece.end <= readThrough) throw new Error('incomplete history record boundary');
+      end = piece.end;
+      readThrough = end;
+      missingEnd = piece.missing_end;
+      proofCursor = piece.cursor;
+    } else {
+      // A native cursor can rewind a growing prefix to the line start. Allow
+      // contiguous, unfinished pieces of this same record to catch up to end.
+      const replay = value.references.find(ref => ref.start >= start && ref.start <= readThrough
+        && (ref.start === start || ref.missing_start) && ref.missing_end && ref.end > readThrough && ref.end < end);
+      if (!replay) throw new Error('incomplete history record boundary');
+      readThrough = replay.end;
+    }
     if (missingEnd && (!value.has_more || value.newer === cursor)) throw new Error('incomplete history record boundary');
     cursor = value.newer;
   }

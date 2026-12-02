@@ -723,6 +723,37 @@ test('record completion accepts a fragment that became a parsed inline message',
     assert.deepEqual(calls, [[fragment.cursor, fragment.missing_end]]);
   }
 });
+test('forward record lookup can replay a proven prefix before reaching the requested fragment end', async () => {
+  const start = 100;
+  const ref = (from, end, missingEnd = true) => ({start: from, end, item: null, cursor: String(end), missing_start: from !== start, missing_end: missingEnd});
+  const basis = ref(start, 550);
+  const pages = [ref(start, 250), ref(250, 400), ref(start, 550), ref(550, 700, false)];
+  const calls = [];
+  const result = await completeHistoryRecord({
+    page: async (cursor, newer) => {
+      calls.push([cursor, newer]);
+      const piece = pages[calls.length - 1];
+      return {...page([], [piece]), newer: 'page-' + calls.length, has_more: piece.missing_end};
+    },
+    project: async (cursor, from, end) => {
+      assert.deepEqual([cursor, from, end], ['700', start, 700]);
+      return {record: ref(start, 700, false)};
+    },
+  }, basis, new AbortController().signal);
+  assert.deepEqual(calls, [['550', true], ['page-1', true], ['page-2', true], ['page-3', true]]);
+  assert.deepEqual([result.start, result.end], [start, 700]);
+
+  for (const invalid of [ref(start, 250), ref(280, 400), ref(250, 400, false), {...ref(250, 400), missing_start: false}]) {
+    let reads = 0;
+    await assert.rejects(completeHistoryRecord({
+      page: async () => {
+        assert(++reads <= 2, 'replayed bytes must advance inside the same physical record');
+        return {...page([], [reads === 1 ? pages[0] : invalid]), newer: 'page-' + reads, has_more: true};
+      }, project: () => assert.fail('unproven records cannot be projected'),
+    }, basis, new AbortController().signal), /incomplete/);
+    assert.equal(reads, 2);
+  }
+});
 test('raw export rejects reset, unfinished records and cancellation instead of guessing a complete boundary', async () => {
   const basis = {start: 100, end: 200, cursor: 'basis', missing_start: true, missing_end: true, item: null};
   const unused = () => { throw new Error('invalid source must not be projected'); };
