@@ -12,10 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency').split(',');
+const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -57,11 +58,18 @@ function transport(){
    }
   }
   const value={entries,references:[],older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  const slow=wire.slow;
+  if(slow&&!args.newer&&args.cursor!==null){
+   const view=document.querySelector('[data-chat-scroll]');
+   const i=slow.requests.length;
+   slow.requests.push({cursor:args.cursor,top:view.scrollTop,viewport:view.clientHeight,at:performance.now()});
+   if(i<slow.blankPages)value.entries=i%2===0?[]:[{...entries[0],frame:{kind:'turn',stop:'EndTurn'}}];
+   await new Promise(resolve=>setTimeout(resolve,slow.delay));
+  }
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
-  // Turn navigation also reads history. Hold the chat's boundary response
-  // once that part of the conversation is actually on screen.
+  // The gesture test arms this after the separate turn scan has settled.
   const boundary=wire.boundary;
-  const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor&&document.querySelector('[data-history-key="'+boundary.key+'"]');
+  const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor;
   if(atBoundary||(wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
    wire.boundary=null;
    wire.hold=false;wire.holdNewer=false;await new Promise(resolve=>{wire.held=()=>{wire.held=null;resolve();};});
@@ -87,7 +95,7 @@ function point(saved){
 }
 let server,browser;const results=[],failures=[];
 try{
- server=await createServer({configFile:join(gui,'vite.config.ts'),root:gui,cacheDir:join(evidence,'vite-cache'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:24916,strictPort:true,hmr:false},clearScreen:false});await server.listen();
+ server=await createServer({configFile:join(gui,'vite.config.ts'),root:gui,cacheDir:join(evidence,'vite-cache'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port,strictPort:true,hmr:false},clearScreen:false});await server.listen();
  for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
   if(!engines.includes(engine))continue;
   browser=await type.launch(engine==='chromium'?{headless:true,channel:(process.env.PLAYWRIGHT_CHROMIUM_CHANNEL??'chrome')||undefined}:{headless:true});
@@ -98,7 +106,48 @@ try{
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
-    await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene=short');
+    if(scene==='latency'){
+     const open=async(blankPages,delay)=>{
+      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
+      if(viewport.width===1100)await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(c=>c.cursor==='page:1536')&&!Object.keys(window.__scrollWire.leases).length),'Initial turn discovery settles');
+      const view=page.locator('[data-chat-scroll]');
+      await until(()=>view.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),'Initial tail settles');
+      await page.evaluate(({blankPages,delay})=>{window.__scrollWire.slow={blankPages,delay,requests:[]};},{blankPages,delay});
+      const box=await view.boundingBox();
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+      return view;
+     };
+     const scroll=await open(0,450),box=await scroll.boundingBox();
+     const samples=[];
+     for(let gesture=0;gesture<28;gesture++){
+      await page.mouse.wheel(0,-box.height/7);
+      await page.waitForTimeout(45);
+      samples.push(await scroll.evaluate(el=>({top:el.scrollTop,at:performance.now()})));
+     }
+     await until(()=>page.evaluate(()=>window.__scrollWire.slow.requests.length>0),'Continuous scrolling requests the older window');
+     const requests=await page.evaluate(()=>window.__scrollWire.slow.requests);
+     const first=requests[0];
+     const beforeResponse=samples.filter(sample=>sample.at>=first.at&&sample.at<first.at+450);
+     writeFileSync(join(evidence,name+'-network.json'),JSON.stringify({requests,samples},null,2));
+     results.push(name+' up-scroll prefetch started with '+Math.round(first.top)+' px in reserve');
+     const sparse=await open(2,100);
+     await page.mouse.wheel(0,-100000); // one wheel input reaches the temporary top
+     await until(()=>page.evaluate(()=>window.__scrollWire.slow.requests.length>0),'One gesture requests the first sparse page');
+     await frame(page);
+     const before=await page.evaluate(point);
+     await page.waitForTimeout(1400);
+     const reads=await page.evaluate(()=>window.__scrollWire.slow.requests);
+     const after=await page.evaluate(point,before);
+     writeFileSync(join(evidence,name+'-sparse.json'),JSON.stringify({before,after,reads},null,2));
+     assert(first.top>=first.viewport,'LATE_PAGE: only '+first.top+' px left in a '+first.viewport+' px viewport');
+     assert(beforeResponse.length>0&&beforeResponse.every(frame=>frame.top>1),'REACHED_TEMPORARY_TOP before an older page arrived');
+     assert.equal(reads.length,3,'SPARSE_EDGE: finish one gesture across empty and non-rendered pages, then stop');
+     assert(Math.abs(after.top-before.top)<=2,'Sparse history moved the reading line');
+     assert.equal(await sparse.locator('[data-history-key]').count()>0,true);
+     results.push(name+' one gesture crosses empty windows and keeps the same line when released');
+     continue;
+    }
+    await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=short');
     const scroll=page.locator('[data-chat-scroll]');await page.getByText('The latest answer.',{exact:true}).waitFor();await frame(page);
     const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();return node.getBoundingClientRect().bottom-last.bottom;});
     assert(shortGap<=32,'SHORT_TAIL_GAP: latest answer is '+shortGap+'px above the visible bottom');
@@ -109,7 +158,7 @@ try{
     results.push(name+' short answers stay above the footer during viewport resize');
 
     if(scene===scenes[0]){
-     await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
      await page.waitForTimeout(350);
      const box=await scroll.boundingBox();
@@ -123,7 +172,7 @@ try{
       'A settled gesture cannot buy another page on each response or layout change');
      results.push(name+' dense stream stops paging when the gesture stops');
     }
-    await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
+    await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
     await until(()=>scroll.evaluate(node=>node.textContent.includes('Message 2047')),'Latest message arrives');
     await until(()=>scroll.evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2),'Initial tail settles');
     const words=await page.evaluate(()=>({older:window.__labels.history_older,newer:window.__labels.history_newer}));
@@ -137,7 +186,10 @@ try{
     const boundary=scene==='paragraph'?null:{
      cursor:'page:1536', key:scene==='long'?'1540:0:0':'1537:0:0',
     };
-    if(boundary)await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
+    if(boundary){
+     if(viewport.width===1100)await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(c=>c.cursor==='page:1536')&&!Object.keys(window.__scrollWire.leases).length),'Initial turn scan settles');
+     await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
+    }
     for(let round=0;round<(boundary?96:40);round++){
      if(boundary&&await page.evaluate(()=>!!window.__scrollWire.held))break;
      await page.mouse.wheel(0,-bounds.height);await page.waitForTimeout(120);
@@ -152,6 +204,9 @@ try{
     if(scene==='long'){
      // The first visible message starts in the previous wrapper's bottom
      // padding. Its reading line must survive even a delayed WebKit write.
+     await scroll.evaluate(el=>{el.scrollTop=0;});
+     await page.locator('[data-history-key="'+boundary.key+'"]').waitFor();
+     await frame(page);
      await page.evaluate(key=>{
       const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
       view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;

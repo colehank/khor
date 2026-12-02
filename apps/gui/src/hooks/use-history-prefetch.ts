@@ -13,20 +13,44 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
  useEffect(()=>{
   const element=root.current;if(!element)return;
   let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop;
+  type PageLayout = {
+    intent: 'up' | 'down'; cursor: string; edge: number; height: number; owner: typeof visit.current;
+  };
+  let pageLayout: PageLayout | null = null;
+  let emptyPages = 0;
+  const listHeight = () => element.querySelector('[data-virtual-list]')?.getBoundingClientRect().height ?? element.scrollHeight;
+  const readPosition = () => current.current.location?.() ?? {
+    top: element.scrollTop,
+    bottom: element.scrollHeight - element.clientHeight - element.scrollTop,
+  };
   const ask=()=>{
    frame=0;
-   const {state,load,newer,location}=current.current;
+   const {state,load,newer}=current.current;
    if(!state?.loaded||state.busy||state.error||element.clientHeight<=0||document.hidden)return;
    // WebKit can defer the physical write during a gesture. Its corrected
    // layout offset prevents a prepend from looking like another visit to 0.
-   const position=location?.();
-   const top=Math.max(0,position?.top??element.scrollTop);
-   const bottom=Math.max(0,position?.bottom??element.scrollHeight-element.clientHeight-element.scrollTop);
+   const position=readPosition();
+   const top=Math.max(0,position.top);
+   const bottom=Math.max(0,position.bottom);
+   // Native JSONL windows can be entirely invisible (tool payloads, ignored
+   // updates or incomplete records). Finish the same request for *readable*
+   // history even after the gesture ended, without moving the reading line.
+   if (pageLayout) {
+     const {intent, cursor, edge, height, owner} = pageLayout;
+     pageLayout = null;
+     const next = intent === 'up' ? state.window.older : state.window.newer;
+     if (owner === visit.current && direction.current === intent && next && next !== cursor
+       && (intent === 'up' ? top : bottom) <= edge + 1 && listHeight() <= height + 1
+       && emptyPages < HISTORY_CACHE_LIMITS.pages) {
+       emptyPages++;
+       armed.current = true;
+     }
+   }
    // For dense streamed tokens, an entire cache window may be only a few
    // scroll lengths tall. Reserve the middle for reading before a page load
    // can evict content on the opposite edge.
-   const lead=historyWindowHasRoom(state.window)?element.clientHeight/2:
-     Math.min(element.clientHeight/2,(top+bottom)/4);
+   const reserve = element.clientHeight * (direction.current === null ? .5 : 2);
+   const lead=historyWindowHasRoom(state.window)?reserve:Math.min(reserve,(top+bottom)/3);
    const fits=element.scrollHeight<=element.clientHeight+1;
    const nearTop=fits||top<=Math.max(1,lead),nearBottom=fits||bottom<=Math.max(1,lead);
    if(!nearTop&&!nearBottom){visit.current={seen:new Set(),count:0};return;}
@@ -35,7 +59,16 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const cursor=target?`${target.direction}:${target.cursor}`:null;
    if(!cursor||visit.current.seen.has(cursor)||visit.current.count>=HISTORY_CACHE_LIMITS.entries)return;
    const owner=visit.current, intent=direction.current;
-   const stillWanted=()=>visit.current===owner&&direction.current===intent;
+   const stillWanted=()=>{
+     if(visit.current!==owner||direction.current!==intent)return false;
+     // Measure at commit time: the reader can travel several screens during IO.
+     if(intent && target){
+       const position=readPosition();
+       pageLayout={intent, cursor:target.cursor, edge:intent==='up'?position.top:position.bottom,
+         height:listHeight(), owner};
+     }
+     return true;
+   };
    const accepted=target?.direction==='older'?load(intent===null&&readingLatest.current,stillWanted):newer(stillWanted);
    if(accepted){armed.current=false;owner.seen.add(cursor);owner.count++;}
   };
@@ -44,7 +77,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const next=up?'up':'down';
    // A response, resize or programmatic anchor correction cannot renew user
    // demand. Input during an in-flight read can still reverse that request.
-   if(direction.current!==next||!current.current.state?.busy)armed.current=true;
+   emptyPages=0;
+   armed.current=true;
    if(direction.current!==next)visit.current={seen:new Set(),count:0};
    direction.current=next;schedule();
   };
