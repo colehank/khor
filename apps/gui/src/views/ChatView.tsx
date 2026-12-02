@@ -1882,12 +1882,15 @@ export function ChatView({
     const arrival = scrollArrival.current;
     if (!arrival || !history || history.busy) return;
     const current = () => scrollArrival.current === arrival && arrival.ticket === capturePositionTicket();
-    if (!history.error && current() && !timeline.length && arrival.reads < HISTORY_CACHE_LIMITS.pages) {
-      // A native byte position can be surrounded by invisible metadata.
-      // Continue until this landing has a readable row, even without a wheel.
+    const view = scroller.current;
+    const needsRoom = view && view.clientHeight > 0 && view.scrollHeight < view.clientHeight * 2;
+    if (!history.error && current() && (!timeline.length || needsRoom)
+      && arrival.reads < HISTORY_CACHE_LIMITS.pages && historyWindowHasRoom(history.window)) {
+      // Physical pages can contain metadata or a single folded tool group.
+      // Give the first gesture a viewport of room beyond its landing.
       const direction = arrival.atStart || !history.window.older ? 'newer' : 'older';
       const cursor = history.window[direction];
-      if (cursor && cursor !== arrival.cursor) {
+      if ((direction === 'older' || !history.window.latest) && cursor && cursor !== arrival.cursor) {
         arrival.cursor = cursor;
         arrival.reads++;
         if (historyView.current?.[direction](current)) return;
