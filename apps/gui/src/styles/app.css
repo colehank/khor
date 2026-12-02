@@ -315,6 +315,28 @@ input[type="search"]::-webkit-search-decoration {
   display: none;
 }
 
+[data-global-history] { scrollbar-width: none; }
+[data-global-history]::-webkit-scrollbar { display: none; }
+[data-history-scrollbar] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 14px;
+  touch-action: none;
+  user-select: none;
+}
+[data-history-thumb] {
+  position: absolute;
+  right: 2px;
+  width: 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--scroll-thumb);
+}
+[data-history-scrollbar]:is(:hover, :focus-visible, [data-dragging]) [data-history-thumb] {
+  background-color: var(--scroll-thumb-strong);
+}
+@media (pointer: coarse) {
+  [data-history-scrollbar] { width: 24px; }
+}
 [data-turn-index-scroll] {
   scrollbar-width: none;
 }

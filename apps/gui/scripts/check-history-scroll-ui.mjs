@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -33,12 +33,18 @@ return <TooltipProvider><main style={{height,display:'flex',flexDirection:'colum
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 function transport(){
- const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
+ const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
  const invoke=async(cmd,args={})=>{
   if(cmd.startsWith('plugin:event|'))return 0;
   if(cmd==='devices'||cmd==='workspaces')return [];
   if(cmd==='history_begin'){const key='read-'+ ++serial;wire.leases[key]=false;return key;}
   if(cmd==='history_cancel'){delete wire.leases[args.requestKey];return;}
+  if(cmd==='history_seek'){
+   assertLease(args.requestKey);wire.seeks.push(args.fraction);
+   await new Promise(resolve=>setTimeout(resolve,90));
+   delete wire.leases[args.requestKey];
+   return 'page:'+Math.max(64,Math.round((args.fraction*wire.count)));
+  }
   if(cmd!=='history_page'){wire.unknown.push(cmd);throw new Error('Unexpected API '+cmd);}
   assertLease(args.requestKey);wire.calls.push({binding:args.binding,cursor:args.cursor,newer:args.newer});
   const count=args.binding==='short'?1:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
@@ -57,7 +63,11 @@ function transport(){
     entry.frame.update.update.content.text=index%16===0?'\n\nSection '+index+' ':index%4===0?' **note** ':'字';
    }
   }
-  const value={entries,references:[],older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  if(wire.blankSeek>0){
+   wire.blankSeek--;
+   value.entries=[];
+  }
   const slow=wire.slow;
   if(slow&&!args.newer&&args.cursor!==null){
    const view=document.querySelector('[data-chat-scroll]');
@@ -106,6 +116,41 @@ try{
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
+    if(scene==='scrollbar'){
+     const url='http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=';
+     await page.goto(url+'scrollbar');
+     const bar=page.getByRole('scrollbar'),thumb=bar.locator('[data-history-thumb]'),scroll=page.locator('[data-chat-scroll]');
+     await until(()=>bar.getAttribute('aria-valuenow').then(value=>value==='100'),'The true tail is at 100%');
+     const box=await bar.boundingBox(),handle=await thumb.boundingBox();
+     assert(handle.height/box.height<.05,'The handle represents the whole source');
+     await page.mouse.move(box.x+box.width/2,handle.y+handle.height/2);
+     await page.mouse.down();
+     const travel=box.height-handle.height,thumbY=fraction=>box.y+handle.height/2+travel*fraction;
+     for(const fraction of [.8,.55,.25])await page.mouse.move(box.x+box.width/2,thumbY(fraction),{steps:3});
+     assert.deepEqual(await page.evaluate(()=>window.__scrollWire.seeks),[],'Dragging does not issue overlapping reads');
+     await page.mouse.up();
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 51')),'The selected quarter is rendered');
+     assert.equal(await page.evaluate(()=>window.__scrollWire.seeks.length),1);
+     await until(()=>bar.getAttribute('aria-valuenow').then(v=>Math.abs(Number(v)-25)<3),'The thumb settles at the selected source location');
+     await page.evaluate(()=>{window.__scrollWire.blankSeek=2;});
+     await bar.press('Home');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 128 —')&&el.scrollTop<2),'Home crosses two invisible pages without another gesture');
+     await bar.press('Home');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 0 —')&&el.scrollTop<2),'Home opens the beginning');
+     assert.equal(await bar.getAttribute('aria-valuenow'),'0');
+     await bar.press('End');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 2047')&&Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2),'End follows the real latest output');
+     await page.mouse.move(box.x-80,box.y+box.height/2);
+     const positions=[];
+     for(let i=0;i<8;i++){await page.mouse.wheel(0,-box.height/3);await frame(page);positions.push(Number(await bar.getAttribute('aria-valuenow')));}
+     assert(positions.at(-1)<100&&positions.at(-1)>94&&positions.every((value,i)=>!i||value<=positions[i-1]),'Ordinary wheel navigation tracks the source, '+positions);
+     writeFileSync(join(evidence,name+'-global.json'),JSON.stringify({handle,box,positions,seeks:await page.evaluate(()=>window.__scrollWire.seeks)},null,2));
+     await page.goto(url+'complete');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 2047')),'Legacy history is painted');
+     assert.equal(await bar.count(),0,'An older peer keeps its native scrollbar');
+     results.push(name+' source-wide position, one request per drag, Home/End and legacy fallback');
+     continue;
+    }
     if(scene==='latency'){
      const open=async(blankPages,delay)=>{
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
