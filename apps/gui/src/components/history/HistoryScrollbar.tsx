@@ -14,6 +14,7 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
   seek: (fraction: number) => Promise<void>;
 }) {
   const track = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
   const drag = useRef<{ pointer: number; offset: number } | null>(null);
   const intent = useRef(0);
   const [preview, setPreview] = useState<number | null>(null);
@@ -29,7 +30,8 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
 
   useLayoutEffect(() => {
     const view = scroller.current, rail = track.current;
-    if (!view || !rail) return;
+    if (!view || !rail || !thumb.current) return;
+    const minHeight = parseFloat(getComputedStyle(thumb.current).minHeight);
     const records = history.pages.flatMap(page =>
       [...page.references, ...page.entries.flatMap(entry => entry.record ? [entry.record] : [])]);
     const start = records.length ? Math.min(...records.map(record => record.start)) : 0;
@@ -52,7 +54,7 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
       const from = first ?? start + clamp(view.scrollTop / pixelHeight) * (end - start);
       const to = last ?? start + clamp((view.scrollTop + view.clientHeight) / pixelHeight) * (end - start);
       const span = Math.max(0, to - from);
-      const height = Math.min(rail.clientHeight, Math.max(24, rail.clientHeight * clamp(span / total)));
+      const height = Math.min(rail.clientHeight, Math.max(minHeight, rail.clientHeight * clamp(span / total)));
       const position = clamp(from / Math.max(1, total - span));
       let edge: number | null = null;
       if (!history.older && view.scrollTop <= 1) edge = 0;
@@ -134,6 +136,6 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
       if (!view) return;
       scrollBy(event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? view.clientHeight : 1));
     }}>
-    <span data-history-thumb="" style={{ height: bar.height, transform: `translateY(${position * bar.travel}px)` }} />
+    <span ref={thumb} data-history-thumb="" style={{ height: bar.height, transform: `translateY(${position * bar.travel}px)` }} />
   </div>;
 }
