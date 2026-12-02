@@ -1,3 +1,4 @@
+import {HistoryPreviewLimit} from './history-record-error';
 import { decodeRecordString, recordScaffold, type RecordScaffold, type RecordStringRange } from './history-record-scaffold';
 
 type Read = (from: number, end: number) => Promise<Uint8Array>;
@@ -45,7 +46,7 @@ export async function* recordString(range: Pick<RecordStringRange, 'start' | 'en
 export async function prepareEncodedInput(scaffold: RecordScaffold, pointer: string, read: Read, account: Account): Promise<{ scaffold: RecordScaffold; complete: boolean }> {
   if (!pointer.startsWith('/') || utf8.encode(pointer).length > 4096) throw new Error('invalid history input projection pointer');
   const path = pointer.slice(1).split('/').map(key => key.replace(/~1/g, '/').replace(/~0/g, '~'));
-  if (path.length > 128) throw new Error('history input projection pointer exceeds its depth budget');
+  if (path.length > 128) throw new HistoryPreviewLimit('history input projection pointer exceeds its depth budget');
   const value = JSON.parse(scaffold.json);
   let parent = value;
   for (const key of path.slice(0, -1)) parent = parent?.[key];
@@ -55,7 +56,7 @@ export async function prepareEncodedInput(scaffold: RecordScaffold, pointer: str
   const range = scaffold.strings.find(range => input === range.prefix + range.marker);
   // A short literal was already normalized from its exact original value.
   if (!range) return { scaffold, complete: true };
-  if (range.container) throw new Error('history input projection exceeds its one encoded layer');
+  if (range.container) throw new HistoryPreviewLimit('history input projection exceeds its one encoded layer');
   const parser = recordScaffold(0, crypto.randomUUID());
   let length = 0;
   let piece = '';
@@ -79,7 +80,7 @@ export async function prepareEncodedInput(scaffold: RecordScaffold, pointer: str
     inner = parser.finish(length);
   } catch (error) {
     // Invalid syntax uses the original parser's exact string fallback.
-    if (/budget|too many|exceeds/.test(String(error))) return { scaffold, complete: false };
+    if (error instanceof HistoryPreviewLimit) return { scaffold, complete: false };
     return { scaffold, complete: true };
   }
   parent[key] = inner.json;

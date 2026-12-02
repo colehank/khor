@@ -699,6 +699,24 @@ test('retry repeats the failed older cursor without jumping to the live tail',as
  await reader.start();await reader.older();assert(state.error);await reader.retry();
  assert.deepEqual(calls,[[null,false],['before:tail',false],['before:tail',false]]);assert.equal(state.error,null);await reader.dispose();
 });
+test('replay preserves provider diagnostics and ACP turn outcomes in source order', () => {
+  const stop = value => ({kind:'turn', stop:value});
+  const provider = 'Request rejected by the provider.\nAdditional details.';
+  const frames = [stop('EndTurn'), {kind:'diagnostic', severity:'warning', text:'A provider warning'},
+    {kind:'diagnostic', severity:'error', text:provider}, stop('Refusal'), stop('MaxTokens'),
+    stop('MaxTurnRequests'), stop(provider), stop('Cancelled')];
+  const entries = frames.map((frame, index) => ({...entry(String(index)), frame, at_ms:1000 + index}));
+  const rows = paintHistory(entries);
+  assert.deepEqual(rows.map(row => row.historyEntries[0]), ['1','2','3','4','5','6']);
+  assert.equal(rows[0].text, 'A provider warning');
+  assert.equal(rows[1].text, provider);
+  assert.equal(rows[1].severity, 'error');
+  assert.equal(rows[1].atMs, 1002);
+  assert.equal(rows[5].text, provider);
+  assert(rows.slice(2,5).every(row => typeof row.text === 'string' && row.text.length > 0));
+  assert.equal(new Set(rows.slice(2,5).map(row=>row.text)).size, 3);
+});
+
 test('compaction stays at its first position and patches only its public summary', () => {
  const update=(key,kind,body)=>({key,starts_message:false,record:null,frame:note(kind,{compactionId:'same',...body})});
  const start=update('c1','compaction_update',{status:'in_progress'});

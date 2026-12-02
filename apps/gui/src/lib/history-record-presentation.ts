@@ -3,7 +3,9 @@ import type {historySource} from './history-source';
 import {completeHistoryRecord} from './history-export';
 import {projectRecord,recordSegments} from './history-find-record';
 import {recordString,limitedToolOutput} from './history-record-text';
+import {HistoryPreviewLimit,HistoryReadError,HistoryRecordBoundaryError} from './history-record-error';
 import {paintHistory,type HistoryItem} from './history-paint';
+export {historyRecordFailure} from './history-record-error';
 
 type Source=Pick<ReturnType<typeof historySource>,'page'|'record'|'project'>;
 const utf8=new TextEncoder();
@@ -13,14 +15,32 @@ const utf8=new TextEncoder();
 export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024){
  const check=()=>{if(signal.aborted)throw new Error('已取消读取');};
  check();
- const ref=await completeHistoryRecord(source,reference,signal);check();
- const prepared=await projectRecord(ref,ref.cursor,{
-  record:(cursor,from)=>{check();return source.record(cursor,from,signal);},
-  project:(cursor,start,end,scaffold)=>{check();return source.project(cursor,start,end,scaffold,signal);},
+ // Keep transport failures distinct from malformed bytes and parser limits.
+ async function read<T>(request: () => Promise<T | null>): Promise<T> {
+  let value: T | null;
+  try { value=await request(); }
+  catch(cause){ check(); throw new HistoryReadError('History source request failed',{cause}); }
+  check();
+  if(value===null)throw new HistoryReadError('History source closed');
+  return value;
+ }
+ const io:Source={
+  page:(...args)=>read(()=>source.page(...args)),
+  record:(...args)=>read(()=>source.record(...args)),
+  project:(...args)=>read(()=>source.project(...args)),
+ };
+ const ref=await completeHistoryRecord(io,reference,signal).catch(cause=>{
+  check();if(cause instanceof HistoryReadError)throw cause;
+  // The exporter requires this same complete byte range.
+  throw new HistoryRecordBoundaryError('Original record boundaries could not be established',{cause});
  });check();
+ const prepared=await projectRecord(ref,ref.cursor,{
+  record:(cursor,from)=>{check();return io.record(cursor,from,signal);},
+  project:(cursor,start,end,scaffold)=>{check();return io.project(cursor,start,end,scaffold,signal);},
+ },'preview');check();
  if(!prepared||!prepared.projected.complete)throw new Error('这段内容暂无法展开，可导出原始记录');
  const entries=ref.item===null?prepared.projected.entries:prepared.projected.entries.filter(entry=>entry.key===`projection:${ref.item}`);
- if(!entries.length&&ref.item!==null)throw new Error('这段记录没有可显示的内容');
+ if(!entries.length&&prepared.projected.entries.length&&ref.item!==null)throw new Error('这段记录没有可显示的内容');
  const expand=async function*(text:string){
   const parts=recordSegments(text,prepared.scaffold.strings);
   if(!parts)throw new Error('内容来源无法确认');
@@ -33,7 +53,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  };
  let retained=0;
  const restore=async(value:unknown,media=false,depth=0):Promise<unknown>=>{
-  check();if(depth>128)throw new Error('内容层级过深');
+  check();if(depth>128)throw new HistoryPreviewLimit('内容层级过深');
   if(typeof value==='string'){
    let parts=recordSegments(value,prepared.scaffold.strings);
    const prefixes=new Map<string,string>();
@@ -50,7 +70,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
    let result='',size=0;
    const add=(text:string)=>{
     const bytes=utf8.encode(text).length;size+=bytes;retained+=bytes;
-    if(size>(media?24*1024*1024:textLimit)||retained>32*1024*1024)throw new Error('内容超过预览范围，可导出完整记录');
+    if(size>(media?24*1024*1024:textLimit)||retained>32*1024*1024)throw new HistoryPreviewLimit('内容超过预览范围');
     result+=text;
    };
    for(const part of parts){

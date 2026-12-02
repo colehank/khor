@@ -5,7 +5,22 @@ import { gui } from '@/gen/catalog';
 import { messageCoverage, type MessageCoverage } from './history-message';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
-export type HistoryItem = (AcpItem | { who: 'sys'; text: string }) & {
+export type SessionDiagnostic = { who: 'sys'; text: string; severity?: string };
+
+/** Native providers and ACP journals can both carry a verbatim failure message.
+ * Only translate known stop reasons. Arbitrary provider text belongs to the user. */
+export function turnDiagnostic(stop: string): SessionDiagnostic | undefined {
+  switch (stop) {
+    case 'EndTurn': case 'end_turn': case 'Cancelled': case 'cancelled': return;
+    case 'Refusal': case 'refusal': return {who: 'sys', severity: 'warning', text: gui.chat_turn_refusal};
+    case 'MaxTokens': case 'max_tokens': return {who: 'sys', severity: 'warning', text: gui.chat_turn_max_tokens};
+    case 'MaxTurnRequests': case 'max_turn_requests': return {who: 'sys', severity: 'warning', text: gui.chat_turn_max_requests};
+    case 'Failed': return {who: 'sys', severity: 'error', text: gui.chat_turn_failed};
+    case 'Unknown': return {who: 'sys', text: gui.chat_turn_unknown};
+    default: return stop.trim() ? {who: 'sys', severity: 'error', text: stop} : undefined;
+  }
+}
+export type HistoryItem = (AcpItem | SessionDiagnostic) & {
   historyKey: string;
   displayKey?: string;
   message?: MessageCoverage;
@@ -52,7 +67,15 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     out.push({who: 'sys', text: gui.history_capture_gap(1), historyKey: `${entry.key}:capture`, historyEntries: [entry.key], historyRecords: [{entry: entry.key, record}]});
     return nextRecord;
   }
-  if (frame.kind === 'turn') { out.push({who: 'boundary', turn: frame.stop, atMs: timeOf(entry)}); return nextRecord; }
+  if (frame.kind === 'turn' || frame.kind === 'diagnostic') {
+    const diagnostic: SessionDiagnostic | undefined = frame.kind === 'turn'
+      ? turnDiagnostic(frame.stop)
+      : {who: 'sys', text: frame.text, severity: frame.severity};
+    if (diagnostic) out.push({...diagnostic, historyKey: `${entry.key}:diagnostic`, atMs: timeOf(entry),
+      historyEntries: [entry.key], historyRecords: [{entry: entry.key, record}]});
+    if (frame.kind === 'turn') out.push({who: 'boundary', turn: frame.stop, atMs: timeOf(entry)});
+    return nextRecord;
+  }
   if (frame.kind !== 'note')
     return nextRecord;
   const carried = frame.update as {

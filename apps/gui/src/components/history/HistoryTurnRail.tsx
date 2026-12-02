@@ -228,9 +228,9 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   // Keep the reading column the same width if a tool-only archive has no
   // prompts. Removing the gutter here rewraps a paragraph under the pointer.
   if (!indexed.length && !older && !favorites.length)
-    return <div aria-hidden="true" data-turn-index-empty className={railWidth}/>;
+    return <div aria-hidden="true" data-band-aside data-turn-index-empty className={railWidth}/>;
 
-  return <nav data-chat-turn-index aria-label={gui.history_turn_index}
+  return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
     className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
     <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-full self-start px-0 md:w-ctl-md"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}

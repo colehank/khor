@@ -127,6 +127,10 @@ function transport() {
         }
         delete wire.leases[args.requestKey];return selected;
       }
+      if(args.binding==='bind-preview-A'){
+        delete wire.leases[args.requestKey];
+        return {entries:[],references:args.newer?[]:[ref(true)],older:null,newer:'preview-end',has_more:false,reset:false,encoded_bytes:512};
+      }
       const tag = args.binding.slice(-1);
       if(args.cursor !== null && (!new RegExp(`^f:${tag}:[0-9]+$`).test(args.cursor))) throw new Error('page cursor belongs to another fixed source');
       const at = args.cursor ? Number(args.cursor.split(':').at(-1)) : 1300;
@@ -148,7 +152,13 @@ function transport() {
       return page;
     }
     if (cmd === 'history_record') {
-      const bad = args.cursor.startsWith('raw-bad:'), selected = ref(bad, args.binding.slice(-1)), all = bad ? broken : bytes;
+      const bad = args.cursor.startsWith('raw-bad:'), selected = ref(bad, args.binding.slice(-1));
+      let all=bad?broken:bytes;
+      if(args.binding==='bind-preview-A'){
+        if(wire.previewOffline){delete wire.leases[args.requestKey];throw new Error('synthetic unavailable source');}
+        // A valid original with one key longer than the scaffold budget.
+        all=encoder.encode(JSON.stringify({['k'.repeat(70000)]:0}).padEnd(broken.length,' '));
+      }
       if (args.cursor !== selected.cursor) throw new Error('raw cursor belongs to another binding');
       const part = all.subarray(args.from - selected.start, args.from - selected.start + 65536);
       let value = '';for (const byte of part) value += String.fromCharCode(byte);
@@ -243,12 +253,13 @@ try {
   assert(!(await records.allInnerTexts()).join('\n').includes('{invalid:'));
   await until(async () => {
     await records.last().scrollIntoViewIfNeeded();
-    return records.getByRole('button', {name: words.region_retry, exact: true}).isVisible();
+    return records.getByRole('status').filter({hasText:words.history_record_unsupported}).isVisible();
   }, 'the next record stays reachable after the long message height settles');
-  await records.getByRole('status').filter({hasText: words.history_read_failed}).waitFor();
-  assert.equal(await records.getByRole('button', {name: words.region_retry, exact: true}).count(), 1);
+  assert.equal(await records.getByRole('button', {name: words.region_retry, exact: true}).count(), 0);
+  await records.getByRole('button',{name:words.history_export,exact:true}).click();
+  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.saved&&job.start===1_281_000_000)),'export preserves the selected malformed record');
   assert.equal(await page.locator('[data-history-records], [data-history-record-content] details').count(), 0);
-  passed('long records render message content and retryable errors without raw controls');
+  passed('long records render public content and export an unreadable format without a retry loop');
 
   await field.fill('needleOld');
   await submit();await page.locator('[data-history-find-hit]').first().waitFor();
@@ -315,6 +326,16 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__historyWire.unknown), []);
   assert.deepEqual(errors, []);
   passed('existing visibility and unmount retire worker and source leases');
+  await page.evaluate(()=>{window.__historyWire.previewOffline=true;window.__probe.change('bind-preview-A');window.__probe.show(true);window.__probe.hide(false);window.__historyWire.hidden(false);});
+  const preview=page.locator('[data-history-record-content]');
+  await preview.getByRole('status').filter({hasText:words.history_read_failed}).waitFor();
+  await page.evaluate(()=>{window.__historyWire.previewOffline=false;});
+  await preview.getByRole('button',{name:words.region_retry,exact:true}).click();
+  await preview.getByRole('status').filter({hasText:words.history_record_preview_limit}).waitFor();
+  assert.equal(await preview.getByRole('button',{name:words.region_retry,exact:true}).count(),0);
+  await preview.getByRole('button',{name:words.history_export,exact:true}).click();
+  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.binding==='bind-preview-A'&&job.saved)),'an oversized preview exports the original after transport recovery');
+  passed('read failures retry, preview limits export, and neither exposes vendor JSON');
   }
 
   // One existing service/real ChatView: the older SDK chunk extends the same
