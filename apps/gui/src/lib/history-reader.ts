@@ -23,7 +23,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   let failures = 0;
   let catchingUp = false;
   let wakePending = false;
-  let failed: {direction:HistoryDirection;before?:string|null;positioned:boolean}|null=null;
+  let failed: {direction:HistoryDirection;before?:string|null;positioned:boolean;beforeCommit?:()=>boolean}|null=null;
   let initialBefore: string | null = null;
   // Retain the last contiguous live window while the reader moves through history.
   let liveWindow: HistoryWindow | null = null;
@@ -42,7 +42,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
           schedule();
       }, Math.min(5000, 700 * 2 ** Math.min(failures, 3)));
   };
-  async function load(direction: HistoryDirection, before?: string | null, positioned = false) {
+  async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean) {
     if (closed)
       return;
     if (pending && direction !== 'tail')
@@ -61,10 +61,11 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       const page: HistoryPage | null = await source.page(cursor, direction === 'newer', controller.signal);
       if (closed || pending !== controller || !page)
         return;
+      if (beforeCommit && !beforeCommit()) return;
       failures = 0;
       failed=null;
       initialBefore = null;
-      catchingUp = direction === 'newer' && page.has_more;
+      catchingUp = !beforeCommit && direction === 'newer' && page.has_more;
       const nextWindow = receiveHistoryPage(state.window, page, direction,cursor);
       state = { ...state, window: positioned && !page.reset ? { ...nextWindow, latest: false } : nextWindow, loaded: true,
         reset: page.reset, error: null };
@@ -75,7 +76,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if (closed || pending !== controller || controller.signal.aborted)
         return;
       failures += 1;
-      failed={direction,before,positioned};
+      failed={direction,before,positioned,beforeCommit};
       state = { ...state, error };
     }
     finally {
@@ -96,9 +97,9 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       schedule();
     },
     at: (before: string) => load('tail', before, true),
-    retry: () => failed ? load(failed.direction,failed.before,failed.positioned) : load('tail'),
-    older: () => pending || state.window.older === null ? null : load('older'),
-    newer: () => pending || state.window.newer === null ? null : load('newer'),
+    retry: () => failed ? load(failed.direction,failed.before,failed.positioned,failed.beforeCommit) : load('tail'),
+    older: (beforeCommit?: () => boolean) => pending || state.window.older === null ? null : load('older', undefined, false, beforeCommit),
+    newer: (beforeCommit?: () => boolean) => pending || state.window.newer === null ? null : load('newer', undefined, false, beforeCommit),
     latest(preferCached = false) {
       if (!preferCached || !liveWindow) return load('tail', null);
       pending?.abort();

@@ -156,7 +156,7 @@ function historyTextRect(root: HTMLElement, at: number): DOMRect | null {
 }
 /** A bounded rendered-text point, scoped to the same retained source suffix.
  * The short sample rejects changed Markdown text; it never identifies a message. */
-function captureHistoryTextPoint(root: HTMLElement, viewport: HTMLElement, item: HistoryItem): HistoryTextPoint | null {
+function captureHistoryTextPoint(root: HTMLElement, viewport: HTMLElement, item: HistoryItem, readingY?: number): HistoryTextPoint | null {
   const doc = root.ownerDocument as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
@@ -165,7 +165,7 @@ function captureHistoryTextPoint(root: HTMLElement, viewport: HTMLElement, item:
   const top = Math.max(bounds.top, view.top), bottom = Math.min(bounds.bottom, view.bottom);
   const x = (Math.max(bounds.left, view.left) + Math.min(bounds.right, view.right)) / 2;
   const line = parseFloat(getComputedStyle(root).lineHeight);
-  const y = Math.min(bottom, top + (Number.isFinite(line) ? line / 2 : (bottom - top) / 2));
+  const y = Math.max(top, Math.min(bottom - 1, readingY ?? (top + (Number.isFinite(line) ? line / 2 : (bottom - top) / 2))));
   const atPoint = (x: number, y: number) => {
     const position = doc.caretPositionFromPoint?.(x, y);
     const caret = position ? doc.createRange() : doc.caretRangeFromPoint?.(x, y);
@@ -657,7 +657,7 @@ export function ChatView({
   const animatedTurn = useRef<typeof turnArrival>(null);
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
-  const historyAnchor = useRef<{ key: string; ticket: number; point: HistoryTextPoint | null } | null>(null);
+  const historyAnchor = useRef<{ key: string; ticket: number; top: number; point: HistoryTextPoint | null } | null>(null);
   const resumeReading=useRef<{saved:SavedReading;ticket:number}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
@@ -758,7 +758,7 @@ export function ChatView({
   // back does — and a single flag would have to pick one of those to
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
-  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
+  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
   const rememberReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
@@ -1276,31 +1276,52 @@ export function ChatView({
     void historyView.current?.at(hit.before);
   };
 
-  const loadHistoryPage = (direction: 'older' | 'newer', preserveLatest=false) => {
-    const request = direction === 'older' ? historyView.current?.older() : historyView.current?.newer();
-    if (!request) return false;
-    const element = scroller.current;
-    // A speculative page while following latest belongs to the live tail.
-    // Only an explicit older-reading intent may restore a text anchor later.
-    historyAnchor.current = null;
-    if (element && !preserveLatest) {
-      const top = element.getBoundingClientRect().top;
-      const node = [...element.querySelectorAll<HTMLElement>('[data-history-key]')]
-        .find(candidate => candidate.getBoundingClientRect().bottom > top);
-      if (node?.dataset.historyKey) {
-        const item = paint.past.find(item => (item.displayKey ?? item.historyKey) === node.dataset.historyKey);
-        historyAnchor.current = { key: node.dataset.historyKey,
-          ticket: capturePositionTicket(), point: item ? captureHistoryTextPoint(node, element, item) : null };
+  const loadHistoryPage = (direction: 'older' | 'newer', preserveLatest: boolean, stillWanted: () => boolean) => {
+    const beforeCommit = () => {
+      if (!stillWanted()) return false;
+      historyAnchor.current = null;
+      const element = scroller.current;
+      if (element && !preserveLatest) {
+        // Sample the DOM the user is reading when the IO completes. The
+        // initiating gesture may already have moved on by several lines.
+        const ticket = beginPageLayout();
+        const view = element.getBoundingClientRect();
+        const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')];
+        const first = nodes.find(node => node.getBoundingClientRect().bottom > view.top);
+        if (first?.dataset.historyKey) {
+          historyAnchor.current = { key: first.dataset.historyKey, ticket, top: first.getBoundingClientRect().top - view.top, point: null };
+        }
+        const firstBottom = first?.getBoundingClientRect().bottom ?? view.bottom;
+        const middle = Math.min(view.top + view.height / 2, firstBottom - 1);
+        for (const y of [middle, ...[.35, .65, .2, .8].map(f => view.top + view.height * f)]) {
+          const node = nodes.find(candidate => {
+            const bounds = candidate.getBoundingClientRect();
+            return bounds.top <= y && bounds.bottom > y;
+          });
+          const key = node?.dataset.historyKey;
+          const item = key && paint.past.find(item => (item.displayKey ?? item.historyKey) === key);
+          if (!node || !key || !item) continue;
+          const point = captureHistoryTextPoint(node, element, item, y);
+          if (!point) continue;
+          if (point.contribution || !historyAnchor.current?.point) {
+            historyAnchor.current = { key, ticket, top: node.getBoundingClientRect().top - view.top, point };
+          }
+          if (point.contribution) break;
+        }
       }
-      following.current = false; readingLatest.current = false;
-    }
-    return true;
+      return true;
+    };
+    const request = historyView.current?.[direction](beforeCommit);
+    if (request && !preserveLatest) { following.current = false; readingLatest.current = false; }
+    return !!request;
   };
 
   // A short positioned page can expose both edges. Let the selected bubble
   // arrive and finish its highlight before either edge requests another page.
-  const resetHistoryPrefetch = useHistoryPrefetch(scroller,turnArrival ? null : history,preserve=>loadHistoryPage('older',preserve),()=>loadHistoryPage('newer'),readingLatest,
-    () => ({top: virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0,
+  const resetHistoryPrefetch = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
+    () => virtualRows.flow && scroller.current
+      ? {top: scroller.current.scrollTop, bottom: scroller.current.scrollHeight - scroller.current.clientHeight - scroller.current.scrollTop}
+      : ({top: virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0,
       bottom: virtualRows.virtualizer.getDistanceFromEnd()}));
 
   const latestBody = useMemo(() => history
@@ -1671,15 +1692,19 @@ export function ChatView({
       const point = anchor.point;
       // TanStack preserves independent keyed rows. Only a page that changes
       // the contents of the SAME paragraph needs source-relative text restore.
-      if (point && item && (point.entries.length !== item.historyEntries.length
-        || point.entries.some((key, index) => key !== item.historyEntries[index])))
+      const changed = point && item && (point.entries.length !== item.historyEntries.length
+        || point.entries.some((key, index) => key !== item.historyEntries[index]));
+      if (virtualRows.flow || changed)
         acceptRestoredPosition(anchor.ticket, () => {
-          virtualRows.virtualizer.measureElement(node.closest('[data-index]'));
-          restoreHistoryTextPoint(node, element, point, item);
+          if (changed && restoreHistoryTextPoint(node, element, point, item)) return;
+          if (virtualRows.flow && !changed) {
+            const delta = node.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.top;
+            if (Math.abs(delta) > .5) element.scrollTop += delta;
+          }
         });
     }
     historyAnchor.current = null;
-  }, [paint, acceptRestoredPosition, virtualRows.virtualizer]);
+  }, [paint, acceptRestoredPosition, virtualRows.flow]);
 
   useLayoutEffect(() => {
     const match = historyMatch.current;

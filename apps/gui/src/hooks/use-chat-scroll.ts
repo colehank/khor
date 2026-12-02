@@ -21,6 +21,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const layoutUntil = useRef(0);
   const readerFrame = useRef(0);
   const composerHadFocus = useRef(false);
+  const viewportReading = useRef<{top: number; until: number} | null>(null);
   const position = useRef({ top: 0, height: 0, viewport: 0 });
   const [away, setAway] = useState(false), [fresh, setFresh] = useState(false);
   const [replyComplete, setReplyComplete] = useState(false);
@@ -95,6 +96,10 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       const bottom = bottomOf(el);
       if (bottom - scrollOffset(el) > 0.5) el.scrollTop = bottom;
     }
+    else if (viewportReading.current && performance.now() <= viewportReading.current.until) {
+      const target = Math.min(viewportReading.current.top, bottomOf(el));
+      if (Math.abs(scrollOffset(el) - target) > 0.5) el.scrollTop = target;
+    }
     else if (anchor.current?.node.isConnected) {
       const { node, top } = anchor.current;
       const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - top;
@@ -122,6 +127,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
         // gestures over the same control still take ownership below.
         if (target?.closest("button, [role=button], a, input, textarea, select, [contenteditable=true]")) return;
       }
+      viewportReading.current = null;
       positionRevision.current++;
       readerUntil.current = performance.now() + SCROLL_IDLE_MS;
       cancelAnimationFrame(readerFrame.current);
@@ -136,6 +142,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       composerHadFocus.current = document.activeElement?.matches("[data-composer-text]") ?? false;
     };
     const viewportChanged = () => {
+      const now = performance.now();
+      if (virtual && composerHadFocus.current && !following.current && now > readerUntil.current) {
+        // A focused composer can make the browser reset its sibling scroll
+        // pane during keyboard layout. Keep the pre-resize reading offset.
+        const prior = viewportReading.current;
+        viewportReading.current = {top: prior && prior.until >= now ? prior.top : position.current.top, until: now + SCROLL_IDLE_MS};
+      }
       if (layoutFrame.current) return;
       layoutFrame.current = requestAnimationFrame(() => {
         layoutFrame.current = 0;
@@ -159,7 +172,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       releaseReader();
       for (const input of inputs) el.removeEventListener(input, readerInput);
     };
-  }, [sync, releaseLayout, releaseReader]);
+  }, [sync, releaseLayout, releaseReader, virtual]);
   // Draft and control renders can change the live viewport without changing
   // the transcript revision. History scrolling owns its position until the
   // browser delivers its scroll event; unrelated renders must not restore it.
@@ -171,6 +184,17 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   }, [revision, sync]);
 
   const capturePositionTicket = useCallback(() => positionRevision.current, []);
+  // The page is about to replace DOM in this task. Snapshot any compositor
+  // movement and retire the old input lease before the new layout can clamp
+  // scrollTop. Subsequent user input still invalidates the returned ticket.
+  const beginPageLayout = useCallback(() => {
+    const el = scroller.current;
+    releaseReader();
+    releaseLayout();
+    viewportReading.current = null;
+    if (el) position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
+    return positionRevision.current;
+  }, [releaseReader, releaseLayout]);
   /** A late page may restore only the position it captured. The guard runs
    * before moving anything or retiring reader ownership; newer input wins. */
   const acceptRestoredPosition = useCallback((ticket: number, restore: () => void) => {
@@ -178,6 +202,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     if (!el || ticket !== positionRevision.current) return false;
     releaseReader();
     releaseLayout();
+    viewportReading.current = null;
     restore();
     remember();
     position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
@@ -223,6 +248,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     positionRevision.current++;
     releaseReader();
     releaseLayout();
+    viewportReading.current = null;
     following.current = true; readingLatest.current = true; anchor.current = null;
     setAway(false); setFresh(false); setReplyComplete(false); sync();
   };
@@ -231,5 +257,5 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     if (!readingLatest.current || (el && !atBottom(el))) setReplyComplete(true);
   }, []);
   return { scroller, column, following, readingLatest, onScroll, captureDisclosure, toBottom,
-    capturePositionTicket, acceptRestoredPosition, away, fresh, replyComplete, markReplyComplete };
+    capturePositionTicket, beginPageLayout, acceptRestoredPosition, away, fresh, replyComplete, markReplyComplete };
 }

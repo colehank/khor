@@ -291,6 +291,22 @@ function fixture(visible = true, watch = true) {
   const reader = historyReader(source, state => changes.push(state), () => canFollow, { schedule: run => { callback = run; return 1; }, cancel: () => { callback = null; } }, watch);
   return { reader, calls, changes, responses, visible: value => { canFollow = value; }, tick: () => { const run = callback; callback = null; run?.(); } };
 }
+test('a reversal discards an in-flight page and manual forward paging stops after admission', async () => {
+  const f = fixture();
+  const ready = f.reader.start();
+  await flush(); f.responses[0].resolve(page('middle', {more: true})); await ready;
+  let up = true;
+  const older = f.reader.older(() => up);
+  await flush(); up = false; f.responses[1].resolve(page('obsolete')); await older;
+  assert.equal(f.changes.at(-1).window.older, 'before:middle');
+  const newer = f.reader.newer(() => true);
+  await flush(); f.responses[2].reject(new Error('offline')); await newer;
+  const retry = f.reader.retry();
+  await flush(); f.responses[3].resolve(page('next', {more: true})); await retry;
+  f.tick(); await flush();
+  assert.equal(f.responses.length, 4, 'A retried manual read leaves the next page to reader input');
+  await f.reader.dispose();
+});
 test('hidden start does no IO; visible reader keeps one page active', async () => {
   const f = fixture(false);
   f.reader.start();

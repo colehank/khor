@@ -48,6 +48,14 @@ function transport(){
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
   }));
+  if(args.binding==='dense'){
+   // ACP streams short tokens. Several physical pages can fit on one screen.
+   for(const [offset,entry] of entries.entries()){
+    const index=start+offset;
+    entry.starts_message=index===0;
+    entry.frame.update.update.content.text=index%16===0?'\n\nSection '+index+' ':index%4===0?' **note** ':'字';
+   }
+  }
   const value={entries,references:[],older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
   if((wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
@@ -95,6 +103,21 @@ try{
     await page.screenshot({path:join(evidence,name+'-short.png')});
     results.push(name+' short answers stay above the footer during viewport resize');
 
+    if(scene===scenes[0]){
+     await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
+     await page.waitForTimeout(350);
+     const box=await scroll.boundingBox();
+     await page.mouse.move(box.x+box.width*.45,box.y+box.height*.45);
+     await page.evaluate(()=>window.__scrollWire.hold=true);
+     await page.mouse.wheel(0,-box.height);
+     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'A swipe admits an older page');
+     const mark=await page.evaluate(()=>window.__scrollWire.calls.length);
+     await frame(page);await page.evaluate(()=>window.__scrollWire.held());await page.waitForTimeout(450);
+     assert.deepEqual(await page.evaluate(mark=>window.__scrollWire.calls.slice(mark).filter(call=>!call.newer),mark),[],
+      'A settled gesture cannot buy another page on each response or layout change');
+     results.push(name+' dense stream stops paging when the gesture stops');
+    }
     await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
     await until(()=>scroll.evaluate(node=>node.textContent.includes('Message 2047')),'Latest message arrives');
     await until(()=>scroll.evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2),'Initial tail settles');
@@ -131,7 +154,7 @@ try{
     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');
     await frame(page);const newerPoint=await page.evaluate(point);await page.evaluate(()=>window.__scrollWire.held());
     for(let i=0;i<8;i++){await frame(page);const actual=await page.evaluate(point,newerPoint);
-     assert(Math.abs(actual.top-newerPoint.top)<=2,'NEWER_PAGE_JUMP: a historical window end must not follow a whole appended page');}
+     assert(Math.abs(actual.top-newerPoint.top)<=2,`NEWER_PAGE_JUMP: reading line moved from ${newerPoint.top} to ${actual.top}`);}
     results.push(name+' automatic newer paging preserves reading position');
     await page.locator('[data-chat-bottom]').click();
     await until(()=>scroll.evaluate((node,index)=>node.textContent.includes('Message '+index)&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2,appended),'Jump returns to the actual live tail');
