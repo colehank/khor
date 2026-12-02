@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -51,6 +51,20 @@ function transport(){
    delete wire.leases[args.requestKey];
    return 'page:'+Math.max(64,Math.round((args.fraction*wire.count)));
   }
+  if(cmd==='history_record'||cmd==='history_projection'){
+   assertLease(args.requestKey);
+   const start=2029*1000, bytes=encoder.encode('{"kind":"test"}\n'),end=start+bytes.length;
+   const record={start,end,cursor:'deferred',item:null,missing_start:false,missing_end:false};
+   if(cmd==='history_projection'){
+    const entries = args.binding==='deferred-visible' && args.scaffold ? [{key:'projection:0',record,frame:{kind:'note',update:{update:{
+     sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Resolved body '+('Actual public content. '.repeat(270))}
+    }}}}] : [];
+    return {record,transforms:[],complete:!!args.scaffold,entries};
+   }
+   if(!wire.rawReleased)await new Promise(resolve=>{wire.releaseRaw=()=>{wire.rawReleased=true;resolve();};});
+   delete wire.leases[args.requestKey];
+   return {offset:args.from,next:null,data:btoa(String.fromCharCode(...bytes.slice(args.from-start)))};
+  }
   if(cmd!=='history_page'){wire.unknown.push(cmd);throw new Error('Unexpected API '+cmd);}
   assertLease(args.requestKey);wire.calls.push({binding:args.binding,cursor:args.cursor,newer:args.newer});
   if(args.binding==='outline'&&args.cursor===null)await new Promise(resolve=>{wire.releaseTail=resolve;});
@@ -71,6 +85,17 @@ function transport(){
    }
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  if(args.binding.startsWith('deferred-')){
+   for(const entry of entries)entry.starts_message=true;
+   if(start<=2029&&2029<end){
+    const recordStart=2029*1000;
+    value.references=[{start:recordStart,end:recordStart+encoder.encode('{"kind":"test"}\n').length,item:null,
+     cursor:'deferred',missing_start:false,missing_end:false}];
+    value.entries=entries.filter(entry=>entry.key!=='2029:0');
+   }
+   const compact=value.entries.find(entry=>entry.key==='2030:0');
+   if(compact)compact.frame.update.update={sessionUpdate:'compaction_update',compactionId:'verified-public',status:'completed'};
+  }
   if(wire.thinLanding===args.cursor && !args.newer){
    wire.thinLanding=null;
    value.entries=value.entries.slice(-1);
@@ -159,6 +184,35 @@ try{
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
+    if(scene==='deferred'){
+     for(const kind of ['empty','visible']){
+      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=deferred-'+kind);
+      const view=page.locator('[data-chat-scroll]');await view.getByText(/Message 2047/).waitFor();
+      const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+      const anchor=view.locator('[data-history-key]').filter({hasText:/^Message 2031/}).first();
+      for(let i=0;i<10&&!await anchor.count();i++){await page.mouse.wheel(0,-box.height*.35);await frame(page);}
+      await anchor.waitFor({state:'attached'});
+      await anchor.evaluate(node=>{
+       const pane=node.closest('[data-chat-scroll]');
+       pane.scrollTop+=node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
+      });
+      await until(()=>page.evaluate(()=>!!window.__scrollWire.releaseRaw),'The deferred record starts before reaching the reading line');
+      await page.waitForTimeout(250);
+      const host=view.locator('[data-history-record-content]');
+      assert.equal(await host.getByText('正在读取内容',{exact:true}).count(),0,'Unclassified records cannot create status rows');
+      const rect=await host.boundingBox();
+      assert(rect&&rect.height<1,'An unseen record must not invent layout height: '+rect?.height);
+      const top=await anchor.evaluate(n=>n.getBoundingClientRect().top);
+      await page.evaluate(()=>window.__scrollWire.releaseRaw());
+      if(kind==='empty')await until(()=>host.count().then(n=>!n),'Empty source record disappears');
+      else await host.getByText(/^Resolved body/).waitFor({state:'attached'});
+      await frame(page);await page.waitForTimeout(200);
+      assert(Math.abs((await anchor.evaluate(n=>n.getBoundingClientRect().top))-top)<=2,kind+' projection moved a settled line');
+      assert.equal(await view.getByText('上下文已压缩',{exact:true}).count(),1,'The actual public compaction remains a single row');
+      results.push(name+' '+kind+' deferred record preserves the reading line and public compaction');
+     }
+     continue;
+    }
     if(scene==='scrollbar'){
      const url='http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=';
      await page.goto(url+'scrollbar');

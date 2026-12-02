@@ -23,7 +23,7 @@ import { useReadingSession, type SessionReading } from "@/hooks/use-session-atte
 import { offerTabAct } from "@/lib/tab-acts";
 import { failedNotice, offerNotice, rejoinNotice, type PillNotice } from "@/lib/pill-notices";
 import { takeHandOff, askOpenPath, askOpenUrl } from "@/lib/composer-handoff";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   inApp,
@@ -67,7 +67,8 @@ import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, histor
 import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
-import {historyRecordSlots} from '@/lib/history-record-presentation';
+import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
+import {emptyHistoryRecords,historyRecordSlots} from '@/lib/history-record-presentation';
 import {useRecordTools,recordToolKey} from '@/hooks/use-record-tools';
 
 /** Live control/state waits stay responsive while idle polling backs off. */
@@ -1612,6 +1613,7 @@ export function ChatView({
   );
   const sourceReferences=useMemo(()=>history?historyReferences(history.window):[],[history?.window]);
   const recordOwner=JSON.stringify([id,sourceBinding,historyEpoch]);
+  const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
   const awaitingReply = inTurn && !still && history?.window.latest === true;
@@ -1645,21 +1647,28 @@ export function ChatView({
     }
     return {groups, owner};
   }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch]);
-  const timeline = useMemo(() => items.flatMap((item, i) => {
-    const first = completed.owner.get(i) ?? activity.owner.get(i);
-    if (first !== undefined && first !== i && !recordSlots[i]?.length) return [];
-    const key = item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
-    return [{ i, key: `${historyEpoch}:${key}` }];
-  }).concat(recordSlots[items.length]?.length ? [{ i: items.length, key: `${historyEpoch}:records` }] : []),
-  [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
+  const timeline = useMemo(() => {
+    const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
+    for (const [i, records] of recordSlots.entries()) {
+      for (const reference of records) rows.push({ i, key: `${historyEpoch}:record:${recordToolKey(reference)}`, reference });
+      if (i === items.length) break;
+      const first = completed.owner.get(i) ?? activity.owner.get(i);
+      if (first !== undefined && first !== i) continue;
+      const item = items[i];
+      const key = item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
+      rows.push({ i, key: `${historyEpoch}:${key}` });
+    }
+    return rows;
+  }, [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
-    ? timeline.findIndex(row => row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
+    ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
   const turnItem = turnArrival ? items.findIndex(item => item.historyEntries?.includes(turnArrival.location.entry)) : -1;
-  const turnSlot = turnArrival && turnItem < 0 ? recordSlots.findIndex(records =>
-    records.some(record => turnUsesRecord(turnArrival.location.entry, record))) : -1;
-  const turnIndex = timeline.findIndex(row => row.i === (turnItem >= 0 ? turnItem : turnSlot));
-  const virtualRows = useVirtualRows(timeline, row => row.key, 68, {
+  const turnIndex = turnArrival ? timeline.findIndex(row => row.reference
+    ? turnItem < 0 && turnUsesRecord(turnArrival.location.entry, row.reference)
+    : row.i === turnItem) : -1;
+  const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
+  const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
     retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
@@ -1684,9 +1693,8 @@ export function ChatView({
       return;
     }
     virtualRows.virtualizer.scrollToIndex(turnIndex, { align: "center", behavior: "instant" });
-    if (turnSlot >= 0) {
-      // Several deferred records can share this virtual row. Center the
-      // selected record itself once the virtualizer has mounted that row.
+    if (turnItem < 0) {
+      // Center the selected record when its virtual row mounts.
       if (turnRecord) {
         const rect = turnRecord.getBoundingClientRect(), viewport = turnScroll.getBoundingClientRect();
         turnScroll.scrollTop += rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2);
@@ -1696,7 +1704,7 @@ export function ChatView({
     }
     const item = items[turnItem];
     if (item?.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
-  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, turnSlot, turnRecord, items, turnScroll, virtualRows.virtualizer]);
+  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, turnRecord, items, turnScroll, virtualRows.virtualizer]);
   useLayoutEffect(() => {
     if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll || !turnBubble) return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -1774,11 +1782,6 @@ export function ChatView({
     toBottom();
     historyView.current?.wake();
   });
-  const recordContent=(slot:number)=>sourceBinding&&recordSlots[slot]?.map(reference=><HistoryRecordContent
-    key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
-    onTurnMount={turnArrival && turnSlot === slot && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
-    reference={reference} exporter={historyExport} onOpenFile={openFile} owner={recordOwner}
-    existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
   const renderItem = (original: typeof items[number], index: number, fullText?: string): ReactNode => {
     if (fullText === undefined && original.message && sourceBinding && 'text' in original) {
       return <HistoryMessageText key={original.displayKey ?? original.historyKey} id={id} binding={sourceBinding}
@@ -2050,8 +2053,12 @@ export function ChatView({
             {gui.chat_empty}
           </div>
         )}
-        <VirtualRows items={timeline} rows={virtualRows} rowClassName="pb-1">{({i, key}) => {
-          if (i === items.length) return recordContent(i);
+        <VirtualRows items={timeline} rows={virtualRows} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
+          if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference}
+            owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
+            onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
+            exporter={historyExport} onOpenFile={openFile} existingTools={originalToolIds}
+            onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>;
           const original = items[i];
           const work = completed.groups.get(i);
           if (work) {
@@ -2074,10 +2081,8 @@ export function ChatView({
             </CompletedTurnActivity>;
           }
           const group = activity.groups.get(i);
-          const owner = activity.owner.get(i);
-          if (owner !== undefined && owner !== i) return recordContent(i);
           if (!group || (group.kind === "permissions" && group.indices.length === 1))
-            return <>{recordContent(i)}{renderItem(original, i)}</>;
+            return renderItem(original, i);
           const tools = group.kind === "tools";
           const single = group.indices.length === 1;
           const latest = tools ? items[group.indices.at(-1)!] : undefined;
@@ -2087,7 +2092,6 @@ export function ChatView({
             return tool.who === "tool" && open.has(tool.id);
           })));
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
-            {recordContent(i)}
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
               latest={latest?.who === "tool" ? latest : undefined} active={inTurn}
               onOpenChange={next => {

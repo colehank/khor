@@ -11,7 +11,7 @@ type VirtualRowsOptions = {
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
-  items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number,
+  items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
   { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
 ) {
   // Below two overscan bands every row can stay mounted. Let native flow
@@ -64,7 +64,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   keyOf.current = itemKey;
   // Preserve the old array in TanStack's previous options for prepend anchoring.
   const getItemKey = useCallback((index: number) => keyOf.current(items[index], index), [items]);
-  const estimateSize = useCallback(() => estimatedHeight, [estimatedHeight]);
+  const estimateSize = useCallback((index: number) => typeof estimatedHeight === 'number' ? estimatedHeight : estimatedHeight(index), [estimatedHeight]);
   const keep = [focusedKey, retainedKey].filter(key => key !== undefined)
     .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0);
   if (focus && focus.index < items.length) keep.push(focus.index);
@@ -127,7 +127,7 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
   items: readonly T[];
   rows: ReturnType<typeof useVirtualRows<T>>;
   children: (item: T, index: number) => ReactNode;
-  rowClassName?: string;
+  rowClassName?: string | ((item: T) => string);
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const { setBody, virtualizer, setFocusedKey, positioned, flow } = rows;
@@ -138,9 +138,10 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
     {mounted.map(row => {
       const space = row.start - virtualizer.options.scrollMargin - end;
       end = row.end - virtualizer.options.scrollMargin;
+      const className = typeof rowClassName === "function" ? rowClassName(items[row.index]) : rowClassName;
       return <Fragment key={row.key}>
         {!positioned && space > 0 && <div aria-hidden="true" style={{ height: space }} />}
-        <div ref={virtualizer.measureElement} data-index={row.index} className={rowClassName ? `flow-root ${rowClassName}` : "flow-root"}
+        <div ref={virtualizer.measureElement} data-index={row.index} className={className ? `flow-root ${className}` : "flow-root"}
           style={flow ? { flexShrink: 0 } : positioned ? { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` } : undefined}
           onFocusCapture={() => setFocusedKey(row.key)}
           onBlurCapture={event => {

@@ -58,7 +58,7 @@ const { exportHistoryRecord, exportHistoryToApp, completeHistoryRecord } = expor
 const presentationBuilt=await build({entryPoints:[resolve('src/lib/history-record-presentation.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const presentationModule={exports:{}};
 Function('module','exports',presentationBuilt.outputFiles[0].text)(presentationModule,presentationModule.exports);
-const {presentHistoryRecord,historyRecordSlots,historyRecordFailure}=presentationModule.exports;
+const {presentHistoryRecord,historyRecordSlots,historyRecordFailure,emptyHistoryRecords}=presentationModule.exports;
 const writerBuilt=await build({entryPoints:[resolve('src/lib/native-file-writer.ts')],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'native-writer-io',setup(build){build.onLoad({filter:/[\\/]src[\\/]api\.ts$/},()=>({contents:['fileExportBegin','fileExportAppend','fileExportFinish','fileHandoffCancel','fileHandoffSave'].map(name=>`export const ${name}=(...args)=>globalThis.__nativeWriterIO.${name}(...args);`).join('\n'),loader:'ts'}));}}]});
 const writerModule={exports:{}};Function('module','exports',writerBuilt.outputFiles[0].text)(writerModule,writerModule.exports);
 const {nativeFileWriter}=writerModule.exports;
@@ -736,6 +736,23 @@ test('valid JSON retains only source-proven physical record boundaries', async (
     assert.deepEqual([result.value.record.missing_start, result.value.record.missing_end], [!known, !known]);
     await scanner.return();
   }
+});
+test('overlapping deferred fragments share one projection and only proven empty slots are reused',()=>{
+ const part=(start,end,missing_start,missing_end,item=null)=>({start,end,missing_start,missing_end,item,cursor:'source-'+start});
+ const first=part(20,80,false,true),middle=part(60,120,true,true),last=part(80,140,true,false);
+ const after=part(140,160,false,false),sibling=part(20,80,false,true,1);
+ const slots=historyRecordSlots([], [first,sibling,middle,last,after]);
+ assert.deepEqual(slots.flat(),[first,sibling,after]);
+ const empty=emptyHistoryRecords();
+ empty.remember(first);
+ assert(!empty.has(first),'a fragment is never proof of empty output');
+ empty.remember(part(20,140,false,false,0));
+ assert(empty.has({...middle,item:0}));
+ assert(!empty.has(first),'one empty slot cannot suppress a whole record');
+ assert(!empty.has(sibling));assert(!empty.has(after));
+ empty.remember(part(20,140,false,false));
+ assert(empty.has(first));assert(empty.has(sibling));assert(empty.has(last));
+ assert(!empty.has(part(20,180,false,false)),'an extended record must be inspected again');
 });
 test('confirmed bookkeeping records are silent and unsupported projections differ from failed reads',async()=>{
  const bytes=new TextEncoder().encode('{"type":"compacted","payload":{"message":"state"}}');

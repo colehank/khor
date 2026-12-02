@@ -1,4 +1,5 @@
 import type {HistoryRecordRef} from '@/gen/bindings/HistoryRecordRef';
+import { HISTORY_CACHE_LIMITS } from './history-window';
 import type {historySource} from './history-source';
 import {completeHistoryRecord} from './history-export';
 import {projectRecord,recordSegments} from './history-find-record';
@@ -12,7 +13,7 @@ const utf8=new TextEncoder();
 /** Hydrate only fields selected by the canonical parser, never vendor JSON.
  * A mounted reader keeps one semantic record. Media has its own bounded
  * budget; a long text can explicitly request a larger bounded preview. */
-export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024){
+export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024,onEmpty?:(record:HistoryRecordRef)=>void){
  const check=()=>{if(signal.aborted)throw new Error('已取消读取');};
  check();
  // Keep transport failures distinct from malformed bytes and parser limits.
@@ -102,20 +103,46 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
     ?{...item,out:await limitedToolOutput(expand(item.out),policy.max_bytes,policy.suffix)}:item;
   items.push(await restore(bounded) as HistoryItem);
  }
- check();return items;
+ check();
+ if (!items.length) onEmpty?.(ref);
+ return items;
 }
 
-/** Insert each source reference before its next painted contribution. Live
- * controls without a physical record retain their order after history. */
+/** Keep only facts about verified, complete records. The reader recreates
+ * this cache on replacement. A different item slot can carry visible data. */
+export function emptyHistoryRecords() {
+  const records: Pick<HistoryRecordRef,"start"|"end"|"item">[] = [];
+  const has = (ref: HistoryRecordRef) => records.some(record => record.start <= ref.start && ref.end <= record.end
+    && (record.item === null || record.item === ref.item)
+    && (ref.missing_start || record.start === ref.start) && (ref.missing_end || record.end === ref.end));
+  return { has, remember(record: HistoryRecordRef) {
+    if (record.missing_start || record.missing_end || has(record)) return;
+    records.push({ start: record.start, end: record.end, item: record.item });
+    if (records.length > HISTORY_CACHE_LIMITS.entries) records.shift();
+  }};
+}
+
+/** Adjacent windows can contain overlapping slices of one JSONL record.
+ * Keep an actual source cursor as its representative, never invent a cursor
+ * spanning the union. Distinct parser slots still need separate projections. */
 export function historyRecordSlots<T extends {historyRecords?:{record:HistoryRecordRef|null}[]}>(items:T[],references:HistoryRecordRef[]){
  const slots:HistoryRecordRef[][]=Array.from({length:items.length+1},()=>[]);
- let prior:HistoryRecordRef|null=null;
- for(const reference of references){
-  const continuation=prior?.missing_end&&reference.missing_start&&prior.end===reference.start&&prior.item===reference.item;
-  prior=reference;if(continuation)continue;
+ const groups:{ref:HistoryRecordRef;end:number;missingEnd:boolean}[]=[];
+ const lastByItem = new Map<HistoryRecordRef['item'], typeof groups[number]>();
+ for(const ref of references){
+  const prior = lastByItem.get(ref.item);
+  if(prior && (ref.start < prior.end || (ref.start === prior.end && prior.missingEnd && ref.missing_start))){
+   if (!ref.missing_start && !ref.missing_end) prior.ref=ref;
+   if (ref.end >= prior.end) {prior.end=ref.end; prior.missingEnd=ref.missing_end;}
+   continue;
+  }
+  const group={ref,end:ref.end,missingEnd:ref.missing_end};
+  groups.push(group);lastByItem.set(ref.item,group);
+ }
+ for(const {ref:reference,end} of groups){
   const index=items.findIndex(item=>{
    const record=item.historyRecords?.find(part=>part.record)?.record;
-   return record?record.start>=reference.end||(record.start===reference.start&&record.end===reference.end
+   return record?record.start>=end||(record.start===reference.start&&record.end===end
     &&(reference.item===null||record.item===null||record.item>reference.item)):!item.historyRecords;
   });
   slots[index<0?items.length:index].push(reference);

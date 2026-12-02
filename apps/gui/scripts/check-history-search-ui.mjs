@@ -81,13 +81,17 @@ function transport() {
       if (lease) {lease.cancelled = true;if (!lease.claimed) delete wire.leases[args.requestKey];}
       return null;
     }
-    if (['history_page', 'history_record', 'history_projection'].includes(cmd)) {
+    if (['history_page', 'history_record', 'history_projection', 'history_turns'].includes(cmd)) {
       const lease = wire.leases[args.requestKey];
       if (!lease || lease.used || lease.cancelled || lease.binding !== args.binding) throw new Error('invalid or reused fixture read lease');
       lease.used = true;
       // Pure projection uses the client lease locally; its home request stays
       // pending until explicit Cancel. Page/record claim the actual IO owner.
       lease.claimed = cmd !== 'history_projection';
+    }
+    if (cmd === 'history_turns') {
+      delete wire.leases[args.requestKey];
+      return {state:'unsupported',turns:[],older:null,snapshot:null};
     }
     if (cmd === 'history_page') {
       if(args.binding==='bind-cap-anchor'){
