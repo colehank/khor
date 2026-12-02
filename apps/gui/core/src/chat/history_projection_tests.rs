@@ -1,4 +1,5 @@
 use super::*;
+use khor_node::session_content::ProjectedBody::Note;
 
 fn record() -> HistoryRecordRef {
     HistoryRecordRef {
@@ -18,8 +19,8 @@ fn scaffold_body_response_cannot_promote_frame_types_or_silently_lose_expansion(
     let response = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: (10..139)
-                .map(|index| (index, update.clone(), false))
+            entries: (10..139)
+                .map(|index| (index, Note(update.clone()), false))
                 .collect(),
             transforms: Vec::new(),
             complete: true,
@@ -53,8 +54,8 @@ fn scaffold_body_payload_and_cancellation_stay_bounded() {
     let response = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: (0..128)
-                .map(|index| (index, update.clone(), false))
+            entries: (0..128)
+                .map(|index| (index, Note(update.clone()), false))
                 .collect(),
             transforms: Vec::new(),
             complete: true,
@@ -68,7 +69,7 @@ fn scaffold_body_payload_and_cancellation_stay_bounded() {
     let error = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: vec![(7, update, false)],
+            entries: vec![(7, Note(update), false)],
             transforms: Vec::new(),
             complete: true,
         },
@@ -84,7 +85,7 @@ fn projection_facts_have_only_the_two_existing_typed_rules_and_a_metadata_budget
     let projected = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: Vec::new(),
+            entries: Vec::new(),
             transforms: vec![
                 khor_node::session_content::BodyTransform::JsonString {
                     pointer: "/payload/input".into(),
@@ -110,10 +111,10 @@ fn projection_facts_have_only_the_two_existing_typed_rules_and_a_metadata_budget
         value["transforms"][1],
         serde_json::json!({"kind":"tool_output","item":7,"max_bytes":16384,"suffix":"\n… cut"})
     );
-    let error = body_projection_response(
+    let limited = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: Vec::new(),
+            entries: Vec::new(),
             transforms: vec![khor_node::session_content::BodyTransform::ToolOutput {
                 item: 0,
                 max_bytes: 16384,
@@ -123,9 +124,8 @@ fn projection_facts_have_only_the_two_existing_typed_rules_and_a_metadata_budget
         },
         &|| false,
     )
-    .err()
     .unwrap();
-    assert!(error.contains("metadata budget"));
+    assert!(!limited.complete && limited.entries.is_empty() && limited.transforms.is_empty());
 }
 
 #[test]
@@ -135,7 +135,10 @@ fn scaffold_projection_preserves_reader_message_boundaries_without_promoting_pay
     let response = body_projection_response(
         record(),
         khor_node::session_content::BodyProjection {
-            updates: vec![(0, update.clone(), false), (1, update.clone(), true)],
+            entries: vec![
+                (0, Note(update.clone()), false),
+                (1, Note(update.clone()), true),
+            ],
             transforms: Vec::new(),
             complete: true,
         },
