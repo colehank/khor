@@ -832,6 +832,9 @@ async fn paired_acp_message_history_uses_only_the_canonical_homes_index() {
         .newer
         .seek_range(&binding.source_id(), 0, end)
         .unwrap();
+    drop(req);
+    let ticket = a.content_begin(&binding).await.unwrap();
+    let req = ClientRead::claim(&root_a, binding, &ticket).unwrap();
     let chunk = a.content_record(&req, anchor, 0).await.unwrap();
     assert_eq!(chunk.bytes[..], recorded[..chunk.bytes.len()]);
     drop(req);
