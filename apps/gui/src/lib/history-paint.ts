@@ -1,7 +1,7 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
 import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
-import { gui } from '@/gen/catalog';
+import { gui } from '../gen/catalog';
 import { messageCoverage, type MessageCoverage } from './history-message';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
