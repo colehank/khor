@@ -234,6 +234,13 @@ fn no_load_core_worker() {
         assert_eq!(chunks(&appended), 1);
         let all = page(&root, &id, &fence_b, false).await;
         assert_eq!(chunks(&all), 2);
+        let key = history_begin(&root, &id, &fence_b.0).await.unwrap();
+        let middle = history_seek(&root, &id, &fence_b.0, &all.newer, 0.5, &key)
+            .await
+            .unwrap();
+        let here = page(&root, &id, &(fence_b.0.clone(), middle), false).await;
+        assert_eq!(here.source_bytes, all.source_bytes);
+        assert!(!here.references.is_empty() || !here.entries.is_empty());
         let origins: Vec<_> = all
             .entries
             .iter()

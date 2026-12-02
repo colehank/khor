@@ -32,6 +32,38 @@ impl Cursor {
     pub fn is_for_source(&self, source: &str) -> bool {
         self.source == source
     }
+    pub fn is_file_start(&self) -> bool {
+        self.position.start == 0
+            && self.position.end == 0
+            && self.position.item == 0
+            && self.pending.is_none()
+            && !self.waiting_for_append
+    }
+
+    pub fn source_bytes(&self) -> u64 {
+        self.len
+    }
+
+    /// Reposition inside this exact source observation. The owner validates the
+    /// file identity before serving any bytes, including an empty first-page probe.
+    pub fn seek_range(&self, source: &str, start: u64, end: u64) -> Result<Self, String> {
+        check_cursor(source, Some(self))?;
+        if start > end || end > self.len {
+            return Err("invalid history seek range".into());
+        }
+        Ok(Self {
+            position: Position {
+                start,
+                end,
+                item: 0,
+            },
+            pending: None,
+            waiting_for_append: false,
+            logical_tail_start: None,
+            ..self.clone()
+        })
+    }
+
     pub(crate) fn record_range(&self) -> Range<u64> {
         self.position.start..self.position.end
     }

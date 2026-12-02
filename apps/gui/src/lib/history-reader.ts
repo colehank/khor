@@ -96,7 +96,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if (canFollow(state)) return load('tail', before);
       schedule();
     },
-    at: (before: string) => load('tail', before, true),
+    at: (before: string, beforeCommit?: () => boolean) => load('tail', before, true, beforeCommit),
+    seek: source.seek,
     retry: () => failed ? load(failed.direction,failed.before,failed.positioned,failed.beforeCommit) : load('tail'),
     older: (beforeCommit?: () => boolean) => pending || state.window.older === null ? null : load('older', undefined, false, beforeCommit),
     newer: (beforeCommit?: () => boolean) => pending || state.window.newer === null ? null : load('newer', undefined, false, beforeCommit),

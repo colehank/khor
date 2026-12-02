@@ -1610,6 +1610,8 @@ export const fetchSessionContent = (id: string, locator: string) =>
 export const beginHistoryRequest = (id: string, binding: string) => call<string>("history_begin", { id, binding });
 export const cancelHistoryRequest = (id: string, binding: string, requestKey: string) =>
   call<null>("history_cancel", { id, binding, requestKey });
+export const fetchHistorySeek = (id: string, binding: string, requestKey: string, cursor: string, fraction: number) =>
+  call<string>("history_seek", { id, binding, requestKey, cursor, fraction });
 export const fetchHistoryRecord = (id: string, binding: string, requestKey: string, cursor: string, from: number) =>
   call<HistoryRecordChunk>("history_record", { id, binding, requestKey, cursor, from });
 export const fetchHistoryPage = (id: string, binding: string, requestKey: string, cursor: string | null = null, newer = false) =>

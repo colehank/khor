@@ -382,6 +382,20 @@ test('dispose cancels pending begin without dispatching IO', async () => {
   assert.deepEqual(await disposed, { failures: 0, lastError: null });
   assert.deepEqual(calls, [['cancel', 'lease']]);
 });
+test('global seek retires its own lease and drops a late position on abort', async () => {
+  const wire = deferred(), called = deferred(), released = [];
+  const source = historySource('view', { begin: async () => 'lease', cancel: async key => released.push(key),
+    seek: async (...args) => { called.resolve(args); return wire.promise; } });
+  const controller = new AbortController();
+  const read = source.seek('version', 0.42, controller.signal);
+  assert.deepEqual(await called.promise, ['view', 'lease', 'version', 0.42]);
+  controller.abort();
+  wire.resolve('position');
+  assert.equal(await read, null);
+  await source.dispose();
+  assert.deepEqual(released, ['lease']);
+});
+
 test('transport failure cancels lease and preserves original error', async () => {
   const calls = [], failure = new Error('transport');
   const s = historySource('s', { begin: async () => 'key', cancel: async (key) => calls.push(key), page: async () => { throw failure; } });

@@ -57,12 +57,13 @@ import {agentCommandUpdate, matchingAgentCommands, type AgentCommand} from '@/li
 
 import { historyApi } from '@/lib/history-api';
 import { HistorySearch } from '@/components/history/HistorySearch';
+import { HistoryScrollbar } from '@/components/history/HistoryScrollbar';
 import { HistoryTurnRail } from '@/components/history/HistoryTurnRail';
 import type { TurnLocation } from '@/lib/history-turns';
 import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
-import { historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
+import { HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
 import { completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
@@ -645,6 +646,15 @@ export function ChatView({
   const [paint, setPaint] = useState<Painting>(BLANK);
   const [history, setHistory] = useState<HistoryReaderState | null>(null);
   const historyView = useRef<ReturnType<typeof historyReader> | null>(null);
+  const scrollId = useId();
+  const seeking = useRef<AbortController | null>(null);
+  const scrollArrival = useRef<{ ticket: number; atStart: boolean; reads: number; cursor?: string } | null>(null);
+  const cancelScrollSeek = () => {
+    seeking.current?.abort();
+    seeking.current = null;
+    scrollArrival.current = null;
+  };
+  useEffect(() => cancelScrollSeek, [binding, id]);
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [historyBinding, setHistoryBinding] = useState<{ id: string; binding: string } | null>(null);
   const sourceBinding = historyBinding?.id === id && (!still || historyBinding.binding === binding) ? historyBinding.binding : null;
@@ -1283,6 +1293,7 @@ export function ChatView({
     resumeReading.current=null;
   },[paint,history,capturePositionTicket,acceptRestoredPosition]);
   const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
+    cancelScrollSeek();
     resetHistoryPrefetch();
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null;
@@ -1653,6 +1664,7 @@ export function ChatView({
     positioned: true,
   });
   const jumpHistoryTurn = (turn: TurnLocation) => {
+    cancelScrollSeek();
     resetHistoryPrefetch();
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;
@@ -1822,21 +1834,77 @@ export function ChatView({
     who, mode: modeSeat, options: addOptions.filter(option=>option!==configMode), protocol, onControl: control,
     disabled: settingsLocked, pending: settingRequest.pending,
   };
+  const jumpLatest = () => {
+    cancelScrollSeek();
+    resetHistoryPrefetch();
+    setTurnArrival(null);
+    if (history && !history.window.latest) {
+      returningLatest.current = true;
+      void historyView.current?.latest(true);
+    } else {
+      virtualRows.virtualizer.scrollToEnd({ behavior: "instant" });
+      toBottom();
+      historyView.current?.wake();
+    }
+  };
+  const seekFraction = async (fraction: number) => {
+    if (fraction === 1) { jumpLatest(); return; }
+    const view = historyView.current, cursor = history?.window.newer;
+    if (!view || !cursor) return;
+    cancelScrollSeek();
+    resetHistoryPrefetch();
+    const controller = new AbortController();
+    seeking.current = controller;
+    const ticket = beginPageLayout();
+    const current = () => !controller.signal.aborted && historyView.current === view && ticket === capturePositionTicket();
+    try {
+      const before = await view.seek(cursor, fraction, controller.signal);
+      if (!before || !current()) return;
+      following.current = false;
+      readingLatest.current = false;
+      historyAnchor.current = null;
+      resumeReading.current = null;
+      historyMatch.current = null;
+      setMatchedEntry(null);
+      setTurnArrival(null);
+      await view.at(before, () => {
+        if (!current()) return false;
+        scrollArrival.current = { ticket, atStart: fraction === 0, reads: 0 };
+        return true;
+      });
+    } catch (error) {
+      if (current()) setControlError(String(error));
+    } finally {
+      if (seeking.current === controller) seeking.current = null;
+    }
+  };
+  useLayoutEffect(() => {
+    const arrival = scrollArrival.current;
+    if (!arrival || !history || history.busy) return;
+    const current = () => scrollArrival.current === arrival && arrival.ticket === capturePositionTicket();
+    if (!history.error && current() && !timeline.length && arrival.reads < HISTORY_CACHE_LIMITS.pages) {
+      // A native byte position can be surrounded by invisible metadata.
+      // Continue until this landing has a readable row, even without a wheel.
+      const direction = arrival.atStart || !history.window.older ? 'newer' : 'older';
+      const cursor = history.window[direction];
+      if (cursor && cursor !== arrival.cursor) {
+        arrival.cursor = cursor;
+        arrival.reads++;
+        if (historyView.current?.[direction](current)) return;
+      }
+    }
+    scrollArrival.current = null;
+    acceptRestoredPosition(arrival.ticket, () => {
+      const view = scroller.current;
+      if (view) view.scrollTop = arrival.atStart ? 0 : view.scrollHeight;
+    });
+  }, [history, scroller, acceptRestoredPosition, capturePositionTicket, timeline]);
+  const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
+  const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
   const returnToBottom = (away || (history?.loaded && !history.window.latest)) && (
     <ScrollToBottom data-chat-bottom fresh={fresh} placement={still || gone ? "viewport" : "composer"}
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
-      onClick={() => {
-        resetHistoryPrefetch();
-        setTurnArrival(null);
-        if (history && !history.window.latest) {
-          returningLatest.current = true;
-          void historyView.current?.latest(true);
-        } else {
-          virtualRows.virtualizer.scrollToEnd({ behavior: "instant" });
-          toBottom();
-          historyView.current?.wake();
-        }
-      }}/>
+      onClick={jumpLatest}/>
   );
   return (
     <LinkHomeProvider value={chatHome}>
@@ -1874,18 +1942,28 @@ export function ChatView({
       {!findingHistory && historyExport.notice && <p role="status" className="px-row text-caption">{historyExport.notice}</p>}
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
-      <div data-scroll-viewport className="flex min-h-0 flex-1">
+      <div data-scroll-viewport className="relative flex min-h-0 flex-1">
       {sourceBinding && history?.loaded && paint.projection && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history.window}
         steps={paint.projection.steps} onJump={jumpHistoryTurn}/>}
       <div
         ref={scroller}
+        id={scrollId}
+        data-global-history={globalScrollbar || undefined}
         data-chat-scroll
         onScroll={() => {
           const wasReadingLatest = readingLatest.current;
           onScroll();
           if (!wasReadingLatest && readingLatest.current) historyView.current?.wake();
           rememberReading();
+        }}
+        onKeyDown={event => {
+          if (!globalScrollbar || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+            || (event.target as Element).closest('input, textarea, select, [contenteditable]')) return;
+          if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            void seekFraction(event.key === 'Home' ? 0 : 1);
+          }
         }}
         onClickCapture={captureDisclosure}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
@@ -2019,6 +2097,8 @@ export function ChatView({
         ))}
         </div>
       </div>
+      {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
+        history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
       </div>
       {(still || gone) && returnToBottom}
       </div>
