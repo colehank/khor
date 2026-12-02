@@ -1349,10 +1349,13 @@ export function ChatView({
   // A short positioned page can expose both edges. Let the selected bubble
   // arrive and finish its highlight before either edge requests another page.
   const resetHistoryPrefetch = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
-    () => virtualRows.flow && scroller.current
-      ? {top: scroller.current.scrollTop, bottom: scroller.current.scrollHeight - scroller.current.clientHeight - scroller.current.scrollTop}
-      : ({top: virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0,
-      bottom: virtualRows.virtualizer.getDistanceFromEnd()}));
+    () => {
+      const pane = scroller.current;
+      const position = virtualRows.flow && pane
+        ? {top: pane.scrollTop, bottom: pane.scrollHeight - pane.clientHeight - pane.scrollTop}
+        : {top: virtualRows.virtualizer.scrollOffset ?? pane?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
+      return {...position, firstRow: timeline[0]?.key, lastRow: timeline.at(-1)?.key};
+    });
 
   const latestBody = useMemo(() => history
     ? latestHistoryBody(paint.past, historyEntries(history.window)) : null, [paint.past, history?.window]);

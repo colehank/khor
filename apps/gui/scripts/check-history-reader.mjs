@@ -132,6 +132,13 @@ test('prefetch identity advances with each opaque history cursor',()=>{
  assert.equal(module.exports.historyPrefetchTarget(w,false,true,true),null);
  assert.equal(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),null,'A positioned history read does not page toward either edge without reading intent');
 });
+test('a newly painted boundary row counts before WebKit updates the virtual offset', () => {
+  const before = {row: '1536', distance: 142, height: 16752};
+  const after = {row: '1472', distance: 142, height: 14204};
+  assert.equal(module.exports.historyEdgeUnchanged(before, after), false);
+  assert.equal(module.exports.historyEdgeUnchanged(before, {...after, row: before.row}), true);
+  assert.equal(module.exports.historyEdgeUnchanged(before, {...before, height: before.height + 160}), false);
+});
 test('scrolling toward newer history wins when both paging edges are visible', () => {
   const w = receive(EMPTY, page('middle', { more: true }), 'tail');
   assert.deepEqual(module.exports.historyPrefetchTarget(w, true, true, false, false, true),
