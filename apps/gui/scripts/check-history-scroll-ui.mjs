@@ -64,6 +64,10 @@ function transport(){
    }
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  if(wire.thinLanding===args.cursor && !args.newer){
+   wire.thinLanding=null;
+   value.entries=value.entries.slice(-1);
+  }
   if(wire.blankSeek>0){
    wire.blankSeek--;
    value.entries=[];
@@ -128,10 +132,14 @@ try{
      const travel=box.height-handle.height,thumbY=fraction=>box.y+handle.height/2+travel*fraction;
      for(const fraction of [.8,.55,.25])await page.mouse.move(box.x+box.width/2,thumbY(fraction),{steps:3});
      assert.deepEqual(await page.evaluate(()=>window.__scrollWire.seeks),[],'Dragging does not issue overlapping reads');
+     await page.evaluate(()=>{window.__scrollWire.thinLanding='page:512';});
      await page.mouse.up();
-     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 51')),'The selected quarter is rendered');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 511')&&el.scrollHeight>=2*el.clientHeight),'A thin destination gains a viewport of reading room');
      assert.equal(await page.evaluate(()=>window.__scrollWire.seeks.length),1);
-     await until(()=>bar.getAttribute('aria-valuenow').then(v=>Math.abs(Number(v)-25)<3),'The thumb settles at the selected source location');
+     await until(async()=>{
+      const placed=await thumb.boundingBox(),target=box.y+box.height*.25;
+      return placed && placed.y<=target+2 && placed.y+placed.height>=target-2;
+     },'The destination is within the thumb representing the visible source range');
      await page.evaluate(()=>{window.__scrollWire.blankSeek=2;});
      await bar.press('Home');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 128 —')&&el.scrollTop<2),'Home crosses two invisible pages without another gesture');
