@@ -668,7 +668,7 @@ test('raw export finds both physical boundaries without parsing or retaining all
       : cursor === 'basis' ? ref(100, 200, true, true, 'basis') : ref(200, 300, true, false, 'end');
     return {...page([], [piece]), newer: cursor === 'basis' ? 'next' : 'end', has_more: cursor === 'basis'};
   }, project: async (cursor, start, end, scaffold) => {
-    assert.deepEqual([cursor, start, end, scaffold], ['basis', 0, 300, null]);
+    assert.deepEqual([cursor, start, end, scaffold], ['end', 0, 300, null]);
     return { record: ref(0, 300, true, true, 'joined') };
   } };
   const result = await completeHistoryRecord(io, basis, new AbortController().signal);
@@ -676,6 +676,30 @@ test('raw export finds both physical boundaries without parsing or retaining all
   assert.deepEqual([result.start, result.end, result.cursor, result.missing_start, result.missing_end], [0, 300, 'joined', false, false]);
   const malformedButWhole = ref(0, 11, false, false, 'invalid-json');
   assert.equal(await completeHistoryRecord({page: () => { throw new Error('do not parse a known original'); }, project: () => { throw new Error('no body projection'); }}, malformedButWhole, new AbortController().signal), malformedButWhole);
+});
+test('record completion accepts a fragment that became a parsed inline message', async () => {
+  const whole = {start: 100, end: 240, cursor: 'whole', missing_start: false, missing_end: false, item: 0};
+  const parsed = {...text('parsed', 'The complete reply'), record: whole};
+  for (const fragment of [
+    {...whole, end: 160, cursor: 'streaming-prefix', missing_end: true, item: null},
+    {...whole, start: 160, cursor: 'page-suffix', missing_start: true, item: null},
+  ]) {
+    const calls = [];
+    const result = await completeHistoryRecord({
+      page: async (cursor, newer) => {
+        calls.push([cursor, newer]);
+        return {...page([parsed]), references: []};
+      },
+      project: async (_cursor, start, end) => {
+        assert.equal(_cursor, 'whole', 'joining uses the fresh cursor that observed the completed record');
+        assert.deepEqual([start, end], [100, 240]);
+        return {record: whole};
+      },
+    }, fragment, new AbortController().signal);
+    assert.deepEqual([result.start, result.end, result.missing_start, result.missing_end, result.item],
+      [100, 240, false, false, null]);
+    assert.deepEqual(calls, [[fragment.cursor, fragment.missing_end]]);
+  }
 });
 test('raw export rejects reset, unfinished records and cancellation instead of guessing a complete boundary', async () => {
   const basis = {start: 100, end: 200, cursor: 'basis', missing_start: true, missing_end: true, item: null};

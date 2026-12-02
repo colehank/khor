@@ -1679,7 +1679,7 @@ export function ChatView({
   });
   const recordContent=(slot:number)=>sourceBinding&&recordSlots[slot]?.map(reference=><HistoryRecordContent
     key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
-    reference={reference} exporter={historyExport} onOpenFile={openFile} owner={recordOwner}
+    reference={reference} onOpenFile={openFile} owner={recordOwner}
     existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
   const renderItem = (original: typeof items[number], index: number) => {
     const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;

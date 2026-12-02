@@ -234,6 +234,16 @@ test('growing unfinished reference replaces prior page', () => {
   assert.equal(w.pages[0].references[0].end, 990);
   assert.equal(w.older, 'before:raw');
 });
+test('parsed messages retire their earlier fragments while retaining unrelated record items', () => {
+  const fragment = {start: 100, end: 150, item: null, missing_start: false, missing_end: true, cursor: 'partial'};
+  const whole = {...fragment, end: 200, item: 0, missing_end: false, cursor: 'complete'};
+  const separate = {...whole, item: 1, cursor: 'unexpanded-tool'};
+  const message = {...entry('complete'), record: whole};
+  let w = receive(EMPTY, page('partial', {count: 0, refs: [fragment, separate]}), 'tail');
+  w = receive(w, {...page('complete'), entries: [message]}, 'newer');
+  assert.deepEqual(module.exports.historyReferences(w), [separate]);
+  assert.deepEqual(historyEntries(w), [message]);
+});
 test('dispose cancels pending begin without dispatching IO', async () => {
   const begin = deferred(), calls = [];
   const s = historySource('s', { begin: () => begin.promise, cancel: async (key) => calls.push(['cancel', key]), page: async () => { calls.push(['page']); return page('x'); } });
@@ -404,36 +414,6 @@ test('streaming section decoder preserves split Chinese and emoji', () => {
   assert.equal(sections.join(''), original);
   assert(!sections.join('').includes('\ufffd'));
   assert(sections.every(section => section.length <= 65536));
-});
-test('switching raw reference then failing cannot reuse the previous offset', async () => {
-  const path = 'src/components/history/HistoryRecords.tsx';
-  const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let declaration;
-  const visit = node => {
-    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'load') declaration = node;
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  assert(declaration?.initializer, 'real component load callback exists');
-  const compiled = ts.transpile(`const load = ${declaration.initializer.getText(file)};`, {target: ts.ScriptTarget.ES2022});
-  const state = {};
-  const callbacks = {
-    pending: {current: null}, decoder: {current: new TextDecoder()}, decodeRecordSection,
-    setText: value => {state.text = value;}, setNext: value => {state.next = value;},
-    setSelected: value => {state.selected = value;}, setBusy: value => {state.busy = value;},
-    setError: value => {state.error = value;},
-    read: async cursor => {
-      if (cursor === 'failed') throw new Error('unreadable');
-      return {data: Buffer.from('part').toString('base64'), next: 65536, offset: 0};
-    },
-  };
-  const load = Function(...Object.keys(callbacks), compiled + '\nreturn load;')(...Object.values(callbacks));
-  await load({cursor: 'first', start: 0}, 0, true);
-  assert.equal(state.next, 65536);
-  await load({cursor: 'failed', start: 42}, 42, true);
-  assert.equal(state.selected.cursor, 'failed');
-  assert.equal(state.next, null);
-  assert.equal(state.busy, false);
 });
 test('canonical ACP chunks share message text while complete records retain boundaries', () => {
   const chunk = (key, text, who = 'agent_message_chunk') => ({...entry(key, text), starts_message: false,

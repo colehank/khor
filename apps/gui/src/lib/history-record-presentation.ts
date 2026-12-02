@@ -12,6 +12,7 @@ const utf8=new TextEncoder();
  * budget; a long text can explicitly request a larger bounded preview. */
 export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024){
  const check=()=>{if(signal.aborted)throw new Error('已取消读取');};
+ check();
  const ref=await completeHistoryRecord(source,reference,signal);check();
  const prepared=await projectRecord(ref,ref.cursor,{
   record:(cursor,from)=>{check();return source.record(cursor,from,signal);},

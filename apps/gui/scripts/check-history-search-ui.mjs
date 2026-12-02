@@ -232,22 +232,25 @@ try {
   const viewport = await transcript.boundingBox();
   assert(viewport);
   await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
-  for (let attempt = 0; attempt < 6 && await page.locator('[data-history-records] button').count() < 2; attempt++) {
+  for (let attempt = 0; attempt < 6 && await page.locator('[data-history-record-content]').count() < 2; attempt++) {
     await page.mouse.wheel(0, -viewport.height * 0.65);
     await page.waitForTimeout(100);
   }
-  await until(() => page.locator('[data-history-records] button').count().then(count => count >= 2), 'raw references mount when approached in the latest history');
-  const rawReference = page.locator('[data-history-records] button').nth(1);
-  const rawDisclosure = rawReference.locator('xpath=ancestor::details[1]');
-  await rawDisclosure.locator(':scope > summary').click();
-  await rawReference.click({button: 'right'});
-  await page.getByRole('menuitem', {name: words.history_export, exact: true}).click();
-  await until(() => page.evaluate(() => Object.values(window.__historyWire.jobs).some(job => job.start === 1_281_000_000 && job.saved)), 'malformed raw record export without a search hit');
-  await page.getByText(words.history_exported, {exact: true}).waitFor();
-  passed('right-click raw export reaches the native original handoff without searchable JSON');
+  const records = page.locator('[data-history-record-content]');
+  await until(() => records.count().then(count => count >= 2), 'long records mount when approached in the latest history');
+  await records.first().scrollIntoViewIfNeeded();
+  await records.filter({hasText: 'giantNeedle'}).waitFor();
+  assert(!(await records.allInnerTexts()).join('\n').includes('{invalid:'));
+  await until(async () => {
+    await records.last().scrollIntoViewIfNeeded();
+    return records.getByRole('button', {name: words.region_retry, exact: true}).isVisible();
+  }, 'the next record stays reachable after the long message height settles');
+  await records.getByRole('status').filter({hasText: words.history_read_failed}).waitFor();
+  assert.equal(await records.getByRole('button', {name: words.region_retry, exact: true}).count(), 1);
+  assert.equal(await page.locator('[data-history-records], [data-history-record-content] details').count(), 0);
+  passed('long records render message content and retryable errors without raw controls');
 
   await field.fill('needleOld');
-  assert.equal(await page.getByText(words.history_exported, {exact: true}).count(), 0, 'a new local intent clears an old idle export result');
   await submit();await page.locator('[data-history-find-hit]').first().waitFor();
   await until(()=>page.locator('[data-history-find-hit]').first().isEnabled(),'the selected source search is idle before the copy gesture');
   const gesture=await page.evaluate(() => {const wire=window.__historyWire;

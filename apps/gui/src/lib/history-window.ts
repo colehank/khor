@@ -124,5 +124,10 @@ export function historyReferences(window: HistoryWindow): HistoryRecordRef[] {
   for (const page of window.pages)
     for (const reference of page.references)
       references.set(referenceKey(reference), reference);
-  return [...references.values()].sort((a, b) => a.start - b.start);
+  const parsed = historyEntries(window).flatMap(entry => entry.record ? [entry.record] : []);
+  return [...references.values()].filter(reference => !parsed.some(record =>
+    record.missing_start === false && record.missing_end === false
+      && record.start <= reference.start && record.end >= reference.end
+      && (reference.item === null || record.item === reference.item)))
+    .sort((a, b) => a.start - b.start);
 }
