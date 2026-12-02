@@ -156,6 +156,7 @@ fn indexed_replies_require_an_opted_in_acp_request_for_the_same_source() {
         &acp.source_id(),
         None,
         false,
+        &|| File::open(root.path().join("journal")),
         &|| false,
     )
     .unwrap()
@@ -205,6 +206,7 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
         &source,
         None,
         false,
+        &|| File::open(&path),
         &|| false,
     )
     .unwrap()

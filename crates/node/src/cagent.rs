@@ -906,6 +906,13 @@ pub fn replayed(u: crate::adaptor::claude::Utterance) -> Option<SessionUpdate> {
         Utterance::Thought(t) => Some(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new(t)),
         ))),
+        Utterance::Compaction(id) => {
+            use agent_client_protocol::schema::v1::{CompactionStatus, CompactionUpdate};
+            Some(SessionUpdate::CompactionUpdate(CompactionUpdate::new(
+                id,
+                CompactionStatus::Completed,
+            )))
+        }
         Utterance::Content { user, block } => {
             let content = serde_json::from_value::<ContentBlock>(block).ok()?;
             Some(if user {

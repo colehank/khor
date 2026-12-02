@@ -31,6 +31,7 @@ impl Journal {
             SOURCE,
             cursor,
             forward,
+            &|| File::open(self.dir.path().join("records.jsonl")),
             &|| false,
         )
         .unwrap()

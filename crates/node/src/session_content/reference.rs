@@ -24,7 +24,7 @@ impl ContentReference {
         // passing it to that exact reader; pretty caller whitespace is not a
         // second transcript record, and malformed input cannot claim coverage.
         let mut transforms = Vec::new();
-        let compact = {
+        let (compact, replay_metadata) = {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(scaffold) else {
                 return Ok(super::BodyProjection {
                     updates: Vec::new(),
@@ -32,17 +32,21 @@ impl ContentReference {
                     complete: false,
                 });
             };
-            if self.namespace == ObservationNamespace::Native
-                && super::Provider::of(Some(&self.agent)) == Some(super::Provider::Codex)
+            let codex_rollout = self.namespace == ObservationNamespace::Native
+                && super::Provider::of(Some(&self.agent)) == Some(super::Provider::Codex);
+            if codex_rollout
                 && let Some((pointer, parsed)) = crate::adaptor::codex::scaffold_json_input(&value)
             {
                 transforms.push(super::BodyTransform::JsonString { pointer, parsed });
             }
-            serde_json::to_string(&value).map_err(|error| error.to_string())?
+            (
+                serde_json::to_string(&value).map_err(|error| error.to_string())?,
+                codex_rollout && crate::adaptor::codex::is_replay_metadata(&value),
+            )
         };
         let events = parser(&compact);
         let mut updates = Vec::new();
-        let mut complete = !events.is_empty();
+        let mut complete = replay_metadata || !events.is_empty();
         for (index, event) in events.into_iter().enumerate() {
             use super::ContentEvent;
             match event {
@@ -428,6 +432,66 @@ mod tests {
                 .unwrap()
                 .complete
         );
+    }
+    #[test]
+    fn codex_metadata_has_an_empty_complete_projection_without_masking_unknown_records() {
+        let mut reference = ContentReference::observed(&observed(9));
+        reference.namespace = ObservationNamespace::Native;
+        reference.agent = "codex".into();
+        for record in [
+            serde_json::json!({"type":"compacted","payload":{"replacement_history":[]}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"opaque"}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"CommandExecution","id":"call-1","aggregated_output":"tool output"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"McpToolCall","id":"call-2"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"FileChange","id":"call-3"}}}),
+        ] {
+            let result = reference.body_projection(&record.to_string()).unwrap();
+            assert!(result.complete && result.updates.is_empty());
+        }
+        for record in [
+            serde_json::json!({"type":"new_format","payload":{}}),
+            serde_json::json!({"type":"compacted"}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}),
+        ] {
+            assert!(
+                !reference
+                    .body_projection(&record.to_string())
+                    .unwrap()
+                    .complete
+            );
+        }
+    }
+    #[test]
+    fn codex_compaction_exposes_only_the_completed_item_in_record_order() {
+        let mut reference = ContentReference::observed(&observed(9));
+        reference.namespace = ObservationNamespace::Native;
+        reference.agent = "codex".into();
+        let item = serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+            "item":{"type":"ContextCompaction","id":"compact-7"}}});
+        let state = serde_json::json!({"type":"compacted","payload":{
+            "message":"private model context", "replacement_history":["private history"], "retained_context":"private"}});
+        for records in [[&state, &item], [&item, &state]] {
+            let updates: Vec<_> = records
+                .into_iter()
+                .flat_map(|record| {
+                    reference
+                        .body_projection(&record.to_string())
+                        .unwrap()
+                        .updates
+                })
+                .map(|(_, update, _)| update)
+                .collect();
+            assert_eq!(
+                updates,
+                [
+                    serde_json::json!({"update":{"sessionUpdate":"compaction_update",
+                "compactionId":"compact-7","status":"completed"}})
+                ]
+            );
+        }
     }
     #[test]
     fn native_scaffold_facts_share_encoded_input_and_visible_tool_output_rules() {

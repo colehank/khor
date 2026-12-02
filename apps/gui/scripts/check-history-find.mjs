@@ -78,6 +78,17 @@ const replayPages=(older,newer)=>({page:async(cursor,forward=false)=>{
 }});
 const checks = [];
 function test(name, run) { checks.push([name, run]); }
+test('copying an indexed search hit uses its original complete response while the tail grows', async () => {
+  const entry={...text('0:0','needle at captured EOF'), starts_message:false, source_end:80,
+    record:{start:0,end:12,item:0,missing_start:false,missing_end:false,cursor:'first-record'}};
+  const captured={...page([entry]),older:null,newer:'captured-EOF'};
+  const hit=historyFindBatch(query('needle')).page(captured).hits[0];
+  assert(hit?.complete);assert.equal(hit.replay,undefined);
+  const answer=await historyFindAction('copy',hit,{page:async(cursor,forward)=>{
+    assert.equal(cursor,'captured-EOF');assert.equal(forward,false);return captured;
+  }});
+  assert.deepEqual(answer,{text:'needle at captured EOF',complete:true,from:0});
+});
 test('uses the actual rendered projection, not fields or encoded attachment bytes', () => {
   const entries = [text('1:0', 'visible'), note('2:0', { sessionUpdate: 'agent_message_chunk',
     content: { type: 'image', data: 'HIDDEN_NEEDLE', mimeType: 'image/png' }, HIDDEN_NEEDLE: 'not body' })];
@@ -725,6 +736,20 @@ test('valid JSON retains only source-proven physical record boundaries', async (
     assert.deepEqual([result.value.record.missing_start, result.value.record.missing_end], [!known, !known]);
     await scanner.return();
   }
+});
+test('whole bookkeeping records are silent while an incomplete projection or missing selected item still fails',async()=>{
+ const bytes=new TextEncoder().encode('{"type":"compacted","payload":{"message":"state"}}');
+ const ref={cursor:'complete-empty',start:0,end:bytes.length,missing_start:false,missing_end:false,item:null};
+ let known=true;
+ const source={
+  page:async()=>{throw Error('unexpected paging');},
+  record:async(_cursor,from)=>({offset:from,next:null,data:Buffer.from(bytes.subarray(from)).toString('base64')}),
+  project:async()=>({record:ref,complete:known,entries:[],transforms:[]}),
+ };
+ assert.deepEqual(await presentHistoryRecord(source,ref,new AbortController().signal),[]);
+ await assert.rejects(presentHistoryRecord(source,{...ref,item:0},new AbortController().signal),/没有可显示/);
+ known=false;
+ await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal),/无法展开/);
 });
 test('semantic original records restore projected image data and text without raw JSON', async()=>{
  const image='abcd'.repeat(20000),message='中文🪷'.repeat(12000);

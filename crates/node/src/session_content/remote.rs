@@ -384,6 +384,7 @@ pub(crate) fn execute_here(
                     &source_id,
                     cursor.as_ref(),
                     newer,
+                    &|| source.open().map(|(file, _)| file),
                     &stopped,
                 )? {
                     let reply = Reply::Messages {

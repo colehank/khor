@@ -29,7 +29,7 @@ pub(super) fn append(
     let mut complete_end = start;
     let mut offset = start;
     let mut pending = Pending::tail(db, start)?;
-    let mut raw = db.prepare("INSERT INTO blocks(start,end) VALUES (?1,?2)")?;
+    let mut raw = db.prepare("INSERT INTO blocks(start,end,message_start) VALUES (?1,?2,?3)")?;
     loop {
         check(cancelled)?;
         let available = reader.fill_buf()?;
@@ -49,14 +49,21 @@ pub(super) fn append(
         if newline.is_none() {
             continue;
         }
-        let chunk = if oversized { None } else { Chunk::parse(&line) };
-        if let Some(chunk) = chunk {
+        let input = if oversized {
+            Input::Other
+        } else {
+            Input::parse(&line)
+        };
+        if let Input::Text(chunk) = input {
             let same_message = pending.as_ref().is_some_and(|p| p.same_message(&chunk));
-            if let Some(block) = pending.as_mut().filter(|p| same_message && p.fits(&chunk)) {
+            if let Some(block) = pending
+                .as_mut()
+                .filter(|p| p.end == complete_end && same_message && p.fits(&chunk))
+            {
                 block.extend(chunk, offset);
             } else {
                 let mut next = Pending::new(chunk, complete_end, offset);
-                if let Some(block) = pending.take() {
+                if let Some(mut block) = pending.take() {
                     if same_message {
                         next.message_start = block.message_start;
                         if next.chunk.turn.is_none() {
@@ -71,10 +78,17 @@ pub(super) fn append(
                 pending = Some(next);
             }
         } else {
-            if let Some(block) = pending.take() {
+            if let Some(block) = &mut pending {
                 block.save(db)?;
             }
-            raw.execute(params![complete_end, offset])?;
+            if !matches!(input, Input::Control) {
+                pending = None;
+            }
+            raw.execute(params![
+                complete_end,
+                offset,
+                pending.as_ref().map(|p| p.message_start)
+            ])?;
         }
         complete_end = offset;
         line.clear();
@@ -83,7 +97,7 @@ pub(super) fn append(
     if offset < observed_len {
         return Err("journal ended before its observed length".into());
     }
-    if let Some(block) = pending {
+    if let Some(mut block) = pending {
         block.save(db)?;
     }
     Ok(complete_end)
@@ -97,22 +111,46 @@ struct Chunk {
     turn: Option<String>,
     at_ms: Option<i64>,
 }
-impl Chunk {
-    fn parse(bytes: &[u8]) -> Option<Self> {
-        let line = std::str::from_utf8(bytes).ok()?;
-        // The journal parser validates the SDK schema, local user echoes and record kind
-        // exactly as for the existing read path. Prompts/attachments stay original records.
+enum Input {
+    Text(Chunk),
+    Control,
+    Other,
+}
+
+impl Input {
+    fn parse(bytes: &[u8]) -> Self {
+        let Ok(line) = std::str::from_utf8(bytes) else {
+            return Self::Other;
+        };
         let mut events = journal::parse_record(line);
-        let ContentEvent::Update {
-            mut update,
+        let Some(ContentEvent::Update {
+            update,
             starts_message: false,
-        } = events.pop()?
+        }) = events.pop()
         else {
-            return None;
+            return Self::Other;
         };
         if !events.is_empty() {
-            return None;
+            return Self::Other;
         }
+        if matches!(
+            update["update"]["sessionUpdate"].as_str(),
+            Some(
+                "available_commands_update"
+                    | "current_mode_update"
+                    | "config_option_update"
+                    | "session_info_update"
+                    | "usage_update"
+            )
+        ) {
+            return Self::Control;
+        }
+        Chunk::from_update(line, update).map_or(Self::Other, Self::Text)
+    }
+}
+
+impl Chunk {
+    fn from_update(line: &str, mut update: Value) -> Option<Self> {
         let body = update.get_mut("update")?.as_object_mut()?;
         if !matches!(
             body.get("sessionUpdate")?.as_str()?,
@@ -176,8 +214,9 @@ impl Pending {
     fn tail(db: &Connection, end: u64) -> rusqlite::Result<Option<Self>> {
         // A reopened reader can extend exactly the same message and keep its first source key.
         db.query_row(
-            "SELECT start,first_end,at_ms,template,turn_id,message_id,body,encoded_body_bytes,message_start,effective_id
-            FROM blocks WHERE end=?1 AND template IS NOT NULL",
+            "SELECT start,first_end,at_ms,template,turn_id,message_id,body,encoded_body_bytes,message_start,effective_id,end
+            FROM blocks WHERE message_start=(SELECT message_start FROM blocks WHERE end=?1)
+             AND end<=?1 AND template IS NOT NULL ORDER BY end DESC LIMIT 1",
             [end],
             |row| {
                 Ok(Self {
@@ -185,7 +224,7 @@ impl Pending {
                     first_end: row.get(1)?,
                     message_start: row.get(8)?,
                     effective_id: row.get(9)?,
-                    end,
+                    end: row.get(10)?,
                     dirty: false,
                     chunk: Chunk {
                         at_ms: row.get(2)?,
@@ -266,7 +305,7 @@ impl Pending {
         self.end = end;
         self.dirty = true;
     }
-    fn save(self, db: &Connection) -> rusqlite::Result<()> {
+    fn save(&mut self, db: &Connection) -> rusqlite::Result<()> {
         if self.dirty {
             db.execute(
                 "INSERT OR REPLACE INTO blocks
@@ -286,6 +325,7 @@ impl Pending {
                     self.effective_id
                 ],
             )?;
+            self.dirty = false;
         }
         Ok(())
     }

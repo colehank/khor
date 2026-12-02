@@ -13,6 +13,7 @@ pub struct MessageRead {
     forward: bool,
     reset: bool,
     more: bool,
+    indexing: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +41,7 @@ pub(crate) fn prepare(
     source: &str,
     cursor: Option<&Cursor>,
     newer: bool,
+    reopen: &impl Fn() -> io::Result<File>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<MessageRead>, String> {
     check_cancelled(cancelled)?;
@@ -75,11 +77,23 @@ pub(crate) fn prepare(
             item: 0,
         });
     let from = previous_block.as_ref().or(boundary);
-    let index = match message_store::page(root, source, file, from, forward, limit, cancelled) {
-        Ok(index) => index,
-        Err(message_store::PageError::CacheUnavailable(_)) => return Ok(None),
-        Err(message_store::PageError::Read(error)) => return Err(error),
-    };
+    let index =
+        match message_store::page(root, source, file, from, forward, limit, reopen, cancelled) {
+            Ok(index) => index,
+            Err(message_store::PageError::Building) => {
+                return Ok(Some(MessageRead {
+                    observation,
+                    complete_end: 0,
+                    records: Vec::new(),
+                    forward,
+                    reset,
+                    more: false,
+                    indexing: true,
+                }));
+            }
+            Err(message_store::PageError::CacheUnavailable(_)) => return Ok(None),
+            Err(message_store::PageError::Read(error)) => return Err(error),
+        };
     if forward && boundary.is_some_and(|pos| pos.start > index.complete_end) {
         return Ok(None);
     }
@@ -178,6 +192,7 @@ pub(crate) fn prepare(
         forward,
         reset,
         more,
+        indexing: false,
     };
     read.validate_request(requested, newer)?;
     Ok(Some(read))
@@ -189,6 +204,7 @@ impl MessageRead {
             || self.observation.file.len() > 256
             || self.observation.modified.1 >= 1_000_000_000
             || self.complete_end > self.observation.len
+            || (self.indexing && (!self.records.is_empty() || self.more || self.complete_end != 0))
             || self.records.len() > EVENT_LIMIT
             || (self.more && self.records.is_empty())
         {
@@ -419,6 +435,7 @@ impl MessageRead {
             older,
             newer: next,
             has_more: more,
+            indexing: self.indexing,
             reset: self.reset,
             origin: at(0),
             message_blocks,

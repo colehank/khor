@@ -7,7 +7,7 @@ export type AcpTool = {
   diffs?: AcpDiff[]; patches?: AcpPatch[]; media?:AcpResource[];
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
-export type AcpCompaction = {who:"compaction";id:string;status:string;summary:string;error:string|null};
+export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
 export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
 export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
@@ -85,7 +85,7 @@ function contentResource(content:AcpBlock):AcpResource{
 }
 export type AcpUpdate = {
   messageId?: string;
-  compactionId?:string;summary?:{type?:string;text?:string}[]|null;error?:string|null;
+  compactionId?:string;summary?:AcpBlock[]|null;error?:string|null;
   sessionUpdate?: string; toolCallId?: string; title?: string | null; kind?: string; status?: string;
   rawInput?: unknown; rawOutput?: unknown; locations?: { path?: string; line?: number }[];
   content?: AcpBlock | { type?: string; content?: AcpBlock; path?: string; oldText?: string | null; newText?: string }[] | null;
@@ -129,14 +129,27 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   }
   if ((u.sessionUpdate==='compaction_update'||u.sessionUpdate==='compaction_summary_chunk')&&u.compactionId) {
     const at=out.findIndex(i=>i.who==='compaction'&&'id' in i&&i.id===u.compactionId);
-    const prior: AcpCompaction=at<0?{who:'compaction',id:u.compactionId,status:'in_progress',summary:'',error:null}:out[at] as AcpCompaction;
-    const next={...prior};
-    if(u.sessionUpdate==='compaction_summary_chunk')next.summary+=!Array.isArray(u.content)&&u.content?.type==='text'?u.content.text??'':'';
-    else {
-      if(u.status)next.status=u.status;
-      if('summary' in u)next.summary=(u.summary??[]).map(v=>v.type==='text'?v.text??'':'').join('');
-      if('error' in u)next.error=u.error??null;
+    const prior: AcpCompaction = at < 0
+      ? {who:'compaction',id:u.compactionId,status:'in_progress',summary:[],error:null}
+      : out[at] as AcpCompaction;
+    const next = {...prior};
+    const chunk = u.sessionUpdate === 'compaction_summary_chunk';
+    const blocks = chunk && u.content && !Array.isArray(u.content) ? [u.content] : u.summary;
+    if (chunk || 'summary' in u) {
+      next.summary = chunk ? [...prior.summary] : [];
+      for (const block of blocks ?? []) {
+        if (block.type !== 'text') {
+          next.summary.push(contentResource(block));
+          if (block.resource?.text) next.summary.push(block.resource.text);
+        } else if (block.text) {
+          const last = next.summary.at(-1);
+          if (typeof last === 'string') next.summary[next.summary.length - 1] = last + block.text;
+          else next.summary.push(block.text);
+        }
+      }
     }
+    if (!chunk && u.status) next.status = u.status;
+    if (!chunk && 'error' in u) next.error = u.error ?? null;
     if(at<0)out.push(next);else out[at]=next;
     return true;
   }

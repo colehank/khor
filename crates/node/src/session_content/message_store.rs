@@ -11,14 +11,16 @@ use std::{
     path::Path,
 };
 
+mod cold;
 mod ingest;
 #[cfg(test)]
 mod tests;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum PageError {
+    Building,
     CacheUnavailable(String),
     Read(String),
 }
@@ -26,6 +28,7 @@ pub(crate) enum PageError {
 impl std::fmt::Display for PageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Building => f.write_str("ACP message index is being prepared"),
             Self::CacheUnavailable(reason) => write!(f, "ACP message cache unavailable: {reason}"),
             Self::Read(reason) => f.write_str(reason),
         }
@@ -81,6 +84,7 @@ pub(crate) struct IndexedText {
     pub notification: serde_json::Value,
 }
 pub(crate) struct IndexedPage {
+    pub building: bool,
     pub records: Vec<IndexedRecord>,
     pub complete_end: u64,
     pub has_more: bool,
@@ -106,15 +110,17 @@ pub(crate) fn page(
     boundary: Option<&Position>,
     newer: bool,
     observed_len: u64,
+    reopen: &impl Fn() -> std::io::Result<File>,
     cancelled: &impl Fn() -> bool,
 ) -> std::result::Result<IndexedPage, PageError> {
+    let database = database_path(root, source_id).map_err(classify)?;
     read_page(
-        root,
-        source_id,
+        &database,
         file,
         boundary,
         newer,
         observed_len,
+        Some(reopen),
         cancelled,
     )
     .map_err(classify)
@@ -127,20 +133,8 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
-fn read_page(
-    root: &Path,
-    source_id: &str,
-    file: &mut File,
-    boundary: Option<&Position>,
-    newer: bool,
-    observed_len: u64,
-    cancelled: &impl Fn() -> bool,
-) -> Result<IndexedPage> {
-    check(cancelled)?;
-    if newer && boundary.is_none() {
-        return Err("forward history requires a cursor".into());
-    }
-    let dir = root.join(".khor/cache/acp-messages-v1");
+fn database_path(root: &Path, source_id: &str) -> Result<std::path::PathBuf> {
+    let dir = root.join(".khor/cache/acp-messages-v2");
     let mut directory = fs::DirBuilder::new();
     directory.recursive(true);
     #[cfg(unix)]
@@ -151,10 +145,25 @@ fn read_page(
     directory
         .create(&dir)
         .map_err(|e| PageError::CacheUnavailable(e.to_string()))?;
-    let database = dir.join(format!(
+    Ok(dir.join(format!(
         "{}.sqlite3",
         blake3::hash(source_id.as_bytes()).to_hex()
-    ));
+    )))
+}
+
+fn read_page(
+    database: &Path,
+    file: &mut File,
+    boundary: Option<&Position>,
+    newer: bool,
+    observed_len: u64,
+    reopen: Option<&dyn Fn() -> std::io::Result<File>>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<IndexedPage> {
+    check(cancelled)?;
+    if newer && boundary.is_none() {
+        return Err("forward history requires a cursor".into());
+    }
     let mut conn = Connection::open(database)?;
     conn.execute_batch(SCHEMA)?;
 
@@ -165,12 +174,23 @@ fn read_page(
     if version.len < observed_len {
         return Err("journal was truncated while reading".into());
     }
-    if let Some(saved) = checkpoint(&tx)?
+    let saved = checkpoint(&tx)?;
+    if let Some(saved) = &saved
         && saved.file == version.file
         && saved.observed == observed_len
         && saved.modified == modified
     {
         return select(&tx, boundary, newer, saved.complete, cancelled);
+    }
+    if let Some(reopen) = reopen {
+        let indexed =
+            verified_prefix(saved.as_ref(), &version, &modified, file)?.map_or(0, |s| s.complete);
+        if observed_len.saturating_sub(indexed) > cold::INTERACTIVE_BYTES {
+            tx.rollback()?;
+            drop(conn);
+            cold::schedule(database, &version, indexed, observed_len, reopen)?;
+            return cold::recent(database, file, boundary, newer, observed_len, cancelled);
+        }
     }
     tx.rollback()?;
 
@@ -183,15 +203,19 @@ fn read_page(
     }
     let modified = format!("{}:{}", version.modified.0, version.modified.1);
     let saved = checkpoint(&tx)?;
-    let same_file = saved.as_ref().filter(|s| {
-        s.file == version.file
-            && s.observed <= version.len
-            && (s.observed != version.len || s.modified == modified)
-    });
-    let intact = match same_file {
-        Some(saved) => fingerprint(file, saved.complete)? == saved.signature,
-        None => false,
-    };
+    let same_file = verified_prefix(saved.as_ref(), &version, &modified, file)?;
+    let intact = same_file.is_some();
+    if reopen.is_none()
+        && let Some(saved) = same_file.filter(|s| s.observed >= observed_len)
+    {
+        // A writer in another process has already committed this batch.
+        return Ok(IndexedPage {
+            building: false,
+            records: vec![],
+            has_more: false,
+            complete_end: saved.complete,
+        });
+    }
     let mut complete = if intact {
         same_file.expect("checked checkpoint").complete
     } else {
@@ -216,7 +240,16 @@ fn read_page(
         return Err("journal changed while indexing".into());
     }
     check(cancelled)?;
-    let result = select(&tx, boundary, newer, complete, cancelled)?;
+    let result = if reopen.is_some() {
+        select(&tx, boundary, newer, complete, cancelled)?
+    } else {
+        IndexedPage {
+            building: false,
+            records: vec![],
+            has_more: false,
+            complete_end: complete,
+        }
+    };
     if !historical {
         tx.execute(
             "INSERT OR REPLACE INTO checkpoint VALUES (1,?1,?2,?3,?4,?5)",
@@ -240,6 +273,22 @@ struct Checkpoint {
     complete: u64,
     signature: Vec<u8>,
 }
+fn verified_prefix<'a>(
+    saved: Option<&'a Checkpoint>,
+    version: &FileVersion,
+    modified: &str,
+    file: &mut File,
+) -> Result<Option<&'a Checkpoint>> {
+    let Some(saved) = saved.filter(|s| {
+        s.file == version.file
+            && s.observed <= version.len
+            && (s.observed != version.len || s.modified == modified)
+    }) else {
+        return Ok(None);
+    };
+    Ok((fingerprint(file, saved.complete)? == saved.signature).then_some(saved))
+}
+
 fn checkpoint(conn: &Connection) -> rusqlite::Result<Option<Checkpoint>> {
     conn.query_row(
         "SELECT file, observed, modified, complete, signature FROM checkpoint WHERE singleton=1",
@@ -280,11 +329,11 @@ fn select(
 ) -> Result<IndexedPage> {
     let sql = if newer {
         "SELECT start,end,first_end,at_ms,template,message_id,body,message_start,
-          (SELECT MAX(end) FROM blocks AS part WHERE part.message_start=b.message_start)
+          (SELECT MAX(end) FROM blocks AS part WHERE part.message_start=b.message_start AND part.template IS NOT NULL)
          FROM blocks AS b WHERE end > ?1 ORDER BY end LIMIT ?2"
     } else {
         "SELECT start,end,first_end,at_ms,template,message_id,body,message_start,
-          (SELECT MAX(end) FROM blocks AS part WHERE part.message_start=b.message_start)
+          (SELECT MAX(end) FROM blocks AS part WHERE part.message_start=b.message_start AND part.template IS NOT NULL)
          FROM blocks AS b WHERE start < ?1 ORDER BY start DESC LIMIT ?2"
     };
     let offset = boundary.map_or(complete_end, |pos| {
@@ -339,6 +388,7 @@ fn select(
         records.reverse();
     }
     Ok(IndexedPage {
+        building: false,
         records,
         complete_end,
         has_more,

@@ -1218,6 +1218,10 @@ pub async fn session_content(
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryPage {
+    /// The owner is indexing a cold journal and cannot yet prove this page's boundaries.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexing: Option<bool>,
     pub entries: Vec<HistoryEntry>,
     pub older: Option<String>,
     pub newer: String,
@@ -1742,6 +1746,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         .collect::<Result<Vec<_>, String>>()?;
     references.extend(expanded_references);
     let mut response = HistoryPage {
+        indexing: page.indexing.then_some(true),
         entries,
         older: older
             .map(|cursor| serde_json::to_string(&cursor))

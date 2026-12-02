@@ -12,6 +12,7 @@ type Transport = {
  * that answers after unmount. The transport handshake precedes all file IO. */
 export function historySource(id: string, transport: Transport) {
   let closed = false;
+  const retired = new AbortController();
   const active = new Map<string, () => Promise<void>>();
   const jobs = new Set<Promise<unknown>>();
   const cancelling = new Map<string, Promise<void>>();
@@ -72,8 +73,34 @@ export function historySource(id: string, transport: Transport) {
     job.then(() => jobs.delete(job), () => jobs.delete(job));
     return job;
   }
+  function waitForIndex(delay:number, signal?:AbortSignal) {
+    return new Promise<void>(resolve => {
+      if (closed || signal?.aborted) { resolve(); return; }
+      const finish = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort',finish);
+        retired.signal.removeEventListener('abort',finish);
+        resolve();
+      };
+      const timer = setTimeout(finish,delay);
+      signal?.addEventListener('abort',finish,{once:true});
+      retired.signal.addEventListener('abort',finish,{once:true});
+    });
+  }
+  async function page(cursor:string|null, newer=false, signal?:AbortSignal):Promise<HistoryPage|null> {
+    let delay = 70;
+    while (!closed && !signal?.aborted) {
+      const result = await execute(key => transport.page(id,key,cursor,newer),signal);
+      if (!result?.indexing) return result;
+      // This successful request consumed its lease. The next pass opens a
+      // new one, keeping cancellation and other sessions responsive.
+      await waitForIndex(delay,signal);
+      delay = Math.min(delay * 2,500);
+    }
+    return null;
+  }
   return {
-    page: (cursor: string | null, newer = false, signal?: AbortSignal) => execute(key => transport.page(id, key, cursor, newer), signal),
+    page,
     record: (cursor: string, from: number, signal?: AbortSignal) => execute(key => transport.record(id, key, cursor, from), signal),
     project: (cursor: string, start: number, end: number, scaffold: string | null, signal?: AbortSignal) => execute(key => {
       if (!transport.project) throw new Error('history projection transport unavailable');
@@ -81,6 +108,7 @@ export function historySource(id: string, transport: Transport) {
     }, signal, true),
     async dispose() {
       closed = true;
+      retired.abort();
       for (const release of active.values())
         void release();
       await Promise.allSettled([...jobs]);

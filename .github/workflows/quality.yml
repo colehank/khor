@@ -436,6 +436,7 @@ jobs:
       - name: Verify indexed ACP history and legacy peer compatibility
         run: |
           cargo test --locked -p khor-node --lib session_content::message
+          cargo test --locked -p khor-node --lib paired_acp_message_history
           cargo test --locked -p khor-node --lib transcript_page::messages
           cargo test --locked -p khor-gui-core --test message_history
       - name: Verify network configuration and self-hosted relay isolation

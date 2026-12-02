@@ -90,6 +90,7 @@ pub struct Page<T = Utterance> {
     pub reset: bool,
     pub newer: Cursor,
     pub has_more: bool,
+    pub indexing: bool,
     origin: Cursor,
     // Folded blocks retain their physical end for cursor_after. Large messages
     // additionally carry the extent needed to seek all their transport blocks.
@@ -487,6 +488,7 @@ pub fn parse_prepared<T>(
                 newer: cursor.clone(),
                 has_more: false,
                 reset: false,
+                indexing: false,
                 message_blocks: Default::default(),
                 origin: observation.cursor(
                     source,
@@ -686,6 +688,7 @@ fn parse_older<T>(
         reset,
         newer,
         has_more: false,
+        indexing: false,
         message_blocks: Default::default(),
         origin: observation.cursor(
             source,
@@ -847,6 +850,7 @@ fn parse_forward<T>(
         has_more,
         reset: false,
         origin,
+        indexing: false,
         message_blocks: Default::default(),
     })
 }

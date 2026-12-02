@@ -27,7 +27,7 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) setHeight(node.getBoundingClientRect().height);
       setVisible(entry.isIntersecting);
-    }, {root:node.closest('[data-chat-scroll]'),rootMargin:'100% 0px'});
+    }, {root:node.closest('[data-chat-scroll]'),rootMargin:'100% 0%'});
     observer.observe(node);
     return () => observer.disconnect();
   }, []);

@@ -20,7 +20,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  });check();
  if(!prepared||!prepared.projected.complete)throw new Error('这段内容暂无法展开，可导出原始记录');
  const entries=ref.item===null?prepared.projected.entries:prepared.projected.entries.filter(entry=>entry.key===`projection:${ref.item}`);
- if(!entries.length)throw new Error('这段记录没有可显示的内容');
+ if(!entries.length&&ref.item!==null)throw new Error('这段记录没有可显示的内容');
  const expand=async function*(text:string){
   const parts=recordSegments(text,prepared.scaffold.strings);
   if(!parts)throw new Error('内容来源无法确认');

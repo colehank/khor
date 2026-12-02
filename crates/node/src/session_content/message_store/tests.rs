@@ -34,6 +34,7 @@ impl Journal {
             pos,
             newer,
             len,
+            &|| File::open(&self.path),
             &|| false,
         )
         .unwrap()
@@ -134,6 +135,7 @@ fn ignores_partial_tail_until_newline_and_recovers_from_cancel_and_replacement()
         None,
         false,
         len,
+        &|| File::open(&log.path),
         &|| {
             calls.set(calls.get() + 1);
             calls.get() >= 4
@@ -310,6 +312,7 @@ fn unavailable_or_corrupt_cache_is_distinct_from_cancelled_or_truncated_source()
             None,
             false,
             len,
+            &|| File::open(&log.path),
             &|| false,
         )
     };
@@ -319,7 +322,7 @@ fn unavailable_or_corrupt_cache_is_distinct_from_cancelled_or_truncated_source()
     fs::remove_file(&hidden).unwrap();
     run().unwrap();
     let cache = hidden
-        .join("cache/acp-messages-v1")
+        .join("cache/acp-messages-v2")
         .join(format!("{}.sqlite3", blake3::hash(b"source").to_hex()));
     fs::write(&cache, b"broken SQLite header").unwrap();
     assert!(matches!(run(), Err(PageError::CacheUnavailable(_))));
@@ -332,6 +335,7 @@ fn unavailable_or_corrupt_cache_is_distinct_from_cancelled_or_truncated_source()
             None,
             false,
             len + 1,
+            &|| File::open(&log.path),
             &|| false
         ),
         Err(PageError::Read(_))
@@ -386,4 +390,169 @@ fn detects_in_place_truncation_and_regrowth_past_the_old_length() {
     let rows = log.read().records;
     assert_eq!(rows.len(), 1);
     assert_eq!(text(&rows[0]), Some("completely different tail"));
+}
+
+fn write_cold_prefix(writer: &mut File) {
+    let mut record = serde_json::to_vec(&chunk(AGENT, "short delta", "large", None)).unwrap();
+    record.push(b'\n');
+    let repeat = cold::INTERACTIVE_BYTES as usize / record.len() + 500;
+    writer.write_all(&record.repeat(repeat)).unwrap();
+}
+
+#[test]
+fn cold_archive_serves_the_complete_recent_turn_before_indexing_the_prefix() {
+    let (log, mut writer) = Journal::new();
+    write_cold_prefix(&mut writer);
+    emit(
+        &mut writer,
+        json!({"kind":"prompt","turn":"new","text":"latest?","files":[],"images":[]}),
+    );
+    let start = writer.stream_position().unwrap();
+    emit(&mut writer, chunk(AGENT, "complete ", "new", None));
+    let end = emit(&mut writer, chunk(AGENT, "answer", "new", None));
+    let len = emit(
+        &mut writer,
+        json!({"kind":"turn","turn":"new","outcome":"ended","detail":null}),
+    );
+    let started = std::time::Instant::now();
+    let result = log.page(None, false, len);
+    assert!(result.building);
+    assert_eq!(result.records.len(), 3);
+    assert_eq!(text(&result.records[1]), Some("complete answer"));
+    assert_eq!(
+        (result.records[1].start, result.records[1].end),
+        (start, end)
+    );
+    let limit = started + std::time::Duration::from_secs(30);
+    loop {
+        let ready = log.page(None, false, len);
+        if !ready.building {
+            let head = log.page(Some(&at(0)), true, len);
+            assert!(text(&head.records[0]).unwrap().starts_with("short delta"));
+            assert_eq!(
+                text(ready.records.iter().find(|r| r.start == start).unwrap()),
+                Some("complete answer")
+            );
+            break;
+        }
+        assert!(std::time::Instant::now() < limit);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn cold_suffix_with_only_an_unproven_text_tail_and_end_turn_waits_for_the_complete_body() {
+    let (log, mut writer) = Journal::new();
+    write_cold_prefix(&mut writer);
+    emit(
+        &mut writer,
+        json!({"kind":"update","turn":"large","notification":{"sessionId":"test","update":{
+            "sessionUpdate":"available_commands_update","availableCommands":[]
+        }}}),
+    );
+    emit(
+        &mut writer,
+        chunk(AGENT, "fragment after invisible metadata", "large", None),
+    );
+    let end = emit(
+        &mut writer,
+        json!({"kind":"turn","turn":"large","outcome":"ended","detail":null}),
+    );
+    let database = database_path(log.root.path(), "source").unwrap();
+    let result = cold::recent(
+        &database,
+        &mut File::open(&log.path).unwrap(),
+        None,
+        false,
+        end,
+        &|| false,
+    );
+    assert!(matches!(result.map_err(classify), Err(PageError::Building)));
+}
+
+#[test]
+fn cancelled_background_scan_resumes_from_a_durable_complete_line() {
+    let (log, mut writer) = Journal::new();
+    write_cold_prefix(&mut writer);
+    let total = writer.stream_position().unwrap();
+    let db = database_path(log.root.path(), "source").unwrap();
+    let observer = Connection::open(&db).unwrap();
+    observer.execute_batch(SCHEMA).unwrap();
+    let checks = std::cell::Cell::new(0u32);
+    let cancel = || {
+        checks.set(checks.get() + 1);
+        checks.get() % 128 == 0 && checkpoint(&observer).unwrap().is_some()
+    };
+    let mut file = File::open(&log.path).unwrap();
+    let err = cold::build(&db, &mut file, 0, total, &cancel).unwrap_err();
+    assert!(err.to_string().contains("cancelled"));
+    let progress = checkpoint(&observer).unwrap().unwrap().complete;
+    assert!(progress > 0 && progress < total);
+    cold::build(&db, &mut file, progress, total, &|| false).unwrap();
+    assert_eq!(checkpoint(&observer).unwrap().unwrap().complete, total);
+    let rows = log.read();
+    assert!(!rows.building);
+    assert!(
+        rows.records
+            .iter()
+            .all(|r| r.text.as_ref().unwrap().message_start == 0)
+    );
+}
+
+#[test]
+fn message_continues_across_pages_of_control_records_but_not_across_a_new_tool() {
+    let (log, mut writer) = Journal::new();
+    let left_end = emit(&mut writer, chunk(AGENT, "left", "one", Some("a")));
+    let controls = EVENT_LIMIT + 9;
+    for _ in 0..controls {
+        emit(
+            &mut writer,
+            json!({"kind":"update","turn":"one","notification":{"sessionId":"test","update":{
+                "sessionUpdate":"available_commands_update","availableCommands":[]
+            }}}),
+        );
+    }
+    let controls_end = writer.stream_position().unwrap();
+    // Persist while the last physical line is a control. Reopening must recover the
+    // grouping state without including trailing metadata as part of the old text.
+    let first = log.page(Some(&at(0)), true, controls_end);
+    assert_eq!(
+        first.records[0].text.as_ref().unwrap().message_end,
+        left_end
+    );
+    let right_end = emit(&mut writer, chunk(AGENT, "right", "one", None));
+    let tool_end = emit(
+        &mut writer,
+        json!({"kind":"update","turn":"one","notification":{"sessionId":"test","update":{
+            "sessionUpdate":"tool_call","toolCallId":"t","title":"Read"
+        }}}),
+    );
+    let end = emit(&mut writer, chunk(AGENT, "after tool", "one", Some("a")));
+    let mut cursor = at(0);
+    let mut physical = 0;
+    let mut spoken = Vec::new();
+    while cursor.start < end {
+        let page = log.page(Some(&cursor), true, end);
+        assert!(!page.records.is_empty());
+        for r in page.records {
+            assert_eq!(
+                r.start, cursor.start,
+                "a control is never dropped, reordered, or duplicated"
+            );
+            cursor = at(r.end);
+            physical += 1;
+            if let Some(block) = r.text {
+                spoken.push((r.start, r.end, block.message_start, block.message_end));
+            }
+        }
+    }
+    assert_eq!(physical, controls + 4);
+    assert_eq!(
+        spoken,
+        [
+            (0, left_end, 0, right_end),
+            (controls_end, right_end, 0, right_end),
+            (tool_end, end, tool_end, end)
+        ]
+    );
 }

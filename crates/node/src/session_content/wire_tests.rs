@@ -536,65 +536,6 @@ async fn canonical_content_routes_without_metadata_owner_and_cancels_through_bus
     assert_eq!(text(&older).last(), Some(&"home-4871"));
     assert!(tail.events.iter().all(|event| !matches!(&event.payload, ContentEvent::Native(Utterance::Agent(t)) if t == "wrong-home-bait")));
 
-    // The identical transport also reads every managed ACP through its journal.
-    use super::journal::{Identity, Journal, Opening};
-    let notification: agent_client_protocol::schema::v1::SessionNotification =
-        serde_json::from_value(serde_json::json!({"sessionId":"opaque/acp/id",
-            "update":{"sessionUpdate":"agent_message_chunk",
-                "content":{"type":"text","text":"wire-captured-acp"}}}))
-        .unwrap();
-    let captured = serde_json::to_value(&notification).unwrap();
-    let identity = Identity {
-        home: b.device(),
-        agent: "any-registry-agent".into(),
-        native_id: "opaque/acp/id".into(),
-    };
-    let mut writer = Journal::open(&root_b, identity.clone(), Opening::Load).unwrap();
-    writer.note(&notification).unwrap();
-    writer.commit_base().unwrap();
-    writer
-        .accept("turn", "accepted without echo", &[], &[], None)
-        .unwrap();
-    drop(writer);
-    let writer = Journal::open(&root_b, identity, Opening::Resume).unwrap();
-    drop(writer);
-    let acp_observation = ObservationRef {
-        namespace: ObservationNamespace::Acp,
-        agent: "any-registry-agent".into(),
-        native_id: "opaque/acp/id".into(),
-        ..observation.clone()
-    };
-    let acp_locator = ContentLocator::observed(
-        SessionId("observe/acp-with-offline-owner".into()),
-        &acp_observation,
-    )
-    .unwrap();
-    let acp_reply = a
-        .content_read(Action::Resolve {
-            locator: acp_locator,
-        })
-        .await
-        .unwrap();
-    let Reply::Resolved(Resolution::Available {
-        binding: acp_binding,
-        capture: Some(capture),
-        ..
-    }) = acp_reply
-    else {
-        panic!("canonical ACP capture not available over the same wire");
-    };
-    assert_eq!(capture.opening, "load");
-    assert_eq!(capture.gaps, 1);
-    let acp_page = page(&a, &acp_binding, None, false).await;
-    assert!(
-        acp_page
-            .events
-            .iter()
-            .any(|event| matches!(&event.payload,ContentEvent::Update { update: value, .. } if value==&captured))
-    );
-    assert!(acp_page.events.iter().any(|event|matches!(&event.payload,ContentEvent::CaptureGap {opening,interrupted:true} if opening=="resume")));
-    assert!(acp_page.events.iter().any(|event|matches!(&event.payload,ContentEvent::Update { update: value, .. } if value["update"]["content"]["text"]=="accepted without echo")));
-
     // A paired request cannot borrow another binding's acknowledged ticket.
     let key = a.content_begin(&binding).await.unwrap();
     let other = ReadBinding::new(
@@ -758,6 +699,96 @@ async fn canonical_content_routes_without_metadata_owner_and_cancels_through_bus
     drop(request);
     let restored = page(&a, &binding, None, false).await;
     assert_eq!(text(&restored), ["replacement-home"]);
+    serve_a.stop().await;
+    serve_b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paired_acp_message_history_uses_only_the_canonical_homes_index() {
+    let root_a = crate::testdir::TempTree::fresh("indexed-acp-reader");
+    let root_b = crate::testdir::TempTree::fresh("indexed-acp-home");
+    util::hermetic(&root_a);
+    util::hermetic(&root_b);
+    let mut serve_a = Server::start(&root_a, "read-here").await;
+    let mut serve_b = Server::start(&root_b, "content-here").await;
+    let a = Arc::new(Node::open_as(root_a.path(), "read-here").unwrap());
+    let b = Node::open_as(root_b.path(), "content-here").unwrap();
+    timeout(Duration::from_secs(60), a.pair(&b.invite().unwrap()))
+        .await
+        .expect("private nodes must pair")
+        .unwrap();
+    use super::journal::{Identity, Journal, Opening};
+    let notification: agent_client_protocol::schema::v1::SessionNotification =
+        serde_json::from_value(serde_json::json!({"sessionId":"opaque/acp/id",
+            "update":{"sessionUpdate":"agent_message_chunk",
+                "content":{"type":"text","text":"wire-captured-acp"}}}))
+        .unwrap();
+    let captured = serde_json::to_value(&notification).unwrap();
+    let identity = Identity {
+        home: b.device(),
+        agent: "any-registry-agent".into(),
+        native_id: "opaque/acp/id".into(),
+    };
+    let mut writer = Journal::open(&root_b, identity.clone(), Opening::Load).unwrap();
+    writer.note(&notification).unwrap();
+    writer.note(&notification).unwrap();
+    writer.commit_base().unwrap();
+    writer
+        .accept("turn", "accepted without echo", &[], &[], None)
+        .unwrap();
+    drop(writer);
+    let writer = Journal::open(&root_b, identity, Opening::Resume).unwrap();
+    drop(writer);
+    let acp_observation = ObservationRef {
+        namespace: ObservationNamespace::Acp,
+        agent: "any-registry-agent".into(),
+        native_id: "opaque/acp/id".into(),
+        owner: DeviceId([77; 32]),
+        home: b.device(),
+        imported_at: Millis(1),
+        updated_at: None,
+    };
+    let acp_locator = ContentLocator::observed(
+        SessionId("observe/acp-with-offline-owner".into()),
+        &acp_observation,
+    )
+    .unwrap();
+    let acp_reply = a
+        .content_read(Action::Resolve {
+            locator: acp_locator,
+        })
+        .await
+        .unwrap();
+    let Reply::Resolved(Resolution::Available {
+        binding: acp_binding,
+        capture: Some(capture),
+        ..
+    }) = acp_reply
+    else {
+        panic!("canonical ACP capture not available over the same wire");
+    };
+    assert_eq!(capture.opening, "load");
+    assert_eq!(capture.gaps, 1);
+    let acp_page = page(&a, &acp_binding, None, false).await;
+    assert!(
+        acp_page
+            .events
+            .iter()
+            .any(|event| matches!(&event.payload,ContentEvent::Update { update: value, .. } if value==&captured))
+    );
+    assert!(acp_page.events.iter().any(|event|matches!(&event.payload,ContentEvent::CaptureGap {opening,interrupted:true} if opening=="resume")));
+    assert!(acp_page.events.iter().any(|event|matches!(&event.payload,ContentEvent::Update { update: value, .. } if value["update"]["content"]["text"]=="accepted without echo")));
+
+    let ticket = a.content_begin(&acp_binding).await.unwrap();
+    let request = ClientRead::claim(&root_a, acp_binding.clone(), &ticket).unwrap();
+    let indexed = a.content_message_page(&request, None, false).await.unwrap();
+    assert!(indexed.events.iter().any(|event| matches!(&event.payload,
+        ContentEvent::Update {update, ..}
+            if update["update"]["content"]["text"] == "wire-captured-acpwire-captured-acp")));
+    assert!(root_b.join(".khor/cache/acp-messages-v2").is_dir());
+    assert!(!root_a.join(".khor/cache/acp-messages-v2").exists());
+    drop(request);
+
     serve_a.stop().await;
     serve_b.stop().await;
 }

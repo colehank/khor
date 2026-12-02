@@ -55,7 +55,7 @@ export function findQuery(query: FindQuery): FindQuery {
 export function historyText(item: HistoryItem): { texts: string[]; complete: boolean; outputPart?: number } {
   if(item.who==='plan')return {texts:item.entries.map(entry=>entry.content),complete:true};
   if ('text' in item) return { texts: [item.text], complete: true };
-  if (item.who === 'compaction') return { texts: [item.summary, ...(item.error ? [item.error] : [])], complete: true };
+  if (item.who === 'compaction') return { texts: [...item.summary.flatMap(part => typeof part === 'string' ? [part] : [part.name, ...(part.uri ? [part.uri] : [])]), ...(item.error ? [item.error] : [])], complete: true };
   if (item.who === 'resource') return { texts: [item.name, ...(item.uri ? [item.uri] : [])], complete: true };
   if (item.who === 'tool') {
     const diffs = item.diffs ?? (item.diff ? [item.diff] : []);
@@ -234,11 +234,17 @@ export function historyFindBatch(raw: FindQuery) {
       const result = matcher.feed(text.slice(offset), 1);
       const entry = items[item].historyEntries[0];
       const message = items[item].message?.range;
+      const complete = !!result.ranges.length && projection.complete
+        && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail);
+      // The backward cursor is pinned to the queried EOF. A complete indexed
+      // body on this page needs no forward replay of a possibly growing tail.
+      const pinned = complete && !message && items[item].historyEntries.length === 1
+        && page.entries.some(source => source.key === entry && source.source_end !== undefined);
       const proposed = result.ranges.map(range => ({ before: page.newer,
         entry, part, ...range,
         ...(message ? {message} : {}),
-        complete: projection!.complete && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail), atTail,
-        ...(plainHistoryText(items[item]) ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
+        complete, atTail,
+        ...(plainHistoryText(items[item]) && !pinned ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
           last:items[item].historyEntries.at(-1)!,ceiling,completeStart:true}} : {}),
         snippet: findSnippet(text, range.from, range.to) }));
       const bytes = proposed.reduce((sum, hit) => sum + utf8.encode(JSON.stringify(hit)).length + 1, 0);
@@ -272,7 +278,7 @@ export function historyFindBatch(raw: FindQuery) {
       current = page;
       if(firstPage){
         const last=page.entries.at(-1), record=last?.record;
-        ceiling={entry:last?.key ?? null,end:record?.end ?? (page.references.length ? Math.max(...page.references.map(ref=>ref.end)) : null),
+        ceiling={entry:last?.key ?? null,end:last?.source_end ?? last?.message?.block_end ?? record?.end ?? (page.references.length ? Math.max(...page.references.map(ref=>ref.end)) : null),
           unknown:page.references.some(reference=>!record || historyReferenceBetween(reference,record,null))};
       }
       const out: HistoryPaintStep[]=[...context.facts];

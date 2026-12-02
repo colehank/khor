@@ -214,6 +214,31 @@ test('following a growing logical message replaces its previous body and resume 
   assert(w.pages.flatMap(p=>p.checkpoints??[]).length<=2,'replaced checkpoints cannot grow indefinitely');
   assert(w.pages.reduce((n,p)=>n+p.encoded_bytes,0)<22000,'only retained bodies and cursor metadata consume the byte budget');
 });
+test('complete message paging preserves physical control records between text blocks', async () => {
+  const {readHistoryMessage}=module.exports;
+  const content=(start,end,text)=>({...entry(start+':0',text),record:{start,end,item:0,cursor:'raw',missing_start:false,missing_end:false},
+    message:{start:0,end:70,block_end:end,cursor:'begin'}});
+  const control=(start,tag)=>({...content(start,start+10,''),starts_message:false,message:null,
+    frame:{kind:'note',update:{update:{sessionUpdate:tag}}}});
+  const tags=['available_commands_update','current_mode_update','config_option_update','session_info_update','usage_update'];
+  const rows=[content(0,10,'first'),...tags.map((tag,i)=>control(10*(i+1),tag)),content(60,70,'last')];
+  const fetch=(list,signal)=>({page:async cursor=>{
+    const i=cursor==='begin'?0:Number(cursor);
+    if(signal && i===2)signal.abort();
+    return {...page('body'),entries:[list[i]],newer:String(i+1)};
+  }});
+  const range=rows[0].message;
+  const signal=new AbortController().signal;
+  assert.equal(await readHistoryMessage(fetch(rows),range,signal),'firstlast');
+  for(const replacement of [control(20,'tool_call'),control(20,'future_event'),
+    {...control(20,tags[1]),record:{...rows[2].record,end:19}},
+    {...control(20,tags[1]),record:{...rows[2].record,missing_end:true}}]){
+    const wrong=[...rows];wrong[2]=replacement;
+    await assert.rejects(readHistoryMessage(fetch(wrong),range,signal),/range changed/);
+  }
+  const controller=new AbortController();
+  await assert.rejects(readHistoryMessage(fetch(rows,controller),range,controller.signal),/cancelled/);
+});
 test('a logical message larger than the entire scrolling cache hydrates and copies from either edge', async () => {
   const {readHistoryMessage} = module.exports;
   const blockCount = 90, end = blockCount * 100;
@@ -325,6 +350,28 @@ test('parsed messages retire their earlier fragments while retaining unrelated r
   w = receive(w, {...page('complete'), entries: [message]}, 'newer');
   assert.deepEqual(module.exports.historyReferences(w), [separate]);
   assert.deepEqual(historyEntries(w), [message]);
+});
+test('an indexing page is retried at the same position using a fresh lease', async () => {
+  const calls=[],expected=page('complete');
+  let count=0;
+  const source=historySource('view',{
+    begin:async()=>String(++count),cancel:async()=>assert.fail('a completed read has consumed its lease'),
+    page:async(id,key,cursor,newer)=>{calls.push({id,key,cursor,newer});return count===1 ? {...page('pending'),indexing:true} : expected;},
+  });
+  assert.equal(await source.page('source-position',true),expected);
+  assert.deepEqual(calls.map(c=>[c.key,c.cursor,c.newer]),[['1','source-position',true],['2','source-position',true]]);
+  await source.dispose();
+});
+test('abort or disposal during index backoff never opens another lease', async () => {
+  for(const close of [false,true]){
+    let begins=0,indexed=0;const signal=new AbortController();
+    const source=historySource('view',{begin:async()=>String(++begins),cancel:async()=>{},
+      page:async()=>{indexed++;return {...page('indexing'),indexing:true};}});
+    const pending=source.page('fixed',false,signal.signal);await flush();assert.equal(indexed,1);
+    if(close)await source.dispose();else signal.abort();
+    assert.equal(await pending,null);assert.equal(begins,1);
+    await source.dispose();
+  }
 });
 test('dispose cancels pending begin without dispatching IO', async () => {
   const begin = deferred(), calls = [];
@@ -638,6 +685,23 @@ test('retry repeats the failed older cursor without jumping to the live tail',as
  await reader.start();await reader.older();assert(state.error);await reader.retry();
  assert.deepEqual(calls,[[null,false],['before:tail',false],['before:tail',false]]);assert.equal(state.error,null);await reader.dispose();
 });
+test('compaction stays at its first position and patches only its public summary', () => {
+ const update=(key,kind,body)=>({key,starts_message:false,record:null,frame:note(kind,{compactionId:'same',...body})});
+ const start=update('c1','compaction_update',{status:'in_progress'});
+ const text=value=>({type:'text',text:value});
+ const chunk=(key,content)=>update(key,'compaction_summary_chunk',{content});
+ const completed=update('c4','compaction_update',{status:'completed'});
+ const messages=[entry('intro'),start,chunk('c2',text('part')),entry('later'),chunk('c3',text(' two')),completed];
+ const result=paintHistory(messages);
+ assert.deepEqual(result.map(item=>item.who),['agent','compaction','agent']);
+ assert.deepEqual(result[1].summary,['part two']);
+ const replaced=update('replace','compaction_update',{status:'completed',summary:[text('new'),{type:'resource_link',uri:'file:///a',name:'a'}]});
+ const revised=paintHistory([...messages,replaced,chunk('final',text(' end'))])[1];
+ assert.deepEqual(revised.summary.map(part=>typeof part==='string'?part:part.name),['new','a',' end']);
+ const cleared=paintHistory([...messages,update('clear','compaction_update',{status:'completed',summary:null})])[1];
+ assert.deepEqual(cleared.summary,[]);
+});
+
 test('canonical plans retain separate turns and update only their own turn',()=>{
  const plan=(key,status)=>({key,starts_message:false,record:null,frame:note('plan',{entries:[{content:key.startsWith('first')?'First task':'Second task',status}]})});
  const items=paintHistory([entry('intro'),plan('first-a','pending'),plan('first-b','completed'),{key:'turn',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}},plan('second','pending')]);

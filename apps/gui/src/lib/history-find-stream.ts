@@ -29,7 +29,7 @@ const updateOf = (entry: HistoryPage['entries'][number]) => entry.frame.kind ===
   ? (entry.frame.update as {update?: {sessionUpdate?:string;toolCallId?:string;compactionId?:string}})?.update : null;
 const identity = (kind: string, id: string): HistoryPaintStep => kind === 'tool'
   ? {who:'tool',id,title:'',kind:'other',status:'pending',raw:null,out:null,diff:null,diffs:[],patches:[],where:[]}
-  : {who:'compaction',id,status:'in_progress',summary:'',error:null};
+  : {who:'compaction',id,status:'in_progress',summary:[],error:null};
 
 /** Dependency reads only confirm identities before this page. They neither
  * advance the search cursor nor count as searched coverage. Facts are private
@@ -75,7 +75,7 @@ function retire(out: HistoryPaintStep[]): HistoryPaintStep[] | null {
   for (const item of out) {
     if (item.who === 'tool') facts.push({who:'tool', id:item.id, title:'', kind:item.kind, status:item.status,
       raw:null,out:null,diff:null,diffs:[],patches:[],where:[]});
-    else if (item.who === 'compaction') facts.push({who:'compaction',id:item.id,status:item.status,summary:'',error:null});
+    else if (item.who === 'compaction') facts.push({who:'compaction',id:item.id,status:item.status,summary:[],error:null});
   }
   if (facts.length > 512 || utf8.encode(JSON.stringify(facts)).length > 512 * 1024)
     return null;
@@ -99,7 +99,7 @@ export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, who
     // record facts to exclude later entries even from dependency preparation.
     const cutoff=page.entries.findIndex(entry=>entry.key===(whole?range.ceiling.entry:range.last));
     const physicalStop=whole && range.ceiling.end!==null
-      ? page.entries.findIndex(entry=>entry.record && entry.record.end>range.ceiling.end!) : -1;
+      ? page.entries.findIndex(entry=>entry.record && (entry.source_end ?? entry.message?.block_end ?? entry.record.end)>range.ceiling.end!) : -1;
     const stop=physicalStop<0 ? (cutoff<0?page.entries.length:cutoff+1)
       : Math.min(physicalStop,cutoff<0?page.entries.length:cutoff+1);
     const entries=page.entries.slice(0,stop);
