@@ -235,13 +235,16 @@ try{
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
      await emptyTurnIndex(page);
+     // The first dense window is shorter than the viewport. Let automatic
+     // tail filling finish before holding the separate gesture-driven read.
+     await settleWheel(scroll);
      const box=await scroll.boundingBox();
      await page.mouse.move(box.x+box.width*.45,box.y+box.height*.45);
      await page.evaluate(()=>window.__scrollWire.hold=true);
      await page.mouse.wheel(0,-box.height);
      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'A swipe admits an older page');
      const mark=await page.evaluate(()=>window.__scrollWire.calls.length);
-     await frame(page);await page.evaluate(()=>window.__scrollWire.held());await page.waitForTimeout(450);
+     await settleWheel(scroll);await page.evaluate(()=>window.__scrollWire.held());await page.waitForTimeout(450);
      assert.deepEqual(await page.evaluate(mark=>window.__scrollWire.calls.slice(mark).filter(call=>!call.newer),mark),[],
       'A settled gesture cannot buy another page on each response or layout change');
      results.push(name+' dense stream stops paging when the gesture stops');
@@ -294,11 +297,14 @@ try{
     }
     const before=await page.evaluate(point);
     if(scene==='long')assert.equal(before.key,boundary.key,'The retained boundary message is visible');
+    const earlierReads=await page.evaluate(()=>window.__scrollWire.calls.filter(call=>!call.newer).length);
     await page.evaluate(()=>window.__scrollWire.held());
     const samples=[];
     for(let i=0;i<8;i++){await frame(page);samples.push(await page.evaluate(point,before));}
-    writeFileSync(join(evidence,name+'-anchor.json'),JSON.stringify({before,samples,calls:await page.evaluate(()=>window.__scrollWire.calls)},null,2));
+    const calls=await page.evaluate(()=>window.__scrollWire.calls);
+    writeFileSync(join(evidence,name+'-anchor.json'),JSON.stringify({before,samples,calls},null,2));
     for(const actual of samples){assert.equal(actual.text,before.text);assert(Math.abs(actual.top-before.top)<=2,'PAGING_JITTER: '+JSON.stringify({before:{key:before.key,top:before.top},after:{key:actual.key,top:actual.top}}));}
+    if(scene==='long')assert.equal(calls.filter(call=>!call.newer).length,earlierReads,'A filled older page answers the pending gesture');
     results.push(name+' automatic history paging preserves the visible row across measurement and eviction');
 
     const appended=await page.evaluate(()=>{const wire=window.__scrollWire;wire.count+=4;return wire.count-1;});

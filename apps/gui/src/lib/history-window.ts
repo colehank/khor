@@ -12,6 +12,13 @@ export type HistoryWindow = {
   latest: boolean;
 };
 export const EMPTY_HISTORY_WINDOW: HistoryWindow = { pages: [], older: null, newer: null, latest: true };
+export type HistoryEdge = {row?: string; distance: number; height: number};
+/** A new boundary row answers the pending gesture even while TanStack's
+ * measured offset still describes the old layout. Geometry also detects
+ * extra text in a previously visible row. */
+export function historyEdgeUnchanged(before: HistoryEdge, after: HistoryEdge): boolean {
+  return before.row === after.row && after.distance <= before.distance + 1 && after.height <= before.height + 1;
+}
 /** Filling a short viewport must not evict the live tail. Reserve one maximum
  * page before speculative reads; an explicit reader gesture can move the window. */
 export function historyWindowHasRoom(window:HistoryWindow){

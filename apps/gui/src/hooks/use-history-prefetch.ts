@@ -1,10 +1,11 @@
 import {useEffect,useRef,type RefObject} from 'react';
 import type {HistoryReaderState} from '@/lib/history-reader';
-import {historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS} from '@/lib/history-window';
+import {historyEdgeUnchanged,historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS,type HistoryEdge} from '@/lib/history-window';
+type HistoryPosition = {top: number; bottom: number; firstRow?: string; lastRow?: string};
 /** Direction belongs to the reader, not to layout/measurement scroll events.
  * Keep listening during IO so reversing a gesture cannot continue loading in
  * the old direction when that page arrives. Only one source read is admitted. */
-export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:HistoryReaderState|null,load:(preserveLatest:boolean,current:()=>boolean)=>boolean,newer:(current:()=>boolean)=>boolean,readingLatest:RefObject<boolean>,location?:()=>{top:number;bottom:number}){
+export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:HistoryReaderState|null,load:(preserveLatest:boolean,current:()=>boolean)=>boolean,newer:(current:()=>boolean)=>boolean,readingLatest:RefObject<boolean>,location?:()=>HistoryPosition){
  const current=useRef({state,load,newer,location});current.current={state,load,newer,location};
  const askNow=useRef(()=>{});
  const visit=useRef({seen:new Set<string>(),count:0});
@@ -14,15 +15,20 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   const element=root.current;if(!element)return;
   let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop;
   type PageLayout = {
-    intent: 'up' | 'down'; cursor: string; edge: number; height: number; owner: typeof visit.current;
+    intent: 'up' | 'down'; cursor: string; edge: HistoryEdge; owner: typeof visit.current;
   };
   let pageLayout: PageLayout | null = null;
   let emptyPages = 0;
   const listHeight = () => element.querySelector('[data-virtual-list]')?.getBoundingClientRect().height ?? element.scrollHeight;
-  const readPosition = () => current.current.location?.() ?? {
+  const readPosition = (): HistoryPosition => current.current.location?.() ?? {
     top: element.scrollTop,
     bottom: element.scrollHeight - element.clientHeight - element.scrollTop,
   };
+  const readEdge = (intent: 'up' | 'down', position: HistoryPosition): HistoryEdge => ({
+    row: intent === 'up' ? position.firstRow : position.lastRow,
+    distance: Math.max(0, intent === 'up' ? position.top : position.bottom),
+    height: listHeight(),
+  });
   const ask=()=>{
    frame=0;
    const {state,load,newer}=current.current;
@@ -36,11 +42,11 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    // updates or incomplete records). Finish the same request for *readable*
    // history even after the gesture ended, without moving the reading line.
    if (pageLayout) {
-     const {intent, cursor, edge, height, owner} = pageLayout;
+     const {intent, cursor, edge, owner} = pageLayout;
      pageLayout = null;
      const next = intent === 'up' ? state.window.older : state.window.newer;
      if (owner === visit.current && direction.current === intent && next && next !== cursor
-       && (intent === 'up' ? top : bottom) <= edge + 1 && listHeight() <= height + 1
+       && historyEdgeUnchanged(edge, readEdge(intent, position))
        && emptyPages < HISTORY_CACHE_LIMITS.pages) {
        emptyPages++;
        armed.current = true;
@@ -63,9 +69,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
      if(visit.current!==owner||direction.current!==intent)return false;
      // Measure at commit time: the reader can travel several screens during IO.
      if(intent && target){
-       const position=readPosition();
-       pageLayout={intent, cursor:target.cursor, edge:intent==='up'?position.top:position.bottom,
-         height:listHeight(), owner};
+       pageLayout={intent, cursor:target.cursor, edge:readEdge(intent,readPosition()), owner};
      }
      return true;
    };
