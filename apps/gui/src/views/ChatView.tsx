@@ -59,11 +59,11 @@ import { historyApi } from '@/lib/history-api';
 import { HistorySearch } from '@/components/history/HistorySearch';
 import { HistoryScrollbar } from '@/components/history/HistoryScrollbar';
 import { HistoryTurnRail } from '@/components/history/HistoryTurnRail';
-import type { TurnLocation } from '@/lib/history-turns';
+import { turnUsesRecord, type TurnLocation } from '@/lib/history-turns';
 import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
-import { HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
+import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
 import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
@@ -663,6 +663,7 @@ export function ChatView({
   const historyMatch = useRef<Pick<FindHit, "entry" | "before"> | null>(null);
   const [matchedEntry, setMatchedEntry] = useState<string | null>(null);
   const [turnArrival, setTurnArrival] = useState<{ location: TurnLocation; phase: "seek" | "flash" } | null>(null);
+  const [turnRecord, setTurnRecord] = useState<HTMLDivElement | null>(null);
   const [turnBubble, setTurnBubble] = useState<HTMLDivElement | null>(null);
   const animatedTurn = useRef<typeof turnArrival>(null);
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
@@ -1655,7 +1656,9 @@ export function ChatView({
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
     ? timeline.findIndex(row => row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
   const turnItem = turnArrival ? items.findIndex(item => item.historyEntries?.includes(turnArrival.location.entry)) : -1;
-  const turnIndex = turnItem < 0 ? -1 : timeline.findIndex(row => row.i === turnItem);
+  const turnSlot = turnArrival && turnItem < 0 ? recordSlots.findIndex(records =>
+    records.some(record => turnUsesRecord(turnArrival.location.entry, record))) : -1;
+  const turnIndex = timeline.findIndex(row => row.i === (turnItem >= 0 ? turnItem : turnSlot));
   const virtualRows = useVirtualRows(timeline, row => row.key, 68, {
     retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
     scrollSelector: "[data-chat-scroll]",
@@ -1669,7 +1672,8 @@ export function ChatView({
     historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;
     setMatchedEntry(null);
     setTurnArrival({ location: turn, phase: "seek" });
-    if (history?.busy || !items.some(item => item.historyEntries?.includes(turn.entry)))
+    if (history?.busy || (!items.some(item => item.historyEntries?.includes(turn.entry)) &&
+      !sourceReferences.some(record => turnUsesRecord(turn.entry, record))))
       void historyView.current?.at(turn.before);
   };
   const turnScroll = virtualRows.virtualizer.scrollElement;
@@ -1680,9 +1684,19 @@ export function ChatView({
       return;
     }
     virtualRows.virtualizer.scrollToIndex(turnIndex, { align: "center", behavior: "instant" });
+    if (turnSlot >= 0) {
+      // Several deferred records can share this virtual row. Center the
+      // selected record itself once the virtualizer has mounted that row.
+      if (turnRecord) {
+        const rect = turnRecord.getBoundingClientRect(), viewport = turnScroll.getBoundingClientRect();
+        turnScroll.scrollTop += rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2);
+        setTurnArrival(null);
+      }
+      return;
+    }
     const item = items[turnItem];
-    if (item.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
-  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, items, turnScroll, virtualRows.virtualizer]);
+    if (item?.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
+  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, turnSlot, turnRecord, items, turnScroll, virtualRows.virtualizer]);
   useLayoutEffect(() => {
     if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll || !turnBubble) return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -1762,6 +1776,7 @@ export function ChatView({
   });
   const recordContent=(slot:number)=>sourceBinding&&recordSlots[slot]?.map(reference=><HistoryRecordContent
     key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
+    onTurnMount={turnArrival && turnSlot === slot && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
     reference={reference} exporter={historyExport} onOpenFile={openFile} owner={recordOwner}
     existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
   const renderItem = (original: typeof items[number], index: number, fullText?: string): ReactNode => {
@@ -1943,9 +1958,9 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
-      {sourceBinding && history?.loaded && paint.projection && <HistoryTurnRail
-        key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history.window}
-        steps={paint.projection.steps} onJump={jumpHistoryTurn}/>}
+      {sourceBinding && <HistoryTurnRail
+        key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
+        steps={paint.projection?.steps ?? []} onJump={jumpHistoryTurn}/>}
       <div
         ref={scroller}
         id={scrollId}

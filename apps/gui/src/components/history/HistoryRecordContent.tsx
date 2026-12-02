@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {HistoryRecordRef} from '@/gen/bindings/HistoryRecordRef';
 import type {AcpItem} from '@/lib/acp-view';
 import type {HistoryItem} from '@/lib/history-paint';
@@ -14,11 +14,13 @@ import {gui} from '@/gen/catalog';
 
 /** The source, decoded media and in-flight work belong to this visible
  * record, not a second transcript cache. Offscreen records release all three. */
-export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,owner,existingTools,onTools,requested}:{
+export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,owner,existingTools,onTools,requested,onTurnMount}:{
  id:string;binding:string;reference:HistoryRecordRef;exporter:HistoryExportControl;onOpenFile:(path:string)=>void;
+ onTurnMount?:(element:HTMLDivElement|null)=>void;
  requested:boolean;owner:string;existingTools:ReadonlySet<string>;onTools:(owner:string,reference:HistoryRecordRef,items:AcpItem[],full:boolean)=>void;
 }){
  const host=useRef<HTMLDivElement>(null),[visible,setVisible]=useState(false),[attempt,setAttempt]=useState(0);
+ const attach=useCallback((element:HTMLDivElement|null)=>{host.current=element;onTurnMount?.(element);},[onTurnMount]);
  const [items,setItems]=useState<HistoryItem[]|null>(null),[error,setError]=useState<ReturnType<typeof historyRecordFailure>|null>(null);
  const [emptyRecord,setEmptyRecord]=useState<string|null>(null);
  const empty=emptyRecord===reference.cursor;
@@ -47,7 +49,7 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,o
   return()=>{stop.abort();release?.();tools.current(owner,reference,settled,false);void source.dispose();};
  },[id,binding,reference.cursor,reference.start,reference.end,reference.item,active,attempt,owner]);
  if(empty)return null;
- return <div ref={host} data-history-record-content style={{minHeight:visible&&(items||error)?undefined:reservedHeight||undefined}} className="min-h-touch py-in">
+ return <div ref={attach} data-history-record-content style={{minHeight:visible&&(items||error)?undefined:reservedHeight||undefined}} className="min-h-touch py-in">
   {visible&&!items&&!error&&<p role="status" className="text-caption text-muted-foreground">正在读取内容</p>}
   {error&&<p role="status" className="text-caption text-muted-foreground">
    {error==='read' ? gui.history_read_failed : error==='limit' ? gui.history_record_preview_limit : gui.history_record_unsupported}

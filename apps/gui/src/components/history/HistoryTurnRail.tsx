@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useHistoryTurnDirectory } from "@/hooks/use-history-turn-directory";
 import { IconBookmark } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -7,7 +8,7 @@ import type { HistoryPage } from "@/gen/bindings/HistoryPage";
 import { gui, speaking } from "@/gen/catalog";
 import { historyApi } from "@/lib/history-api";
 import { projectHistory, type HistoryPaintStep } from "@/lib/history-paint";
-import { historyTurns, type TurnLocation } from "@/lib/history-turns";
+import { historyTurns, mergeHistoryTurns, type TurnLocation, type TurnPreview } from "@/lib/history-turns";
 import { EMPTY_HISTORY_WINDOW, historyEntries, historyReferences, receiveHistoryPage, type HistoryWindow } from "@/lib/history-window";
 
 const TICK_HEIGHT = 24;
@@ -39,12 +40,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const storage = `khor.history-turns:${JSON.stringify([id, binding])}`;
   const [favorites, setFavorites] = useState(() => savedTurns(storage));
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [indexed, setIndexed] = useState<ReturnType<typeof turnPage>>([]);
-  const [baseOlder, setBaseOlder] = useState(window.older);
-  const [scannedOlder, setScannedOlder] = useState<string | null>();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [visibleTurns, setVisibleTurns] = useState(0);
+  const [observed, setObserved] = useState<TurnPreview[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [pointerTurn, setPointerTurn] = useState<string | null>(null);
   const [remote, setRemote] = useState<ReturnType<typeof historyTurns>[number] | null>(null);
@@ -55,8 +51,6 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const previewAnchor = useRef<HTMLButtonElement>(null);
   const touchPreview = useRef<string | null>(null);
   const source = useRef<ReturnType<typeof historyApi> | null>(null);
-  const loadingOlder = useRef(false);
-
   useEffect(() => {
     const reader = historyApi(id, binding);
     source.current = reader;
@@ -73,21 +67,19 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   }, [storage]);
 
   const current = useMemo(() => historyTurns(window, steps), [window, steps]);
-  // The rail follows the live edge separately from the reading pane. A
-  // jump to an old bookmark should not replace the index with that window.
-  useLayoutEffect(() => {
-    if (window.latest) setBaseOlder(window.older);
-    if (!current.length) return;
-    setIndexed(previous => {
-      if (!previous.length) return current;
-      if (!window.latest) return previous;
-      const refreshed = new Set(current.map(turn => turn.entry));
-      return [...previous.filter(turn => !refreshed.has(turn.entry)), ...current];
-    });
-  }, [current, window.latest, window.older]);
-  const previews = useMemo(() => new Map([...indexed, ...current].map(turn => [turn.entry, turn])), [current, indexed]);
-  const locations = favoritesOnly ? favorites : indexed;
-  const older = scannedOlder === undefined ? baseOlder : scannedOlder;
+  const { directory, busy, failed } = useHistoryTurnDirectory(source, window);
+  useEffect(() => {
+    if (directory) {
+      setObserved(previous => previous.length ? [] : previous);
+    } else if (current.length) {
+      setObserved(previous => mergeHistoryTurns(previous, current));
+    }
+  }, [current, directory]);
+  const indexed = useMemo(() => directory ? mergeHistoryTurns(directory, current, true) : observed,
+    [directory, current, observed]);
+  const previews = useMemo(() => new Map(indexed.map(turn => [turn.entry, turn])), [indexed]);
+  const locations = useMemo(() => favoritesOnly ? favorites.map(turn => previews.get(turn.entry) ?? turn) : indexed,
+    [favoritesOnly, favorites, indexed, previews]);
   const saved = useMemo(() => new Set(favorites.map(turn => turn.entry)), [favorites]);
   const highlightedTurn = open ?? pointerTurn;
   const rows = useVirtualRows(locations, turn => turn.entry, TICK_HEIGHT,
@@ -112,22 +104,12 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
 
   const scroll = rows.virtualizer.scrollElement;
   useLayoutEffect(() => {
-    const rail = scroll?.parentElement;
-    if (!rail) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const height = entry.contentRect.height;
-      setVisibleTurns(height > 0 ? Math.floor(height * RAIL_HEIGHT_PERCENT / 100 / TICK_HEIGHT) + 1 : 0);
-    });
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [scroll]);
-  useLayoutEffect(() => {
     if (!scroll) return;
     if (favoritesOnly) scroll.scrollTop = 0;
     else rows.virtualizer.scrollToEnd({ behavior: "instant" });
   }, [favoritesOnly, scroll, rows.virtualizer]);
   const markEdges = (element: HTMLElement) => {
-    element.toggleAttribute("data-cut-top", element.scrollTop > 1 || (!favoritesOnly && older !== null));
+    element.toggleAttribute("data-cut-top", element.scrollTop > 1);
     element.toggleAttribute("data-cut-bottom", element.scrollHeight - element.clientHeight - element.scrollTop > 1);
   };
   useLayoutEffect(() => {
@@ -136,7 +118,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     const observer = new ResizeObserver(() => markEdges(scroll));
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, [scroll, locations, older, favoritesOnly]);
+  }, [scroll, locations]);
 
   const dismiss = useCallback(() => {
     globalThis.clearTimeout(closeTimer.current);
@@ -166,54 +148,6 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
       dismiss();
     }
   };
-  const loadOlder = useCallback(async (needed = 1, prefill = false) => {
-    let cursor = older;
-    const reader = source.current;
-    if (favoritesOnly || loadingOlder.current || !reader || cursor === null) return;
-    loadingOlder.current = true;
-    if (!prefill) dismiss();
-    setFailed(false);
-    setBusy(true);
-    try {
-      const known = new Set(indexed.map(turn => turn.entry));
-      const added: typeof indexed = [];
-      // Project each page immediately. Only compact turn previews survive
-      // the read. Bound a batch even when a tool-heavy range has no prompts.
-      for (let read = 0; read < 8 && cursor !== null && added.length < needed; read++) {
-        const page = await reader.page(cursor);
-        if (!page || reader !== source.current) return;
-        if (page.reset) {
-          setScannedOlder(page.older);
-          setIndexed(turnPage(page));
-          setFailed(true);
-          return;
-        }
-        if (page.older === cursor) throw new Error("History cursor did not advance");
-        const offered = turnPage(page).filter(turn => !known.has(turn.entry));
-        for (const turn of offered) known.add(turn.entry);
-        added.unshift(...offered);
-        cursor = page.older;
-      }
-      if (added.length) {
-        setIndexed(previous => {
-          const known = new Set(previous.map(turn => turn.entry));
-          return [...added.filter(turn => !known.has(turn.entry)), ...previous];
-        });
-      }
-      setScannedOlder(cursor);
-    } catch {
-      if (reader === source.current) setFailed(true);
-    } finally {
-      loadingOlder.current = false;
-      if (reader === source.current) setBusy(false);
-    }
-  }, [older, indexed, favoritesOnly, dismiss]);
-  useEffect(() => {
-    // A transcript may have many consecutive pages between two user turns.
-    // Yield between batches, then resume from the cursor even when none had a prompt.
-    if (older !== null && !favoritesOnly && !busy && !failed && visibleTurns > indexed.length)
-      void loadOlder(visibleTurns - indexed.length, true);
-  }, [older, favoritesOnly, busy, failed, visibleTurns, indexed.length, loadOlder]);
   const step = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-index]");
@@ -222,12 +156,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: locations.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    if (next < 0 || (event.key === "Home" && index === 0)) void loadOlder();
     rows.setFocus({ index: Math.max(0, Math.min(next, locations.length - 1)), selector: "[data-turn-index-entry]", last: false });
   };
   // Keep the reading column the same width if a tool-only archive has no
   // prompts. Removing the gutter here rewraps a paragraph under the pointer.
-  if (!indexed.length && !older && !favorites.length)
+  if (!indexed.length && !busy && !failed && !favorites.length)
     return <div aria-hidden="true" data-band-aside data-turn-index-empty className={railWidth}/>;
 
   return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
@@ -242,15 +175,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     </span>}
     <div data-turn-index-scroll aria-busy={busy} className="min-h-ctl-sm w-full overflow-y-auto overscroll-contain"
       style={{ maxHeight: `${RAIL_HEIGHT_PERCENT}%` }}
-      onScroll={event => {
-        const rail = event.currentTarget;
-        markEdges(rail);
-        if (rail.scrollTop <= 1 && rail.scrollHeight > rail.clientHeight) void loadOlder();
-      }}
-      onWheel={event => {
-        event.stopPropagation();
-        if (event.deltaY < 0 && event.currentTarget.scrollTop <= event.currentTarget.clientHeight / 2) void loadOlder();
-      }}>
+      onScroll={event => markEdges(event.currentTarget)} onWheel={event => event.stopPropagation()}>
       <VirtualRows items={locations} rows={rows} onKeyDown={step}>{(turn, index) => {
         const preview = previews.get(turn.entry) ?? (remote?.entry === turn.entry ? remote : undefined);
         const trigger = (event: KeyboardEvent<HTMLButtonElement>) => {

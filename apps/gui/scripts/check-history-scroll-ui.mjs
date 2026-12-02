@@ -39,6 +39,12 @@ function transport(){
   if(cmd==='devices'||cmd==='workspaces')return [];
   if(cmd==='history_begin'){const key='read-'+ ++serial;wire.leases[key]=false;return key;}
   if(cmd==='history_cancel'){delete wire.leases[args.requestKey];return;}
+  if(cmd==='history_turns'){
+   assertLease(args.requestKey);delete wire.leases[args.requestKey];
+   const outlined=args.binding==='outline';
+   if(outlined&&args.cursor!==null)throw new Error('The opening outline waited for a transcript cursor');
+   return {state:'ready',snapshot:'page:'+wire.count,turns:outlined?[{entry:'1:0',before:'page:2',prompt:'First question'},{entry:'1700:0',before:'page:1701',prompt:'Last question'}]:[],older:null};
+  }
   if(cmd==='history_seek'){
    assertLease(args.requestKey);wire.seeks.push(args.fraction);
    await new Promise(resolve=>setTimeout(resolve,90));
@@ -47,6 +53,7 @@ function transport(){
   }
   if(cmd!=='history_page'){wire.unknown.push(cmd);throw new Error('Unexpected API '+cmd);}
   assertLease(args.requestKey);wire.calls.push({binding:args.binding,cursor:args.cursor,newer:args.newer});
+  if(args.binding==='outline'&&args.cursor===null)await new Promise(resolve=>{wire.releaseTail=resolve;});
   const count=args.binding==='short'?1:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
   const start=args.newer?at:Math.max(0,at-64),end=args.newer?Math.min(count,at+64):at;
   const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>({
@@ -81,7 +88,7 @@ function transport(){
    await new Promise(resolve=>setTimeout(resolve,slow.delay));
   }
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
-  // The gesture test arms this after the separate turn scan has settled.
+  // The gesture test arms this after initial layout settles.
   const boundary=wire.boundary;
   const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor;
   if(atBoundary||(wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
@@ -95,9 +102,22 @@ function transport(){
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 }
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
-// Synthetic scroll scenes contain only agent output. The turn rail walks the
-// same transport to the beginning before it can establish an empty index.
+// These synthetic sessions have agent output and an authoritative empty turn directory.
 const emptyTurnIndex=page=>page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
+// The transcript may be filling a short viewport after its independent
+// directory arrived. Arm gesture probes only after initial layout settles.
+async function settledTranscript(page){
+ let previous='',since=0;
+ await until(async()=>{
+   const state=await page.evaluate(()=>{
+     const node=document.querySelector('[data-chat-scroll]');
+     return !node?.querySelector('[data-history-key]')||window.__scrollWire.held||Object.keys(window.__scrollWire.leases).length
+       ? '' : [window.__scrollWire.calls.filter(call=>!call.newer).length,node.scrollHeight,node.scrollTop].join('/');
+   });
+   if(!state||state!==previous){previous=state;since=Date.now();return false;}
+   return Date.now()-since>=200;
+ },'Initial transcript layout and automatic viewport fill settle');
+}
 const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
 // which must legitimately change when a page is inserted or trimmed above it.
@@ -168,6 +188,7 @@ try{
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
       await emptyTurnIndex(page);
       const view=page.locator('[data-chat-scroll]');
+      await settledTranscript(page);
       await until(()=>view.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),'Initial tail settles');
       await page.evaluate(({blankPages,delay})=>{window.__scrollWire.slow={blankPages,delay,requests:[]};},{blankPages,delay});
       const box=await view.boundingBox();
@@ -215,9 +236,16 @@ try{
     results.push(name+' short answers stay above the footer during viewport resize');
 
     if(scene===scenes[0]){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=outline');
+     await page.getByRole('button',{name:'First question',exact:true}).waitFor();
+     assert.equal(await scroll.locator('[data-history-key]').count(),0,'All turn markers arrive while the opening transcript is held');
+     assert.equal(await page.getByRole('button',{name:'Last question',exact:true}).count(),1);
+     await page.evaluate(()=>window.__scrollWire.releaseTail());
+     results.push(name+' the full turn directory opens ahead of a held transcript');
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
      await emptyTurnIndex(page);
+     await settledTranscript(page);
      const box=await scroll.boundingBox();
      await page.mouse.move(box.x+box.width*.45,box.y+box.height*.45);
      await page.evaluate(()=>window.__scrollWire.hold=true);

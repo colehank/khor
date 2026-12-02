@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-message', 'acp-view','chat-media','history-readable-export'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-turns','history-message', 'acp-view','chat-media','history-readable-export'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
 const module = { exports: {} };
 Function('module', 'exports', built.outputFiles[0].text)(module, module.exports);
 const { EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries, historySource, historyReader, decodeRecordSection, paintHistory, projectHistory, projectAcp, retainHistoryIdentity, historyReferenceBetween, historyContributionPoint, historyContributionPresent } = module.exports;
@@ -396,6 +396,54 @@ test('global seek retires its own lease and drops a late position on abort', asy
   assert.deepEqual(released, ['lease']);
 });
 
+test('turn directory reads metadata pages in order and stops at an already indexed tail after append',async()=>{
+  const turn = n => ({entry:n+':0',before:'jump-'+n,prompt:'Question '+n});
+  const calls = [], slices = {
+    tail: {turns:[turn(4),turn(5)],older:'second'}, second:{turns:[turn(2),turn(3)],older:'first'},
+    first:{turns:[turn(1)],older:null}, appended:{turns:[turn(5),turn(6)],older:'should-not-read'}
+  };
+  let sequence=0;
+  const source=historySource('session',{begin:async()=>String(++sequence),cancel:async()=>{},
+    turns:async(id,key,cursor,before)=>{
+      calls.push({key,cursor,before});
+      if(calls.length===1)return {state:'building',turns:[],older:null};
+      return {state:'ready',...slices[before??cursor]};
+    },page:()=>assert.fail('the rail must not fetch transcript pages')});
+  const signal=new AbortController().signal;
+  const first=await module.exports.readTurnDirectory(source,'tail',[],signal);
+  assert.deepEqual(first.turns.map(row=>row.entry),[1,2,3,4,5].map(n=>n+':0'));
+  const append=await module.exports.readTurnDirectory(source,'appended',first.turns,signal);
+  assert.deepEqual(append.turns.map(row=>row.before),[1,2,3,4,5,6].map(n=>'jump-'+n));
+  assert.deepEqual(calls.map(row=>row.before),[null,null,'second','first',null]);
+  assert.equal(new Set(calls.map(row=>row.key)).size,5);
+  await source.dispose();
+});
+test('legacy and cancelled directories never fall back to scanning the transcript',async()=>{
+  const legacy=historySource('older owner',{page:()=>assert.fail(),begin:()=>assert.fail()});
+  const signal=new AbortController().signal;
+  assert.equal((await module.exports.readTurnDirectory(legacy,'snapshot',[],signal)).state,'unsupported');
+  await legacy.dispose();
+  const started=deferred(), controller=new AbortController();
+  let leases=0;
+  const building=historySource('session',{begin:async()=>String(++leases),cancel:async()=>{},
+    turns:async()=>{started.resolve();return {state:'building',turns:[],older:null};}});
+  const result=module.exports.readTurnDirectory(building,'snapshot',[],controller.signal);
+  await started.promise;
+  controller.abort();
+  assert.equal(await result,null);
+  assert.equal(leases,1);
+  await building.dispose();
+});
+test('directory and transcript use the exact jump cursor, numeric order, and available reply preview',()=>{
+  const known={entry:'123:0',before:'exact',prompt:'附件',reply:'答复'};
+  const local={...known,before:'page-boundary',prompt:'附件名称',reply:undefined};
+  assert.deepEqual(module.exports.mergeHistoryTurns([known],[local,{entry:'7:0',before:'earlier',prompt:'Hi'}])
+    .map(turn=>[turn.entry,turn.before,turn.reply]),[['7:0','earlier',undefined],['123:0','exact','答复']]);
+  assert.deepEqual(module.exports.mergeHistoryTurns([known],[local,{...local,entry:'124:0'}],true)
+    .map(turn=>turn.entry),['123:0'],'a partial prompt at the beginning of a window cannot add a ghost turn');
+  assert(module.exports.turnUsesRecord('123:0',{start:123,item:null}));
+  assert(!module.exports.turnUsesRecord('123:1',{start:123,item:0}));
+});
 test('transport failure cancels lease and preserves original error', async () => {
   const calls = [], failure = new Error('transport');
   const s = historySource('s', { begin: async () => 'key', cancel: async (key) => calls.push(key), page: async () => { throw failure; } });

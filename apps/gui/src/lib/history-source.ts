@@ -1,3 +1,4 @@
+import type { HistoryTurns } from '@/gen/bindings/HistoryTurns';
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import type { HistoryRecordChunk } from '@/gen/bindings/HistoryRecordChunk';
 import type { HistoryProjection } from '@/gen/bindings/HistoryProjection';
@@ -5,6 +6,7 @@ type Transport = {
   begin: () => Promise<string>;
   cancel: (key: string) => Promise<unknown>;
   seek?: (id: string, key: string, cursor: string, fraction: number) => Promise<string>;
+  turns?: (id: string, key: string, cursor: string | null, before: string | null) => Promise<HistoryTurns>;
   page: (id: string, key: string, cursor: string | null, newer: boolean) => Promise<HistoryPage>;
   record: (id: string, key: string, cursor: string, from: number) => Promise<HistoryRecordChunk>;
   project?: (id: string, key: string, cursor: string, start: number, end: number, scaffold: string | null) => Promise<HistoryProjection>;
@@ -88,20 +90,30 @@ export function historySource(id: string, transport: Transport) {
       retired.signal.addEventListener('abort',finish,{once:true});
     });
   }
-  async function page(cursor:string|null, newer=false, signal?:AbortSignal):Promise<HistoryPage|null> {
+  async function indexedRead<T>(read: (key: string) => Promise<T>, building: (result: T) => boolean,
+    signal?: AbortSignal): Promise<T | null> {
     let delay = 70;
     while (!closed && !signal?.aborted) {
-      const result = await execute(key => transport.page(id,key,cursor,newer),signal);
-      if (!result?.indexing) return result;
-      // This successful request consumed its lease. The next pass opens a
-      // new one, keeping cancellation and other sessions responsive.
-      await waitForIndex(delay,signal);
-      delay = Math.min(delay * 2,500);
+      const result = await execute(read, signal);
+      if (!result || !building(result)) return result;
+      // The owner consumed this lease. Each poll gets a fresh lease and is cancellable.
+      await waitForIndex(delay, signal);
+      delay = Math.min(delay * 2, 500);
     }
     return null;
   }
   return {
-    page,
+    page: (cursor: string | null, newer = false, signal?: AbortSignal) =>
+      indexedRead(key => transport.page(id, key, cursor, newer), result => !!result.indexing, signal),
+    turns: (cursor: string | null, before: string | null, signal?: AbortSignal): Promise<HistoryTurns | null> => {
+      const read = transport.turns;
+      if (!read) return Promise.resolve(closed || signal?.aborted ? null : { state: 'unsupported', turns: [], older: null, snapshot: null });
+      let snapshot = cursor;
+      return indexedRead(key => read(id, key, snapshot, before), result => {
+        snapshot = result.snapshot ?? snapshot;
+        return result.state === 'building';
+      }, signal);
+    },
     seek: (cursor: string, fraction: number, signal?: AbortSignal) => execute(key => {
       if (!transport.seek) throw new Error('history seek transport unavailable');
       return transport.seek(id, key, cursor, fraction);

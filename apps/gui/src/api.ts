@@ -83,6 +83,7 @@ import type { ConfigChoice } from "./gen/bindings/ConfigChoice";
 import type { Usage } from "./gen/bindings/Usage";
 import type { Strain } from "./gen/bindings/Strain";
 import type { ChatBatch } from "./gen/bindings/ChatBatch";
+import type { HistoryTurns } from "./gen/bindings/HistoryTurns";
 import type { HistoryPage } from "./gen/bindings/HistoryPage";
 import type { HistoryProjection } from "./gen/bindings/HistoryProjection";
 import type { ChatFrame } from "./gen/bindings/ChatFrame";
@@ -1610,6 +1611,8 @@ export const fetchSessionContent = (id: string, locator: string) =>
 export const beginHistoryRequest = (id: string, binding: string) => call<string>("history_begin", { id, binding });
 export const cancelHistoryRequest = (id: string, binding: string, requestKey: string) =>
   call<null>("history_cancel", { id, binding, requestKey });
+export const fetchHistoryTurns = (id: string, binding: string, requestKey: string, cursor: string | null, before: string | null) =>
+  call<HistoryTurns>("history_turns", { id, binding, requestKey, cursor, before });
 export const fetchHistorySeek = (id: string, binding: string, requestKey: string, cursor: string, fraction: number) =>
   call<string>("history_seek", { id, binding, requestKey, cursor, fraction });
 export const fetchHistoryRecord = (id: string, binding: string, requestKey: string, cursor: string, from: number) =>
