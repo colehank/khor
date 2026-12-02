@@ -36,6 +36,42 @@ export function historyPrefetchTarget(window:HistoryWindow,nearTop:boolean,nearB
  return null;
 }
 function referenceKey(reference: HistoryRecordRef) { return `${reference.start}:${reference.item ?? 'record'}`; }
+type HiddenRecord = NonNullable<HistoryPage['hidden']>[number];
+
+/** A proof describes one whole source record, even when this page only holds a slice. */
+export function historyHiddenRanges(page: HistoryPage): HiddenRecord[] {
+  if (!Array.isArray(page.hidden) || page.hidden.length > 256) return [];
+  return page.hidden.filter(range => range && Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end)
+    && range.start >= 0 && range.start < range.end
+    && (page.source_bytes === undefined || range.end <= page.source_bytes));
+}
+function coveredByHiddenRecord(ref: HistoryRecordRef, range: HiddenRecord): boolean {
+  return range.start <= ref.start && ref.end <= range.end
+    && (ref.missing_start || ref.start === range.start) && (ref.missing_end || ref.end === range.end);
+}
+export function historyRecordHidden(ref: HistoryRecordRef, ranges: readonly HiddenRecord[]): boolean {
+  return ranges.some(range => coveredByHiddenRecord(ref,range));
+}
+function uniqueHiddenRanges(ranges: HiddenRecord[]) {
+  return [...new Map(ranges.map(range => [range.start,range])).values()];
+}
+/** Presentation and text search skip proven bookkeeping. Raw boundary readers keep the wire page. */
+export function historyDisplayPage(page: HistoryPage, ranges = historyHiddenRanges(page)): HistoryPage {
+  if (!ranges.length) return page;
+  return {...page, references:page.references.filter(ref => !historyRecordHidden(ref,ranges))};
+}
+/** Sequential scans need only the proofs for records that can cross this page's edge. */
+export function historyDisplayScan() {
+  let crossing: HiddenRecord[] = [];
+  return (page: HistoryPage, known: HiddenRecord[] = []) => {
+    const local = [...historyHiddenRanges(page),...known];
+    const ranges = page.reset ? local : [...local,...crossing];
+    const visible = historyDisplayPage(page,ranges);
+    const partials = page.references.filter(ref => ref.missing_start || ref.missing_end);
+    crossing = uniqueHiddenRanges(ranges.filter(range => partials.some(ref => coveredByHiddenRecord(ref,range))));
+    return {page:visible, hidden:ranges, crossing};
+  };
+}
 function pageHasContent(page: HistoryPage) { return page.entries.length > 0 || page.references.length > 0; }
 function exceedsBudget(pages: HistoryPage[]) {
   return pages.length > HISTORY_CACHE_LIMITS.pages
@@ -59,6 +95,7 @@ function packHistoryPages(source:CachedHistoryPage[],connected?:'older'|'newer')
    &&left.references.length+right.references.length<=256
    &&left.encoded_bytes+right.encoded_bytes<=PAGE_BYTES){
    packed[packed.length-1]={...right,older:left.older,reset:false,
+    ...((left.hidden || right.hidden) && {hidden:uniqueHiddenRanges([...historyHiddenRanges(left),...historyHiddenRanges(right)])}),
     entries:[...left.entries,...right.entries],references:[...left.references,...right.references],
     checkpoints:[...(left.checkpoints??[{newer:left.newer,entries:left.entries.map(entry=>entry.key)}]),
      ...(right.checkpoints??[{newer:right.newer,entries:right.entries.map(entry=>entry.key)}])],
@@ -187,8 +224,9 @@ export function historyEntries(window: HistoryWindow): HistoryEntry[] {
 }
 export function historyReferences(window: HistoryWindow): HistoryRecordRef[] {
   const references = new Map<string, HistoryRecordRef>();
+  const hidden = window.pages.flatMap(historyHiddenRanges);
   for (const page of window.pages)
-    for (const reference of page.references)
+    for (const reference of historyDisplayPage(page,hidden).references)
       references.set(referenceKey(reference), reference);
   const parsed = historyEntries(window).flatMap(entry => entry.record ? [entry.record] : []);
   return [...references.values()].filter(reference => !parsed.some(record =>

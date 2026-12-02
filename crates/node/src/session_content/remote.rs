@@ -241,7 +241,7 @@ impl Reply {
                     ..
                 },
             ) if source == &binding.source_id() && is_native_codex(binding) => {
-                read.read.validate_request(cursor.as_ref(), *newer)
+                read.validate_request(cursor.as_ref(), *newer)
             }
             (
                 Self::Messages { source, read },
@@ -509,7 +509,12 @@ pub(crate) fn execute_here(
             request.check()?;
             if messages && is_native_codex(&binding) {
                 let read = crate::adaptor::transcript_page::native::NativeWindow::prepare(
-                    root, &source_id, &mut file, read, &stopped,
+                    root,
+                    &source_id,
+                    &mut file,
+                    read,
+                    cursor.as_ref(),
+                    &stopped,
                 )?;
                 let reply = Reply::NativeWindow {
                     source: source_id,

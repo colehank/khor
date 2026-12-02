@@ -300,3 +300,103 @@ fn cancellation_mid_record_rolls_back_partial_index_and_an_unavailable_cache_is_
         Directory::Unsupported
     ));
 }
+
+#[test]
+fn native_metadata_projection_uses_only_verified_sparse_rows_and_tolerates_old_or_busy_caches() {
+    use crate::adaptor::transcript_page::{native::NativeWindow, prepare_read};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("native");
+    append(&path, codex("user_message", "keep question"));
+    append(
+        &path,
+        json!({"type":"compacted","payload":{"replacement_history":[{"text":"x".repeat(3*1024*1024)}]}}),
+    );
+    append(&path, codex("agent_message", "public reply"));
+    let database = message_store::projection_path(root, "sample", false).unwrap();
+    let db = Connection::open(&database).unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    let snapshot = snap(&path);
+    build(
+        &database,
+        &mut File::open(&path).unwrap(),
+        Provider::Codex.content_parser(),
+        false,
+        &snapshot,
+        &|| false,
+    )
+    .unwrap();
+    let render = |position, path: &Path, cursor: &Cursor| {
+        let mut file = File::open(path).unwrap();
+        let at = cursor.seek_range("sample", position, position).unwrap();
+        let raw = prepare_read(&mut file, "sample", Some(&at), false, &|| false).unwrap();
+        let window =
+            NativeWindow::prepare(root, "sample", &mut file, raw, Some(&at), &|| false).unwrap();
+        window
+            .into_page(
+                "sample",
+                Some(&at),
+                false,
+                Provider::Codex.content_parser(),
+                &|| false,
+            )
+            .unwrap()
+    };
+    let middle = 1_800_000;
+    let warm = render(middle, &path, &snapshot);
+    assert!(!warm.references.is_empty());
+    assert!(
+        !warm.hidden.is_empty(),
+        "deep seek exceeds the bounded cold lookaround"
+    );
+    db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let busy = render(middle, &path, &snapshot);
+    assert!(busy.hidden.is_empty());
+    assert_eq!(busy.references, warm.references);
+    db.execute_batch("ROLLBACK").unwrap();
+    // A pre-upgrade turn cache has a real checkpoint and turn rows, without this optional table.
+    db.execute_batch("DROP TABLE hidden_native_record").unwrap();
+    assert!(
+        render(middle, &path, &snapshot).hidden.is_empty(),
+        "no proof must leave old data readable"
+    );
+    // Read-only archives can keep their pre-upgrade SQLite file. Rendering must
+    // not depend on a write to migrate it, including when the table is absent.
+    #[cfg(unix)]
+    {
+        let original = std::fs::metadata(&database).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&database, readonly).unwrap();
+        let readonly_page = render(middle, &path, &snapshot);
+        std::fs::set_permissions(&database, original).unwrap();
+        assert!(readonly_page.hidden.is_empty());
+        assert_eq!(readonly_page.references, warm.references);
+    }
+    assert_eq!(
+        ready(page(
+            root,
+            &path,
+            &snapshot,
+            Provider::Codex.content_parser(),
+            false
+        ))[0]
+            .prompt,
+        "keep question"
+    );
+    assert!(
+        db.query_row("SELECT count(*) FROM hidden_native_record", [], |r| r
+            .get::<_, usize>(0))
+            .is_ok()
+    );
+    // A recycled path must never inherit a hidden range from the previous file generation.
+    let next = root.join("new");
+    append(
+        &next,
+        json!({"type":"response_item","payload":{"type":"function_call_output","output":"v".repeat(3*1024*1024),"call_id":"keep"}}),
+    );
+    std::fs::rename(&next, &path).unwrap();
+    let replaced = render(middle, &path, &snap(&path));
+    assert!(replaced.hidden.is_empty());
+    assert!(!replaced.references.is_empty());
+}

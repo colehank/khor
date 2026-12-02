@@ -793,6 +793,49 @@ async fn paired_acp_message_history_uses_only_the_canonical_homes_index() {
     assert!(!root_a.join(".khor/cache/acp-messages-v2").exists());
     drop(request);
 
+    // The same authenticated resident/QUIC route may serve a native Codex source.
+    // Only the semantic opt-in annotates private context. Both APIs retain full physical evidence.
+    let native = "01a17c1a-a542-7822-b01d-82a832a158e6";
+    let snapshot = serde_json::json!({"type":"compacted","payload":{"message":"x".repeat(294096),"replacement_history":[]}});
+    let mut recorded = serde_json::to_vec(&snapshot).unwrap();
+    recorded.push(b'\n');
+    recorded.extend(message("visible beside private context"));
+    std::fs::write(source(&root_b, native), &recorded).unwrap();
+    let binding = ReadBinding::new(
+        SessionId("tui/native-wire".into()),
+        super::ContentReference {
+            home: b.device(),
+            namespace: ObservationNamespace::Native,
+            agent: "codex".into(),
+            native_id: native.into(),
+        },
+    )
+    .unwrap();
+    let tail = page(&a, &binding, None, false).await;
+    assert_eq!(text(&tail), ["visible beside private context"]);
+    // The raw reader cuts a backward page at its oldest rendered event. The
+    // earlier page owns the fragment preceding that event, with both APIs.
+    let before = tail.older.expect("the large snapshot precedes the reply");
+    let legacy = page(&a, &binding, Some(before.clone()), false).await;
+    assert!(!legacy.references.is_empty());
+    let ticket = a.content_begin(&binding).await.unwrap();
+    let req = ClientRead::claim(&root_a, binding.clone(), &ticket).unwrap();
+    let semantic = a
+        .content_message_page(&req, Some(before), false)
+        .await
+        .unwrap();
+    assert_eq!(semantic.references, legacy.references);
+    assert!(legacy.hidden.is_empty());
+    let end = serde_json::to_vec(&snapshot).unwrap().len() as u64 + 1;
+    assert_eq!(semantic.hidden, [0..end]);
+    let anchor = semantic
+        .newer
+        .seek_range(&binding.source_id(), 0, end)
+        .unwrap();
+    let chunk = a.content_record(&req, anchor, 0).await.unwrap();
+    assert_eq!(chunk.bytes[..], recorded[..chunk.bytes.len()]);
+    drop(req);
+
     serve_a.stop().await;
     serve_b.stop().await;
 }

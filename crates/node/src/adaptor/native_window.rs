@@ -50,11 +50,32 @@ impl NativeWindow {
         Self { read, hidden }
     }
 
+    fn frozen_limit(read: &PreparedRead, cursor: Option<&Cursor>) -> u64 {
+        if read.forward || read.reset {
+            return read.observation.len;
+        }
+        cursor.map_or(read.observation.len, Cursor::source_bytes)
+    }
+
+    pub(crate) fn validate_request(
+        &self,
+        cursor: Option<&Cursor>,
+        newer: bool,
+    ) -> Result<(), String> {
+        self.read.validate_request(cursor, newer)?;
+        let limit = Self::frozen_limit(&self.read, cursor);
+        if self.hidden.iter().any(|r| r.end > limit) {
+            return Err("native metadata postdates its frozen history".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare(
         root: &Path,
         source: &str,
         file: &mut File,
         read: PreparedRead,
+        cursor: Option<&Cursor>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         let Some(window) = read.window.as_ref() else {
@@ -80,6 +101,8 @@ impl NativeWindow {
                 &fragments,
             )
         };
+        let limit = Self::frozen_limit(&read, cursor);
+        hidden.retain(|r| r.end <= limit);
         for (range, left, right) in candidates {
             check_cancelled(cancelled)?;
             if hidden
@@ -92,7 +115,8 @@ impl NativeWindow {
                 if is_hidden(window.bytes_of(&range)) {
                     hidden.push(range);
                 }
-            } else if let Some(full) = bounded_hidden(file, window, &range, left, right, cancelled)?
+            } else if let Some(full) =
+                bounded_hidden(file, window, &range, left, right, limit, cancelled)?
             {
                 hidden.push(full)
             }
@@ -148,12 +172,7 @@ impl NativeWindow {
         cancelled: &impl Fn() -> bool,
     ) -> Result<Page<T>, String> {
         let mut page = parse_prepared(self.read, source, cursor, newer, parser, cancelled)?;
-        page.references.retain(|reference| {
-            !self
-                .hidden
-                .iter()
-                .any(|r| r.start <= reference.range.start && r.end >= reference.range.end)
-        });
+        page.hidden = self.hidden;
         Ok(page)
     }
 }
@@ -167,9 +186,10 @@ fn bounded_hidden(
     r: &Range<u64>,
     left: bool,
     right: bool,
+    limit: u64,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Range<u64>>, String> {
-    if right && r.end == window.observed_len {
+    if right && r.end >= limit {
         return Ok(None);
     }
     const STEP: u64 = 16 * 1024;
@@ -199,7 +219,7 @@ fn bounded_hidden(
     bytes.extend_from_slice(window.bytes_of(r));
     let mut end = r.end;
     if right {
-        let limit = end.saturating_add(EDGE_BYTES).min(window.observed_len);
+        let limit = end.saturating_add(EDGE_BYTES).min(limit);
         loop {
             if end >= limit {
                 return Ok(None);
@@ -245,7 +265,7 @@ mod tests {
     }
     fn get(root: &Path, file: &mut File, cursor: Option<&Cursor>, forward: bool) -> Page {
         let raw = prepare_read(file, "src", cursor, forward, &|| false).unwrap();
-        let wrapped = NativeWindow::prepare(root, "src", file, raw, &|| false).unwrap();
+        let wrapped = NativeWindow::prepare(root, "src", file, raw, cursor, &|| false).unwrap();
         wrapped.validate().unwrap();
         wrapped
             .into_page("src", cursor, forward, codex::utterances_of, &|| false)
@@ -296,7 +316,12 @@ mod tests {
             for _ in 0..8 {
                 let page = get(dir.path(), &mut file, cursor.as_ref(), forward);
                 public.extend(page.events.into_iter().map(|e| e.payload));
-                refs.extend(page.references.into_iter().map(|r| r.range));
+                refs.extend(page.references.into_iter().map(|r| r.range).filter(|span| {
+                    !page
+                        .hidden
+                        .iter()
+                        .any(|h| h.start <= span.start && span.end <= h.end)
+                }));
                 if forward {
                     if !page.has_more {
                         break;
@@ -319,11 +344,9 @@ mod tests {
             assert!(refs.iter().any(|r| r.end == version.len));
         }
         let mid = frozen.seek_range("src", 170000, 170000).unwrap();
-        assert!(
-            get(dir.path(), &mut file, Some(&mid), false)
-                .references
-                .is_empty()
-        );
+        let mid_page = get(dir.path(), &mut file, Some(&mid), false);
+        assert_eq!(mid_page.hidden, [0..compact.len() as u64]);
+        assert!(!mid_page.references.is_empty());
         // Explicit record export still reads the original bytes, independent of the GUI facts.
         let original = frozen.seek_range("src", 0, compact.len() as u64).unwrap();
         assert_eq!(
@@ -333,6 +356,72 @@ mod tests {
             compact[..transcript_window::INLINE_RECORD_BYTES]
         );
     }
+    #[test]
+    fn a_proven_middle_fragment_keeps_the_entire_physical_file_change_chain() {
+        let root = tempfile::tempdir().unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        let bytes = line_of_size(
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"edit","changes":""}}}),
+            "/payload/item/changes",
+            1_198_831,
+        );
+        file.write_all(&bytes).unwrap();
+        let frozen = FileVersion::of(&file).unwrap().end_cursor("src");
+        let mut seen = (false, false);
+        for forward in [false, true] {
+            for offset in [0, 240000, 460000, 720000, 960000, bytes.len() as u64] {
+                let cursor = frozen.seek_range("src", offset, offset).unwrap();
+                let raw =
+                    prepare_read(&mut file, "src", Some(&cursor), forward, &|| false).unwrap();
+                let legacy = parse_prepared(
+                    raw,
+                    "src",
+                    Some(&cursor),
+                    forward,
+                    codex::utterances_of,
+                    &|| false,
+                )
+                .unwrap();
+                let page = get(root.path(), &mut file, Some(&cursor), forward);
+                assert_eq!(page.references, legacy.references);
+                if page.references.is_empty() {
+                    continue;
+                }
+                if page.hidden.is_empty() {
+                    seen.0 = true;
+                } else {
+                    assert_eq!(page.hidden, [0..bytes.len() as u64]);
+                    seen.1 = true;
+                }
+            }
+        }
+        assert_eq!(
+            seen,
+            (true, true),
+            "the same cold record must have both proved and unproved windows"
+        );
+    }
+
+    #[test]
+    fn a_later_newline_cannot_reclassify_an_older_incomplete_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        let private = line_of_size(
+            json!({"type":"compacted","payload":{"message":""}}),
+            "/payload/message",
+            120000,
+        );
+        file.write_all(&private[..100000]).unwrap();
+        let incomplete = FileVersion::of(&file).unwrap().end_cursor("src");
+        file.write_all(&private[100000..]).unwrap();
+        let old = get(root.path(), &mut file, Some(&incomplete), false);
+        assert!(old.hidden.is_empty());
+        assert!(!old.references.is_empty());
+        let new = get(root.path(), &mut file, None, false);
+        assert_eq!(new.hidden, [0..private.len() as u64]);
+        assert!(!new.references.is_empty());
+    }
+
     #[test]
     fn legacy_complete_metadata_is_hidden_while_unknown_giant_records_remain_readable() {
         let mut file = tempfile::tempfile().unwrap();
@@ -353,6 +442,18 @@ mod tests {
         let mut annotated = NativeWindow::legacy(raw);
         assert_eq!(annotated.hidden, [0..70000]);
         annotated.validate().unwrap();
+        let page = annotated
+            .clone()
+            .into_page("src", None, false, codex::utterances_of, &|| false)
+            .unwrap();
+        assert_eq!(page.hidden, [0..70000]);
+        assert_eq!(
+            page.references
+                .iter()
+                .map(|r| r.range.clone())
+                .collect::<Vec<_>>(),
+            [0..70000, 70000..146000]
+        );
         annotated.hidden = vec![0..90000];
         assert!(annotated.validate().is_err());
     }

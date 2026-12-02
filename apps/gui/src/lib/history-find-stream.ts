@@ -2,6 +2,7 @@ import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { historySource } from './history-source';
 import { appendHistoryEntry, historyReferenceBetween, type HistoryItem, type HistoryPaintStep } from './history-paint';
+import { historyDisplayScan } from './history-window';
 import { literalMatcher, findSnippet, type FindHit, type FindQuery } from './history-find-model';
 import { recordStartsMessage } from './history-find-record';
 
@@ -94,7 +95,9 @@ export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, who
   let started = false, complete = range.completeStart;
   let group = '', first = '', selected = '';
   let reachedLast = false;
+  const display = historyDisplayScan();
   while (true) {
+    const visible = display(page).page.references;
     // Append changes the opaque cursor version. Use captured contribution and
     // record facts to exclude later entries even from dependency preparation.
     const cutoff=page.entries.findIndex(entry=>entry.key===(whole?range.ceiling.entry:range.last));
@@ -110,7 +113,7 @@ export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, who
       if (entry.key === range.first) started = true;
       const record = entry.record ?? null;
       if (started && !(entry.key===range.first && entry.starts_message)) {
-        const gaps = page.references.filter(reference => !record || historyReferenceBetween(reference,previousRecord,record));
+        const gaps = visible.filter(reference => !record || historyReferenceBetween(reference,previousRecord,record));
         if (gaps.length) {
           // A following raw record is not automatically a continuation or a
           // boundary. Only its actual projection may prove a new message. Do
@@ -125,7 +128,7 @@ export async function* historyReplayText(range: HistoryReplay, io: ReplayIO, who
           complete = false;
         }
       }
-      previousRecord = appendHistoryEntry(out,entry,page.references,previousRecord);
+      previousRecord = appendHistoryEntry(out,entry,visible,previousRecord);
       const last = out.at(-1);
       if(started && entry.frame.kind==='capture_gap')complete=false;
       if(whole && selected && (!last || !plain(last) || last.historyKey!==selected))

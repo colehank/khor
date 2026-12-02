@@ -432,6 +432,7 @@ impl MessageRead {
         Ok(Page {
             events,
             references,
+            hidden: vec![],
             older,
             newer: next,
             has_more: more,

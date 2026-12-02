@@ -2,6 +2,7 @@ import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { historySource } from './history-source';
 import { historyFindBatch, type FindHit, type FindQuery, type FindWorkerInput, type FindWorkerOutput } from './history-find-model';
+import { historyDisplayScan, historyRecordHidden } from './history-window';
 import { findRecord } from './history-find-record';
 import { historyFindAction, HistoryActionFailure } from './history-find-action';
 import { speak } from '@/gen/catalog';
@@ -13,6 +14,7 @@ let page: HistoryPage | null = null;
 let normalDone = true;
 let references: HistoryRecordRef[] = [];
 let fragment: HistoryRecordRef | null = null;
+let display = historyDisplayScan();
 let raw: ReturnType<typeof findRecord> | null = null;
 let textReplay: ReturnType<typeof replayHistoryQuery> | null = null;
 let heldHit: FindHit | null = null;
@@ -110,6 +112,7 @@ self.onmessage = async (event: MessageEvent<FindWorkerInput>) => {
     if (message.kind === 'query') {
       speak(message.language);
       query = message.query;
+      display = historyDisplayScan();
       batch = historyFindBatch(query);
       return;
     }
@@ -129,7 +132,10 @@ self.onmessage = async (event: MessageEvent<FindWorkerInput>) => {
       page = message.page;
       if (page.references.length > 256 || utf8.encode(JSON.stringify(page)).length > 512 * 1024)
         throw new Error('history search page exceeds the reader budget');
-      // Normal text still needs the raw-reference positions as barriers.
+      const visible = display(page);
+      page = visible.page;
+      if (fragment && historyRecordHidden(fragment,visible.hidden)) fragment = null;
+      // Unclassified raw records still act as barriers between adjacent text.
       // This worker accounts for raw projection coverage separately below.
       const answer = batch.page(page,await historyPageContext(page,io));
       normalDone = answer.pageDone;

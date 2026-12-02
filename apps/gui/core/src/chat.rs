@@ -1241,6 +1241,10 @@ pub struct HistoryPage {
     pub newer: String,
     pub has_more: bool,
     pub references: Vec<HistoryRecordRef>,
+    /// Full source spans with no public history. Physical references remain readable.
+    #[ts(optional, type = "Array<{ start: number, end: number }>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<std::ops::Range<u64>>>,
     pub reset: bool,
     pub encoded_bytes: usize,
 }
@@ -1795,6 +1799,11 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         .collect::<Result<Vec<_>, String>>()?;
     references.extend(expanded_references);
     let source_bytes = page.newer.source_bytes();
+    let hidden: Vec<_> = page
+        .hidden
+        .into_iter()
+        .filter(|r| r.end < (1u64 << 53))
+        .collect();
     let mut response = HistoryPage {
         indexing: page.indexing.then_some(true),
         source_bytes: (source_bytes < (1u64 << 53)).then_some(source_bytes),
@@ -1804,6 +1813,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             .transpose()
             .map_err(|e| e.to_string())?,
         references,
+        hidden: (!hidden.is_empty()).then_some(hidden),
         reset: page.reset,
         newer: serde_json::to_string(&if ascending && wire_has_more {
             forward_cursor.unwrap_or_else(|| page.newer.clone())

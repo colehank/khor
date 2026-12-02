@@ -136,6 +136,9 @@ pub struct Reference {
 pub struct Page<T = Utterance> {
     pub events: Vec<Event<T>>,
     pub references: Vec<Reference>,
+    /// Complete physical records proven to contain only private replay metadata.
+    /// Keep these independent of the fragment references used for reconstruction.
+    pub hidden: Vec<Range<u64>>,
     pub older: Option<Cursor>,
     pub reset: bool,
     pub newer: Cursor,
@@ -545,6 +548,7 @@ pub fn parse_prepared<T>(
             Ok(Page {
                 events: vec![],
                 references: vec![],
+                hidden: vec![],
                 older: None,
                 newer: cursor.clone(),
                 has_more: false,
@@ -745,6 +749,7 @@ fn parse_older<T>(
     Ok(Page {
         events: events.into(),
         references,
+        hidden: vec![],
         older,
         reset,
         newer,
@@ -925,6 +930,7 @@ fn parse_forward<T>(
     Ok(Page {
         events,
         references,
+        hidden: vec![],
         older: None,
         newer,
         has_more,

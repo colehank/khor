@@ -32,7 +32,11 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,o
  useEffect(()=>{
   if(!host.current)return;
   const root=host.current.closest('[data-chat-scroll]');
-  const observer=new IntersectionObserver(entries=>{const next=entries.some(entry=>entry.isIntersecting);if(!next&&host.current)setReservedHeight(host.current.getBoundingClientRect().height);setVisible(next);},{root,rootMargin:'100% 0px'});
+  const observer=new IntersectionObserver(entries=>{
+   const next=entries.some(entry=>entry.isIntersecting);
+   if(!next&&host.current)setReservedHeight(host.current.getBoundingClientRect().height);
+   setVisible(next);
+  },{root,rootMargin:'100% 0%'});
   observer.observe(host.current);return()=>observer.disconnect();
  },[]);
  useEffect(()=>{

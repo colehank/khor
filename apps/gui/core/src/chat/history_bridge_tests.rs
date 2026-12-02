@@ -432,7 +432,8 @@ async fn native_public_diagnostics_reach_the_gui_for_inline_and_oversized_rollou
     let entry = |kind: &str, text: &str, padding: &str| json!({"type":"event_msg","payload":{"type":kind,"error":{"message":text,"additionalDetails":padding}}});
     let small = entry("task_complete", "unavailable", "hidden");
     let overflow = entry("turn_failed", "large diagnostic", &"x".repeat(70_000));
-    std::fs::write(&path, format!("{small}\n{overflow}\n")).unwrap();
+    let private = json!({"type":"compacted","payload":{"replacement_history":[],"message":"x".repeat(70000)}});
+    std::fs::write(&path, format!("{small}\n{overflow}\n{private}\n")).unwrap();
     let id = "native/diagnostics";
     let binding = ReadBinding::new(
         SessionId(id.into()),
@@ -453,6 +454,12 @@ async fn native_public_diagnostics_reach_the_gui_for_inline_and_oversized_rollou
     assert_eq!(
         serde_json::to_value(&page.entries[0].frame).unwrap(),
         json!({"kind":"diagnostic","severity":"error","text":"unavailable"})
+    );
+    assert_eq!(page.references.len(), 2);
+    let metadata = &page.references[1];
+    assert_eq!(
+        serde_json::to_value(&page.hidden).unwrap(),
+        json!([{"start":metadata.start, "end":metadata.end}])
     );
     let raw = &page.references[0];
     let lease = node.content_begin(&binding).await.unwrap();

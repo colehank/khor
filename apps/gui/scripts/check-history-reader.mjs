@@ -332,6 +332,27 @@ test('reset clears old-generation keys and references', () => {
   assert.deepEqual(w.pages[0].references, []);
   assert.equal(historyEntries(w).length, 1);
 });
+test('source-proven hidden fragments retain raw boundaries across pages, packing, and reset', () => {
+  const ref = (start,end,missing_start,missing_end) => ({start,end,missing_start,missing_end,item:null,cursor:'raw-'+start});
+  const first=ref(20,40,false,true), middle=ref(40,60,true,true), last=ref(60,90,true,false), publicRecord=ref(90,100,false,false);
+  const older={...page('one',{refs:[first]}),source_bytes:150};
+  const proof={start:20,end:90};
+  const center={...page('two',{refs:[middle]}),source_bytes:150,hidden:[proof]};
+  const newer={...page('three',{refs:[last,publicRecord]}),source_bytes:150};
+  let window=receive(EMPTY,older,'tail');
+  assert.deepEqual(module.exports.historyReferences(window),[first],'old owners still expose unclassified content');
+  window=receive(window,center,'newer',window.newer);
+  window=receive(window,newer,'newer',window.newer);
+  assert.equal(window.pages.length,1,'wire pages packed');
+  assert.deepEqual(window.pages[0].references,[first,middle,last,publicRecord],'raw boundary proofs stay available');
+  assert.deepEqual(module.exports.historyReferences(window),[publicRecord]);
+  assert.deepEqual(module.exports.historyReferences({...window,pages:[older,center,newer]}),[publicRecord]);
+  const reset=receive(window,{...older,reset:true},'newer');
+  assert.deepEqual(module.exports.historyReferences(reset),[first]);
+  for (const hidden of [[{start:-1,end:90}], [{start:20,end:151}], [{start:21,end:90}], [null]]) {
+    assert.deepEqual(module.exports.historyDisplayPage({...older,hidden}).references,[first]);
+  }
+});
 test('growing unfinished reference replaces prior page', () => {
   const ref = end => ({ start: 0, end, item: null, missing_start: false, missing_end: true, cursor: String(end) });
   let w = receive(EMPTY, page('raw', { count: 0, refs: [ref(10)] }), 'tail');
@@ -804,6 +825,19 @@ test('readable export reads all source pages chronologically, independent of the
  await module.exports.exportReadableHistory(source,{write:async value=>bytes.push(value),close:async()=>{closed++;},abort:async()=>{aborted++;}},'A session',new AbortController().signal);
  const text=new TextDecoder().decode(Buffer.concat(bytes));assert(text.indexOf('old:0')<text.indexOf('new:0'));assert(text.includes('# A session'));
  assert.deepEqual(calls,[null,'old-cursor','old-end','new-end']);assert.equal(closed,1);assert.equal(aborted,0);
+});
+test('readable export carries source-proven hidden ranges across both sides of a page seam',async()=>{
+ const slice=(start,end,missing_start,missing_end)=>({start,end,missing_start,missing_end,item:null,cursor:'raw-'+start});
+ const chunks=[slice(20,40,false,true),slice(40,60,true,true),slice(60,90,true,false)];
+ const parts=chunks.map((ref,i)=>({...page(String(i),{older:i===0?null:'at-'+(i-1),newer:'at-'+i,refs:[ref]}),
+   ...(i===1?{hidden:[{start:20,end:90}]}:{})}));
+ const bytes=[];
+ const source={page:async cursor=>parts[cursor===null?2:Number(cursor.slice(3))],
+   record:async()=>assert.fail('known hidden record should not be read'),
+   project:async()=>assert.fail('known hidden record should not be projected')};
+ await module.exports.exportReadableHistory(source,{write:async value=>bytes.push(value),close:async()=>{},abort:async()=>{}},'Session',new AbortController().signal);
+ const result=new TextDecoder().decode(Buffer.concat(bytes));
+ for(const i of [0,1,2])assert(result.includes(i+':0'));
 });
 test('readable export aborts a changed or failed source instead of publishing partial history',async()=>{
  let count=0,closed=0,aborted=0;

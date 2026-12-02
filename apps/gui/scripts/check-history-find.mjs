@@ -89,6 +89,17 @@ test('copying an indexed search hit uses its original complete response while th
   }});
   assert.deepEqual(answer,{text:'needle at captured EOF',complete:true,from:0});
 });
+test('a confirmed private source record does not split search or copying of normal text',async()=>{
+  const ref=(start,end,item)=>({start,end,item,cursor:'raw-'+start,missing_start:false,missing_end:false});
+  const entries=[{...text('first','hel'),record:ref(0,10,0)},
+    {...text('second','lo'),record:ref(20,30,0),starts_message:false}];
+  const wire={...page(entries,[ref(10,20,null)]),older:null,hidden:[{start:10,end:20}]};
+  const result=historyFindBatch(query('hello')).page(wire);
+  assert.equal(result.unsearchedRanges,0);
+  assert.equal(result.hits.length,1);
+  assert.deepEqual(await historyFindAction('copy',result.hits[0],{page:async()=>wire}),
+    {text:'hello',from:0,complete:true});
+});
 test('uses the actual rendered projection, not fields or encoded attachment bytes', () => {
   const entries = [text('1:0', 'visible'), note('2:0', { sessionUpdate: 'agent_message_chunk',
     content: { type: 'image', data: 'HIDDEN_NEEDLE', mimeType: 'image/png' }, HIDDEN_NEEDLE: 'not body' })];

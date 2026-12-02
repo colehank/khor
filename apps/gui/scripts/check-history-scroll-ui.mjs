@@ -53,6 +53,7 @@ function transport(){
   }
   if(cmd==='history_record'||cmd==='history_projection'){
    assertLease(args.requestKey);
+   wire.detailCalls=(wire.detailCalls??0)+1;
    const start=2029*1000, bytes=encoder.encode('{"kind":"test"}\n'),end=start+bytes.length;
    const record={start,end,cursor:'deferred',item:null,missing_start:false,missing_end:false};
    if(cmd==='history_projection'){
@@ -91,6 +92,10 @@ function transport(){
     const recordStart=2029*1000;
     value.references=[{start:recordStart,end:recordStart+encoder.encode('{"kind":"test"}\n').length,item:null,
      cursor:'deferred',missing_start:false,missing_end:false}];
+    if(args.binding.startsWith('deferred-proven')){
+     const {start,end}=value.references[0];
+     value.hidden=[{start,end}];
+    }
     value.entries=entries.filter(entry=>entry.key!=='2029:0');
    }
    const compact=value.entries.find(entry=>entry.key==='2030:0');
@@ -190,7 +195,7 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
     if(scene==='deferred'){
-     for(const kind of ['empty','visible','empty-flow','visible-flow']){
+     for(const kind of ['empty','visible','empty-flow','visible-flow','proven','proven-flow']){
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=deferred-'+kind);
       const view=page.locator('[data-chat-scroll]');await view.getByText(kind.endsWith('-flow')?/Message 2033/:/Message 2063/).waitFor();
       const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
@@ -202,6 +207,14 @@ try{
        const pane=node.closest('[data-chat-scroll]');
        pane.scrollTop+=node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
       });
+      if(kind.startsWith('proven')){
+       await settleWheel(view);
+       assert.equal(await view.locator('[data-history-record-content]').count(),0);
+       assert.equal(await view.getByText('上下文已压缩',{exact:true}).count(),1);
+       assert.equal(await page.evaluate(()=>window.__scrollWire.detailCalls??0),0,'Known private records never request a body');
+       results.push(name+' '+kind+' keeps physical boundaries without scheduling a deferred row');
+       continue;
+      }
       await until(()=>page.evaluate(()=>!!window.__scrollWire.releaseRaw),'The deferred record starts before reaching the reading line');
       await page.waitForTimeout(250);
       const host=view.locator('[data-history-record-content]');

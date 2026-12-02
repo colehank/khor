@@ -1,4 +1,5 @@
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
+import { historyDisplayPage } from './history-window';
 import type { HistoryItem } from './history-paint';
 import { appendHistoryEntry, historyReferenceBetween, type HistoryPaintStep } from './history-paint';
 import { toolInputText, type AcpUpdate } from './acp-view';
@@ -275,6 +276,7 @@ export function historyFindBatch(raw: FindQuery) {
         throw new Error('history search entry key exceeds its metadata budget');
       if (utf8.encode(page.newer).length > 4096 || (page.older !== null && utf8.encode(page.older).length > 4096))
         throw new Error('history search source cursor exceeds its metadata budget');
+      page = historyDisplayPage(page);
       current = page;
       if(firstPage){
         const last=page.entries.at(-1), record=last?.record;
