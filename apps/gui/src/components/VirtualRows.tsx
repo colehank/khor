@@ -19,6 +19,11 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   const overscan = 5;
   const flow = positioned && items.length <= overscan * 2 + 1;
   const body = useRef<E>(null);
+  const readingRow = useRef<{element: HTMLElement; current: () => boolean} | null>(null);
+  const preserveReadingRow = (content: HTMLElement, current: () => boolean) => {
+    const element = content.closest<HTMLElement>("[data-index]");
+    readingRow.current = element && element.parentElement === body.current ? {element, current} : null;
+  };
   const [list, setList] = useState<E | null>(null);
   const setBody = useCallback((element: E | null) => {
     body.current = element;
@@ -91,6 +96,16 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
       if (flow) return false;
       const offset = instance.scrollOffset ?? 0;
+      // A previous row's bottom padding can still cross the fold when the
+      // first visible message is already the next one. Resizing above that
+      // message must move the viewport by the same delta, including during
+      // WebKit's deferred wheel writes. TanStack owns that compensation.
+      const anchor = readingRow.current;
+      if (anchor) {
+        if (anchor.element.parentElement === body.current && anchor.current())
+          return item.index < Number(anchor.element.dataset.index);
+        readingRow.current = null;
+      }
       return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
     };
     return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
@@ -105,7 +120,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, flow };
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, flow, preserveReadingRow };
 }
 
 export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName }: {

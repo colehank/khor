@@ -12,10 +12,10 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete').split(',');
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -43,7 +43,7 @@ function transport(){
   const count=args.binding==='short'?1:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
   const start=args.newer?at:Math.max(0,at-64),end=args.newer?Math.min(count,at+64):at;
   const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>({
-   key:index+':0',starts_message:args.binding==='short'||(args.binding!=='paragraph'&&index%7===0),
+   key:index+':0',starts_message:args.binding==='short'||args.binding==='complete'||(args.binding!=='paragraph'&&index%7===0),
    record:{start:index*1000,end:(index+1)*1000,item:0,cursor:'row:'+index,missing_start:false,missing_end:false},
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
@@ -58,7 +58,12 @@ function transport(){
   }
   const value={entries,references:[],older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
-  if((wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
+  // Turn navigation also reads history. Hold the chat's boundary response
+  // once that part of the conversation is actually on screen.
+  const boundary=wire.boundary;
+  const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor&&document.querySelector('[data-history-key="'+boundary.key+'"]');
+  if(atBoundary||(wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
+   wire.boundary=null;
    wire.hold=false;wire.holdNewer=false;await new Promise(resolve=>{wire.held=()=>{wire.held=null;resolve();};});
   }
   delete wire.leases[args.requestKey];return value;
@@ -127,17 +132,34 @@ try{
     const bounds=await scroll.boundingBox();await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
     // Repeated gestures move through more than the retained window, exercising
     // prepend, row measurement and actual newer-tail eviction together.
-    for(let round=0;round<40;round++){
+    // The first eviction prepends the missing beginning of the first row in
+    // the long scene. In the complete scene, each record is its own message.
+    const boundary=scene==='paragraph'?null:{
+     cursor:'page:1536', key:scene==='long'?'1540:0:0':'1537:0:0',
+    };
+    if(boundary)await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
+    for(let round=0;round<(boundary?96:40);round++){
+     if(boundary&&await page.evaluate(()=>!!window.__scrollWire.held))break;
      await page.mouse.wheel(0,-bounds.height);await page.waitForTimeout(120);
-     await until(()=>page.evaluate(()=>!Object.keys(window.__scrollWire.leases).length),'Page IO settles');
+     await until(()=>page.evaluate(()=>!!window.__scrollWire.held||!Object.keys(window.__scrollWire.leases).length),'Page IO settles');
     }
     assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
-    await page.evaluate(()=>window.__scrollWire.hold=true);
+    if(!boundary)await page.evaluate(()=>window.__scrollWire.hold=true);
     for(let attempt=0;attempt<8&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
     }
     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Approaching the top automatically holds the next older page');await frame(page);
+    if(scene==='long'){
+     // The first visible message starts in the previous wrapper's bottom
+     // padding. Its reading line must survive even a delayed WebKit write.
+     await page.evaluate(key=>{
+      const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
+      view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
+     },boundary.key);
+     await frame(page);
+    }
     const before=await page.evaluate(point);
+    if(scene==='long')assert.equal(before.key,boundary.key,'The retained boundary message is visible');
     await page.evaluate(()=>window.__scrollWire.held());
     const samples=[];
     for(let i=0;i<8;i++){await frame(page);samples.push(await page.evaluate(point,before));}
@@ -148,7 +170,7 @@ try{
     const appended=await page.evaluate(()=>{const wire=window.__scrollWire;wire.count+=4;return wire.count-1;});
     await page.waitForTimeout(800);const reading=await page.evaluate(point,before);assert(Math.abs(reading.top-before.top)<=2,'New output does not pull a historical reader');
     await page.evaluate(()=>window.__scrollWire.holdNewer=true);
-    for(let attempt=0;attempt<48&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
+    for(let attempt=0;attempt<96&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
      await page.mouse.wheel(0,bounds.height);await page.waitForTimeout(80);
     }
     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');

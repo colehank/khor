@@ -1303,6 +1303,7 @@ export function ChatView({
         const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')];
         const first = nodes.find(node => node.getBoundingClientRect().bottom > view.top);
         if (first?.dataset.historyKey) {
+          virtualRows.preserveReadingRow(first, () => capturePositionTicket() === ticket);
           historyAnchor.current = { key: first.dataset.historyKey, ticket, top: first.getBoundingClientRect().top - view.top, point: null };
         }
         const firstBottom = first?.getBoundingClientRect().bottom ?? view.bottom;
