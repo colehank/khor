@@ -130,7 +130,7 @@ test('prefetch identity advances with each opaque history cursor',()=>{
  assert.deepEqual(next,{direction:'older',cursor:'opaque:second'});
  assert.notEqual(first.direction+':'+first.cursor,next.direction+':'+next.cursor,'permission true cannot substitute for a cursor');
  assert.equal(module.exports.historyPrefetchTarget(w,false,true,true),null);
- assert.deepEqual(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),{direction:'newer',cursor:'after:tail'});
+ assert.equal(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),null,'A positioned history read does not page toward either edge without reading intent');
 });
 test('scrolling toward newer history wins when both paging edges are visible', () => {
   const w = receive(EMPTY, page('middle', { more: true }), 'tail');
@@ -138,6 +138,10 @@ test('scrolling toward newer history wins when both paging edges are visible', (
     { direction: 'newer', cursor: 'after:middle' });
   assert.deepEqual(module.exports.historyPrefetchTarget(w, true, true, false, true),
     { direction: 'older', cursor: 'before:middle' });
+  assert.equal(module.exports.historyPrefetchTarget({...w,latest:true},true,true,true,false,true),null,
+    'Reaching latest while scrolling down must not reverse direction and fetch older pages');
+  assert.equal(module.exports.historyPrefetchTarget(w,true,true,false),null,
+    'Layout changes cannot choose a paging direction for a history reader');
 });
 test('returning from a positioned read reuses the still-warm live tail', async () => {
   let state;

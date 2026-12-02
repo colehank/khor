@@ -1,0 +1,159 @@
+// Production ChatView, virtual rows and scroll hooks; only the bounded history IO is simulated.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+import {createServer} from 'vite';
+import {chromium,webkit} from 'playwright-core';
+
+const gui=fileURLToPath(new URL('..',import.meta.url));
+const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_OUT;
+assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
+const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
+const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph').split(',');
+assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
+assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
+assert(scenes.every(scene=>['long','paragraph'].includes(scene)),'Unknown history scene');
+const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
+const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
+const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
+const before=fingerprint();
+writeFileSync(join(fixture,'index.html'),'<div id="root"></div><script type="module" src="./probe.tsx"></script>');
+writeFileSync(join(fixture,'probe.tsx'),`
+import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
+import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
+import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';
+function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
+return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
+<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>
+</main></TooltipProvider>;}
+createRoot(document.getElementById('root')).render(<Probe/>);
+`);
+function transport(){
+ const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
+ const invoke=async(cmd,args={})=>{
+  if(cmd.startsWith('plugin:event|'))return 0;
+  if(cmd==='devices'||cmd==='workspaces')return [];
+  if(cmd==='history_begin'){const key='read-'+ ++serial;wire.leases[key]=false;return key;}
+  if(cmd==='history_cancel'){delete wire.leases[args.requestKey];return;}
+  if(cmd!=='history_page'){wire.unknown.push(cmd);throw new Error('Unexpected API '+cmd);}
+  assertLease(args.requestKey);wire.calls.push({binding:args.binding,cursor:args.cursor,newer:args.newer});
+  const count=args.binding==='short'?1:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
+  const start=args.newer?at:Math.max(0,at-64),end=args.newer?Math.min(count,at+64):at;
+  const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>({
+   key:index+':0',starts_message:args.binding==='short'||(args.binding!=='paragraph'&&index%7===0),
+   record:{start:index*1000,end:(index+1)*1000,item:0,cursor:'row:'+index,missing_start:false,missing_end:false},
+   frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
+    'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
+  }));
+  const value={entries,references:[],older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
+  if((wire.hold&&!args.newer&&args.cursor!==null)||(wire.holdNewer&&args.newer&&entries.length)){
+   wire.hold=false;wire.holdNewer=false;await new Promise(resolve=>{wire.held=()=>{wire.held=null;resolve();};});
+  }
+  delete wire.leases[args.requestKey];return value;
+ };
+ function assertLease(key){if(!(key in wire.leases)||wire.leases[key])throw new Error('Missing or reused lease');wire.leases[key]=true;}
+ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>0,unregisterCallback:()=>{},convertFileSrc:path=>path,invoke};
+ window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
+}
+const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
+const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+// Keep the actual visible row and its text as the oracle, rather than scrollTop,
+// which must legitimately change when a page is inserted or trimmed above it.
+function point(saved){
+ const view=document.querySelector('[data-chat-scroll]'),top=view.getBoundingClientRect().top;
+ const nodes=[...view.querySelectorAll('[data-history-key]')];
+ const node=saved?nodes.find(node=>node.dataset.historyKey===saved.key):nodes.find(node=>node.getBoundingClientRect().bottom>top+20);
+ if(!node)throw new Error('Visible reading row is missing');
+ const text=[...node.querySelectorAll('p')].find(paragraph=>saved?paragraph.textContent===saved.text:paragraph.getBoundingClientRect().bottom>top+20);
+ if(!text)throw new Error('Visible reading text is missing');
+ return {key:node.dataset.historyKey,text:text.textContent,top:text.getBoundingClientRect().top-top,scrollTop:view.scrollTop,height:view.scrollHeight,viewport:view.clientHeight};
+}
+let server,browser;const results=[],failures=[];
+try{
+ server=await createServer({configFile:join(gui,'vite.config.ts'),root:gui,cacheDir:join(evidence,'vite-cache'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:24916,strictPort:true,hmr:false},clearScreen:false});await server.listen();
+ for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
+  if(!engines.includes(engine))continue;
+  browser=await type.launch(engine==='chromium'?{headless:true,channel:(process.env.PLAYWRIGHT_CHROMIUM_CHANNEL??'chrome')||undefined}:{headless:true});
+  for(const viewport of [{width:1100,height:800},{width:390,height:844}]){
+   if(!widths.includes(String(viewport.width)))continue;
+   for(const scene of scenes){
+   const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark'}),page=await context.newPage(),errors=[];
+   page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
+   const name=engine+'-'+viewport.width+'-'+scene;
+   try{
+    await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene=short');
+    const scroll=page.locator('[data-chat-scroll]');await page.getByText('The latest answer.',{exact:true}).waitFor();await frame(page);
+    const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();return node.getBoundingClientRect().bottom-last.bottom;});
+    assert(shortGap<=32,'SHORT_TAIL_GAP: latest answer is '+shortGap+'px above the visible bottom');
+    await page.evaluate(()=>window.__resize('60vh'));await frame(page);
+    const resizedGap=await scroll.evaluate(node=>node.getBoundingClientRect().bottom-node.querySelector('[data-history-key]').getBoundingClientRect().bottom);
+    assert(resizedGap<=32,'Short answers follow the available viewport when it shrinks');
+    await page.screenshot({path:join(evidence,name+'-short.png')});
+    results.push(name+' short answers stay above the footer during viewport resize');
+
+    await page.goto('http://127.0.0.1:24916/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
+    await until(()=>scroll.evaluate(node=>node.textContent.includes('Message 2047')),'Latest message arrives');
+    await until(()=>scroll.evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2),'Initial tail settles');
+    const words=await page.evaluate(()=>({older:window.__labels.history_older,newer:window.__labels.history_newer}));
+    assert.equal(await page.getByRole('button',{name:words.older,exact:true}).count(),0,'Normal conversation has no earlier-page button');
+    assert.equal(await page.getByRole('button',{name:words.newer,exact:true}).count(),0,'Normal conversation has no later-page button');
+    const bounds=await scroll.boundingBox();await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+    // Repeated gestures move through more than the retained window, exercising
+    // prepend, row measurement and actual newer-tail eviction together.
+    for(let round=0;round<40;round++){
+     await page.mouse.wheel(0,-bounds.height);await page.waitForTimeout(120);
+     await until(()=>page.evaluate(()=>!Object.keys(window.__scrollWire.leases).length),'Page IO settles');
+    }
+    assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
+    await page.evaluate(()=>window.__scrollWire.hold=true);
+    for(let attempt=0;attempt<8&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
+     await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
+    }
+    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Approaching the top automatically holds the next older page');await frame(page);
+    const before=await page.evaluate(point);
+    await page.evaluate(()=>window.__scrollWire.held());
+    const samples=[];
+    for(let i=0;i<8;i++){await frame(page);samples.push(await page.evaluate(point,before));}
+    writeFileSync(join(evidence,name+'-anchor.json'),JSON.stringify({before,samples,calls:await page.evaluate(()=>window.__scrollWire.calls)},null,2));
+    for(const actual of samples){assert.equal(actual.text,before.text);assert(Math.abs(actual.top-before.top)<=2,'PAGING_JITTER: '+JSON.stringify({before:{key:before.key,top:before.top},after:{key:actual.key,top:actual.top}}));}
+    results.push(name+' automatic history paging preserves the visible row across measurement and eviction');
+
+    const appended=await page.evaluate(()=>{const wire=window.__scrollWire;wire.count+=4;return wire.count-1;});
+    await page.waitForTimeout(800);const reading=await page.evaluate(point,before);assert(Math.abs(reading.top-before.top)<=2,'New output does not pull a historical reader');
+    await page.evaluate(()=>window.__scrollWire.holdNewer=true);
+    for(let attempt=0;attempt<48&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
+     await page.mouse.wheel(0,bounds.height);await page.waitForTimeout(80);
+    }
+    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');
+    await frame(page);const newerPoint=await page.evaluate(point);await page.evaluate(()=>window.__scrollWire.held());
+    for(let i=0;i<8;i++){await frame(page);const actual=await page.evaluate(point,newerPoint);
+     assert(Math.abs(actual.top-newerPoint.top)<=2,'NEWER_PAGE_JUMP: a historical window end must not follow a whole appended page');}
+    results.push(name+' automatic newer paging preserves reading position');
+    await page.locator('[data-chat-bottom]').click();
+    await until(()=>scroll.evaluate((node,index)=>node.textContent.includes('Message '+index)&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2,appended),'Jump returns to the actual live tail');
+    await page.evaluate(()=>window.__resize('60vh'));await frame(page);
+    await until(()=>scroll.evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2),'Tail stays pinned after viewport shrink');
+    for(let i=0;i<3;i++){
+     const last=await page.evaluate(()=>++window.__scrollWire.count-1);
+     await until(()=>scroll.evaluate((node,index)=>node.textContent.includes('Message '+index)&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2,last),'Streaming growth follows only the actual live tail');
+    }
+    assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__scrollWire.unknown),[]);
+    results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
+    await page.screenshot({path:join(evidence,name+'.png')});
+   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire.calls,leases:window.__scrollWire.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
+   finally{await context.close();}
+   }
+  }
+  await browser.close();browser=null;
+ }
+ console.log(results.map(result=>'PASS '+result).join('\n'));
+}finally{
+ await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});
+ const stable=JSON.stringify(before)===JSON.stringify(fingerprint());
+ writeFileSync(join(evidence,'results.json'),JSON.stringify({results,failures,stable,scope:'Production ChatView and scroll hooks; bounded IO fixture and browser viewport resize, no native keyboard/touch acceptance.'},null,2));
+ assert(stable,'Product source changed during browser verification');
+}

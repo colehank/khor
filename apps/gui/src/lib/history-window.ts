@@ -25,12 +25,14 @@ export function canPrefetchOlder(window:HistoryWindow,readingLatest:boolean,read
 /** Keep the actual opaque cursor in the prefetch identity. A boolean
  * permission is shared by every older page and would stop after one read. */
 export function historyPrefetchTarget(window:HistoryWindow,nearTop:boolean,nearBottom:boolean,readingLatest:boolean,readerUp=false,readerDown=false){
- if(readerDown&&nearBottom&&!window.latest&&window.newer!==null)
-  return {direction:'newer' as const,cursor:window.newer};
- if(nearTop&&window.older!==null&&canPrefetchOlder(window,readingLatest,readerUp))
+ if(readerDown)return nearBottom&&!window.latest&&window.newer!==null
+  ?{direction:'newer' as const,cursor:window.newer}:null;
+ if(readerUp)return nearTop&&window.older!==null
+  ?{direction:'older' as const,cursor:window.older}:null;
+ // Only the initial live tail fills speculatively. A positioned historical
+ // page can expose both edges; its layout is not a request to leave it.
+ if(readingLatest&&window.latest&&nearTop&&window.older!==null&&historyWindowHasRoom(window))
   return {direction:'older' as const,cursor:window.older};
- if(nearBottom&&!window.latest&&window.newer!==null)
-  return {direction:'newer' as const,cursor:window.newer};
  return null;
 }
 function referenceKey(reference: HistoryRecordRef) { return `${reference.start}:${reference.item ?? 'record'}`; }

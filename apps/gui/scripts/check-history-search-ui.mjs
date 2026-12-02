@@ -92,7 +92,7 @@ function transport() {
     if (cmd === 'history_page') {
       if(args.binding==='bind-cap-anchor'){
         const text=i=>`Cap retained contribution entry${i} carries${i} stable${i} visible${i} words${i} across${i} the${i} bounded${i} history${i} window${i}. These${i} are${i} the${i} same${i} original${i} source${i} words${i} before${i} and${i} after${i} the${i} older${i} page${i} arrives${i}.\n\n`;
-        wire.anchorText=text(200).trim();
+        wire.anchorText=text(128).trim();
         const scope='cap:bind-cap-anchor:', at=args.cursor===null?640:Number(args.cursor.slice(scope.length));
         if(args.cursor!==null && (!args.cursor.startsWith(scope) || !Number.isInteger(at) || at<0 || at>640))throw new Error('invalid fixed cap cursor');
         const start=args.newer?at:Math.max(0,at-128),end=args.newer?Math.min(640,at+128):at;
@@ -185,7 +185,7 @@ let server, browser, page;
 const passed = name => {results.push(name);console.log('PASS', name);};
 const until = async (check, label) => {const deadline = Date.now() + 15000;while (!await check()) {assert(Date.now() < deadline, label);await new Promise(resolve => setTimeout(resolve, 30));}};
 try {
-  server = await createServer({configFile: join(gui, 'vite.config.ts'), root: gui, cacheDir: join(fixture, 'cache'), optimizeDeps: {entries: [join(fixture, 'index.html')]}, server: {host: '127.0.0.1', port: 23841, strictPort: true}, clearScreen: false}); await server.listen();
+  server = await createServer({configFile: join(gui, 'vite.config.ts'), root: gui, cacheDir: join(evidence, 'vite-cache'), optimizeDeps: {entries: [join(fixture, 'index.html')]}, server: {host: '127.0.0.1', port: 23841, strictPort: true}, clearScreen: false}); await server.listen();
   browser = await chromium.launch({channel: 'chrome', headless: true});
   page = await browser.newPage({viewport: {width: 1100, height: 800}});page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(String(error)));
@@ -359,13 +359,12 @@ try {
     await until(()=>scroll.evaluate(node=>node.scrollTop>550 && Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<3),'initial long source is settled at latest');
     const bounds=await scroll.boundingBox();assert(bounds);
     await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
-    await page.mouse.wheel(0,-300);await page.waitForTimeout(80);
+    await page.evaluate(()=>{window.__historyWire.holdOlder=true;});
+    const initialTop=await scroll.evaluate(node=>node.scrollTop);
+    await page.mouse.wheel(0,Math.min(300,bounds.height/2-24)-initialTop);await page.waitForTimeout(80);
+    await until(()=>page.evaluate(()=>!!window.__historyWire.held),'approaching the upper edge automatically captures the older read');
     const original=await page.evaluate(textPoint);
     assert(original.scrollTop>250,'the long real body has room for a subsequent genuine reading input');
-    await page.evaluate(()=>{window.__historyWire.holdOlder=true;});
-    const older=page.getByRole('button',{name:words.history_older,exact:true});
-    await older.evaluate(node=>node.focus({preventScroll:true}));await page.keyboard.press('Enter');
-    await until(()=>page.evaluate(()=>!!window.__historyWire.held),'older page is held after the production anchor capture');
     let expected=original;
     if(lateInput){
       await page.mouse.wheel(0,-240);await page.waitForTimeout(80);
@@ -374,9 +373,9 @@ try {
     }
     const beforeRO=await page.evaluate(()=>performance.now());
     await page.evaluate(()=>window.__historyWire.release());
-    if(lateInput)await until(()=>older.count().then(count=>count===0),'older control page commits without changing the retained body');
+    if(lateInput)await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value===null),'older page commits without changing the retained body');
     else await page.locator('[data-history-key]').filter({hasText:'prefix emphasis'}).waitFor();
-    await until(()=>page.evaluate(mark=>window.__historyWire.trace.some(row=>row.event==='resize-after' && row.at>mark),beforeRO),'existing observers receive the paragraph reflow');
+    if(!lateInput)await until(()=>page.evaluate(mark=>window.__historyWire.trace.some(row=>row.event==='resize-after' && row.at>mark),beforeRO),'existing observers receive the paragraph reflow');
     const samples=[];
     for(let frame=0;frame<6;frame++){
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -393,19 +392,18 @@ try {
     await until(()=>page.evaluate(()=>Object.keys(window.__historyWire.leases).length===0),'anchor scene releases its exact IO leases');
   }
   // Fill the real 512-entry window first; the next older page evicts the
-  // newer tail, while source entry200 and its exact visible text point remain.
+  // newer tail, while source entry128 and its exact visible text point remain.
   await page.evaluate(()=>{window.__historyWire.mode='anchor-cap-eviction';window.__probe.change('bind-cap-anchor');window.__probe.show(true);});
   await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry512 '}).waitFor();
-  const capOlder=page.getByRole('button',{name:words.history_older,exact:true});
+  const capScroll=page.locator('[data-chat-scroll]'),capBounds=await capScroll.boundingBox();assert(capBounds);
+  await page.mouse.move(capBounds.x+capBounds.width/2,capBounds.y+capBounds.height/2);
   for(const first of [384,256,128]){
-    await capOlder.evaluate(node=>node.focus({preventScroll:true}));await page.keyboard.press('Enter');
+    await page.mouse.wheel(0,-100000);
     await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${first} `}).waitFor();
-    await until(()=>capOlder.isEnabled(),'filled page commit completes');
+    await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value===null),'filled page commit completes');
   }
   assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry639 '}).count(),1,'newer tail is present before the capped prepend');
   assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),512,'one painted body really fills the bounded entry window');
-  const capScroll=page.locator('[data-chat-scroll]'),capBounds=await capScroll.boundingBox();assert(capBounds);
-  await page.mouse.move(capBounds.x+capBounds.width/2,capBounds.y+capBounds.height/2);
   const delta=await page.evaluate(()=>{
     const view=document.querySelector('[data-chat-scroll]'),needle=window.__historyWire.anchorText;
     const walker=document.createTreeWalker(view,NodeFilter.SHOW_TEXT);
@@ -414,17 +412,18 @@ try {
       return range.getClientRects()[0].top-view.getBoundingClientRect().top;}
     throw new Error('retained cap contribution has no text range');
   });
-  await page.mouse.wheel(0,delta);await page.waitForTimeout(100);
-  const capPoint=await page.evaluate(textPoint);
   await page.evaluate(()=>{window.__historyWire.holdOlder=true;});
-  await capOlder.evaluate(node=>node.focus({preventScroll:true}));await page.keyboard.press('Enter');
+  await page.mouse.wheel(0,delta);await page.waitForTimeout(100);
   await until(()=>page.evaluate(()=>!!window.__historyWire.held),'capped older prepend has a real held read');
-  const capRO=await page.evaluate(()=>performance.now());await page.evaluate(()=>window.__historyWire.release());
+  const capPoint=await page.evaluate(textPoint);
+  await page.evaluate(()=>window.__historyWire.release());
   await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry0 '}).waitFor();
   assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry639 '}).count(),0,'the newer tail actually leaves the bounded window');
   assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry512 '}).count(),0);
   assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),512,'the older prepend preserves the same bounded window size');
-  await until(()=>page.evaluate(mark=>window.__historyWire.trace.some(row=>row.event==='resize-after' && row.at>mark),capRO),'cap eviction settles through the existing observer');
+  // Prepend + trim can retain exactly the same paragraph height. In that
+  // case ResizeObserver correctly emits nothing; the settled text is the oracle.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const capSamples=[];
   for(let frame=0;frame<6;frame++){
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

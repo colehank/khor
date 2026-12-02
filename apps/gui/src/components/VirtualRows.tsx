@@ -7,11 +7,12 @@ type VirtualRowsOptions = {
   scrollSelector?: string;
   enabled?: boolean;
   follow?: boolean;
+  positioned?: boolean;
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number,
-  { retainedKey, scrollSelector, enabled = true, follow }: VirtualRowsOptions = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
 ) {
   const body = useRef<E>(null);
   const [list, setList] = useState<E | null>(null);
@@ -70,10 +71,24 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     overscan: 5,
     rangeExtractor,
     scrollMargin: geometry.margin,
-    anchorTo: follow ? "end" : "start",
+    // A chat keeps its keyed reading anchor when follow is paused, too.
+    // Switching to start anchoring on an upward gesture disables prepend and
+    // trim compensation exactly when a historical reader needs it.
+    anchorTo: follow === undefined ? "start" : "end",
     followOnAppend: follow ?? false,
     scrollEndThreshold: 1,
   });
+  useLayoutEffect(() => {
+    if (!positioned) return;
+    // A prepended ACP page can extend an already measured paragraph above
+    // the fold. Keep that delta even during backward reading; growth of a
+    // paragraph spanning the viewport belongs below the reader, not above.
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+      const offset = instance.scrollOffset ?? 0;
+      return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
+    };
+    return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
+  }, [virtualizer, positioned]);
   useLayoutEffect(() => {
     if (!focus || !body.current) return;
     const element = body.current.querySelector(`:scope > [data-index="${focus.index}"]`);
@@ -84,7 +99,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus };
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned };
 }
 
 export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName }: {
@@ -94,15 +109,17 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
   rowClassName?: string;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  const { setBody, virtualizer, setFocusedKey } = rows;
+  const { setBody, virtualizer, setFocusedKey, positioned } = rows;
   let end = 0;
-  return <div ref={setBody} className="[overflow-anchor:none]" data-virtual-list onKeyDown={onKeyDown}>
+  return <div ref={setBody} className="[overflow-anchor:none]" data-virtual-list onKeyDown={onKeyDown}
+    style={positioned ? { height: virtualizer.getTotalSize(), position: "relative", flexShrink: 0 } : undefined}>
     {virtualizer.getVirtualItems().map(row => {
       const space = row.start - virtualizer.options.scrollMargin - end;
       end = row.end - virtualizer.options.scrollMargin;
       return <Fragment key={row.key}>
-        {space > 0 && <div aria-hidden="true" style={{ height: space }} />}
+        {!positioned && space > 0 && <div aria-hidden="true" style={{ height: space }} />}
         <div ref={virtualizer.measureElement} data-index={row.index} className={rowClassName ? `flow-root ${rowClassName}` : "flow-root"}
+          style={positioned ? { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` } : undefined}
           onFocusCapture={() => setFocusedKey(row.key)}
           onBlurCapture={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey(undefined);
@@ -111,6 +128,6 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
         </div>
       </Fragment>;
     })}
-    <div aria-hidden="true" style={{ height: Math.max(0, virtualizer.getTotalSize() - end) }} />
+    {!positioned && <div aria-hidden="true" style={{ height: Math.max(0, virtualizer.getTotalSize() - end) }} />}
   </div>;
 }
