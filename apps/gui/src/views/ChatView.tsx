@@ -1380,7 +1380,7 @@ export function ChatView({
   // arrive and finish its highlight before either edge requests another page.
   const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
-      const position = {top: virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
+      const position = {top: (virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - virtualRows.historyStart, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
       const last = timeline.at(-1);
       // One paragraph can retain its display key and height while a page
       // adds an older prefix and evicts its tail. Source entries still prove
@@ -1724,6 +1724,7 @@ export function ChatView({
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,
+    history: history ? {older:history.window.older !== null, epoch:historyEpoch} : undefined,
   });
   const jumpHistoryTurn = (turn: TurnLocation) => {
     cancelScrollSeek();
@@ -1743,7 +1744,7 @@ export function ChatView({
       setTurnArrival(null);
       return;
     }
-    virtualRows.virtualizer.scrollToIndex(turnIndex, { align: "center", behavior: "instant" });
+    virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(turnIndex), { align: "center", behavior: "instant" });
     if (turnItem < 0) {
       // Center the selected record when its virtual row mounts.
       if (turnRecord) {
@@ -1815,8 +1816,8 @@ export function ChatView({
         .find(node => node.dataset.historyKey === (item.displayKey ?? item.historyKey));
       if (element && target) {
         element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - element.clientHeight / 2;
-      } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
-    } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
+      } else virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(searchIndex), { align: "center" });
+    } else virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(searchIndex), { align: "center" });
     historyMatch.current = null;
   });
   const returningLatest = useRef(false);

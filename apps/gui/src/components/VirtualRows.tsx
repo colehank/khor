@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type Key, type KeyboardEvent, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useHistoryRunway } from "@/hooks/use-history-runway";
 
 /** The list uses its existing scroll pane, including any header above it. */
 type VirtualRowsOptions = {
@@ -8,11 +9,12 @@ type VirtualRowsOptions = {
   enabled?: boolean;
   follow?: boolean;
   positioned?: boolean;
+  history?: { older: boolean; epoch: unknown };
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, history }: VirtualRowsOptions = {},
 ) {
   // A short chat needs the same keyed and iOS gesture compensation as a
   // long chat. Switching to native flow drops that compensation on prepend.
@@ -61,16 +63,20 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   }, [list, scrollSelector, enabled]);
   const keyOf = useRef(itemKey);
   keyOf.current = itemKey;
+  const runway = useHistoryRunway(geometry.element, history);
+  const firstIndex = runway.active ? 1 : 0;
   // Preserve the old array in TanStack's previous options for prepend anchoring.
-  const getItemKey = useCallback((index: number) => keyOf.current(items[index], index), [items]);
-  const estimateSize = useCallback((index: number) => typeof estimatedHeight === 'number' ? estimatedHeight : estimatedHeight(index), [estimatedHeight]);
+  const getItemKey = useCallback((index: number) => firstIndex && index === 0 ? `history-space:${items.length ? keyOf.current(items[0], 0) : 'empty'}`
+    : keyOf.current(items[index - firstIndex], index - firstIndex), [items, firstIndex]);
+  const estimateSize = (index: number) => firstIndex && index === 0 ? runway.size
+    : typeof estimatedHeight === 'number' ? estimatedHeight : estimatedHeight(index - firstIndex);
   const keep = [focusedKey, retainedKey].filter(key => key !== undefined)
-    .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0);
-  if (focus && focus.index < items.length) keep.push(focus.index);
+    .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0).map(index => index + firstIndex);
+  if (focus && focus.index < items.length) keep.push(focus.index + firstIndex);
   const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
     [...new Set([...defaultRangeExtractor(range), ...keep])].sort((a, b) => a - b), [keep[0], keep[1], keep[2]]);
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: items.length + firstIndex,
     enabled,
     getScrollElement: () => geometry.element,
     getItemKey,
@@ -86,12 +92,14 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     followOnAppend: follow ?? false,
     scrollEndThreshold: follow === false ? -1 : 1,
   });
+  runway.instance.current = virtualizer;
   useLayoutEffect(() => {
     if (!positioned) return;
     // A prepended ACP page can extend an already measured paragraph above
     // the fold. Keep that delta even during backward reading; growth of a
     // paragraph spanning the viewport belongs below the reader, not above.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+      if (firstIndex && item.index === 0) return runway.adjust.current;
       const offset = instance.scrollOffset ?? 0;
       // A previous row's bottom padding can still cross the fold when the
       // first visible message is already the next one. Resizing above that
@@ -106,18 +114,19 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
     };
     return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
-  }, [virtualizer, positioned]);
+  }, [virtualizer, positioned, firstIndex]);
   useLayoutEffect(() => {
     if (!focus || !body.current) return;
-    const element = body.current.querySelector(`:scope > [data-index="${focus.index}"]`);
+    const element = body.current.querySelector(`:scope > [data-index="${focus.index + firstIndex}"]`);
     const candidates = element?.querySelectorAll<HTMLElement>(focus.selector);
     const target = candidates?.[focus.last ? candidates.length - 1 : 0];
     if (!target) return;
-    virtualizer.scrollToIndex(focus.index, { align: "auto" });
+    virtualizer.scrollToIndex(focus.index + firstIndex, { align: "auto" });
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow };
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow, firstIndex,
+    historyStart: runway.size, indexOfItem: (index: number) => index + firstIndex };
 }
 
 export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName }: {
@@ -127,15 +136,18 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
   rowClassName?: string | ((item: T) => string);
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  const { setBody, virtualizer, setFocusedKey, positioned } = rows;
+  const { setBody, virtualizer, setFocusedKey, positioned, firstIndex } = rows;
   const mounted = virtualizer.getVirtualItems();
   let end = 0;
   return <div ref={setBody} className="[overflow-anchor:none]" data-virtual-list onKeyDown={onKeyDown}
     style={positioned ? { height: virtualizer.getTotalSize(), position: "relative", flexShrink: 0 } : undefined}>
     {mounted.map(row => {
+      if (firstIndex && row.index === 0) return <div key={row.key} aria-hidden="true" data-history-space
+        style={{position:'absolute',top:0,width:'100%',height:row.size}}/>;
       const space = row.start - virtualizer.options.scrollMargin - end;
       end = row.end - virtualizer.options.scrollMargin;
-      const className = typeof rowClassName === "function" ? rowClassName(items[row.index]) : rowClassName;
+      const index = row.index - firstIndex;
+      const className = typeof rowClassName === "function" ? rowClassName(items[index]) : rowClassName;
       return <Fragment key={row.key}>
         {!positioned && space > 0 && <div aria-hidden="true" style={{ height: space }} />}
         <div ref={virtualizer.measureElement} data-index={row.index} className={className ? `flow-root ${className}` : "flow-root"}
@@ -144,7 +156,7 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
           onBlurCapture={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey(undefined);
           }}>
-          {children(items[row.index], row.index)}
+          {children(items[index], index)}
         </div>
       </Fragment>;
     })}

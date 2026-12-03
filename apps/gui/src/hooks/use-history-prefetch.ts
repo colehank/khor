@@ -69,7 +69,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const reserve = direction.current === null ? element.clientHeight*.5
      : historyPrefetchDistance(element.clientHeight,velocity,state.pageLatencyMs??350);
    const lead=historyWindowHasRoom(state.window)?reserve:Math.min(reserve,(top+bottom)/3);
-   const fits=element.scrollHeight<=element.clientHeight+1;
+   const fits=position.top+position.bottom<=1;
    const nearTop=fits||top<=Math.max(1,lead),nearBottom=fits||bottom<=Math.max(1,lead);
    if(!nearTop&&!nearBottom){visit.current={seen:new Set(),count:0};return;}
    if(direction.current!==null&&!armed.current)return;

@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups,touch-progress').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -29,7 +29,7 @@ import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/sr
 import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
 function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
-{['touch','touch-groups','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
+{['touch','touch-groups','touch-progress','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
 <ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>
 </main></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
@@ -90,10 +90,14 @@ function transport(){
    }
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
-  if(args.binding==='touch'){
+  if(args.binding==='touch'||args.binding==='touch-progress'){
    value.entries=entries.filter((_,index)=>index%24===0);
    for(const entry of value.entries){entry.starts_message=true;entry.frame.update.update.content.text+='触屏下正在阅读的同一段文字。'.repeat(24);}
    value.entries[0].frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-'+start,title:'读取工作区',kind:'execute',status:'completed',content:[]};
+  }
+  if(args.binding==='touch-progress'){
+   value.entries=[entries.at(-1)];value.entries[0].starts_message=true;
+   value.entries[0].frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Message '+start+' — '+('阅读中的正文。'.repeat(35))}};
   }
   if(args.binding==='touch-groups'){
    value.entries=entries.filter((_,index)=>index%24===0);
@@ -138,6 +142,7 @@ function transport(){
    await new Promise(resolve=>setTimeout(resolve,slow.delay));
   }
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
+  if(args.binding==='touch-progress')value.encoded_bytes=512*1024;
   // The gesture test arms this after initial layout settles.
   const boundary=wire.boundary;
   const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor;
@@ -225,10 +230,33 @@ try{
       window.__touchProbe.move=()=>{
        const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});pane.dispatchEvent(event)};
        if(!window.__touchProbe.held){window.__touchProbe.held=true;fire('touchstart',400)}
-       native.set.call(pane,80);window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
+       const first=pane.querySelector('[data-index]');let fiber=first[Object.keys(first).find(key=>key.startsWith('__reactFiber$'))];
+       while(fiber&&!fiber.memoizedProps?.rows?.virtualizer)fiber=fiber.return;
+       native.set.call(pane,(fiber.memoizedProps.rows.historyStart??0)+80);
+       window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
       };
       window.__touchProbe.end=()=>{window.__touchProbe.held=false;const event=new Event('touchend',{bubbles:true});Object.defineProperty(event,'touches',{value:[]});pane.dispatchEvent(event)};
+      window.__touchProbe.step=()=>{
+       native.set.call(pane,Math.max(0,pane.scrollTop-20));window.__touchProbe.y+=20;
+       const event=new Event('touchmove',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientY:window.__touchProbe.y}]});pane.dispatchEvent(event);
+      };
      },point.toString());
+     if(scene==='touch-progress'){
+      const start=await page.evaluate(()=>window.__touchProbe.move());
+      // One finger stays down throughout. Ignore programmatic writes, as
+      // Safari does while its native pan owns the pane; only reader movement
+      // changes the native offset. Newly loaded text must become reachable.
+      for(let step=0;step<30;step++){
+       await page.evaluate(()=>window.__touchProbe.step());await page.waitForTimeout(55);
+      }
+      const end=await page.evaluate(point);
+      writeFileSync(join(evidence,name+'-progress.json'),JSON.stringify({start,end,reads:await page.evaluate(()=>window.__scrollWire.calls)},null,2));
+      assert(Number(end.key.split(':')[0])<=Number(start.key.split(':')[0])-128,
+       'The same held touch must reach earlier text, not park at the local native edge: '+JSON.stringify({start,end}));
+      assert.deepEqual(await page.evaluate(()=>window.__touchProbe.blocked),[],'A touch must progress without forcing a scrollTop write');
+      await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
+      assert.deepEqual(errors,[]);results.push(name+' one held touch continues through successive sparse history pages');continue;
+     }
      if(scene==='touch-groups'){
       const group=view.locator('[data-chat-activity]').first(),old=await group.textContent();
       const before=await page.evaluate(()=>window.__touchProbe.move());
@@ -252,7 +280,8 @@ try{
         previous.style.paddingBottom='20px';
        },before);
        await frame(page);await frame(page);
-       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Reading stays anchored while preceding tools resize before the page response');
+       const resized=await page.evaluate(point,before);
+       assert(Math.abs(resized.top-before.top)<=2,'Reading stays anchored while preceding tools resize before the page response: '+JSON.stringify({before,resized}));
        await page.evaluate(()=>window.__scrollWire.held());
       }
       await until(()=>view.locator('[data-history-key]').count().then(value=>value!==count),'A sparse page joins during a held touch');
