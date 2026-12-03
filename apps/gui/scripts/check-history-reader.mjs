@@ -518,6 +518,85 @@ function fixture(visible = true, watch = true) {
   const reader = historyReader(source, state => changes.push(state), () => canFollow, { schedule: run => { callback = run; return 1; }, cancel: () => { callback = null; } }, watch);
   return { reader, calls, changes, responses, visible: value => { canFollow = value; }, tick: () => { const run = callback; callback = null; run?.(); } };
 }
+test('read-ahead distance grows with motion and IO latency within a bounded number of viewports',()=>{
+ const lead=module.exports.historyPrefetchDistance;
+ assert.equal(lead(700,0,300),1400);
+ assert(lead(700,4,800)>lead(700,4,200));
+ assert.equal(lead(700,100,10000),4200);
+});
+test('opposite adjacent pages remain available while their common middle window is read',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('middle',{more:true}));await start;
+ f.reader.prefetch('older');await flush();f.responses[1].resolve(page('left',{bytes:512*1024}));await flush();
+ f.reader.prefetch('newer');await flush();f.responses[2].resolve(page('right',{bytes:512*1024}));await flush();
+ const count=f.responses.length;
+ await f.reader.older();await f.reader.newer();
+ assert.equal(f.responses.length,count,'Both prepared neighbours are reused');
+ assert(historyEntries(f.changes.at(-1).window).some(entry=>entry.key==='left:0'));
+ assert(historyEntries(f.changes.at(-1).window).some(entry=>entry.key==='right:0'));
+ await f.reader.dispose();
+});
+test('adjacent pages warm outside the rendered window and are admitted without another read',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await start;
+ const window=f.changes.at(-1).window;
+ f.reader.prefetch('older');f.reader.prefetch('older');await flush();
+ assert.equal(f.responses.length,2,'same adjacent request is coalesced');
+ assert.equal(f.changes.at(-1).window,window);
+ assert.equal(f.changes.at(-1).busy,false);
+ assert.equal(f.changes.at(-1).warming,'older');
+ f.responses[1].resolve(page('before'));await flush();
+ assert.equal(f.changes.at(-1).window,window,'warming never appends or evicts a visible row');
+ let admitted=0;await f.reader.older(()=>{admitted++;return true;});
+ assert.equal(f.responses.length,2,'the prepared page is consumed without source IO');
+ assert.equal(admitted,1);
+ assert(historyEntries(f.changes.at(-1).window).some(row=>row.key==='before:0'));
+ await f.reader.dispose();
+});
+test('a reader reaching an unfinished prefetch joins that request and can cancel its late answer',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await start;
+ f.reader.prefetch('older');await flush();
+ const read=f.reader.older(()=>true);await flush();assert.equal(f.responses.length,2);
+ assert.equal(f.changes.at(-1).busy,true);
+ f.reader.pause();const paused=f.changes.at(-1).window;
+ f.responses[1].resolve(page('obsolete'));await read;await flush();
+ assert.equal(f.changes.at(-1).window,paused);
+ assert.equal(f.changes.at(-1).warming,undefined);
+ assert.equal(f.changes.at(-1).busy,false);
+ await f.reader.dispose();
+});
+test('speculative errors stay silent and ordinary reading retries the same source cursor',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await start;
+ f.reader.prefetch('older');await flush();f.responses[1].reject(Error('offline'));await flush();
+ assert.equal(f.changes.at(-1).error,null);
+ f.reader.prefetch('older');await flush();assert.equal(f.responses.length,2,'a failed warm read does not spin');
+ const read=f.reader.older();await flush();assert.equal(f.responses.length,3);
+ assert.deepEqual(f.calls.filter(call=>call[0]==='page').slice(1).map(call=>call[1]),['before:tail','before:tail']);
+ f.responses[2].resolve(page('recovered'));await read;
+ assert.equal(f.changes.at(-1).error,null);await f.reader.dispose();
+});
+test('idle live polling lets a prepared older page finish instead of cancelling slow prefetch',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await start;
+ f.reader.prefetch('older');await flush();f.tick();await flush();
+ assert.equal(f.responses.length,2);
+ assert.equal(f.changes.at(-1).warming,'older');
+ f.responses[1].resolve(page('older'));await flush();
+ f.tick();await flush();assert.equal(f.responses.length,3);
+ f.responses[2].resolve(page('live'));await flush();await f.reader.dispose();
+});
+test('positioned navigation retires a speculative response and its cached neighbours',async()=>{
+ const f=fixture();
+ const start=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await start;
+ f.reader.prefetch('older');await flush();
+ const seek=f.reader.at('another-cut');await flush();
+ f.responses[1].resolve(page('obsolete'));f.responses[2].resolve(page('positioned'));await seek;await flush();
+ assert.deepEqual(historyEntries(f.changes.at(-1).window).map(row=>row.key),['positioned:0']);
+ assert.equal(f.changes.at(-1).warming,undefined);
+ await f.reader.dispose();
+});
 test('a reversal discards an in-flight page and manual forward paging stops after admission', async () => {
   const f = fixture();
   const ready = f.reader.start();

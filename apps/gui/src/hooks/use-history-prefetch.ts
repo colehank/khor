@@ -1,12 +1,15 @@
-import {useEffect,useRef,type RefObject} from 'react';
+import {useEffect,useRef,useState,type RefObject} from 'react';
 import type {HistoryReaderState} from '@/lib/history-reader';
-import {historyEdgeUnchanged,historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS,type HistoryEdge} from '@/lib/history-window';
+import {historyEdgeUnchanged,historyPrefetchDistance,historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS,type HistoryEdge} from '@/lib/history-window';
+type PageDirection = 'older'|'newer';
 type HistoryPosition = {top: number; bottom: number; firstRow?: string; lastRow?: string};
 /** Direction belongs to the reader, not to layout/measurement scroll events.
  * Keep listening during IO so reversing a gesture cannot continue loading in
  * the old direction when that page arrives. Only one source read is admitted. */
-export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:HistoryReaderState|null,load:(preserveLatest:boolean,current:()=>boolean)=>boolean,newer:(current:()=>boolean)=>boolean,readingLatest:RefObject<boolean>,location?:()=>HistoryPosition){
- const current=useRef({state,load,newer,location});current.current={state,load,newer,location};
+export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:HistoryReaderState|null,load:(preserveLatest:boolean,current:()=>boolean)=>boolean,newer:(current:()=>boolean)=>boolean,readingLatest:RefObject<boolean>,location?:()=>HistoryPosition,prefetch?:(direction:PageDirection)=>void){
+ const current=useRef({state,load,newer,location,prefetch});current.current={state,load,newer,location,prefetch};
+ const [blocked,setBlocked]=useState<PageDirection|null>(null);
+ const [waiting,setWaiting]=useState<PageDirection|null>(null);
  const askNow=useRef(()=>{});
  const visit=useRef({seen:new Set<string>(),count:0});
  const armed=useRef(false);
@@ -14,6 +17,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
  useEffect(()=>{
   const element=root.current;if(!element)return;
   let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop;
+  let speed=0,lastInputAt=0;
   type PageLayout = {
     intent: 'up' | 'down'; cursor: string; edge: HistoryEdge; owner: typeof visit.current;
   };
@@ -32,12 +36,18 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   const ask=()=>{
    frame=0;
    const {state,load,newer}=current.current;
-   if(!state?.loaded||state.busy||state.error||element.clientHeight<=0||document.hidden)return;
+   if(!state?.loaded||state.error||element.clientHeight<=0||document.hidden){setBlocked(null);return;}
    // WebKit can defer the physical write during a gesture. Its corrected
    // layout offset prevents a prepend from looking like another visit to 0.
    const position=readPosition();
    const top=Math.max(0,position.top);
    const bottom=Math.max(0,position.bottom);
+   const loading=state.loading??state.warming;
+   const edge=direction.current==='up'&&top<=1&&state.window.older!==null?'older'
+     :direction.current==='down'&&bottom<=1&&!state.window.latest?'newer':null;
+   setBlocked(loading===edge?edge:null);
+   if(state.busy)return;
+   current.current.prefetch?.(direction.current==='down'?'newer':'older');
    // Native JSONL windows can be entirely invisible (tool payloads, ignored
    // updates or incomplete records). Finish the same request for *readable*
    // history even after the gesture ended, without moving the reading line.
@@ -55,7 +65,9 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    // For dense streamed tokens, an entire cache window may be only a few
    // scroll lengths tall. Reserve the middle for reading before a page load
    // can evict content on the opposite edge.
-   const reserve = element.clientHeight * (direction.current === null ? .5 : 2);
+   const velocity=performance.now()-lastInputAt<200?speed:0;
+   const reserve = direction.current === null ? element.clientHeight*.5
+     : historyPrefetchDistance(element.clientHeight,velocity,state.pageLatencyMs??350);
    const lead=historyWindowHasRoom(state.window)?reserve:Math.min(reserve,(top+bottom)/3);
    const fits=element.scrollHeight<=element.clientHeight+1;
    const nearTop=fits||top<=Math.max(1,lead),nearBottom=fits||bottom<=Math.max(1,lead);
@@ -77,7 +89,10 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    if(accepted){armed.current=false;owner.seen.add(cursor);owner.count++;}
   };
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(ask);};askNow.current=schedule;
-  const move=(up:boolean)=>{
+  const move=(up:boolean,distance=element.clientHeight)=>{
+   const now=performance.now(),elapsed=now-lastInputAt;
+   speed=elapsed>0&&elapsed<180 ? speed*.65+Math.abs(distance)/elapsed*.35 : 0;
+   lastInputAt=now;
    const next=up?'up':'down';
    // A response, resize or programmatic anchor correction cannot renew user
    // demand. Input during an in-flight read can still reverse that request.
@@ -86,15 +101,15 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    if(direction.current!==next)visit.current={seen:new Set(),count:0};
    direction.current=next;schedule();
   };
-  const wheel=(event:WheelEvent)=>{if(event.deltaY!==0)move(event.deltaY<0);};
-  const scroll=()=>{if(pointer&&Math.abs(element.scrollTop-lastTop)>.5)move(element.scrollTop<lastTop);lastTop=element.scrollTop;schedule();};
+  const wheel=(event:WheelEvent)=>{if(event.deltaY!==0)move(event.deltaY<0,event.deltaY*(event.deltaMode===2?element.clientHeight:1));};
+  const scroll=()=>{if(pointer&&Math.abs(element.scrollTop-lastTop)>.5)move(element.scrollTop<lastTop,element.scrollTop-lastTop);lastTop=element.scrollTop;schedule();};
   const pointerDown=(event:PointerEvent)=>{pointer=event.pointerType==='mouse'&&event.target===element;lastTop=element.scrollTop;};
   const pointerUp=()=>{pointer=false;};
   const touchStart=(event:TouchEvent)=>{touchY=event.touches.length===1?event.touches[0].clientY:null;};
   const touchMove=(event:TouchEvent)=>{
    if(touchY===null||event.touches.length!==1)return;
    const next=event.touches[0].clientY;
-   if(next!==touchY)move(next>touchY);
+   if(next!==touchY)move(next>touchY,next-touchY);
    touchY=next;
   };
   const key=(event:KeyboardEvent)=>{
@@ -113,8 +128,15 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   return()=>{cancelAnimationFrame(frame);observer.disconnect();askNow.current=()=>{};element.removeEventListener('scroll',scroll);element.removeEventListener('wheel',wheel);element.removeEventListener('pointerdown',pointerDown);document.removeEventListener('pointerup',pointerUp);document.removeEventListener('pointercancel',pointerUp);element.removeEventListener('touchstart',touchStart);element.removeEventListener('touchmove',touchMove);element.removeEventListener('keydown',key);};
  },[root,readingLatest]);
  useEffect(()=>{
-  if(!state){direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};}
+  if(!state){direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};setBlocked(null);}
   askNow.current();
  },[state]);
- return()=>{direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};};
+ useEffect(()=>{
+  if(!blocked){setWaiting(null);return;}
+  const timer=globalThis.setTimeout(()=>setWaiting(blocked),180);
+  return()=>globalThis.clearTimeout(timer);
+ },[blocked]);
+ return {waiting:waiting===blocked?waiting:null,reset:()=>{
+  direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};setBlocked(null);
+ }};
 }

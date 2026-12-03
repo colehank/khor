@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -34,6 +34,8 @@ createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
+ const query=new URLSearchParams(location.search);
+ if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
   if(cmd.startsWith('plugin:event|'))return 0;
   if(cmd==='devices'||cmd==='workspaces')return [];
@@ -72,7 +74,7 @@ function transport(){
   const count=args.binding==='short'?1:args.binding.startsWith('deferred-')?2064:wire.count,at=args.cursor===null?count:Number(args.cursor.split(':')[1]);
   const start=args.newer?at:Math.max(0,at-64),end=args.newer?Math.min(count,at+64):at;
   const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>({
-   key:index+':0',starts_message:args.binding==='short'||args.binding==='complete'||(args.binding!=='paragraph'&&index%7===0),
+   key:index+':0',starts_message:args.binding==='short'||args.binding==='complete'||args.binding==='continuity'||(args.binding!=='paragraph'&&index%7===0),
    record:{start:index*1000,end:(index+1)*1000,item:0,cursor:'row:'+index,missing_start:false,missing_end:false},
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
@@ -140,6 +142,10 @@ function transport(){
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
 // These synthetic sessions have agent output and an authoritative empty turn directory.
 const emptyTurnIndex=page=>page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
+// Prepared IO can be held before reader demand joins it. Geometry assertions
+// release the source only once that page belongs to the visible window request.
+const heldPageWanted=page=>page.evaluate(()=>!!window.__scrollWire.held
+ &&document.querySelector('[data-chat-column]')?.getAttribute('aria-busy')==='true');
 // The transcript may be filling a short viewport after its independent
 // directory arrived. Arm gesture probes only after initial layout settles.
 async function settledTranscript(page){
@@ -196,6 +202,39 @@ try{
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
+    if(scene==='continuity'){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=continuity');
+     const view=page.locator('[data-chat-scroll]');await view.getByText(/^Message 2047/).waitFor();
+     await emptyTurnIndex(page);
+     await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(call=>call.cursor==='page:1984'&&!call.newer)),
+      'The adjacent page starts loading before any reading gesture');
+     await settledTranscript(page);
+     assert.equal(await view.getByText(/^Message 1920/).count(),0,'Warming leaves the transcript unchanged');
+     const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+     await page.evaluate(()=>window.__scrollWire.hold=true);
+     await page.mouse.wheel(0,-box.height*2.5);
+     await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent page warms after the cached page is admitted');
+     assert.equal(await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor==='page:1984'&&!call.newer).length),1,
+      'Consuming the warmed page reuses its source response');
+     await settleWheel(view);
+     assert.equal(await page.locator('[data-history-edge-loading]').count(),0,'Background IO stays quiet while readable content remains');
+     await page.mouse.wheel(0,-100000);await settleWheel(view);
+     const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
+     const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
+     assert.equal(await loading.evaluate(node=>getComputedStyle(node).position),'absolute');
+     assert.equal(await view.evaluate(node=>node.scrollHeight),height,'Loading feedback never adds a transcript row');
+     assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Showing the loading indicator preserves the reading line');
+     await page.screenshot({path:join(evidence,name+'-waiting.png')});
+     await page.mouse.wheel(0,100);await loading.waitFor({state:'detached'});await settleWheel(view);
+     assert(await page.evaluate(()=>!!window.__scrollWire.held),'Leaving the edge hides feedback while its IO remains pending');
+     await page.mouse.wheel(0,-100000);await settleWheel(view);await loading.waitFor();
+     await page.evaluate(()=>window.__scrollWire.held());
+     await loading.waitFor({state:'detached'});await settleWheel(view);
+     assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'The awaited page joins without moving the settled reading line');
+     assert.deepEqual(errors,[]);
+     results.push(name+' adjacent cache avoids duplicate reads and slow edges report progress without layout movement');
+     continue;
+    }
     if(scene==='deferred'){
      for(const kind of ['empty','visible','empty-flow','visible-flow','proven','proven-flow']){
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=deferred-'+kind);
@@ -287,17 +326,18 @@ try{
      assert.equal(gapAnchor.key,'1986','Measure the next paragraph when the reading line falls in row padding');
      assert.equal((await page.evaluate(point,gapAnchor)).top,gapAnchor.top);
      const open=async(blankPages,delay)=>{
-      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete');
+      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=complete&history-delay='+delay+'&history-empty='+blankPages);
       await emptyTurnIndex(page);
       const view=page.locator('[data-chat-scroll]');
-      await settledTranscript(page);
+      await until(()=>view.evaluate(el=>el.textContent.includes('Message 2047')),'Initial tail arrives before its adjacent page');
       await until(()=>view.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),'Initial tail settles');
-      await page.evaluate(({blankPages,delay})=>{window.__scrollWire.slow={blankPages,delay,requests:[]};},{blankPages,delay});
+      await settleWheel(view);
       const box=await view.boundingBox();
       await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
       return view;
      };
      const scroll=await open(0,450),box=await scroll.boundingBox();
+     const gestureStarted=await page.evaluate(()=>performance.now());
      const samples=[];
      for(let gesture=0;gesture<28;gesture++){
       await page.mouse.wheel(0,-box.height/7);
@@ -320,9 +360,10 @@ try{
      const reads=await page.evaluate(()=>window.__scrollWire.slow.requests);
      const after=await page.evaluate(point,before);
      writeFileSync(join(evidence,name+'-sparse.json'),JSON.stringify({before,after,reads},null,2));
-     assert(first.top>=first.viewport,'LATE_PAGE: only '+first.top+' px left in a '+first.viewport+' px viewport');
-     assert(beforeResponse.length>0&&beforeResponse.every(frame=>frame.top>1),'REACHED_TEMPORARY_TOP before an older page arrived');
-     assert.equal(reads.length,3,'SPARSE_EDGE: finish one gesture across empty and non-rendered pages, then stop');
+     assert(first.at<gestureStarted||first.top>=first.viewport,'LATE_PAGE: only '+first.top+' px left in a '+first.viewport+' px viewport');
+     assert((beforeResponse.length>0||first.at+450<gestureStarted)&&beforeResponse.every(frame=>frame.top>1),
+      'REACHED_TEMPORARY_TOP before an older page arrived');
+     assert.equal(reads.length,4,'SPARSE_EDGE: cross two empty pages, admit one readable page, and warm its neighbour');
      assert(Math.abs(after.top-before.top)<=2,'Sparse history moved the reading line');
      assert.equal(await sparse.locator('[data-history-key]').count()>0,true);
      results.push(name+' one gesture crosses empty windows and keeps the same line when released');
@@ -380,16 +421,16 @@ try{
      await page.evaluate(value=>{window.__scrollWire.boundary=value;},boundary);
     }
     for(let round=0;round<(boundary?96:40);round++){
-     if(boundary&&await page.evaluate(()=>!!window.__scrollWire.held))break;
+     if(boundary&&await heldPageWanted(page))break;
      await page.mouse.wheel(0,-bounds.height);await page.waitForTimeout(120);
      await until(()=>page.evaluate(()=>!!window.__scrollWire.held||!Object.keys(window.__scrollWire.leases).length),'Page IO settles');
     }
     assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
     if(!boundary)await page.evaluate(()=>window.__scrollWire.hold=true);
-    for(let attempt=0;attempt<8&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
+    for(let attempt=0;attempt<8&&!await heldPageWanted(page);attempt++){
      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
     }
-    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Approaching the top automatically holds the next older page');
+    await until(()=>heldPageWanted(page),'Approaching the top joins the held older page');
     await settleWheel(scroll);
     if(scene==='long'){
      // The first visible message starts in the previous wrapper's bottom
@@ -416,16 +457,17 @@ try{
     const calls=await page.evaluate(()=>window.__scrollWire.calls);
     writeFileSync(join(evidence,name+'-anchor.json'),JSON.stringify({before,samples,calls},null,2));
     for(const actual of samples){assert.equal(actual.text,before.text);assert(Math.abs(actual.top-before.top)<=2,'PAGING_JITTER: '+JSON.stringify({before:{key:before.key,top:before.top},after:{key:actual.key,top:actual.top}}));}
-    if(scene==='long')assert.equal(calls.filter(call=>!call.newer).length,earlierReads,'A filled older page answers the pending gesture');
+    if(scene==='long')assert.equal(calls.filter(call=>!call.newer).length,earlierReads+1,
+      'After the visible boundary arrives, only its next adjacent page warms');
     results.push(name+' automatic history paging preserves the visible row across measurement and eviction');
 
     const appended=await page.evaluate(()=>{const wire=window.__scrollWire;wire.count+=4;return wire.count-1;});
     await page.waitForTimeout(800);const reading=await page.evaluate(point,before);assert(Math.abs(reading.top-before.top)<=2,'New output does not pull a historical reader');
     await page.evaluate(()=>window.__scrollWire.holdNewer=true);
-    for(let attempt=0;attempt<96&&!await page.evaluate(()=>!!window.__scrollWire.held);attempt++){
+    for(let attempt=0;attempt<96&&!await heldPageWanted(page);attempt++){
      await page.mouse.wheel(0,bounds.height);await page.waitForTimeout(80);
     }
-    await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'Downward reading automatically requests the next newer page');
+    await until(()=>heldPageWanted(page),'Downward reading joins the held newer page');
     // IO remains held while WebKit finishes the initiating wheel. The oracle
     // describes the line at commit time, exactly as the production reader does.
     await settleWheel(scroll);

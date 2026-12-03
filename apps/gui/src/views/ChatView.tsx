@@ -10,6 +10,7 @@ import {ReadFreshness} from '@/lib/read-freshness';
 import {useConfirmedSetting} from '@/hooks/use-confirmed-setting';
 import {MessageActions} from '@/components/MessageActions';
 import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
+import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
 import { listenNativeDragDrop } from "@/lib/native-events";
 import { awaitChatDraftReceipt, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
@@ -915,6 +916,7 @@ export function ChatView({
       setHistoryBinding({ id, binding: readBinding });
       const source = historyApi(id, readBinding);
       let previousPages: HistoryReaderState['window']['pages'] | null = null;
+      let previousBusy = false;
       const element = scroller.current;
       const style = element ? getComputedStyle(element) : null;
       // Padding remains even when flex has no space for readable content.
@@ -923,6 +925,8 @@ export function ChatView({
         ? Math.max(0, element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) : 0;
       const view = historyReader(source, state => {
         if (stopped || disposed) return;
+        const wasBusy = previousBusy;
+        previousBusy = state.busy;
         setHistory(state); setLoaded(state.loaded);
         if (previousPages !== state.window.pages) {
           previousPages = state.window.pages;
@@ -933,7 +937,7 @@ export function ChatView({
             historyAnchor.current = null;resumeReading.current=null;readingPlaces.delete(readingKey(id,readBinding));
             setHistoryEpoch(epoch => epoch + 1); setOpen(new Set()); toBottom();
           }
-        } else if (!state.busy) historyAnchor.current = null;
+        } else if (wasBusy && !state.busy) historyAnchor.current = null;
       }, state => !document.hidden && contentHeight > 0 && (readingLatest.current
         ||state.window.latest&&historyWindowHasRoom(state.window)), {
         schedule: (run, delay) => window.setTimeout(run, delay), cancel: timer => window.clearTimeout(timer),
@@ -1348,14 +1352,14 @@ export function ChatView({
 
   // A short positioned page can expose both edges. Let the selected bubble
   // arrive and finish its highlight before either edge requests another page.
-  const resetHistoryPrefetch = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
+  const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
       const pane = scroller.current;
       const position = virtualRows.flow && pane
         ? {top: pane.scrollTop, bottom: pane.scrollHeight - pane.clientHeight - pane.scrollTop}
         : {top: virtualRows.virtualizer.scrollOffset ?? pane?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
       return {...position, firstRow: timeline[0]?.key, lastRow: timeline.at(-1)?.key};
-    });
+    },direction=>historyView.current?.prefetch(direction));
 
   const latestBody = useMemo(() => history
     ? latestHistoryBody(paint.past, historyEntries(history.window)) : null, [paint.past, history?.window]);
@@ -1969,6 +1973,13 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
+      {historyEdgeLoading && <div data-history-edge-loading={historyEdgeLoading}
+        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-in':'bottom-in'}`}>
+        <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
+          <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
+          {historyEdgeLoading==='older'?gui.history_loading_older:gui.history_loading_newer}
+        </span>
+      </div>}
       {sourceBinding && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}

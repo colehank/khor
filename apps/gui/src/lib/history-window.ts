@@ -13,6 +13,10 @@ export type HistoryWindow = {
 };
 export const EMPTY_HISTORY_WINDOW: HistoryWindow = { pages: [], older: null, newer: null, latest: true };
 export type HistoryEdge = {row?: string; distance: number; height: number};
+/** Cover ordinary reading by two viewports, extending for fast gestures and slow IO. */
+export function historyPrefetchDistance(viewport:number, speed:number, latency:number) {
+  return Math.min(viewport * 6, Math.max(viewport * 2, speed * (Math.max(150,latency) + 150)));
+}
 /** A new boundary row answers the pending gesture even while TanStack's
  * measured offset still describes the old layout. Geometry also detects
  * extra text in a previously visible row. */
