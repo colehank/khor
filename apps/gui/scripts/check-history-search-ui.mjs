@@ -376,6 +376,8 @@ try {
   for(const lateInput of rangeCapOnly?[]:[false,true]){
     await page.evaluate(lateInput=>{
       window.__historyWire.mode=lateInput?'anchor-newer-input':'anchor-text-point';
+      // Capture the source before the adjacent-page buffer can prepare it.
+      window.__historyWire.holdOlder=true;
       window.__probe.hide(false);window.__probe.change(lateInput?'bind-anchor-late':'bind-anchor-point');window.__probe.show(true);
     },lateInput);
     await page.locator('[data-history-key]').filter({hasText:'Retained contribution word0'}).waitFor();
@@ -384,7 +386,6 @@ try {
     await until(()=>scroll.evaluate(node=>node.scrollTop>550 && Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<3),'initial long source is settled at latest');
     const bounds=await scroll.boundingBox();assert(bounds);
     await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
-    await page.evaluate(()=>{window.__historyWire.holdOlder=true;});
     const initialTop=await scroll.evaluate(node=>node.scrollTop);
     await page.mouse.wheel(0,Math.min(300,bounds.height/2-24)-initialTop);await page.waitForTimeout(80);
     await until(()=>page.evaluate(()=>!!window.__historyWire.held),'approaching the upper edge automatically captures the older read');
@@ -418,7 +419,7 @@ try {
   }
   // Fill the real 512-entry window first; the next older page evicts the
   // newer tail, while source entry128 and its exact visible text point remain.
-  await page.evaluate(()=>{window.__historyWire.mode='anchor-cap-eviction';window.__probe.change('bind-cap-anchor');window.__probe.show(true);});
+  await page.evaluate(()=>{window.__historyWire.mode='anchor-cap-eviction';window.__historyWire.holdOlder=true;window.__probe.change('bind-cap-anchor');window.__probe.show(true);});
   await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry512 '}).waitFor();
   const capScroll=page.locator('[data-chat-scroll]'),capBounds=await capScroll.boundingBox();assert(capBounds);
   await page.mouse.move(capBounds.x+capBounds.width/2,capBounds.y+capBounds.height/2);
@@ -437,7 +438,6 @@ try {
       return range.getClientRects()[0].top-view.getBoundingClientRect().top;}
     throw new Error('retained cap contribution has no text range');
   });
-  await page.evaluate(()=>{window.__historyWire.holdOlder=true;});
   await page.mouse.wheel(0,delta);await page.waitForTimeout(100);
   await until(()=>page.evaluate(()=>!!window.__historyWire.held),'capped older prepend has a real held read');
   const capPoint=await page.evaluate(textPoint);
