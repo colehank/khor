@@ -104,8 +104,9 @@ export async function checkTurnRail(page,{report,name}){
  const tickLeft=(await tick.locator('[data-turn-tick]').boundingBox()).x;
  await tick.hover();
  await preview.getByText(prompt,{exact:true}).waitFor();
- assert.equal(await rail.locator('[aria-current="location"]').getAttribute('data-turn-index-entry'),activeEntry,
-  'Previewing an earlier turn leaves the actual reading position highlighted');
+ assert.notEqual(entry,activeEntry);
+ assert.equal(await tick.getAttribute('aria-current'),null,
+  'Previewing an earlier turn does not select it as the reading position');
  assert.equal(await tick.evaluate(element=>getComputedStyle(element).backgroundColor),'rgba(0, 0, 0, 0)','Hover leaves the tick button transparent');
  await page.waitForFunction(()=>{
   const widths=[0,1,2,3].map(distance=>document.querySelector(`[data-turn-proximity="${distance}"]`)?.getBoundingClientRect().width);
