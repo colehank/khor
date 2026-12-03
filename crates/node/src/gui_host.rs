@@ -1704,9 +1704,9 @@ HostCompletion::Control { who, token, operation, result, .. } => {
 match event {
                     Some(khor_acp::Event::Note(n)) => {
                         if n.session_id!=*handle.session() { break Some("ACP update belongs to another session".into()); }
-                        // Load is a full new base; Resume is not a replay.
-                        // Both still own every notification actually received.
-                        if let Err(why)=journal.note(&n) { break Some(why); }
+                        // ACP notices belong only to attached clients, never to replayed history.
+                        if !matches!(n.update, SessionUpdate::Notice(_))
+                            && let Err(why)=journal.note(&n) { break Some(why); }
                         let json = serde_json::to_string(&n).unwrap_or_default();
                         if matches!(n.update, SessionUpdate::AvailableCommandsUpdate(_)) {
                             commands = Some(json.clone());

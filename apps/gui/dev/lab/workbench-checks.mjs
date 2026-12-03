@@ -19,8 +19,14 @@ export async function checkWorkbench(browser,{port,report,engine,name='workbench
   if(onDraft){await onDraft(frame);assert.equal(await frame.locator('html').evaluate(()=>window.__workbenchDocument),'same-App');assert.equal(await frame.locator('[data-composer-text]').inputValue(),'保留真实 App 草稿');}
   await page.getByRole('tab',{name:/Controls/}).click();
   const opacity=page.getByRole('row').filter({hasText:'Desktop 不透明度'}).locator('input[type=range]');
-  await opacity.focus();await opacity.press('End');for(let i=0;i<7;i++)await opacity.press('ArrowLeft');
-  await frame.locator('html').evaluate(()=>new Promise(resolve=>setTimeout(resolve,100)));
+  await opacity.focus();await opacity.press('End');
+  // Controls and the nested App acknowledge changes on separate event loops.
+  // Drive the next keyboard step after both have applied the preceding value.
+  const applied=async value=>{
+   await frame.locator(`html[data-lab-environment*='"opacity":${value}']`).waitFor();
+  };
+  await applied(100);
+  for(let value=95;value>=65;value-=5){await opacity.press('ArrowLeft');await applied(value);}
   assert.equal(await frame.locator('html').evaluate(el=>el.style.getPropertyValue('--window-opacity')),'65%');
   assert.equal(await frame.locator('[data-composer-text]').inputValue(),'保留真实 App 草稿');
   await page.screenshot({path:path.join(report,name+'-desktop-glass.png')});

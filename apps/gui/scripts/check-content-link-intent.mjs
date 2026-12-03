@@ -39,4 +39,15 @@ await test('web system handoff never calls an opener on its server',async()=>{co
 await test('web file URI handoff preserves authority and drive without reinterpretation',async()=>{const calls=[];globalThis.window={open:(...args)=>calls.push(args)};for(const uri of ['file://server/share/a.txt','file:///C:/Work/a%20b.txt'])await openSystemFileUri(uri);assert.deepEqual(calls.map(c=>c[0]),['file://server/share/a.txt','file:///C:/Work/a%20b.txt']);});
 await test('non-page protocols retain the existing URL constraint',async()=>{const calls=[];globalThis.window={open:(...args)=>calls.push(args)};await assert.rejects(openSystemUrl('mailto:someone@example.com'));assert.deepEqual(calls,[]);const f=render('url');await f.redraw({href:'mailto:someone@example.com'}).props.onClick({});assert.deepEqual(f.calls,[]);});
 await test('native OSC8 file handoff passes the original URI to the client opener',async()=>{const nativeCode=(await build({entryPoints:['src/lib/client-opener.ts'],bundle:true,write:false,format:'esm',plugins:[{name:'native-client-fixture',setup(b){b.onResolve({filter:/^@\/api$/},()=>({path:'api',namespace:'native'}));b.onLoad({filter:/.*/,namespace:'native'},()=>({contents:'export const inApp=true;export const launchOn=()=>{throw Error("path rewrite used")};export const openLink=uri=>globalThis.nativeFileCalls.push(uri);'}));}}]})).outputFiles[0].text;const native=await import('data:text/javascript;base64,'+Buffer.from(nativeCode).toString('base64'));globalThis.nativeFileCalls=[];for(const uri of ['file://server/share/a.txt','file:///C:/Work/a%20b.txt'])await native.openSystemFileUri(uri);assert.deepEqual(globalThis.nativeFileCalls,['file://server/share/a.txt','file:///C:/Work/a%20b.txt']);delete globalThis.nativeFileCalls;});
+if(!legacy) await test('long plain words still allow following file links in a bounded scan',async()=>{
+ const source=await build({entryPoints:['src/lib/paths.ts'],bundle:true,platform:'node',format:'cjs',write:false});
+ // A regression must time out this child, not freeze the entire test process.
+ const probe=source.outputFiles[0].text+`
+   const assert=require('node:assert/strict');
+   const token='hi'.repeat(1500000);
+   assert.deepEqual(module.exports.pathsIn(token),[]);
+   assert.deepEqual(module.exports.pathsIn(token+' and @/tmp/file:42'),[{index:token.length+6,written:'/tmp/file:42'}]);
+ `;
+ execFileSync(process.execPath,['-e',probe],{timeout:10000});
+});
 console.log(JSON.stringify({legacy,passed:results.filter(t=>t.pass).length,total:results.length,results},null,2));assert(results.every(t=>t.pass),'content link intent regressions');

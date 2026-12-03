@@ -196,8 +196,10 @@ pub fn lines_of(text: &str) -> Vec<Line> {
                 who: "tool-result",
                 text: result_line(&block),
             },
-            // Only claude's rich `Content` blocks, which DSH never makes.
-            Utterance::Content { .. } => continue,
+            // DSH does not produce Claude media blocks or Codex compaction items.
+            Utterance::Content { .. } | Utterance::Compaction(_) | Utterance::Diagnostic { .. } => {
+                continue;
+            }
         };
         out.push(Line {
             who: line.who,

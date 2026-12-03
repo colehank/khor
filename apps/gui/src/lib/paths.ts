@@ -21,9 +21,13 @@ export const PATH = /(?:\.\/|~\/|\/)?(?:[\w.@+-]+\/)+[\w.@+-]+(?::\d+)?/g;
     relative path under whatever directory the text was resolved in. */
 export function pathsIn(text: string): { index: number; written: string }[] {
   const out: { index: number; written: string }[] = [];
-  const find = new RegExp(PATH.source, "g");
+  if (!text.includes("/")) return out;
+  // Consume a whole ordinary word on a miss. Restarting the path pattern
+  // at every character of a long identifier makes a paragraph quadratic.
+  const find = new RegExp(`(${PATH.source})|[\\w.@+-]+`, "g");
   let hit: RegExpExecArray | null;
   while ((hit = find.exec(text)) !== null) {
+    if (!hit[1]) continue;
     const marked = /^@(?:\/|~\/)/.test(hit[0]);
     out.push({ index: hit.index + (marked ? 1 : 0), written: marked ? hit[0].slice(1) : hit[0] });
   }

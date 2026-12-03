@@ -829,6 +829,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run preview-refresh`：`node scripts/check-preview-refresh.mjs`。
 - `npm run directory-watch-consumers`：`node scripts/check-directory-watch-consumers.mjs`。
 - `npm run history-search-ui`：`node scripts/check-history-search-ui.mjs`。
+- `HISTORY_SCROLL_UI_EVIDENCE=<私有验收目录> npm run history-scroll-ui`：正式 ChatView、分页读取与 TanStack 动态测量；Chromium / WebKit、宽窄屏分别检查分组回答和整条回答跨页，覆盖连续双向分页跨过缓存淘汰、逐帧文字锚点、真正末尾的流式跟随和视口缩高。只模拟有界历史 IO，不宣称替代 iPhone 原生键盘与触摸验收。
 - `npm run history-reader`：`node scripts/check-history-reader.mjs`。
 - `npm run page-loading-hook`：`node scripts/check-page-loading-hook.mjs`。
 - `npm run attachment-view`：`node scripts/check-attachment-view.mjs`。

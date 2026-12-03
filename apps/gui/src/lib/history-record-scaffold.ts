@@ -1,3 +1,5 @@
+import {HistoryPreviewLimit} from './history-record-error';
+
 /** Private giant-history-record preparation. This preserves one JSON record's
  * structure and short string prefixes for the existing source parser. It
  * never decides which fields are message bodies: paintHistory does that. */
@@ -48,7 +50,7 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
 
   const append = (text: string) => {
     encodedBytes += encoder.encode(text).length;
-    if (encodedBytes > SCAFFOLD_BYTES) throw new Error('history record structure exceeds its scaffold budget');
+    if (encodedBytes > SCAFFOLD_BYTES) throw new HistoryPreviewLimit('history record structure exceeds its scaffold budget');
     if (piece.length + text.length > 4096) { parts.push(piece); piece = ''; }
     piece += text;
   };
@@ -70,11 +72,11 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
     const value = quoted!;
     const size = bytesOf(char);
     value.bytes += size;
-    if (value.key && value.bytes > SCAFFOLD_BYTES) throw new Error('history record key exceeds its scaffold budget');
+    if (value.key && value.bytes > SCAFFOLD_BYTES) throw new HistoryPreviewLimit('history record key exceeds its scaffold budget');
     const escaped = char === '"' || char === '\\' || '\b\t\n\f\r'.includes(char);
     value.quotedBytes += escaped ? 2 : char.charCodeAt(0) < 32 ? 6 : size;
     if (value.key && encodedBytes + value.quotedBytes > SCAFFOLD_BYTES)
-      throw new Error('history record key exceeds its scaffold budget');
+      throw new HistoryPreviewLimit('history record key exceeds its scaffold budget');
     if (value.key || (!value.large && value.bytes <= SHORT_STRING_BYTES)) value.short += char;
     else if (!value.large) { value.large = true; value.short = ''; }
     if (!value.prefixEnded) {
@@ -91,7 +93,7 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
     const value = quoted!;
     if (value.high !== null) throw new Error('unpaired Unicode surrogate in history record');
     if (value.large) {
-      if (strings.length === STRING_RANGES) throw new Error('history record has too many long string ranges');
+      if (strings.length === STRING_RANGES) throw new HistoryPreviewLimit('history record has too many long string ranges');
       const marker = `\ue000${seed}:${strings.length}\"\\\n\ue001`;
       strings.push({ marker, start: value.start, end: offset + 1, prefix: value.prefix });
       append(JSON.stringify(value.prefix + marker));
@@ -149,7 +151,7 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
     if (mode === 'number') {
       if (/^[0-9eE+.\-]$/.test(char)) {
         token += char;
-        if (token.length > SCAFFOLD_BYTES) throw new Error('history record number exceeds its scaffold budget');
+        if (token.length > SCAFFOLD_BYTES) throw new HistoryPreviewLimit('history record number exceeds its scaffold budget');
         return;
       }
       closeNumber();
@@ -173,7 +175,7 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
     }
     if (char === '{' || char === '[') {
       if (!needsValue()) throw new Error('unexpected container in history record');
-      if (stack.length === 128) throw new Error('history record nesting exceeds its scaffold budget');
+      if (stack.length === 128) throw new HistoryPreviewLimit('history record nesting exceeds its scaffold budget');
       append(char);
       stack.push(char === '{' ? { kind: 'object', state: 'keyOrEnd' } : { kind: 'array', state: 'valueOrEnd' });
       return;

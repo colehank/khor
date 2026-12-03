@@ -900,12 +900,23 @@ pub fn replayed(u: crate::adaptor::claude::Utterance) -> Option<SessionUpdate> {
         Utterance::User(t) => Some(SessionUpdate::UserMessageChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new(t)),
         ))),
-        Utterance::Agent(t) => Some(SessionUpdate::AgentMessageChunk(ContentChunk::new(
-            ContentBlock::Text(TextContent::new(t)),
-        ))),
+        // ACP notices are live-only. The portable session/load path can
+        // retain a native recording's public diagnostic as a text message.
+        Utterance::Agent(t) | Utterance::Diagnostic { text: t, .. } => {
+            Some(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text(TextContent::new(t)),
+            )))
+        }
         Utterance::Thought(t) => Some(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new(t)),
         ))),
+        Utterance::Compaction(id) => {
+            use agent_client_protocol::schema::v1::{CompactionStatus, CompactionUpdate};
+            Some(SessionUpdate::CompactionUpdate(CompactionUpdate::new(
+                id,
+                CompactionStatus::Completed,
+            )))
+        }
         Utterance::Content { user, block } => {
             let content = serde_json::from_value::<ContentBlock>(block).ok()?;
             Some(if user {

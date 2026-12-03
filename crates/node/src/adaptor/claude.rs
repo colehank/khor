@@ -694,6 +694,8 @@ fn said_in(bytes: &[u8], parse: fn(&str) -> Vec<Utterance>) -> Option<String> {
             // preview line should say what was *said*, and skipping back to
             // the newest real sentence reads better than "Read".
             Utterance::Thought(_)
+            | Utterance::Compaction(_)
+            | Utterance::Diagnostic { .. }
             | Utterance::Tool(_)
             | Utterance::ToolDone(_)
             | Utterance::Content { .. } => None,
@@ -725,12 +727,26 @@ pub struct Follow {
     pub following: bool,
 }
 
+/// Severity of a public diagnostic recorded by the native provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+}
+
 /// One utterance of a recorded conversation, in speaking order.
 #[derive(Debug, PartialEq)]
 pub enum Utterance {
     User(String),
     Agent(String),
     Thought(String),
+    /// A completed context compaction with the provider's stable identifier.
+    Compaction(String),
+    Diagnostic {
+        severity: DiagnosticSeverity,
+        text: String,
+    },
     Content {
         user: bool,
         block: serde_json::Value,

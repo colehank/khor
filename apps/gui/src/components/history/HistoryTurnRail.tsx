@@ -12,6 +12,7 @@ import { EMPTY_HISTORY_WINDOW, historyEntries, historyReferences, receiveHistory
 
 const TICK_HEIGHT = 24;
 const RAIL_HEIGHT_PERCENT = 55;
+const railWidth = "w-6 shrink-0 md:w-[calc(var(--ctl-md)+var(--gap-in))]";
 
 function turnPage(page: HistoryPage) {
   const window = receiveHistoryPage(EMPTY_HISTORY_WINDOW, page, "tail");
@@ -44,7 +45,6 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [visibleTurns, setVisibleTurns] = useState(0);
-  const [prefillStalled, setPrefillStalled] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [pointerTurn, setPointerTurn] = useState<string | null>(null);
   const [remote, setRemote] = useState<ReturnType<typeof historyTurns>[number] | null>(null);
@@ -53,6 +53,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const favoriteToggle = useRef<HTMLButtonElement>(null);
   const previewSave = useRef<HTMLButtonElement>(null);
   const previewAnchor = useRef<HTMLButtonElement>(null);
+  const touchPreview = useRef<string | null>(null);
   const source = useRef<ReturnType<typeof historyApi> | null>(null);
   const loadingOlder = useRef(false);
 
@@ -75,8 +76,8 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   // The rail follows the live edge separately from the reading pane. A
   // jump to an old bookmark should not replace the index with that window.
   useLayoutEffect(() => {
-    if (!current.length) return;
     if (window.latest) setBaseOlder(window.older);
+    if (!current.length) return;
     setIndexed(previous => {
       if (!previous.length) return current;
       if (!window.latest) return previous;
@@ -198,8 +199,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
           const known = new Set(previous.map(turn => turn.entry));
           return [...added.filter(turn => !known.has(turn.entry)), ...previous];
         });
-        setPrefillStalled(false);
-      } else if (prefill) setPrefillStalled(true);
+      }
       setScannedOlder(cursor);
     } catch {
       if (reader === source.current) setFailed(true);
@@ -209,9 +209,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     }
   }, [older, indexed, favoritesOnly, dismiss]);
   useEffect(() => {
-    if (older !== null && !favoritesOnly && !busy && !failed && !prefillStalled && visibleTurns > indexed.length)
+    // A transcript may have many consecutive pages between two user turns.
+    // Yield between batches, then resume from the cursor even when none had a prompt.
+    if (older !== null && !favoritesOnly && !busy && !failed && visibleTurns > indexed.length)
       void loadOlder(visibleTurns - indexed.length, true);
-  }, [older, favoritesOnly, busy, failed, prefillStalled, visibleTurns, indexed.length, loadOlder]);
+  }, [older, favoritesOnly, busy, failed, visibleTurns, indexed.length, loadOlder]);
   const step = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-index]");
@@ -223,11 +225,14 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     if (next < 0 || (event.key === "Home" && index === 0)) void loadOlder();
     rows.setFocus({ index: Math.max(0, Math.min(next, locations.length - 1)), selector: "[data-turn-index-entry]", last: false });
   };
-  if (!indexed.length && !older && !favorites.length) return null;
+  // Keep the reading column the same width if a tool-only archive has no
+  // prompts. Removing the gutter here rewraps a paragraph under the pointer.
+  if (!indexed.length && !older && !favorites.length)
+    return <div aria-hidden="true" data-band-aside data-turn-index-empty className={railWidth}/>;
 
-  return <nav data-chat-turn-index aria-label={gui.history_turn_index}
-    className="hidden w-[calc(var(--ctl-md)+var(--gap-in))] shrink-0 flex-col justify-center gap-xxs py-in md:flex">
-    <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-ctl-md self-start px-0"
+  return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
+    className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
+    <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-full self-start px-0 md:w-ctl-md"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}
       data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }}>
       <IconBookmark marked={favoritesOnly}/>
@@ -237,7 +242,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     </span>}
     <div data-turn-index-scroll aria-busy={busy} className="min-h-ctl-sm w-full overflow-y-auto overscroll-contain"
       style={{ maxHeight: `${RAIL_HEIGHT_PERCENT}%` }}
-      onScroll={event => markEdges(event.currentTarget)}
+      onScroll={event => {
+        const rail = event.currentTarget;
+        markEdges(rail);
+        if (rail.scrollTop <= 1 && rail.scrollHeight > rail.clientHeight) void loadOlder();
+      }}
       onWheel={event => {
         event.stopPropagation();
         if (event.deltaY < 0 && event.currentTarget.scrollTop <= event.currentTarget.clientHeight / 2) void loadOlder();
@@ -272,9 +281,17 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
                 setPointerTurn(current => current === turn.entry ? null : current);
                 leave();
               }}
+              onPointerDown={event => {
+                if (event.pointerType !== "mouse") touchPreview.current = open === turn.entry ? null : turn.entry;
+              }}
               onFocus={() => reveal(turn.entry)} onBlur={leave}
-              onKeyDown={trigger} onClick={() => jump(turn)}>
-              <span aria-hidden className="grid w-ctl-md flex-none place-items-center">
+              onKeyDown={trigger} onClick={() => {
+                if (touchPreview.current === turn.entry) {
+                  touchPreview.current = null;
+                  reveal(turn.entry);
+                } else jump(turn);
+              }}>
+              <span aria-hidden className="grid w-full flex-none place-items-center md:w-ctl-md">
                 <span className="flex w-2.5 items-center">
                   <span data-turn-tick={pinned ? "bookmark" : nearBookmark ? "neighbor" : "normal"}
                     data-turn-proximity={distance <= 3 ? distance : undefined}

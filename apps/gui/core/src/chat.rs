@@ -19,8 +19,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod history_seek;
 #[path = "chat_send.rs"]
 mod send;
+pub use history_seek::history_seek;
 use send::{Sending, Stage, StopAction, StopSignal, StopWriter};
 
 use khor_node::gui_host::{Choice, GuiNote, GuiOp, write_op_guarded};
@@ -36,6 +38,12 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatFrame {
+    /// Public diagnostic in a native provider's recorded history.
+    Diagnostic {
+        #[ts(type = r#""error" | "warning""#)]
+        severity: khor_node::adaptor::claude::DiagnosticSeverity,
+        text: String,
+    },
     PromptRecorded {
         turn: String,
         token: String,
@@ -1218,6 +1226,10 @@ pub async fn session_content(
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryPage {
+    /// Byte length of the source observation used for this page.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_bytes: Option<u64>,
     pub entries: Vec<HistoryEntry>,
     pub older: Option<String>,
     pub newer: String,
@@ -1344,7 +1356,7 @@ pub async fn history_projection(
             reference.body_projection(&scaffold)?
         } else {
             khor_node::session_content::BodyProjection {
-                updates: Vec::new(),
+                entries: Vec::new(),
                 transforms: Vec::new(),
                 complete: false,
             }
@@ -1386,11 +1398,15 @@ fn body_projection_response(
             .collect(),
         complete: projection.complete,
     };
-    if response.transforms.len() > 128 || encoded_size(&response.transforms)? > 16 * 1024 {
-        return Err("history projection facts exceed their metadata budget".into());
+    if response.transforms.len() > 128
+        || !encoded_size(&response.transforms).is_ok_and(|size| size <= 16 * 1024)
+    {
+        response.transforms.clear();
+        response.complete = false;
+        return Ok(response);
     }
     let mut bytes = encoded_size(&response)?;
-    for (index, update, starts_message) in projection.updates {
+    for (index, body, starts_message) in projection.entries {
         if cancelled() {
             return Err("history request cancelled".into());
         }
@@ -1401,7 +1417,14 @@ fn body_projection_response(
             // A checked byte selection and caller-built scaffold do not prove
             // physical JSONL boundaries; the raw lexer must establish those.
             record: None,
-            frame: ChatFrame::Note { update },
+            frame: match body {
+                khor_node::session_content::ProjectedBody::Note(update) => {
+                    ChatFrame::Note { update }
+                }
+                khor_node::session_content::ProjectedBody::Diagnostic { severity, text } => {
+                    ChatFrame::Diagnostic { severity, text }
+                }
+            },
         };
         let Ok(size) = encoded_size(&entry) else {
             response.complete = false;
@@ -1498,16 +1521,32 @@ pub async fn history_page(
     if cursor.is_some_and(|cursor| cursor.len() > 4096) {
         return Err("history cursor exceeds its byte budget".into());
     }
-    let cursor = cursor
+    let at_start = cursor.is_some_and(|value| value.starts_with(history_seek::FIRST_PAGE));
+    if at_start && newer {
+        return Err("first history page must be opened as a position".into());
+    }
+    let cursor: Option<khor_node::adaptor::transcript_page::Cursor> = cursor
+        .map(|value| {
+            value
+                .strip_prefix(history_seek::FIRST_PAGE)
+                .unwrap_or(value)
+        })
         .map(serde_json::from_str)
         .transpose()
         .map_err(|error| format!("invalid history cursor: {error}"))?;
+    if at_start && !cursor.as_ref().is_some_and(|cursor| cursor.is_file_start()) {
+        return Err("invalid first history page cursor".into());
+    }
     let node = content_node(root, Some(request.clone())).await?;
-    let page = node.content_page(&request, cursor, newer).await?;
+    let page = node
+        .content_page(&request, cursor, newer || at_start)
+        .await?;
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
         request.check()?;
-        let response = history_page_response(&id, page, newer, &|| request.check().is_err())?;
+        let forward = (newer || at_start) && !page.reset;
+        let response =
+            history_page_response(&id, page, forward, at_start, &|| request.check().is_err())?;
         request.check()?;
         Ok::<_, String>((response, request))
     })
@@ -1520,6 +1559,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     id: &str,
     mut page: khor_node::adaptor::transcript_page::Page<T>,
     ascending: bool,
+    at_start: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<HistoryPage, String> {
     let mut entries = Vec::new();
@@ -1549,6 +1589,10 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             }
         );
         let frame = match payload {
+            ContentEvent::Native(khor_node::adaptor::claude::Utterance::Diagnostic {
+                severity,
+                text,
+            }) => Some(ChatFrame::Diagnostic { severity, text }),
             ContentEvent::Native(utterance) => {
                 let Some(update) = khor_node::replayed_update(utterance) else {
                     continue;
@@ -1601,6 +1645,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
                     })
                 }
             }
+            ContentEvent::LiveOnlyNotice => continue,
             ContentEvent::Reference | ContentEvent::LocalUserEcho => None,
         };
         let entry = if let Some(frame) = frame {
@@ -1658,7 +1703,9 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     if !ascending {
         entries.reverse();
     }
-    let older = if let Some(position) = &first_position {
+    let older = if at_start && !page.reset {
+        None
+    } else if let Some(position) = &first_position {
         if position.start == 0 && position.item == 0 {
             None
         } else {
@@ -1700,7 +1747,9 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     references.extend(expanded_references);
+    let source_bytes = page.newer.source_bytes();
     let mut response = HistoryPage {
+        source_bytes: (source_bytes < (1u64 << 53)).then_some(source_bytes),
         entries,
         older: older
             .map(|cursor| serde_json::to_string(&cursor))
@@ -2251,7 +2300,7 @@ mod bounded_history_response_tests {
                 &|| false,
             )
             .unwrap();
-            history_page_response("session", page, false, &|| false).unwrap()
+            history_page_response("session", page, false, false, &|| false).unwrap()
         }
         fn next(
             &self,
@@ -2268,13 +2317,38 @@ mod bounded_history_response_tests {
                 &|| false,
             )
             .unwrap();
-            history_page_response("session", page, true, &|| false).unwrap()
+            history_page_response("session", page, true, false, &|| false).unwrap()
         }
     }
     impl Drop for RecordFixture {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn over_budget_projection_reports_an_incomplete_body_without_entries() {
+        use khor_node::session_content::{BodyProjection, BodyTransform};
+        let record = HistoryRecordRef {
+            start: 0,
+            end: 100,
+            missing_start: false,
+            missing_end: false,
+            item: None,
+            cursor: "s".into(),
+        };
+        let projection = BodyProjection {
+            entries: Vec::new(),
+            transforms: (0..129)
+                .map(|_| BodyTransform::JsonString {
+                    pointer: "/content".into(),
+                    parsed: true,
+                })
+                .collect(),
+            complete: true,
+        };
+        let result = body_projection_response(record, projection, &|| false).unwrap();
+        assert!(!result.complete && result.entries.is_empty() && result.transforms.is_empty());
     }
 
     #[test]
@@ -2418,7 +2492,7 @@ mod bounded_history_response_tests {
             &|| false,
         )
         .unwrap();
-        let response = history_page_response("alias", page, false, &|| false).unwrap();
+        let response = history_page_response("alias", page, false, false, &|| false).unwrap();
         assert_eq!(response.entries.len(), 3);
         assert!(
             matches!(&response.entries[0].frame,ChatFrame::Note {update} if update["update"]["content"][0]["newText"]=="new")
@@ -2464,7 +2538,7 @@ mod bounded_history_response_tests {
             &|| false,
         )
         .unwrap();
-        let response = history_page_response("view", page, false, &|| false).unwrap();
+        let response = history_page_response("view", page, false, false, &|| false).unwrap();
         assert!(response.entries.is_empty());
         assert_eq!(response.references.len(), 1);
         assert_eq!(

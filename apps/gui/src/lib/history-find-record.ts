@@ -6,6 +6,7 @@ import { paintHistory } from './history-paint';
 import { recordString, prepareEncodedInput, limitedToolOutput } from './history-record-text';
 import type { HistoryProjection } from '@/gen/bindings/HistoryProjection';
 import type { HistoryTextTransform } from '@/gen/bindings/HistoryTextTransform';
+import { HistoryPreviewLimit } from './history-record-error';
 import { recordScaffold, type RecordStringRange } from './history-record-scaffold';
 
 type IO = Pick<ReturnType<typeof historySource>, 'record' | 'project'>;
@@ -79,7 +80,7 @@ function recordReader(io: IO, ref: HistoryRecordRef) {
 /** A single record search is resumable at each hit. No complete raw JSON,
  * decoded body, or unbounded hit list is assembled in the worker. */
 export type RecordTextPart = { who:string; entry: string; part: number; before: string; record: HistoryRecordRef; complete: boolean; text: AsyncIterable<string> };
-export async function projectRecord(ref: HistoryRecordRef, before: string, io: IO) {
+export async function projectRecord(ref: HistoryRecordRef, before: string, io: IO, purpose: 'search' | 'preview' = 'search') {
   if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start
     || utf8.encode(ref.cursor).length > 4096 || utf8.encode(before).length > 4096)
     throw new Error('invalid history search record range');
@@ -89,14 +90,18 @@ export async function projectRecord(ref: HistoryRecordRef, before: string, io: I
     throw new Error('history search projection changed its requested range');
   const record = { ...joined.record, item: ref.item };
   const { read, account } = recordReader(io, record);
+  const unprojectable = (error: unknown) => {
+    if (purpose === 'preview' && error instanceof HistoryPreviewLimit) throw error;
+    return null;
+  };
   const lexer = recordScaffold(ref.start, crypto.randomUUID());
   for (let from = ref.start; from < ref.end;) {
     const bytes = await read(from, ref.end);
-    try { lexer.push(bytes, from); } catch { return null; }
+    try { lexer.push(bytes, from); } catch (error) { return unprojectable(error); }
     from += bytes.length;
   }
   let scaffold: ReturnType<typeof lexer.finish>;
-  try { scaffold = lexer.finish(ref.end); } catch { return null; }
+  try { scaffold = lexer.finish(ref.end); } catch (error) { return unprojectable(error); }
   // Only retain known physical boundaries supplied by the source (or its
   // contiguous-fragment join). Valid JSON alone never proves a JSONL boundary.
   if (!ref.missing_start && !ref.missing_end) {
@@ -108,17 +113,17 @@ export async function projectRecord(ref: HistoryRecordRef, before: string, io: I
     if (!answer) throw new Error('history search projection was cancelled');
     if (answer.record.start !== ref.start || answer.record.end !== ref.end || answer.record.cursor !== record.cursor
       || answer.entries.length > 128 || utf8.encode(JSON.stringify(answer)).length > 512 * 1024
-      || answer.entries.some((entry: HistoryEntry) => entry.frame.kind !== 'note' || !/^projection:\d+$/.test(entry.key))
+      || answer.entries.some((entry: HistoryEntry) => !['note','diagnostic','turn'].includes(entry.frame.kind) || !/^projection:\d+$/.test(entry.key))
       || answer.transforms.length > 128 || utf8.encode(JSON.stringify(answer.transforms)).length > 16 * 1024)
       throw new Error('invalid history search body projection');
     return answer as HistoryProjection;
   };
   let projected = await project(scaffold.json);
   const encoded = projected.transforms.filter((fact: HistoryTextTransform) => fact.kind === 'json_string');
-  if (encoded.length > 1) throw new Error('history projection exceeds its encoded input budget');
+  if (encoded.length > 1) throw new HistoryPreviewLimit('history projection exceeds its encoded input budget');
   if (encoded[0]?.kind === 'json_string' && !encoded[0].parsed) {
     const prepared = await prepareEncodedInput(scaffold, encoded[0].pointer, read, account);
-    if (!prepared.complete) return null;
+    if (!prepared.complete) return unprojectable(new HistoryPreviewLimit('encoded history input exceeds its preview budget'));
     if (prepared.scaffold !== scaffold) {
       const normalized = await project(prepared.scaffold.json);
       // The original parser decides whether an encoded value is accepted

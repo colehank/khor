@@ -315,6 +315,29 @@ input[type="search"]::-webkit-search-decoration {
   display: none;
 }
 
+[data-global-history] { scrollbar-width: none; }
+[data-global-history]::-webkit-scrollbar { display: none; }
+[data-history-scrollbar] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--gap-base);
+  touch-action: none;
+  user-select: none;
+}
+[data-history-thumb] {
+  position: absolute;
+  right: calc(var(--gap-xxs) / 2);
+  width: var(--gap-xxs);
+  min-height: var(--gap-pane);
+  border-radius: var(--radius-full);
+  background-color: var(--scroll-thumb);
+}
+[data-history-scrollbar]:is(:hover, :focus-visible, [data-dragging]) [data-history-thumb] {
+  background-color: var(--scroll-thumb-strong);
+}
+@media (pointer: coarse) {
+  [data-history-scrollbar] { width: var(--gap-pane); }
+}
 [data-turn-index-scroll] {
   scrollbar-width: none;
 }

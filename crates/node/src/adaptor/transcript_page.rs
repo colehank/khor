@@ -26,6 +26,37 @@ impl Cursor {
     pub fn is_for_source(&self, source: &str) -> bool {
         self.source == source
     }
+    pub fn is_file_start(&self) -> bool {
+        self.position.start == 0
+            && self.position.end == 0
+            && self.position.item == 0
+            && self.pending.is_none()
+            && !self.waiting_for_append
+    }
+
+    pub fn source_bytes(&self) -> u64 {
+        self.len
+    }
+
+    /// Reposition inside this exact source observation. The owner validates the
+    /// file identity before serving any bytes, including an empty first-page probe.
+    pub fn seek_range(&self, source: &str, start: u64, end: u64) -> Result<Self, String> {
+        check_cursor(source, Some(self))?;
+        if start > end || end > self.len {
+            return Err("invalid history seek range".into());
+        }
+        Ok(Self {
+            position: Position {
+                start,
+                end,
+                item: 0,
+            },
+            pending: None,
+            waiting_for_append: false,
+            ..self.clone()
+        })
+    }
+
     pub(crate) fn record_range(&self) -> Range<u64> {
         self.position.start..self.position.end
     }
@@ -710,6 +741,20 @@ fn parse_forward<T>(
                 };
                 let text = String::from_utf8_lossy(bytes);
                 let parsed = parse(&text);
+                // A caller may be completing a prefix already published by an
+                // older reader or at the live tail. Even parser-ignored records
+                // have a real JSONL boundary for that explicit selection.
+                if parsed.is_empty()
+                    && range.start == cursor.position.start
+                    && cursor.position.end > range.start
+                    && cursor.position.end < range.end
+                {
+                    references.push(Reference {
+                        range: range.clone(),
+                        missing_start: false,
+                        missing_end: false,
+                    });
+                }
                 let at_ms = if parsed.is_empty() {
                     None
                 } else {
@@ -773,16 +818,21 @@ fn parse_forward<T>(
                 let missing_start = pending
                     .as_ref()
                     .map_or(missing_start, |pending| pending.missing_start);
-                references.push(Reference {
-                    range: start..range.end,
-                    missing_start,
-                    missing_end,
-                });
-                if missing_end
+                let retry_inline = missing_end
                     && pending.is_none()
                     && !missing_start
-                    && range.end - range.start <= transcript_window::INLINE_RECORD_BYTES as u64
-                {
+                    && range.end - range.start <= transcript_window::INLINE_RECORD_BYTES as u64;
+                // A short prefix at the scan limit is re-read from its known
+                // start on the next page. Only the live tail needs a provisional
+                // reference while waiting for its writer to finish the record.
+                if !retry_inline || range.end == observation.len {
+                    references.push(Reference {
+                        range: start..range.end,
+                        missing_start,
+                        missing_end,
+                    });
+                }
+                if retry_inline {
                     newer.position = Position {
                         start,
                         end: start,
@@ -1029,6 +1079,58 @@ mod tests {
         let completed = next(&fixture, &partial.newer);
         assert_eq!(words(&completed), ["two", "three"]);
         assert!(next(&fixture, &completed.newer).events.is_empty());
+    }
+
+    #[test]
+    fn forward_window_retries_an_inline_record_before_publishing_it() {
+        let cut = transcript_window::SCAN_BYTES - 1;
+        let start = cut - 8;
+        for (label, body) in [("ignored", "_"), ("visible", "visible")] {
+            let mut bytes = vec![b' '; start - 1];
+            bytes.push(b'\n');
+            bytes.extend_from_slice(body.as_bytes());
+            bytes.extend_from_slice(&[b' '; 256]);
+            bytes.push(b'\n');
+            let end = bytes.len() as u64;
+            bytes.extend_from_slice(b"after\n");
+            let fixture = Fixture::new(&format!("inline-forward-cut-{label}"), &bytes);
+            let origin = fixture.page(None).origin;
+            let first = next(&fixture, &origin);
+            assert!(first.has_more);
+            assert_eq!(first.newer.position.start, start as u64);
+            assert!(
+                first
+                    .references
+                    .iter()
+                    .all(|r| r.range.start != start as u64)
+            );
+            let second = next(&fixture, &first.newer);
+            if label == "visible" {
+                assert_eq!(words(&second), ["visible", "after"]);
+            } else {
+                assert_eq!(words(&second), ["after"]);
+            }
+            assert!(second.references.is_empty());
+
+            // A window saved by an older GUI, or a writer's incomplete
+            // tail, may already contain the prefix as a real byte selection.
+            let prefix = first
+                .newer
+                .at_record_range("source", start as u64, cut as u64)
+                .unwrap();
+            let resolved = next(&fixture, &prefix);
+            if label == "ignored" {
+                assert_eq!(resolved.references.len(), 1);
+                let proof = &resolved.references[0];
+                assert_eq!(proof.range, start as u64..end);
+                assert!(!proof.missing_start && !proof.missing_end);
+                assert_eq!(words(&resolved), ["after"]);
+            } else {
+                assert!(resolved.references.is_empty());
+                assert_eq!(resolved.events[0].position.start, start as u64);
+                assert_eq!(resolved.events[0].position.end, end);
+            }
+        }
     }
 
     #[test]

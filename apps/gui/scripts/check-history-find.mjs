@@ -58,7 +58,7 @@ const { exportHistoryRecord, exportHistoryToApp, completeHistoryRecord } = expor
 const presentationBuilt=await build({entryPoints:[resolve('src/lib/history-record-presentation.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const presentationModule={exports:{}};
 Function('module','exports',presentationBuilt.outputFiles[0].text)(presentationModule,presentationModule.exports);
-const {presentHistoryRecord,historyRecordSlots}=presentationModule.exports;
+const {presentHistoryRecord,historyRecordSlots,historyRecordFailure}=presentationModule.exports;
 const writerBuilt=await build({entryPoints:[resolve('src/lib/native-file-writer.ts')],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'native-writer-io',setup(build){build.onLoad({filter:/[\\/]src[\\/]api\.ts$/},()=>({contents:['fileExportBegin','fileExportAppend','fileExportFinish','fileHandoffCancel','fileHandoffSave'].map(name=>`export const ${name}=(...args)=>globalThis.__nativeWriterIO.${name}(...args);`).join('\n'),loader:'ts'}));}}]});
 const writerModule={exports:{}};Function('module','exports',writerBuilt.outputFiles[0].text)(writerModule,writerModule.exports);
 const {nativeFileWriter}=writerModule.exports;
@@ -668,7 +668,7 @@ test('raw export finds both physical boundaries without parsing or retaining all
       : cursor === 'basis' ? ref(100, 200, true, true, 'basis') : ref(200, 300, true, false, 'end');
     return {...page([], [piece]), newer: cursor === 'basis' ? 'next' : 'end', has_more: cursor === 'basis'};
   }, project: async (cursor, start, end, scaffold) => {
-    assert.deepEqual([cursor, start, end, scaffold], ['basis', 0, 300, null]);
+    assert.deepEqual([cursor, start, end, scaffold], ['end', 0, 300, null]);
     return { record: ref(0, 300, true, true, 'joined') };
   } };
   const result = await completeHistoryRecord(io, basis, new AbortController().signal);
@@ -676,6 +676,30 @@ test('raw export finds both physical boundaries without parsing or retaining all
   assert.deepEqual([result.start, result.end, result.cursor, result.missing_start, result.missing_end], [0, 300, 'joined', false, false]);
   const malformedButWhole = ref(0, 11, false, false, 'invalid-json');
   assert.equal(await completeHistoryRecord({page: () => { throw new Error('do not parse a known original'); }, project: () => { throw new Error('no body projection'); }}, malformedButWhole, new AbortController().signal), malformedButWhole);
+});
+test('record completion accepts a fragment that became a parsed inline message', async () => {
+  const whole = {start: 100, end: 240, cursor: 'whole', missing_start: false, missing_end: false, item: 0};
+  const parsed = {...text('parsed', 'The complete reply'), record: whole};
+  for (const fragment of [
+    {...whole, end: 160, cursor: 'streaming-prefix', missing_end: true, item: null},
+    {...whole, start: 160, cursor: 'page-suffix', missing_start: true, item: null},
+  ]) {
+    const calls = [];
+    const result = await completeHistoryRecord({
+      page: async (cursor, newer) => {
+        calls.push([cursor, newer]);
+        return {...page([parsed]), references: []};
+      },
+      project: async (_cursor, start, end) => {
+        assert.equal(_cursor, 'whole', 'joining uses the fresh cursor that observed the completed record');
+        assert.deepEqual([start, end], [100, 240]);
+        return {record: whole};
+      },
+    }, fragment, new AbortController().signal);
+    assert.deepEqual([result.start, result.end, result.missing_start, result.missing_end, result.item],
+      [100, 240, false, false, null]);
+    assert.deepEqual(calls, [[fragment.cursor, fragment.missing_end]]);
+  }
 });
 test('raw export rejects reset, unfinished records and cancellation instead of guessing a complete boundary', async () => {
   const basis = {start: 100, end: 200, cursor: 'basis', missing_start: true, missing_end: true, item: null};
@@ -702,6 +726,36 @@ test('valid JSON retains only source-proven physical record boundaries', async (
     await scanner.return();
   }
 });
+test('confirmed bookkeeping records are silent and unsupported projections differ from failed reads',async()=>{
+ const bytes=new TextEncoder().encode('{"type":"compacted","payload":{"message":"state"}}');
+ const ref={cursor:'complete-empty',start:0,end:bytes.length,missing_start:false,missing_end:false,item:null};
+ let known=true;
+ const source={
+  page:async()=>{throw Error('unexpected paging');},
+  record:async(_cursor,from)=>({offset:from,next:null,data:Buffer.from(bytes.subarray(from)).toString('base64')}),
+  project:async()=>({record:ref,complete:known,entries:[],transforms:[]}),
+ };
+ assert.deepEqual(await presentHistoryRecord(source,ref,new AbortController().signal),[]);
+ assert.deepEqual(await presentHistoryRecord(source,{...ref,item:0},new AbortController().signal),[]);
+ const signal=new AbortController().signal;
+ await assert.rejects(presentHistoryRecord({...source,record:async()=>{throw Error('PRIVATE network context');}},ref,signal),
+   error=>historyRecordFailure(error)==='read');
+ const missing={...source,page:async()=>({entries:[],references:[],encoded_bytes:32,has_more:false,newer:'end'})};
+ await assert.rejects(presentHistoryRecord(missing,{...ref,missing_end:true},signal),error=>historyRecordFailure(error)==='partial');
+ const deep=Buffer.from('['.repeat(129)+'0'+']'.repeat(129));
+ const deepRef={...ref,end:deep.length};
+ const nested={...source,project:async()=>({record:deepRef,complete:false,entries:[],transforms:[]}),record:async()=>({offset:0,next:null,data:deep.toString('base64')})};
+ await assert.rejects(presentHistoryRecord(nested,deepRef,signal),error=>historyRecordFailure(error)==='limit');
+ const publicDiagnostic={...source,project:async()=>({record:ref,complete:true,transforms:[],entries:[
+   {key:'projection:0',starts_message:true,record:null,frame:{kind:'diagnostic',severity:'warning',text:'Public warning'}}]})};
+ const [diagnostic]=await presentHistoryRecord(publicDiagnostic,ref,signal);
+ assert.deepEqual([diagnostic.who,diagnostic.text,diagnostic.severity],['sys','Public warning','warning']);
+ await assert.rejects(presentHistoryRecord(publicDiagnostic,{...ref,item:7},signal),error=>historyRecordFailure(error)==='unsupported');
+ const corrupt={...source,record:async()=>({offset:0,next:null,data:Buffer.alloc(bytes.length,123).toString('base64')})};
+ await assert.rejects(presentHistoryRecord(corrupt,ref,signal),error=>historyRecordFailure(error)==='unsupported');
+ known=false;
+ await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal),error=>historyRecordFailure(error)==='unsupported');
+});
 test('semantic original records restore projected image data and text without raw JSON', async()=>{
  const image='abcd'.repeat(20000),message='中文🪷'.repeat(12000);
  const bytes=new TextEncoder().encode(JSON.stringify({image,message}));
@@ -716,7 +770,7 @@ test('semantic original records restore projected image data and text without ra
  const items=await presentHistoryRecord(source,ref,new AbortController().signal);
  assert.equal(items.length,2);assert.equal(items[0].who,'resource');assert.equal(items[0].data,image);
  assert.equal(items[1].text,message);assert(!JSON.stringify(items).includes('khor-record-string'));
- await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal,1024),/预览范围/);
+ await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal,1024),error=>historyRecordFailure(error)==='limit');
  const stopped=new AbortController();stopped.abort();await assert.rejects(presentHistoryRecord(source,ref,stopped.signal),/取消/);
  const slots=historyRecordSlots([{historyRecords:[{record:{...ref,start:0,end:10,item:0}}]},
   {historyRecords:[{record:{...ref,start:100,end:110,item:0}}]},{}],[{...ref,start:10,end:100}]);

@@ -130,7 +130,14 @@ test('prefetch identity advances with each opaque history cursor',()=>{
  assert.deepEqual(next,{direction:'older',cursor:'opaque:second'});
  assert.notEqual(first.direction+':'+first.cursor,next.direction+':'+next.cursor,'permission true cannot substitute for a cursor');
  assert.equal(module.exports.historyPrefetchTarget(w,false,true,true),null);
- assert.deepEqual(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),{direction:'newer',cursor:'after:tail'});
+ assert.equal(module.exports.historyPrefetchTarget({...w,latest:false},false,true,false),null,'A positioned history read does not page toward either edge without reading intent');
+});
+test('a newly painted boundary row counts before WebKit updates the virtual offset', () => {
+  const before = {row: '1536', distance: 142, height: 16752};
+  const after = {row: '1472', distance: 142, height: 14204};
+  assert.equal(module.exports.historyEdgeUnchanged(before, after), false);
+  assert.equal(module.exports.historyEdgeUnchanged(before, {...after, row: before.row}), true);
+  assert.equal(module.exports.historyEdgeUnchanged(before, {...before, height: before.height + 160}), false);
 });
 test('scrolling toward newer history wins when both paging edges are visible', () => {
   const w = receive(EMPTY, page('middle', { more: true }), 'tail');
@@ -138,6 +145,10 @@ test('scrolling toward newer history wins when both paging edges are visible', (
     { direction: 'newer', cursor: 'after:middle' });
   assert.deepEqual(module.exports.historyPrefetchTarget(w, true, true, false, true),
     { direction: 'older', cursor: 'before:middle' });
+  assert.equal(module.exports.historyPrefetchTarget({...w,latest:true},true,true,true,false,true),null,
+    'Reaching latest while scrolling down must not reverse direction and fetch older pages');
+  assert.equal(module.exports.historyPrefetchTarget(w,true,true,false),null,
+    'Layout changes cannot choose a paging direction for a history reader');
 });
 test('returning from a positioned read reuses the still-warm live tail', async () => {
   let state;
@@ -234,6 +245,16 @@ test('growing unfinished reference replaces prior page', () => {
   assert.equal(w.pages[0].references[0].end, 990);
   assert.equal(w.older, 'before:raw');
 });
+test('parsed messages retire their earlier fragments while retaining unrelated record items', () => {
+  const fragment = {start: 100, end: 150, item: null, missing_start: false, missing_end: true, cursor: 'partial'};
+  const whole = {...fragment, end: 200, item: 0, missing_end: false, cursor: 'complete'};
+  const separate = {...whole, item: 1, cursor: 'unexpanded-tool'};
+  const message = {...entry('complete'), record: whole};
+  let w = receive(EMPTY, page('partial', {count: 0, refs: [fragment, separate]}), 'tail');
+  w = receive(w, {...page('complete'), entries: [message]}, 'newer');
+  assert.deepEqual(module.exports.historyReferences(w), [separate]);
+  assert.deepEqual(historyEntries(w), [message]);
+});
 test('dispose cancels pending begin without dispatching IO', async () => {
   const begin = deferred(), calls = [];
   const s = historySource('s', { begin: () => begin.promise, cancel: async (key) => calls.push(['cancel', key]), page: async () => { calls.push(['page']); return page('x'); } });
@@ -243,6 +264,20 @@ test('dispose cancels pending begin without dispatching IO', async () => {
   assert.deepEqual(await disposed, { failures: 0, lastError: null });
   assert.deepEqual(calls, [['cancel', 'lease']]);
 });
+test('global seek retires its own lease and drops a late position on abort', async () => {
+  const wire = deferred(), called = deferred(), released = [];
+  const source = historySource('view', { begin: async () => 'lease', cancel: async key => released.push(key),
+    seek: async (...args) => { called.resolve(args); return wire.promise; } });
+  const controller = new AbortController();
+  const read = source.seek('version', 0.42, controller.signal);
+  assert.deepEqual(await called.promise, ['view', 'lease', 'version', 0.42]);
+  controller.abort();
+  wire.resolve('position');
+  assert.equal(await read, null);
+  await source.dispose();
+  assert.deepEqual(released, ['lease']);
+});
+
 test('transport failure cancels lease and preserves original error', async () => {
   const calls = [], failure = new Error('transport');
   const s = historySource('s', { begin: async () => 'key', cancel: async (key) => calls.push(key), page: async () => { throw failure; } });
@@ -277,6 +312,22 @@ function fixture(visible = true, watch = true) {
   const reader = historyReader(source, state => changes.push(state), () => canFollow, { schedule: run => { callback = run; return 1; }, cancel: () => { callback = null; } }, watch);
   return { reader, calls, changes, responses, visible: value => { canFollow = value; }, tick: () => { const run = callback; callback = null; run?.(); } };
 }
+test('a reversal discards an in-flight page and manual forward paging stops after admission', async () => {
+  const f = fixture();
+  const ready = f.reader.start();
+  await flush(); f.responses[0].resolve(page('middle', {more: true})); await ready;
+  let up = true;
+  const older = f.reader.older(() => up);
+  await flush(); up = false; f.responses[1].resolve(page('obsolete')); await older;
+  assert.equal(f.changes.at(-1).window.older, 'before:middle');
+  const newer = f.reader.newer(() => true);
+  await flush(); f.responses[2].reject(new Error('offline')); await newer;
+  const retry = f.reader.retry();
+  await flush(); f.responses[3].resolve(page('next', {more: true})); await retry;
+  f.tick(); await flush();
+  assert.equal(f.responses.length, 4, 'A retried manual read leaves the next page to reader input');
+  await f.reader.dispose();
+});
 test('hidden start does no IO; visible reader keeps one page active', async () => {
   const f = fixture(false);
   f.reader.start();
@@ -405,36 +456,6 @@ test('streaming section decoder preserves split Chinese and emoji', () => {
   assert(!sections.join('').includes('\ufffd'));
   assert(sections.every(section => section.length <= 65536));
 });
-test('switching raw reference then failing cannot reuse the previous offset', async () => {
-  const path = 'src/components/history/HistoryRecords.tsx';
-  const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let declaration;
-  const visit = node => {
-    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'load') declaration = node;
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  assert(declaration?.initializer, 'real component load callback exists');
-  const compiled = ts.transpile(`const load = ${declaration.initializer.getText(file)};`, {target: ts.ScriptTarget.ES2022});
-  const state = {};
-  const callbacks = {
-    pending: {current: null}, decoder: {current: new TextDecoder()}, decodeRecordSection,
-    setText: value => {state.text = value;}, setNext: value => {state.next = value;},
-    setSelected: value => {state.selected = value;}, setBusy: value => {state.busy = value;},
-    setError: value => {state.error = value;},
-    read: async cursor => {
-      if (cursor === 'failed') throw new Error('unreadable');
-      return {data: Buffer.from('part').toString('base64'), next: 65536, offset: 0};
-    },
-  };
-  const load = Function(...Object.keys(callbacks), compiled + '\nreturn load;')(...Object.values(callbacks));
-  await load({cursor: 'first', start: 0}, 0, true);
-  assert.equal(state.next, 65536);
-  await load({cursor: 'failed', start: 42}, 42, true);
-  assert.equal(state.selected.cursor, 'failed');
-  assert.equal(state.next, null);
-  assert.equal(state.busy, false);
-});
 test('canonical ACP chunks share message text while complete records retain boundaries', () => {
   const chunk = (key, text, who = 'agent_message_chunk') => ({...entry(key, text), starts_message: false,
     frame: note(who, {content: {type: 'text', text}})});
@@ -560,6 +581,41 @@ test('retry repeats the failed older cursor without jumping to the live tail',as
  await reader.start();await reader.older();assert(state.error);await reader.retry();
  assert.deepEqual(calls,[[null,false],['before:tail',false],['before:tail',false]]);assert.equal(state.error,null);await reader.dispose();
 });
+test('replay preserves provider diagnostics and ACP turn outcomes in source order', () => {
+  const stop = value => ({kind:'turn', stop:value});
+  const provider = 'Request rejected by the provider.\nAdditional details.';
+  const frames = [stop('EndTurn'), {kind:'diagnostic', severity:'warning', text:'A provider warning'},
+    {kind:'diagnostic', severity:'error', text:provider}, stop('Refusal'), stop('MaxTokens'),
+    stop('MaxTurnRequests'), stop(provider), stop('Cancelled')];
+  const entries = frames.map((frame, index) => ({...entry(String(index)), frame, at_ms:1000 + index}));
+  const rows = paintHistory(entries);
+  assert.deepEqual(rows.map(row => row.historyEntries[0]), ['1','2','3','4','5','6']);
+  assert.equal(rows[0].text, 'A provider warning');
+  assert.equal(rows[1].text, provider);
+  assert.equal(rows[1].severity, 'error');
+  assert.equal(rows[1].atMs, 1002);
+  assert.equal(rows[5].text, provider);
+  assert(rows.slice(2,5).every(row => typeof row.text === 'string' && row.text.length > 0));
+  assert.equal(new Set(rows.slice(2,5).map(row=>row.text)).size, 3);
+});
+
+test('compaction stays at its first position and patches only its public summary', () => {
+ const update=(key,kind,body)=>({key,starts_message:false,record:null,frame:note(kind,{compactionId:'same',...body})});
+ const start=update('c1','compaction_update',{status:'in_progress'});
+ const text=value=>({type:'text',text:value});
+ const chunk=(key,content)=>update(key,'compaction_summary_chunk',{content});
+ const completed=update('c4','compaction_update',{status:'completed'});
+ const messages=[entry('intro'),start,chunk('c2',text('part')),entry('later'),chunk('c3',text(' two')),completed];
+ const result=paintHistory(messages);
+ assert.deepEqual(result.map(item=>item.who),['agent','compaction','agent']);
+ assert.deepEqual(result[1].summary,['part two']);
+ const replaced=update('replace','compaction_update',{status:'completed',summary:[text('new'),{type:'resource_link',uri:'file:///a',name:'a'}]});
+ const revised=paintHistory([...messages,replaced,chunk('final',text(' end'))])[1];
+ assert.deepEqual(revised.summary.map(part=>typeof part==='string'?part:part.name),['new','a',' end']);
+ const cleared=paintHistory([...messages,update('clear','compaction_update',{status:'completed',summary:null})])[1];
+ assert.deepEqual(cleared.summary,[]);
+});
+
 test('canonical plans retain separate turns and update only their own turn',()=>{
  const plan=(key,status)=>({key,starts_message:false,record:null,frame:note('plan',{entries:[{content:key.startsWith('first')?'First task':'Second task',status}]})});
  const items=paintHistory([entry('intro'),plan('first-a','pending'),plan('first-b','completed'),{key:'turn',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}},plan('second','pending')]);

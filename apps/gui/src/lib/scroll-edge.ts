@@ -74,7 +74,8 @@ function topScroller(under: HTMLElement): HTMLElement | null {
     if (scrolls(at)) return at;
     let next: HTMLElement | null = null;
     for (const c of at.children) {
-      if (!(c instanceof HTMLElement)) continue;
+      // A side rail can share the top edge while scrolling independently.
+      if (!(c instanceof HTMLElement) || c.hasAttribute('data-band-aside')) continue;
       const r = c.getBoundingClientRect();
       if (r.height === 0 || Math.abs(layoutTop(c) - top) > 1) continue;
       // A box kept mounted but hidden is not what stands there: a

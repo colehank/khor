@@ -12,6 +12,13 @@ export type HistoryWindow = {
   latest: boolean;
 };
 export const EMPTY_HISTORY_WINDOW: HistoryWindow = { pages: [], older: null, newer: null, latest: true };
+export type HistoryEdge = {row?: string; distance: number; height: number};
+/** A new boundary row answers the pending gesture even while TanStack's
+ * measured offset still describes the old layout. Geometry also detects
+ * extra text in a previously visible row. */
+export function historyEdgeUnchanged(before: HistoryEdge, after: HistoryEdge): boolean {
+  return before.row === after.row && after.distance <= before.distance + 1 && after.height <= before.height + 1;
+}
 /** Filling a short viewport must not evict the live tail. Reserve one maximum
  * page before speculative reads; an explicit reader gesture can move the window. */
 export function historyWindowHasRoom(window:HistoryWindow){
@@ -25,12 +32,14 @@ export function canPrefetchOlder(window:HistoryWindow,readingLatest:boolean,read
 /** Keep the actual opaque cursor in the prefetch identity. A boolean
  * permission is shared by every older page and would stop after one read. */
 export function historyPrefetchTarget(window:HistoryWindow,nearTop:boolean,nearBottom:boolean,readingLatest:boolean,readerUp=false,readerDown=false){
- if(readerDown&&nearBottom&&!window.latest&&window.newer!==null)
-  return {direction:'newer' as const,cursor:window.newer};
- if(nearTop&&window.older!==null&&canPrefetchOlder(window,readingLatest,readerUp))
+ if(readerDown)return nearBottom&&!window.latest&&window.newer!==null
+  ?{direction:'newer' as const,cursor:window.newer}:null;
+ if(readerUp)return nearTop&&window.older!==null
+  ?{direction:'older' as const,cursor:window.older}:null;
+ // Only the initial live tail fills speculatively. A positioned historical
+ // page can expose both edges; its layout is not a request to leave it.
+ if(readingLatest&&window.latest&&nearTop&&window.older!==null&&historyWindowHasRoom(window))
   return {direction:'older' as const,cursor:window.older};
- if(nearBottom&&!window.latest&&window.newer!==null)
-  return {direction:'newer' as const,cursor:window.newer};
  return null;
 }
 function referenceKey(reference: HistoryRecordRef) { return `${reference.start}:${reference.item ?? 'record'}`; }
@@ -124,5 +133,10 @@ export function historyReferences(window: HistoryWindow): HistoryRecordRef[] {
   for (const page of window.pages)
     for (const reference of page.references)
       references.set(referenceKey(reference), reference);
-  return [...references.values()].sort((a, b) => a.start - b.start);
+  const parsed = historyEntries(window).flatMap(entry => entry.record ? [entry.record] : []);
+  return [...references.values()].filter(reference => !parsed.some(record =>
+    record.missing_start === false && record.missing_end === false
+      && record.start <= reference.start && record.end >= reference.end
+      && (reference.item === null || record.item === reference.item)))
+    .sort((a, b) => a.start - b.start);
 }

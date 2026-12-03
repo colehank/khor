@@ -141,6 +141,7 @@
     "preview-refresh": "node scripts/check-preview-refresh.mjs",
     "directory-watch-consumers": "node scripts/check-directory-watch-consumers.mjs",
     "history-search-ui": "node scripts/check-history-search-ui.mjs",
+    "history-scroll-ui": "node scripts/check-history-scroll-ui.mjs",
     "history-reader": "node scripts/check-history-reader.mjs",
     "page-loading-hook": "node scripts/check-page-loading-hook.mjs",
     "attachment-view": "node scripts/check-attachment-view.mjs",

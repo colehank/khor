@@ -1,4 +1,5 @@
 import {AgentResource} from './resource';
+import {gui} from '@/gen/catalog';
 import {MessageActions} from '@/components/MessageActions';
 import { useMemo, useState, type ReactNode } from "react";
 import { Message, MessageContent } from "@/components/ui/ai/message";
@@ -20,7 +21,23 @@ export function AgentContent({ item, streaming, process = false, active = true, 
   onOpenChange: (open: boolean) => void; onOpenFile: (path: string) => void;
 }) {
   if(item.who==='plan')return <AgentPlan entries={item.entries}/>;
-  if(item.who==='compaction')return <details data-chat-compaction data-compaction-id={item.id} data-compaction-status={item.status} className="rounded-md bg-fill px-row py-in text-callout"><summary>{item.status==='in_progress'?'正在压缩上下文':item.status==='completed'?'上下文已压缩':item.status==='cancelled'?'已取消压缩':item.status==='failed'?'上下文压缩失败':`上下文压缩 · ${item.status}`}</summary>{item.summary&&<Markdown text={item.summary}/>}{item.error&&<p role="alert" className="text-destructive">{item.error}</p>}</details>;
+  if (item.who === 'compaction') {
+    const labels = new Map([
+      ['in_progress', gui.compaction_in_progress], ['completed', gui.compaction_completed],
+      ['cancelled', gui.compaction_cancelled], ['failed', gui.compaction_failed],
+    ]);
+    const label = labels.get(item.status) ?? `${gui.compaction_label} · ${item.status}`;
+    const attributes = {'data-chat-compaction':'', 'data-compaction-id':item.id, 'data-compaction-status':item.status};
+    if (!item.summary.length && !item.error)
+      return <p {...attributes} className="py-in text-callout text-muted-foreground">{label}</p>;
+    return <details {...attributes} className="py-in text-callout">
+      <summary className="text-muted-foreground">{label}</summary>
+      {item.summary.map((part,index) => typeof part === 'string'
+        ? <Markdown key={index} text={part}/>
+        : <AgentResource key={index} item={part} onOpenFile={onOpenFile}/>)}
+      {item.error && <p role="alert" className="text-destructive">{item.error}</p>}
+    </details>;
+  }
   if(item.who==='resource')return <AgentResource item={item} onOpenFile={onOpenFile}/>;
   if (item.who === "thought") return <AgentReasoning text={item.text} isStreaming={streaming} />;
   if (item.who === "tool") return <AgentTool tool={item} active={active} open={open} onOpenChange={onOpenChange} onOpenFile={onOpenFile} />;

@@ -9,24 +9,31 @@ const bottomOf = (el: HTMLDivElement) => Math.max(0, el.scrollHeight - el.client
 const scrollOffset = (el: HTMLDivElement) => Math.max(0, Math.min(el.scrollTop, bottomOf(el)));
 const atBottom = (el: HTMLDivElement) => bottomOf(el) - scrollOffset(el) <= BOTTOM_TOLERANCE;
 
-/** One scroll owner for streaming, disclosures, and viewport changes.
+/** Reader intent, end-follow policy, disclosures and viewport changes.
+ * TanStack owns virtual row geometry; the nonvirtual face retains a DOM anchor.
  * Layout-driven scroll events must not be mistaken for a reader leaving the tail.
  */
-export function useChatScroll(revision: unknown, virtual = false) {
+export function useChatScroll(revision: unknown, virtual = false, latest = true) {
   const scroller = useRef<HTMLDivElement>(null), column = useRef<HTMLDivElement>(null);
+  const latestNow = useRef(latest); latestNow.current = latest;
   const following = useRef(true), readingLatest = useRef(true), anchor = useRef<Anchor | null>(null);
   const layoutFrame = useRef(0), readerUntil = useRef(0), positionRevision = useRef(0);
   const layoutUntil = useRef(0);
   const readerFrame = useRef(0);
   const composerHadFocus = useRef(false);
+  const viewportReading = useRef<{top: number; until: number} | null>(null);
   const position = useRef({ top: 0, height: 0, viewport: 0 });
   const [away, setAway] = useState(false), [fresh, setFresh] = useState(false);
   const [replyComplete, setReplyComplete] = useState(false);
   const remember = useCallback(() => {
+    // TanStack owns keyed row anchoring and dynamic measurements. A second
+    // DOM-row correction here would apply the same movement twice. Explicit
+    // disclosure anchors and within-paragraph page restoration remain local.
+    if (virtual) { anchor.current = null; return; }
     const el = scroller.current, body = column.current;
     if (!el || !body) return;
     const top = el.getBoundingClientRect().top;
-    const nodes = virtual ? body.querySelectorAll("[data-virtual-list] > [data-index]") : body.children;
+    const nodes = body.children;
     const node = [...nodes].find(child => child.getBoundingClientRect().bottom > top);
     anchor.current = node ? { node, top: node.getBoundingClientRect().top - top } : null;
   }, [virtual]);
@@ -48,7 +55,9 @@ export function useChatScroll(revision: unknown, virtual = false) {
     // A real upward gesture can start with a single pixel before the rest of
     // the scroll arrives. Clamping the offset preserves that direction while
     // making a bounce beyond the bottom read as no movement.
-    const near = top >= position.current.top && atBottom(el);
+    // The end of a retained historical page is not the conversation's end.
+    // Loading the next page must preserve reading, not follow its last row.
+    const near = latestNow.current && top >= position.current.top && atBottom(el);
     following.current = near;
     readingLatest.current = near;
     setAway(!near);
@@ -87,12 +96,16 @@ export function useChatScroll(revision: unknown, virtual = false) {
       const bottom = bottomOf(el);
       if (bottom - scrollOffset(el) > 0.5) el.scrollTop = bottom;
     }
+    else if (viewportReading.current && performance.now() <= viewportReading.current.until) {
+      const target = Math.min(viewportReading.current.top, bottomOf(el));
+      if (Math.abs(scrollOffset(el) - target) > 0.5) el.scrollTop = target;
+    }
     else if (anchor.current?.node.isConnected) {
       const { node, top } = anchor.current;
       const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - top;
       if (Math.abs(delta) > 0.5) el.scrollTop += delta;
     }
-    if (!following.current) setAway(!atBottom(el));
+    if (!following.current) setAway(!latestNow.current || !atBottom(el));
     position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
   }, [acceptReaderScroll]);
   useLayoutEffect(() => {
@@ -114,6 +127,7 @@ export function useChatScroll(revision: unknown, virtual = false) {
         // gestures over the same control still take ownership below.
         if (target?.closest("button, [role=button], a, input, textarea, select, [contenteditable=true]")) return;
       }
+      viewportReading.current = null;
       positionRevision.current++;
       readerUntil.current = performance.now() + SCROLL_IDLE_MS;
       cancelAnimationFrame(readerFrame.current);
@@ -128,6 +142,13 @@ export function useChatScroll(revision: unknown, virtual = false) {
       composerHadFocus.current = document.activeElement?.matches("[data-composer-text]") ?? false;
     };
     const viewportChanged = () => {
+      const now = performance.now();
+      if (virtual && composerHadFocus.current && !following.current && now > readerUntil.current) {
+        // A focused composer can make the browser reset its sibling scroll
+        // pane during keyboard layout. Keep the pre-resize reading offset.
+        const prior = viewportReading.current;
+        viewportReading.current = {top: prior && prior.until >= now ? prior.top : position.current.top, until: now + SCROLL_IDLE_MS};
+      }
       if (layoutFrame.current) return;
       layoutFrame.current = requestAnimationFrame(() => {
         layoutFrame.current = 0;
@@ -151,7 +172,7 @@ export function useChatScroll(revision: unknown, virtual = false) {
       releaseReader();
       for (const input of inputs) el.removeEventListener(input, readerInput);
     };
-  }, [sync, releaseLayout, releaseReader]);
+  }, [sync, releaseLayout, releaseReader, virtual]);
   // Draft and control renders can change the live viewport without changing
   // the transcript revision. History scrolling owns its position until the
   // browser delivers its scroll event; unrelated renders must not restore it.
@@ -163,6 +184,17 @@ export function useChatScroll(revision: unknown, virtual = false) {
   }, [revision, sync]);
 
   const capturePositionTicket = useCallback(() => positionRevision.current, []);
+  // The page is about to replace DOM in this task. Snapshot any compositor
+  // movement and retire the old input lease before the new layout can clamp
+  // scrollTop. Subsequent user input still invalidates the returned ticket.
+  const beginPageLayout = useCallback(() => {
+    const el = scroller.current;
+    releaseReader();
+    releaseLayout();
+    viewportReading.current = null;
+    if (el) position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
+    return positionRevision.current;
+  }, [releaseReader, releaseLayout]);
   /** A late page may restore only the position it captured. The guard runs
    * before moving anything or retiring reader ownership; newer input wins. */
   const acceptRestoredPosition = useCallback((ticket: number, restore: () => void) => {
@@ -170,6 +202,7 @@ export function useChatScroll(revision: unknown, virtual = false) {
     if (!el || ticket !== positionRevision.current) return false;
     releaseReader();
     releaseLayout();
+    viewportReading.current = null;
     restore();
     remember();
     position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
@@ -209,12 +242,13 @@ export function useChatScroll(revision: unknown, virtual = false) {
     // Inspecting a disclosure pins its geometry. It does not say the reader
     // left latest; only a real reader scroll or explicit history navigation does.
     following.current = false;
-    setAway(el.scrollHeight > el.clientHeight);
+    setAway(!latestNow.current || el.scrollHeight > el.clientHeight);
   };
   const toBottom = () => {
     positionRevision.current++;
     releaseReader();
     releaseLayout();
+    viewportReading.current = null;
     following.current = true; readingLatest.current = true; anchor.current = null;
     setAway(false); setFresh(false); setReplyComplete(false); sync();
   };
@@ -223,5 +257,5 @@ export function useChatScroll(revision: unknown, virtual = false) {
     if (!readingLatest.current || (el && !atBottom(el))) setReplyComplete(true);
   }, []);
   return { scroller, column, following, readingLatest, onScroll, captureDisclosure, toBottom,
-    capturePositionTicket, acceptRestoredPosition, away, fresh, replyComplete, markReplyComplete };
+    capturePositionTicket, beginPageLayout, acceptRestoredPosition, away, fresh, replyComplete, markReplyComplete };
 }
