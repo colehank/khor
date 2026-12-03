@@ -37,6 +37,7 @@ createRoot(document.getElementById('root')).render(<Probe/>);
 function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
  const query=new URLSearchParams(location.search);
+ if(query.get('scene')==='touch-progress')wire.count=512;
  if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
   if(cmd.startsWith('plugin:event|'))return 0;
@@ -240,6 +241,15 @@ try{
        native.set.call(pane,Math.max(0,pane.scrollTop-20));window.__touchProbe.y+=20;
        const event=new Event('touchmove',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientY:window.__touchProbe.y}]});pane.dispatchEvent(event);
       };
+      window.__touchProbe.begin=()=>{
+       window.__touchProbe.held=true;window.__touchProbe.y=120;
+       const event=new Event('touchstart',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientY:120}]});pane.dispatchEvent(event);
+      };
+      window.__touchProbe.reserve=()=>{
+       const first=pane.querySelector('[data-index]');let fiber=first[Object.keys(first).find(key=>key.startsWith('__reactFiber$'))];
+       while(fiber&&!fiber.memoizedProps?.rows?.virtualizer)fiber=fiber.return;
+       return fiber.memoizedProps.rows.historyStart;
+      };
      },point.toString());
      if(scene==='touch-progress'){
       const start=await page.evaluate(()=>window.__touchProbe.move());
@@ -255,6 +265,14 @@ try{
        'The same held touch must reach earlier text, not park at the local native edge: '+JSON.stringify({start,end}));
       assert.deepEqual(await page.evaluate(()=>window.__touchProbe.blocked),[],'A touch must progress without forcing a scrollTop write');
       await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
+      await page.evaluate(()=>window.__touchProbe.begin());
+      for(let step=0;step<50&&await view.getAttribute('data-scroll-before')!==null;step++){
+       await page.evaluate(()=>window.__touchProbe.step());await page.waitForTimeout(55);
+      }
+      await until(()=>view.getAttribute('data-scroll-before').then(value=>value===null),'Continued touch reaches the actual source start');
+      await page.evaluate(()=>window.__touchProbe.end());
+      await until(()=>page.evaluate(()=>window.__touchProbe.reserve()===0),'Idle at the real source start retires all reserved native space');
+      await settleWheel(view);await page.evaluate(point);
       assert.deepEqual(errors,[]);results.push(name+' one held touch continues through successive sparse history pages');continue;
      }
      if(scene==='touch-groups'){
