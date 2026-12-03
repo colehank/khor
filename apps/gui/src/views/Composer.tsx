@@ -98,7 +98,7 @@ export function Composer({
     if (seat && seat.offsetWidth > 0) seatW.current = seat.offsetWidth;
     // Controls that take space beside the text.
     const others = [...el.children].filter(
-      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && k.offsetWidth > 0,
+      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details], [data-khor-glass-layer]") && k.offsetWidth > 0,
     );
     const free = inner - others.reduce((n, k) => n + k.offsetWidth + gap, 0);
     // With the seat back in, what the text would keep.

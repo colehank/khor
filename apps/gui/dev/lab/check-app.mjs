@@ -14,6 +14,7 @@ import {checkConversationNavigation} from './conversation-navigation-checks.mjs'
 import {checkWorkbench} from './workbench-checks.mjs';
 import {checkSessionImport} from './session-import-checks.mjs';
 import {checkGlassSelection} from './glass-selection-checks.mjs';
+import {checkLiquidGlass} from './liquid-glass-checks.mjs';
 import {chromium, webkit} from 'playwright-core';
 import {spawn} from 'node:child_process';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
@@ -594,6 +595,13 @@ try {
       for(const width of [1280,390]){results.push(await checkKhorAttachments(browser,{port,report,engine,width}));await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));}
       await browser.close();browser=undefined;
     }
+  } else if (process.env.LAB_CHECKS === 'liquid-glass') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      results.push(await checkLiquidGlass(browser,{port,report,engine}));
+      await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+      await browser.close();browser=undefined;
+    }
   } else if (process.env.LAB_CHECKS === 'glass-selection') {
     for(const engine of ['chromium','webkit']){
       browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
@@ -638,6 +646,7 @@ try {
   for(const width of [1280,412,390,320])results.push(await checkAttachmentDraft(browser,{port,report,engine:'chromium',width}));
   results.push(await checkWorkbench(browser,{port,report,engine:'chromium'}));
   results.push(await checkGlassSelection(browser,{port,report,engine:'chromium'}));
+  results.push(await checkLiquidGlass(browser,{port,report,engine:'chromium'}));
   for(const workspace of [false,true])for(const khor of [true,false])results.push(await checkConversationNavigation(browser,{port,report,engine:'chromium',workspace,khor}));
   results.push(await checkWorkspaceBack(browser,{port,report}));
   for(const width of [1280,390])results.push(await checkWorkspaceBranches(browser,{port,report,engine:'chromium',width}));
@@ -700,6 +709,7 @@ try {
     for(const width of [1280,412,390,320])results.push(await checkAttachmentDraft(browser,{port,report,engine:'webkit',width}));
     results.push(await checkWorkbench(browser,{port,report,engine:'webkit'}));
     results.push(await checkGlassSelection(browser,{port,report,engine:'webkit'}));
+    results.push(await checkLiquidGlass(browser,{port,report,engine:'webkit'}));
     for(const workspace of [false,true])for(const khor of [true,false])results.push(await checkConversationNavigation(browser,{port,report,engine:'webkit',workspace,khor}));
     for(const mobile of [false,true]){results.push(await checkResourceFiles(browser,{port,report,mobile,engine:'webkit'}));await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));}
     for(const width of [1280,390])results.push(await checkOfficePreviews(browser,{port,report,engine:'webkit',width}));

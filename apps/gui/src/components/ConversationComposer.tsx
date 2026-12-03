@@ -1,11 +1,14 @@
 import {useLayoutEffect,useState,type ReactNode} from 'react';
 import {BarSeat} from '@/components/SessionBar';
+import {conversationLiquidGlass} from '@/lib/liquid-glass';
 import '@/styles/session-layout.css';
+import '@/styles/liquid-glass.css';
 
 /** A single floating input surface. Its measured room remains in the
  * transcript, so the last answer clears the glass without moving the viewport. */
 export function ConversationComposer({children}:{children:ReactNode}){
  const [element,seat]=useState<HTMLDivElement|null>(null);
+ useLayoutEffect(()=>element?conversationLiquidGlass(element):undefined,[element]);
  useLayoutEffect(()=>{
   if(!element)return;
   const screen=element.closest<HTMLElement>('[data-session-screen]')??element.closest<HTMLElement>('[data-chat-surface]');

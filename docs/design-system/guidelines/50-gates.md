@@ -957,3 +957,8 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 
 
 `npm run ended-terminal`：正式 EndedPane 的真实浏览器验收，覆盖初次读取骨架、读取失败与重试、无保存内容、命令账本、终端快照、启动错误、刷新保留内容和迟到应答隔离。加入 test:interaction。`npm run chat-recovery` 的 `retained-remote-ended-shell` 场景另查远端 shell 从存活变为结束且本机没有结束元数据时仍保留原终端和最终输出，以及冷开的已结束 mux 不会重新附着。传输夹具不代替真实远端节点和原生 App 的运行验证。
+
+
+### 会话液态玻璃（2026-12-04）
+
+完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用已有 `LAB_BUNDLE` 与 `LAB_REPORT`。默认完整检查也运行该组。Chromium / WebKit、宽窄屏与浅深主题验证正式控件的 WebGL 输出、边缘蒙版、草稿增高、刷新材质时阅读视口和位置不变、真实夹具的流式输出、减少透明度切换及 GPU 不可用时释放捕获资源。原生 iPhone / Android 的触摸、键盘与 GPU 帧率，及桌面各系统 WebView 的材质合成另行验收；不把无页面错误当成折射已显示。
