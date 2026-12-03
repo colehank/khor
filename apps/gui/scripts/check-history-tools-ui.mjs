@@ -23,7 +23,7 @@ function transport(){
   if(i===1){u.rawOutput={type:'fileChange',changes:[{path:'/work/file.txt',diff:'@@ -1 +1 @@\n-old\n+new'}]};u.content=[];}
   if(i===2){u.rawOutput={type:'imageGeneration',result:pixel,savedPath:'/work/result.png'};u.rawInput=null;u.content=[];}
   if(i===3){u.rawOutput={type:'mcpToolCall',result:{content:[{type:'resource',resource:{uri:'file:///work/video.mp4',mimeType:'video/mp4',blob:'aGVsbG8='}}]}};u.rawInput=null;u.content=[];}
- }if(['acp','acp-results'].includes(mode)){
+ }if(['acp','acp-results','media-revisit'].includes(mode)){
   u.title=['读取 README.md','修改 /work/file.txt','查看图片','播放视频'][i]??u.title;u.name=['read_file','edit_file','image_result','video_result'][i];
   if(i===0){u.kind='read';u.rawInput={path:'/work/README.md'};u.locations=[{path:'/work/README.md',line:1}];}
   if(i===1){u.kind='edit';u.rawInput=null;u.content=[{type:'diff',path:'/work/file.txt',oldText:'old',newText:'new'}];}
@@ -31,8 +31,8 @@ function transport(){
   if(i===3){u.rawInput=null;u.content=[{type:'content',content:{type:'resource',resource:{uri:'file:///work/video.mp4',mimeType:'video/mp4',blob:'aGVsbG8='}}}];}
  }return value;};
  const text=i=>JSON.stringify(item(i))+'\n',pos=i=>({start:i*10000,end:i*10000+encoder.encode(text(i)).length,item:0});
- const group={...(['results','acp-results'].includes(mode)?{media_count:2,media_revision:pos(3)}:{}),position:pos(0),count:total,closed:true,latest:{id:'call-8',title:'Tool 8',kind:'execute',status:'completed'}};
- const tool=i=>({summary:{...(['results','acp-results'].includes(mode)?{media_count:i===2||i===3?1:0,media_revision:pos(i)}:{}),...(['rich','results'].includes(mode)&&i<3?{presentation:{action:['read','edit','imageGeneration'][i],subject:i===0?'README.md':i===1?'/work/file.txt':null}}:{}),position:pos(i),selected:pos(i),id:'call-'+i,title:['acp','acp-results'].includes(mode)?['读取 README.md','修改 /work/file.txt','查看图片','播放视频'][i]??'Tool '+i:'Tool '+i,kind:['acp','acp-results'].includes(mode)&&i===1?'edit':'execute',status:'completed',detail:true,group,span:group},cursor:'tool:'+i,selected_cursor:'tool:'+i});
+ const group={...(['results','acp-results','media-revisit'].includes(mode)?{media_count:2,media_revision:pos(3)}:{}),position:pos(0),count:total,closed:true,latest:{id:'call-8',title:'Tool 8',kind:'execute',status:'completed'}};
+ const tool=i=>({summary:{...(['results','acp-results','media-revisit'].includes(mode)?{media_count:i===2||i===3?1:0,media_revision:pos(i)}:{}),...(['rich','results'].includes(mode)&&i<3?{presentation:{action:['read','edit','imageGeneration'][i],subject:i===0?'README.md':i===1?'/work/file.txt':null}}:{}),position:pos(i),selected:pos(i),id:'call-'+i,title:['acp','acp-results','media-revisit'].includes(mode)?['读取 README.md','修改 /work/file.txt','查看图片','播放视频'][i]??'Tool '+i:'Tool '+i,kind:['acp','acp-results','media-revisit'].includes(mode)&&i===1?'edit':'execute',status:'completed',detail:true,group,span:group},cursor:'tool:'+i,selected_cursor:'tool:'+i});
  const entry=i=>({key:pos(i).start+':0',starts_message:false,tool_deferred:true,record:{...pos(i),cursor:'tool:'+i,missing_start:false,missing_end:false},frame:{kind:'note',update:{sessionId:'sample',update:{sessionUpdate:'tool_call',toolCallId:'call-'+i,title:'Tool '+i,kind:'execute',status:'completed'}}}});
  const invoke=async(cmd,args={})=>{
   if(cmd.startsWith('plugin:event|'))return 0;if(cmd==='devices'||cmd==='workspaces')return [];
@@ -49,10 +49,10 @@ function transport(){
   }
   if(cmd==='history_page'){
    wire.pages++;if(args.cursor!==null&&!args.newer)await new Promise(resolve=>{wire.held=resolve});
-   return {entries:mode==='complete'?Array.from({length:total},(_,i)=>entry(i)):['raw','growing'].includes(mode)?[]:[...(mode==='offset'?[{key:'0:prefix',starts_message:true,record:null,frame:{kind:'note',update:{sessionId:'sample',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Earlier conversation paragraph.\n\n'.repeat(120)}}}}}]:[]),entry(total-2),entry(total-1)],observation:mode==='growing'?'snapshot:'+wire.pages:'snapshot',older:['growing','offset','results','complete','acp-results'].includes(mode)?null:'before7',newer:'snapshot',has_more:false,references:['raw','growing'].includes(mode)?[{...pos(7),cursor:'tool:7',missing_start:false,missing_end:false}]:[],encoded_bytes:1500,source_bytes:mode==='growing'?100000+wire.pages:100000,reset:false};
+   return {entries:mode==='complete'?Array.from({length:total},(_,i)=>entry(i)):['raw','growing'].includes(mode)?[]:[...(['offset','media-revisit'].includes(mode)?[{key:'0:prefix',starts_message:true,record:null,frame:{kind:'note',update:{sessionId:'sample',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Earlier conversation paragraph.\n\n'.repeat(120)}}}}}]:[]),entry(total-2),entry(total-1)],observation:mode==='growing'?'snapshot:'+wire.pages:'snapshot',older:['growing','offset','results','complete','acp-results','media-revisit'].includes(mode)?null:'before7',newer:'snapshot',has_more:false,references:['raw','growing'].includes(mode)?[{...pos(7),cursor:'tool:7',missing_start:false,missing_end:false}]:[],encoded_bytes:1500,source_bytes:mode==='growing'?100000+wire.pages:100000,reset:false};
   }
   if(cmd==='history_record'){
-   wire.record++;wire.recordIds.push(Number(args.cursor.split(':')[1]));if(mode==='failure'&&wire.fail){wire.fail=false;throw new Error('Temporary transport failure');}if(mode==='cancel'&&wire.delay)await new Promise(resolve=>{wire.releaseDetail=()=>{wire.delay=false;resolve()}});const i=Number(args.cursor.split(':')[1]),bytes=encoder.encode(text(i)),from=args.from-pos(i).start;
+   wire.record++;wire.recordIds.push(Number(args.cursor.split(':')[1]));if(mode==='media-revisit')await new Promise(resolve=>setTimeout(resolve,1000));if(mode==='failure'&&wire.fail){wire.fail=false;throw new Error('Temporary transport failure');}if(mode==='cancel'&&wire.delay)await new Promise(resolve=>{wire.releaseDetail=()=>{wire.delay=false;resolve()}});const i=Number(args.cursor.split(':')[1]),bytes=encoder.encode(text(i)),from=args.from-pos(i).start;
    return {offset:args.from,next:null,data:btoa(String.fromCharCode(...bytes.slice(from)))};
   }
   if(cmd==='history_projection'){
@@ -69,7 +69,7 @@ try{
  for(const [name,type]of [['chromium',chromium],['webkit',webkit]]){
   if(process.env.HISTORY_TOOLS_ENGINE&&process.env.HISTORY_TOOLS_ENGINE!==name)continue;
   browser=await type.launch(name==='chromium'?{headless:true,channel:'chrome'}:{headless:true});
-  for(const width of [1100,390])for(const mode of ['normal','raw','legacy','failure','cancel','large','rich','acp','growing','offset','results','complete','acp-results']){if(process.env.HISTORY_TOOLS_MODE&&process.env.HISTORY_TOOLS_MODE!==mode)continue;const page=await browser.newPage({viewport:{width,height:844},locale:'zh-CN',colorScheme:'dark'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(transport);
+  for(const width of [1100,390])for(const mode of ['normal','raw','legacy','failure','cancel','large','rich','acp','growing','offset','results','complete','acp-results','media-revisit']){if(process.env.HISTORY_TOOLS_MODE&&process.env.HISTORY_TOOLS_MODE!==mode)continue;const page=await browser.newPage({viewport:{width,height:844},locale:'zh-CN',colorScheme:'dark'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(transport);
    try{
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?mode='+mode);
     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
@@ -78,9 +78,21 @@ try{
     const expected=mode==='large'?260:9;
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
     assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
-    if(['results','acp-results'].includes(mode)){
-     const image=page.locator('[data-chat-result-media] [data-chat-image]');await image.waitFor();await image.scrollIntoViewIfNeeded();
+    if(['results','acp-results','media-revisit'].includes(mode)){
+     const image=page.locator('[data-chat-result-media] [data-chat-image]');
+     if(mode==='media-revisit'){
+      await page.waitForFunction(()=>window.__toolsWire.recordIds.includes(2));
+      await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new WheelEvent('wheel',{deltaY:-500,bubbles:true}))});await page.waitForTimeout(300);
+      await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}))});
+     }
+     await image.waitFor();await image.scrollIntoViewIfNeeded();
      await page.waitForFunction(()=>[...document.querySelectorAll('[data-chat-result-media] img')].some(img=>img.complete&&img.naturalWidth>0));
+     if(mode==='media-revisit'){
+      const reads=await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length);assert.equal(reads,1,'A viewport exit during a held media read preserves its source work');
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});await page.waitForTimeout(100);
+      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'))});
+      await image.waitFor();assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'Foreground revisits reuse decoded media');
+     }
      const frame=await image.evaluate(img=>img.getBoundingClientRect());assert(Math.abs(frame.width/frame.height-4/3)<.01,'Decoded media keeps its reserved 4:3 frame');
      assert.equal(await group.getAttribute('aria-expanded'),'false','The process stays folded while its public results are visible');
      assert.equal(await page.getByRole('button',{name:'Tool 0 · 完成',exact:true}).count(),0);
@@ -89,7 +101,7 @@ try{
     }
     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Collapsed groups read metadata only');
     if(mode==='growing'){await page.waitForFunction(()=>window.__toolsWire.pages>=3);assert.equal(await group.locator('[data-chat-activity-count]').textContent(),'9','Source growth preserves complete counts');assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Growing pure tool records remain metadata-only');}
-    const firstName=['rich','results'].includes(mode)?'已读取 README.md · 完成':['acp','acp-results'].includes(mode)?'读取 README.md · 完成':'Tool 0 · 完成';if(mode==='offset'){await page.waitForTimeout(500);assert((await page.locator('[data-chat-scroll]').evaluate(el=>el.scrollTop))>1000,'The directory mounts inside an already scrolled chat');}const groupTop=await group.evaluate(el=>el.getBoundingClientRect().top);await group.click();await page.getByRole('button',{name:firstName,exact:true}).waitFor();
+    const firstName=['rich','results'].includes(mode)?'已读取 README.md · 完成':['acp','acp-results','media-revisit'].includes(mode)?'读取 README.md · 完成':'Tool 0 · 完成';if(mode==='offset'){await page.waitForTimeout(500);assert((await page.locator('[data-chat-scroll]').evaluate(el=>el.scrollTop))>1000,'The directory mounts inside an already scrolled chat');}const groupTop=await group.evaluate(el=>el.getBoundingClientRect().top);await group.click();await page.getByRole('button',{name:firstName,exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Expanding a directory does not hydrate bodies');if(mode==='offset'){await page.waitForTimeout(500);assert(Math.abs(await group.evaluate(el=>el.getBoundingClientRect().top)-groupTop)<2,'Mounting a nested directory preserves the reading position');}
     const first=page.getByRole('button',{name:firstName,exact:true});await first.click();
     if(mode==='failure'){await page.getByRole('button',{name:'重试',exact:true}).waitFor();await page.waitForTimeout(400);await page.getByRole('button',{name:'重试',exact:true}).click();}
@@ -99,7 +111,7 @@ try{
     await page.waitForTimeout(500);assert.equal(await page.locator('[data-tool-id="call-0"]').getAttribute('data-tool-open'),'yes','Expanded details remain open after layout settles');assert(await page.getByText('Result body 0',{exact:true}).isVisible());
     assert.equal(errors.length,0,JSON.stringify(errors));assert.deepEqual(await page.evaluate(()=>window.__toolsWire.counts),[expected],'No partial count was ever painted');const reads=await page.evaluate(()=>window.__toolsWire.record);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='no');await page.waitForTimeout(400);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='yes');await page.getByText('Result body 0',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__toolsWire.record),reads,'A revisit reuses the separate details cache');
     if(mode==='large'){for(let i=0;i<20&&await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).count()===0;i++){await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}))});await page.waitForTimeout(150)}await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).waitFor({timeout:5000});}
-    if(['rich','results'].includes(mode)||['acp','acp-results'].includes(mode)){
+    if(['rich','results'].includes(mode)||['acp','acp-results','media-revisit'].includes(mode)){
      await page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-1"]')?.textContent.includes('new'));
      await page.getByRole('button',{name:['rich','results'].includes(mode)?'生成图片 · 完成':'查看图片 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();

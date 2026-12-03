@@ -65,6 +65,9 @@ const {nativeFileWriter}=writerModule.exports;
 const budgetBuilt=await build({entryPoints:[resolve('src/lib/history-record-budget.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const budgetModule={exports:{}};Function('module','exports',budgetBuilt.outputFiles[0].text)(budgetModule,budgetModule.exports);
 const {admitHistoryRecord,retainHistoryRecord}=budgetModule.exports;
+const mediaBuilt=await build({entryPoints:[resolve('src/lib/history-media.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
+const mediaModule={exports:{}};Function('module','exports',mediaBuilt.outputFiles[0].text)(mediaModule,mediaModule.exports);
+const {acquireHistoryMedia}=mediaModule.exports;
 const query = (text, caseSensitive = false) => ({ text, caseSensitive });
 const note = (key, update) => ({ key, starts_message: true, record: null, frame: { kind: 'note', update: { update } } });
 const text = (key, value) => note(key, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
@@ -809,7 +812,7 @@ test('confirmed bookkeeping records are silent and unsupported projections diffe
  assert.deepEqual(await presentHistoryRecord(source,{...ref,item:0},new AbortController().signal),[]);
  const signal=new AbortController().signal;
  await assert.rejects(presentHistoryRecord({...source,record:async()=>{throw Error('PRIVATE network context');}},ref,signal),
-   error=>historyRecordFailure(error)==='read');
+   error=>error.constructor.name==='HistoryReadError');
  const missing={...source,page:async()=>({entries:[],references:[],encoded_bytes:32,has_more:false,newer:'end'})};
  await assert.rejects(presentHistoryRecord(missing,{...ref,missing_end:true},signal),error=>historyRecordFailure(error)==='partial');
  const deep=Buffer.from('['.repeat(129)+'0'+']'.repeat(129));
@@ -939,6 +942,45 @@ test('repeated cached raw ranges still yield the worker task queue within one sc
     assert.equal(reads, 1, 'all repeated body visits deliberately reuse the same original chunk');
     assert.equal(taskRan, true, 'cached-range scans must service cancellation tasks before finishing');
   } finally { clearTimeout(timer); }
+});
+test('media survives viewport retirement and revisits without restarting source IO',async()=>{
+ let loads=0,finish,signal;
+ const load=async stop=>{loads++;signal=stop;return new Promise(resolve=>{finish=resolve})};
+ const first=acquireHistoryMedia('media-viewport-revisit',load);await Promise.resolve();first.release();
+ const next=acquireHistoryMedia('media-viewport-revisit',load);assert.equal(loads,1);assert.equal(signal.aborted,false);
+ const body={id:'image',title:'Image',kind:'other',status:'completed',media:[{kind:'image',data:'QUJD',mime:'image/png'}]};finish(body);
+ assert.equal(await next.promise,body);next.release();const revisit=acquireHistoryMedia('media-viewport-revisit',load);
+ assert.equal(await revisit.promise,body);assert.equal(loads,1);revisit.release();
+ let tries=0;const failure=acquireHistoryMedia('media-retry',async()=>{tries++;throw Error('offline')});await assert.rejects(failure.promise,/offline/);failure.release();
+ const retry=acquireHistoryMedia('media-retry',async()=>{tries++;return body});assert.equal(await retry.promise,body);assert.equal(tries,2);retry.release();
+});
+test('unused media work and stalled media reads retire with a retryable error',async()=>{
+ const timeout=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=new Map();let serial=0;
+ globalThis.setTimeout=(fn,ms)=>{const id=++serial;timers.set(id,{fn,ms});return id};globalThis.clearTimeout=id=>timers.delete(id);
+ try{for(const [key,delay]of [['media-deadline',60000],['media-abandoned',15000]]){
+  let signal;const lease=acquireHistoryMedia(key,async stop=>{signal=stop;return new Promise(()=>{})});await Promise.resolve();
+  const rejected=assert.rejects(lease.promise,error=>error.constructor.name==='HistoryReadError');if(delay===15000)lease.release();
+  const timer=[...timers.values()].find(timer=>timer.ms===delay);assert(timer);timer.fn();await rejected;assert.equal(signal.aborted,true);lease.release();
+ }assert.equal(timers.size,0,'Retired source work leaves no deadline timers');}finally{globalThis.setTimeout=timeout;globalThis.clearTimeout=clear}
+});
+test('decoded media revisits obey their separate bounded cache',async()=>{
+ const data='QUJD'.repeat(500000),body={id:'image',media:[{kind:'image',data,mime:'image/png'}]};let firstLoads=0;
+ const load=async()=>{firstLoads++;return body};let first=acquireHistoryMedia('media-cache-first',load);await first.promise;first.release();
+ for(let i=0;i<7;i++){const lease=acquireHistoryMedia('media-cache-'+i,async()=>body);await lease.promise;lease.release()}
+ first=acquireHistoryMedia('media-cache-first',load);await first.promise;assert.equal(firstLoads,2,'The oldest unmounted large image is evicted');first.release();
+});
+test('media previews read each original chunk once with bounded lookahead', async () => {
+  const data='QUJD'.repeat(300000),raw={notification:{update:{sessionUpdate:'tool_call',toolCallId:'image',title:'Image',kind:'other',status:'completed',content:[{type:'content',content:{type:'image',mimeType:'image/png',data}}]}}};
+  const bytes=Buffer.from(JSON.stringify(raw)+'\n'),ref={start:0,end:bytes.length,cursor:'media',item:0,missing_start:false,missing_end:false};
+  let reads=0,active=0,peak=0,cooperated=false;const timer=setTimeout(()=>{cooperated=true},0);
+  const source={page:async()=>{throw Error('complete source needs no page')},record:async(_cursor,from)=>{
+    reads++;active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,1));active--;
+    const end=Math.min(from+65536,bytes.length);return {offset:from,next:end<bytes.length?end:null,data:bytes.subarray(from,end).toString('base64')};
+  },project:async(_cursor,_start,_end,scaffold)=>({record:ref,entries:scaffold?[note('projection:0',JSON.parse(scaffold).notification.update)]:[],transforms:[],complete:!!scaffold})};
+  try{const result=await presentHistoryRecord(source,ref,new AbortController().signal,undefined,undefined,false,true);
+    assert.equal(result[0].media[0].data,data);assert(reads<=Math.ceil(bytes.length/65536),'The scaffold and selected media reuse original chunks');
+    assert(peak>1&&peak<=4,'Latency is overlapped within four source reads');assert(cooperated,'Large media decoding yields to UI tasks');
+  }finally{clearTimeout(timer)}
 });
 test('giant searches expose source errors and incomplete structure, with no full text fallback', async () => {
   const ref = { start: 0, end: 2, cursor: 'raw', item: null, missing_start: false, missing_end: false };

@@ -25,6 +25,11 @@ export function retainHistoryRecord(value:unknown){
   else if(part&&typeof part==='object')for(const child of Object.values(part))size(child,depth+1);
  };
  size(value);
+ return reserveHistoryRecordBytes(bytes);
+}
+/** Temporary original-byte buffers share the same admission as decoded media. */
+export function reserveHistoryRecordBytes(bytes:number){
+ if(!Number.isSafeInteger(bytes)||bytes<0)throw new HistoryPreviewLimit('内容超过预览范围');
  if(retained+bytes>64*1024*1024)throw new HistoryPreviewLimit('附件较多，滚动后可继续读取');
  retained+=bytes;let released=false;return()=>{if(!released){released=true;retained-=bytes;}};
 }

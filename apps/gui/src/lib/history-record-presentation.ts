@@ -3,8 +3,9 @@ import { HISTORY_CACHE_LIMITS } from './history-window';
 import type {historySource} from './history-source';
 import {completeHistoryRecord} from './history-export';
 import {projectRecord,recordSegments} from './history-find-record';
-import {recordString,limitedToolOutput} from './history-record-text';
+import {recordString,recordStringChunks,limitedToolOutput} from './history-record-text';
 import {HistoryPreviewLimit,HistoryReadError,HistoryRecordBoundaryError} from './history-record-error';
+import {reserveHistoryRecordBytes} from './history-record-budget';
 import {paintHistory,type HistoryItem} from './history-paint';
 export {historyRecordFailure} from './history-record-error';
 
@@ -35,10 +36,13 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
   // The exporter requires this same complete byte range.
   throw new HistoryRecordBoundaryError('Original record boundaries could not be established',{cause});
  });check();
+ const buffered=mediaOnly&&ref.end-ref.start<=8*1024*1024;
+ const release=buffered?reserveHistoryRecordBytes(ref.end-ref.start):undefined;
+ try{
  const prepared=await projectRecord(ref,ref.cursor,{
   record:(cursor,from)=>{check();return io.record(cursor,from,signal);},
   project:(cursor,start,end,scaffold)=>{check();return io.project(cursor,start,end,scaffold,signal);},
- },'preview');check();
+ },'preview',buffered);check();
  if(!prepared||!prepared.projected.complete)throw new Error('这段内容暂无法展开，可导出原始记录');
  const entries=ref.item===null?prepared.projected.entries:prepared.projected.entries.filter(entry=>entry.key===`projection:${ref.item}`);
  if(!entries.length&&prepared.projected.entries.length&&ref.item!==null)throw new Error('这段记录没有可显示的内容');
@@ -77,10 +81,10 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
    for(const part of parts){
     if('text' in part){add(part.text);continue;}
     let chunk='',prefix=prefixes.get(part.range.marker)??'';
-    for await(const char of recordString(part.range,prepared.read,prepared.account)){
+    for await(let text of recordStringChunks(part.range,prepared.read,prepared.account)){
      check();
-     if(prefix){if(!prefix.startsWith(char))throw new Error('图片来源已变化');prefix=prefix.slice(char.length);continue;}
-     chunk+=part.escaped?JSON.stringify(char).slice(1,-1):char;
+     if(prefix){const length=Math.min(text.length,prefix.length);if(text.slice(0,length)!==prefix.slice(0,length))throw new Error('图片来源已变化');text=text.slice(length);prefix=prefix.slice(length);}
+     chunk+=part.escaped?JSON.stringify(text).slice(1,-1):text;
      if(chunk.length>=4096){add(chunk);chunk='';}
     }
     if(prefix)throw new Error('图片来源不完整');
@@ -112,6 +116,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  check();
  if (!items.length) onEmpty?.(ref);
  return items;
+ }finally{release?.()}
 }
 
 /** Keep only facts about verified, complete records. The reader recreates
