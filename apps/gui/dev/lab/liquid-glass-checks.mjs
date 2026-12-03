@@ -90,14 +90,21 @@ export async function checkLiquidGlass(browser, {port, report, engine, widths=[1
         const holder=el.querySelector('[data-khor-glass-layer]'), canvas=holder.querySelector('canvas');
         const css=getComputedStyle(el),sample=document.createElement('canvas');sample.width=sample.height=1;
         const ink=sample.getContext('2d');ink.fillStyle=css.backgroundColor;ink.fillRect(0,0,1,1);
+        const blurredAncestors=[];
+        for(let parent=el.parentElement;parent;parent=parent.parentElement){
+          const style=getComputedStyle(parent);
+          if([style.filter,style.backdropFilter||style.webkitBackdropFilter].some(value=>[...value.matchAll(/blur\(([\d.]+)/g)].some(match=>Number(match[1])>0)))blurredAncestors.push(parent.tagName);
+        }
         return {state:el.dataset.khorGlass,mask:getComputedStyle(holder).maskImage,
-          fillAlpha:ink.getImageData(0,0,1,1).data[3]/255,blur:Number((css.backdropFilter||css.webkitBackdropFilter).match(/blur\(([\d.]+)/)?.[1]),
+          blurredAncestors,
+          fillAlpha:ink.getImageData(0,0,1,1).data[3]/255,blur:Number((css.backdropFilter||css.webkitBackdropFilter).match(/blur\(([\d.]+)/)?.[1]??0),
           size:canvas?[canvas.width,canvas.height]:[],layers:el.querySelectorAll('[data-khor-glass-layer]').length,
           captures:document.querySelector('[data-khor-glass-backdrop]')?.dataset.liquidGlassCaptures};
       });
       assert.equal(rendering.state,'webgl');
       assert(rendering.fillAlpha<=.22,'A clear writing surface must not retain the dense menu tint: '+rendering.fillAlpha);
-      assert(rendering.blur<=8,'Keep backing text shapes visible through the clear surface: '+rendering.blur);
+      assert.equal(rendering.blur,0,'The glass centre must remain sharp; scatter belongs only at the rim');
+      assert.deepEqual(rendering.blurredAncestors,[],'An ancestor must not blur the entire writing surface');
       assert.equal(rendering.layers,1,'One material layer, not one layer per streamed chunk');
       assert(rendering.size.every(value=>value>0),'The library presents actual GPU output');
       assert(rendering.mask.includes('data:image/svg+xml'),'Refraction stays at the rounded perimeter');

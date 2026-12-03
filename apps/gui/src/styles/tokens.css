@@ -391,7 +391,7 @@
   /* Clear floating conversation controls: a single light tint, visible
      backing shapes and a sharper refracting edge. Menus keep their density. */
   --glass-clear-fill: rgba(120, 120, 114, 0.112);
-  --glass-clear-blur: blur(8px) saturate(1.15);
+  --glass-clear-blur: blur(0px) saturate(1.15);
   --glass-clear-scatter: blur(1px);
   /* **A head with content under it is a bar of the ground's own glass**
      (round HEADS, 2026-10-03; `app.css` `[data-band]`): the ground at a
