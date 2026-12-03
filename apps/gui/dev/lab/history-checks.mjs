@@ -16,6 +16,10 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   await page.waitForFunction(()=>{const e=document.querySelector('[data-chat-scroll]');return e&&e.scrollHeight>e.clientHeight+32;},null,{timeout:10000});
   fill={...await geometry(),io:await stats()};
   assert(fill.items<=512,'Rendered history stays bounded');
+  const currentTurn=page.locator('[data-turn-index-entry][aria-current="location"]');
+  await currentTurn.waitFor();
+  assert((await currentTurn.getAttribute('aria-label')).startsWith('第240轮'),'Opening at the tail highlights the latest turn');
+  const latestTurn=await currentTurn.getAttribute('data-turn-index-entry');
   await page.screenshot({path:path.join(report,name+'-initial.png')});
   const bounds=await scroller.boundingBox();await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
   for(let i=0;i<5;i++){
@@ -28,6 +32,12 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   }
   await page.waitForFunction(async before=>{const r=await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});return (await r.json()).backward>before;},fill.io.backward);
   read={...await geometry(),io:await stats()};assert(read.height-read.viewport-read.top>32,'Older loading keeps the reader away from the latest tail');
+  await page.waitForFunction(latest=>{
+   const active=document.querySelector('[data-turn-index-entry][aria-current="location"]');
+   return active&&active.getAttribute('data-turn-index-entry')!==latest;
+  },latestTurn);
+  assert.equal(await currentTurn.count(),1,'One reading position owns the current mark');
+  assert.equal(await currentTurn.locator('[data-turn-current]').count(),1);
   const bottom=page.locator('[data-chat-bottom]');await bottom.waitFor();assert.equal(await bottom.innerText(),'');assert.equal(await bottom.evaluate(node=>node.hasAttribute('data-glass-circle')),true);
   const place=await bottom.evaluate(node=>{
    const button=node.getBoundingClientRect(),composer=node.closest('[data-chat-box]').getBoundingClientRect();
@@ -66,6 +76,7 @@ export async function checkTurnRail(page,{report,name}){
  await transcript.evaluate(element=>{element.scrollTop=element.scrollHeight;});
  const tailGap=element=>element.scrollHeight-element.clientHeight-element.scrollTop;
  const before=await transcript.evaluate(tailGap);
+ const activeEntry=await rail.locator('[aria-current="location"]').getAttribute('data-turn-index-entry');
  const stats=()=>page.evaluate(async()=>(await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).json());
  const directory=await stats();
  assert(directory.turnPages>=8,'All 240 turns come from bounded directory pages');
@@ -93,6 +104,8 @@ export async function checkTurnRail(page,{report,name}){
  const tickLeft=(await tick.locator('[data-turn-tick]').boundingBox()).x;
  await tick.hover();
  await preview.getByText(prompt,{exact:true}).waitFor();
+ assert.equal(await rail.locator('[aria-current="location"]').getAttribute('data-turn-index-entry'),activeEntry,
+  'Previewing an earlier turn leaves the actual reading position highlighted');
  assert.equal(await tick.evaluate(element=>getComputedStyle(element).backgroundColor),'rgba(0, 0, 0, 0)','Hover leaves the tick button transparent');
  await page.waitForFunction(()=>{
   const widths=[0,1,2,3].map(distance=>document.querySelector(`[data-turn-proximity="${distance}"]`)?.getBoundingClientRect().width);
@@ -137,7 +150,7 @@ export async function checkTurnRail(page,{report,name}){
  await target.waitFor({state:'detached'});
  await markAfterBookmark.waitFor();
  assert.equal(await transcript.locator('.bg-brand-wash').count(),0,'Timeline jumps do not leave a persistent highlight');
- assert.equal(await tick.getAttribute('aria-current'),null);
+ assert.equal(await tick.getAttribute('aria-current'),'location','The landed turn becomes the reading position');
  await page.mouse.move(0,0);
  await markAfterBookmark.waitFor({state:'detached'});
  await page.reload();

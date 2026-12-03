@@ -424,6 +424,17 @@ test('global seek retires its own lease and drops a late position on abort', asy
   assert.deepEqual(released, ['lease']);
 });
 
+test('reading positions resolve to their prompt even when only a later reply remains mounted',()=>{
+ const turns=[2,10,125].map(n=>({entry:n+':0',before:'source-'+n,prompt:String(n)}));
+ const at=module.exports.historyTurnAtEntry;
+ assert.equal(at(turns,'1:0'),null);
+ assert.equal(at(turns,'2:0'),turns[0].entry);
+ assert.equal(at(turns,'9:8'),turns[0].entry);
+ assert.equal(at(turns,'10:0'),turns[1].entry);
+ assert.equal(at(turns,'124:3'),turns[1].entry);
+ assert.equal(at(turns,'800:0'),turns[2].entry);
+ assert.equal(at([],'800:0'),null);
+});
 test('turn directory reads metadata pages in order and stops at an already indexed tail after append',async()=>{
   const turn = n => ({entry:n+':0',before:'jump-'+n,prompt:'Question '+n});
   const calls = [], slices = {

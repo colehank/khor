@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useHistoryTurnDirectory } from "@/hooks/use-history-turn-directory";
+import { useHistoryReadingTurn } from "@/hooks/use-history-reading-turn";
 import { IconBookmark } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -30,11 +31,13 @@ function savedTurns(key: string): TurnLocation[] {
   }
 }
 
-export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
+export function HistoryTurnRail({ id, binding, window, steps, scroller, readingRows, onJump }: {
   id: string;
   binding: string;
   window: HistoryWindow;
   steps: readonly HistoryPaintStep[];
+  scroller: RefObject<HTMLElement | null>;
+  readingRows: readonly (string | undefined)[];
   onJump: (turn: TurnLocation) => void;
 }) {
   const storage = `khor.history-turns:${JSON.stringify([id, binding])}`;
@@ -43,6 +46,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const [observed, setObserved] = useState<TurnPreview[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [pointerTurn, setPointerTurn] = useState<string | null>(null);
+  const pointerInside = useRef(false);
   const [remote, setRemote] = useState<ReturnType<typeof historyTurns>[number] | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -81,9 +85,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   const locations = useMemo(() => favoritesOnly ? favorites.map(turn => previews.get(turn.entry) ?? turn) : indexed,
     [favoritesOnly, favorites, indexed, previews]);
   const saved = useMemo(() => new Set(favorites.map(turn => turn.entry)), [favorites]);
+  const activeTurn = useHistoryReadingTurn(scroller, readingRows, indexed, window.latest);
   const highlightedTurn = open ?? pointerTurn;
   const rows = useVirtualRows(locations, turn => turn.entry, TICK_HEIGHT,
-    { retainedKey: highlightedTurn ?? undefined, scrollSelector: "[data-turn-index-scroll]", follow: !favoritesOnly });
+    { retainedKey: highlightedTurn ?? activeTurn ?? undefined, scrollSelector: "[data-turn-index-scroll]" });
+  const activeIndex = locations.findIndex(turn => turn.entry === activeTurn);
   const highlightedIndex = locations.findIndex(turn => turn.entry === highlightedTurn);
   const previewTurn = open === null || previews.has(open) ? undefined : locations.find(turn => turn.entry === open);
   useEffect(() => {
@@ -106,8 +112,15 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
   useLayoutEffect(() => {
     if (!scroll) return;
     if (favoritesOnly) scroll.scrollTop = 0;
-    else rows.virtualizer.scrollToEnd({ behavior: "instant" });
   }, [favoritesOnly, scroll, rows.virtualizer]);
+  useLayoutEffect(() => {
+    if (!scroll || activeIndex < 0 || pointerInside.current) return;
+    const mark = rows.virtualizer.measurementsCache[activeIndex];
+    if (!mark || scroll.clientHeight <= 0) return;
+    const center = mark.start + mark.size / 2;
+    if (center < scroll.scrollTop + TICK_HEIGHT || center > scroll.scrollTop + scroll.clientHeight - TICK_HEIGHT)
+      rows.virtualizer.scrollToIndex(activeIndex, {align:"center", behavior:"instant"});
+  }, [scroll, activeIndex, locations.length, rows.virtualizer, rows.virtualizer.scrollRect?.height]);
   const markEdges = (element: HTMLElement) => {
     element.toggleAttribute("data-cut-top", element.scrollTop > 1);
     element.toggleAttribute("data-cut-bottom", element.scrollHeight - element.clientHeight - element.scrollTop > 1);
@@ -164,6 +177,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
     return <div aria-hidden="true" data-band-aside data-turn-index-empty className={railWidth}/>;
 
   return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
+    onPointerEnter={() => { pointerInside.current = true; }} onPointerLeave={() => { pointerInside.current = false; }}
     className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
     <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-full self-start px-0 md:w-ctl-md"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}
@@ -186,8 +200,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
         };
         const date = new Date(turn.atMs ?? Number.NaN);
         const pinned = saved.has(turn.entry);
+        const active = activeTurn === turn.entry;
         const nearBookmark = !favoritesOnly && [locations[index - 1], locations[index + 1]].some(neighbor => neighbor && saved.has(neighbor.entry));
         const distance = highlightedIndex < 0 ? Infinity : Math.abs(index - highlightedIndex);
+        const width = distance === 0 ? (pinned ? "w-5" : "w-6")
+          : distance <= 3 ? ["w-6", "w-5", "w-4", "w-3"][distance] : active ? "w-4" : "w-2.5";
         const label = pinned ? gui.history_turn_remove : gui.history_turn_save;
         return <Popover open={open === turn.entry} onOpenChange={value => {
           if (!value) setOpen(active => active === turn.entry ? null : active);
@@ -195,6 +212,7 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
           <PopoverAnchor asChild>
             <button ref={open === turn.entry ? previewAnchor : undefined} type="button" data-turn-index-entry={turn.entry} data-bookmarked={pinned ? "" : undefined}
               aria-label={preview?.prompt || gui.history_turn_preview}
+              aria-current={active ? "location" : undefined}
               aria-expanded={open === turn.entry}
               className="flex h-6 w-full items-center rounded-sm focus-visible:outline-ring"
               onPointerEnter={event => {
@@ -219,11 +237,11 @@ export function HistoryTurnRail({ id, binding, window, steps, onJump }: {
               <span aria-hidden className="grid w-full flex-none place-items-center md:w-ctl-md">
                 <span className="flex w-2.5 items-center">
                   <span data-turn-tick={pinned ? "bookmark" : nearBookmark ? "neighbor" : "normal"}
+                    data-turn-current={active ? "" : undefined}
                     data-turn-proximity={distance <= 3 ? distance : undefined}
-                    className="h-0.5 w-2.5 flex-none rounded-full bg-muted-foreground/60 data-[turn-tick=neighbor]:bg-muted-foreground data-[turn-tick=bookmark]:bg-foreground
-                      data-[turn-proximity=3]:w-3 data-[turn-proximity=2]:w-4 data-[turn-proximity=1]:w-5 data-[turn-proximity=0]:w-6
-                      data-[turn-tick=bookmark]:data-[turn-proximity=0]:w-5 data-[turn-proximity=0]:bg-foreground
-                      motion-safe:transition-[width,background-color] motion-safe:duration-(--dur-120) motion-safe:ease-(--ease-out)"/>
+                    className={`h-0.5 ${width} flex-none rounded-full bg-muted-foreground/60 data-[turn-tick=neighbor]:bg-muted-foreground data-[turn-tick=bookmark]:bg-foreground
+                      data-[turn-current]:bg-foreground data-[turn-proximity=0]:bg-foreground
+                      motion-safe:transition-[width,background-color] motion-safe:duration-(--dur-120) motion-safe:ease-(--ease-out)`}/>
                   {pinned && <span data-turn-bookmark-dot className="ms-0.5 size-0.5 shrink-0 rounded-full bg-foreground"/>}
                 </span>
               </span>

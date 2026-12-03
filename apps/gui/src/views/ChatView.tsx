@@ -1665,6 +1665,8 @@ export function ChatView({
     }
     return rows;
   }, [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
+  const readingRows = useMemo(() => timeline.map(row => row.reference
+    ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
     ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
@@ -1969,7 +1971,7 @@ export function ChatView({
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
       {sourceBinding && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
-        steps={paint.projection?.steps ?? []} onJump={jumpHistoryTurn}/>}
+        steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
       <div
         ref={scroller}
         id={scrollId}

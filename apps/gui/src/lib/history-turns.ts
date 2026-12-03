@@ -59,6 +59,18 @@ export function historyTurns(window: HistoryWindow, steps: readonly HistoryPaint
 
 const entryOrder = new Intl.Collator("en", { numeric: true });
 
+/** Directory entries and rendered contributions share the source's ordered keys.
+ * A reply can outlive its prompt in the bounded transcript window. */
+export function historyTurnAtEntry(turns: readonly TurnPreview[], entry: string): string | null {
+  let low = 0, high = turns.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (entryOrder.compare(turns[middle].entry, entry) <= 0) low = middle + 1;
+    else high = middle;
+  }
+  return turns[low - 1]?.entry ?? null;
+}
+
 /** Once the owner has indexed the snapshot, partial transcript windows can
  * enrich known previews but cannot manufacture a turn from a continuation. */
 export function mergeHistoryTurns(directory: readonly TurnPreview[], observed: readonly TurnPreview[], authoritative = false): TurnPreview[] {
