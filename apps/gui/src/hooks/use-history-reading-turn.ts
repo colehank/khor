@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { historyTurnAtEntry, type TurnPreview } from "@/lib/history-turns";
+import {historyViewport} from '@/lib/history-viewport';
 
 /** Read mounted transcript rows only. Highlighting has no paging or scroll ownership. */
 export function useHistoryReadingTurn(scroller: RefObject<HTMLElement | null>, entries: readonly (string | undefined)[],
@@ -18,20 +19,8 @@ export function useHistoryReadingTurn(scroller: RefObject<HTMLElement | null>, e
       const {entries, turns, latest} = current.current;
       const list = column.querySelector("[data-virtual-list]");
       if (!list || !turns.length) return;
-      const viewport = pane.getBoundingClientRect();
-      const line = viewport.top + pane.clientHeight * 0.2;
-      let entry: string | undefined;
-      for (const node of list.children) {
-        if (!(node instanceof HTMLElement) || node.dataset.index === undefined) continue;
-        const source = entries[Number(node.dataset.index)];
-        if (!source) continue;
-        const bounds = node.getBoundingClientRect();
-        if (bounds.height < 1 || bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) continue;
-        if (entry !== undefined && bounds.top > line) break;
-        entry = source;
-      }
+      const {entry,tail}=historyViewport(pane,latest,entries);
       if (entry === undefined) return;
-      const tail = latest && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
       setActive(tail ? turns.at(-1)!.entry : historyTurnAtEntry(turns, entry));
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(read); };

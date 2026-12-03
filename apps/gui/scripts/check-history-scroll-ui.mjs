@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups,touch-progress,touch-gap').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups,touch-progress,touch-gap,media').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -37,7 +37,8 @@ createRoot(document.getElementById('root')).render(<Probe/>);
 function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
  const query=new URLSearchParams(location.search);
- if(query.get('scene')==='touch-progress')wire.count=512;
+ if(query.get('scene')==='dense')wire.count=8192;
+ if(query.has('source-count'))wire.count=Number(query.get('source-count'));
  if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
   if(cmd.startsWith('plugin:event|'))return 0;
@@ -82,6 +83,12 @@ function transport(){
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
   }));
+  if(args.binding==='media'){
+   const canvas=document.createElement('canvas');canvas.width=800;canvas.height=120;
+   const paint=canvas.getContext('2d');paint.fillStyle='green';paint.fillRect(0,0,800,120);
+   // Exercise ordinary ACP media, including a very wide intrinsic image.
+   entries.splice(0,entries.length,...[...entries.slice(-2)].map((entry,i)=>({...entry,starts_message:true,frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:i?{type:'text',text:'The paragraph after the image.'}:{type:'image',mimeType:'image/png',data:canvas.toDataURL('image/png').split(',')[1]}}}}})));
+  }
   if(args.binding==='dense'){
    // ACP streams short tokens. Several physical pages can fit on one screen.
    for(const [offset,entry] of entries.entries()){
@@ -91,6 +98,7 @@ function transport(){
    }
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  if(args.binding==='media')value.older=null;
   if(args.binding==='touch'||args.binding==='touch-progress'){
    value.entries=entries.filter((_,index)=>index%24===0);
    for(const entry of value.entries){entry.starts_message=true;entry.frame.update.update.content.text+='触屏下正在阅读的同一段文字。'.repeat(24);}
@@ -98,7 +106,7 @@ function transport(){
   }
   if(args.binding==='touch-progress'||args.binding==='touch-gap'){
    value.entries=[entries.at(-1)];value.entries[0].starts_message=true;
-   const repeats=args.binding==='touch-gap'?35*Math.ceil(innerWidth/390):35;
+   const repeats=35*Math.ceil(innerWidth/390);
    value.entries[0].frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Message '+start+' — '+('阅读中的正文。'.repeat(repeats))}};
   }
   if(args.binding==='touch-groups'){
@@ -146,6 +154,9 @@ function transport(){
   value.encoded_bytes=encoder.encode(JSON.stringify(value)).length+20;
   if(args.binding==='touch-progress')value.encoded_bytes=512*1024;
   if(args.binding==='touch-gap')value.encoded_bytes=256*1024;
+  // Simulate large nonvisual tool payloads so eviction stays covered even
+  // when the UI's hot budget grows; every wire page remains independently bounded.
+  if(['long','paragraph','complete'].includes(args.binding))value.encoded_bytes=512*1024;
   // The gesture test arms this after initial layout settles.
   const boundary=wire.boundary;
   const atBoundary=boundary&&!args.newer&&args.cursor===boundary.cursor;
@@ -232,12 +243,18 @@ try{
       Object.defineProperty(pane,'scrollTop',{get(){return native.get.call(this)},set(value){if(window.__touchProbe.held)window.__touchProbe.blocked.push(value);else native.set.call(this,value)}});
       const scrollTo=pane.scrollTo.bind(pane);
       pane.scrollTo=(...args)=>{if(window.__touchProbe.held)window.__touchProbe.blocked.push(args);else scrollTo(...args)};
-      window.__touchProbe.move=()=>{
+      window.__touchProbe.move=async()=>{
        const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});pane.dispatchEvent(event)};
        if(!window.__touchProbe.held){window.__touchProbe.held=true;fire('touchstart',400)}
-       const first=pane.querySelector('[data-index]');let fiber=first[Object.keys(first).find(key=>key.startsWith('__reactFiber$'))];
-       while(fiber&&!fiber.memoizedProps?.rows?.virtualizer)fiber=fiber.return;
-       native.set.call(pane,(fiber.memoizedProps.rows.historyStart??0)+80);
+       native.set.call(pane,80);
+       // The setup jumps from the tail to the local head. Observe the new
+       // rendered frame before choosing a reading paragraph, as a user would.
+       let previous='',quiet=0;
+       for(let frame=0;frame<60&&quiet<3;frame++){
+        await new Promise(requestAnimationFrame);
+        const shape=[pane.scrollTop,pane.scrollHeight,...[...pane.querySelectorAll('[data-index]')].map(row=>row.style.transform)].join('/');
+        quiet=shape===previous?quiet+1:0;previous=shape;
+       }
        window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
       };
       window.__touchProbe.end=()=>{window.__touchProbe.held=false;const event=new Event('touchend',{bubbles:true});Object.defineProperty(event,'touches',{value:[]});pane.dispatchEvent(event)};
@@ -249,38 +266,33 @@ try{
        window.__touchProbe.held=true;window.__touchProbe.y=120;
        const event=new Event('touchstart',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientY:120}]});pane.dispatchEvent(event);
       };
-      window.__touchProbe.reserve=()=>{
-       const first=pane.querySelector('[data-index]');let fiber=first[Object.keys(first).find(key=>key.startsWith('__reactFiber$'))];
-       while(fiber&&!fiber.memoizedProps?.rows?.virtualizer)fiber=fiber.return;
-       return fiber.memoizedProps.rows.historyStart;
-      };
      },point.toString());
      if(scene==='touch-gap'){
       await page.evaluate(()=>window.__scrollWire.hold=true);
       await page.evaluate(()=>window.__touchProbe.move());
       await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response waits for the fast pan');
-      const reading=await page.evaluate(point);
       await page.evaluate(()=>window.__touchProbe.step(1100));
-      await until(()=>heldPageWanted(page),'The pan requests history across its newly exposed reserve');
-      await page.evaluate(()=>window.__touchProbe.end());
-      await settleWheel(view);
-      const retained=await page.evaluate(point,reading);
-      await page.locator('[data-history-edge-loading="older"]').waitFor();
-      await page.evaluate(()=>window.__scrollWire.held());
-      const covered=()=>view.evaluate(node=>{
-       const top=node.getBoundingClientRect().top;
-       const body=[...node.querySelectorAll('[data-history-key]')].filter(row=>row.getBoundingClientRect().height>0);
-       return body.length&&Math.min(...body.map(row=>row.getBoundingClientRect().top))-top<=100;
+      await frame(page);
+      const boundary=await view.evaluate(node=>{
+       const top=node.getBoundingClientRect().top,rows=[...node.querySelectorAll('[data-history-row]')].filter(row=>row.getBoundingClientRect().height>0);
+       return {gap:Math.max(0,Math.min(...rows.map(row=>row.getBoundingClientRect().top))-top),height:node.clientHeight};
       });
-      await until(covered,'A completed page must not strand the idle reader inside blank reserved space');
+      assert(boundary.gap<=boundary.height*.25,'An unloaded edge must keep actual messages in the viewport, not expose an empty screen: '+JSON.stringify(boundary));
+      assert.deepEqual(await page.evaluate(()=>window.__touchProbe.blocked),[],'A bounded edge uses native panning without forced scroll writes');
+      await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
+      const retained=await page.evaluate(point);
+      await page.evaluate(()=>window.__scrollWire.held());
+      await until(()=>page.evaluate(()=>!window.__scrollWire.held&&Object.keys(window.__scrollWire.leases).length===0),'The prepared boundary page settles');
+      await settleWheel(view);
       const after=await page.evaluate(point,retained);
-      assert(Math.abs(after.top-retained.top)<=2,'Filling exposed history retains the paragraph the reader stopped on: '+JSON.stringify({retained,after}));
-      await page.waitForTimeout(500);
-      assert(await covered(),'Idle reserve renewal must not reopen a blank gap');
-      assert.deepEqual(errors,[]);results.push(name+' idle after a fast pan fills all exposed native reserve without moving retained text');continue;
+      assert(Math.abs(after.top-retained.top)<=2,'A boundary page arriving after release retains visible text: '+JSON.stringify({retained,after}));
+      const labels=await page.locator('[data-history-edge-loading]').allTextContents();
+      assert(labels.every(label=>label.trim()==='加载中'),'Loading labels stay concise');
+      assert.deepEqual(errors,[]);results.push(name+' unloaded history stops at a bounded native edge and preserves text after release');continue;
      }
      if(scene==='touch-progress'){
-      const start=await page.evaluate(()=>window.__touchProbe.move());
+      const start=await page.evaluate(point);await page.evaluate(()=>window.__touchProbe.begin());
+      assert(start.height-start.viewport>=start.viewport,'Readable history is prepared before a native pan');
       // One finger stays down throughout. Ignore programmatic writes, as
       // Safari does while its native pan owns the pane; only reader movement
       // changes the native offset. Newly loaded text must become reachable.
@@ -289,19 +301,16 @@ try{
       }
       const end=await page.evaluate(point);
       writeFileSync(join(evidence,name+'-progress.json'),JSON.stringify({start,end,reads:await page.evaluate(()=>window.__scrollWire.calls)},null,2));
-      assert(Number(end.key.split(':')[0])<=Number(start.key.split(':')[0])-128,
-       'The same held touch must reach earlier text, not park at the local native edge: '+JSON.stringify({start,end}));
+      assert(Number(end.key.split(':')[0])<Number(start.key.split(':')[0]),
+       'Prepared history must let the same held touch reach earlier text: '+JSON.stringify({start,end}));
+      assert.equal(end.scrollTop,start.scrollTop-600,'A prepared pan follows native movement without hitting a synthetic edge');
       assert.deepEqual(await page.evaluate(()=>window.__touchProbe.blocked),[],'A touch must progress without forcing a scrollTop write');
       await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
-      await page.evaluate(()=>window.__touchProbe.begin());
-      for(let step=0;step<50&&await view.getAttribute('data-scroll-before')!==null;step++){
-       await page.evaluate(()=>window.__touchProbe.step());await page.waitForTimeout(55);
-      }
-      await until(()=>view.getAttribute('data-scroll-before').then(value=>value===null),'Continued touch reaches the actual source start');
-      await page.evaluate(()=>window.__touchProbe.end());
-      await until(()=>page.evaluate(()=>window.__touchProbe.reserve()===0),'Idle at the real source start retires all reserved native space');
-      await settleWheel(view);await page.evaluate(point);
-      assert.deepEqual(errors,[]);results.push(name+' one held touch continues through successive sparse history pages');continue;
+      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=touch-progress&source-count=128');
+      await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
+      assert.equal(await view.getAttribute('data-scroll-before'),null,'A short source really reaches its beginning');
+      await until(()=>view.locator('[data-history-space]').evaluateAll(nodes=>nodes.every(node=>node.getBoundingClientRect().height<=1)),'No native loading reserve remains at the actual source start');
+      assert.deepEqual(errors,[]);results.push(name+' readable prefetch keeps a native pan continuous and real source bounds have no reserve');continue;
      }
      if(scene==='touch-groups'){
       const group=view.locator('[data-chat-activity]').first(),old=await group.textContent();
@@ -425,6 +434,22 @@ try{
      }
      continue;
     }
+    if(scene==='media'){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=media');
+     const preview=page.locator('[data-chat-media-preview]'),image=preview.locator('img');
+     await preview.waitFor();
+     const before=await preview.boundingBox();
+     assert(Math.abs(before.height/before.width-.75)<.02,'The preview reserves its reading height before decoding');
+     await image.evaluate(node=>node.decode());await frame(page);
+     const decoded=await preview.boundingBox();
+     assert(Math.abs(decoded.height-before.height)<1,'Decode does not resize the conversation');
+     await image.dispatchEvent('error');await frame(page);
+     const failed=await preview.boundingBox();
+     assert(Math.abs(failed.height-before.height)<1,'Failure retains the same preview height');
+     assert.equal(await preview.isDisabled(),true);
+     assert(await page.getByText('The paragraph after the image.',{exact:true}).isVisible());
+     results.push(name+' media decode and failure preserve reading geometry');continue;
+    }
     if(scene==='scrollbar'){
      const url='http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=';
      await page.goto(url+'scrollbar');
@@ -512,7 +537,10 @@ try{
      const after=await page.evaluate(point,before);
      writeFileSync(join(evidence,name+'-sparse.json'),JSON.stringify({before,after,reads},null,2));
      assert(first.at<gestureStarted||first.top>=first.viewport,'LATE_PAGE: only '+first.top+' px left in a '+first.viewport+' px viewport');
-     assert((beforeResponse.length>0||first.at+450<gestureStarted)&&beforeResponse.every(frame=>frame.top>1),
+     // A prepared response may finish between the first wheel event and
+     // its first sampled paint. That frame must still have readable room.
+     const observed=beforeResponse.length?beforeResponse:samples.slice(0,1);
+     assert(observed.length>0&&observed.every(frame=>frame.top>1),
       'REACHED_TEMPORARY_TOP before an older page arrived');
      assert.equal(reads.length,4,'SPARSE_EDGE: cross two empty pages, admit one readable page, and warm its neighbour');
      assert(Math.abs(after.top-before.top)<=2,'Sparse history moved the reading line');
@@ -538,7 +566,7 @@ try{
      await page.evaluate(()=>window.__scrollWire.releaseTail());
      results.push(name+' the full turn directory opens ahead of a held transcript');
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
-     await until(()=>scroll.evaluate(el=>el.textContent.includes('Section 2032')),'Dense tail arrives');
+     await until(()=>scroll.evaluate(el=>el.textContent.includes('Section '+(window.__scrollWire.count-16))),'Dense tail arrives');
      await emptyTurnIndex(page);
      await settledTranscript(page);
      await settleWheel(scroll);

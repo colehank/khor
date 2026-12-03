@@ -3,10 +3,10 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-turns','history-message', 'acp-view','chat-media','history-readable-export'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-turns','history-message', 'acp-view','chat-media','history-readable-export','history-page-cache','history-viewport','history-message-cache'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
 const module = { exports: {} };
 Function('module', 'exports', built.outputFiles[0].text)(module, module.exports);
-const { EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries, historySource, historyReader, decodeRecordSection, paintHistory, projectHistory, projectAcp, retainHistoryIdentity, historyReferenceBetween, historyContributionPoint, historyContributionPresent } = module.exports;
+const { HISTORY_CACHE_LIMITS: LIMITS, EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries, historySource, historyReader, decodeRecordSection, paintHistory, projectHistory, projectAcp, retainHistoryIdentity, historyReferenceBetween, historyContributionPoint, historyContributionPresent } = module.exports;
 // Read the production AgentContent prop itself: this counterexample must fail
 // on the old overall-tail rule rather than on a missing helper/export.
 const chatSource = ts.createSourceFile('ChatView.tsx', readFileSync(resolve('src/views/ChatView.tsx'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -49,7 +49,7 @@ const page = (key, { count = 1, bytes = 100, older = `before:${key}`, newer = `a
 // Background fill must not turn a live reader into an old-history reader
 // when tiny streamed pages fill the bounded cache. Real upward input may.
 {
- const full={...EMPTY,pages:Array.from({length:8},(_,i)=>page(String(i))),latest:true};
+ const full={...EMPTY,pages:Array.from({length:LIMITS.pages},(_,i)=>page(String(i))),latest:true};
  assert.equal(module.exports.canPrefetchOlder(full,true),false);
  assert.equal(module.exports.canPrefetchOlder(full,true,true),true);
  assert.equal(module.exports.canPrefetchOlder(full,false),true);
@@ -112,14 +112,14 @@ test('canonical active body is independent of retained live permission and optim
   assert.equal(module.exports.latestHistoryBody(painted,entries),painted[0]);
 });
 test('page eviction retains reload endpoints', () => {
-  let w = receive(EMPTY, page('9'), 'tail');
-  for (let i = 8; i >= 0; i--)
+  let w = receive(EMPTY, page(String(LIMITS.pages+1)), 'tail');
+  for (let i = LIMITS.pages; i >= 0; i--)
     w = receive(w, page(String(i)), 'older');
-  assert.equal(w.pages.length, 8);
+  assert.equal(w.pages.length, LIMITS.pages);
   assert.equal(w.older, 'before:0');
-  assert.equal(w.newer, 'after:7');
+  assert.equal(w.newer, 'after:'+(LIMITS.pages-1));
   assert.equal(w.latest, false);
-  w = receive(w, page('8'), 'newer');
+  w = receive(w, page(String(LIMITS.pages)), 'newer');
   assert.equal(w.older, 'before:1');
 });
 test('prefetch identity advances with each opaque history cursor',()=>{
@@ -199,11 +199,11 @@ test('native before and after cursor encodings join only through their completed
 test('packed history still evicts at the original entry budget and exposes a reload cursor',()=>{
  const chunk=(from,to)=>({entries:Array.from({length:to-from},(_,i)=>entry(String(from+i))),references:[],
   older:from?`at:${from}`:null,newer:`at:${to}`,has_more:false,reset:false,encoded_bytes:(to-from)*100});
- let w=receive(EMPTY,chunk(596,600),'tail');
- for(let from=592;from>=0;from-=4)w=receive(w,chunk(from,from+4),'older');
- assert(historyEntries(w).length<=512);assert.equal(historyEntries(w)[0].key,'0');
- assert.equal(w.latest,false);assert.notEqual(w.newer,'at:600');assert.notEqual(w.newer,null);
- assert(w.pages.length<=8);assert(w.pages.reduce((n,p)=>n+p.encoded_bytes,0)<=2*1024*1024);
+ const end=LIMITS.entries+88;let w=receive(EMPTY,chunk(end-4,end),'tail');
+ for(let from=end-8;from>=0;from-=4)w=receive(w,chunk(from,from+4),'older');
+ assert(historyEntries(w).length<=LIMITS.entries);assert.equal(historyEntries(w)[0].key,'0');
+ assert.equal(w.latest,false);assert.notEqual(w.newer,'at:'+end);assert.notEqual(w.newer,null);
+ assert(w.pages.length<=LIMITS.pages);assert(w.pages.reduce((n,p)=>n+p.encoded_bytes,0)<=LIMITS.bytes);
 });
 test('following a growing logical message replaces its previous body and resume cursor',()=>{
   const growing = (i, includePrompt=false) => {
@@ -310,14 +310,14 @@ test('an ordinary message becomes one indexed bubble as it crosses the first blo
 });
 test('frame and byte caps independently evict', () => {
   let w = EMPTY;
-  for (let i = 0; i < 5; i++)
+  for (let i = 0; i < LIMITS.entries/128+1; i++)
     w = receive(w, page(String(i), { count: 128 }), i ? 'newer' : 'tail');
-  assert.equal(historyEntries(w).length, 512);
+  assert.equal(historyEntries(w).length, LIMITS.entries);
   w = EMPTY;
-  for (let i = 0; i < 5; i++)
+  for (let i = 0; i < LIMITS.bytes/(512*1024)+1; i++)
     w = receive(w, page(String(i), { bytes: 512 * 1024 }), i ? 'newer' : 'tail');
-  assert.equal(w.pages.length, 4);
-  assert.equal(w.pages.reduce((n, p) => n + p.encoded_bytes, 0), 2 * 1024 * 1024);
+  assert.equal(w.pages.length, LIMITS.bytes/(512*1024));
+  assert.equal(w.pages.reduce((n, p) => n + p.encoded_bytes, 0), LIMITS.bytes);
   assert.throws(() => receive(w, page('bad', { bytes: 512 * 1024 + 1 }), 'newer'));
 });
 test('empty older progress survives newer page', () => {
@@ -518,6 +518,49 @@ function fixture(visible = true, watch = true) {
   const reader = historyReader(source, state => changes.push(state), () => canFollow, { schedule: run => { callback = run; return 1; }, cancel: () => { callback = null; } }, watch);
   return { reader, calls, changes, responses, visible: value => { canFollow = value; }, tick: () => { const run = callback; callback = null; run?.(); } };
 }
+test('returning to a previously read historical cursor does not repeat source IO',async()=>{
+ const f=fixture();
+ const initial=f.reader.start();await flush();f.responses[0].resolve(page('tail'));await initial;
+ const older=f.reader.older();await flush();f.responses[1].resolve(page('left'));await older;
+ const revisit=f.reader.at('before:tail');await flush();
+ const reads=f.responses.length;
+ if(f.responses[2])f.responses[2].resolve(page('left'));
+ await revisit;await f.reader.dispose();
+ assert.equal(reads,2,'Visited source pages survive outside the two adjacent prefetch slots');
+});
+test('explicit jumps retain the old viewport until target and following context are ready',async()=>{
+ const f=fixture();const start=f.reader.start();await flush();f.responses[0].resolve(page('old'));await start;
+ const jump=f.reader.around('target');await flush();f.responses[1].resolve(page('prompt',{newer:'after-prompt'}));await flush();
+ assert.equal(f.responses.length,3);assert.equal(historyEntries(f.changes.at(-1).window)[0].key,'old:0');
+ f.responses[2].resolve(page('reply'));await jump;
+ assert.deepEqual(historyEntries(f.changes.at(-1).window).map(row=>row.key),['prompt:0','reply:0']);
+ assert.equal(f.changes.at(-1).window.latest,true,'Forward context proves the source end independently of reader following');await f.reader.dispose();
+});
+test('reused forward context never freezes fresh live polling',async()=>{
+ const f=fixture();const start=f.reader.start();await flush();f.responses[0].resolve(page('tail',{newer:'live-end'}));await start;
+ const older=f.reader.older();await flush();f.responses[1].resolve(page('left',{newer:'left-end'}));await older;
+ const at=f.reader.at('before:tail');await at;
+ await f.reader.newer();
+ assert.equal(f.changes.at(-1).window.latest,false,'A previously observed EOF is revalidated before declaring the live end');
+ const follow=f.reader.newer();await flush();const reads=f.responses.length;
+ if(reads>2)f.responses.at(-1).resolve(page('new-output',{newer:'new-end'}));
+ await follow;assert.equal(reads,3,'The cache only serves historical forward reads');await f.reader.dispose();
+});
+test('historical cache has one global byte budget and resets one owner independently',()=>{
+ const left=module.exports.historyPageCache(),right=module.exports.historyPageCache();
+ left.set('old',page('old',{bytes:512*1024}));
+ for(let i=0;i<17;i++)right.set(String(i),page(String(i),{bytes:512*1024}));
+ assert.equal(left.get('old'),undefined,'Opening more readers does not multiply retained page memory');
+ assert(right.get('16'));left.clear();assert(right.get('16'));
+ right.clear();assert.equal(right.get('16'),undefined);
+});
+test('turn and source positions ignore reserved rows and use explicit message identity',()=>{
+ const row=(dataset,top,height)=>({dataset,getBoundingClientRect:()=>({top,bottom:top+height,height}),querySelectorAll:()=>[],hasAttribute:name=>name==='data-history-space'&&dataset.space});
+ const pane={scrollTop:100,scrollHeight:1400,clientHeight:600,closest:()=>null,getBoundingClientRect:()=>({top:50,bottom:650}),querySelectorAll:()=>[
+  row({space:true,index:'0'},-1000,1000),row({historyEntry:'20:0',historyStart:'20',historyEnd:'200',index:'1'},0,200),row({historyEntry:'200:0',historyStart:'200',historyEnd:'600',index:'2'},200,400)]};
+ const view=module.exports.historyViewport(pane,false,['wrong:0']);
+ assert.equal(view.entry,'20:0');assert.equal(view.from,65);assert.equal(view.to,600);assert.equal(view.tail,false);
+});
 test('read-ahead distance grows with motion and IO latency within a bounded number of viewports',()=>{
  const lead=module.exports.historyPrefetchDistance;
  assert.equal(lead(700,0,300),1400);
@@ -792,6 +835,18 @@ test('shared ACP projection respects optional message IDs without requiring them
   assert.deepEqual(read([update('hel','one'),update('lo')]).map(item => item.text), ['hello'], 'omission is unknown, not an asserted new message');
   assert.deepEqual(read([update('hel'),update('lo','one'),update('!','two')]).map(item => item.text), ['hello','!'], 'a later reported ID still gives a real boundary');
 });
+test('long-message revisit cache preserves source revisions and stays bounded', () => {
+ const cache=module.exports.historyMessageCache, first='long-revisit-v1', next='long-revisit-v2';
+ const body='正文😀'.repeat(6000);
+ cache.set(first,body);assert.equal(cache.get(first),body);
+ assert.equal(cache.get(next),undefined,'another source revision cannot reuse stale text');
+ cache.set('short','small');assert.equal(cache.get('short'),undefined);
+ for(let i=0;i<40;i++)cache.set('long-budget-'+i,'x'.repeat(70000));
+ assert.equal(cache.get(first),undefined,'the shared body budget evicts old messages');
+ assert.equal(cache.get('long-budget-0'),undefined);
+ assert.equal(cache.get('long-budget-39'),'x'.repeat(70000));
+ cache.set('oversized','x'.repeat(3*1024*1024));assert.equal(cache.get('oversized'),undefined);
+});
 test('retained contribution identity is bounded and assigned one to one', () => {
   const chunk = (key, value) => ({...entry(key, value), starts_message:false});
   const recent = retainHistoryIdentity([],paintHistory([chunk('20:0','middle'),chunk('30:0','tail')]));
@@ -804,16 +859,16 @@ test('retained contribution identity is bounded and assigned one to one', () => 
   assert.equal(reset[0].displayKey,reset[0].historyKey,'reset has no old owner map');
   assert.notEqual(reset[0].displayKey,recent[0].displayKey);
   const words=index=>`entry${index} carries${index} stable${index} visible${index} words${index} across${index} this${index} retained${index} contribution${index}. `;
-  const entries=Array.from({length:640},(_,index)=>chunk(`opaque-${index}`,words(index)));
-  const filled=paintHistory(entries.slice(128))[0], capped=paintHistory(entries.slice(0,512))[0];
+  const entries=Array.from({length:LIMITS.entries+128},(_,index)=>chunk(`opaque-${index}`,words(index)));
+  const filled=paintHistory(entries.slice(128))[0], capped=paintHistory(entries.slice(0,LIMITS.entries))[0];
   const offset=49,sample=words(200).slice(offset-24,offset+24);
   const point=historyContributionPoint(filled,sample,-24);
   assert.deepEqual(point,{entry:'opaque-200',offset},'the real shared body locates the retained contribution, not a group-tail distance');
   assert.equal(historyContributionPresent(capped,point,sample,-24),true,'newer tail eviction does not retire a still-present source point');
-  assert.equal(capped.historyEntries.includes('opaque-639'),false);
-  assert.equal(historyContributionPresent(capped,{entry:'opaque-639',offset},words(639).slice(offset-24,offset+24),-24),false);
-  assert.equal(filled.historyTextSpans.length,512);assert.equal(capped.historyTextSpans.length,512);
-  assert.equal(paintHistory(entries.slice(0,513))[0].historyTextSpans,null,'optional provenance is unavailable rather than growing beyond its budget');
+  assert.equal(capped.historyEntries.includes('opaque-'+(LIMITS.entries+127)),false);
+  assert.equal(historyContributionPresent(capped,{entry:'opaque-'+(LIMITS.entries+127),offset},words(LIMITS.entries+127).slice(offset-24,offset+24),-24),false);
+  assert.equal(filled.historyTextSpans.length,LIMITS.entries);assert.equal(capped.historyTextSpans.length,LIMITS.entries);
+  assert.equal(paintHistory(entries.slice(0,LIMITS.entries+1))[0].historyTextSpans,null,'optional provenance is unavailable rather than growing beyond its budget');
   assert.equal(historyContributionPoint(paintHistory([chunk('duplicate-a','repeat'),chunk('duplicate-b','repeat')])[0],'repeat',0),null);
   assert.deepEqual(paintHistory([chunk('u16-a','😀'),chunk('u16-b','Z')])[0].historyTextSpans,
     [{entry:'u16-a',from:0,to:2},{entry:'u16-b',from:2,to:3}]);

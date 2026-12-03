@@ -91,6 +91,11 @@ if (runtime.mode === 'frontend') {
       }else body=await request.json();
       if(['chat_poll','chat_wait'].includes(command)&&fixture.request('__ai_preview/poll-state')==='fail')return Response.json('读取暂时中断',{status:503});
       if(command==='app_update_check')await new Promise(resolve=>setTimeout(resolve,900));
+      if(command==='history_page'){
+        const delay=Math.min(4000,Math.max(0,Number(query.get('history-delay'))||0));
+        if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+        if(query.get('history-error')==='once'&&body.cursor!==null){query.delete('history-error');return Response.json('Lab simulated history failure',{status:503});}
+      }
       const text = (command === 'read_text' || command === 'stat_text') && uploadedText.get(String(body.path));
       const answer = text || await fixture.request(command,body);
       // Polling fixtures must yield so production loops cannot starve rendering.
@@ -102,6 +107,7 @@ if (runtime.mode === 'frontend') {
     }
   };
   window.addEventListener('pagehide', () => fixture.dispose(), {once: true});
+  if(query.get('history-metrics')==='1')void import('./history-metrics').then(module=>module.historyMetrics());
 }
 const theme = query.get('theme');
 if (theme && ['light', 'dark', 'auto'].includes(theme)) localStorage.setItem('khor.theme', theme);

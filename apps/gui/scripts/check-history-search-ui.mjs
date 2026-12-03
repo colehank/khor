@@ -1,3 +1,4 @@
+import {HISTORY_CACHE_LIMITS} from '../src/lib/history-window.ts';
 // Actual production ChatView/worker/reader/hook. Only external API/clipboard IO is stubbed.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -28,7 +29,7 @@ window.__probe={change,show,hide,words:()=>gui};return <TooltipProvider><div sty
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 
-function transport() {
+function transport({capSize}) {
   const encoder = new TextEncoder();
   const bytes = encoder.encode(JSON.stringify({kind: 'prompt', turn: 'fixture', text: 'x'.repeat(70000) + 'giantNeedle中文🙂' + 'z'.repeat(50000), images: [], files: []}) + '\n');
   const broken = encoder.encode('{invalid:' + 'q'.repeat(70000) + '\n');
@@ -97,12 +98,12 @@ function transport() {
       if(args.binding==='bind-cap-anchor'){
         const text=i=>`Cap retained contribution entry${i} carries${i} stable${i} visible${i} words${i} across${i} the${i} bounded${i} history${i} window${i}. These${i} are${i} the${i} same${i} original${i} source${i} words${i} before${i} and${i} after${i} the${i} older${i} page${i} arrives${i}.\n\n`;
         wire.anchorText=text(128).trim();
-        const scope='cap:bind-cap-anchor:', at=args.cursor===null?640:Number(args.cursor.slice(scope.length));
-        if(args.cursor!==null && (!args.cursor.startsWith(scope) || !Number.isInteger(at) || at<0 || at>640))throw new Error('invalid fixed cap cursor');
-        const start=args.newer?at:Math.max(0,at-128),end=args.newer?Math.min(640,at+128):at;
+        const total=capSize+128,scope='cap:bind-cap-anchor:', at=args.cursor===null?total:Number(args.cursor.slice(scope.length));
+        if(args.cursor!==null && (!args.cursor.startsWith(scope) || !Number.isInteger(at) || at<0 || at>total))throw new Error('invalid fixed cap cursor');
+        const start=args.newer?at:Math.max(0,at-128),end=args.newer?Math.min(total,at+128):at;
         const entries=Array.from({length:end-start},(_,offset)=>start+offset).map(index=>note(`cap-entry-${index}`,text(index),
           {start:index*1000,end:(index+1)*1000,item:0,cursor:scope+index,missing_start:false,missing_end:false},false));
-        const selected={entries,references:[],older:start?scope+start:null,newer:scope+end,has_more:args.newer && end<640,reset:false,encoded_bytes:0};
+        const selected={entries,references:[],older:start?scope+start:null,newer:scope+end,has_more:args.newer && end<total,reset:false,encoded_bytes:0};
         selected.encoded_bytes=encoder.encode(JSON.stringify(selected)).length+20;
         if(wire.holdOlder && !args.newer && at===128){wire.holdOlder=false;wire.heldKey=args.requestKey;
           return new Promise(resolve=>{wire.held=()=>resolve(selected);}).finally(()=>{delete wire.leases[args.requestKey];});}
@@ -203,7 +204,7 @@ try {
   browser = await chromium.launch({channel: 'chrome', headless: true});
   page = await browser.newPage({viewport: {width: 1100, height: 800}});page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(String(error)));
-  await page.addInitScript(transport);
+  await page.addInitScript(transport,{capSize:HISTORY_CACHE_LIMITS.entries});
   await page.goto(`http://127.0.0.1:23841/${fixture.split('/').at(-1)}/index.html`);
   await page.waitForFunction(()=>!!window.__probe);
   const words = await page.evaluate(() => window.__probe.words());
@@ -417,19 +418,20 @@ try {
     await page.evaluate(()=>window.__probe.show(false));
     await until(()=>page.evaluate(()=>Object.keys(window.__historyWire.leases).length===0),'anchor scene releases its exact IO leases');
   }
-  // Fill the real 512-entry window first; the next older page evicts the
+  // Fill the real bounded entry window first; the next older page evicts the
   // newer tail, while source entry128 and its exact visible text point remain.
   await page.evaluate(()=>{window.__historyWire.mode='anchor-cap-eviction';window.__historyWire.holdOlder=true;window.__probe.change('bind-cap-anchor');window.__probe.show(true);});
-  await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry512 '}).waitFor();
+  const capSize=HISTORY_CACHE_LIMITS.entries;
+  await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${capSize} `}).waitFor();
   const capScroll=page.locator('[data-chat-scroll]'),capBounds=await capScroll.boundingBox();assert(capBounds);
   await page.mouse.move(capBounds.x+capBounds.width/2,capBounds.y+capBounds.height/2);
-  for(const first of [384,256,128]){
+  for(let first=capSize-128;first>=128;first-=128){
     await page.mouse.wheel(0,-100000);
     await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${first} `}).waitFor();
     await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value===null),'filled page commit completes');
   }
-  assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry639 '}).count(),1,'newer tail is present before the capped prepend');
-  assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),512,'one painted body really fills the bounded entry window');
+  assert.equal(await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${capSize+127} `}).count(),1,'newer tail is present before the capped prepend');
+  assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),capSize,'one painted body really fills the bounded entry window');
   const delta=await page.evaluate(()=>{
     const view=document.querySelector('[data-chat-scroll]'),needle=window.__historyWire.anchorText;
     const walker=document.createTreeWalker(view,NodeFilter.SHOW_TEXT);
@@ -443,9 +445,9 @@ try {
   const capPoint=await page.evaluate(textPoint);
   await page.evaluate(()=>window.__historyWire.release());
   await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry0 '}).waitFor();
-  assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry639 '}).count(),0,'the newer tail actually leaves the bounded window');
-  assert.equal(await page.locator('[data-history-key]').filter({hasText:'Cap retained contribution entry512 '}).count(),0);
-  assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),512,'the older prepend preserves the same bounded window size');
+  assert.equal(await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${capSize+127} `}).count(),0,'the newer tail actually leaves the bounded window');
+  assert.equal(await page.locator('[data-history-key]').filter({hasText:`Cap retained contribution entry${capSize} `}).count(),0);
+  assert.equal(await page.locator('[data-history-key]').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+(node.textContent.match(/Cap retained contribution entry[0-9]+ /g)?.length??0),0)),capSize,'the older prepend preserves the same bounded window size');
   // Prepend + trim can retain exactly the same paragraph height. In that
   // case ResizeObserver correctly emits nothing; the settled text is the oracle.
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

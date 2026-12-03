@@ -2,7 +2,7 @@ import {useEffect,useRef,useState,type RefObject} from 'react';
 import type {HistoryReaderState} from '@/lib/history-reader';
 import {historyEdgeUnchanged,historyPrefetchDistance,historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS,type HistoryEdge} from '@/lib/history-window';
 type PageDirection = 'older'|'newer';
-type HistoryPosition = {top: number; bottom: number; firstRow?: string; lastRow?: string};
+type HistoryPosition = {top: number; bottom: number; firstRow?: string; lastRow?: string; settling?: boolean};
 /** Direction belongs to the reader, not to layout/measurement scroll events.
  * Keep listening during IO so reversing a gesture cannot continue loading in
  * the old direction when that page arrives. Only one source read is admitted. */
@@ -37,8 +37,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    frame=0;
    const {state,load,newer}=current.current;
    if(!state?.loaded||state.error||element.clientHeight<=0||document.hidden){setBlocked(null);return;}
-   // WebKit can defer the physical write during a gesture. Its corrected
-   // layout offset prevents a prepend from looking like another visit to 0.
+   // TanStack's corrected layout offset keeps a deferred native write
+   // from looking like another visit to the source boundary.
    const position=readPosition();
    const top=Math.max(0,position.top);
    const bottom=Math.max(0,position.bottom);
@@ -46,7 +46,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const loading=state.loading??state.warming;
    const edge=direction.current==='up'&&top<=1&&state.window.older!==null?'older'
      :direction.current==='down'&&bottom<=1&&!state.window.latest?'newer':null;
-   setBlocked(loading===edge||uncoveredTop?edge:null);
+   setBlocked(position.settling?'older':loading===edge||uncoveredTop?edge:null);
    if(state.busy)return;
    current.current.prefetch?.(direction.current==='down'?'newer':'older');
    // Native JSONL windows can be entirely invisible (tool payloads, ignored
@@ -57,8 +57,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
      pageLayout = null;
      const next = intent === 'up' ? state.window.older : state.window.newer;
      if (owner === visit.current && direction.current === intent && next && next !== cursor) {
-       // A pan can outrun several pages and stop inside iOS's native reserve.
-       // A nonempty response does not finish that demand until history covers
+       // A source response can contain no readable height. A nonempty
+       // wire response does not finish demand until history covers
        // the viewport. Keep the same source/intent guard while filling it.
        const uncovered = intent === 'up' && position.top < -1;
        if (uncovered || (historyEdgeUnchanged(edge, readEdge(intent, position))
@@ -72,13 +72,17 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    // scroll lengths tall. Reserve the middle for reading before a page load
    // can evict content on the opposite edge.
    const velocity=performance.now()-lastInputAt<200?speed:0;
-   const reserve = direction.current === null ? element.clientHeight*.5
+   const reserve = direction.current === null ? element.clientHeight*2
      : historyPrefetchDistance(element.clientHeight,velocity,state.pageLatencyMs??350);
    const lead=historyWindowHasRoom(state.window)?reserve:Math.min(reserve,(top+bottom)/3);
    const fits=position.top+position.bottom<=1;
    const nearTop=fits||top<=Math.max(1,lead),nearBottom=fits||bottom<=Math.max(1,lead);
    if(!nearTop&&!nearBottom){visit.current={seen:new Set(),count:0};return;}
-   if(direction.current!==null&&!armed.current&&!uncoveredTop)return;
+   // Prepare readable room ahead of the pan, not merely one wire page. A
+   // slow source can return many tool-only windows; stop before eviction.
+   const filling = direction.current!==null&&historyWindowHasRoom(state.window)
+     && (direction.current==='up'?top:bottom)<element.clientHeight;
+   if(direction.current!==null&&!armed.current&&!uncoveredTop&&!filling)return;
    const target=historyPrefetchTarget(state.window,nearTop,nearBottom,readingLatest.current,direction.current==='up',direction.current==='down');
    const cursor=target?`${target.direction}:${target.cursor}`:null;
    if(!cursor||visit.current.seen.has(cursor)||visit.current.count>=HISTORY_CACHE_LIMITS.entries)return;

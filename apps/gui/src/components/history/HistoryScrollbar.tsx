@@ -1,11 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { gui } from "@/gen/catalog";
 import type { HistoryItem } from "@/lib/history-paint";
 import type { HistoryWindow } from "@/lib/history-window";
+import {historyViewport} from '@/lib/history-viewport';
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-export function HistoryScrollbar({ scroller, controls, history, items, total, seek }: {
+export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
   scroller: RefObject<HTMLDivElement | null>;
   controls: string;
   history: HistoryWindow;
@@ -19,48 +20,21 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
   const intent = useRef(0);
   const [preview, setPreview] = useState<number | null>(null);
   const [bar, setBar] = useState({ position: 1, height: 0, travel: 0 });
-  const ranges = useMemo(() => {
-    const result = new Map<string, [number, number]>();
-    for (const item of items) {
-      const records = item.historyRecords.flatMap(({ record }) => record ? [record] : []);
-      if (records.length) result.set(item.displayKey ?? item.historyKey, [records[0].start, records.at(-1)!.end]);
-    }
-    return result;
-  }, [items]);
 
   useLayoutEffect(() => {
     const view = scroller.current, rail = track.current;
     if (!view || !rail || !thumb.current) return;
     const minHeight = parseFloat(getComputedStyle(thumb.current).minHeight);
-    const records = history.pages.flatMap(page =>
-      [...page.references, ...page.entries.flatMap(entry => entry.record ? [entry.record] : [])]);
-    const start = records.length ? Math.min(...records.map(record => record.start)) : 0;
-    const end = records.length ? Math.max(...records.map(record => record.end)) : start;
     const update = () => {
-      const viewport = view.getBoundingClientRect();
-      // Locate the first and last visible part of a projected message. Large
-      // tool records and virtual padding have no pixel-to-byte correspondence.
-      let first: number | undefined, last: number | undefined;
-      for (const node of view.querySelectorAll<HTMLElement>('[data-history-key]')) {
-        const range = ranges.get(node.dataset.historyKey!);
-        if (!range) continue;
-        const row = node.getBoundingClientRect();
-        if (!row.height || row.top >= viewport.bottom || row.bottom <= viewport.top) continue;
-        const at = (y: number) => range[0] + (range[1] - range[0]) * clamp((y - row.top) / row.height);
-        first ??= at(viewport.top);
-        last = at(viewport.bottom);
-      }
-      const pixelHeight = Math.max(1, view.scrollHeight);
-      const from = first ?? start + clamp(view.scrollTop / pixelHeight) * (end - start);
-      const to = last ?? start + clamp((view.scrollTop + view.clientHeight) / pixelHeight) * (end - start);
-      const span = Math.max(0, to - from);
+      const {from,to,tail}=historyViewport(view,history.latest);
+      const span = from===undefined||to===undefined?0:Math.max(0, to - from);
       const height = Math.min(rail.clientHeight, Math.max(minHeight, rail.clientHeight * clamp(span / total)));
-      const position = clamp(from / Math.max(1, total - span));
+      const position = from===undefined?undefined:clamp(from / Math.max(1, total - span));
       let edge: number | null = null;
       if (!history.older && view.scrollTop <= 1) edge = 0;
-      if (history.latest && pixelHeight - view.scrollTop - view.clientHeight <= 1) edge = 1;
+      if (tail) edge = 1;
       setBar(old => {
-        const next = edge ?? (records.length ? position : old.position);
+        const next = edge ?? position ?? old.position;
         const travel = rail.clientHeight - height;
         return old.position === next && old.height === height && old.travel === travel
           ? old : { position: next, height, travel };
@@ -74,7 +48,7 @@ export function HistoryScrollbar({ scroller, controls, history, items, total, se
     if (view.firstElementChild) observer.observe(view.firstElementChild);
     view.addEventListener('scroll', schedule, { passive: true });
     return () => { cancelAnimationFrame(frame); observer.disconnect(); view.removeEventListener('scroll', schedule); };
-  }, [scroller, ranges, total, history]);
+  }, [scroller, total, history]);
 
   const position = preview ?? bar.position;
   const fraction = (y: number, offset: number) =>

@@ -5,6 +5,7 @@ import { MessageTooLarge, readHistoryMessage, type MessageCoverage } from '@/lib
 import { admitHistoryRecord, retainHistoryRecord } from '@/lib/history-record-budget';
 import { Button } from '@/components/ui/button';
 import { Markdown } from '@/components/Markdown';
+import {historyMessageCache} from '@/lib/history-message-cache';
 
 export function HistoryMessageText({id, binding, coverage, text, children}: {
   id: string; binding: string; coverage: MessageCoverage; text: string; children: (text: string) => ReactNode;
@@ -18,6 +19,8 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
   const { range } = coverage;
   const inline = coverage.contiguous && coverage.from === range.start && range.block_end === range.end;
   const available = inline ? text : undefined;
+  const key=JSON.stringify([id,binding,range.cursor,range.start,range.end]);
+  const cached=historyMessageCache.get(key);
   const latest = useRef(range);
   latest.current = range;
 
@@ -44,6 +47,7 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
     const remember = (body:string) => {
       held.current?.release(); held.current = undefined;
       held.current = {end:snapshot.end, release:retainHistoryRecord(body)};
+      historyMessageCache.set(key,body);
       setResult({end:snapshot.end,text:body});
     };
     if (available !== undefined) {
@@ -52,6 +56,7 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
       try { remember(available); } catch { setResult(undefined); }
       return;
     }
+    if(cached!==undefined){remember(cached);return;}
     const controller = new AbortController(), source = historyApi(id,binding);
     void (async () => {
       const leave = await admitHistoryRecord(controller.signal);
@@ -63,11 +68,14 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
       if (!controller.signal.aborted) setResult({end:snapshot.end,error:error instanceof MessageTooLarge ? 'large':'read'});
     }).finally(() => { void source.dispose(); });
     return () => { controller.abort(); void source.dispose(); };
-  }, [id,binding,range.start,range.end,visible,available,attempt]);
+  }, [id,binding,range.start,range.end,visible,available,attempt,cached,key]);
 
   const current = result?.end === range.end ? result : undefined;
-  const body = available ?? (!current?.error ? result?.text : undefined);
-  return <div ref={box} className="min-h-touch" data-history-message={range.start} aria-busy={visible && !inline && !current} style={{minHeight:!inline && !visible ? height || undefined : undefined}}>
+  const body = available ?? (!current?.error ? result?.text ?? cached : undefined);
+  return <div ref={box} className="min-h-touch" data-history-message={range.start}
+    data-history-text-start={body!==undefined?range.start:coverage.from}
+    data-history-text-end={body!==undefined?(available!==undefined?range.end:result?.end??range.end):range.block_end}
+    aria-busy={visible && !inline && !current} style={{minHeight:!inline && (!visible||body===undefined&&!current?.error) ? height || undefined : undefined}}>
     {body !== undefined ? children(body) : current?.error === 'large' ? <>
       <p role="status" className="text-caption text-muted-foreground">{gui.history_message_too_large}</p>
       <Markdown text={text}/>

@@ -1,7 +1,7 @@
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
-export const HISTORY_CACHE_LIMITS = { pages: 8, entries: 512, bytes: 2 * 1024 * 1024 } as const;
+export const HISTORY_CACHE_LIMITS = { pages: 32, entries: 2048, bytes: 4 * 1024 * 1024 } as const;
 const PAGE_BYTES = 512 * 1024;
 export type HistoryDirection = 'tail' | 'older' | 'newer';
 type CachedHistoryPage=HistoryPage&{checkpoints?:{newer:string;entries:string[]}[]};

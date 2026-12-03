@@ -67,6 +67,7 @@ import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
 import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem, type HistoryIdentity } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
+import {historyReadingTop} from '@/lib/history-viewport';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import {emptyHistoryRecords,historyRecordSlots} from '@/lib/history-record-presentation';
@@ -127,15 +128,6 @@ type HistoryTextPoint = { tail: number; sampleFrom: number; sample: string; top:
 type SavedReading = { before: string; windowEnd: string | null; entry: string; top: number; point: HistoryTextPoint | null };
 const readingPlaces=new Map<string,SavedReading>();
 const readingKey=(session:string,binding:string)=>JSON.stringify([session,binding]);
-
-function historyReadingTop(element: HTMLElement): number {
-  const view = element.getBoundingClientRect();
-  const surface = element.closest<HTMLElement>('[data-sticky-surface]');
-  if (!surface) return view.top;
-  const start = parseFloat(surface.style.getPropertyValue('--sticky-fade-start')) || 0;
-  const length = parseFloat(surface.style.getPropertyValue('--sticky-fade-length')) || 0;
-  return Math.min(view.bottom, Math.max(view.top, surface.getBoundingClientRect().top + start + length));
-}
 
 function historyTextLength(root: HTMLElement): number {
   const nodes = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1327,7 +1319,7 @@ export function ChatView({
     historyAnchor.current = null;
     setTurnArrival(null);
     historyMatch.current = hit; setMatchedEntry(hit.entry);
-    void historyView.current?.at(hit.before);
+    if(!items.some(item=>item.historyEntries?.includes(hit.entry)))void historyView.current?.around(hit.before);
   };
 
   const loadHistoryPage = (direction: 'older' | 'newer', preserveLatest: boolean, stillWanted: () => boolean) => {
@@ -1380,7 +1372,12 @@ export function ChatView({
   // arrive and finish its highlight before either edge requests another page.
   const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
-      const position = {top: (virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - virtualRows.historyStart, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
+      const instance=virtualRows.virtualizer, pane=scroller.current;
+      const snapshot=instance.takeSnapshot();
+      const drawn=instance.getVirtualItems().find(row=>snapshot.some(base=>base.key===row.key));
+      const base=drawn&&snapshot.find(row=>row.key===drawn.key);
+      const settling=!!pane&&pane.scrollTop<=instance.options.scrollMargin+1&&!!base&&base.start-drawn.start>1;
+      const position = {top: (instance.scrollOffset ?? pane?.scrollTop ?? 0), bottom: instance.getDistanceFromEnd(),settling};
       const last = timeline.at(-1);
       // One paragraph can retain its display key and height while a page
       // adds an older prefix and evicts its tail. Source entries still prove
@@ -1711,6 +1708,16 @@ export function ChatView({
   }, [items, activity, activityRowKeys, completed, recordSlots, historyEpoch, paint.past.length]);
   const readingRows = useMemo(() => timeline.map(row => row.reference
     ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
+  const rowFacts=useMemo(()=>timeline.map(row=>{
+    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??[row.i];
+    const records=row.reference?[row.reference]:indices.flatMap(index=>{
+      const item=items[index];return [...(item?.historyRecords?.flatMap(part=>part.record?[part.record]:[])??[]),
+        ...(item?.message?[{start:item.message.from,end:item.message.range.block_end}]:[])];
+    });
+    return {'data-history-row':'','data-history-entry':row.reference?`${row.reference.start}:${row.reference.item??0}`:items[row.i]?.historyEntries?.[0],
+      'data-history-start':records.length?Math.min(...records.map(record=>record.start)):undefined,
+      'data-history-end':records.length?Math.max(...records.map(record=>record.end)):undefined};
+  }),[timeline,completed,activity,items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
     ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
@@ -1724,7 +1731,6 @@ export function ChatView({
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,
-    history: history ? {older:history.window.older !== null, epoch:historyEpoch} : undefined,
   });
   const jumpHistoryTurn = (turn: TurnLocation) => {
     cancelScrollSeek();
@@ -1735,7 +1741,7 @@ export function ChatView({
     setTurnArrival({ location: turn, phase: "seek" });
     if (history?.busy || (!items.some(item => item.historyEntries?.includes(turn.entry)) &&
       !sourceReferences.some(record => turnUsesRecord(turn.entry, record))))
-      void historyView.current?.at(turn.before);
+      void historyView.current?.around(turn.before);
   };
   const turnScroll = virtualRows.virtualizer.scrollElement;
   useLayoutEffect(() => {
@@ -1930,6 +1936,8 @@ export function ChatView({
       historyMatch.current = null;
       setMatchedEntry(null);
       setTurnArrival(null);
+      // A fraction names the far edge of a source page, rather than a
+      // message id. Keep that edge in view while preparing preceding room.
       await view.at(before, () => {
         if (!current()) return false;
         scrollArrival.current = { ticket, atStart: fraction === 0, reads: 0 };
@@ -2016,7 +2024,7 @@ export function ChatView({
         className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-[calc(var(--band-h,0rem)+var(--gap-pane)+var(--gap-in))]':'bottom-in'}`}>
         <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
           <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
-          {historyEdgeLoading==='older'?gui.history_loading_older:gui.history_loading_newer}
+          {gui.history_loading}
         </span>
       </div>}
       {sourceBinding && <HistoryTurnRail
@@ -2113,7 +2121,7 @@ export function ChatView({
             {gui.chat_empty}
           </div>
         )}
-        <VirtualRows items={timeline} rows={virtualRows} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
+        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
           if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
             onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}

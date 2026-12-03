@@ -3,6 +3,7 @@ import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
 import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
 import { gui } from '../gen/catalog';
 import { messageCoverage, type MessageCoverage } from './history-message';
+import { HISTORY_CACHE_LIMITS } from './history-window';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
 export type SessionDiagnostic = { who: 'sys'; text: string; severity?: string };
@@ -103,7 +104,7 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     const atMs = prior?.atMs ?? timeOf(entry);
     const from=prior && 'text' in prior ? prior.text.length : 0;
     const spans='text' in next
-      ? prior?.historyTextSpans===null || (prior?.historyTextSpans?.length ?? 0)>=512 ? null
+      ? prior?.historyTextSpans===null || (prior?.historyTextSpans?.length ?? 0)>=HISTORY_CACHE_LIMITS.entries ? null
         : [...(prior?.historyTextSpans ?? []),{entry:entry.key,from,to:next.text.length}]
       : undefined;
     out[index] = { ...next,

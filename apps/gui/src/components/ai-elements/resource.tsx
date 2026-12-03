@@ -10,7 +10,7 @@ import {linkIntent} from '@/lib/content-link-intent';
 import {assertPageUrl,openSystemUrl} from '@/lib/client-opener';
 export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
  const source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
- const [open,setOpen]=useState(false),[failed,setFailed]=useState(false);
+ const [open,setOpen]=useState(false),[failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
  const saving=useRef<AbortController|null>(null),[busy,setBusy]=useState(false),[saveError,setSaveError]=useState('');
  const save=()=>{if(saving.current||!item.data)return;const owner=new AbortController();saving.current=owner;setBusy(true);setSaveError('');
   void saveResource(item.data,item.mime,owner.signal).catch(error=>{if(!owner.signal.aborted&&!(error instanceof DOMException&&error.name==='AbortError')){setSaveError('附件未能存储，请重试');console.warn('Attachment save failed',String(error).slice(0,512));}}).finally(()=>{if(saving.current===owner){saving.current=null;setBusy(false);}});};
@@ -18,10 +18,10 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
  const home=useLinkHome(),path=resourceFilePath(item.uri),name=item.name||'附件';
  useEffect(()=>{setFailed(false);setOpen(false);setSaveError('');setBusy(false);return()=>{saving.current?.abort();saving.current=null;};},[source,item.uri,item.data]);
  if(source&&item.kind==='audio'&&!failed)return <div><audio data-chat-audio controls preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
- if(source&&item.kind==='image'&&!failed)return <>
-  <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} className="block max-w-full rounded-md" onClick={()=>setOpen(true)}>
-   <img data-chat-image loading="lazy" className="max-h-[60vh] max-w-full rounded-md object-contain" alt={name} src={source} onError={()=>setFailed(true)}/>
-  </button>
+ if(source&&item.kind==='image')return <>
+  <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
+   {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
+    <img data-chat-image loading="lazy" className={`h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
   <Dialog open={open} onOpenChange={setOpen}><TaskOverlay purpose="preview" scrollable><DialogHeader><DialogTitle>{name}</DialogTitle></DialogHeader>
    <DialogBody className="overflow-hidden"><img className="h-full min-h-0 w-full object-contain" alt={name} src={source}/></DialogBody>
    <TaskActions close={<Button onClick={()=>setOpen(false)}>{gui.close}</Button>} tools={<>{path&&<Button size="sm" onClick={()=>onOpenFile(path)}>在文件视图中打开</Button>}{saveButton}</>}/>
