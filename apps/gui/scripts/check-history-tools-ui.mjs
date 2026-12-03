@@ -99,6 +99,16 @@ try{
      assert((await page.evaluate(()=>window.__toolsWire.recordIds)).every(id=>id===2||id===3),'Only visible media bodies are read');
      assert.equal(errors.length,0,JSON.stringify(errors));results.push({name,width,mode,defaultVisibleMedia:true});continue;
     }
+    if(mode==='offset'){
+     await page.waitForTimeout(500);
+     const scroll=page.locator('[data-chat-scroll]'),button=page.locator('[data-chat-bottom]');
+     const gap=async fraction=>{await scroll.evaluate((el,fraction)=>{const target=el.scrollHeight-el.clientHeight*(1+fraction);el.dispatchEvent(new WheelEvent('wheel',{deltaY:target-el.scrollTop,bubbles:true}));el.scrollTop=target;el.dispatchEvent(new Event('scroll'))},fraction);await page.waitForTimeout(100)};
+     await gap(.15);assert.equal(await button.count(),0,'A small upward scroll does not show the return control');
+     await gap(.8);await button.waitFor({state:'visible'});
+     await gap(.35);assert.equal(await button.count(),1,'The return control stays stable while moving back');
+     await gap(.1);assert.equal(await button.count(),0,'The return control hides near the bottom');
+     await gap(.8);await button.click();await page.waitForFunction(()=>{const el=document.querySelector('[data-chat-scroll]');return el.scrollHeight-el.clientHeight-el.scrollTop<=1});
+    }
     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Collapsed groups read metadata only');
     if(mode==='growing'){await page.waitForFunction(()=>window.__toolsWire.pages>=3);assert.equal(await group.locator('[data-chat-activity-count]').textContent(),'9','Source growth preserves complete counts');assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Growing pure tool records remain metadata-only');}
     const firstName=['rich','results'].includes(mode)?'已读取 README.md · 完成':['acp','acp-results','media-revisit'].includes(mode)?'读取 README.md · 完成':'Tool 0 · 完成';if(mode==='offset'){await page.waitForTimeout(500);assert((await page.locator('[data-chat-scroll]').evaluate(el=>el.scrollTop))>1000,'The directory mounts inside an already scrolled chat');}const groupTop=await group.evaluate(el=>el.getBoundingClientRect().top);await group.click();await page.getByRole('button',{name:firstName,exact:true}).waitFor();

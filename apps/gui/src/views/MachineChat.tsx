@@ -86,7 +86,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     }
   }, [log?.messages]);
   const agentUpdates=log?.messages.flatMap(m=>{const a=m.command?.agent;return a&&a.model===agent?.config?.model?a.updates:[];})??[];
-  const { scroller, column, following: stickToEnd, away, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
+  const { scroller, column, following: stickToEnd, away, showReturn, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
   const atEnd = !away;
   const seenMessages = useRef(new Set<string>());
   /** The box, for the keyboard's switch (`TermKeys`). */
@@ -322,7 +322,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           </div>
         )}
         <Composer stacked
-          floating={away && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
+          floating={showReturn && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
             onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}

@@ -172,7 +172,10 @@ function transport(){
 }
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
 // These synthetic sessions have agent output and an authoritative empty turn directory.
-const emptyTurnIndex=page=>page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
+const emptyTurnIndex=async page=>{
+ if(page.viewportSize()?.width===390){assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Narrow conversations have no turn rail or reserved gutter');return;}
+ await page.locator('[data-turn-index-empty]').waitFor({state:'attached'});
+};
 // Prepared IO can be held before reader demand joins it. Geometry assertions
 // release the source only once that page belongs to the visible window request.
 const heldPageWanted=page=>page.evaluate(()=>!!window.__scrollWire.held
@@ -562,11 +565,16 @@ try{
 
     if(scene===scenes[0]){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=outline');
-     await page.getByRole('button',{name:'First question',exact:true}).waitFor();
-     assert.equal(await scroll.locator('[data-history-key]').count(),0,'All turn markers arrive while the opening transcript is held');
-     assert.equal(await page.getByRole('button',{name:'Last question',exact:true}).count(),1);
+     if(viewport.width===390){
+      await until(()=>page.evaluate(()=>!!window.__scrollWire.releaseTail),'The opening transcript is held');
+      assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Narrow conversations omit the turn directory');
+     }else{
+      await page.getByRole('button',{name:'First question',exact:true}).waitFor();
+      assert.equal(await scroll.locator('[data-history-key]').count(),0,'All turn markers arrive while the opening transcript is held');
+      assert.equal(await page.getByRole('button',{name:'Last question',exact:true}).count(),1);
+     }
      await page.evaluate(()=>window.__scrollWire.releaseTail());
-     results.push(name+' the full turn directory opens ahead of a held transcript');
+     results.push(name+(viewport.width===390?' narrow conversations omit the turn directory':' the full turn directory opens ahead of a held transcript'));
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=dense');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Section '+(window.__scrollWire.count-16))),'Dense tail arrives');
      await emptyTurnIndex(page);

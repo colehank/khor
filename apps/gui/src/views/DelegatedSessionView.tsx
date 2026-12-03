@@ -44,7 +44,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
   const [readout, setReadout] = useState<Readout | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const {scroller,column,onScroll,captureDisclosure,toBottom,away,fresh,following,readingLatest,capturePositionTicket,acceptRestoredPosition} = useChatScroll(readout);
+  const {scroller,column,onScroll,captureDisclosure,toBottom,showReturn,fresh,following,readingLatest,capturePositionTicket,acceptRestoredPosition} = useChatScroll(readout);
   const restore = useRef(positions.get(row.id));
   useLayoutEffect(()=>{
     const saved=restore.current;
@@ -128,7 +128,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
       </div>
     </div>
     </div>
-    {away&&<ScrollToBottom fresh={fresh} onClick={toBottom}/>}
+    {showReturn&&<ScrollToBottom fresh={fresh} onClick={toBottom}/>}
     <BarSeat at="above"><div className="flex min-h-touch flex-none items-center gap-in px-row py-in text-caption text-muted-foreground">
       <span data-chat-readonly className="min-w-0 flex-1">{gui.chat_readonly}</span><StatusWord word={row.word}/>
       {onParent&&<Button size="sm" variant="ghost" data-child-session-parent onClick={onParent}>{gui.child_session_parent}</Button>}

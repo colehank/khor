@@ -47,6 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { gui } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useKeysTo } from "@/hooks/use-keys-to";
+import { useNarrow } from "@/hooks/use-narrow";
 import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import { BarSeat } from "@/components/SessionBar";
@@ -781,7 +782,7 @@ export function ChatView({
   // back does — and a single flag would have to pick one of those to
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
-  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
+  const { scroller, column: chatColumn, away, showReturn, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
   const rememberReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
@@ -821,6 +822,7 @@ export function ChatView({
   useLayoutEffect(()=>()=>rememberReadingNow.current(),[id]);
   const box = useRef<HTMLTextAreaElement>(null);
   const coarse = useCoarse();
+  const narrow = useNarrow();
   // The box takes the keys the moment this pane opens, and any key
   // typed at a button afterwards (`useKeysTo`). Off while there is no
   // box to take them: a recorded conversation has nowhere to speak
@@ -1998,7 +2000,7 @@ export function ChatView({
   }, [history, scroller, acceptRestoredPosition, capturePositionTicket, timeline]);
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
-  const returnToBottom = (away || (history?.loaded && !history.window.latest)) && (
+  const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
     <ScrollToBottom data-chat-bottom fresh={fresh} placement={still || gone ? "viewport" : "composer"}
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
@@ -2047,7 +2049,7 @@ export function ChatView({
           {gui.history_loading}
         </span>
       </div>}
-      {sourceBinding && <HistoryTurnRail
+      {sourceBinding && !narrow && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
       <div

@@ -24,6 +24,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const viewportReading = useRef<{top: number; until: number} | null>(null);
   const position = useRef({ top: 0, height: 0, viewport: 0 });
   const [away, setAway] = useState(false), [fresh, setFresh] = useState(false);
+  const [showReturn, setShowReturn] = useState(false);
+  const updateReturnControl = useCallback((el: HTMLDivElement) => {
+    const gap = bottomOf(el) - scrollOffset(el);
+    // Reader intent pauses immediately; the control waits for a meaningful
+    // distance. Separate show/hide thresholds avoid flicker around one edge.
+    setShowReturn(shown => !latestNow.current || gap > Math.max(BOTTOM_TOLERANCE, el.clientHeight * (shown ? 0.2 : 0.6)));
+  }, []);
   const [replyComplete, setReplyComplete] = useState(false);
   const remember = useCallback(() => {
     // TanStack owns keyed row anchoring and dynamic measurements. A second
@@ -61,10 +68,11 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     following.current = near;
     readingLatest.current = near;
     setAway(!near);
+    updateReturnControl(el);
     if (near) { anchor.current = null; setFresh(false); setReplyComplete(false); }
     else remember();
     position.current = { top, height: el.scrollHeight, viewport: el.clientHeight };
-  }, [remember]);
+  }, [remember, updateReturnControl]);
   const acceptReaderScroll = useCallback(() => {
     const el = scroller.current;
     if (!el || (!readerFrame.current && performance.now() > readerUntil.current) || Math.abs(scrollOffset(el) - position.current.top) < 0.5) return false;
@@ -106,8 +114,9 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       if (Math.abs(delta) > 0.5) el.scrollTop += delta;
     }
     if (!following.current) setAway(!latestNow.current || !atBottom(el));
+    updateReturnControl(el);
     position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
-  }, [acceptReaderScroll]);
+  }, [acceptReaderScroll, updateReturnControl]);
   useLayoutEffect(() => {
     const el = scroller.current, body = column.current;
     if (!el || !body) return;
@@ -246,6 +255,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     // left latest; only a real reader scroll or explicit history navigation does.
     following.current = false;
     setAway(!latestNow.current || el.scrollHeight > el.clientHeight);
+    updateReturnControl(el);
   };
   const toBottom = () => {
     positionRevision.current++;
@@ -253,12 +263,12 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     releaseLayout();
     viewportReading.current = null;
     following.current = true; readingLatest.current = true; anchor.current = null;
-    setAway(false); setFresh(false); setReplyComplete(false); sync();
+    setAway(false); setShowReturn(false); setFresh(false); setReplyComplete(false); sync();
   };
   const markReplyComplete = useCallback(() => {
     const el = scroller.current;
     if (!readingLatest.current || (el && !atBottom(el))) setReplyComplete(true);
   }, []);
   return { scroller, column, following, readingLatest, onScroll, captureDisclosure, toBottom,
-    capturePositionTicket, beginPageLayout, acceptRestoredPosition, away, fresh, replyComplete, markReplyComplete };
+    capturePositionTicket, beginPageLayout, acceptRestoredPosition, away, showReturn, fresh, replyComplete, markReplyComplete };
 }
