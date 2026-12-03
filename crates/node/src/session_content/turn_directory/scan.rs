@@ -15,6 +15,8 @@ use std::{
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Context {
     #[serde(default)]
+    pub(super) activity: super::activity::Context,
+    #[serde(default)]
     reply_for: Option<(u64, usize)>,
     #[serde(default)]
     reply: String,
@@ -57,7 +59,9 @@ impl Context {
                 "INSERT INTO turns(start,item,end,at_ms,prompt) VALUES(?1,?2,?3,?4,?5)",
                 params![start, item, end, at, preview],
             )?;
+            let activity = std::mem::take(&mut self.activity);
             *self = Self {
+                activity,
                 anchor: Some((start, item)),
                 message_id: id.map(str::to_owned),
                 text: preview,
@@ -92,7 +96,9 @@ impl Context {
     }
     fn boundary(&mut self) {
         let origin = self.reply_for;
+        let activity = std::mem::take(&mut self.activity);
         *self = Self {
+            activity,
             reply_for: origin,
             ..Self::default()
         };
@@ -172,6 +178,7 @@ impl Context {
         line: &str,
     ) -> Result<()> {
         let events = parse(line);
+        super::activity::record(db, start, end, &events)?;
         // Small complete records already go through the normal replay parser. Preserve a
         // whole-source range for large known metadata so an arbitrary seek inside it
         // never needs to find both distant record boundaries.
@@ -192,6 +199,7 @@ impl Context {
         };
         let mut record_user = false;
         for (item, event) in events.into_iter().enumerate() {
+            self.activity.event(db, start, end, item, &event)?;
             match event {
                 ContentEvent::Native(Utterance::User(text)) => {
                     self.user(db, start, end, item, at, &text, false, !record_user, None)?;
@@ -206,7 +214,10 @@ impl Context {
                 }
                 ContentEvent::Native(_) => self.boundary(),
                 ContentEvent::Turn { .. } | ContentEvent::CaptureGap { .. } => {
-                    *self = Self::default()
+                    *self = Self {
+                        activity: std::mem::take(&mut self.activity),
+                        ..Self::default()
+                    }
                 }
                 ContentEvent::Update {
                     update,
@@ -216,7 +227,10 @@ impl Context {
                     match body["sessionUpdate"].as_str() {
                         Some("user_message_chunk") => {
                             if starts_message {
-                                *self = Self::default();
+                                *self = Self {
+                                    activity: std::mem::take(&mut self.activity),
+                                    ..Self::default()
+                                };
                             }
                             self.block(
                                 db,
@@ -262,7 +276,9 @@ struct Record {
 const INLINE: usize = 64 * 1024;
 const STRUCTURE: usize = 1024 * 1024;
 fn string_budget() -> usize {
-    PREVIEW * 12 + 32
+    // Keep every supported opaque call ID intact even when all its bytes
+    // were escaped. A truncated payload must not make two IDs look equal.
+    (PREVIEW * 12 + 32).max(1024 * 12 + 32)
 } // escaped UTF-16 surrogate pairs count as one scalar
 #[derive(Default)]
 struct Compact {
@@ -385,8 +401,12 @@ pub(super) fn batch(
             ofs = end;
             complete = end;
             if let Some(text) = body {
+                if !text.trim().is_empty() {
+                    ctx.activity.barrier(db, end, true)?;
+                }
                 ctx.agent(db, end, &text, Some(&origin.to_string()), false)?
             } else {
+                ctx.activity.barrier(db, end, false)?;
                 ctx.boundary()
             }
             if ofs >= until {

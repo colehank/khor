@@ -108,6 +108,10 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
         : [...(prior?.historyTextSpans ?? []),{entry:entry.key,from,to:next.text.length}]
       : undefined;
     out[index] = { ...next,
+      ...(next.who==='tool'?{...((entry as HistoryEntry&{tool_summary?:import('@/gen/bindings/HistoryTool').HistoryTool}).tool_summary?{sourceTool:(entry as HistoryEntry&{tool_summary:import('@/gen/bindings/HistoryTool').HistoryTool}).tool_summary}:{}),deferred:entry.tool_deferred??(prior?.who==='tool'?prior.deferred:undefined),toolChange:{
+        content:'content' in update||(prior?.who==='tool'&&prior.toolChange?.content)||false,output:'rawOutput' in update||(prior?.who==='tool'&&prior.toolChange?.output)||false,locations:'locations' in update||(prior?.who==='tool'&&prior.toolChange?.locations)||false,
+        clear:'content' in update?(update.content==null||Array.isArray(update.content)&&update.content.length===0):(prior?.who==='tool'&&prior.toolChange?.clear)||false,
+      }}:{}),
       ...(atMs === undefined ? {} : { atMs }),
       ...(spans===undefined ? {} : {historyTextSpans:spans}),
       ...(entry.message ? {message:messageCoverage(prior?.message, entry)} : {}),

@@ -14,6 +14,7 @@ export function historyViewport(pane: HTMLElement, latest: boolean, entries: rea
   const line = top + (view.bottom-top)*.2;
   let entry: string|undefined, from: number|undefined, to: number|undefined;
   for (const node of pane.querySelectorAll<HTMLElement>('[data-history-row], [data-virtual-list] > [data-index]')) {
+    if(!node.hasAttribute('data-history-row')&&node.closest?.('[data-history-row]'))continue;
     const rect = node.getBoundingClientRect();
     if (rect.height<1 || rect.bottom<=top || rect.top>=view.bottom || node.hasAttribute('data-history-space')) continue;
     const source = node.dataset.historyEntry ?? entries[Number(node.dataset.index)];

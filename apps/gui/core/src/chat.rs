@@ -19,8 +19,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod history_activity;
 mod history_seek;
 mod history_turns;
+pub use history_activity::{HistoryActivity, HistoryTool, history_activity};
 pub use history_turns::{HistoryTurn, HistoryTurns, history_turns};
 #[path = "chat_send.rs"]
 mod send;
@@ -1228,6 +1230,9 @@ pub async fn session_content(
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryPage {
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation: Option<String>,
     /// The owner is indexing a cold journal and cannot yet prove this page's boundaries.
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1252,6 +1257,9 @@ pub struct HistoryPage {
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryEntry {
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_deferred: Option<bool>,
     /// Timestamp from the source record, when it contains one.
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1441,6 +1449,7 @@ fn body_projection_response(
             return Err("history request cancelled".into());
         }
         let entry = HistoryEntry {
+            tool_deferred: None,
             at_ms: None,
             key: format!("projection:{index}"),
             starts_message,
@@ -1544,6 +1553,18 @@ pub async fn history_page(
     newer: bool,
     request_key: &str,
 ) -> Result<HistoryPage, String> {
+    history_page_view(root, id, binding, cursor, newer, request_key, false).await
+}
+
+pub async fn history_page_view(
+    root: &Path,
+    id: &str,
+    binding: &str,
+    cursor: Option<&str>,
+    newer: bool,
+    request_key: &str,
+    tool_summaries: bool,
+) -> Result<HistoryPage, String> {
     let request = khor_node::session_content::remote::ClientRead::claim(
         root,
         content_binding(id, binding)?,
@@ -1577,8 +1598,14 @@ pub async fn history_page(
     tokio::task::spawn_blocking(move || {
         request.check()?;
         let forward = (newer || at_start) && !page.reset;
-        let response =
-            history_page_response(&id, page, forward, at_start, &|| request.check().is_err())?;
+        let response = history_page_response_mode(
+            &id,
+            page,
+            forward,
+            at_start,
+            &|| request.check().is_err(),
+            tool_summaries,
+        )?;
         request.check()?;
         Ok::<_, String>((response, request))
     })
@@ -1593,6 +1620,17 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     ascending: bool,
     at_start: bool,
     cancelled: &impl Fn() -> bool,
+) -> Result<HistoryPage, String> {
+    history_page_response_mode(id, page, ascending, at_start, cancelled, false)
+}
+
+fn history_page_response_mode<T: Into<khor_node::session_content::ContentEvent>>(
+    id: &str,
+    mut page: khor_node::adaptor::transcript_page::Page<T>,
+    ascending: bool,
+    at_start: bool,
+    cancelled: &impl Fn() -> bool,
+    tool_summaries: bool,
 ) -> Result<HistoryPage, String> {
     let mut entries = Vec::new();
     let mut frame_bytes = 0;
@@ -1620,7 +1658,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
                 ..
             }
         );
-        let frame = match payload {
+        let mut frame = match payload {
             ContentEvent::Native(khor_node::adaptor::claude::Utterance::Diagnostic {
                 severity,
                 text,
@@ -1680,6 +1718,25 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             ContentEvent::LiveOnlyNotice => continue,
             ContentEvent::Reference | ContentEvent::LocalUserEcho => None,
         };
+        let mut deferred = false;
+        if tool_summaries {
+            if let Some(ChatFrame::Note { update }) = &mut frame {
+                let body = &mut update["update"];
+                if matches!(
+                    body["sessionUpdate"].as_str(),
+                    Some("tool_call" | "tool_call_update")
+                ) {
+                    if let Some(object) = body.as_object_mut() {
+                        for key in ["rawInput", "rawOutput", "content"] {
+                            if let Some(value) = object.remove(key) {
+                                deferred |= !value.is_null()
+                                    && value.as_array().is_none_or(|v| !v.is_empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let entry = if let Some(frame) = frame {
             let message = page
                 .message_block(event.position.start)
@@ -1699,6 +1756,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
                 })
                 .transpose()?;
             Some(HistoryEntry {
+                tool_deferred: deferred.then_some(true),
                 source_end: page.folded_end(&event.position),
                 message,
                 at_ms: event.at_ms,
@@ -1804,7 +1862,10 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         .into_iter()
         .filter(|r| r.end < (1u64 << 53))
         .collect();
+    let observation =
+        serde_json::to_string(&page.newer.observation_cursor()?).map_err(|e| e.to_string())?;
     let mut response = HistoryPage {
+        observation: Some(observation),
         indexing: page.indexing.then_some(true),
         source_bytes: (source_bytes < (1u64 << 53)).then_some(source_bytes),
         entries,
@@ -2618,3 +2679,50 @@ mod journal_recovery_tests;
 #[cfg(test)]
 #[path = "chat/history_projection_tests.rs"]
 mod history_projection_tests;
+
+#[cfg(test)]
+mod lightweight_tool_response_tests {
+    use super::*;
+    #[test]
+    fn tool_payloads_do_not_displace_readable_text_and_full_reads_are_unchanged() {
+        use khor_node::session_content::ContentEvent;
+        fn parse(line: &str) -> Vec<ContentEvent> {
+            vec![ContentEvent::Update {
+                update: serde_json::json!({"update":if line.trim()=="tool"{serde_json::json!({"sessionUpdate":"tool_call","toolCallId":"one","title":"Read workspace","status":"completed","rawInput":{"command":"x".repeat(200000)},"rawOutput":"y".repeat(400000)})}else{serde_json::json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Readable answer"}})}}),
+                starts_message: false,
+            }]
+        }
+        let path = std::env::temp_dir().join(format!("khor-tool-summary-{}", std::process::id()));
+        std::fs::write(&path, b"tool\nanswer\n").unwrap();
+        let read = || {
+            khor_node::adaptor::transcript_page::read_page(
+                &mut std::fs::File::open(&path).unwrap(),
+                "sample",
+                None,
+                parse,
+                &|| false,
+            )
+            .unwrap()
+        };
+        let full = history_page_response("session", read(), false, false, &|| false).unwrap();
+        assert_eq!(full.references.len(), 1);
+        let light =
+            history_page_response_mode("session", read(), false, false, &|| false, true).unwrap();
+        assert_eq!(light.entries.len(), 2);
+        assert!(light.references.is_empty());
+        assert_eq!(light.entries[0].tool_deferred, Some(true));
+        assert!(light.encoded_bytes < 4096);
+        let ChatFrame::Note { update } = &light.entries[0].frame else {
+            panic!()
+        };
+        assert!(update["update"].get("rawInput").is_none());
+        assert!(update["update"].get("rawOutput").is_none());
+        assert_eq!(update["update"]["title"], "Read workspace");
+        assert!(
+            serde_json::to_string(&light)
+                .unwrap()
+                .contains("Readable answer")
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}

@@ -1,3 +1,8 @@
+import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
+import {useHistoryTools} from '@/hooks/use-history-tools';
+import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
+import {HistoricalTool} from '@/components/history/HistoricalTool';
+import {HistoricalToolGroup} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -646,7 +651,7 @@ export function ChatView({
   category?: string | null;
 } & ({ still: true; binding: string } | { still?: false; binding?: never })) {
   const still = recorded;
-  const [paint, setPaint] = useState<Painting>(BLANK);
+  const [basePaint, setPaint] = useState<Painting>(BLANK);
   const [history, setHistory] = useState<HistoryReaderState | null>(null);
   const historyView = useRef<ReturnType<typeof historyReader> | null>(null);
   const scrollId = useId();
@@ -661,6 +666,9 @@ export function ChatView({
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [historyBinding, setHistoryBinding] = useState<{ id: string; binding: string } | null>(null);
   const sourceBinding = historyBinding?.id === id && (!still || historyBinding.binding === binding) ? historyBinding.binding : null;
+  const rangesSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
+  const resolvedTools=useHistoryToolRanges(id,sourceBinding,historyEpoch,basePaint.projection,rangesSnapshot,history?.window.pages.at(-1)?.source_bytes);
+  const paint=useMemo(()=>resolvedTools?acceptHistory(basePaint,resolvedTools.entries,resolvedTools.references,false):basePaint,[basePaint,resolvedTools]);
   const historyExport = useHistoryExport(id, sourceBinding);
   const [findingHistory, setFindingHistory] = useState(false);
   const stopHistorySearch = useRef<(() => void) | null>(null);
@@ -927,7 +935,7 @@ export function ChatView({
       resumeReading.current=saved?{saved,ticket:capturePositionTicket()}:null;
       if(saved){following.current=false;readingLatest.current=false;}
       setHistoryBinding({ id, binding: readBinding });
-      const source = historyApi(id, readBinding);
+      const source = historyApi(id, readBinding,true);
       let previousPages: HistoryReaderState['window']['pages'] | null = null;
       let previousBusy = false;
       const element = scroller.current;
@@ -1638,17 +1646,25 @@ export function ChatView({
   // only when the picture actually moved — `absorb` answers the same
   // object otherwise, so a poll that brought nothing paintable stops
   // here rather than walking the list again.
-  const items = useMemo(
+  const rawItems = useMemo(
     () =>
       [...paint.past, ...paint.live].filter(
         (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal" && !(canConfirm && i.who === "ask" && i.answer === null),
       ),
     [paint, canConfirm],
   );
-  const sourceReferences=useMemo(()=>history?historyReferences(history.window):[],[history?.window]);
+  const sourceReferences=useMemo(()=>paint.projection?.references??[],[paint.projection]);
   const recordOwner=JSON.stringify([id,sourceBinding,historyEpoch]);
   const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
+  const toolSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
+  const toolIndex=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
+  const items=useMemo(()=>rawItems.map(item=>{
+    if(item.who!=='tool'||!item.historyRecords?.length)return item;
+    const patched={...item,...recordTools.patches.get(item.id)};
+    const ref=toolReferences(item).at(-1),sourceTool=(ref&&toolIndex.get(toolPositionKey(toolPosition(ref))))??patched.sourceTool;
+    return sourceTool?{...patched,sourceTool,title:sourceTool.summary.title,kind:sourceTool.summary.kind,status:sourceTool.summary.status}:patched;
+  }),[rawItems,toolIndex,recordTools.patches]);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
   const previousActivityRows=useRef<{epoch:number;rows:HistoryIdentity[]}>({epoch:historyEpoch,rows:[]});
   const activityRows=useMemo(()=>retainHistoryIdentity(
@@ -1876,6 +1892,8 @@ export function ChatView({
         );
       })()
     ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
+      item.who==='tool'&&item.deferred&&sourceBinding?<HistoricalTool key={item.displayKey??item.historyKey??item.id} active={inTurn} id={id} binding={sourceBinding} tool={item}
+        references={item.historyRecords?toolReferences(item):[]} open={open.has(item.id)} onOpenChange={shown=>setOpen(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={openFile} exporter={historyExport}/>:
       <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={fullText !== undefined && 'text' in item ? {...item,text:fullText} : item}
         streaming={awaitingReply && item === latestBody} process={item.historyKey !== undefined && processKeys.has(item.historyKey)}
         active={inTurn} atMs={item.atMs}
@@ -2141,6 +2159,8 @@ export function ChatView({
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
               <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
+                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
+                  open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open} exporter={historyExport}>{indices.map(offset=>renderItem(items[work.indices[offset]],work.indices[offset]))}</HistoricalToolGroup>:undefined}
                 renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
                 groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
                 onGroupOpenChange={(toolId, next) =>
@@ -2159,6 +2179,11 @@ export function ChatView({
             const tool = items[index];
             return tool.who === "tool" && open.has(tool.id);
           })));
+          if(tools&&sourceBinding&&group.indices.every(index=>!!items[index].historyKey))return <div data-chat-activity>
+            <HistoricalToolGroup id={id} binding={sourceBinding} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
+              open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
+              onOpenFile={openFile} openTools={open} exporter={historyExport}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
+          </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
               latest={latest?.who === "tool" ? latest : undefined} active={inTurn}

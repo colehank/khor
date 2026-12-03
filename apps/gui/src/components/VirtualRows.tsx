@@ -8,11 +8,13 @@ type VirtualRowsOptions = {
   enabled?: boolean;
   follow?: boolean;
   positioned?: boolean;
+  /** Nested lists join an existing viewport without resetting its position. */
+  sharedScroll?: boolean;
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, sharedScroll = false }: VirtualRowsOptions = {},
 ) {
   // A short chat needs the same keyed and iOS gesture compensation as a
   // long chat. Switching to native flow drops that compensation on prepend.
@@ -72,7 +74,11 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     [...new Set([...defaultRangeExtractor(range), ...keep])].sort((a, b) => a - b), [keep[0], keep[1], keep[2]]);
   const virtualizer = useVirtualizer({
     count: items.length,
-    enabled,
+    // TanStack writes initialOffset when attaching its scroll element. A
+    // nested directory must wait for that element, then join its live offset;
+    // caching the default zero before attachment resets the whole chat.
+    enabled: enabled && (!sharedScroll || geometry.element !== null),
+    initialOffset: sharedScroll ? () => geometry.element?.scrollTop ?? 0 : undefined,
     getScrollElement: () => geometry.element,
     getItemKey,
     estimateSize,

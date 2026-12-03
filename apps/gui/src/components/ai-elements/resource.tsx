@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {downloadableResource,saveResource} from '@/lib/resource-download';
 import type {AcpResource} from '@/lib/acp-view';
-import {inlineMediaSource,resourceFilePath} from '@/lib/chat-media';
+import {inlineMediaSource,inlineMediaKind,resourceFilePath} from '@/lib/chat-media';
 import {Button} from '@/components/ui/button';
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogBody } from '@/components/ui/dialog';
 import {gui} from '@/gen/catalog';
@@ -9,6 +9,7 @@ import {useLinkHome} from '@/views/linkHome';
 import {linkIntent} from '@/lib/content-link-intent';
 import {assertPageUrl,openSystemUrl} from '@/lib/client-opener';
 export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
+ const kind=inlineMediaKind(item);
  const source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
  const [open,setOpen]=useState(false),[failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
  const saving=useRef<AbortController|null>(null),[busy,setBusy]=useState(false),[saveError,setSaveError]=useState('');
@@ -17,8 +18,9 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
  const saveButton=downloadableResource(item.data)&&<Button size="sm" variant="ghost" disabled={busy} onClick={save}>{busy?'正在准备':'存储附件'}</Button>;
  const home=useLinkHome(),path=resourceFilePath(item.uri),name=item.name||'附件';
  useEffect(()=>{setFailed(false);setOpen(false);setSaveError('');setBusy(false);return()=>{saving.current?.abort();saving.current=null;};},[source,item.uri,item.data]);
- if(source&&item.kind==='audio'&&!failed)return <div><audio data-chat-audio controls preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
- if(source&&item.kind==='image')return <>
+ if(source&&kind==='audio'&&!failed)return <div><audio data-chat-audio controls preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
+ if(source&&kind==='video'&&!failed)return <div className="max-w-sm"><video data-chat-video className="aspect-video w-full rounded-md bg-fill" controls playsInline preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
+ if(source&&kind==='image')return <>
   <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
    {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
     <img data-chat-image loading="lazy" className={`h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>

@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-turns','history-message', 'acp-view','chat-media','history-readable-export','history-page-cache','history-viewport','history-message-cache'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+const built = await build({ stdin: { contents: ['history-window', 'history-source', 'history-reader', 'history-record', 'history-paint','history-turns','history-message', 'acp-view','chat-media','history-readable-export','history-page-cache','history-viewport','history-message-cache','history-tools'].map(name => `export * from './${name}';`).join('\n'), resolveDir: resolve('src/lib'), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
 const module = { exports: {} };
 Function('module', 'exports', built.outputFiles[0].text)(module, module.exports);
 const { HISTORY_CACHE_LIMITS: LIMITS, EMPTY_HISTORY_WINDOW: EMPTY, receiveHistoryPage: receive, historyEntries, historySource, historyReader, decodeRecordSection, paintHistory, projectHistory, projectAcp, retainHistoryIdentity, historyReferenceBetween, historyContributionPoint, historyContributionPresent } = module.exports;
@@ -77,6 +77,28 @@ const checks = [];
   assert.deepEqual(projectHistory([first, turn, start, chunk], refs, appended).items, paintHistory([first, turn, start, chunk], refs), 'new source references can change grouping');
 }
 const test = (name, run) => checks.push([name, run]);
+test('repeated live tool starts keep one invocation until a new user or turn', () => {
+ const out=[];const start={sessionUpdate:'tool_call',toolCallId:'same',title:'Read',rawInput:{command:'cat a'}};
+ module.exports.applyAcpUpdate(out,start);module.exports.applyAcpUpdate(out,{...start,status:'in_progress'});
+ assert.equal(out.length,1);assert.equal(out[0].status,'in_progress');
+ out.push({who:'boundary'});module.exports.applyAcpUpdate(out,{...start,status:'completed'});assert.equal(out.filter(x=>x.who==='tool').length,1);
+ out.push({who:'boundary',turn:'EndTurn'});module.exports.applyAcpUpdate(out,start);assert.equal(out.filter(x=>x.who==='tool').length,2);
+ out.push({who:'user',text:'Next'});module.exports.applyAcpUpdate(out,start);assert.equal(out.filter(x=>x.who==='tool').length,3);
+});
+test('tool details merge explicit presence across canonical updates',()=>{
+ const frame=(body,index)=>({key:'x:'+index,starts_message:false,record:null,frame:note(body.sessionUpdate,body)});
+ const items=paintHistory([
+  frame({sessionUpdate:'tool_call',toolCallId:'a',rawInput:{command:'ls'},content:[{type:'diff',path:'a',oldText:'old',newText:'new'}]},0),
+  frame({sessionUpdate:'tool_call_update',toolCallId:'a',rawOutput:'output'},1),
+  frame({sessionUpdate:'tool_call_update',toolCallId:'a',status:'completed'},2),
+ ]);
+ assert(items[0].toolChange.output);assert(items[0].toolChange.content);
+ const merged=module.exports.mergeHistoryTool({...items[0],out:'stale'},items[0]);
+ assert.equal(merged.out,'output');assert.equal(merged.diff.next,'new');
+ const cleared=paintHistory([frame({sessionUpdate:'tool_call',toolCallId:'a',content:[]},0),frame({sessionUpdate:'tool_call_update',toolCallId:'a',status:'completed'},1)])[0];
+ assert.equal(module.exports.mergeHistoryTool(merged,cleared).diff,null);
+ assert.equal(module.exports.mergeHistoryTool(merged,cleared).out,null);
+});
 test('only a complete turn folds its tools and intermediate text before the final answer', () => {
  const prompt = {...entry('prompt'), at_ms: 1000, frame: note('user_message_chunk', {content: {type:'text',text:'question'}})};
  const tool = {...entry('tool'), starts_message:false, frame: note('tool_call', {toolCallId:'read', kind:'read', status:'completed'})};
@@ -983,6 +1005,15 @@ test('canonical plans retain separate turns and update only their own turn',()=>
  const plan=(key,status)=>({key,starts_message:false,record:null,frame:note('plan',{entries:[{content:key.startsWith('first')?'First task':'Second task',status}]})});
  const items=paintHistory([entry('intro'),plan('first-a','pending'),plan('first-b','completed'),{key:'turn',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}},plan('second','pending')]);
  assert.deepEqual(items.filter(item=>item.who==='plan').map(item=>item.entries),[[{content:'First task',status:'completed'}],[{content:'Second task',status:'pending'}]]);
+});
+test('Codex image generation in older raw output remains viewable',()=>{
+ const result=module.exports.projectAcp([JSON.stringify({sessionUpdate:'tool_call',toolCallId:'image',title:'imageGeneration',rawOutput:{type:'imageGeneration',result:'aGVsbG8=',savedPath:'/work/result.png'},content:[]})]);
+ assert.equal(result.items[0].media?.[0]?.kind,'image');assert.equal(result.items[0].media[0].data,'aGVsbG8=');
+ assert.equal(result.items[0].media[0].uri,'/work/result.png');
+ const blob={who:'resource',kind:'resource',name:'clip',mime:'video/mp4',data:'aGVsbG8='};
+ assert.equal(module.exports.inlineMediaSource(blob),'data:video/mp4;base64,aGVsbG8=');
+ assert.equal(module.exports.inlineMediaSource({...blob,mime:'text/html'}),null);
+ assert.equal(module.exports.inlineMediaSource({...blob,mime:'image/png'}),'data:image/png;base64,aGVsbG8=');
 });
 test('inline media never fetches a URI, permits raster data, and rejects active content',()=>{
  const {inlineMediaSource,resourceFilePath}=module.exports;

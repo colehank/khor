@@ -1,8 +1,11 @@
+import type {HistoryActivity} from '@/gen/bindings/HistoryActivity';
+import type {ActivityQuery} from '@/gen/bindings/ActivityQuery';
 import type { HistoryTurns } from '@/gen/bindings/HistoryTurns';
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import type { HistoryRecordChunk } from '@/gen/bindings/HistoryRecordChunk';
 import type { HistoryProjection } from '@/gen/bindings/HistoryProjection';
 type Transport = {
+  activity?:(id:string,key:string,cursor:string,query:ActivityQuery)=>Promise<HistoryActivity>;
   begin: () => Promise<string>;
   cancel: (key: string) => Promise<unknown>;
   seek?: (id: string, key: string, cursor: string, fraction: number) => Promise<string>;
@@ -113,6 +116,10 @@ export function historySource(id: string, transport: Transport) {
         snapshot = result.snapshot ?? snapshot;
         return result.state === 'building';
       }, signal);
+    },
+    activity:(cursor:string,query:ActivityQuery,signal?:AbortSignal):Promise<HistoryActivity|null>=>{
+      const read=transport.activity;if(!read)return Promise.resolve(null);
+      return indexedRead(key=>read(id,key,cursor,query),result=>result.read.state==='building',signal);
     },
     seek: (cursor: string, fraction: number, signal?: AbortSignal) => execute(key => {
       if (!transport.seek) throw new Error('history seek transport unavailable');

@@ -1,7 +1,7 @@
 import {AgentResource} from './resource';
 import {gui} from '@/gen/catalog';
 import {MessageActions} from '@/components/MessageActions';
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Message, MessageContent } from "@/components/ui/ai/message";
 import { Markdown } from "@/components/Markdown";
 import { agentReplies, completedTurnProcess, groupAgentActivity, projectAcp, turnElapsed, type AcpItem } from "@/lib/acp-view";
@@ -45,7 +45,8 @@ export function AgentContent({ item, streaming, process = false, active = true, 
 }
 
 export function CompletedTurnProcessItems({ items, renderItem, openTools, groupOpen, onGroupOpenChange,
-  matchedIndex, onClearMatch }: {
+  matchedIndex, onClearMatch,renderGroup }: {
+  renderGroup?:(indices:number[],open:boolean,onChange:(open:boolean)=>void)=>ReactNode;
   items: Parameters<typeof groupAgentActivity>[0];
   renderItem: (index: number) => ReactNode;
   openTools: ReadonlySet<string>;
@@ -64,6 +65,9 @@ export function CompletedTurnProcessItems({ items, renderItem, openTools, groupO
       const call = items[index];
       return call.who === "tool" && openTools.has(call.id);
     }));
+    const change=(next:boolean)=>{if(matched&&!next)onClearMatch?.();onGroupOpenChange(item.id,next)};
+    const custom=renderGroup?.(group.indices,expanded,change);
+    if(custom!==undefined)return <Fragment key={item.id}>{custom}</Fragment>;
     return <AgentActivityDisclosure key={item.id} kind="tools" archived count={group.indices.length}
       active={false} open={expanded} onOpenChange={next => {
         if (matched && !next) onClearMatch?.();

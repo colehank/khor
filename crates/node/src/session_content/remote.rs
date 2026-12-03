@@ -31,6 +31,8 @@ pub enum Action {
         messages: bool,
         #[serde(default)]
         directory: bool,
+        #[serde(default)]
+        activity: Option<super::turn_directory::activity::ActivityQuery>,
     },
     Record {
         binding: ReadBinding,
@@ -50,11 +52,13 @@ fn serialize_window<S: serde::Serializer>(
     newer: &bool,
     messages: &bool,
     directory: &bool,
+    activity: &Option<super::turn_directory::activity::ActivityQuery>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
-    let mut fields =
-        serializer.serialize_map(Some(4 + usize::from(*messages) + usize::from(*directory)))?;
+    let mut fields = serializer.serialize_map(Some(
+        4 + usize::from(*messages) + usize::from(*directory) + usize::from(activity.is_some()),
+    ))?;
     fields.serialize_entry("binding", binding)?;
     fields.serialize_entry("request", request)?;
     // Named cursor fields also allow legacy owners to ignore the optional
@@ -67,6 +71,9 @@ fn serialize_window<S: serde::Serializer>(
     }
     if *directory {
         fields.serialize_entry("directory", directory)?;
+    }
+    if let Some(activity) = activity {
+        fields.serialize_entry("activity", activity)?;
     }
     fields.end()
 }
@@ -97,7 +104,14 @@ impl Action {
                 newer,
                 messages,
                 directory,
+                activity,
             } => {
+                if let Some(query) = activity {
+                    if *messages || *directory || *newer || cursor.is_none() {
+                        return Err("invalid activity request".into());
+                    }
+                    query.validate(cursor.as_ref().unwrap().source_bytes())?;
+                }
                 if *directory && (*messages || *newer) {
                     return Err("invalid history turn directory request".into());
                 }
@@ -177,6 +191,11 @@ pub enum Reply {
         snapshot: Cursor,
         read: super::turn_directory::Directory,
     },
+    Activities {
+        source: String,
+        snapshot: Cursor,
+        read: super::turn_directory::activity::ActivityRead,
+    },
     NativeWindow {
         source: String,
         read: crate::adaptor::transcript_page::native::NativeWindow,
@@ -193,6 +212,7 @@ impl Reply {
             | Self::NativeWindow { .. }
             | Self::Messages { .. }
             | Self::Turns { .. }
+            | Self::Activities { .. }
             | Self::Record { .. } => READ_WIRE_BYTES,
             _ => METADATA_WIRE_BYTES,
         }
@@ -238,6 +258,7 @@ impl Reply {
                     newer,
                     messages: true,
                     directory: false,
+                    activity: None,
                     ..
                 },
             ) if source == &binding.source_id() && is_native_codex(binding) => {
@@ -267,6 +288,7 @@ impl Reply {
                     binding,
                     cursor,
                     directory: true,
+                    activity: None,
                     ..
                 },
             ) if source == &binding.source_id() => {
@@ -278,6 +300,26 @@ impl Reply {
                     return Err("turn directory replied for a different snapshot".into());
                 }
                 read.validate(Some(snapshot))
+            }
+            (
+                Self::Activities {
+                    source,
+                    snapshot,
+                    read,
+                },
+                Action::Window {
+                    binding,
+                    cursor: Some(cursor),
+                    activity: Some(query),
+                    ..
+                },
+            ) => {
+                if source != &binding.source_id() || snapshot != cursor {
+                    return Err("activity belongs to another snapshot".into());
+                }
+                validate_cursor(binding, snapshot)?;
+                query.validate(snapshot.source_bytes())?;
+                read.validate_for(query, snapshot.source_bytes())
             }
             (
                 Self::Record { source, chunk },
@@ -338,6 +380,15 @@ impl Reply {
             } => {
                 source_id(source)?;
                 read.validate(Some(snapshot))?;
+                READ_WIRE_BYTES
+            }
+            Self::Activities {
+                source,
+                snapshot,
+                read,
+            } => {
+                source_id(source)?;
+                read.validate(snapshot.source_bytes())?;
                 READ_WIRE_BYTES
             }
             Self::NativeWindow { source, read } => {
@@ -441,6 +492,7 @@ pub(crate) fn execute_here(
             newer,
             messages,
             directory,
+            activity,
             ..
         } => {
             let source_id = binding.source_id();
@@ -455,6 +507,27 @@ pub(crate) fn execute_here(
             request.check()?;
             let (mut file, parser) = source.open().map_err(|error| error.to_string())?;
             let stopped = || request.flag().load(std::sync::atomic::Ordering::Acquire);
+            if let Some(query) = activity {
+                let snapshot = cursor.ok_or("activity requires a snapshot")?;
+                let read = super::turn_directory::activity::read(
+                    root,
+                    &source_id,
+                    file,
+                    parser,
+                    matches!(source, super::ContentSource::Journal(_)),
+                    &snapshot,
+                    &query,
+                    &stopped,
+                )?;
+                request.check()?;
+                let reply = Reply::Activities {
+                    source: source_id,
+                    snapshot,
+                    read,
+                };
+                reply.validate()?;
+                return Ok(reply);
+            }
             if directory {
                 let snapshot = match cursor {
                     Some(c) => c,
@@ -782,6 +855,7 @@ impl crate::Node {
             newer,
             messages,
             directory: false,
+            activity: None,
         };
         let reply = self.content_read(action.clone()).await?;
         request.check()?;
@@ -843,6 +917,7 @@ impl crate::Node {
             newer: false,
             messages: false,
             directory: true,
+            activity: None,
         };
         let reply = self.content_read(action.clone()).await?;
         request.check()?;
@@ -851,6 +926,33 @@ impl crate::Node {
             Reply::Turns { snapshot, read, .. } => Ok((Some(snapshot), read)),
             Reply::Window { .. } => Ok((None, super::turn_directory::Directory::Unsupported)),
             _ => Err("content reader expected a turn directory".into()),
+        }
+    }
+    pub async fn content_activity(
+        &self,
+        request: &std::sync::Arc<ClientRead>,
+        cursor: Cursor,
+        query: super::turn_directory::activity::ActivityQuery,
+    ) -> Result<super::turn_directory::activity::ActivityRead, String> {
+        request.check_node(self)?;
+        let action = Action::Window {
+            binding: request.binding.clone(),
+            request: request.token.clone(),
+            cursor: Some(cursor),
+            newer: false,
+            messages: false,
+            directory: false,
+            activity: Some(query),
+        };
+        let reply = self.content_read(action.clone()).await?;
+        request.check()?;
+        reply.validate_for(&action)?;
+        match reply {
+            Reply::Activities { read, .. } => Ok(read),
+            Reply::Window { .. } => Ok(super::turn_directory::activity::ActivityRead::state(
+                super::turn_directory::activity::ActivityState::Unsupported,
+            )),
+            _ => Err("content reader expected an activity directory".into()),
         }
     }
     pub async fn content_record(

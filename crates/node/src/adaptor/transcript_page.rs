@@ -31,6 +31,9 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    pub fn observation_cursor(&self) -> Result<Self, String> {
+        self.seek_range(&self.source, self.len, self.len)
+    }
     pub fn is_for_source(&self, source: &str) -> bool {
         self.source == source
     }

@@ -1,5 +1,5 @@
 //! Codex 0.163 app-server items -> ACP v1 updates. No execution or approval here.
-use agent_client_protocol::schema::v1::SessionUpdate;
+use agent_client_protocol::schema::v1::{ContentBlock, SessionUpdate};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -108,12 +108,16 @@ impl Updates {
                     }
                     if let Some(result) = item["result"]["content"].as_array() {
                         content.extend(result.iter().filter_map(|c| {
-                            if c["type"] == "text" {
-                                c["text"].as_str().map(text)
-                            } else {
-                                None
-                            }
+                            serde_json::from_value::<ContentBlock>(c.clone())
+                                .ok()
+                                .map(|block| json!({"type":"content","content":block}))
                         }));
+                    }
+                    if kind == "imageGeneration" && completed {
+                        if let Some(data) = item["result"].as_str().filter(|data| !data.is_empty())
+                        {
+                            content.push(json!({"type":"content","content":{"type":"image","mimeType":"image/png","data":data}}));
+                        }
                     }
                     if let Some(error) = item["error"]["message"].as_str() {
                         content.push(text(error));
@@ -124,13 +128,28 @@ impl Updates {
                         .flatten()
                         .filter_map(|c| c["path"].as_str().map(|p| json!({"path":p})))
                         .collect();
+                    // Pixels already travel in canonical ACP content. Retain the
+                    // app-server metadata without a second base64 copy in the frame.
+                    let mut raw_output = item.clone();
+                    if kind == "imageGeneration" && completed && !content.is_empty() {
+                        if let Some(object) = raw_output.as_object_mut() {
+                            object.remove("result");
+                        }
+                    }
+                    if kind == "mcpToolCall" {
+                        if let Some(blocks) = raw_output["result"]["content"].as_array_mut() {
+                            blocks.retain(|block| {
+                                serde_json::from_value::<ContentBlock>(block.clone()).is_err()
+                            });
+                        }
+                    }
                     let raw_input = if kind == "commandExecution" {
                         json!({"command":item["command"],"cwd":item["cwd"]})
                     } else {
                         item["arguments"].clone()
                     };
                     values.push(json!({"sessionUpdate":if completed {"tool_call_update"} else {"tool_call"},"toolCallId":id,
-                        "title":title,"kind":tool_kind,"status":status(item, completed),"rawInput":raw_input,"rawOutput":item,"content":content,"locations":locations}));
+                        "title":title,"kind":tool_kind,"status":status(item, completed),"rawInput":raw_input,"rawOutput":raw_output,"content":content,"locations":locations}));
                 }
             }
             _ => {}
@@ -182,6 +201,17 @@ mod tests {
         assert_eq!(plan["entries"][0]["status"], "in_progress");
         let mcp = value(u.take("item/completed", &json!({"item":{"id":"mcp","type":"mcpToolCall","tool":"search","status":"completed","result":{"content":[{"type":"text","text":"result"}]}}})).remove(0));
         assert_eq!(mcp["content"][0]["content"]["text"], "result");
+    }
+    #[test]
+    fn generated_images_and_mcp_media_become_standard_acp_content() {
+        let mut updates = Updates::default();
+        let generated=value(updates.take("item/completed",&json!({"item":{"id":"image","type":"imageGeneration","status":"completed","result":"aGVsbG8="}})).remove(0));
+        assert_eq!(generated["content"][0]["content"]["type"], "image");
+        assert_eq!(generated["content"][0]["content"]["data"], "aGVsbG8=");
+        assert!(generated["rawOutput"].get("result").is_none());
+        let mcp=value(updates.take("item/completed",&json!({"item":{"id":"mcp","type":"mcpToolCall","tool":"render","result":{"content":[{"type":"image","mimeType":"image/png","data":"aGVsbG8="},{"type":"audio","mimeType":"audio/wav","data":"aGVsbG8="}]}}})).remove(0));
+        assert_eq!(mcp["content"].as_array().unwrap().len(), 2);
+        assert_eq!(mcp["content"][1]["content"]["type"], "audio");
     }
     #[test]
     fn message_completion_is_not_duplicated_and_unknown_updates_are_ignored() {

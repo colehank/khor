@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod activity;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -94,6 +95,19 @@ fn checkpoint(
     file: &mut File,
     version: &FileVersion,
 ) -> Result<Option<Checkpoint>> {
+    if conn
+        .query_row(
+            "SELECT version FROM activity_version WHERE version=3",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        != Some(3)
+    {
+        return Ok(None);
+    }
     let cp=conn.query_row("SELECT file,mtime,observed,complete,signature,context,limited FROM turn_index_state WHERE singleton=1",[],|r|Ok(Checkpoint{file:r.get(0)?,mtime:r.get(1)?,observed:r.get(2)?,complete:r.get(3)?,signature:r.get(4)?,context:r.get(5)?,limited:r.get(6)?})).optional()?;
     let Some(cp) = cp.filter(|c| {
         c.file == version.file
@@ -159,6 +173,7 @@ pub(crate) fn read(
         // A background message-index writer can be using this very same cache.
         conn.busy_timeout(Duration::from_millis(20))?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(activity::SCHEMA)?;
         let tx = conn.transaction()?;
         if let Some(cp) = checkpoint(&tx, &mut file, &version)?
             && cp.observed >= cursor.source_bytes()
@@ -301,6 +316,8 @@ fn build(
 ) -> Result<()> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_millis(1000))?;
+    conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(activity::SCHEMA)?;
     let target = cursor.source_bytes();
     loop {
         if cancelled() {
@@ -316,6 +333,7 @@ fn build(
             return Ok(());
         }
         if cp.is_none() {
+            tx.execute_batch(activity::CLEAR)?;
             tx.execute_batch(
                 "DELETE FROM turns; DELETE FROM turn_preview; DELETE FROM turn_reply; DELETE FROM hidden_native_record",
             )?;
@@ -362,6 +380,7 @@ fn build(
                 limited
             ],
         )?;
+        tx.execute("INSERT OR IGNORE INTO activity_version VALUES(3)", [])?;
         tx.commit()?;
         if observed >= target {
             return Ok(());

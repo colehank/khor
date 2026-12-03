@@ -1611,14 +1611,16 @@ export const fetchSessionContent = (id: string, locator: string) =>
 export const beginHistoryRequest = (id: string, binding: string) => call<string>("history_begin", { id, binding });
 export const cancelHistoryRequest = (id: string, binding: string, requestKey: string) =>
   call<null>("history_cancel", { id, binding, requestKey });
+export const fetchHistoryActivity = (id:string,binding:string,requestKey:string,cursor:string,query:import('@/gen/bindings/ActivityQuery').ActivityQuery) =>
+  call<import('@/gen/bindings/HistoryActivity').HistoryActivity>("history_activity",{id,binding,requestKey,cursor,query});
 export const fetchHistoryTurns = (id: string, binding: string, requestKey: string, cursor: string | null, before: string | null) =>
   call<HistoryTurns>("history_turns", { id, binding, requestKey, cursor, before });
 export const fetchHistorySeek = (id: string, binding: string, requestKey: string, cursor: string, fraction: number) =>
   call<string>("history_seek", { id, binding, requestKey, cursor, fraction });
 export const fetchHistoryRecord = (id: string, binding: string, requestKey: string, cursor: string, from: number) =>
   call<HistoryRecordChunk>("history_record", { id, binding, requestKey, cursor, from });
-export const fetchHistoryPage = (id: string, binding: string, requestKey: string, cursor: string | null = null, newer = false) =>
-  call<HistoryPage>("history_page", { id, binding, cursor, newer, requestKey });
+export const fetchHistoryPage = (id: string, binding: string, requestKey: string, cursor: string | null = null, newer = false,toolSummaries=false) =>
+  call<HistoryPage>("history_page", { id, binding, cursor, newer, requestKey,toolSummaries });
 export const fetchHistoryProjection = (id: string, binding: string, requestKey: string, cursor: string,
   start: number, end: number, scaffold: string | null = null) =>
   call<HistoryProjection>("history_projection", { id, binding, requestKey, cursor, start, end, scaffold });

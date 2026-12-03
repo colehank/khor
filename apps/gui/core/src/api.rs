@@ -693,6 +693,17 @@ pub fn answer(
             ))?;
             Ok("null".to_owned())
         }
+        "history_activity" => to_json(
+            &rt.block_on(crate::chat::history_activity(
+                root,
+                &arg("id")?,
+                &arg("binding")?,
+                &arg("cursor")?,
+                serde_json::from_value(args.get("query").cloned().ok_or("missing activity query")?)
+                    .map_err(|e| format!("invalid activity query: {e}"))?,
+                &arg("requestKey")?,
+            ))?,
+        ),
         "history_turns" => to_json(&rt.block_on(crate::chat::history_turns(
             root,
             &arg("id")?,
@@ -741,7 +752,7 @@ pub fn answer(
             opt_str("scaffold")?,
         ))?),
         "history_page" => to_json(
-            &rt.block_on(crate::chat::history_page(
+            &rt.block_on(crate::chat::history_page_view(
                 root,
                 &arg("id")?,
                 &arg("binding")?,
@@ -750,6 +761,9 @@ pub fn answer(
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
                 &arg("requestKey")?,
+                args.get("toolSummaries")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
             ))?,
         ),
         "chat_poll" => to_json(&crate::chat::chat_poll(

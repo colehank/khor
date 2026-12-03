@@ -71,6 +71,7 @@ fn request(binding: &ReadBinding, messages: bool) -> Action {
         newer: false,
         messages,
         directory: false,
+        activity: None,
     }
 }
 
@@ -98,6 +99,7 @@ fn legacy_window_requests_and_replies_round_trip_with_raw_and_message_clients() 
         Action::Window {
             messages: false,
             directory: false,
+            activity: None,
             newer: false,
             cursor: None,
             ..
@@ -226,6 +228,7 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
         newer: true,
         messages: true,
         directory: false,
+        activity: None,
     };
     let bytes = encode(&request).unwrap();
     let upgraded: Action = decode(&bytes).unwrap();
@@ -233,6 +236,7 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
         cursor: Some(retained),
         messages: true,
         directory: false,
+        activity: None,
         newer: true,
         ..
     } = upgraded
@@ -258,6 +262,7 @@ fn a_nonempty_indexed_tail_cursor_survives_new_and_old_window_codecs() {
         cursor: Some(unmarked),
         messages: false,
         directory: false,
+        activity: None,
         newer: true,
         ..
     } = upgraded
@@ -296,4 +301,32 @@ fn turn_directory_option_is_an_ordinary_bounded_window_to_a_legacy_owner() {
     };
     let received: Reply = decode(&encode(&legacy_reply).unwrap()).unwrap();
     received.validate_for(&action).unwrap(); // the caller maps this known legacy reply to Unsupported
+}
+
+#[test]
+fn activity_lookup_is_an_additive_named_window_option_with_legacy_fallback() {
+    use crate::session_content::turn_directory::activity::ActivityQuery;
+    let binding = binding(ObservationNamespace::Acp);
+    let source = binding.source_id();
+    let mut file = tempfile::tempfile().unwrap();
+    writeln!(file, "{{}}").unwrap();
+    let read = transcript_page::prepare_read(&mut file, &source, None, false, &|| false).unwrap();
+    let cursor = transcript_page::FileVersion::of(&file)
+        .unwrap()
+        .end_cursor(&source);
+    let action = Action::Window {
+        binding: binding.clone(),
+        request: "a".repeat(32),
+        cursor: Some(cursor),
+        newer: false,
+        messages: false,
+        directory: false,
+        activity: Some(ActivityQuery::Locate { positions: vec![] }),
+    };
+    action.validate().unwrap();
+    let bytes = encode(&action).unwrap();
+    let legacy: LegacyAction = decode(&bytes).unwrap();
+    assert!(matches!(legacy, LegacyAction::Window { newer: false, .. }));
+    let reply = Reply::Window { source, read };
+    reply.validate_for(&action).unwrap();
 }

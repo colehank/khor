@@ -308,14 +308,16 @@ try{
       await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=touch-progress&source-count=128');
       await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
-      assert.equal(await view.getAttribute('data-scroll-before'),null,'A short source really reaches its beginning');
+      await until(async()=>await view.getAttribute('data-scroll-before')===null,'A short source really reaches its beginning');
       await until(()=>view.locator('[data-history-space]').evaluateAll(nodes=>nodes.every(node=>node.getBoundingClientRect().height<=1)),'No native loading reserve remains at the actual source start');
       assert.deepEqual(errors,[]);results.push(name+' readable prefetch keeps a native pan continuous and real source bounds have no reserve');continue;
      }
      if(scene==='touch-groups'){
-      const group=view.locator('[data-chat-activity]').first(),old=await group.textContent();
+      const group=view.locator('[data-chat-activity]').first();
+      const groupStart=()=>group.evaluate(el=>Number(el.closest('[data-history-row]').dataset.historyStart));
+      const old=await groupStart();
       const before=await page.evaluate(()=>window.__touchProbe.move());
-      await until(()=>group.textContent().then(text=>text!==old),'Earlier tools join the existing activity row');await frame(page);await frame(page);
+      await until(()=>groupStart().then(start=>start<old),'Earlier source positions join the existing activity row');await frame(page);await frame(page);
       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Growing a preceding tool group must not replace its virtual anchor');
       await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'The tool group keeps its row identity after touch release');

@@ -45,15 +45,19 @@ export function AgentReasoning({ text, isStreaming }: { text: string; isStreamin
 const toolIcons: Record<string, typeof WrenchIcon> = { read: FileTextIcon, edit: FilePenLineIcon, search: SearchIcon, execute: TerminalIcon };
 
 function toolPresentation(tool: AgentToolData) {
-  const action = tool.commandAction;
-  const kind = action?.type === "read" ? "read" : action ? "search" : tool.kind;
-  const actionLabel = action && { read: gui.chat_tool_read, listFiles: gui.chat_tool_list_files, search: gui.search_open }[action.type];
+  const fact=tool.presentation;
+  const action = fact?{type:fact.action,subject:fact.subject}:tool.commandAction;
+  const kind = action?.type === "read" || action?.type === "imageView" ? "read" : action?.type === "edit" ? "edit" : action?.type === "search" || action?.type === "listFiles" ? "search" : tool.kind;
+  const done=tool.status==='completed';
+  const labels:Record<string,string>={read:done?gui.chat_tool_read_done:gui.chat_tool_read,listFiles:gui.chat_tool_list_files,search:done?gui.chat_tool_search_done:gui.search_open,edit:done?gui.chat_tool_edit_done:gui.chat_tool_edit,imageView:gui.chat_tool_image_view,imageGeneration:gui.chat_tool_image_generation};
+  const actionLabel=action&&labels[action.type];
   const title = actionLabel ? [actionLabel, action?.subject].filter(Boolean).join(" ") : tool.title;
   const Icon = kind === "fetch" ? IconBrowser : toolIcons[kind] ?? WrenchIcon;
-  return { kind, title, Icon };
+  return { kind, title, Icon, hint:[title,tool.name??fact?.name].filter(Boolean).join(' · ') };
 }
 
-export function AgentTool({ tool, active = true, open, onOpenChange, onOpenFile }: {
+export function AgentTool({ tool, active = true, open, onOpenChange, onOpenFile,children }: {
+  children?:ReactNode;
   tool: AgentToolData;
   active?: boolean;
   open: boolean;
@@ -61,21 +65,22 @@ export function AgentTool({ tool, active = true, open, onOpenChange, onOpenFile 
   onOpenFile: (path: string) => void;
 }) {
   const diffs = tool.diffs ?? (tool.diff ? [tool.diff] : []), patches = tool.patches ?? [];
-  const more = (tool.media?.length??0)>0 || diffs.length > 0 || patches.length > 0 || tool.out !== null || tool.raw !== null;
+  const more = tool.where.length>0 || tool.deferred || children!==undefined || (tool.media?.length??0)>0 || diffs.length > 0 || patches.length > 0 || tool.out !== null || tool.raw !== null;
   const live = active && running(tool.status), failed = tool.status === "failed";
-  const { kind, title, Icon } = toolPresentation(tool);
+  const { kind, title, Icon, hint } = toolPresentation(tool);
   const line = <TraceLine status={live ? "running" : failed ? "error" : undefined}>
-    <TraceIcon><Icon /></TraceIcon><TraceTitle title={title}>{title}</TraceTitle>
+    <TraceIcon><Icon /></TraceIcon><TraceTitle title={hint}>{title}</TraceTitle>
     {live && <TraceIcon><LoaderCircleIcon className="motion-safe:animate-spin" /></TraceIcon>}
   </TraceLine>;
-  const input = !diffs.length && !patches.length && tool.raw !== null ? toolInputText(tool.raw) : null;
+  const input = open && !diffs.length && !patches.length && tool.raw !== null ? toolInputText(tool.raw) : null;
   const wrote = tool.kind === "edit" && tool.status === "completed" ? [tool.diff?.path, ...tool.where].find((path): path is string => !!path && path.startsWith("/")) : null;
   return (
     <Trace data-chat-tool data-tool-id={tool.id} data-tool-status={tool.status} data-tool-kind={kind} data-tool-open={more ? (open ? "yes" : "no") : undefined}>
       {more ? <TraceCollapsible open={open} onOpenChange={onOpenChange}>
         <TraceCollapsibleTrigger data-tool-toggle title={title} aria-label={`${title} · ${live?"进行中":failed?"失败":tool.status==="completed"?"完成":"已停止"}`}>{line}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <div data-tool-body className="flex min-w-0 flex-col gap-row">
+          {children??<div data-tool-body className="flex min-w-0 flex-col gap-row">
+            {!diffs.length&&!patches.length&&tool.where.length>0&&<div className="flex min-w-0 flex-col gap-in">{tool.where.map(path=><button key={path} className="w-fit max-w-full break-all text-left text-caption underline underline-offset-2" onClick={()=>onOpenFile(path)}>{path}</button>)}</div>}
             {diffs.map((diff, i) => <Suspense key={`${diff.path}:${i}`} fallback={<div data-diff-loading className="h-16 rounded-md bg-muted" aria-hidden />}><AgentDiff diff={diff} wrote={tool.kind === "edit" && tool.status === "completed" && diff.path.startsWith("/") ? diff.path : wrote ?? null} onOpenFile={onOpenFile} /></Suspense>)}
             {patches.map((patch, i) => <Suspense key={`${patch.path}:${i}`} fallback={<div data-diff-loading className="h-16 rounded-md bg-muted" aria-hidden />}><AgentPatch path={patch.path} text={patch.text} onOpenFile={tool.status === "completed" && patch.path.startsWith("/") ? onOpenFile : undefined} /></Suspense>)}
             {diffs.length === 0 && patches.length === 0 && tool.raw !== null && <CodeBlock size="sm">
@@ -87,7 +92,7 @@ export function AgentTool({ tool, active = true, open, onOpenChange, onOpenFile 
               <CodeBlockHeader><CodeBlockTitle>{failed ? word("failed") : gui.usage_axis_output}</CodeBlockTitle><CodeBlockActions><CodeBlockCopyButton value={tool.out} aria-label={gui.copy_text} /></CodeBlockActions></CodeBlockHeader>
               <CodeBlockContent data-tool-out className="max-h-64">{tool.out}</CodeBlockContent>
             </CodeBlock>}
-          </div>
+          </div>}
         </TraceCollapsibleContent>
       </TraceCollapsible> : line}
     </Trace>
@@ -103,11 +108,11 @@ function ToolCallCount({ count, previous }: { count: number; previous: number })
 }
 
 function ToolPreviewLine({ tool, active }: { tool: AgentToolData; active: boolean }) {
-  const { title, Icon } = toolPresentation(tool);
+  const { title, Icon, hint } = toolPresentation(tool);
   const live = active && running(tool.status);
   return <>
     <TraceIcon><Icon /></TraceIcon>
-    <TraceTitle title={title}>{title}</TraceTitle>
+    <TraceTitle title={hint}>{title}</TraceTitle>
     {live && <TraceIcon><LoaderCircleIcon className="motion-safe:animate-spin" /></TraceIcon>}
     {(live || tool.status === "failed") && <span className="sr-only"> · {word(live ? "busy" : "failed")}</span>}
   </>;
@@ -115,7 +120,7 @@ function ToolPreviewLine({ tool, active }: { tool: AgentToolData; active: boolea
 
 export function AgentActivityDisclosure({ kind, count, open, onOpenChange, children, latest, active, archived }: {
   kind: "tools" | "permissions";
-  count: number;
+  count?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
@@ -124,22 +129,23 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
   archived?: boolean;
 }) {
   const tools = kind === "tools";
+  const value=count??0;
   const [recent, setRecent] = useState<{ count: number; latest?: AgentToolData; previousCount: number; previousTool?: AgentToolData }>(
-    { count, latest, previousCount: count },
+    { count:value, latest, previousCount:value },
   );
-  if (count !== recent.count || latest !== recent.latest) {
-    const added = tools && active && count > recent.count;
+  if (value !== recent.count || latest !== recent.latest) {
+    const added = tools && active && recent.count>0 && value > recent.count;
     setRecent({
-      count, latest,
-      previousCount: added ? recent.count : count === recent.count ? recent.previousCount : count,
+      count:value, latest,
+      previousCount: added ? recent.count : value === recent.count ? recent.previousCount : value,
       previousTool: added && latest?.id !== recent.latest?.id ? recent.latest
-        : count === recent.count && latest?.id === recent.latest?.id ? recent.previousTool : undefined,
+        : value === recent.count && latest?.id === recent.latest?.id ? recent.previousTool : undefined,
     });
   }
   if (tools && count === 1 && !archived) return children;
 
   const preview = open ? undefined : latest;
-  const joining = recent.previousCount === 1 && count > 1;
+  const joining = active && recent.previousCount === 1 && value > 1;
   const Icon = tools ? IconHistory : IconShield;
   const previewLine = "flex min-w-0 items-center gap-in text-body transition-colors data-[tool-status=failed]:text-destructive motion-reduce:transition-none";
   return <Trace>
@@ -152,9 +158,9 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
               <span className={preview ? "me-in flex w-max items-center gap-2 border-e border-border pe-in" : "flex w-max items-center gap-2"}>
                 <TraceIcon><Icon /></TraceIcon>
                 <TraceTitle>{tools ? gui.history_tool_calls : gui.history_permission_activity}</TraceTitle>
-                <TraceDescription data-chat-activity-count={tools ? undefined : ""} className="rounded-full bg-fill px-in">
+                {count!==undefined&&<TraceDescription data-chat-activity-count={tools ? undefined : ""} className="rounded-full bg-fill px-in">
                   {tools ? <ToolCallCount count={count} previous={recent.previousCount} /> : count}
-                </TraceDescription>
+                </TraceDescription>}
               </span>
             </span>
           </span>

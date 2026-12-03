@@ -13,7 +13,7 @@ const utf8=new TextEncoder();
 /** Hydrate only fields selected by the canonical parser, never vendor JSON.
  * A mounted reader keeps one semantic record. Media has its own bounded
  * budget; a long text can explicitly request a larger bounded preview. */
-export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024,onEmpty?:(record:HistoryRecordRef)=>void){
+export async function presentHistoryRecord(source:Source,reference:HistoryRecordRef,signal:AbortSignal,textLimit=1024*1024,onEmpty?:(record:HistoryRecordRef)=>void,toolSummaries=false){
  const check=()=>{if(signal.aborted)throw new Error('已取消读取');};
  check();
  // Keep transport failures distinct from malformed bytes and parser limits.
@@ -98,6 +98,11 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  };
  const items:HistoryItem[]=[];
  for(const item of paintHistory(entries)){
+  if(toolSummaries&&item.who==='tool'){
+   const ordinal=Number(item.historyEntries[0]?.split(':')[1]);
+   const thin={...item,raw:null,out:null,diff:null,diffs:[],patches:[],media:[],deferred:true,sourceRecords:[{...ref,item:Number.isSafeInteger(ordinal)?ordinal:ref.item}]};
+   items.push(await restore(thin) as HistoryItem);continue;
+  }
   const policy=prepared.projected.transforms.find(fact=>fact.kind==='tool_output'&&fact.item===Number(item.historyKey.split(':')[1]));
   const bounded=item.who==='tool'&&item.out!==null&&policy?.kind==='tool_output'
     ?{...item,out:await limitedToolOutput(expand(item.out),policy.max_bytes,policy.suffix)}:item;

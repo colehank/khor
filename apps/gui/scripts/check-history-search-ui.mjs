@@ -82,7 +82,7 @@ function transport({capSize}) {
       if (lease) {lease.cancelled = true;if (!lease.claimed) delete wire.leases[args.requestKey];}
       return null;
     }
-    if (['history_page', 'history_record', 'history_projection', 'history_turns'].includes(cmd)) {
+    if (['history_page', 'history_record', 'history_projection', 'history_turns','history_activity'].includes(cmd)) {
       const lease = wire.leases[args.requestKey];
       if (!lease || lease.used || lease.cancelled || lease.binding !== args.binding) throw new Error('invalid or reused fixture read lease');
       lease.used = true;
@@ -90,6 +90,7 @@ function transport({capSize}) {
       // pending until explicit Cancel. Page/record claim the actual IO owner.
       lease.claimed = cmd !== 'history_projection';
     }
+    if(cmd==='history_activity'){delete wire.leases[args.requestKey];return {read:{state:'unsupported',calls:[],records:[],handled:[],more:false},tools:[],records:[],snapshot:args.cursor};}
     if (cmd === 'history_turns') {
       delete wire.leases[args.requestKey];
       return {state:'unsupported',turns:[],older:null,snapshot:null};
