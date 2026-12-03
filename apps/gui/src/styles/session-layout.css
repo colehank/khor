@@ -29,9 +29,9 @@
 [data-chat-surface] [data-history-scrollbar]{bottom:var(--chat-composer-room,0rem)}
 [data-chat-surface] [data-history-edge-loading="newer"]{bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}
 [data-chat-surface] :is([data-chat-turn-index],[data-turn-index-empty]){margin-bottom:var(--chat-composer-room,0rem)}
-/* The writing surface keeps readable ink over both text and images while
-   retaining the common glass rim and backdrop. Navigation stays lighter. */
-[data-conversation-composer] [data-chat-box]{background:color-mix(in srgb,var(--glass-menu),var(--glass))}
+/* A light writing tint lets the backing content show through the common
+   blur and rim; only a quarter of the mix uses the denser menu glass. */
+[data-conversation-composer] [data-chat-box]{background:color-mix(in srgb,var(--glass-menu) 25%,var(--glass))}
 @supports not ((backdrop-filter:blur(0)) or (-webkit-backdrop-filter:blur(0))){
  [data-conversation-composer] [data-chat-box],[data-session-header] [data-deck-pill]{background:var(--glass-menu)}
 }
