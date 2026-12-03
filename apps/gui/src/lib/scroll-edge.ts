@@ -207,7 +207,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   }
   const discoverFades = () => {
     const scroller = b.scroller;
-    if (!scroller) { clearFades(); return; }
+    if (!scroller || head?.dataset.bandMaterial === "glass") { clearFades(); return; }
     const marker = '[data-sticky-head], [data-sticky-body]';
     const branches = marker+', [data-band]';
     const bodies:HTMLElement[] = [];

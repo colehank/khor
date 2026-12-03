@@ -13,14 +13,16 @@ export function SessionHeader({barRef,onBack,children,hidden,faces,active,onFocu
   useLayoutEffect(() => {
     if (!hidden) return band(barRef.current);
   }, [barRef, hidden]);
-  return <header ref={barRef} data-band={!hidden || undefined} data-band-reach data-session-bar data-session-deck data-session-header style={hidden?{visibility:'hidden'}:undefined}>
+  return <header ref={barRef} data-band={!hidden || undefined} data-band-reach data-band-material="glass" data-session-bar data-session-deck data-session-header style={hidden?{visibility:'hidden'}:undefined}>
     <GlassCircle data-lab-model-back aria-label={gui.back} onClick={onBack}><IconBack/></GlassCircle>
+    <div data-deck-pill className="glass flex h-glass-btn min-w-0 flex-1 items-center rounded-full px-glass-pad">
     {!hidden && <DeckBand placement="header" faces={faces} active={active} onFocus={onFocus}
       onTitle={onOpenContent} onOverview={onOverview} onNew={onNew}
       renderFace={face=><>
         <PillFace data-session-avatar aria-hidden="true"><TabAvatar f={face} bare="size-tab-face" seat="tab"/></PillFace>
         <span data-session-header-title className="min-w-0 truncate">{face.label}</span>
       </>}/>}
+    </div>
     {children}
   </header>;
 }

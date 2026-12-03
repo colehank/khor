@@ -583,6 +583,14 @@ test('turn and source positions ignore reserved rows and use explicit message id
  const view=module.exports.historyViewport(pane,false,['wrong:0']);
  assert.equal(view.entry,'20:0');assert.equal(view.from,65);assert.equal(view.to,600);assert.equal(view.tail,false);
 });
+test('glass navigation and a floating composer exclude covered text from reading coordinates',()=>{
+ const row=(entry,start,end,top,height)=>({dataset:{historyEntry:entry,historyStart:String(start),historyEnd:String(end)},getBoundingClientRect:()=>({top,bottom:top+height,height}),querySelectorAll:()=>[],hasAttribute:()=>false});
+ const screen={style:{getPropertyValue:name=>name==='--chat-composer-room'?'180px':''},querySelector:()=>({getBoundingClientRect:()=>({bottom:130})})};
+ const pane={scrollTop:100,scrollHeight:1400,clientHeight:600,closest:selector=>selector==='[data-session-screen]'?screen:null,getBoundingClientRect:()=>({top:50,bottom:650}),querySelectorAll:()=>[
+  row('20:0',20,200,0,200),row('200:0',200,600,200,400)]};
+ const view=module.exports.historyViewport(pane,false);
+ assert.equal(view.from,137,'The first readable source position clears the glass header');assert.equal(view.to,470,'Text behind the floating input does not count toward the visible source span');
+});
 test('read-ahead distance grows with motion and IO latency within a bounded number of viewports',()=>{
  const lead=module.exports.historyPrefetchDistance;
  assert.equal(lead(700,0,300),1400);

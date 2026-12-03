@@ -50,7 +50,7 @@ import { useKeysTo } from "@/hooks/use-keys-to";
 import { useNarrow } from "@/hooks/use-narrow";
 import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
-import { BarSeat } from "@/components/SessionBar";
+import {ConversationComposer} from "@/components/ConversationComposer";
 import { sessionMark } from "@/components/BrandIcons";
 import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
@@ -2009,6 +2009,7 @@ export function ChatView({
     <LinkHomeProvider value={chatHome}>
     <div
       ref={dropBox}
+      data-chat-surface
       data-chat-drop={dropping || undefined}
       data-chat-searchable
       onKeyDownCapture={event => {
@@ -2227,7 +2228,7 @@ export function ChatView({
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
       <DraftAlternatives draftKey={`gui:${id}`} />
-      <BarSeat at="above">{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
+      <ConversationComposer>{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {/* A recorded past has no channel to speak into: no input, and
@@ -2499,7 +2500,7 @@ export function ChatView({
         </div>
       </div>
       )}
-      </BarSeat>
+      </ConversationComposer>
       <span className="sr-only" role="status">{awaitingConfirmation ? gui.chat_confirmation : turnStatus}</span>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it

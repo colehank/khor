@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
+import {historyComposerRoom} from '@/lib/history-viewport';
+
 type Anchor = { node: Element; top: number };
 const SCROLL_IDLE_MS = 200;
 // scrollTop is fractional; scrollHeight and clientHeight are rounded. WebKit
@@ -29,7 +31,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const gap = bottomOf(el) - scrollOffset(el);
     // Reader intent pauses immediately; the control waits for a meaningful
     // distance. Separate show/hide thresholds avoid flicker around one edge.
-    setShowReturn(shown => !latestNow.current || gap > Math.max(BOTTOM_TOLERANCE, el.clientHeight * (shown ? 0.2 : 0.6)));
+    setShowReturn(shown => !latestNow.current || gap > Math.max(BOTTOM_TOLERANCE, Math.max(1,el.clientHeight-historyComposerRoom(el)) * (shown ? 0.2 : 0.6)));
   }, []);
   const [replyComplete, setReplyComplete] = useState(false);
   const remember = useCallback(() => {

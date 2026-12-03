@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright-core';
-const base=process.env.LAYOUT_LAB_URL??'http://localhost:23805',shots='/Volumes/disk0/khor-session-production-proof/fan';
+const base=process.env.LAYOUT_LAB_URL??'http://localhost:23805',shots=process.env.SESSION_NAV_EVIDENCE??'/Volumes/disk0/Khor/caches/session-production-proof/fan';
 mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:process.env.PW_HEADLESS==='1'});let page;
 try{
@@ -24,8 +24,13 @@ try{
   const head=await header.boundingBox(),content=await page.locator('[data-session-content]').boundingBox(),cap=await page.locator('[data-chat-box]').boundingBox();
   const transcript=page.locator('[data-session-content] [data-band-scroll]:visible');
   const padding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingTop));
-  assert(Math.abs(head.y-content.y)<=1 && padding>=head.height && content.y+content.height<=cap.y+1,
-    'The glass header overlaps the transcript, the first row clears it and the composer stays below');
+  const bottomPadding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingBottom));
+  const pill=header.locator('[data-deck-pill]'),back=header.locator('[data-lab-model-back]');
+  const pillRect=await pill.boundingBox(),backRect=await back.boundingBox();
+  assert(Math.abs(pillRect.height-backRect.height)<=1,'Header capsule and return button share terminal deck geometry');
+  assert(Math.abs(head.y-content.y)<=1 && padding>=head.height && content.y+content.height>=cap.y+cap.height-1 && bottomPadding>=cap.height,
+    'The thread scrolls behind both glass controls while its ends keep their measured clearance');
+  assert.equal(await transcript.evaluate(el=>getComputedStyle(el.closest('[data-scroll-viewport]')??el).maskImage),'none','The glass header samples unmasked text behind its capsule');
   const a=await identity.boundingBox(),label=await title.boundingBox(),plus=await page.locator('[data-lab-add]').boundingBox(),field=await page.locator('[data-composer-text]').boundingBox();
   assert(a.x+a.width<=label.x&&Math.abs(a.y+a.height/2-label.y-label.height/2)<1,'Avatar and title align vertically');
   assert(field.width>cap.width*.85 && field.y+field.height<=plus.y+1,'The writing row spans the composer above its controls');
