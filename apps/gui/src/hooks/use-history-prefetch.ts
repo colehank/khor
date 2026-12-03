@@ -42,10 +42,11 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const position=readPosition();
    const top=Math.max(0,position.top);
    const bottom=Math.max(0,position.bottom);
+   const uncoveredTop=direction.current==='up'&&position.top < -1&&state.window.older!==null;
    const loading=state.loading??state.warming;
    const edge=direction.current==='up'&&top<=1&&state.window.older!==null?'older'
      :direction.current==='down'&&bottom<=1&&!state.window.latest?'newer':null;
-   setBlocked(loading===edge?edge:null);
+   setBlocked(loading===edge||uncoveredTop?edge:null);
    if(state.busy)return;
    current.current.prefetch?.(direction.current==='down'?'newer':'older');
    // Native JSONL windows can be entirely invisible (tool payloads, ignored
@@ -55,11 +56,16 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
      const {intent, cursor, edge, owner} = pageLayout;
      pageLayout = null;
      const next = intent === 'up' ? state.window.older : state.window.newer;
-     if (owner === visit.current && direction.current === intent && next && next !== cursor
-       && historyEdgeUnchanged(edge, readEdge(intent, position))
-       && emptyPages < HISTORY_CACHE_LIMITS.pages) {
-       emptyPages++;
-       armed.current = true;
+     if (owner === visit.current && direction.current === intent && next && next !== cursor) {
+       // A pan can outrun several pages and stop inside iOS's native reserve.
+       // A nonempty response does not finish that demand until history covers
+       // the viewport. Keep the same source/intent guard while filling it.
+       const uncovered = intent === 'up' && position.top < -1;
+       if (uncovered || (historyEdgeUnchanged(edge, readEdge(intent, position))
+         && emptyPages < HISTORY_CACHE_LIMITS.pages)) {
+         if (!uncovered) emptyPages++;
+         armed.current = true;
+       }
      }
    }
    // For dense streamed tokens, an entire cache window may be only a few
@@ -72,7 +78,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const fits=position.top+position.bottom<=1;
    const nearTop=fits||top<=Math.max(1,lead),nearBottom=fits||bottom<=Math.max(1,lead);
    if(!nearTop&&!nearBottom){visit.current={seen:new Set(),count:0};return;}
-   if(direction.current!==null&&!armed.current)return;
+   if(direction.current!==null&&!armed.current&&!uncoveredTop)return;
    const target=historyPrefetchTarget(state.window,nearTop,nearBottom,readingLatest.current,direction.current==='up',direction.current==='down');
    const cursor=target?`${target.direction}:${target.cursor}`:null;
    if(!cursor||visit.current.seen.has(cursor)||visit.current.count>=HISTORY_CACHE_LIMITS.entries)return;

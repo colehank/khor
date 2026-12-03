@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { Virtualizer } from '@tanstack/react-virtual';
+import { elementScroll, type Virtualizer } from '@tanstack/react-virtual';
 
 /** Native space reserved before an iOS pan. A measured, virtual leading row
  * trades its height for prepended history. The native origin stays put, so a
@@ -11,6 +11,8 @@ export function useHistoryRunway(element: HTMLElement | null, history?: {older: 
   const [, renderIdle] = useState(0);
   const instance = useRef<Virtualizer<HTMLElement, Element> | null>(null);
   const adjust = useRef(true);
+  const written = useRef(0);
+  const exchanging = useRef(false);
   const moving = useRef(false);
   const reserve = useRef<{epoch: unknown; size: number} | null>(null);
   const previous = useRef<{epoch: unknown; offset: number; rows: Map<string | number | bigint, {start: number; end: number}>} | null>(null);
@@ -42,8 +44,16 @@ export function useHistoryRunway(element: HTMLElement | null, history?: {older: 
       element.removeEventListener('scroll', scroll);
     };
   }, [active, element]);
-  useLayoutEffect(() => {
+  const scrollTo: typeof elementScroll<HTMLElement> = (offset, options, virtualizer) => {
+    const before = virtualizer.scrollElement?.scrollTop ?? 0;
+    elementScroll(offset, options, virtualizer);
+    if (active && !exchanging.current && options.behavior !== 'smooth')
+      written.current += offset + (options.adjustments ?? 0) - before;
+  };
+  const reconcile = () => {
     const virtualizer = instance.current;
+    const applied = written.current;
+    written.current = 0;
     if (!active || !element || !history || !virtualizer || !reserve.current) return;
     const rows = virtualizer.takeSnapshot().filter(row => row.index > 0);
     const drawn = virtualizer.getVirtualItems();
@@ -62,11 +72,17 @@ export function useHistoryRunway(element: HTMLElement | null, history?: {older: 
           // anchor that reserve rather than a message. Cancel only the
           // correction actually held by the library; the remaining exchange
           // changes native space without asking for another compensation.
+          // When IO finishes after the pan, the same correction may already
+          // have been written instead of held. Cancel that write as well.
+          const correction = delta > 0 ? Math.max(0, Math.min(delta, held + applied))
+            : Math.min(0, Math.max(delta, held + applied));
+          exchanging.current = true;
           adjust.current = true;
-          if (Math.abs(held) > .5) virtualizer.resizeItem(0, padding - held);
+          if (Math.abs(correction) > .5) virtualizer.resizeItem(0, padding - correction);
           adjust.current = false;
           virtualizer.resizeItem(0, reserve.current.size);
           adjust.current = true;
+          exchanging.current = false;
           return;
         }
       }
@@ -80,7 +96,9 @@ export function useHistoryRunway(element: HTMLElement | null, history?: {older: 
     if ((history.older && padding >= element.clientHeight * 16) || Math.abs(target - padding) <= .5) return;
     previous.current = null;
     reserve.current.size = target;
+    exchanging.current = true;
     virtualizer.resizeItem(0, target);
-  });
-  return {active, size:active ? reserve.current?.size ?? 0 : 0, instance, adjust};
+    exchanging.current = false;
+  };
+  return {active, size:active ? reserve.current?.size ?? 0 : 0, instance, adjust, scrollTo, reconcile};
 }

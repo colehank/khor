@@ -80,6 +80,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     enabled,
     getScrollElement: () => geometry.element,
     getItemKey,
+    scrollToFn: runway.scrollTo,
     estimateSize,
     useAnimationFrameWithResizeObserver: true,
     overscan,
@@ -93,6 +94,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     scrollEndThreshold: follow === false ? -1 : 1,
   });
   runway.instance.current = virtualizer;
+  useLayoutEffect(runway.reconcile);
   useLayoutEffect(() => {
     if (!positioned) return;
     // A prepended ACP page can extend an already measured paragraph above
