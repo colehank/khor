@@ -88,11 +88,16 @@ export async function checkLiquidGlass(browser, {port, report, engine, widths=[1
       assert.equal(await field.inputValue(),'保留这份草稿');
       const rendering = await page.locator('[data-chat-box]').evaluate(el=>{
         const holder=el.querySelector('[data-khor-glass-layer]'), canvas=holder.querySelector('canvas');
+        const css=getComputedStyle(el),sample=document.createElement('canvas');sample.width=sample.height=1;
+        const ink=sample.getContext('2d');ink.fillStyle=css.backgroundColor;ink.fillRect(0,0,1,1);
         return {state:el.dataset.khorGlass,mask:getComputedStyle(holder).maskImage,
+          fillAlpha:ink.getImageData(0,0,1,1).data[3]/255,blur:Number((css.backdropFilter||css.webkitBackdropFilter).match(/blur\(([\d.]+)/)?.[1]),
           size:canvas?[canvas.width,canvas.height]:[],layers:el.querySelectorAll('[data-khor-glass-layer]').length,
           captures:document.querySelector('[data-khor-glass-backdrop]')?.dataset.liquidGlassCaptures};
       });
       assert.equal(rendering.state,'webgl');
+      assert(rendering.fillAlpha<=.22,'A clear writing surface must not retain the dense menu tint: '+rendering.fillAlpha);
+      assert(rendering.blur<=8,'Keep backing text shapes visible through the clear surface: '+rendering.blur);
       assert.equal(rendering.layers,1,'One material layer, not one layer per streamed chunk');
       assert(rendering.size.every(value=>value>0),'The library presents actual GPU output');
       assert(rendering.mask.includes('data:image/svg+xml'),'Refraction stays at the rounded perimeter');

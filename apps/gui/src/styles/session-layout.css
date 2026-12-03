@@ -29,12 +29,13 @@
 [data-chat-surface] [data-history-scrollbar]{bottom:var(--chat-composer-room,0rem)}
 [data-chat-surface] [data-history-edge-loading="newer"]{bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}
 [data-chat-surface] :is([data-chat-turn-index],[data-turn-index-empty]){margin-bottom:var(--chat-composer-room,0rem)}
-/* A light writing tint lets the backing content show through the common
-   blur and rim; only a quarter of the mix uses the denser menu glass. */
-[data-conversation-composer] [data-chat-box]{background:color-mix(in srgb,var(--glass-menu) 25%,var(--glass))}
+/* One clear material for navigation and writing. No menu tint or second
+   grey veil: shapes remain visible through the centre of the glass. */
+[data-session-header]>:is([data-glass-circle],[data-deck-pill]),
+[data-conversation-composer] [data-chat-box]{background:var(--glass-clear-fill);--glass-blur:var(--glass-clear-blur)}
 @supports not ((backdrop-filter:blur(0)) or (-webkit-backdrop-filter:blur(0))){
  [data-conversation-composer] [data-chat-box],[data-session-header] [data-deck-pill]{background:var(--glass-menu)}
 }
 @media (prefers-reduced-transparency:reduce){
- [data-conversation-composer] [data-chat-box],[data-session-header] [data-deck-pill]{background:var(--glass-menu);-webkit-backdrop-filter:none;backdrop-filter:none}
+ [data-conversation-composer] [data-chat-box],[data-session-header]>:is([data-glass-circle],[data-deck-pill]){background:var(--popover);-webkit-backdrop-filter:none;backdrop-filter:none}
 }

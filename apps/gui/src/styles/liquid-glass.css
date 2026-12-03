@@ -15,17 +15,7 @@
 [data-khor-glass="webgl"] > [data-khor-glass-layer] { opacity: 1; }
 /* A smooth optical scatter rather than the shader's sparse random frost
    samples, which make high-contrast type look grainy. */
-[data-khor-glass-layer] > canvas { filter: blur(calc(var(--gap-in) / 2)); }
-[data-khor-glass-layer]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--glass);
-}
-[data-chat-box] > [data-khor-glass-layer]::after {
-  background: color-mix(in srgb, var(--glass-menu) 25%, var(--glass));
-}
+[data-khor-glass-layer] > canvas { filter: var(--glass-clear-scatter); }
 @media (prefers-reduced-transparency: reduce) {
   [data-khor-glass-layer] { display: none; }
 }
