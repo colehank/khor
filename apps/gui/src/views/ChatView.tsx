@@ -65,7 +65,7 @@ import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
-import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
+import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem, type HistoryIdentity } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
@@ -127,6 +127,15 @@ type HistoryTextPoint = { tail: number; sampleFrom: number; sample: string; top:
 type SavedReading = { before: string; windowEnd: string | null; entry: string; top: number; point: HistoryTextPoint | null };
 const readingPlaces=new Map<string,SavedReading>();
 const readingKey=(session:string,binding:string)=>JSON.stringify([session,binding]);
+
+function historyReadingTop(element: HTMLElement): number {
+  const view = element.getBoundingClientRect();
+  const surface = element.closest<HTMLElement>('[data-sticky-surface]');
+  if (!surface) return view.top;
+  const start = parseFloat(surface.style.getPropertyValue('--sticky-fade-start')) || 0;
+  const length = parseFloat(surface.style.getPropertyValue('--sticky-fade-length')) || 0;
+  return Math.min(view.bottom, Math.max(view.top, surface.getBoundingClientRect().top + start + length));
+}
 
 function historyTextLength(root: HTMLElement): number {
   const nodes = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -616,7 +625,6 @@ function absorb(paint: Painting, frames: ChatFrame[]): Painting {
   return {...paint, live: boundedLive(live)};
 }
 
-const isDeferredRecordRow = (row: { reference?: HistoryRecordRef }) => !!row.reference;
 
 /** Every session reads bounded canonical pages; hosted sessions also keep a control attachment. */
 export function ChatView({
@@ -672,7 +680,7 @@ export function ChatView({
   const animatedTurn = useRef<typeof turnArrival>(null);
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
-  const historyAnchor = useRef<{ key: string; ticket: number; top: number; point: HistoryTextPoint | null } | null>(null);
+  const historyAnchor = useRef<{ key: string; ticket: number; point: HistoryTextPoint | null } | null>(null);
   const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
@@ -792,6 +800,19 @@ export function ChatView({
     readingPlaces.set(key, { before: historyResumeCursor(history.window, entry) ?? page.newer,
       windowEnd: history.window.newer, entry, top: node.getBoundingClientRect().top - top, point });
     while(readingPlaces.size>64)readingPlaces.delete(readingPlaces.keys().next().value!);
+  };
+  const preserveTouchReading=()=>{
+    const element=scroller.current;
+    if(!sourceBinding||!element||!history?.loaded)return;
+    const view=element.getBoundingClientRect(),clear=historyReadingTop(element);
+    const visible=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].filter(node=>{
+      const box=node.getBoundingClientRect();return box.bottom>clear&&box.top<view.bottom;
+    });
+    const node=visible.find(node=>{
+      const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node.dataset.historyKey);
+      return item&&(item.who==='agent'||item.who==='thought'||item.who==='user');
+    })??visible[0];
+    if(node){const ticket=capturePositionTicket();virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===ticket);}
   };
   // A page read keeps its last confirmed window while busy. Record that
   // window even if the final scroll happened during the read, and capture
@@ -1319,15 +1340,16 @@ export function ChatView({
         // initiating gesture may already have moved on by several lines.
         const ticket = beginPageLayout();
         const view = element.getBoundingClientRect();
+        const clear = historyReadingTop(element);
         const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')];
-        const first = nodes.find(node => node.getBoundingClientRect().bottom > view.top);
+        const first = nodes.find(node => node.getBoundingClientRect().bottom > clear);
         if (first?.dataset.historyKey) {
           virtualRows.preserveReadingRow(first, () => capturePositionTicket() === ticket);
-          historyAnchor.current = { key: first.dataset.historyKey, ticket, top: first.getBoundingClientRect().top - view.top, point: null };
+          historyAnchor.current = { key: first.dataset.historyKey, ticket, point: null };
         }
         const firstBottom = first?.getBoundingClientRect().bottom ?? view.bottom;
-        const middle = Math.min(view.top + view.height / 2, firstBottom - 1);
-        for (const y of [middle, ...[.35, .65, .2, .8].map(f => view.top + view.height * f)]) {
+        const middle = Math.min(clear + (view.bottom - clear) / 2, firstBottom - 1);
+        for (const y of [middle, ...[.35, .65, .2, .8].map(f => clear + (view.bottom - clear) * f)]) {
           const node = nodes.find(candidate => {
             const bounds = candidate.getBoundingClientRect();
             return bounds.top <= y && bounds.bottom > y;
@@ -1338,7 +1360,11 @@ export function ChatView({
           const point = captureHistoryTextPoint(node, element, item, y);
           if (!point) continue;
           if (point.contribution || !historyAnchor.current?.point) {
-            historyAnchor.current = { key, ticket, top: node.getBoundingClientRect().top - view.top, point };
+            // The text point may belong to a later message than the first
+            // visible tool row. Keep one reading row for both text and size
+            // compensation when that preceding activity finishes measuring.
+            virtualRows.preserveReadingRow(node, () => capturePositionTicket() === ticket);
+            historyAnchor.current = { key, ticket, point };
           }
           if (point.contribution) break;
         }
@@ -1354,11 +1380,13 @@ export function ChatView({
   // arrive and finish its highlight before either edge requests another page.
   const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
-      const pane = scroller.current;
-      const position = virtualRows.flow && pane
-        ? {top: pane.scrollTop, bottom: pane.scrollHeight - pane.clientHeight - pane.scrollTop}
-        : {top: virtualRows.virtualizer.scrollOffset ?? pane?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
-      return {...position, firstRow: timeline[0]?.key, lastRow: timeline.at(-1)?.key};
+      const position = {top: virtualRows.virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
+      const last = timeline.at(-1);
+      // One paragraph can retain its display key and height while a page
+      // adds an older prefix and evicts its tail. Source entries still prove
+      // that readable content arrived, so that response cannot buy more pages.
+      return {...position, firstRow: readingRows[0] ?? timeline[0]?.key,
+        lastRow: last?.reference ? last.key : last ? items[last.i].historyEntries?.at(-1) ?? last.key : undefined};
     },direction=>historyView.current?.prefetch(direction));
 
   const latestBody = useMemo(() => history
@@ -1625,6 +1653,17 @@ export function ChatView({
   const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
+  const previousActivityRows=useRef<{epoch:number;rows:HistoryIdentity[]}>({epoch:historyEpoch,rows:[]});
+  const activityRows=useMemo(()=>retainHistoryIdentity(
+    previousActivityRows.current.epoch===historyEpoch?previousActivityRows.current.rows:[],
+    [...activity.groups].map(([index,group])=>{
+      const members=group.indices.map(i=>{
+        const item=items[i];return item.who==='tool'?`tool:${item.id}`:item.who==='ask'?`ask:${item.ask}`:item.historyKey??`live:${i}`;
+      });
+      return {index,who:group.kind,historyKey:`${group.kind}:${members[0]}`,historyEntries:members};
+    })),[activity,items,historyEpoch]);
+  useLayoutEffect(()=>{previousActivityRows.current={epoch:historyEpoch,rows:activityRows};},[activityRows,historyEpoch]);
+  const activityRowKeys=useMemo(()=>new Map(activityRows.map(row=>[row.index,row.displayKey])),[activityRows]);
   const awaitingReply = inTurn && !still && history?.window.latest === true;
   const { processKeys, latestReplyKey } = useMemo(() => {
     const { process, latest } = agentReplies(paint.projection?.steps ?? paint.past, awaitingReply);
@@ -1664,11 +1703,12 @@ export function ChatView({
       const first = completed.owner.get(i) ?? activity.owner.get(i);
       if (first !== undefined && first !== i) continue;
       const item = items[i];
-      const key = item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
+      const key = !completed.groups.has(i)&&activityRowKeys.has(i)?activityRowKeys.get(i)!
+        : item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
       rows.push({ i, key: `${historyEpoch}:${key}` });
     }
     return rows;
-  }, [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
+  }, [items, activity, activityRowKeys, completed, recordSlots, historyEpoch, paint.past.length]);
   const readingRows = useMemo(() => timeline.map(row => row.reference
     ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
@@ -1684,7 +1724,6 @@ export function ChatView({
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,
-    preserveFlowResize: isDeferredRecordRow,
   });
   const jumpHistoryTurn = (turn: TurnLocation) => {
     cancelScrollSeek();
@@ -1755,17 +1794,13 @@ export function ChatView({
       // the contents of the SAME paragraph needs source-relative text restore.
       const changed = point && item && (point.entries.length !== item.historyEntries.length
         || point.entries.some((key, index) => key !== item.historyEntries[index]));
-      if (virtualRows.flow || changed)
+      if (changed)
         acceptRestoredPosition(anchor.ticket, () => {
-          if (changed && restoreHistoryTextPoint(node, element, point, item)) return;
-          if (virtualRows.flow && !changed) {
-            const delta = node.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.top;
-            if (Math.abs(delta) > .5) element.scrollTop += delta;
-          }
+          restoreHistoryTextPoint(node, element, point, item);
         });
     }
     historyAnchor.current = null;
-  }, [paint, acceptRestoredPosition, virtualRows.flow]);
+  }, [paint, acceptRestoredPosition]);
 
   useLayoutEffect(() => {
     const match = historyMatch.current;
@@ -1926,7 +1961,10 @@ export function ChatView({
     scrollArrival.current = null;
     acceptRestoredPosition(arrival.ticket, () => {
       const view = scroller.current;
-      if (view) view.scrollTop = arrival.atStart ? 0 : view.scrollHeight;
+      if (view) {
+        if (arrival.atStart) virtualRows.virtualizer.scrollToOffset(0, {behavior:'instant'});
+        else virtualRows.virtualizer.scrollToEnd({behavior:'instant'});
+      }
     });
   }, [history, scroller, acceptRestoredPosition, capturePositionTicket, timeline]);
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
@@ -1974,7 +2012,7 @@ export function ChatView({
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
       {historyEdgeLoading && <div data-history-edge-loading={historyEdgeLoading}
-        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-in':'bottom-in'}`}>
+        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-[calc(var(--band-h,0rem)+var(--gap-pane)+var(--gap-in))]':'bottom-in'}`}>
         <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
           <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
           {historyEdgeLoading==='older'?gui.history_loading_older:gui.history_loading_newer}
@@ -1987,7 +2025,9 @@ export function ChatView({
         ref={scroller}
         id={scrollId}
         data-global-history={globalScrollbar || undefined}
+        data-scroll-before={history?.window.older ? '' : undefined}
         data-chat-scroll
+        onTouchMove={preserveTouchReading}
         onScroll={() => {
           const wasReadingLatest = readingLatest.current;
           onScroll();

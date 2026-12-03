@@ -12,22 +12,24 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
 const before=fingerprint();
-writeFileSync(join(fixture,'index.html'),'<div id="root"></div><script type="module" src="./probe.tsx"></script>');
+writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
 import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';
+import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
 function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
+{['touch','touch-groups','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
 <ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>
 </main></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
@@ -88,6 +90,16 @@ function transport(){
    }
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
+  if(args.binding==='touch'){
+   value.entries=entries.filter((_,index)=>index%24===0);
+   for(const entry of value.entries){entry.starts_message=true;entry.frame.update.update.content.text+='触屏下正在阅读的同一段文字。'.repeat(24);}
+   value.entries[0].frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-'+start,title:'读取工作区',kind:'execute',status:'completed',content:[]};
+  }
+  if(args.binding==='touch-groups'){
+   value.entries=entries.filter((_,index)=>index%24===0);
+   for(const entry of value.entries)entry.frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-tool-'+entry.key,title:'读取工作区',kind:'execute',status:'completed',content:[]};
+   if(args.cursor===null){const entry=value.entries.at(-1);entry.starts_message=true;entry.frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'The reading paragraph. '+('正在阅读的同一段正文。'.repeat(500))}};}
+  }
   if(args.binding.startsWith('deferred-')){
    for(const entry of entries)entry.starts_message=true;
    if(start<=2029&&2029<end){
@@ -198,10 +210,72 @@ try{
   for(const viewport of [{width:1100,height:800},{width:390,height:844}]){
    if(!widths.includes(String(viewport.width)))continue;
    for(const scene of scenes){
-   const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark'}),page=await context.newPage(),errors=[];
+   const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark',...(scene.startsWith('touch')?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'}:{})}),page=await context.newPage(),errors=[];
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    try{
+    if(scene.startsWith('touch')){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
+     const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
+     await page.evaluate(source=>{
+      window.__point=(0,eval)('('+source+')');
+      const pane=document.querySelector('[data-chat-scroll]');let proto=pane;while(proto&&!Object.getOwnPropertyDescriptor(proto,'scrollTop'))proto=Object.getPrototypeOf(proto);
+      const native=Object.getOwnPropertyDescriptor(proto,'scrollTop');window.__touchProbe={held:false,blocked:[],y:400};
+      Object.defineProperty(pane,'scrollTop',{get(){return native.get.call(this)},set(value){if(window.__touchProbe.held)window.__touchProbe.blocked.push(value);else native.set.call(this,value)}});
+      window.__touchProbe.move=()=>{
+       const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});pane.dispatchEvent(event)};
+       if(!window.__touchProbe.held){window.__touchProbe.held=true;fire('touchstart',400)}
+       native.set.call(pane,80);window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
+      };
+      window.__touchProbe.end=()=>{window.__touchProbe.held=false;const event=new Event('touchend',{bubbles:true});Object.defineProperty(event,'touches',{value:[]});pane.dispatchEvent(event)};
+     },point.toString());
+     if(scene==='touch-groups'){
+      const group=view.locator('[data-chat-activity]').first(),old=await group.textContent();
+      const before=await page.evaluate(()=>window.__touchProbe.move());
+      await until(()=>group.textContent().then(text=>text!==old),'Earlier tools join the existing activity row');await frame(page);await frame(page);
+      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Growing a preceding tool group must not replace its virtual anchor');
+      await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
+      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'The tool group keeps its row identity after touch release');
+      results.push(name+' prepended tools reuse the existing group row and preserve the reading paragraph');continue;
+     }
+     await page.evaluate(()=>window.__scrollWire.hold=true);
+     let retained;
+     for(let pageNumber=0;pageNumber<2;pageNumber++){
+      const count=await view.locator('[data-history-key]').count();
+      const before=await page.evaluate(()=>window.__touchProbe.move());
+      if(pageNumber===1){
+       await until(()=>heldPageWanted(page),'The second touch joins the held adjacent read');
+       await page.evaluate(saved=>{
+        const node=[...document.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===saved.key);
+        const previous=node.closest('[data-index]').previousElementSibling;
+        if(!previous)throw Error('An earlier tool row must precede the reading paragraph');
+        previous.style.paddingBottom='20px';
+       },before);
+       await frame(page);await frame(page);
+       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Reading stays anchored while preceding tools resize before the page response');
+       await page.evaluate(()=>window.__scrollWire.held());
+      }
+      await until(()=>view.locator('[data-history-key]').count().then(value=>value!==count),'A sparse page joins during a held touch');
+      await frame(page);
+      const after=await page.evaluate(point,before);
+      assert(Math.abs(after.top-before.top)<=2,'A held touch replaced its reading paragraph on page '+pageNumber+': '+JSON.stringify({before,after,blocked:await page.evaluate(()=>window.__touchProbe.blocked)}));
+      retained=after;
+      if(pageNumber===0)await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response is held before the second touch');
+     }
+     await page.evaluate(saved=>{
+      const pane=document.querySelector('[data-chat-scroll]');
+      const node=[...pane.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===saved.key);
+      const previous=node.closest('[data-index]').previousElementSibling;
+      if(!previous)throw Error('The reading paragraph must have a preceding tool row');
+      previous.style.paddingBottom='20px';
+     },retained);
+     await frame(page);await frame(page);
+     assert(Math.abs((await page.evaluate(point,retained)).top-retained.top)<=2,'Late measurement of the preceding tool keeps the same reading paragraph');
+     await page.evaluate(()=>window.__touchProbe.end());
+     await until(()=>view.evaluate(node=>node.scrollTop>100),'The library flushes its held layout when touch momentum ends');await settleWheel(view);
+     assert(Math.abs((await page.evaluate(point,retained)).top-retained.top)<=2,'Releasing a held touch keeps the same reading paragraph');
+     assert.deepEqual(errors,[]);results.push(name+' sparse pages retain the same visible text during an iPhone touch');continue;
+    }
     if(scene==='continuity'){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=continuity');
      const view=page.locator('[data-chat-scroll]');await view.getByText(/^Message 2047/).waitFor();
@@ -222,6 +296,8 @@ try{
      const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
      const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
      assert.equal(await loading.evaluate(node=>getComputedStyle(node).position),'absolute');
+     assert((await loading.boundingBox()).y>=(await page.locator('[data-band]').boundingBox()).y+(await page.locator('[data-band]').boundingBox()).height,'Loading feedback stays below the complete header');
+     assert.equal(await page.locator('[data-sticky-surface]').evaluate(node=>node.style.getPropertyValue('--sticky-fade-strength')),'1','An unloaded edge retains the header mask');
      assert.equal(await view.evaluate(node=>node.scrollHeight),height,'Loading feedback never adds a transcript row');
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Showing the loading indicator preserves the reading line');
      await page.screenshot({path:join(evidence,name+'-waiting.png')});
@@ -398,8 +474,10 @@ try{
      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'A swipe admits an older page');
      const mark=await page.evaluate(()=>window.__scrollWire.calls.length);
      await settleWheel(scroll);await page.evaluate(()=>window.__scrollWire.held());await page.waitForTimeout(450);
-     assert.deepEqual(await page.evaluate(mark=>window.__scrollWire.calls.slice(mark).filter(call=>!call.newer),mark),[],
-      'A settled gesture cannot buy another page on each response or layout change');
+     const prepared=await page.evaluate(mark=>window.__scrollWire.calls.slice(mark).filter(call=>!call.newer),mark);
+     assert(prepared.length<=1,'A settled gesture can prepare at most one adjacent page');
+     if(prepared.length)assert(!await scroll.evaluate((el,cursor)=>el.textContent.includes('Section '+(Number(cursor.split(':')[1])-64)+' '),prepared[0].cursor),
+      'The next prepared page cannot replace readable text after the gesture settles');
      results.push(name+' dense stream stops paging when the gesture stops');
     }
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);

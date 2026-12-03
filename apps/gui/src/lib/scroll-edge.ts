@@ -156,7 +156,8 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   };
   function paint() {
     frame = 0;
-    const on = !!b.scroller && b.scroller.scrollTop > EDGE;
+    const before = b.scroller?.hasAttribute('data-scroll-before') ?? false;
+    const on = before || !!b.scroller && b.scroller.scrollTop > EDGE;
     if (stylesDirty) {
       stylesDirty = false;
       portPadding = b.scroller ? parseFloat(getComputedStyle(b.scroller).paddingTop) || 0 : 0;
@@ -186,7 +187,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
       // A fixed visual viewport is ready before the first touch. Its mask
       // strengthens continuously while the native scroller stays unmasked.
       const strength = body.hasAttribute('data-scroll-viewport')
-        ? Math.min(1, Math.max(0, b.scroller?.scrollTop ?? 0) / Math.max(1, main.bottom - main.top))
+        ? before ? 1 : Math.min(1, Math.max(0, b.scroller?.scrollTop ?? 0) / Math.max(1, main.bottom - main.top))
         : on && end > 0 ? 1 : 0;
       return {body,heading,start,length:end-start,strength,active:on && end>0,material:heading && on && rect.top<=stickyEdge(body)+1 && rect.bottom>stickyEdge(body)};
     });
@@ -294,7 +295,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     if (records.every((r) => r.target instanceof Element && r.target.closest(TERMINAL))) return;
     find();
   });
-  tree.observe(parent, { childList: true, subtree: true });
+  tree.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-scroll-before'] });
   find();
   live.add(find);
   return () => {

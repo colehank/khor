@@ -215,7 +215,10 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));
     const resized = el.scrollHeight !== position.current.height || el.clientHeight !== position.current.viewport;
-    if (virtual && !resized && !following.current && !composerOwnsLayout && atBottom(el) && scrollOffset(el) > position.current.top) {
+    // A virtual layout can compensate to the current bottom while a seek is
+    // filling its destination. That write must not retire the seek's ticket.
+    if (virtual && !resized && !following.current && !composerOwnsLayout && !layoutFrame.current
+      && performance.now() >= layoutUntil.current && atBottom(el) && scrollOffset(el) > position.current.top) {
       releaseLayout();
       readPosition();
       return;

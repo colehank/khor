@@ -21,6 +21,7 @@ type Clock = {
 export function historyReader(source: Source, changed: (state: HistoryReaderState) => void, canFollow: (state:HistoryReaderState) => boolean, clock: Clock, watch = true) {
   let state: HistoryReaderState = { window: EMPTY_HISTORY_WINDOW, loaded: false, busy: false, error: null, reset: false };
   let closed = false;
+  let paused = false;
   let pending: AbortController | null = null;
   let timer: number | null = null;
   let failures = 0;
@@ -52,7 +53,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   const schedule = () => {
     if (timer !== null)
       clock.cancel(timer);
-    if (!closed && (!state.loaded || watch))
+    if (!closed && !paused && (!state.loaded || watch))
       timer = clock.schedule(() => {
         timer = null;
         if (!pending && !warming && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
@@ -62,7 +63,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       }, Math.min(5000, 700 * 2 ** Math.min(failures, 3)));
   };
   async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean) {
-    if (closed)
+    if (closed || paused)
       return;
     if (pending && direction !== 'tail')
       return;
@@ -131,11 +132,11 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     at: (before: string, beforeCommit?: () => boolean) => load('tail', before, true, beforeCommit),
     seek: source.seek,
     retry: () => failed ? load(failed.direction,failed.before,failed.positioned,failed.beforeCommit) : load('tail'),
-    older: (beforeCommit?: () => boolean) => pending || state.window.older === null ? null : load('older', undefined, false, beforeCommit),
-    newer: (beforeCommit?: () => boolean) => pending || state.window.newer === null ? null : load('newer', undefined, false, beforeCommit),
+    older: (beforeCommit?: () => boolean) => paused || pending || state.window.older === null ? null : load('older', undefined, false, beforeCommit),
+    newer: (beforeCommit?: () => boolean) => paused || pending || state.window.newer === null ? null : load('newer', undefined, false, beforeCommit),
     prefetch(direction:'older'|'newer') {
       const cursor = direction === 'older' ? state.window.older : state.window.latest ? null : state.window.newer;
-      if (closed || pending || !state.loaded || state.error || cursor === null) return;
+      if (closed || paused || pending || !state.loaded || state.error || cursor === null) return;
       const key = pageKey(direction, cursor);
       if (adjacent.has(key) || attempted.has(key)) return;
       stopWarming();
@@ -179,6 +180,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
         void load('newer');
     },
     pause() {
+      paused = true;
       pending?.abort();
       stopWarming(true);
       pending = null;
@@ -187,6 +189,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       schedule();
     },
     resume() {
+      paused = false;
       if (!pending && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
         void load(state.loaded ? 'newer' : 'tail');
     },

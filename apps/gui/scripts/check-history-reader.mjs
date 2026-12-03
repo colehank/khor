@@ -719,6 +719,18 @@ test('cursor-only polls preserve the content identity used by the painter', asyn
   assert.equal(f.changes.at(-1).window.newer, 'advanced');
   await f.reader.dispose();
 });
+test('paused readers reject new prefetch, paging and wake reads until resumed',async()=>{
+  const calls=[];
+  const source={page:async(cursor,newer)=>{calls.push([cursor,newer]);return page('tail');},dispose:async()=>({failures:0,lastError:null})};
+  const reader=historyReader(source,()=>{},()=>true,{schedule:()=>1,cancel:()=>{}});
+  await reader.start();reader.pause();
+  reader.prefetch('older');reader.prefetch('newer');reader.wake();await flush();
+  assert.equal(reader.older(),null);assert.equal(reader.newer(),null);
+  assert.equal(calls.length,1,'paused rendering effects cannot reopen an adjacent source');
+  reader.resume();await flush();assert.equal(calls.length,2);
+  reader.prefetch('older');await flush();assert.equal(calls.length,3);
+  await reader.dispose();
+});
 test('pause and exit retire worker and reject late paint', async () => {
   const f = fixture();
   void f.reader.start();
@@ -805,6 +817,17 @@ test('retained contribution identity is bounded and assigned one to one', () => 
   assert.equal(historyContributionPoint(paintHistory([chunk('duplicate-a','repeat'),chunk('duplicate-b','repeat')])[0],'repeat',0),null);
   assert.deepEqual(paintHistory([chunk('u16-a','😀'),chunk('u16-b','Z')])[0].historyTextSpans,
     [{entry:'u16-a',from:0,to:2},{entry:'u16-b',from:2,to:3}]);
+});
+test('activity rows retain their identity through prepend, append, trim and split',()=>{
+  const group=(...members)=>({who:'tools',historyKey:'tools:'+members[0],historyEntries:members});
+  const first=retainHistoryIdentity([],[group('call-b','call-c')]);
+  const older=retainHistoryIdentity(first,[group('call-a','call-b','call-c')]);
+  const newer=retainHistoryIdentity(older,[group('call-a','call-b','call-c','call-d')]);
+  const trimmed=retainHistoryIdentity(newer,[group('call-c','call-d')]);
+  for(const rows of [older,newer,trimmed])assert.equal(rows[0].displayKey,first[0].displayKey);
+  const split=retainHistoryIdentity(newer,[group('call-a','call-b'),group('call-c','call-d')]);
+  assert.equal(new Set(split.map(row=>row.displayKey)).size,2,'a split never duplicates a virtual row key');
+  assert.notEqual(retainHistoryIdentity(trimmed,[group('unrelated')])[0].displayKey,first[0].displayKey);
 });
 test('prepend preserves paragraph keys and does not concatenate records', () => {
   const recent = [entry('20:0', 'second'), entry('30:0', 'third')], before = paintHistory(recent), after = paintHistory([entry('10:0', 'first'), ...recent]);

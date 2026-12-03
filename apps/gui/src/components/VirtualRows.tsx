@@ -2,23 +2,21 @@ import { Fragment, useCallback, useLayoutEffect, useRef, useState, type Key, typ
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 
 /** The list uses its existing scroll pane, including any header above it. */
-type VirtualRowsOptions<T> = {
+type VirtualRowsOptions = {
   retainedKey?: Key;
   scrollSelector?: string;
   enabled?: boolean;
   follow?: boolean;
   positioned?: boolean;
-  preserveFlowResize?: (row: T) => boolean;
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, preserveFlowResize }: VirtualRowsOptions<T> = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false }: VirtualRowsOptions = {},
 ) {
-  // Below two overscan bands every row can stay mounted. Let native flow
-  // lay out long Markdown synchronously, keeping one owner of its position.
+  // A short chat needs the same keyed and iOS gesture compensation as a
+  // long chat. Switching to native flow drops that compensation on prepend.
   const overscan = 5;
-  const flow = positioned && items.length <= overscan * 2 + 1;
   const body = useRef<E>(null);
   const readingRow = useRef<{element: HTMLElement; current: () => boolean} | null>(null);
   const preserveReadingRow = (content: HTMLElement, current: () => boolean) => {
@@ -70,8 +68,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0);
   if (focus && focus.index < items.length) keep.push(focus.index);
   const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
-    flow ? Array.from({length: range.count}, (_, index) => index) :
-    [...new Set([...defaultRangeExtractor(range), ...keep])].sort((a, b) => a - b), [flow, keep[0], keep[1], keep[2]]);
+    [...new Set([...defaultRangeExtractor(range), ...keep])].sort((a, b) => a - b), [keep[0], keep[1], keep[2]]);
   const virtualizer = useVirtualizer({
     count: items.length,
     enabled,
@@ -85,7 +82,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     // A chat keeps its keyed reading anchor when follow is paused, too.
     // Switching to start anchoring on an upward gesture disables prepend and
     // trim compensation exactly when a historical reader needs it.
-    anchorTo: flow || follow === undefined ? "start" : "end",
+    anchorTo: follow === undefined ? "start" : "end",
     followOnAppend: follow ?? false,
     scrollEndThreshold: follow === false ? -1 : 1,
   });
@@ -95,9 +92,6 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     // the fold. Keep that delta even during backward reading; growth of a
     // paragraph spanning the viewport belongs below the reader, not above.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
-      // Flowing paragraphs use their text anchor on page commits. Independent
-      // deferred rows can also resize later, after that commit has finished.
-      if (flow && (items[item.index] === undefined || !preserveFlowResize?.(items[item.index]))) return false;
       const offset = instance.scrollOffset ?? 0;
       // A previous row's bottom padding can still cross the fold when the
       // first visible message is already the next one. Resizing above that
@@ -112,7 +106,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
     };
     return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
-  }, [virtualizer, positioned, flow, preserveFlowResize, items]);
+  }, [virtualizer, positioned]);
   useLayoutEffect(() => {
     if (!focus || !body.current) return;
     const element = body.current.querySelector(`:scope > [data-index="${focus.index}"]`);
@@ -123,7 +117,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, flow, preserveReadingRow };
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow };
 }
 
 export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName }: {
@@ -133,11 +127,11 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
   rowClassName?: string | ((item: T) => string);
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  const { setBody, virtualizer, setFocusedKey, positioned, flow } = rows;
+  const { setBody, virtualizer, setFocusedKey, positioned } = rows;
   const mounted = virtualizer.getVirtualItems();
   let end = 0;
   return <div ref={setBody} className="[overflow-anchor:none]" data-virtual-list onKeyDown={onKeyDown}
-    style={flow ? { display: "flex", flexDirection: "column", flexShrink: 0 } : positioned ? { height: virtualizer.getTotalSize(), position: "relative", flexShrink: 0 } : undefined}>
+    style={positioned ? { height: virtualizer.getTotalSize(), position: "relative", flexShrink: 0 } : undefined}>
     {mounted.map(row => {
       const space = row.start - virtualizer.options.scrollMargin - end;
       end = row.end - virtualizer.options.scrollMargin;
@@ -145,7 +139,7 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName 
       return <Fragment key={row.key}>
         {!positioned && space > 0 && <div aria-hidden="true" style={{ height: space }} />}
         <div ref={virtualizer.measureElement} data-index={row.index} className={className ? `flow-root ${className}` : "flow-root"}
-          style={flow ? { flexShrink: 0 } : positioned ? { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` } : undefined}
+          style={positioned ? { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` } : undefined}
           onFocusCapture={() => setFocusedKey(row.key)}
           onBlurCapture={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey(undefined);

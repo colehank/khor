@@ -199,7 +199,7 @@ let server, browser, page;
 const passed = name => {results.push(name);console.log('PASS', name);};
 const until = async (check, label) => {const deadline = Date.now() + 15000;while (!await check()) {assert(Date.now() < deadline, label);await new Promise(resolve => setTimeout(resolve, 30));}};
 try {
-  server = await createServer({configFile: join(gui, 'vite.config.ts'), root: gui, cacheDir: join(evidence, 'vite-cache'), optimizeDeps: {entries: [join(fixture, 'index.html')]}, server: {host: '127.0.0.1', port: 23841, strictPort: true}, clearScreen: false}); await server.listen();
+  server = await createServer({configFile: join(gui, 'vite.config.ts'), root: gui, cacheDir: join(evidence, 'vite-cache'), optimizeDeps: {entries: [join(fixture, 'index.html')]}, server: {host: '127.0.0.1', port: 23841, strictPort: true, hmr: false}, clearScreen: false}); await server.listen();
   browser = await chromium.launch({channel: 'chrome', headless: true});
   page = await browser.newPage({viewport: {width: 1100, height: 800}});page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(String(error)));

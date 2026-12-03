@@ -213,7 +213,8 @@ export function latestHistoryBody(past: HistoryItem[], entries: HistoryEntry[]):
 
 /** Reuse disclosure owners only through retained record contributions. Each
  * previous owner is assigned at most once; callers drop previous on reset. */
-export function retainHistoryIdentity(previous: HistoryItem[], next: HistoryItem[]): HistoryItem[] {
+export type HistoryIdentity = {who:string;historyKey:string;historyEntries:readonly string[];displayKey?:string};
+export function retainHistoryIdentity<T extends HistoryIdentity>(previous: readonly HistoryIdentity[], next: readonly T[]): (T & {displayKey:string})[] {
   const owners = new Map<string, string>();
   for (const item of previous)
     for (const key of item.historyEntries)
