@@ -39,5 +39,5 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
   // Selection is bounded by history admission. Retain facts only across source
   // growth, never a replacement/rewind. Refreshing does not flash a partial count.
  },[owner,selection,id,binding,snapshot,visible,sourceBytes]);
- return reusable?state.tools:new Map<string,HistoryTool>();
+ return {tools:reusable?state.tools:new Map<string,HistoryTool>(),unavailable:reusable&&state.unsupported===true||positions.length===0};
 }

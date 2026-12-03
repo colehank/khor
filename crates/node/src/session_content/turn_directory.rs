@@ -97,14 +97,14 @@ fn checkpoint(
 ) -> Result<Option<Checkpoint>> {
     if conn
         .query_row(
-            "SELECT version FROM activity_version WHERE version=3",
+            "SELECT version FROM activity_version WHERE version=4",
             [],
             |r| r.get::<_, i64>(0),
         )
         .optional()
         .ok()
         .flatten()
-        != Some(3)
+        != Some(4)
     {
         return Ok(None);
     }
@@ -380,7 +380,7 @@ fn build(
                 limited
             ],
         )?;
-        tx.execute("INSERT OR IGNORE INTO activity_version VALUES(3)", [])?;
+        tx.execute("INSERT OR IGNORE INTO activity_version VALUES(4)", [])?;
         tx.commit()?;
         if observed >= target {
             return Ok(());

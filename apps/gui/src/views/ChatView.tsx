@@ -2,7 +2,7 @@ import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
-import {HistoricalToolGroup} from '@/components/history/HistoricalToolGroup';
+import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -1658,7 +1658,7 @@ export function ChatView({
   const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
   const toolSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
-  const toolIndex=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
+  const {tools:toolIndex,unavailable:toolIndexUnavailable}=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
   const items=useMemo(()=>rawItems.map(item=>{
     if(item.who!=='tool'||!item.historyRecords?.length)return item;
     const patched={...item,...recordTools.patches.get(item.id)};
@@ -1686,6 +1686,8 @@ export function ChatView({
     };
   }, [paint.projection, paint.past, awaitingReply]);
   const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const completeToolWindow=toolIndexUnavailable&&!!history?.loaded&&!history.window.older&&history.window.latest&&sourceReferences.length===0;
+  const existingMedia=useMemo(()=>items.flatMap(item=>item.who==='resource'?[item]:[]),[items]);
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -2154,19 +2156,21 @@ export function ChatView({
               const item = items[index];
               return item.who === "tool" && open.has(item.id);
             }));
-            return <CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
+            return <><CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
               if (matched && !next) setMatchedEntry(null);
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
               <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
-                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
+                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
                   open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open} exporter={historyExport}>{indices.map(offset=>renderItem(items[work.indices[offset]],work.indices[offset]))}</HistoricalToolGroup>:undefined}
                 renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
                 groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
                 onGroupOpenChange={(toolId, next) =>
                   setOpenedActivities(previous => new Map(previous).set(JSON.stringify([key, toolId]), next))}
                 matchedIndex={matchedIndex} onClearMatch={() => setMatchedEntry(null)} />
-            </CompletedTurnActivity>;
+            </CompletedTurnActivity>
+              {sourceBinding&&<HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={work.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>}
+            </>;
           }
           const group = activity.groups.get(i);
           if (!group || (group.kind === "permissions" && group.indices.length === 1))
@@ -2180,9 +2184,10 @@ export function ChatView({
             return tool.who === "tool" && open.has(tool.id);
           })));
           if(tools&&sourceBinding&&group.indices.every(index=>!!items[index].historyKey))return <div data-chat-activity>
-            <HistoricalToolGroup id={id} binding={sourceBinding} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
+            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
               open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
               onOpenFile={openFile} openTools={open} exporter={historyExport}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
+            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
           </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}

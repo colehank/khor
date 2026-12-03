@@ -14,7 +14,7 @@ export type AcpTool = {
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
-export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string};
+export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
 export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
 
@@ -85,9 +85,9 @@ export function toolInputText(raw: unknown, maxBytes = Infinity): {
     return { text: undefined, command: false, complete: false };
   return { text: JSON.stringify(raw, null, 2), command: false, complete: true };
 }
-type AcpBlock={type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
+type AcpBlock={annotations?:{audience?:string[]};type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
 function contentResource(content:AcpBlock):AcpResource{
- return {who:'resource',kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType};
+ return {who:'resource',kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType,audience:content.annotations?.audience};
 }
 export type AcpUpdate = {
   messageId?: string;

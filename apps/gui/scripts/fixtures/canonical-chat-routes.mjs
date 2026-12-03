@@ -4,7 +4,7 @@ const BODY_NOTES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_
 // Match gui-core frame_of: these five become ContentChanged. Plans and
 // compaction facts are also recorded, but remain actual live Note receipts.
 const PROMOTED_NOTES=new Set(['user_message_chunk','agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update']);
-const COMMANDS = new Set(['attachment_begin', 'chat_open', 'chat_capture', 'chat_poll', 'chat_wait', 'chat_leave', 'history_begin', 'history_page', 'history_turns', 'history_cancel']);
+const COMMANDS = new Set(['attachment_begin', 'chat_open', 'chat_capture', 'chat_poll', 'chat_wait', 'chat_leave', 'history_begin', 'history_page', 'history_turns', 'history_activity', 'history_cancel']);
 
 /** @type {(entries: import('../../src/gen/bindings/HistoryEntry').HistoryEntry[], pageSize: number, cursor: (at: number) => string) => import('../../src/lib/history-turns').TurnPreview[] | null} */
 const noTurnDirectory = () => null;
@@ -116,6 +116,7 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
       try {
         const at = offset(args.cursor, state.entries.length);
         if (at < 0 || at > state.entries.length) throw new Error('fixture cursor outside static entries');
+        if(command==='history_activity')return {value:{read:{state:'unsupported',calls:[],records:[],handled:[],more:false},tools:[],records:[],snapshot:cursor(at)},finish};
         if (command === 'history_turns') {
           const snapshot = cursor(at);
           if (state.directory?.snapshot !== snapshot)
@@ -144,7 +145,7 @@ export function canonicalChatFixture({ids, takeFrames, onOpen = (_id, _lease) =>
 
 export async function routeCanonicalChat(page, options) {
   const fixture = canonicalChatFixture(options);
-  await page.route(/\/(attachment_begin|chat_open|chat_capture|chat_poll|chat_wait|chat_leave|history_begin|history_page|history_turns|history_cancel)(?:\?.*)?$/, async route => {
+  await page.route(/\/(attachment_begin|chat_open|chat_capture|chat_poll|chat_wait|chat_leave|history_begin|history_page|history_turns|history_activity|history_cancel)(?:\?.*)?$/, async route => {
     const command = new URL(route.request().url()).pathname.split('/').at(-1);
     const args = route.request().postDataJSON() ?? {};
     let reply;

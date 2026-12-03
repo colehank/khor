@@ -31,7 +31,7 @@ export function mergeHistoryTool(previous:AcpTool,next:AcpTool):AcpTool{
   commandAction:next.commandAction??previous.commandAction,
  };
 }
-export async function readHistoricalTool(source:ReturnType<typeof historyApi>,base:AcpTool,references:readonly HistoryRecordRef[],signal:AbortSignal){
+export async function readHistoricalTool(source:ReturnType<typeof historyApi>,base:AcpTool,references:readonly HistoryRecordRef[],signal:AbortSignal,mediaOnly=false){
  let descriptor=base.sourceTool;
  if(!descriptor&&references.length){
   try{const meta=await source.activity(references.at(-1)!.cursor,{kind:'locate',positions:[toolPosition(references.at(-1)!)]},signal);descriptor=meta?.tools.find(tool=>tool.summary.id===base.id);}catch{if(signal.aborted)throw new Error('cancelled');}
@@ -39,7 +39,7 @@ export async function readHistoricalTool(source:ReturnType<typeof historyApi>,ba
  let result:AcpTool={...base,raw:null,out:null,diff:null,diffs:[],patches:[],media:[],deferred:false};
  const consume=async(ref:HistoryRecordRef)=>{
   const leave=await admitHistoryRecord(signal);
-  try {for(const item of await presentHistoryRecord(source,ref,signal))if(item.who==='tool'&&item.id===base.id)result=mergeHistoryTool(result,item);}
+  try {for(const item of await presentHistoryRecord(source,ref,signal,undefined,undefined,false,mediaOnly))if(item.who==='tool'&&item.id===base.id)result=mergeHistoryTool(result,item);}
   finally{leave();}
  };
  if(descriptor){

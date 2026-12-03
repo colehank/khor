@@ -13,6 +13,7 @@ use std::{fs::File, path::Path};
 use ts_rs::TS;
 
 pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS activity_media(start INTEGER NOT NULL,item INTEGER NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(start,item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS activity_labels(start INTEGER NOT NULL,item INTEGER NOT NULL,presentation TEXT NOT NULL,PRIMARY KEY(start,item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS activity_sources(start INTEGER PRIMARY KEY,end INTEGER NOT NULL,tools_only INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS activity_version(version INTEGER PRIMARY KEY);
@@ -23,8 +24,52 @@ CREATE INDEX IF NOT EXISTS activity_group ON activity_calls(gstart,gitem,start,i
 CREATE INDEX IF NOT EXISTS activity_span ON activity_calls(sstart,sitem,start,item);
 CREATE TABLE IF NOT EXISTS activity_records(start INTEGER NOT NULL,item INTEGER NOT NULL,end INTEGER NOT NULL,cstart INTEGER NOT NULL,citem INTEGER NOT NULL,title TEXT,kind TEXT,status TEXT,detail INTEGER NOT NULL,PRIMARY KEY(start,item)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS activity_call_records ON activity_records(cstart,citem,start,item);";
-pub(super) const CLEAR: &str = "DELETE FROM activity_labels;DELETE FROM activity_sources;DELETE FROM activity_calls;DELETE FROM activity_groups;DELETE FROM activity_records;DELETE FROM activity_version;";
+pub(super) const CLEAR: &str = "DELETE FROM activity_media;DELETE FROM activity_labels;DELETE FROM activity_sources;DELETE FROM activity_calls;DELETE FROM activity_groups;DELETE FROM activity_records;DELETE FROM activity_version;";
 const PAGE: usize = 128;
+// The latest content-bearing update wins; status-only updates leave it alone.
+const MEDIA_SQL: &str = "COALESCE((SELECT m.count FROM activity_media m JOIN activity_records r ON r.start=m.start AND r.item=m.item WHERE r.cstart=c.start AND r.citem=c.item AND r.end<=?3 ORDER BY m.start DESC,m.item DESC LIMIT 1),0)";
+fn public_media(block: &serde_json::Value) -> bool {
+    if block["annotations"]["audience"]
+        .as_array()
+        .is_some_and(|roles| !roles.iter().any(|r| r == "user"))
+    {
+        return false;
+    }
+    let mime = block["mimeType"]
+        .as_str()
+        .or_else(|| block["resource"]["mimeType"].as_str())
+        .unwrap_or("");
+    matches!(block["type"].as_str(), Some("image" | "audio"))
+        || mime.starts_with("image/")
+        || mime.starts_with("audio/")
+        || mime.starts_with("video/")
+}
+fn media_patch(body: &serde_json::Value) -> Option<usize> {
+    let raw = &body["rawOutput"];
+    let content = body["content"].as_array().map(|rows| {
+        rows.iter()
+            .filter_map(|b| b.get("content"))
+            .filter(|b| public_media(b))
+            .count()
+    });
+    if content.is_some_and(|n| n > 0) {
+        return content;
+    }
+    if raw["type"] == "imageGeneration"
+        && raw["result"].as_str().is_some_and(|data| !data.is_empty())
+    {
+        return Some(1);
+    }
+    if raw["type"] == "mcpToolCall" {
+        if let Some(rows) = raw["result"]["content"].as_array() {
+            return Some(rows.iter().filter(|b| public_media(b)).count());
+        }
+    }
+    if body.get("content").is_some_and(|v| !v.is_null()) {
+        return Some(content.unwrap_or(0));
+    }
+    None
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 pub struct ToolPosition {
@@ -58,6 +103,9 @@ pub enum ActivityQuery {
     Tools {
         group: ToolPosition,
         contiguous: bool,
+        #[serde(default)]
+        #[ts(as = "Option<bool>", optional)]
+        media_only: bool,
         #[serde(default)]
         backwards: bool,
         after: Option<ToolPosition>,
@@ -199,6 +247,12 @@ pub struct ToolPreview {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ToolGroup {
+    #[ts(as = "Option<usize>", optional)]
+    #[serde(default)]
+    pub media_count: usize,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_revision: Option<ToolPosition>,
     pub latest: Option<ToolPreview>,
     pub position: ToolPosition,
     pub count: usize,
@@ -206,6 +260,12 @@ pub struct ToolGroup {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ToolSummary {
+    #[ts(as = "Option<usize>", optional)]
+    #[serde(default)]
+    pub media_count: usize,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_revision: Option<ToolPosition>,
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<ToolPresentation>,
@@ -263,6 +323,11 @@ impl ActivityRead {
                 || call.title.chars().count() > 240
                 || call.kind.len() > 64
                 || call.status.len() > 64
+                || call.media_count as u64 > limit
+                || call
+                    .media_revision
+                    .as_ref()
+                    .is_some_and(|p| !p.valid(limit))
                 || call.group.count == 0
                 || call.span.count == 0
                 || call.presentation.as_ref().is_some_and(|p| !p.valid())
@@ -333,12 +398,14 @@ impl ActivityRead {
                 contiguous,
                 after,
                 backwards,
+                media_only,
             } => {
                 self.records.is_empty()
                     && self.handled.is_empty()
                     && self.calls.iter().all(|call| {
                         let selected = if *contiguous { &call.span } else { &call.group };
                         selected.position == *group
+                            && (!*media_only || call.media_count > 0)
                             && after.as_ref().is_none_or(|p| {
                                 if *backwards {
                                     (call.position.start, call.position.item) < (p.start, p.item)
@@ -506,6 +573,12 @@ impl Context {
                 )?;
             }
         }
+        if let Some(count) = media_patch(body) {
+            db.execute(
+                "INSERT INTO activity_media VALUES(?1,?2,?3)",
+                params![start, item, count],
+            )?;
+        }
         let detail = body.get("rawInput").is_some_and(|v| !v.is_null())
             || body.get("rawOutput").is_some_and(|v| !v.is_null())
             || body["content"].as_array().is_some_and(|v| !v.is_empty());
@@ -555,6 +628,20 @@ fn read_presentation(
     text.map(|text| serde_json::from_str(&text).map_err(Into::into))
         .transpose()
 }
+fn media_revision(
+    db: &Connection,
+    start: u64,
+    item: usize,
+    contiguous: Option<bool>,
+    limit: u64,
+) -> Result<Option<ToolPosition>> {
+    let condition = match contiguous {
+        Some(true) => "c.sstart=?1 AND c.sitem=?2",
+        Some(false) => "c.gstart=?1 AND c.gitem=?2",
+        None => "c.start=?1 AND c.item=?2",
+    };
+    Ok(db.query_row(&format!("SELECT m.start,r.end,m.item FROM activity_media m JOIN activity_records r ON r.start=m.start AND r.item=m.item JOIN activity_calls c ON c.start=r.cstart AND c.item=r.citem WHERE {condition} AND m.count>0 AND r.end<=?3 ORDER BY m.start DESC,m.item DESC LIMIT 1"),params![start,item,limit],|r|Ok(ToolPosition{start:r.get(0)?,end:r.get(1)?,item:r.get(2)?})).optional()?)
+}
 fn preview(db: &Connection, start: u64, item: usize, limit: u64) -> Result<ToolPreview> {
     let id: String = db.query_row(
         "SELECT id FROM activity_calls WHERE start=?1 AND item=?2",
@@ -597,7 +684,10 @@ fn group(
         |r| Ok((r.get(0)?, r.get::<_, Option<u64>>(1)?)),
     )?;
     let latest=db.query_row(&format!("SELECT start,item FROM activity_calls WHERE {gstart}=?1 AND {gitem}=?2 AND end<=?3 ORDER BY start DESC,item DESC LIMIT 1"),params![start,item,limit],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,usize>(1)?))).optional()?.map(|(s,i)|preview(db,s,i,limit)).transpose()?;
+    let media_count=db.query_row(&format!("SELECT COALESCE(SUM({MEDIA_SQL}),0) FROM activity_calls c WHERE {gstart}=?1 AND {gitem}=?2 AND c.end<=?3"),params![start,item,limit],|r|r.get(0))?;
     Ok(ToolGroup {
+        media_revision: media_revision(db, start, item, Some(contiguous), limit)?,
+        media_count,
         latest,
         position: ToolPosition { start, end, item },
         count,
@@ -617,7 +707,14 @@ fn call(
     };
     let detail=db.query_row("SELECT COALESCE(MAX(detail),0) FROM activity_records WHERE cstart=?1 AND citem=?2 AND end<=?3",params![start,item,limit],|r|r.get(0))?;
     let position = ToolPosition { start, end, item };
+    let media_count = db.query_row(
+        &format!("SELECT {MEDIA_SQL} FROM activity_calls c WHERE c.start=?1 AND c.item=?2"),
+        params![start, item, limit],
+        |r| r.get(0),
+    )?;
     Ok(ToolSummary {
+        media_revision: media_revision(db, start, item, None, limit)?,
+        media_count,
         presentation: read_presentation(db, start, item, limit)?,
         selected: selected.unwrap_or_else(|| position.clone()),
         position,
@@ -691,6 +788,7 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
             group,
             contiguous,
             backwards,
+            media_only,
             after,
         } => {
             let (gs, gi) = if *contiguous {
@@ -711,10 +809,18 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
             } else {
                 (">", "ASC")
             };
-            let mut q=db.prepare(&format!("SELECT start,item FROM activity_calls WHERE {gs}=?1 AND {gi}=?2 AND end<=?3 AND (start,item){compare}(?4,?5) ORDER BY start {order},item {order} LIMIT ?6"))?;
+            let mut q=db.prepare(&format!("SELECT c.start,c.item FROM activity_calls c WHERE {gs}=?1 AND {gi}=?2 AND c.end<=?3 AND (c.start,c.item){compare}(?4,?5) AND (?7=0 OR {MEDIA_SQL}>0) ORDER BY c.start {order},c.item {order} LIMIT ?6"))?;
             let rows = q
                 .query_map(
-                    params![group.start, group.item, limit, after.0, after.1, PAGE + 1],
+                    params![
+                        group.start,
+                        group.item,
+                        limit,
+                        after.0,
+                        after.1,
+                        PAGE + 1,
+                        media_only
+                    ],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )?
                 .collect::<rusqlite::Result<Vec<(u64, usize)>>>()?;
@@ -865,6 +971,87 @@ mod tests {
         result
     }
     #[test]
+    fn public_media_has_a_separate_complete_directory_and_snapshot_bound_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let first = append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"plain"}),
+        );
+        let image = append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"image","content":[{"type":"content","content":{"type":"image","mimeType":"image/png","data":"aGVsbG8="}}]}),
+        );
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"image","status":"completed"}),
+        );
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"internal","content":[{"type":"content","content":{"type":"image","mimeType":"image/png","data":"aGVsbG8=","annotations":{"audience":["assistant"]}}}]}),
+        );
+        let before = snapshot(&path);
+        let directory = read_at(
+            dir.path(),
+            &path,
+            &before,
+            ActivityQuery::Tools {
+                group: first.clone(),
+                contiguous: false,
+                media_only: true,
+                backwards: false,
+                after: None,
+            },
+        );
+        assert_eq!(directory.calls.len(), 1);
+        assert_eq!(directory.calls[0].position, image);
+        assert_eq!(directory.calls[0].media_count, 1);
+        assert_eq!(directory.calls[0].group.count, 3);
+        assert_eq!(directory.calls[0].group.media_count, 1);
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"image","content":[]}),
+        );
+        let now = snapshot(&path);
+        assert!(
+            read_at(
+                dir.path(),
+                &path,
+                &now,
+                ActivityQuery::Tools {
+                    group: first.clone(),
+                    contiguous: false,
+                    media_only: true,
+                    backwards: false,
+                    after: None
+                }
+            )
+            .calls
+            .is_empty()
+        );
+        let frozen = read_at(
+            dir.path(),
+            &path,
+            &before,
+            ActivityQuery::Locate {
+                positions: vec![image],
+            },
+        );
+        assert_eq!(frozen.calls[0].media_count, 1);
+        assert_eq!(
+            media_patch(
+                &json!({"content":[],"rawOutput":{"type":"imageGeneration","result":"aGVsbG8="}})
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            media_patch(
+                &json!({"content":[{"type":"content","content":{"type":"resource","resource":{"uri":"resource://clip","mimeType":"video/mp4","blob":"aGVsbG8="}}}]})
+            ),
+            Some(1)
+        );
+    }
+    #[test]
     fn partial_loaded_calls_know_full_count_and_old_snapshots_do_not_leak_future_updates() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history");
@@ -981,6 +1168,7 @@ mod tests {
             ActivityQuery::Tools {
                 group: group.position.clone(),
                 contiguous: false,
+                media_only: false,
                 backwards: false,
                 after: None,
             },
@@ -994,6 +1182,7 @@ mod tests {
             ActivityQuery::Tools {
                 group: group.position.clone(),
                 contiguous: false,
+                media_only: false,
                 backwards: false,
                 after: Some(first.calls.last().unwrap().position.clone()),
             },
@@ -1007,6 +1196,7 @@ mod tests {
             ActivityQuery::Tools {
                 group: group.position.clone(),
                 contiguous: false,
+                media_only: false,
                 backwards: true,
                 after: Some(second.calls[0].position.clone()),
             },
