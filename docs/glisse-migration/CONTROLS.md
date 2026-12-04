@@ -16,6 +16,8 @@ The public Khor facades render Glisse 1.0.2 components. The SDK owns the materia
 - Waiting uses SDK Spinner after its existing delay. ProgressLine uses SDK Progress for known/indeterminate OSC progress and the existing semantic status ink through --lg-fill.
 - ConfigRows numeric-choice sets use SDK Stepper on choice indices, retaining ordered nonnumeric “off” choices, bounds, persisted backend keys and a separate label readout.
 
+ContentScope’s workspace/browser segmented branch now uses shared SDK SegmentedControl, including its single keyboard/selection controller. Its custom dropdown remains the overlay adapter’s explicit composite.
+
 ## Explicit limits and native cases
 
 - Button asChild/inline-link compositions retain their native element; they are not styled to impersonate a Glisse push button.
