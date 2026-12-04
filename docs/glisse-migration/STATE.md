@@ -1,6 +1,6 @@
 # State — 2026-12-04
 
-Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, final product source11a07748289149c1c3f5ba3c1dbe13c596ec2b90.
+Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, current product source0a3439e6e5c8c5b0400e1eb5fe88c7df869a4474.
 
 ## Implementation
 
@@ -12,7 +12,7 @@ Remaining domain controllers have specific public API/lifetime gaps, documented 
 
 Final direct types and complete `test:unit` pass. The integrated source-only `glisse-ui` command passes; final WebKit overlays and native-capability navigation also pass. Coverage includes desktop/touch semantics, IME, form/ref behavior, native top-layer nested menus/tooltips, cancellation/focus, persistent drafts/scroll and hidden lens ownership. A real SSR unit failure caused by the tooltip's native-bootstrap dependency was fixed by isolating the existing capability subscription; the complete unit command was rerun successfully.
 
-The immutable actual App candidate has31/31 core cases passing in Chromium/automated WebKit,1280/390: settings keyboard focus/dirty tasks, GUI draft/model/permission/attachments, machine/workspace/file navigation, long history anchors, streaming Stop/Send, navigation, quota plots and touch session fan. Pointer-open WebKit task close returns BODY, matching the previously recorded702 advisory; keyboard-open focus return passes all four cases. Private final-summary.json preserves the pointer observations rather than treating them as a new regression or hiding them.
+The component-migration App candidate11a077482 has31/31 core cases passing in Chromium/automated WebKit,1280/390: settings keyboard focus/dirty tasks, GUI draft/model/permission/attachments, machine/workspace/file navigation, long history anchors, streaming Stop/Send, navigation, quota plots and touch session fan. Pointer-open WebKit task close returns BODY, matching the previously recorded702 advisory; keyboard-open focus return passes all four cases. Private final-summary.json preserves the pointer observations rather than treating them as a new regression or hiding them.
 
 The native-bridge content-toolbar gate cannot start because this source-only checkout has no target/debug/bridge. No local native build was attempted. The changed production content controls/persistent owners pass the source-only overlay fixture in both engines. Native PTY/webview, phone keyboard, compositor and performance acceptance remain distinct. Full native/Quality checks are still required before merging.
 
@@ -26,6 +26,14 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product11a077482 through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source now also selects this stable material by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product0a3439e6e through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source now also selects this stable material by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
+
+## Balanced material follow-up
+
+The user explicitly applied balanced glass and cancelled edge enhancement. Source0a3439e6e preserves6px blur and.3675/.42 tint; baseline rim is.3/.13 with original CSS edges. Default refraction is now off in the shared App entry, with explicit on allowed only in Lab. Lab comparison initially selects original edges; the enhanced rim remains an opt-in comparison.
+
+Direct types,260-token boot consistency and px checks pass. Eight actual App cases (Chromium/WebKit ×light/dark ×default/explicit on) pass tint/rim/mode, retained draft/DOM/geometry and zero drawn canvases for the stable default. Explicit-on mode is only a technical branch check, not native optical acceptance. Public revision/auth/deep-link verification preserves the original stable Lab.
+
+The broader palette gate is not green: after correcting selectors to address accessible SDK controls instead of optical copies, it reports pre-existing SDK filled-label and focus-colour mapping differences, then times out waiting for a fixture unread marker. Brand/foreground/focus tokens and SDK Button code are unchanged by this material follow-up. No contrast threshold or assertion was weakened; logs are retained as balanced-palette.log. These broader theme/fixture gaps remain follow-up work and are not presented as a passing palette suite.
