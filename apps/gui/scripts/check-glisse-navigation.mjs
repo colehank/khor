@@ -15,6 +15,8 @@ writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {FloatNav} from '${gui}/src/components/FloatNav';
 import {LandingStrip} from '${gui}/src/components/LandingStrip';
+import {PageField} from '${gui}/src/browse/PageField';
+import {SessionScreen} from '${gui}/src/components/SessionBar';
 import {SideHead} from '${gui}/src/components/SideHead';
 import {ContentToolbar} from '${gui}/src/components/ContentToolbar';
 import {PageHead} from '${gui}/src/components/Region';
@@ -28,10 +30,11 @@ window.actions=[];window.refreshes=0;
 const seats=[['sessions','Sessions',IconSessions],['devices','Devices',IconDevices],['files','Files',IconFiles],['browser','Browser',IconBrowser]].map(([key,name,Glyph])=>({key,name,glyph:<Glyph/>,badge:key==='sessions'?3:undefined}));
 const more=[{key:'quota',name:'Quota',glyph:<IconQuota/>}];
 const rows=Array.from({length:1000},(_,i)=>({id:'row-'+i,group:'',face:{art:<span>k</span>},title:'Session '+i,sub:'Output '+i,find:'Session '+i,menu:[],onOpen:()=>{}}));
+function CompoundProbe(){return <TooltipProvider><div style={{width:'100vw',height:'100dvh',display:'flex',flexDirection:'column'}}><PageField machine={null} devices={[]} at='' tab='test-address' steps={false} suggestAddresses={false} onGo={()=>{}}/><SessionScreen faces={[{id:'test',label:'Terminal',path:'',face:null}]} active='test' onFocus={()=>{}} onClose={()=>{}} onBack={()=>{}}><div>Terminal content</div></SessionScreen></div></TooltipProvider>;}
 function SearchProbe(){return <TooltipProvider><div style={{width:'100vw',height:'100dvh'}}><SideHead narrow={false} bare={false} claimed={false} seatRef={()=>{}} onJump={()=>{}}/></div></TooltipProvider>;}
 function Toolbars(){return <TooltipProvider><div style={{width:'100vw',display:'flex',flexDirection:'column',gap:20}}><PageHead title='A file with a long name that should truncate in a narrow window' caption='Offline' actions={<button onClick={()=>window.actions.push('page-action')}>Action</button>}/><ContentToolbar kind='picker' source='workspace' onSource={value=>window.actions.push(value)} onBack={()=>window.actions.push('back')} onClose={()=>window.actions.push('close')}><input aria-label='Location' style={{width:'100%',minWidth:0}}/></ContentToolbar><HistoryDeck title='Commit title' subtitle='abc123' onBack={()=>window.actions.push('history-back')}/></div></TooltipProvider>;}
 function Probe(){const [active,setActive]=useState('sessions');const [query,setQuery]=useState('');window.filterList=setQuery;const go=key=>{window.actions.push(key);setActive(at=>at===key?null:key);};const props={seats,more,active,moreOn:false,onGo:go,onMore:()=>window.actions.push('settings'),onMe:()=>window.actions.push('me')};return <TooltipProvider><div data-glisse-backdrop style={{height:'100dvh',display:'flex',flexDirection:'column',padding:16,gap:16}}><div style={{display:'flex',height:48,flexShrink:0}}><LandingStrip {...props}/></div><div style={{flex:1,minHeight:0}}><ListPane mark="data-list" name="Sessions" pane={null} narrow onRefresh={async()=>{window.refreshes++;}}><SideList virtual rows={rows} query={query} label={()=>''}/></ListPane></div><FloatNav {...props}/></div></TooltipProvider>;}
-createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).has('search')?<SearchProbe/>:new URLSearchParams(location.search).has('toolbars')?<Toolbars/>:<Probe/>);
+createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).has('compound')?<CompoundProbe/>:new URLSearchParams(location.search).has('search')?<SearchProbe/>:new URLSearchParams(location.search).has('toolbars')?<Toolbars/>:<Probe/>);
 `);
 let server,browser;
 const evidence=[];
@@ -89,7 +92,15 @@ try{
   await find.locator('..').getByRole('button',{name:'Clear',exact:true}).click();assert.equal(await find.inputValue(),'','SDK clear must update Khor query');
   await page.keyboard.insertText('输入校验');assert.equal(await find.inputValue(),'输入校验','native input events must reach Khor state');
   await page.keyboard.press('Escape');await page.locator('[data-search-box]').waitFor({state:'detached'});
-  assert.deepEqual(errors,[]);evidence.push({engine:engineName,viewport:390,shape,reselect:true,keyboard:true,more:true,virtualScroll:true,reducedMotion:true,nativeChrome:true,toolbars:true,search:true});
+  await page.goto(base+'/@fs/'+fixture+'/index.html?compound');
+  const address=page.locator('[data-page-address]');await address.waitFor();await page.locator('[data-page-field]').click({position:{x:5,y:10}});
+  assert(await address.evaluate(el=>document.activeElement===el),'Glass backing preserves native label-to-input focus');await address.fill('example');assert.equal(await address.inputValue(),'example');
+  assert.equal(await page.locator('[data-page-field-material][data-khor-glisse]').count(),1,'compound address owns one real SDK material');
+  await address.blur();await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.locator('[data-session-content]').evaluate(el=>el.dispatchEvent(new CustomEvent('khor:deck-fold',{bubbles:true,detail:true})));
+  await page.locator('[data-deck-strip]').waitFor();assert.equal(await page.locator('[data-deck-strip-material][data-khor-glisse]').count(),1,'fold strip owns real SDK material');
+  await page.locator('[data-deck-strip]').click();await page.locator('[data-deck-strip]').waitFor({state:'detached'});
+  assert.deepEqual(errors,[]);evidence.push({engine:engineName,viewport:390,shape,reselect:true,keyboard:true,more:true,virtualScroll:true,reducedMotion:true,nativeChrome:true,toolbars:true,search:true,compoundMaterials:true});
   await browser.close();browser=null;
  }
  writeFileSync(join(fixture,'evidence.json'),JSON.stringify(evidence,null,2));console.log(JSON.stringify({evidence:join(fixture,'evidence.json'),results:evidence},null,2));
