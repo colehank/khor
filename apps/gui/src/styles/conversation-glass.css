@@ -3,6 +3,7 @@
 [data-session-glass] {
   --lg-glass: var(--glass-control-medium-fill);
   --lg-blur: var(--glass-control-medium-blur);
+  --lg-rim-shine: var(--glass-rim-shine);
   --muted-foreground: var(--glass-control-secondary);
   --destructive: var(--glass-control-destructive);
   --lg-foreground: var(--foreground);

@@ -51,10 +51,37 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     assert(materials.clear.alpha<materials.light.alpha&&materials.light.alpha<materials.medium.alpha&&materials.medium.alpha<materials.balanced.alpha&&materials.balanced.alpha<materials.regular.alpha,'Intermediate candidates sit between clear and regular tint');
     assert(materials.mist.blur>materials.balanced.blur&&materials.mist.alpha<materials.balanced.alpha,'Mist softens more with a lighter tint');
     assert(Object.values(materials).every(material=>material.rim),'Every candidate retains its actual rim');
+    await page.locator('[data-lab-glass-choice]').click();
+    await page.locator('[data-popup-option="medium"]').click();
+    const edges={};
+    for(const edge of ['enhanced','original','enhanced']){
+      await page.locator('[data-lab-glass-edge-choice]').click();
+      await page.locator(`[data-popup-option="${edge}"]`).click();
+      await page.waitForFunction(edge=>document.documentElement.dataset.labGlassEdge===edge&&[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassEdge===edge&&!el.hasAttribute('data-glisse-refraction')),edge);
+      await page.waitForTimeout(300);
+      const paints=await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).map(el=>{
+        const style=getComputedStyle(el),rim=style.getPropertyValue('--lg-rim');
+        let hash=2166136261;for(const char of rim)hash=Math.imul(hash^char.charCodeAt(0),16777619)>>>0;
+        return{shine:parseFloat(style.getPropertyValue('--lg-rim-shine')),fill:style.backgroundColor,blur:style.getPropertyValue('--lg-blur'),rim:hash};
+      }));
+      assert.equal(paints.length,4,'Edge comparison covers all four real controls');
+      assert(paints.every(paint=>paint.shine===(theme==='dark'?(edge==='enhanced'?.18:.13):(edge==='enhanced'?.36:.3))),'The edge choice applies the intended public rim intensity');
+      if(edges[edge])assert.deepEqual(paints,edges[edge],'Returning to the enhanced edge restores the same painted material');
+      edges[edge]=paints;
+      assert(await editor.evaluate(el=>el===document.querySelector('[data-chat-input]')),'Edge changes preserve the mounted editor');
+      assert.equal(await field.inputValue(),'切换材质时保留的草稿');
+      assert(Math.abs((await scroll.evaluate(readingPoint,before)).top-before.top)<2,'Edge changes preserve the reading position');
+      await page.screenshot({path:path.join(report,`glass-edge-${engine}-${theme}-${edge}.png`)});
+    }
+    for(let i=0;i<4;i++){
+      assert.equal(edges.original[i].fill,edges.enhanced[i].fill,'Edge changes preserve centre tint');
+      assert.equal(edges.original[i].blur,edges.enhanced[i].blur,'Edge changes preserve centre frost');
+      assert.notEqual(edges.original[i].rim,edges.enhanced[i].rim,'The actual generated rim changes, not just its CSS setting');
+    }
     await page.locator('[data-scroll-to-bottom]:not([inert]):visible').click();
     await page.waitForFunction(()=>{const view=document.querySelector('[data-chat-scroll]');return view&&view.scrollHeight-view.clientHeight-view.scrollTop<4});
     assert.equal(await field.inputValue(),'切换材质时保留的草稿','Returning to the latest message preserves the draft');
-    return materials;
+    return{materials,edges};
   }finally{await context.close()}
 }
 

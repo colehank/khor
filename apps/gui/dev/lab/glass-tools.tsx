@@ -14,14 +14,18 @@ const choices=[
 ];
 function GlassTools(){
   const [value,setValue]=useState('medium');
+  const [edge,setEdge]=useState('enhanced');
   useLayoutEffect(()=>{
+    const previousEdge=document.documentElement.dataset.labGlassEdge;
+    document.documentElement.dataset.labGlassEdge=edge;
     const frames=new Set<number>();
     const nextFrame=(run:()=>void)=>{const frame=requestAnimationFrame(()=>{frames.delete(frame);run()});frames.add(frame)};
     const apply=()=>{
       for(const surface of document.querySelectorAll<HTMLElement>('[data-session-glass-material]')){
         if(surface.closest('[inert]'))continue;
-        if(surface.dataset.labGlassMaterial===value)continue;
+        if(surface.dataset.labGlassMaterial===value&&surface.dataset.labGlassEdge===edge)continue;
         surface.dataset.labGlassMaterial=value;
+        surface.dataset.labGlassEdge=edge;
         const variant=value==='clear'?'clear':'regular';
         if(surface.dataset.variant!==variant)surface.dataset.variant=variant;
         // Refit through the public switch so WebKit's drawn rim also reads
@@ -34,12 +38,20 @@ function GlassTools(){
     };
     apply();const observer=new MutationObserver(apply);
     observer.observe(document.body,{childList:true,subtree:true});
-    return()=>{observer.disconnect();for(const frame of frames)cancelAnimationFrame(frame)};
-  },[value]);
+    return()=>{
+      observer.disconnect();for(const frame of frames)cancelAnimationFrame(frame);
+      if(previousEdge===undefined)delete document.documentElement.dataset.labGlassEdge;
+      else document.documentElement.dataset.labGlassEdge=previousEdge;
+    };
+  },[value,edge]);
   return <aside data-lab-glass-tools data-lab-glass-style={value} aria-label="Lab 材质对比" className="fixed right-row z-30 flex items-center gap-in rounded-lg bg-popover px-row py-in text-popover-foreground shadow-float"
     style={{top:'calc(var(--safe-top) + var(--glass-btn) + 2 * var(--gap-row))'}}>
     <span className="text-caption text-muted-foreground">Lab · 材质</span>
     <PopupButton label="材质" value={value} onPick={setValue} choices={choices} mark={{'data-lab-glass-choice':''}}/>
+    <PopupButton label="边缘" value={edge} onPick={setEdge} choices={[
+      {value:'original',label:'原有边缘'},
+      {value:'enhanced',label:'增强边缘'},
+    ]} mark={{'data-lab-glass-edge-choice':''}}/>
   </aside>;
 }
 /** Lab only: compare the same mounted conversation without replacing the

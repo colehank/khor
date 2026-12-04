@@ -366,8 +366,14 @@
      renderer and gestures stay in place; the rim separates a clear
      surface from an empty ground, rather than a grey opaque plate. */
   --glass: var(--glass-control-medium-fill);
-  --glass-rim: linear-gradient(155deg, #ffffff 0%, rgba(255, 255, 255, 0.5) 28%, rgba(255, 255, 255, 0.12) 55%, rgba(255, 255, 255, 0.85) 100%);
-  --glass-in: inset 0 0 0 0.5px rgba(26, 26, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  /* A narrow directional glint, with a softer reflection at the opposite
+     edge. The same intensity maps to Glisse's public rim-shine; CSS
+     controls keep their existing masked ring, without another layer. */
+  --glass-rim-shine-light: 0.36;
+  --glass-rim-shine-dark: 0.18;
+  --glass-rim-shine: var(--glass-rim-shine-light);
+  --glass-rim: linear-gradient(135deg, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 2.5)) 0%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 1.65)) 15%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.35)) 40%, rgba(26, 26, 20, 0.06) 52%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.25)) 66%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 1.4)) 87%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 2.15)) 100%);
+  --glass-in: inset 0 0 0 0.5px rgba(26, 26, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, calc(var(--glass-rim-shine) * 1.2));
   --glass-shadow: 0 1px 3px rgba(26, 26, 20, 0.05), 0 18px 44px -16px rgba(26, 26, 20, 0.2);
   /* A selected lens keeps the backdrop: brighter by day, darker at
      night. The neutral rim and soft shadow carry its outline. Existing
@@ -375,7 +381,7 @@
      Ordinary selected list rows still use fill-strong. */
   --glass-sel: rgba(255, 255, 255, 0.58);
   --glass-sel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 -0.5px 0 rgba(26, 26, 20, 0.08), 0 1px 2px rgba(26, 26, 20, 0.06), 0 4px 12px -7px rgba(26, 26, 20, 0.18);
-  --glass-sel-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.9) 0%, rgba(26, 26, 20, 0.08) 45%, rgba(26, 26, 20, 0.16) 70%, rgba(255, 255, 255, 0.7) 100%);
+  --glass-sel-rim: var(--glass-rim);
   /* A menu opened from glass: the same grey, denser, so its chosen row
      can be white too. */
   --glass-menu: rgba(232, 232, 227, 0.92);
@@ -2115,12 +2121,13 @@
   --glass-control-medium-fill: rgba(40, 40, 40, 0.42);
   --glass-control-secondary: rgba(238, 238, 231, 0.86);
   --glass-control-destructive: rgba(239, 197, 190, 0.974);
-  --glass-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 30%, rgba(255, 255, 255, 0.02) 58%, rgba(255, 255, 255, 0.14) 100%);
-  --glass-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass-rim-shine: var(--glass-rim-shine-dark);
+  --glass-rim: linear-gradient(135deg, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 1.8)) 0%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.85)) 15%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.12)) 40%, rgba(0, 0, 0, 0.1) 52%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.12)) 66%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.6)) 87%, rgba(255, 255, 255, calc(var(--glass-rim-shine) * 1.3)) 100%);
+  --glass-in: inset 0 1px 0 rgba(255, 255, 255, calc(var(--glass-rim-shine) * 0.4));
   --glass-shadow: 0 20px 50px -16px rgba(0, 0, 0, 0.7);
   --glass-sel: rgba(0, 0, 0, 0.28);
   --glass-sel-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), inset 0 -0.5px 0 rgba(255, 255, 255, 0.04), 0 2px 8px -5px rgba(0, 0, 0, 0.5);
-  --glass-sel-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0.09) 70%, rgba(255, 255, 255, 0.22) 100%);
+  --glass-sel-rim: var(--glass-rim);
   --glass-menu: rgba(40, 40, 38, 0.88);
   --scroll-return-surface: #282826;
   --scroll-return-tint: rgba(40, 40, 38, 0.88);

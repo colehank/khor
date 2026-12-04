@@ -29,3 +29,17 @@
   --lg-blur: var(--lab-glass-mist-blur);
   --lg-glass: var(--lab-glass-light-fill);
 }
+
+/* Original production edges, retained only for the opt-in A/B comparison. */
+:root[data-lab-glass-edge="original"] {
+  --glass-rim-shine: 0.3;
+  --glass-rim: linear-gradient(155deg, #ffffff 0%, rgba(255, 255, 255, 0.5) 28%, rgba(255, 255, 255, 0.12) 55%, rgba(255, 255, 255, 0.85) 100%);
+  --glass-in: inset 0 0 0 0.5px rgba(26, 26, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --glass-sel-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.9) 0%, rgba(26, 26, 20, 0.08) 45%, rgba(26, 26, 20, 0.16) 70%, rgba(255, 255, 255, 0.7) 100%);
+}
+:root[data-theme="dark"][data-lab-glass-edge="original"] {
+  --glass-rim-shine: 0.13;
+  --glass-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 30%, rgba(255, 255, 255, 0.02) 58%, rgba(255, 255, 255, 0.14) 100%);
+  --glass-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass-sel-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0.09) 70%, rgba(255, 255, 255, 0.22) 100%);
+}
