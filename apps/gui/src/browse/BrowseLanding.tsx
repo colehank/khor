@@ -1,4 +1,4 @@
-import {ScrollArea} from 'glisse';
+import {ScrollArea,Button as GlassButton} from 'glisse';
 import {PageHistory,PageReload,usePageSteps} from '@/browse/PageControls';
 import {focusPageAddress} from '@/lib/page-address-focus';
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -498,17 +498,16 @@ export function BrowseLanding({
       {/* An untrusted certificate is passed, not retried (UX-42 §14):
           the same seat, so the phone's native deck draws and presses it
           as 重试 (`native-deck` SEATS). */}
-      <button
+      <GlassButton size="sm" data-khor-glisse="page-retry"
         type="button"
         data-page-retry
         data-page-pass={failed.pass ? "" : undefined}
         onClick={() => {
           void pageStep(tabs.current.id, failed.pass ? "pass" : "retry").catch(() => {});
         }}
-        className="grid min-h-touch flex-none place-items-center px-in text-caption font-label text-brand-strong"
       >
         {failed.pass ? gui.page_pass : gui.region_retry}
-      </button>
+      </GlassButton>
     </span>
   );
   /** The download's sentence, in the same seat (UX-42 §16); 在访达中显示
@@ -519,14 +518,13 @@ export function BrowseLanding({
         {said.text}
       </span>
       {said.reveal && finder && (
-        <button
+        <GlassButton size="sm" data-khor-glisse="page-reveal"
           type="button"
           data-page-reveal
           onClick={() => void reveal(said.reveal ?? "").catch(() => {})}
-          className="grid min-h-touch flex-none place-items-center px-in text-caption font-label text-brand-strong"
         >
           {fileManagerLabel()}
-        </button>
+        </GlassButton>
       )}
     </span>
   );

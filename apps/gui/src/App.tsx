@@ -1,4 +1,5 @@
 import {ScrollArea} from 'glisse';
+import {AppSidebar} from '@/components/AppSidebar';
 import {retainComposerFiles} from '@/lib/composer-files';
 import {retainSessionDocuments} from '@/hooks/use-session-documents';
 import {SessionLinkScope} from "@/views/SessionLinkScope";
@@ -14,7 +15,7 @@ import { useSessionAttention } from "@/hooks/use-session-attention";
 import { useWindowFocus } from "@/hooks/use-window-focus";
 import { useSessionReads } from "@/hooks/use-session-reads";
 import { sessionCwdOnScreen, workspaceCwd, followsSessionCwd } from "@/lib/session-cwd";
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { hereActs, ProgressLine, termName } from "@/components/DoingLine";
 import { tabAct, useTabActs } from "@/lib/tab-acts";
@@ -1524,6 +1525,7 @@ export default function App() {
   const dial = !narrow && morePage === "me";
   const strip = (
     <LandingStrip
+      portalMenu={!folded&&!dial}
       seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
       more={navOrder.slice(NAV_SHOWN).map(seatOf)}
       active={morePage === null ? landing : null}
@@ -1549,6 +1551,7 @@ export default function App() {
       data-folded-lead
       {...WINDOW_DRAG}
       className="flex w-list flex-none items-center justify-end self-stretch ps-wide-lead-start pe-row"
+      style={{marginInlineStart:"var(--gap-in)",width:listPane.width}}
     >
       {strip}
     </div>
@@ -3707,27 +3710,9 @@ export default function App() {
         </div>
       ) : (
         <div className="flex h-dvh flex-col">
-          <div className="flex min-h-0 flex-1">
-          {/* **The left column** (the redesign, 方案 B). Its first row is
-              the window's: the buttons' room, then the landings' glyphs
-              and 更多 in one glass capsule (这台机器 is inside 更多). Its
-              second row is the phone's list head (`PaneBar`): the
-              landing's name, then 筛选 / ＋ and the search circle. Then the
-              rows, and a hairline on the one ground to the content.
-              **Pressing the open landing's glyph folds the column away**;
-              the strip stays in the window's top row, at the start of the
-              content's first row (`foldedLead`). Its width has one owner (docs/SHELL.md 第十五轮
-              第 4 条): `--list-w`, from the one seam's state. */}
-          <aside
-            data-side
-            data-search-glass
-            hidden={folded || dial}
-            className="flex flex-none flex-col border-r bg-side"
-            style={{ "--list-w": `${listPane.width}px` } as CSSProperties}
-          >
-            {/* **The window's top row and the title row are one band**
-                over the column's rows (`lib/scroll-edge`, round HEADS):
-                the list passes under both on one glass. */}
+          <AppSidebar pane={listPane} hidden={dial} listRef={seats.setList}
+            list={morePage !== null && !dial ? moreList : undefined}
+            header={
             <div ref={band} data-band data-wide-band className="flex flex-none flex-col">
               {(
                 <div
@@ -3749,16 +3734,7 @@ export default function App() {
               )}
               {sideHead}
             </div>
-            <div ref={seats.setList} data-side-list-seat className="flex min-h-0 min-w-0 flex-1">
-              {morePage !== null && !dial && moreList}
-            </div>
-          </aside>
-          {/* **The right side**: the app's ground, a first row at the
-              same height as the block's, and a board floating under it
-              (`Region`). A 「…」 page and a landing with nothing to head
-              the row get a blank band; the sessions strip and the
-              browsing address bar are rows of their own. */}
-          <main data-main className="relative flex min-w-0 flex-1 flex-col bg-background">
+            }>
           <RegionLead.Provider value={foldedLead}>
           {/* One seam per landing (`components/Fault`); the board's own
               content has a seam of its own inside, so a broken page
@@ -3878,8 +3854,7 @@ export default function App() {
           )}
           </Fault>
           </RegionLead.Provider>
-          </main>
-          </div>
+          </AppSidebar>
           {dialogs}
           <StatusBar items={status.items} onDismiss={status.dismiss} />
         </div>

@@ -96,6 +96,13 @@ export function useSideSeats() {
 
 export const SideSeatsProvider = SeatsContext.Provider;
 
+/** SDK Sidebar clips its moving panel. Only menus actually seated there
+ * need the existing portalled controller rather than an in-place card. */
+export function useSideMenuPortal(){
+  const seats=useContext(SeatsContext);
+  return !!seats?.head?.closest('[data-app-sidebar]');
+}
+
 /**
  * A landing's head, seated in the first row. **Written where the head
  * is written** (inside the landing's `ListPane`), drawn where the row

@@ -17,12 +17,13 @@ import { Fragment, useState, type CSSProperties } from "react";
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconClose, IconFilter, IconPlus, IconSearch } from "@/components/icons";
 import { Omnibox, type OmniAxis } from "@/components/Omnibox";
-import { SearchHint, SideSeat } from "@/components/SideHead";
+import { SearchHint, SideSeat, useSideMenuPortal } from "@/components/SideHead";
 import {
   AppMenu,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -183,6 +184,7 @@ export function PaneBar({
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
   const glass = seat === "side";
+  const clippedSeat = useSideMenuPortal();
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
   const open = !!searchLabel && (!glass || searching || query !== "");
@@ -303,7 +305,14 @@ export function PaneBar({
           the narrow face, which has no R0. That put every act twice on
           the wide face; the owner took R0's copy away. */}
       {actions && actions.length > 1 ? (
-        <AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
+        glass&&clippedSeat?<DropdownMenu>
+          <DropdownMenuTrigger asChild><Plus aria-label={gui.new_item} data-pane-new><IconPlus/></Plus></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" data-sidebar-actions>
+            {actions.map((action,index)=><DropdownMenuItem key={action.key} data-new-item={action.key} onSelect={action.onSelect}>
+              {action.label}{index===0&&newKey&&<span className="ms-in text-muted-foreground">{newKey}</span>}
+            </DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>:<AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
           items={actions.map((a, i) => ({label:<span data-new-item={a.key}>{a.label}{i === 0 && seat === "side" && newKey && <span className="ms-in text-muted-foreground">{newKey}</span>}</span>, onSelect:a.onSelect}))}/>
 
       ) : actions && actions.length > 0 && (

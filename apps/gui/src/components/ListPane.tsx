@@ -34,7 +34,7 @@ import { IconReload } from "@/components/icons";
 import { gui } from "@/gen/catalog";
 import { PULL_HOLD, usePullRefresh, type PullState } from "@/hooks/use-pull-refresh";
 
-import { SideListSeat } from "@/components/SideHead";
+import { SideListSeat, useSideMenuPortal } from "@/components/SideHead";
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
 
@@ -120,6 +120,7 @@ export function ListPane({
   // worth keeping through a collapse. Narrow keeps the class-driven
   // flow: there the pane is the whole screen.
   const away = pane !== null && pane.collapsed;
+  const glassSeat = useSideMenuPortal();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const pull = usePullRefresh(body, onRefresh);
   const pulling = !!onRefresh && (pull.state !== "idle" || pull.pull > 0);
@@ -200,7 +201,7 @@ export function ListPane({
         className={cn(
           "flex h-full min-h-0 flex-col overflow-hidden",
           onRefresh && "relative",
-          onSide || ground === "side" ? "bg-side" : "bg-card",
+          onSide && !narrow && glassSeat ? "bg-transparent" : onSide || ground === "side" ? "bg-side" : "bg-card",
           !narrow && !away && !onSide && (side === "left" ? "border-r" : "border-l"),
           // **The sidebar beside the rail takes the block's width, and
           // sets none of its own** (docs/SHELL.md 第十五轮 第 4 条): the
