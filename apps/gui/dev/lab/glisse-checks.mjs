@@ -58,9 +58,9 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
   }finally{await context.close()}
 }
 
-// Regular remains the high-coverage readability reference. The chosen light
+// Regular remains the high-coverage readability reference. The chosen medium
 // material is checked for matching controls, geometry and interactions; do
-// not report regular's contrast result as a guarantee for light glass.
+// not report regular's contrast result as a guarantee for medium glass.
 async function checkRegularReadability(browser,{port,report,name,theme}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
@@ -87,7 +87,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
       await field.waitFor();
       await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')&&el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
-      assert(await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).every(el=>parseFloat(getComputedStyle(el).getPropertyValue('--lg-blur'))===4)),'The default conversation material is light, including the Back button');
+      assert(await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).every(el=>parseFloat(getComputedStyle(el).getPropertyValue('--lg-blur'))===6)),'The default conversation material is medium, including the Back button');
       assert.deepEqual(await page.locator('[data-session-header-title]:visible,[data-chat-input]:visible').evaluateAll(elements=>elements.map(el=>{
         for(let at=el.parentElement;at;at=at.parentElement){const style=getComputedStyle(at);if((style.backdropFilter||style.webkitBackdropFilter||'none')!=='none')return el.tagName;}
         return null;

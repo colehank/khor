@@ -1,13 +1,13 @@
 /* Candidate material tokens are private to the opt-in Lab comparison.
-   The selected light material shares production tokens. All optics are Glisse's. */
+   Light and the selected medium share production tokens. All optics are Glisse's. */
 [data-lab-glass-material] {
   --lab-glass-light-blur: var(--glass-control-light-blur);
-  --lab-glass-medium-blur: 6px;
+  --lab-glass-medium-blur: var(--glass-control-medium-blur);
   --lab-glass-balanced-blur: 8px;
   --lab-glass-mist-blur: 12px;
   --lab-glass-light-fill: var(--glass-control-light-fill);
   --lab-glass-balanced-fill: color-mix(in oklch, var(--glass-control-fill) 65%, transparent);
-  --lab-glass-medium-fill: color-mix(in oklch, var(--lab-glass-light-fill), var(--lab-glass-balanced-fill));
+  --lab-glass-medium-fill: var(--glass-control-medium-fill);
 }
 [data-session-glass-material][data-lab-glass-material="regular"],
 [data-session-glass-material][data-lab-glass-material="frost"] {

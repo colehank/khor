@@ -13,7 +13,7 @@ const choices=[
   {value:'frost',label:'柔雾玻璃',note:'保留模糊与亮边，关闭折射'},
 ];
 function GlassTools(){
-  const [value,setValue]=useState('light');
+  const [value,setValue]=useState('medium');
   useLayoutEffect(()=>{
     const frames=new Set<number>();
     const nextFrame=(run:()=>void)=>{const frame=requestAnimationFrame(()=>{frames.delete(frame);run()});frames.add(frame)};

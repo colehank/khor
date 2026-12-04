@@ -1,8 +1,8 @@
 /* Glisse owns the material and optical lifecycle. Khor supplies its type,
    accent and existing control geometry, shared with the terminal deck. */
 [data-session-glass] {
-  --lg-glass: var(--glass-control-light-fill);
-  --lg-blur: var(--glass-control-light-blur);
+  --lg-glass: var(--glass-control-medium-fill);
+  --lg-blur: var(--glass-control-medium-blur);
   --muted-foreground: var(--glass-control-secondary);
   --destructive: var(--glass-control-destructive);
   --lg-foreground: var(--foreground);
