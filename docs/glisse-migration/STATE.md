@@ -1,6 +1,6 @@
 # State — 2026-12-04
 
-Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, current product sourcefe4e73c1b2ab7eb74d72bccc619c752cd3ed32dc.
+Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, current product source928a5d98c640efd2fa19109f79d02b348e85f7c8.
 
 ## Implementation
 
@@ -26,7 +26,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable productfe4e73c1b through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product928a5d98c through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 
@@ -47,3 +47,5 @@ Corrected-policy verification:8 App cases pass in Chromium/WebKit, light/dark, d
 User requests the edge appearance from current main7ab124171106 on the new glass. Reuse its ordinary gradient hairline/inset/shadow and selected conic rim, preserving balanced6px/.3675/.42 material, default refraction and SDK motion. The bounded pinned-SDK CSS skin uses existing pseudo-elements without new DOM, observers or drawing loops; SDK rim lighting is zero to avoid a second edge, not to disable bending. Native frosting, lens tint/hover and button press lighting keep their owners. Enhanced Lab edges remain opt-in.
 
 Targeted production composer/business and navigation suites pass in Chromium and WebKit (desktop/touch, native capability fallback, retained editor and scrolling). Sixteen actual-App material/navigation cases pass across light/dark and narrow/wide: rendered masked ordinary and conic selected edges, preserved SDK tint layer, balanced body, default-on/explicit-off refraction and retained draft/geometry. Screenshots inspected. Earlier palette/native visual limitations above remain unresolved.
+
+Live Lab now serves immutable source928a5d98c on the same authenticated Aliyun entry. Public verification passes exact revision, actual mobile App, default retained refraction, explicit-off comparison and original stable Lab isolation. Boot/token consistency, px and pinned prefilter checks pass. Feature branch pushed; no main merge or release performed.
