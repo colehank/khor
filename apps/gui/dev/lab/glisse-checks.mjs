@@ -24,7 +24,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     assert(returnBox.y+returnBox.height<composerBox.y,'The return button floats above the composer without covering the editor');
     await page.waitForTimeout(300);const before=await scroll.evaluate(readingPoint);
     const materials={};
-    for(const value of ['clear','light','balanced','mist','frost','regular','clear']){
+    for(const value of ['clear','light','medium','balanced','mist','frost','regular','clear']){
       await page.locator('[data-lab-glass-choice]').click();
       await page.locator(`[data-popup-option="${value}"]`).click();
       await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
@@ -47,8 +47,8 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
       assert(controls.every(control=>control.blur===materials[value].blur&&Math.abs(control.alpha-materials[value].alpha)<.01),'All four controls share actual blur and tint');
       await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${theme}-${value}.png`)});
     }
-    assert(materials.clear.blur<materials.light.blur&&materials.light.blur<materials.balanced.blur&&materials.balanced.blur<materials.regular.blur,'The two middle candidates soften the backdrop progressively');
-    assert(materials.clear.alpha<materials.light.alpha&&materials.light.alpha<materials.balanced.alpha&&materials.balanced.alpha<materials.regular.alpha,'Intermediate candidates sit between clear and regular tint');
+    assert(materials.clear.blur<materials.light.blur&&materials.light.blur<materials.medium.blur&&materials.medium.blur<materials.balanced.blur&&materials.balanced.blur<materials.regular.blur,'The middle candidates soften the backdrop progressively');
+    assert(materials.clear.alpha<materials.light.alpha&&materials.light.alpha<materials.medium.alpha&&materials.medium.alpha<materials.balanced.alpha&&materials.balanced.alpha<materials.regular.alpha,'Intermediate candidates sit between clear and regular tint');
     assert(materials.mist.blur>materials.balanced.blur&&materials.mist.alpha<materials.balanced.alpha,'Mist softens more with a lighter tint');
     assert(Object.values(materials).every(material=>material.rim),'Every candidate retains its actual rim');
     await page.locator('[data-scroll-to-bottom]:not([inert]):visible').click();

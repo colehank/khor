@@ -6,6 +6,7 @@ import './glass-tools.css';
 const choices=[
   {value:'clear',label:'清透玻璃',note:'背景更清楚，复杂背景下小字较难读'},
   {value:'light',label:'轻透玻璃',note:'清透与标准之间，稍微柔化背景'},
+  {value:'medium',label:'均衡玻璃',note:'轻透与柔透之间，保留通透并稍增柔化'},
   {value:'balanced',label:'柔透玻璃',note:'更柔和的背景，文字更容易辨认'},
   {value:'mist',label:'薄雾玻璃',note:'轻底色、较强模糊，保留背景色彩'},
   {value:'regular',label:'标准玻璃',note:'柔化背景，保留边缘折射'},
