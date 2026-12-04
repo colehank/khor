@@ -252,10 +252,10 @@ export function SideWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
   return (
-    <div data-side-workspace data-root={root} className="relative flex min-h-0 flex-1 flex-col">
+    <div data-side-workspace data-glisse-refraction={visible?undefined:"off"} data-root={root} className="relative flex min-h-0 flex-1 flex-col">
       {/* The tree stays mounted under an open file, so ‹ finds it where
           it was scrolled. */}
-      <div className={file !== null || commit !== null ? "invisible absolute inset-0 flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
+      <div data-glisse-refraction={file !== null || commit !== null ? "off" : undefined} className={file !== null || commit !== null ? "invisible absolute inset-0 flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
         {onLeave && <SeatHead title={pathLeaf(root) || root} back={onLeave} backLabel={backLabel} />}
         {!hideFind && <SideFind onEnter={onSearchEnter} leading={findLeading} label={gui.tree_search} query={hunt} onQuery={setHunt} plus={plus} />}
         {hosted && <WorkspaceNavigation branch={git?.branch??''} repo={repo} view={historyOpen?'history':'files'} onView={view=>setHistoryOpen(view==='history')} seat="session"/>}

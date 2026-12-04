@@ -728,6 +728,7 @@ export function DetailPane({
           <div
             key={JSON.stringify([t.id, t.home, t.generation])}
             data-kept-terminal={t.id}
+            data-glisse-refraction={on?undefined:"off"}
             data-active={on || undefined}
             className={on ? "contents" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
             aria-hidden={on ? undefined : true}

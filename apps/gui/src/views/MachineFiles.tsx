@@ -131,6 +131,7 @@ export function MachineFiles({
             the file (`app.css` `[data-files-under]`). */}
         <div
           data-files-under={file !== null ? "" : undefined}
+          data-glisse-refraction={file !== null ? "off" : undefined}
           className={cn(
             "flex min-h-0 flex-1 flex-col ps-files-inset",
             file !== null && "invisible absolute inset-0",

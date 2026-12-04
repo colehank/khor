@@ -105,7 +105,7 @@ export function ContentPosition({session,position,show,mobile,navigation,childre
     restore();box.addEventListener('scroll',capture,true);box.addEventListener('wheel',interact,{passive:true});box.addEventListener('pointerdown',interact,{passive:true});document.addEventListener('visibilitychange',away);window.addEventListener('pagehide',flush);
     return()=>{flush();document.removeEventListener('visibilitychange',away);window.removeEventListener('pagehide',flush);observer.disconnect();resize.disconnect();box.removeEventListener('scroll',capture,true);box.removeEventListener('wheel',interact);box.removeEventListener('pointerdown',interact);};
   },[session,position,show,mobile]);
-  return <section {...props} ref={root}>{children}</section>;
+  return <section {...props} ref={root} data-glisse-refraction={show?undefined:"off"}>{children}</section>;
 }
 
 /** Editing the location never replaces the file editor or its undo history. */
@@ -234,7 +234,7 @@ export function SessionContentPane({ container, content, session, devices, rows,
     setDrafts(was=>{const next={...was};for(const tab of removed)delete next[JSON.stringify([content.handle(tab),tab.device,tab.url])];return next;});
   };
   const point = (tab: ContentTab, device: DeviceRow, path: string, title = '') => quiet(content.point(tab.id, device.id, path, contentView(tab), title));
-  return createPortal(<NarrowBox data-session-content-pane data-mobile={mobile || undefined} className="session-content-pane" aria-hidden={!visible} inert={!visible}>
+  return createPortal(<NarrowBox data-glisse-refraction={visible?undefined:"off"} data-session-content-pane data-mobile={mobile || undefined} className="session-content-pane" aria-hidden={!visible} inert={!visible}>
 
     {content.error && <div role="alert" className="session-content-error">{content.error}</div>}
     {views.map(tab => {

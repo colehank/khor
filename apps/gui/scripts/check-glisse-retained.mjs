@@ -1,0 +1,47 @@
+// The actual owner gating expressions, with a mounted editable child and SDK
+// lens. No terminal/file/network transports are started by this focused probe.
+import assert from 'node:assert/strict';
+import {readFileSync,mkdirSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import ts from 'typescript';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright-core';
+const root=fileURLToPath(new URL('..',import.meta.url));
+const out=process.env.KHOR_GLISSE_RETAINED_OUT||'/Volumes/disk0/Khor/caches/tmp/glisse-retained';mkdirSync(out,{recursive:true});
+function gate(file,accept){const ast=ts.createSourceFile(file,readFileSync(path.join(root,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let result;function visit(node){if(!result&&(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&accept(node,ast)){const attr=node.attributes.properties.find(attr=>ts.isJsxAttribute(attr)&&attr.name.getText(ast)==='data-glisse-refraction');if(attr)result=attr.getText(ast);}ts.forEachChild(node,visit);}visit(ast);assert(result,`No retained-owner gate ${file}`);return result;}
+const marked=name=>node=>node.attributes.properties.some(attr=>ts.isJsxAttribute(attr)&&attr.name.getText()===name);
+const owners=[
+ ['content-position',gate('src/views/SessionContent.tsx',node=>node.tagName.getText()==='section')],
+ ['content-pane',gate('src/views/SessionContent.tsx',marked('data-session-content-pane'))],
+ ['workspace',gate('src/views/SideWorkspace.tsx',marked('data-side-workspace'))],
+ ['workspace-tree',gate('src/views/SideWorkspace.tsx',(node,ast)=>node.getText(ast).includes('className={file !== null || commit !== null'))],
+ ['machine-files',gate('src/views/MachineFiles.tsx',marked('data-files-under'))],
+ ['terminal',gate('src/views/DetailPane.tsx',marked('data-kept-terminal'))],
+];
+const elements=owners.map(([name,expression])=>`<section key='${name}' data-retained-owner='${name}' ${expression} style={{position:'relative',height:110,overflow:'auto',visibility:shown?'visible':'hidden'}}><Glass data-owner-lens='${name}' style={{width:300,height:44,borderRadius:18}}>Retained ${name}</Glass><input aria-label='${name} draft' defaultValue='kept'/><p style={{minHeight:180}}>Mounted content survives hide and restore.</p></section>`).join('\n');
+const fixture=`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{Glass}from'glisse';
+function Fixture(){const[shown,setShown]=useState(true),[globalOff,setGlobalOff]=useState(false);const show=shown,visible=shown,on=shown,file=shown?null:'held-file',commit=null;window.retained={toggle:()=>setShown(value=>!value),global:()=>setGlobalOff(value=>!value)};
+return <><div data-glisse-backdrop style={{position:'fixed',inset:0,zIndex:-2,color:'white',background:'#18202c',font:'16px/24px system-ui'}}>{Array.from({length:48},(_,i)=><p key={i}>Backdrop text {i} ABCDEF 0123456789</p>)}</div><main data-retained-global data-glisse-refraction={globalOff?'off':undefined} style={{padding:20,display:'grid',gap:8}}>${elements}</main></>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
+const built=await build({stdin:{contents:fixture,resolveDir:root,loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
+const engine=process.argv.includes('--webkit')?'webkit':'chromium';
+const browser=await(engine==='webkit'?webkit.launch({executablePath:process.env.WEBKIT||'/Volumes/disk0/Khor/caches/playwright/webkit-2388/pw_run.sh',headless:true}):chromium.launch({channel:'chrome',headless:true}));
+try{const page=await browser.newPage({viewport:{width:500,height:1000},deviceScaleFactor:2}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});await page.setContent('<html data-theme="dark"><style>body{margin:0;color:white}p{margin:4px 0}</style><body><div id="root"></div></body></html>');await page.addScriptTag({content:built.outputFiles[0].text});await page.waitForFunction(()=>window.retained);
+ const owners=page.locator('[data-retained-owner]');assert.equal(await owners.count(),6);
+ await page.getByRole('textbox',{name:'content-position draft',exact:true}).fill('unsaved retained draft');
+ await page.evaluate(()=>{window.originalOwners=[...document.querySelectorAll('[data-retained-owner]')];window.originalInputs=originalOwners.map(owner=>owner.querySelector('input'));originalOwners[0].scrollTop=7;window.originalScroll=originalOwners[0].scrollTop;});assert((await page.evaluate(()=>originalScroll))>0,'probe has a real retained scroll position');
+ const activeUndefined=()=>page.evaluate(()=>[...document.querySelectorAll('[data-retained-owner]')].every(owner=>!owner.hasAttribute('data-glisse-refraction')));
+ assert(await activeUndefined(),'active owners remove their override');
+ if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
+ await page.evaluate(()=>retained.toggle());assert(await owners.evaluateAll(nodes=>nodes.every(node=>node.getAttribute('data-glisse-refraction')==='off')));
+ if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-owner-lens] canvas'));
+ await page.evaluate(()=>retained.toggle());assert(await activeUndefined());
+ if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
+ assert(await page.evaluate(()=>originalOwners.every((owner,index)=>owner===document.querySelectorAll('[data-retained-owner]')[index]&&owner.querySelector('input')===originalInputs[index])),'hide/show retains actual DOM identity');
+ assert.equal(await page.getByRole('textbox',{name:'content-position draft',exact:true}).inputValue(),'unsaved retained draft');assert.equal(await page.evaluate(()=>originalOwners[0].scrollTop),await page.evaluate(()=>originalScroll),'retained scroll offset survives visibility changes');
+ await page.evaluate(()=>retained.global());if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-owner-lens] canvas'));
+ await page.evaluate(()=>{retained.toggle();});await page.evaluate(()=>retained.toggle());assert(await activeUndefined(),'show must not force on over the global diagnostic override');
+ if(engine==='webkit')assert.equal(await page.locator('[data-owner-lens] canvas').count(),0,'active owners inherit global off');
+ await page.evaluate(()=>retained.global());if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
+ assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,`${engine}.png`)});console.log(engine,'PASS actual retained-owner gates, mounted DOM/input/scroll identity, SDK lens removal/restoration and inherited diagnostic off');await page.close();
+}finally{await browser.close()}
