@@ -60,6 +60,22 @@ function DropdownMenuContent({
 
 }
 
+/** Nested choices need the same native-dialog portal seat as their parent.
+ * MenuEntry has no submenu/open-state API, so Radix owns that semantic path;
+ * the surface and its optics are the actual SDK Glass. */
+function DropdownMenuSubContent({className,children,sideOffset=4,collisionPadding,...props}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  const container=useOverlayPortalContainer();
+  return <DropdownMenuPrimitive.Portal container={container}>
+    <DropdownMenuPrimitive.SubContent asChild data-slot="dropdown-menu-sub-content" data-menu-frame
+      sideOffset={sideOffset} collisionPadding={collisionPadding??{top:8,left:8,right:8,bottom:bottomRoom()}} {...props}>
+      <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="submenu-semantics"
+        className={cn("z-50 min-w-40 overflow-hidden rounded-menu outline-none",className)}>
+        <MenuViewport room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport>
+      </Glass>
+    </DropdownMenuPrimitive.SubContent>
+  </DropdownMenuPrimitive.Portal>;
+}
+
 function DropdownMenuItem({
   className,
   ...props
@@ -182,6 +198,7 @@ export {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuSubContent,
   DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuCheckboxItem,
