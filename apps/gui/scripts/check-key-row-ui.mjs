@@ -46,7 +46,7 @@ try{
  await choicesPage.keyboard.press('Escape');await menu.waitFor({state:'detached'});assert.equal(await choicesTrigger.evaluate(el=>document.activeElement===el),true);
  const ring=await choicesTrigger.evaluate(el=>({style:getComputedStyle(el).outlineStyle,width:parseFloat(getComputedStyle(el).outlineWidth)}));assert.ok(ring.style!=='none'&&ring.width>0,'Keyboard return keeps a visible focus ring');
  const form=choicesPage.locator('[data-agent-interaction]');await form.getByRole('button',{name:'确认',exact:true}).click();await form.getByRole('alert').waitFor();assert.deepEqual(await choicesPage.evaluate(()=>window.__keyWire.answers),[]);
- await pickPopup(form.getByRole('button',{name:/^Machine:/}),'remote');await form.getByRole('button',{name:/^Agents:/}).click();
+ await pickPopup(form.getByRole('combobox',{name:/^Machine:/}),'remote');await form.getByRole('button',{name:/^Agents:/}).click();
  const multi=choicesPage.locator('[data-popup-menu]:visible');await multi.getByRole('menuitemcheckbox',{name:'claude',exact:true}).click();await multi.getByRole('menuitemcheckbox',{name:'codex',exact:true}).click();
  assert.equal(await multi.getByRole('menuitemcheckbox',{name:'claude',exact:true}).getAttribute('aria-checked'),'true');await multi.getByRole('menuitemcheckbox',{name:'claude',exact:true}).click();
  await choicesPage.keyboard.press('Escape');await multi.waitFor({state:'detached'});await form.getByRole('button',{name:'确认',exact:true}).click();

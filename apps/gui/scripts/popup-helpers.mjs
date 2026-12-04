@@ -1,10 +1,11 @@
 export async function popupChoices(trigger) {
+  if(await trigger.evaluate(element=>element.tagName==='SELECT'))return trigger.evaluate(element=>[...element.options].map(option=>({value:option.value,label:option.label,disabled:option.disabled,selected:option.selected})));
   await trigger.click();const menu=trigger.page().locator('[data-popup-menu]:visible').last();await menu.waitFor();
   const choices=await menu.locator('[data-popup-option]').evaluateAll(items=>items.map(item=>({value:item.getAttribute('data-popup-option'),label:item.textContent,disabled:item.hasAttribute('data-disabled'),selected:item.getAttribute('data-on')==='true'})));
   await trigger.page().keyboard.press('Escape');await menu.waitFor({state:'detached'});return choices;
 }
 export async function pickPopup(trigger,value) {
-  // Native fields in external fixtures remain native; app-owned menus use real clicks.
+  // SDK Select uses the real native field; rich composites use real menu clicks.
   if(await trigger.evaluate(element=>element.tagName==='SELECT'))return trigger.selectOption(value);
   await trigger.click();const menu=trigger.page().locator('[data-popup-menu]:visible').last();await menu.waitFor();
   const options=menu.locator('[data-popup-option]');let chosen;

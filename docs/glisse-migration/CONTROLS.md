@@ -58,3 +58,28 @@ Omnibox uses one actual SDK Glass surface around its native token/literal input 
 OmniMenu’s rich row surface is actual SDK Glass. Ordinary closed menus unmount it. If the retained native presenter keeps rows while the document is hidden, it switches to a bare layout node and restores the SDK material on visibility return. Rows, click release, refs, scroll viewport and the dormant native presenter protocol are preserved.
 
 `node scripts/check-glisse-omnibox.mjs` (also `KHOR_BROWSER=webkit`) passes desktop/touch: no nested glass, token removal and whole-token Backspace, clear-all/focus retention, IME229, Tab completion versus Enter navigation, row release, Escape, hidden bare menu and unmount.
+
+## Final picker and conversation-control audit
+
+Ordinary single text choices now take the real SDK Select path inside PopupButton. This is exercised by the production ConfigSections → PopupRow caller, as well as eligible authentication methods, security/configuration values and agent form enum fields. The adapter keeps native option disabled state, the current persisted key, mouse md32/touch lg40 and onPick. An unknown/empty persisted key is shown as its own disabled current option; it never silently displays the first valid value. The shared browser-gate helpers inspect/select actual native options on this path. Rich cases still use the existing explicit controller when any choice has a preview, short label, note, group or per-item marks, or the caller needs actions, a leading identity, multiple selection or an open-state callback.
+
+The remaining rich ChoiceField callers were reviewed individually:
+
+| Caller | Contract not represented by SDK Combobox/Select |
+| --- | --- |
+| MachineField | Per-option machine avatar plus connection-status aside |
+| ImportMachinePicker | Multiple checked machines, all-scope option, keep-open toggling, identities and status |
+| PiAccount credential machine | Per-option machine identity preview |
+| PiModelField | Literal/manual model IDs retained on blur/Enter, separate model labels/IDs and capability asides |
+| KhorAgentSettings account | Account/home aside plus an add-account action with a separate overlay transition |
+| NewSessionPage launch | Multiline literal command, selected command/agent identity and command actions |
+
+Async items alone are **not** an API gap: SDK Combobox exposes inputValue/onInputValueChange and accepts updated items. Provider and draft choices already use it; their mouse/touch field sizes now follow the same md32/lg40 contract. The reason to retain each rich controller is the concrete row rendering or literal/multiple/action contract above. SDK Combobox `leave()` restores the selected label and Enter chooses its active match, which would change manual model-ID semantics; it has no custom option renderer or multiple-value API.
+
+Composer ModeSeat and SessionPreferences model/effort triggers now render actual shared SDK Buttons, including their press response and public icon/tint props. The former native-button CSS height, fill/hover/focus and icon-size overrides were removed. Fixed permission choices remain disabled and permission descriptions remain attached to their radio rows. Their menus retain the rich radio/page controller: SDK Menu has an icon-only trigger and action descriptors, with no current-value trigger, radio/checked item API, groups, submenus, controlled page navigation or caller close/focus callbacks. SDK Select has string-only native options. The retained content uses the common actual SDK Glass adapter; this does not claim native SDK Menu's morphing animation. Explicit exception markers identify the two menu contracts.
+
+AddSeat's settings submenu now uses shared DropdownMenuSubContent (dependency d1aabec2d): its Portal stays in the owning native overlay, with real SDK Glass and MenuViewport. Raw Radix Sub/SubTrigger remain the submenu's accessibility/keyboard controller because SDK Menu has no submenu API.
+
+The remaining raw input inventory contains OS file/color pickers, read-only Markdown task boxes, content-engine fields (PageField/Omnibox) and text-in-place EditableName. None is an ordinary unconverted settings input: inline rename depends on native text geometry/selection, token/address fields have their own literal/chip controller and SDK material, and document task boxes are rendered content. Numeric font/page/network editing already uses SDK Input where incomplete numeric drafts and commit keys must remain editable; the count-like ConfigRows case uses SDK Stepper.
+
+Focused evidence: the committed composites check now exercises a real ConfigSections text choice through SDK Select and preserves an unknown persisted key; Chromium/WebKit mouse+touch pass. Source types and the complete unit suite pass. A private source-Vite probe under `/Volumes/disk0/Khor/caches/tmp/glisse-controls-final-20261204` checks actual ModeSeat/AcpHeader permission, model and effort callbacks, disabled fixed permissions, keyboard return and 32/40 geometry with the real app styles. Whole-App Lab and true Safari composition remain the coordinator's integration acceptance.

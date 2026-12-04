@@ -11,6 +11,7 @@ import { MenuViewport, MENU_TALLEST } from '@/components/ui/menu-viewport';
 import { IconCheck, IconSearch } from '@/components/icons';
 import { imeKey } from '@/lib/ime';
 import { cn } from '@/lib/utils';
+import { useCoarse } from '@/hooks/use-coarse';
 export type ChoiceOption = {
   id: string;
   label: string;
@@ -26,7 +27,8 @@ export type FieldAction = {
   disabled?: boolean;
 };
 export type ChoiceFieldProps = {
-  /** Plain entity lists use the SDK Combobox. Composite is stable across async previews. */
+  /** Text-only entity lists use SDK Combobox, including asynchronously fetched items.
+   * Rich rows and literal/multi/command fields retain their specific controller. */
   presentation?: "plain" | "rich";
   label: string;
   value: string;
@@ -209,15 +211,17 @@ function RichChoiceField({
 }
 
 
-/** Ordinary entity choices use the SDK's native combobox controller/motion.
- * Rich previews, commands, multi-selection and literal text use the explicit
- * composite above because the SDK does not express those contracts. */
+/** Ordinary entity choices use the SDK combobox controller/motion. Async
+ * items are supported; rich rendering and literal/multi/command semantics
+ * are the contracts that need the explicit composite above. */
 function PlainChoiceField({ label, value, selected, leadingIcon, options, onPick, onPendingChange, onSubmit, placeholder, disabled }: ChoiceFieldProps) {
+  const coarse=useCoarse();
   const [query,setQuery] = useState<string | null>(null);
   useEffect(() => () => onPendingChange?.(false),[onPendingChange]);
   const reset = () => { setQuery(null); onPendingChange?.(false); };
   return <div data-choice-field className="min-w-0">
     <Combobox aria-label={label} value={selected ?? null} inputValue={query ?? value}
+      size={coarse?"lg":"md"}
       items={options.map(option => ({value:option.id,label:option.label}))}
       icon={leadingIcon} placeholder={placeholder} disabled={disabled} empty={gui.no_matches}
       filter={(item,text) => {const option=options.find(option=>option.id===item.value); return `${option?.label ?? item.label ?? item.value} ${option?.terms ?? ''}`.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase());}}

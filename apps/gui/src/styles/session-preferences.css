@@ -1,12 +1,6 @@
-.composer-lab-trigger{display:flex;align-items:center;justify-content:center;gap:var(--gap-in);height:var(--glass-btn);max-width:calc(4 * var(--touch));padding-inline:var(--gap-row);border-radius:var(--radius-full);white-space:nowrap;flex:none}
-.composer-lab-trigger>svg{width:var(--gap-row);height:var(--gap-row);flex:none}
-.composer-inline-trigger,.composer-lab-trigger.composer-inline-trigger{height:var(--composer-item);min-width:0;max-width:calc(4 * var(--touch));flex-shrink:1;padding-inline:var(--gap-in);border-radius:var(--radius-sm)}
-.composer-lab-trigger,.composer-inline-trigger{background:transparent}
-@media (hover:hover) {
-  :is(.composer-inline-trigger,.composer-lab-trigger):enabled:hover{background:var(--fill)}
-}
-:is(.composer-inline-trigger,.composer-lab-trigger):is(:focus-visible,[data-state=open]){background:var(--fill)}
-.composer-inline-trigger:disabled{opacity:0.5}
+/* Shared SDK Buttons own geometry, material, focus and press response. */
+.composer-lab-trigger{max-width:calc(4 * var(--touch));white-space:nowrap;flex:none}
+.composer-inline-trigger,.composer-lab-trigger.composer-inline-trigger{min-width:0;max-width:calc(4 * var(--touch));flex-shrink:1}
 [data-lab-session-settings-slot]{display:flex;align-items:center;flex:none;align-self:center}
 .composer-lab-menu{max-width:calc(100vw - 2 * var(--gap-row))}
 .composer-lab-menu-value{min-width:0;max-width:calc(3 * var(--touch));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground)}

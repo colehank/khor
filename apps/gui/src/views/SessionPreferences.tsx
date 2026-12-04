@@ -83,14 +83,14 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
   },[page,open]);
   const summary=shortModel(models?.values.find(v=>v.value===models.current)?.name ?? model);
   const menu=<DropdownMenu open={open} onOpenChange={value=>{if(value){restore.current=null;setPage(null);}onOpen(value);}}>
-    <DropdownMenuTrigger asChild><button type="button" data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
-      aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger text-callout${docked?' composer-inline-trigger':''}`}>
+    <DropdownMenuTrigger asChild><Button data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
+      aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger${docked?' composer-inline-trigger':''}`} icon={!docked?<IconChevronDown/>:undefined}>
       <span className="lab-model-summary"><span>{summary}</span>
         {effort && <span data-lab-effort className="text-muted-foreground">{effort}</span>}
         {!effort && !modelBar && !docked && mode && <span data-lab-execution-badge>{mode}</span>}
-      </span>{!docked && <IconChevronDown/>}
-    </button></DropdownMenuTrigger>
-    <DropdownMenuContent ref={panel} side={docked?'top':'bottom'} align="end" sideOffset={8} data-lab-preferences className="min-w-nav-menu composer-lab-menu" onKeyDown={e=>{if(e.key==='ArrowLeft'&&page){e.preventDefault();back();}}}>
+      </span>
+    </Button></DropdownMenuTrigger>
+    <DropdownMenuContent ref={panel} side={docked?'top':'bottom'} align="end" sideOffset={8} data-lab-preferences data-glisse-exception="paged-model-permission-menu" className="min-w-nav-menu composer-lab-menu" onKeyDown={e=>{if(e.key==='ArrowLeft'&&page){e.preventDefault();back();}}}>
       {page && <><DropdownMenuItem data-session-menu-back onSelect={e=>{e.preventDefault();back();}}><IconBack className="size-affordance"/>返回</DropdownMenuItem><DropdownMenuSeparator/></>}
       {page === null ? <>
         {models?.values.length ? <OptionRows option={models} disabled={disabled} agent={agent}/> :

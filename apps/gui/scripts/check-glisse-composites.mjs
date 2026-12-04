@@ -17,11 +17,12 @@ import {Select} from "./src/components/ui/select";
 import {Progress} from "./src/components/ui/progress";
 import {Spinner} from "./src/components/ui/spinner";
 import {ChoiceField} from "./src/components/ui/choice-field";
+import {PopupButton} from "./src/components/ui/popup-button";
 import {GlassCircle,GlassCapsule,GlassItem,GlassToolbar} from "./src/components/Glass";
 import {ContentScope} from "./src/components/ContentScope";
 import {ConfigSections} from "./src/views/more/ConfigRows";
 import {OverlayPortalContext} from "./src/components/ui/overlay-portal";
-window.configFixture={rows:[{name:"limit",label:"Limit",note:null,value:"off",page:"appearance",section:"example",section_label:"Example",choices:[{value:"off",label:"Off"},...Array.from({length:15},(_,i)=>({value:String(i+1),label:String(i+1)}))]}]};
+window.configFixture={rows:[{name:"limit",label:"Limit",note:null,value:"off",page:"appearance",section:"example",section_label:"Example",choices:[{value:"off",label:"Off"},...Array.from({length:15},(_,i)=>({value:String(i+1),label:String(i+1)}))]},{name:"theme",label:"Theme",note:null,value:"dark",page:"appearance",section:"example",section_label:"Example",choices:[{value:"light",label:"Light"},{value:"dark",label:"Dark"},{value:"auto",label:"Automatic"}]}]};
 function Fixture(){
  const [check,setCheck]=useState(false),[radio,setRadio]=useState("a"),[number,setNumber]=useState(1),[select,setSelect]=useState("a"),[plain,setPlain]=useState("a"),[literal,setLiteral]=useState(""),[checked,setChecked]=useState(new Set()),[multi,setMulti]=useState(""),[host,setHost]=useState(null);
  const [scope,setScope]=useState("workspace");
@@ -44,6 +45,7 @@ function Fixture(){
   <ChoiceField label="Multiple" value="Choose" checked={checked} keepOpenOnPick options={options} onPick={id=>setChecked(now=>{const next=new Set(now);next.has(id)?next.delete(id):next.add(id);return next})}/>
   <ChoiceField label="Multiline" value={multi} onInput={setMulti} multiline options={[]} onPick={()=>{}}/>
   <ContentScope value={scope} onChange={setScope} segmented/>
+  <PopupButton label="Unknown" value="retired" choices={[{value:"a",label:"Alpha"}]} onPick={()=>{}}/>
   <ConfigSections page="appearance" onChanged={()=>setConfigTick(n=>n+1)}/>
   <dialog ref={setHost}><OverlayPortalContext.Provider value={host}><ChoiceField label="Dialog choice" value="" options={[{id:"d",label:"Dialog row",icon:<svg viewBox="0 0 24 24"/>}]} onPick={()=>{}}/></OverlayPortalContext.Provider></dialog>
  </main>
@@ -80,6 +82,9 @@ try {
   assert.equal(await config.getAttribute("data-value"),"off");
   await config.getByRole("button",{name:"Increase"}).click();await page.waitForFunction(()=>configFixture.rows[0].value==="1");assert.equal(await config.getAttribute("data-value"),"1");
   await config.getByRole("button",{name:"Decrease"}).click();await page.waitForFunction(()=>configFixture.rows[0].value==="off");assert.equal(await config.getByRole("button",{name:"Decrease"}).getAttribute("aria-disabled"),"true");
+  const theme=page.locator('[data-setting-select="theme"]');assert.equal(await theme.evaluate(el=>el.tagName),"SELECT","actual ConfigSections text choice uses SDK Select");assert.equal(await theme.locator('..').getAttribute('data-size'),mobile?"lg":"md");
+  await theme.selectOption("light");await page.waitForFunction(()=>configFixture.rows.find(row=>row.name==="theme").value==="light");
+  const unknown=page.getByRole("combobox",{name:"Unknown: retired",exact:true});assert.equal(await unknown.inputValue(),"retired");assert.equal(await unknown.locator('option:checked').textContent(),"retired","unknown persisted choice remains visible");
   const scope=page.locator("[data-content-scope-segmented]");assert(await scope.evaluate(el=>el.classList.contains("lg-segmented")));
   await scope.getByRole("radio").nth(0).focus();await scope.getByRole("radio").nth(0).press("ArrowRight");assert.equal(await page.evaluate(()=>fixture.read().scope),"browser");assert.equal(await scope.getByRole("radio").nth(1).getAttribute("aria-checked"),"true");
   const entity=page.getByRole("combobox",{name:"Entity",exact:true});await entity.fill("second");await entity.press("Enter");

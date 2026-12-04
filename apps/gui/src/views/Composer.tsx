@@ -37,6 +37,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSubContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { gui } from "@/gen/catalog";
@@ -290,13 +291,15 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
 }) {
   const ink = permissionSymbol(current) === "full" ? "text-destructive" : "text-muted-foreground";
   const label = <PermissionLabel mode={current} compact>{word}</PermissionLabel>;
-  const triggerClass = cn("composer-inline-trigger flex min-w-0 items-center text-callout", ink);
+  const triggerClass = "composer-inline-trigger min-w-0";
+  const triggerIcon = <IconPermission symbol={permissionSymbol(current)}/>;
+  const tint = permissionSymbol(current) === "full" ? "var(--destructive)" : undefined;
   const accessibleName = gui.chat_access_current(word);
   if (!choices?.some(choice=>!choice.fixed) || !onPick) {
     if (currentNote) return (
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass}>{label}</button>
+          <Button data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
         </PopoverTrigger>
         <PopoverContent align="start" side="top" aria-label={word} className="text-callout">{currentNote}</PopoverContent>
       </Popover>
@@ -306,10 +309,10 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <button type="button" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
-        disabled={disabled} className={triggerClass}>{label}</button>
+      <Button data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
+        disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list className="w-(--mode-menu-w)">
+    <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list data-glisse-exception="permission-radio-preview" className="w-(--mode-menu-w)">
       <DropdownMenuRadioGroup aria-label="执行权限" value={current} onValueChange={id=>{if(!disabled && id!==current)onPick(id);}}>
         {visibleChoices.map(choice=><DropdownMenuRadioItem key={choice.id} value={choice.id} disabled={disabled || choice.fixed}
           indicator="check" aria-label={choice.name} aria-description={choice.note ?? undefined} data-mode-option={choice.id} data-full-access={permissionSymbol(choice.id)==='full'||undefined} data-mode-fixed={choice.fixed || undefined}
@@ -416,8 +419,7 @@ export function AddSeat({
                 <span className="text-muted-foreground">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
                 <IconChevronRight className="size-affordance text-muted-foreground" />
               </DropdownMenuPrimitive.SubTrigger>
-              <DropdownMenuPrimitive.Portal>
-                <DropdownMenuPrimitive.SubContent sideOffset={8} className={cn(MENU, "z-50 min-w-nav-menu")}>
+                <DropdownMenuSubContent sideOffset={8} className="min-w-nav-menu">
                   {o.values.map((v, i) => (
                     <div key={v.value}>
                       {v.heading && v.heading !== o.values[i - 1]?.heading && (
@@ -433,8 +435,7 @@ export function AddSeat({
                       </DropdownMenuItem>
                     </div>
                   ))}
-                </DropdownMenuPrimitive.SubContent>
-              </DropdownMenuPrimitive.Portal>
+                </DropdownMenuSubContent>
             </DropdownMenuPrimitive.Sub>
           ),
         )}
