@@ -157,7 +157,7 @@ try{
     await drag(field,.45);assert.equal(await field.inputValue(),'中文');
     assert.equal(await picker().locator('.mobile-content-workspace:not([hidden])').count(),1,'text selection switched the source');
     await field.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中文'})));
-    const clear=picker().locator('[data-content-search-clear]');await clear.click();assert.equal(await field.inputValue(),'');assert(await field.evaluate(el=>document.activeElement===el));
+    const clear=picker().locator('.content-search-field').getByRole('button',{name:'Clear',exact:true});await clear.click();assert.equal(await field.inputValue(),'');assert(await field.evaluate(el=>document.activeElement===el));
     await field.fill('notes');await shot('workspace-editing');
     await picker().getByText('notes.md',{exact:true}).click();await shown().locator('.cm-content').waitFor();
     assert.equal(await shown().getAttribute('data-content-preview'),null,'file still requires keeping');
@@ -298,7 +298,7 @@ try{
     await prompt.click();const search=list.getByRole('searchbox');await search.fill('Beta');
     assert.equal(await list.locator('[data-tab-sheet-row]').count(),1);assert((await list.locator('[data-tab-sheet-name]').innerText()).includes('Beta'));
     await search.fill('中文');assert.equal(await list.locator('[data-tab-sheet-row]').count(),0);
-    await list.locator('[data-content-search-clear]').click();assert.equal(await list.locator('[data-tab-sheet-row]').count(),2);
+    await list.locator('.content-search-field').getByRole('button',{name:'Clear',exact:true}).click();assert.equal(await list.locator('[data-tab-sheet-row]').count(),2);
     await shot('session-overview-search');
   });
   await page.evaluate(()=>document.documentElement.dataset.theme='light');await shot('browser-light');

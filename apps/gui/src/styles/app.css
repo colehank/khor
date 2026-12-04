@@ -772,13 +772,13 @@ aside[data-side] {
  * `:not(:disabled)` because a control that cannot act must not look
  * like it did.
  */
-[data-slot="button"]:not([data-khor-glisse], .khor-glisse-control) {
+[data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   transition:
     transform var(--dur-120) var(--ease-out),
     opacity var(--dur-120) var(--ease-out);
 }
 
-[data-slot="button"]:not([data-khor-glisse], .khor-glisse-control):active:not(:disabled) {
+[data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
   transform: scale(var(--press));
   opacity: 0.86;
 }
@@ -1124,14 +1124,14 @@ aside[data-side] {
 [data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-action] > button { min-width: var(--touch); min-height: var(--touch); }
 
 /* A shared compact primary face; the button itself owns the full touch target. */
-[data-narrow] button[data-compact-primary] {
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary] {
   position: relative;
   isolation: isolate;
   min-width: var(--hit);
   min-height: var(--hit);
   background: transparent;
 }
-[data-narrow] button[data-compact-primary]::before {
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary]::before {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -1143,9 +1143,9 @@ aside[data-side] {
   pointer-events: none;
   z-index: -1;
 }
-[data-narrow] button[data-compact-primary="neutral"]:hover::before { background: var(--fill-strong); }
-[data-narrow] button[data-compact-primary="brand"]::before { background: var(--primary); }
-[data-narrow] button[data-compact-primary="brand"]:hover::before { opacity: 0.9; }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="neutral"]:hover::before { background: var(--fill-strong); }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="brand"]::before { background: var(--primary); }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="brand"]:hover::before { opacity: 0.9; }
 
 /* **A back swipe** (`hooks/use-edge-swipe`, F7.3; V01): the page —
    its first row and its screen — follows the finger (`--swipe`) over
@@ -1355,10 +1355,10 @@ aside[data-side] {
 
   /* The give goes, the dim stays — see the press rule above for why
      that split is the point rather than a leftover. */
-  [data-slot="button"]:not([data-khor-glisse], .khor-glisse-control) {
+  [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
     transition: none;
   }
-  [data-slot="button"]:not([data-khor-glisse], .khor-glisse-control):active:not(:disabled) {
+  [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
     transform: none;
   }
 
@@ -2336,7 +2336,7 @@ aside[data-side] {
    buttons in a glass circle — the folded 「…」 and VS Code (`[data-code]`).
    Unlayered, so it wins over the glyph's own default box. The floating
    bottom bar is not here: its seats carry a word and keep `--nav-glyph`. */
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code]):not([data-khor-glisse], .khor-glisse-control) > svg {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) > svg {
   width: var(--ctl-glyph);
   height: var(--ctl-glyph);
 }
@@ -2352,23 +2352,23 @@ aside[data-side] {
    what is not chosen (`data-on`, an open menu, anything inside a chosen
    pill). The fill is a background *image* laid over whatever the control
    wears, so a glass circle keeps its tint under it. */
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], .khor-glisse-control) {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   transition:
     background-color var(--dur-120) var(--ease-out),
     transform var(--dur-120) var(--ease-out),
     opacity var(--dur-120) var(--ease-out);
 }
 @media (hover: hover) {
-  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], .khor-glisse-control):hover:not([data-on="true"], [data-state="open"], .glass-sel, .glass-sel *, :disabled) {
+  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):hover:not([data-on="true"], [data-state="open"], .glass-sel, .glass-sel *, :disabled) {
     background-image: linear-gradient(var(--fill), var(--fill));
   }
 }
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], .khor-glisse-control):active:not(:disabled) {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
   transform: scale(var(--press));
   opacity: 0.86;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], .khor-glisse-control):active:not(:disabled) {
+  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
     transform: none;
   }
 }
@@ -2402,10 +2402,10 @@ aside[data-side] {
    control that is already placed (`absolute`, `fixed`, `sticky`) is its
    own containing block; a static one is made one. */
 @media (pointer: coarse) {
-  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], .khor-glisse-control):not([class*="absolute"], [class*="fixed"], [class*="sticky"], .glass-sel) {
+  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):not([class*="absolute"], [class*="fixed"], [class*="sticky"], .glass-sel) {
     position: relative;
   }
-  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], .khor-glisse-control)::after {
+  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *)::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -2431,9 +2431,9 @@ aside[data-side] {
    buttons — one height with the fields and segments beside them, not a
    28 or 32 drawing inside a 44 hit. */
 @media (pointer: coarse) {
-  [data-popup-button] > div,
+  [data-popup-button]:not([data-khor-glisse]) > div:not([data-khor-glisse]),
   [data-term-font],
-  [data-slot="dialog-footer"] [data-slot="button"]:not([data-khor-glisse], .khor-glisse-control) {
+  [data-slot="dialog-footer"] [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
     height: var(--touch);
   }
 }
@@ -2817,10 +2817,10 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* **The pill's own controls are not glass on glass** (round UX-3): what a
    view seats at the pill's ends (the reconnect, a page's reload and its
    ← →) is drawn as the pill's items, on the pill's own glass. */
-[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], .khor-glisse-control)::before {
+[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *)::before {
   content: none;
 }
-[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], .khor-glisse-control) {
+[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   background: none;
   box-shadow: none;
   backdrop-filter: none;

@@ -77,7 +77,7 @@ try{
   await page.getByText('lecun · 这台机器的 khor 还不支持发现订阅，升级后重试',{exact:true}).waitFor();
   await choose(2);assert.equal(await rows.count(),2);
   await search.fill('not-a-subscription');await page.getByText('没有匹配项',{exact:true}).waitFor();
-  await page.locator('[data-import-clear]').click();assert.equal(await search.inputValue(),'');
+  await page.locator('[data-import-find]').getByRole('button',{name:'Clear',exact:true}).click();assert.equal(await search.inputValue(),'');
   await search.fill('turing codex');assert.equal(await rows.count(),1,'search covers vendor and source machine');
   for(const theme of ['light','dark']){
    await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);

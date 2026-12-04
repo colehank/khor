@@ -124,13 +124,10 @@
 .mobile-content-pill>[data-content-scope]{flex:none;background:none;box-shadow:none}
 .mobile-content-pill>[data-deck-band]{align-self:stretch;height:auto}
 .content-picker-prompt{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground);font-size:var(--text-body)}
-.content-search-field,.content-search-prompt{display:flex;align-items:center;gap:var(--gap-in);min-width:0;flex:1;height:100%;padding-inline:var(--gap-row);font-size:var(--text-body);text-align:left}
+.content-search-field{display:flex;align-items:center;gap:var(--gap-in);min-width:0;flex:1}
+.content-search-prompt{display:flex;align-items:center;gap:var(--gap-in);min-width:0;flex:1;height:100%;padding-inline:var(--gap-row);font-size:var(--text-body);text-align:left}
 .content-search-prompt{color:var(--muted-foreground);overflow:hidden;white-space:nowrap}
 .content-search-field>svg,.content-search-prompt>svg{width:var(--nav-glyph);height:var(--nav-glyph);flex:none;color:var(--muted-foreground)}
-.content-search-field>input{height:100%;min-width:0;flex:1;border:0;background:transparent;box-shadow:none;padding:0;font-size:var(--text-body)}
-.content-search-field>input::-webkit-search-cancel-button{display:none}
-.content-search-field>button{display:grid;place-items:center;flex:none;width:var(--nav-glyph);height:var(--nav-glyph);border-radius:var(--radius-full);background:var(--fill-strong);color:var(--muted-foreground)}
-.content-search-field>button>svg{width:var(--affordance);height:var(--affordance)}
 .mobile-content-pill>[data-page-field-row]{height:100%;padding-inline:var(--gap-in)}
 .mobile-content-pill>[data-page-field-row]>.relative{height:100%}
 .mobile-content-pill>[data-page-field-row] [data-page-field]{height:100%;background:transparent;box-shadow:none}
@@ -189,3 +186,6 @@
 [data-content-toolbar] .content-location-pill>[data-page-field-row]{height:100%;min-width:0;flex:1}
 .session-content-web[hidden]{display:none}
 [data-content-page-landing]{flex:1;min-height:0;overflow:auto}
+
+/* A reader search supplies its own SDK field material in this stable portal. */
+[data-content-location-layer]:has([data-content-reader-find]) > [data-navigation-glass-decoration]{display:none}

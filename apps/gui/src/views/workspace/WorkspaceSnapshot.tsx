@@ -2,6 +2,7 @@ import { Fragment, useRef, useState } from "react";
 import { exploreGit, said, type GitExploreResult } from "@/api";
 import { CodeEditor } from "@/components/CodeEditor.lazy";
 import { RegionState } from "@/components/RegionState";
+import { Button } from "@/components/ui/button";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { gui } from "@/gen/catalog";
 import { useNarrow } from "@/hooks/use-narrow";
@@ -84,8 +85,7 @@ function SnapshotDirectory({ path, depth, narrow, ...props }: TreeProps & { path
     })}
     {[first, ...append].some(value => value.incomplete) && <p className="px-page py-in text-caption text-muted-foreground">{gui.git_snapshot_omitted}</p>}
     {failure && <p role="alert" className="px-page py-in text-callout text-muted-foreground">{failure}</p>}
-    {next !== null && <button type="button" disabled={loading} onClick={() => void more()}
-      className="min-h-touch px-page text-callout text-foreground disabled:opacity-50">{failure ? gui.region_retry : gui.git_more}</button>}
+    {next !== null && <Button type="button" loading={loading} onClick={() => void more()}>{failure ? gui.region_retry : gui.git_more}</Button>}
   </>;
 }
 

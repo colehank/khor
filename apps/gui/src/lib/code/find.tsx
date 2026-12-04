@@ -32,6 +32,7 @@ import { EditorView, keymap, type Panel, type ViewUpdate } from "@codemirror/vie
 import { createRoot, type Root } from "react-dom/client";
 
 import { GlassItem } from "@/components/Glass";
+import { SearchField } from "@/components/ui/input";
 import { IconChevronDown, IconChevronUp, IconClose } from "@/components/icons";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { gui } from "@/gen/catalog";
@@ -92,15 +93,15 @@ function FindBar({ view, state }: { view: EditorView; state: EditorState }) {
   const hitsText = !hits ? "0" : hits.of === 0 ? gui.no_matches : hits.of < 0 ? `${hits.at + 1}` : `${hits.at + 1} / ${hits.of}`;
   return (
     <div data-code-find-row className="flex flex-none justify-end px-page pt-xxs pb-xxs">
-      <div data-code-find className="glass flex h-glass-btn min-w-0 items-center gap-1 rounded-full ps-3 pe-glass-pad">
-        <input
+      <div data-code-find className="flex min-w-0 items-center gap-1">
+        <SearchField
           data-code-find-input
           // `openSearchPanel` focuses and selects the field that says this.
           {...{ "main-field": "true" }}
           value={q.search}
           placeholder={gui.search_file}
           aria-label={gui.search_file}
-          onChange={(e) => set({ search: e.target.value })}
+          onValueChange={(search) => set({ search })}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -113,7 +114,7 @@ function FindBar({ view, state }: { view: EditorView; state: EditorState }) {
               (e.shiftKey ? findPrevious : findNext)(view);
             }
           }}
-          className="min-w-0 w-48 bg-transparent font-sans text-callout outline-none placeholder:text-tertiary"
+          className="min-w-0 w-48 font-sans"
         />
         <span data-code-find-hits className="min-w-12 text-right font-sans text-caption tabular-nums text-muted-foreground">
           {hitsText}

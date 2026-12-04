@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {Input} from '@/components/ui/input';
+import {Checkbox} from '@/components/ui/checkbox';
 import {Button} from '@/components/ui/button';
 import {PopupButton,MultiPopupButton} from '@/components/ui/popup-button';
 import {gui} from '@/gen/catalog';
@@ -21,7 +22,7 @@ export function AgentInteraction({request,onAnswer,embedded=false}:{request:Inte
       const multi=p.items?.anyOf?.map(v=>({value:v.const,label:v.title??v.const}))??p.items?.enum?.map(value=>({value,label:value}));
       const set=(value:unknown)=>setValues(now=>({...now,[key]:value}));
       return <label key={key} className="flex flex-col gap-in"><span>{p.title??key}{required.includes(key)?' *':''}</span>
-        {p.type==='boolean'?<input type="checkbox" checked={values[key]===true} onChange={e=>set(e.target.checked)}/>:choices?<PopupButton look="field" label={p.title??key} value={String(values[key]??'')} onPick={set} placeholder={gui.choice_placeholder} mark={{'aria-required':required.includes(key)}} choices={choices}/>:p.type==='array'?<MultiPopupButton look="field" label={p.title??key} value={Array.isArray(values[key])?values[key] as string[]:[]} onPick={set} placeholder={gui.choice_placeholder} mark={{'aria-required':required.includes(key)}} choices={multi??[]}/>:<Input aria-label={p.title??key} required={required.includes(key)} type={p.type==='integer'||p.type==='number'?'number':p.format==='email'?'email':p.format==='uri'?'url':p.format==='date'?'date':'text'} min={p.minimum} max={p.maximum} step={p.type==='integer'?1:'any'} minLength={p.minLength} maxLength={p.maxLength} pattern={p.pattern} value={String(values[key]??'')} onChange={e=>{if(e.target.value==='')setValues(now=>{const next={...now};delete next[key];return next;});else set(p.type==='integer'||p.type==='number'?Number(e.target.value):e.target.value);}}/>}
+        {p.type==='boolean'?<Checkbox aria-label={p.title??key} checked={values[key]===true} onCheckedChange={set}/>:choices?<PopupButton look="field" label={p.title??key} value={String(values[key]??'')} onPick={set} placeholder={gui.choice_placeholder} mark={{'aria-required':required.includes(key)}} choices={choices}/>:p.type==='array'?<MultiPopupButton look="field" label={p.title??key} value={Array.isArray(values[key])?values[key] as string[]:[]} onPick={set} placeholder={gui.choice_placeholder} mark={{'aria-required':required.includes(key)}} choices={multi??[]}/>:<Input aria-label={p.title??key} required={required.includes(key)} type={p.type==='integer'||p.type==='number'?'number':p.format==='email'?'email':p.format==='uri'?'url':p.format==='date'?'date':'text'} min={p.minimum} max={p.maximum} step={p.type==='integer'?1:'any'} minLength={p.minLength} maxLength={p.maxLength} pattern={p.pattern} value={String(values[key]??'')} onChange={e=>{if(e.target.value==='')setValues(now=>{const next={...now};delete next[key];return next;});else set(p.type==='integer'||p.type==='number'?Number(e.target.value):e.target.value);}}/>}
         {p.description&&<small className="text-caption text-muted-foreground">{p.description}</small>}
       </label>;
     })}

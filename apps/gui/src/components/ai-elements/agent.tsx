@@ -248,7 +248,7 @@ export function AgentConfirmation({ title, options, answer, canAnswer, onAnswer,
       {error && <p role="alert" className="text-callout text-destructive">{error}</p>}
     </ItemContent>
     {canAnswer && <ItemActions className={embedded ? "flex-wrap justify-end" : "flex-wrap"}>
-      {options.map(([id, label]) => <Button key={id} variant="outline" size="sm" disabled={pending !== null} className="h-auto min-h-touch whitespace-normal pointer-fine:min-h-ctl-sm" data-ask-option={id} data-ask-chosen={pending === id || undefined} onClick={async () => {
+      {options.map(([id, label]) => <Button key={id} variant="outline" size="sm" disabled={pending !== null} loading={pending === id && !submitted} data-ask-option={id} data-ask-chosen={pending === id || undefined} onClick={async () => {
         if (sending.current) return;
         sending.current = true; setPending(id); setError(null);
         try { await onAnswer(id); setSubmitted(true); }

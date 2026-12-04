@@ -4,7 +4,8 @@ import type { DeviceRow } from "@/api";
 import { MachineAvatar } from "@/components/Avatar";
 import { machineChoice } from "@/components/MachineField";
 import { ChoiceField } from "@/components/ui/choice-field";
-import { IconClose, IconDevices, IconSearch } from "@/components/icons";
+import { IconDevices } from "@/components/icons";
+import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
 import { connectionKey, connectionKeyWord, connectionWord } from "@/words";
@@ -64,8 +65,7 @@ export function ImportSearch({ value, onChange, label, inputRef, onKeyDown }: {
   const ownField = useRef<HTMLInputElement>(null);
   const field = inputRef ?? ownField;
   return <div data-import-find className="relative flex-none">
-    <IconSearch className="pointer-events-none absolute top-1/2 left-in size-affordance -translate-y-1/2 text-tertiary" />
-    <input
+    <SearchField
       ref={field}
       data-import-field
       data-slot="input"
@@ -77,21 +77,10 @@ export function ImportSearch({ value, onChange, label, inputRef, onKeyDown }: {
       placeholder={label}
       aria-label={label}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onValueChange={onChange}
       onKeyDown={onKeyDown}
-      className="h-ctl-md min-h-touch w-full min-w-0 appearance-none rounded-sm border-0 bg-fill ps-7 pe-8 text-body text-foreground placeholder:text-tertiary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring [&::-webkit-search-cancel-button]:hidden"
+      className="w-full min-w-0"
     />
-    {value !== "" && <button
-      type="button"
-      data-import-clear
-      aria-label={gui.search_clear}
-      onPointerDown={(e) => e.preventDefault()}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => { onChange(""); field.current?.focus(); }}
-      className="absolute top-1/2 right-1 grid size-touch -translate-y-1/2 place-items-center"
-    >
-      <span className="grid size-5 place-items-center rounded-full bg-fill-strong text-muted-foreground"><IconClose className="size-3" /></span>
-    </button>}
   </div>;
 }
 

@@ -20,6 +20,7 @@ import { shortDir } from "@/components/DoingLine";
 import { GlassCircle } from "@/components/Glass";
 import { IconClose } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/input";
 import type { HistoryRow } from "@/gen/bindings/HistoryRow";
 import { gui } from "@/gen/catalog";
 import { TMUX_ZSHRC } from "@/lib/term-shell-tmux";
@@ -188,16 +189,17 @@ function Search({
         ))}
       </div>
       <div className="flex flex-none items-center gap-in border-t border-border p-2">
-        <input
+        <SearchField
           data-term-history-field
           autoFocus={!window.matchMedia("(pointer: coarse)").matches}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onValueChange={setText}
+          aria-label={gui.command_history_search}
           placeholder={gui.command_history_search}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="min-h-touch min-w-0 flex-1 rounded-full bg-fill px-3 text-body outline-none"
+          className="min-w-0 flex-1"
           style={{ fontFamily: "var(--font-term)" }}
         />
         {cwd && (

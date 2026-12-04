@@ -1,4 +1,5 @@
 import {Button} from "@/components/ui/button";
+import {SearchField} from "@/components/ui/input";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {linkIntent,canActivateTerminalLink,type LinkIntent} from "@/lib/content-link-intent";
 import {claimTerminalLinkClicks} from "@/lib/term-link-gesture";
@@ -3319,13 +3320,14 @@ export function TerminalPane({
         screen's top-right corner. */}
     {finding && (
       <div data-term-find-row className="flex flex-none justify-end px-page pt-[var(--day-over)] pb-xxs">
-        <div data-term-find className="glass flex h-glass-btn min-w-0 items-center gap-1 rounded-full ps-3 pe-glass-pad">
-          <input
+        <div data-term-find className="flex min-w-0 items-center gap-1">
+          <SearchField
             data-term-find-input
             autoFocus
             value={query}
             placeholder={gui.search_terminal}
-            onChange={(e) => look(e.target.value)}
+            onValueChange={look}
+            aria-label={gui.search_terminal}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -3341,7 +3343,7 @@ export function TerminalPane({
                 }
               }
             }}
-            className="min-w-0 w-48 bg-transparent text-callout outline-none placeholder:text-tertiary"
+            className="min-w-0 w-48"
           />
           <span data-term-find-hits className="min-w-12 text-right text-caption tabular-nums text-muted-foreground">
             {hitsText}
@@ -3466,7 +3468,7 @@ export function TerminalPane({
             </span>
           )}
           <span className="flex justify-end gap-in">
-            <button
+            <Button
               type="button"
               data-term-ask-no
               onMouseDown={(e) => e.preventDefault()}
@@ -3474,11 +3476,10 @@ export function TerminalPane({
                 asking.stop();
                 setAsking(null);
               }}
-              className="min-h-touch rounded-md px-3 text-body hover:bg-fill"
             >
               {asking.no}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-term-ask-yes
               onMouseDown={(e) => e.preventDefault()}
@@ -3486,10 +3487,10 @@ export function TerminalPane({
                 asking.go();
                 setAsking(null);
               }}
-              className="min-h-touch rounded-md bg-fill-strong px-3 text-body"
+              variant="primary"
             >
               {asking.yes}
-            </button>
+            </Button>
           </span>
         </div>
       )}

@@ -24,7 +24,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 
 import { MidName } from "@/browse/TabStrip";
-import { GlassItem } from "@/components/Glass";
+import { Button } from "@/components/ui/button";
 import { IconAlert, IconChevronDown, IconChevronRight, IconReload, IconTerminal, IconLink } from "@/components/icons";
 import { gui } from "@/gen/catalog";
 import { plainOf, type NoticeAct, type PillNotice, type Say } from "@/lib/pill-notices";
@@ -163,26 +163,26 @@ function Row({ n, seat, words }: { n: PillNotice; seat: string; words?: CSSPrope
       {(n.raw || n.acts.length > 0) && (
         <div data-notice-foot className="flex flex-wrap items-center gap-xxs pe-in" style={{ ...words, marginInlineStart: "var(--notice-words)" }}>
           {n.raw && (
-            <button
+            <Button
               type="button"
               data-notice-detail={open ? "open" : "shut"}
               aria-expanded={open}
               onClick={() => setOpen((o) => !o)}
-              className="-ms-1.5 flex items-center gap-xxs rounded-md px-1.5 py-1 text-callout text-muted-foreground hover:bg-fill"
+              size="sm"
+              icon={open ? <IconChevronDown /> : <IconChevronRight />}
             >
-              {open ? <IconChevronDown className="size-affordance" /> : <IconChevronRight className="size-affordance" />}
               {gui.notice_detail}
-            </button>
+            </Button>
           )}
           {open && n.raw && (
-            <button
+            <Button
               type="button"
               data-notice-copy
               onClick={() => void navigator.clipboard.writeText(n.raw ?? "").catch(() => {})}
-              className="rounded-md px-1.5 py-1 text-callout text-muted-foreground hover:bg-fill"
+              size="sm"
             >
               {gui.copy_text}
-            </button>
+            </Button>
           )}
           <span className="flex-1" />
           {n.acts.map((a) => (
@@ -212,7 +212,7 @@ function CompactRow({ n, seat, words }: { n: PillNotice; seat: string; words?: C
         <span data-notice-whole>{n.whole}</span>
       </span>
       {n.acts.length > 0 && <span className="flex flex-none items-center gap-xxs" style={words}>
-        {n.acts.map((a) => <GlassItem key={a.key} data-notice-act={a.key} onClick={a.run} tip={false} style={{width:"auto",height:"var(--glass-btn)"}} className="min-w-glass-btn flex-none whitespace-nowrap px-row text-body font-label">{a.word}</GlassItem>)}
+        {n.acts.map((a) => <Button key={a.key} data-notice-act={a.key} onClick={a.run} className="flex-none">{a.word}</Button>)}
       </span>}
     </div>
   );
@@ -220,14 +220,14 @@ function CompactRow({ n, seat, words }: { n: PillNotice; seat: string; words?: C
 
 function ActButton({ a }: { a: NoticeAct }) {
   return (
-    <button
+    <Button
       type="button"
       data-notice-act={a.key}
       onClick={a.run}
-      className={cn("rounded-md px-2 py-1 text-callout hover:bg-fill", a.quiet ? "text-muted-foreground" : "text-foreground")}
+      size="sm"
     >
       {a.word}
-    </button>
+    </Button>
   );
 }
 

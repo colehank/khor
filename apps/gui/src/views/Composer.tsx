@@ -24,6 +24,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type 
 import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
 import { arc, ARC0, SPAN } from "@/components/Face";
 import { Switch } from "@/components/settings/Switch";
+import { Button } from "@/components/ui/button";
+import { useCoarse } from "@/hooks/use-coarse";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -46,9 +48,6 @@ import { gaugeColor } from "@/lib/vitals";
 /** Our glass menu, as a popover wears it (the who panel): the one menu's
     material and geometry (`ui/dropdown-menu`). */
 const MENU = "glass rounded-menu border-0 bg-glass-menu p-menu-inset text-foreground shadow-[var(--glass-in),var(--glass-shadow)]";
-/** A button standing inside the capsule: one control's height less the
-    rim's 6 above and below. */
-const SEAT = "grid size-composer-item flex-none place-items-center rounded-full [&_svg]:size-ctl-glyph";
 
 /** What the text keeps while typing before the who seat gives way. */
 const TEXT_FLOOR_SEAT = 120;
@@ -165,17 +164,18 @@ export function Tip({ label, children }: { label: string; children: ReactNode })
 
 /** ＋ as a plain glyph button (the menu or the picker hangs off it). */
 export function PlusSeat(props: React.ComponentProps<"button">) {
+  const coarse = useCoarse();
   return (
-    <button
+    <Button
       type="button"
       data-slot="button"
       aria-label={gui.chat_add}
       {...props}
       data-glass-hit
-      className={cn(SEAT, "text-foreground data-[state=open]:glass-sel aria-busy:animate-pulse motion-reduce:aria-busy:animate-none", props.className)}
-    >
-      <IconPlus />
-    </button>
+      size={coarse ? "lg" : "md"}
+      icon={<IconPlus />}
+      className={cn("flex-none", props.className)}
+    />
   );
 }
 
@@ -194,8 +194,9 @@ export function SendSeat({
       takes the focus, as a button does, and the keyboard goes down. */
   keepFocus?: boolean;
 }) {
+  const coarse = useCoarse();
   return (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-chat-send
@@ -203,11 +204,12 @@ export function SendSeat({
       disabled={disabled}
       onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
       onClick={onSend}
-      aria-busy={busy||undefined}
-      className={cn(SEAT, disabled?"bg-fill text-muted-foreground":"bg-brand-strong text-on-brand", "aria-busy:animate-pulse motion-reduce:aria-busy:animate-none")}
-    >
-      <IconChevronUp />
-    </button>
+      loading={busy}
+      variant="primary"
+      size={coarse ? "lg" : "md"}
+      icon={<IconChevronUp />}
+      className="flex-none"
+    />
   );
 }
 
@@ -215,17 +217,18 @@ export function SendSeat({
     on a round button, no word (the name is the tooltip's and a screen
     reader's). */
 export function StopSeat({ onStop, tip }: { onStop: () => void; tip: boolean }) {
+  const coarse = useCoarse();
   const button = (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-chat-stop
       aria-label={gui.chat_stop}
       onClick={onStop}
-      className={cn(SEAT, "bg-fill-strong text-foreground")}
-    >
-      <span aria-hidden className="size-[calc(var(--composer-item)/3)] rounded-(--stop-corner) bg-current" />
-    </button>
+      size={coarse ? "lg" : "md"}
+      icon={<span aria-hidden className="size-[calc(var(--composer-item)/3)] rounded-(--stop-corner) bg-current" />}
+      className="flex-none"
+    />
   );
   return tip ? (
     <Tooltip>
@@ -535,11 +538,12 @@ function whoRows(who: Who) {
  * seat's tooltip. No cost anywhere in the composer (「右边不写美元」).
  */
 export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
+  const coarse = useCoarse();
   const [open, setOpen] = useState(false);
   const pct = who.usage ? Math.round((who.usage.used / who.usage.size) * 100) : null;
   const rows = whoRows(who);
   const seat = (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-composer-seat
@@ -549,12 +553,10 @@ export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
       data-usage-used={who.usage?.used}
       data-usage-size={who.usage?.size}
       aria-label={pct === null ? gui.chat_who : `${gui.chat_who}: ${gui.chat_context(String(pct))}`}
-      className={cn(
-        "grid size-composer-item flex-none place-items-center rounded-full text-muted-foreground data-[state=open]:glass-sel",
-      )}
-    >
-      {pct === null ? <who.Mark className="size-[calc(var(--composer-item)*0.55)]" /> : <CtxDial pct={pct} />}
-    </button>
+      size={coarse ? "lg" : "md"}
+      icon={pct === null ? <who.Mark /> : <CtxDial pct={pct} />}
+      className="flex-none text-muted-foreground"
+    />
   );
   return (
     <Popover open={open} onOpenChange={setOpen}>
