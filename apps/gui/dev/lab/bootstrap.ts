@@ -194,6 +194,9 @@ if (runtime.mode === 'frontend' && query.has('attachments') && scene.session?.st
 }
 Object.defineProperty(window, '__KHOR_LAB__', {value: Object.freeze(runtime)});
 await import('../../src/main');
+if(runtime.mode==='frontend'&&query.has('glass-compare')){
+  const {mountGlassTools}=await import('./glass-tools');mountGlassTools();
+}
 if(preview) {
   const {installPreviewEnvironment}=await import('./preview-environment');
   installPreviewEnvironment(preview,runtime);

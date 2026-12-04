@@ -11,6 +11,29 @@ function readingPoint(element,saved){
   return{text:paragraph.textContent,top:paragraph.getBoundingClientRect().top-rect.top};
 }
 
+async function checkComparison(browser,{port,report,engine}){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:'dark'}),page=await context.newPage();
+  try{
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=dark&glass-compare=1`);
+    const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
+    await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
+    await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+    await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
+    await page.waitForTimeout(300);const before=await scroll.evaluate(readingPoint);
+    for(const value of ['clear','frost','regular']){
+      await page.locator('[data-lab-glass-choice]').click();
+      await page.locator(`[data-popup-option="${value}"]`).click();
+      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].every(el=>el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
+      await page.waitForTimeout(300);
+      assert(await editor.evaluate(el=>el.isConnected&&el===document.querySelector('[data-chat-input]')),'Changing material preserves the mounted editor');
+      assert.equal(await field.inputValue(),'切换材质时保留的草稿');
+      const after=await scroll.evaluate(readingPoint,before);
+      assert(Math.abs(after.top-before.top)<2,'Changing material preserves the reading position');
+      await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${value}.png`)});
+    }
+  }finally{await context.close()}
+}
+
 /** Production controls and transport-backed App. No stand-in glass or
  * replacement scroller. Headless engines do not establish phone frame rate. */
 export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,390],themes=['light','dark']}){
@@ -24,7 +47,11 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}`);
       const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
       await field.waitFor();
-      await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass]')].filter(el=>el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
+      await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass-material],button[data-session-glass]')].filter(el=>el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
+      assert.deepEqual(await page.locator('[data-session-header-title]:visible,[data-chat-input]:visible').evaluateAll(elements=>elements.map(el=>{
+        for(let at=el.parentElement;at;at=at.parentElement){const style=getComputedStyle(at);if((style.backdropFilter||style.webkitBackdropFilter||'none')!=='none')return el.tagName;}
+        return null;
+      }).filter(Boolean)),[],'Foreground text and the editor stay outside the filtered material backing layer');
       assert.equal(await page.locator('[data-session-glass].glass').count(),0,'One material on each control');
       assert.equal(await page.locator('[data-khor-glass-layer],[data-liquid-glass-backdrop]').count(),0,'The previous screenshot/render chain is gone');
       const initial=await box.boundingBox();
@@ -42,7 +69,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       assert.equal(after.height,before.height,'The material never resizes the reading viewport');
       assert(Math.abs(kept.top-anchor.top)<2,'Material refitting preserves the reading paragraph: '+JSON.stringify({anchor,kept,before,after}));
       assert.equal(await field.inputValue(),'保留这份草稿');
-      const material=await page.locator('[data-session-glass]:visible').evaluateAll(elements=>elements.map(el=>{
+      const material=await page.locator('[data-session-glass-material]:visible,button[data-session-glass]:visible').evaluateAll(elements=>elements.map(el=>{
         const style=getComputedStyle(el),rect=el.getBoundingClientRect();
         return{tag:el.tagName,width:rect.width,height:rect.height,filter:style.backdropFilter||style.webkitBackdropFilter,rim:el.hasAttribute('data-rim'),drawn:el.hasAttribute('data-drawn')};
       }));
@@ -54,7 +81,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
         const session=await context.newCDPSession(page);
         await session.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
         await field.focus();await page.waitForTimeout(250);
-        assert(await page.locator('[data-session-glass]:visible').evaluateAll(elements=>elements.every(el=>{
+        assert(await page.locator('[data-session-glass-material]:visible,button[data-session-glass]:visible').evaluateAll(elements=>elements.every(el=>{
           const style=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
           return ctx.getImageData(0,0,1,1).data[3]===255&&(style.backdropFilter||style.webkitBackdropFilter)==='none';
         })),'The library protects all controls under reduced transparency, including typing');
@@ -64,6 +91,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
     }catch(error){errors.push(`${name}: ${error.stack??error}`);await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
     finally{page.off('pageerror',onError);await context.close();}
   }
+  try{await checkComparison(browser,{port,report,engine})}catch(error){errors.push(`Material comparison ${engine}: ${error.stack??error}`)}
   // A separate context keeps snapshot request cancellation on navigation
   // out of this check of the real streaming composer.
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();

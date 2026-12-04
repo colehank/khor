@@ -9,6 +9,17 @@
   --lg-destructive: var(--destructive);
   --lg-press-stretch: none;
 }
+.conversation-glass {
+  position: relative;
+  isolation: isolate;
+}
+.conversation-glass > [data-session-glass-material] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
 [data-session-header] > [data-glass-circle] {
   inline-size: var(--glass-btn);
   block-size: var(--glass-btn);
