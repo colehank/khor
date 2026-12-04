@@ -40,22 +40,29 @@ const built=await build({stdin:{contents:fixture,resolveDir:root,loader:'tsx'},b
 for(const engine of engines){
 const browser=await(engine==='webkit'?webkit:chromium).launch(launch(engine));
 try{const page=await browser.newPage({viewport:{width:500,height:1000},deviceScaleFactor:2}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});await page.setContent('<html data-theme="dark"><style>body{margin:0;color:white}p{margin:4px 0}</style><body><div id="root"></div></body></html>');await page.addScriptTag({content:built.outputFiles[0].text});await page.waitForFunction(()=>window.retained);
+ // An evaluate(setState) only enqueues React work. Observe each committed DOM
+ // state before the next transition, including in Chromium where no lens wait
+ // would otherwise separate hide/show and allow React to batch them away.
+ const waitForOwners=shown=>page.waitForFunction(shown=>{const owners=[...document.querySelectorAll('[data-retained-owner]')];return owners.length===6&&owners.every(owner=>owner.getAttribute('data-glisse-refraction')===(shown?null:'off')&&owner.style.visibility===(shown?'visible':'hidden'));},shown);
+ const waitForGlobal=off=>page.waitForFunction(off=>{const owner=document.querySelector('[data-retained-global]');return owner&&owner.getAttribute('data-glisse-refraction')===(off?'off':null);},off);
+ await waitForOwners(true);
  const owners=page.locator('[data-retained-owner]');assert.equal(await owners.count(),6);
  await page.getByRole('textbox',{name:'content-position draft',exact:true}).fill('unsaved retained draft');
  await page.evaluate(()=>{window.originalOwners=[...document.querySelectorAll('[data-retained-owner]')];window.originalInputs=originalOwners.map(owner=>owner.querySelector('input'));originalOwners[0].scrollTop=7;window.originalScroll=originalOwners[0].scrollTop;});assert((await page.evaluate(()=>originalScroll))>0,'probe has a real retained scroll position');
  const activeUndefined=()=>page.evaluate(()=>[...document.querySelectorAll('[data-retained-owner]')].every(owner=>!owner.hasAttribute('data-glisse-refraction')));
  assert(await activeUndefined(),'active owners remove their override');
  if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
- await page.evaluate(()=>retained.toggle());assert(await owners.evaluateAll(nodes=>nodes.every(node=>node.getAttribute('data-glisse-refraction')==='off')));
+ await page.evaluate(()=>retained.toggle());await waitForOwners(false);assert(await owners.evaluateAll(nodes=>nodes.every(node=>node.getAttribute('data-glisse-refraction')==='off')));
  if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-owner-lens] canvas'));
- await page.evaluate(()=>retained.toggle());assert(await activeUndefined());
+ await page.evaluate(()=>retained.toggle());await waitForOwners(true);assert(await activeUndefined());
  if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
  assert(await page.evaluate(()=>originalOwners.every((owner,index)=>owner===document.querySelectorAll('[data-retained-owner]')[index]&&owner.querySelector('input')===originalInputs[index])),'hide/show retains actual DOM identity');
  assert.equal(await page.getByRole('textbox',{name:'content-position draft',exact:true}).inputValue(),'unsaved retained draft');assert.equal(await page.evaluate(()=>originalOwners[0].scrollTop),await page.evaluate(()=>originalScroll),'retained scroll offset survives visibility changes');
- await page.evaluate(()=>retained.global());if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-owner-lens] canvas'));
- await page.evaluate(()=>{retained.toggle();});await page.evaluate(()=>retained.toggle());assert(await activeUndefined(),'show must not force on over the global diagnostic override');
+ await page.evaluate(()=>retained.global());await waitForGlobal(true);if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-owner-lens] canvas'));
+ await page.evaluate(()=>retained.toggle());await waitForOwners(false);
+ await page.evaluate(()=>retained.toggle());await waitForOwners(true);assert(await activeUndefined(),'show must not force on over the global diagnostic override');
  if(engine==='webkit')assert.equal(await page.locator('[data-owner-lens] canvas').count(),0,'active owners inherit global off');
- await page.evaluate(()=>retained.global());if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
+ await page.evaluate(()=>retained.global());await waitForGlobal(false);if(engine==='webkit')await page.waitForFunction(()=>[...document.querySelectorAll('[data-owner-lens]')].every(lens=>lens.querySelector('canvas')));
  assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,`${engine}.png`)});console.log(engine,'PASS actual retained-owner gates, mounted DOM/input/scroll identity, SDK lens removal/restoration and inherited diagnostic off');await page.close();
 }finally{await browser.close()}
 }
