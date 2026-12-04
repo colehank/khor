@@ -16,13 +16,13 @@ export function FloatNav({seats,more,active,moreOn,onGo,onMore,onMe,className}:{
   const [overflow,setOverflow]=useState(false);
   const tabs=useRef<HTMLDivElement>(null);
   return <div className={cn('relative max-w-[calc(100%-2*var(--nav-gap))]',className)}>
-    <NavigationTabs ref={tabs} data-float-nav aria-label={gui.nav} style={{'--lg-tab-width':'min(72px,calc((100vw - 2 * var(--nav-gap) - 8px) / 5))'} as CSSProperties} value={overflow?'more':active??(moreOn?'more':'')} onValueChange={key=>key==='more'?setOverflow(open=>!open):onGo(key)} items={[
+    <NavigationTabs ref={tabs} data-float-nav aria-label={gui.nav} style={{'--lg-tab-width':'min(calc(var(--nav-item) + var(--gap-in)),calc((100vw - 2 * var(--nav-gap) - 2 * var(--lg-tab-inset)) / 5))'} as CSSProperties} value={overflow?'more':active??(moreOn?'more':'')} onValueChange={key=>key==='more'?setOverflow(open=>!open):onGo(key)} items={[
       ...seats.map(seat=>({value:seat.key,label:<span data-nav-item={seat.key} data-landing={seat.key} data-on={active===seat.key}>{seat.name}</span>,icon:<span className="relative">{seat.glyph}<NavBadge count={seat.badge}/></span>})),
       {value:'more',label:<span data-nav-more data-on={moreOn}>{gui.rail_more}</span>,icon:<IconMore/>},
     ]}/>
     {/* Menu has no controlled/custom trigger API. Keep the existing popup as
         the explicit adapter for the fifth SDK tab, anchored to its segment. */}
-    <NavigationOverflow seats={more} onGo={onGo} onMore={onMore} onMe={onMe} mobile open={overflow} onOpenChange={setOverflow} onCloseFocus={()=>Array.from(tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')??[]).at(-1)?.focus({preventScroll:true})}>
+    <NavigationOverflow seats={more} onGo={onGo} onMore={onMore} onMe={onMe} mobile open={overflow} onOpenChange={setOverflow} onCloseFocus={()=>Array.from(tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')??[]).filter(tab=>!tab.closest('[aria-hidden="true"],[inert]')&&tab.getClientRects().length>0).at(-1)?.focus({preventScroll:true})}>
       <button type="button" aria-hidden="true" tabIndex={-1} className="pointer-events-none absolute top-0 right-0 h-full w-1/5 opacity-0"/>
     </NavigationOverflow>
   </div>;

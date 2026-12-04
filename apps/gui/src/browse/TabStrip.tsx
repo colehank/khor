@@ -1185,7 +1185,7 @@ export function TabStrip({
             variant="ghost"
             data-tab-new
             aria-label={newLabel || gui.new_tab}
-            className="min-h-touch min-w-touch flex-none rounded-full"
+            className="flex-none"
             onClick={() => { releaseHeld(); onNew(); }}
           >
             <IconPlus />
@@ -1241,7 +1241,7 @@ export function TabCount({ n, onPress, open = false }: { n: number; onPress: () 
       // at the end of the address bar where a thumb reaches — the one
       // control on this landing where being under the floor would be
       // felt every time.
-      className="min-h-touch min-w-touch flex-none"
+      className="flex-none"
     >
       <span className="rounded-sm border px-1 text-caption tabular-nums">{n}</span>
     </Button>

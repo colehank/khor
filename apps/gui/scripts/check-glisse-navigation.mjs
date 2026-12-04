@@ -15,6 +15,7 @@ writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {FloatNav} from '${gui}/src/components/FloatNav';
 import {LandingStrip} from '${gui}/src/components/LandingStrip';
+import {SideHead} from '${gui}/src/components/SideHead';
 import {ContentToolbar} from '${gui}/src/components/ContentToolbar';
 import {PageHead} from '${gui}/src/components/Region';
 import {HistoryDeck} from '${gui}/src/components/HistoryDeck';
@@ -27,9 +28,10 @@ window.actions=[];window.refreshes=0;
 const seats=[['sessions','Sessions',IconSessions],['devices','Devices',IconDevices],['files','Files',IconFiles],['browser','Browser',IconBrowser]].map(([key,name,Glyph])=>({key,name,glyph:<Glyph/>,badge:key==='sessions'?3:undefined}));
 const more=[{key:'quota',name:'Quota',glyph:<IconQuota/>}];
 const rows=Array.from({length:1000},(_,i)=>({id:'row-'+i,group:'',face:{art:<span>k</span>},title:'Session '+i,sub:'Output '+i,find:'Session '+i,menu:[],onOpen:()=>{}}));
+function SearchProbe(){return <TooltipProvider><div style={{width:'100vw',height:'100dvh'}}><SideHead narrow={false} bare={false} claimed={false} seatRef={()=>{}} onJump={()=>{}}/></div></TooltipProvider>;}
 function Toolbars(){return <TooltipProvider><div style={{width:'100vw',display:'flex',flexDirection:'column',gap:20}}><PageHead title='A file with a long name that should truncate in a narrow window' caption='Offline' actions={<button onClick={()=>window.actions.push('page-action')}>Action</button>}/><ContentToolbar kind='picker' source='workspace' onSource={value=>window.actions.push(value)} onBack={()=>window.actions.push('back')} onClose={()=>window.actions.push('close')}><input aria-label='Location' style={{width:'100%',minWidth:0}}/></ContentToolbar><HistoryDeck title='Commit title' subtitle='abc123' onBack={()=>window.actions.push('history-back')}/></div></TooltipProvider>;}
 function Probe(){const [active,setActive]=useState('sessions');const [query,setQuery]=useState('');window.filterList=setQuery;const go=key=>{window.actions.push(key);setActive(at=>at===key?null:key);};const props={seats,more,active,moreOn:false,onGo:go,onMore:()=>window.actions.push('settings'),onMe:()=>window.actions.push('me')};return <TooltipProvider><div data-glisse-backdrop style={{height:'100dvh',display:'flex',flexDirection:'column',padding:16,gap:16}}><div style={{display:'flex',height:48,flexShrink:0}}><LandingStrip {...props}/></div><div style={{flex:1,minHeight:0}}><ListPane mark="data-list" name="Sessions" pane={null} narrow onRefresh={async()=>{window.refreshes++;}}><SideList virtual rows={rows} query={query} label={()=>''}/></ListPane></div><FloatNav {...props}/></div></TooltipProvider>;}
-createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).has('toolbars')?<Toolbars/>:<Probe/>);
+createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).has('search')?<SearchProbe/>:new URLSearchParams(location.search).has('toolbars')?<Toolbars/>:<Probe/>);
 `);
 let server,browser;
 const evidence=[];
@@ -54,7 +56,7 @@ try{
   assert.equal(await mobile.getByRole('tab',{name:'Files',exact:true}).getAttribute('aria-selected'),'true');
   await mobile.getByRole('tab').last().click();
   await page.locator('[data-nav-menu]').waitFor();await page.keyboard.press('Escape');await page.locator('[data-nav-menu]').waitFor({state:'detached'});
-  assert(await mobile.getByRole('tab').last().evaluate(el=>el===document.activeElement),'Escape returns focus to the actual fifth SDK tab');
+  await page.waitForFunction(()=>[...document.querySelectorAll('[data-float-nav] [role=tab]')].filter(tab=>!tab.closest('[aria-hidden="true"],[inert]')&&tab.getClientRects().length>0).at(-1)===document.activeElement,{},{timeout:2000});
   await mobile.getByRole('tab').last().click();
   await page.locator('[data-more-landing="quota"]').click();
   assert.equal(await page.evaluate(()=>window.actions.at(-1)),'quota');
@@ -82,7 +84,12 @@ try{
   const location=await page.getByRole('textbox',{name:'Location'}).boundingBox();assert(location.width>40&&location.x+location.width<=391,'SDK Toolbar leaves real room for compound location field');
   await page.locator('[data-content-close]').click();assert.equal(await page.evaluate(()=>window.actions.at(-1)),'close');
   await page.locator('[data-history-deck] button').click();assert.equal(await page.evaluate(()=>window.actions.at(-1)),'history-back');
-  assert.deepEqual(errors,[]);evidence.push({engine:engineName,viewport:390,shape,reselect:true,keyboard:true,more:true,virtualScroll:true,reducedMotion:true,nativeChrome:true,toolbars:true});
+  await page.goto(base+'/@fs/'+fixture+'/index.html?search');
+  await page.locator('[data-global-search]').click();const find=page.getByRole('combobox');await find.waitFor();await find.fill('Search');
+  await find.locator('..').getByRole('button',{name:'Clear',exact:true}).click();assert.equal(await find.inputValue(),'','SDK clear must update Khor query');
+  await page.keyboard.insertText('输入校验');assert.equal(await find.inputValue(),'输入校验','native input events must reach Khor state');
+  await page.keyboard.press('Escape');await page.locator('[data-search-box]').waitFor({state:'detached'});
+  assert.deepEqual(errors,[]);evidence.push({engine:engineName,viewport:390,shape,reselect:true,keyboard:true,more:true,virtualScroll:true,reducedMotion:true,nativeChrome:true,toolbars:true,search:true});
   await browser.close();browser=null;
  }
  writeFileSync(join(fixture,'evidence.json'),JSON.stringify(evidence,null,2));console.log(JSON.stringify({evidence:join(fixture,'evidence.json'),results:evidence},null,2));

@@ -445,8 +445,9 @@ export function SessionScreen({
               data-pill-signal={signal}
               data-deck-ink={ink ?? sampled}
               onClick={unfold}
-              className="glass absolute bottom-[var(--gap-in)] flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
+              className="isolate absolute bottom-[var(--gap-in)] flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
             >
+              <NavigationGlass data-deck-strip-material aria-hidden="true" style={{position:'absolute',inset:0,zIndex:-1,borderRadius:'inherit',pointerEvents:'none'}}/>
               <span className="min-w-0 truncate">{face?.label ?? ""}</span>
               {/* **One steady pulse** (UX-22): drawn the whole time and
                   lit while the page loads, so a load that hops does not

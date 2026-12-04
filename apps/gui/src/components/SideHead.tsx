@@ -37,12 +37,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {Button as GlassButton} from 'glisse';
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { createPortal } from "react-dom";
 
 import { find as findAll, type FindHit } from "@/api";
 import { Fault } from "@/components/Fault";
 import { IconClose, IconSearch } from "@/components/icons";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
@@ -408,18 +410,19 @@ export function SideHead({
         // **The one search field** (the audit fix plan F3.4; W06): the
         // list's glass capsule, never a fourth look.
         <div data-search-glass className="@container/bar flex min-w-0 flex-1 items-center">
-          <button
-            type="button"
+          <GlassButton
+            data-khor-glisse="global-search-trigger"
+            size="lg"
+            icon={<IconSearch/>}
             data-global-search
             data-search-field
             aria-label={gui.find_everything}
             onClick={() => widen("")}
-            className="flex min-w-0 flex-1 items-center gap-in rounded-full px-3 text-left text-tertiary"
+            className="min-w-0 flex-1 text-left"
           >
-            <IconSearch className="flex-none" />
             <span className="min-w-0 flex-1 truncate text-body">{gui.find_everything}</span>
             {!narrow && <SearchHint />}
-          </button>
+          </GlassButton>
         </div>
       )}
       {open && (
@@ -447,9 +450,9 @@ export function SideHead({
           )}
           style={{ left: narrow ? START : "var(--gap-group)", right: 0 }}
         >
-          <div data-search-wrap className="relative flex min-w-0 flex-1 items-center">
-            <IconSearch className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-tertiary" />
-            <Input
+          <div data-search-wrap data-khor-glisse="search-layout" className="relative flex min-w-0 flex-1 items-center">
+            <SearchField
+              size="lg"
               ref={box}
               data-search-box
               data-search-field
@@ -462,8 +465,7 @@ export function SideHead({
               role="combobox"
               aria-expanded={shown.length > 0}
               aria-controls="khor-search-rows"
-              className="rounded-full bg-transparent pr-3 pl-9"
-              onChange={(e) => setWord(e.target.value)}
+              onValueChange={setWord}
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -486,7 +488,7 @@ export function SideHead({
                 anchor, and what is under it stays under it however the
                 window moves. */}
             {word.trim() !== "" && (
-              <div
+              <NavigationGlass
                 id="khor-search-rows"
                 data-search-rows
                 data-menu-frame
@@ -496,7 +498,7 @@ export function SideHead({
                 // it hangs over — `card` was the board's own colour.
                 // One menu's material (F1.6): the glass, its radius and
                 // inset, the chosen piece for the picked hit.
-                className="glass absolute top-full right-0 z-50 mt-2 flex flex-col overflow-hidden rounded-menu border-0 bg-glass-menu shadow-[var(--glass-in),var(--glass-shadow)]"
+                className="absolute top-full right-0 z-50 mt-2 flex flex-col overflow-hidden rounded-menu"
                 // From the list column's edge, not the box's: hung
                 // straight down they would lie over the rail's glyphs
                 // (tokens.css `--seat-menu-inset`).
@@ -509,7 +511,7 @@ export function SideHead({
                   <Hits shown={shown} at={at} go={go} />
                 </Fault>
                 </MenuViewport>
-              </div>
+              </NavigationGlass>
             )}
           </div>
           <GlassCircle aria-label={gui.search_close} data-search-close onClick={() => setOpen(false)}>

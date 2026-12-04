@@ -42,6 +42,7 @@ import { useNativePageYield } from "@/lib/native-page-yield";
 
 import { fetchRecents, type DeviceRow, type RecentRow } from "@/api";
 import { MachineAvatar } from "@/components/Avatar";
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { GlassCapsule } from "@/components/Glass";
 import { IconClose } from "@/components/icons";
 import { OmniMenu, type MenuRows } from "@/components/OmniMenu";
@@ -391,7 +392,7 @@ export function PageField({
   const history=usePageSteps(tab,open&&steps);
   const shell = inPill
     ? "flex h-full min-w-0 flex-1 items-center rounded-full"
-    : "glass flex h-glass-btn min-w-0 flex-1 items-center rounded-full";
+    : "relative isolate flex h-glass-btn min-w-0 flex-1 items-center rounded-full";
   return (
     <div data-page-field-row className="flex min-w-0 flex-1 items-center gap-in">
       {open && steps && (
@@ -408,6 +409,7 @@ export function PageField({
           htmlFor={inputId}
           className={cn(shell, "gap-in pe-row", token ? "ps-1" : "ps-row")}
         >
+          {!inPill&&<NavigationGlass data-page-field-material aria-hidden="true" style={{position:'absolute',inset:0,zIndex:-1,borderRadius:'inherit',pointerEvents:'none'}}/>}
           {token &&
             (still ? (
               <span data-page-machine-face title={token.shown} className="grid size-glass-item-h flex-none place-items-center">
