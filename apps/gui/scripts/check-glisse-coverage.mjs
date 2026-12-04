@@ -2,13 +2,27 @@
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import path from 'node:path';
+import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright-core';
-const touch=process.argv.includes('--touch');
+// Standard invocation covers desktop AND touch for every requested engine.
+// --touch / --desktop restrict that mode matrix for focused local checks.
+assert(!(process.argv.includes('--touch')&&process.argv.includes('--desktop')),'Choose only one mode override');
+const modes=process.argv.includes('--touch')?[true]:process.argv.includes('--desktop')?[false]:[false,true];
+// QUALITY_ENGINES selects the matrix (default chromium; chrome is an alias).
+// KHOR_BROWSER or --webkit selects one engine for a focused run. Managed
+// Playwright browsers are the default; KHOR_TEST_CHROME opts into Chrome's
+// installed channel. CHROME/WEBKIT remain optional executable overrides.
+const requested=process.argv.includes('--webkit')?['webkit']:(process.env.KHOR_BROWSER||process.env.QUALITY_ENGINES||'chromium').split(',');
+const engines=[...new Set(requested.map(value=>value.trim().toLowerCase()).filter(Boolean).map(value=>value==='chrome'?'chromium':value))];
+assert(engines.length&&engines.every(engine=>engine==='chromium'||engine==='webkit'),'Requested engines must be chromium/chrome or webkit');
+const launch=engine=>({headless:true,...((engine==='webkit'?process.env.WEBKIT:process.env.CHROME)
+ ?{executablePath:engine==='webkit'?process.env.WEBKIT:process.env.CHROME}
+ :engine==='chromium'&&process.env.KHOR_TEST_CHROME?{channel:'chrome'}:{})});
 const root=fileURLToPath(new URL('..',import.meta.url));
-const out=process.env.KHOR_GLISSE_COVERAGE_OUT||'/Volumes/disk0/Khor/caches/tmp/glisse-coverage';mkdirSync(out,{recursive:true});
+const out=process.env.KHOR_GLISSE_COVERAGE_OUT||path.join(tmpdir(),'khor-glisse-coverage');mkdirSync(out,{recursive:true});
 function nodeIn(file,predicate){const source=ts.createSourceFile(file,readFileSync(path.join(root,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let found;function visit(node){if(!found&&predicate(node,source))found=node;ts.forEachChild(node,visit);}visit(source);assert(found,`Missing production consumer ${file}`);return found.getText(source);}
 const tag=node=>ts.isJsxElement(node)?node.openingElement:node;
 const marked=(node,name)=>{const open=tag(node);return (ts.isJsxOpeningElement(open)||ts.isJsxSelfClosingElement(open))&&open.attributes.properties.some(attr=>ts.isJsxAttribute(attr)&&attr.name.getText()===name);};
@@ -34,9 +48,9 @@ ${header}<Glass data-probe-header-material style={{width:320,height:44,borderRad
 </main></>}
 createRoot(document.getElementById('root')).render(<Fixture/>);`;
 const built=await build({stdin:{contents:source,resolveDir:root,loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},define:{'process.env.NODE_ENV':'"production"'}});
-for(const engine of process.argv.includes('--webkit')?['webkit']:['chromium']){
- const browser=await(engine==='webkit'?webkit.launch({executablePath:process.env.WEBKIT||'/Volumes/disk0/Khor/caches/playwright/webkit-2388/pw_run.sh',headless:true}):chromium.launch({channel:'chrome',headless:true}));
- try{const page=await browser.newPage({viewport:{width:touch?390:700,height:1000},deviceScaleFactor:2,hasTouch:touch,isMobile:touch});const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(engine,e.message);});
+for(const engine of engines){
+ const browser=await(engine==='webkit'?webkit:chromium).launch(launch(engine));
+ try{for(const touch of modes){const page=await browser.newPage({viewport:{width:touch?390:700,height:1000},deviceScaleFactor:2,hasTouch:touch,isMobile:touch});const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(engine,e.message);});
  await page.route('http://coverage.test/**',route=>route.fulfill({contentType:'text/html',body:'<html data-theme="dark"><style>body{margin:0;color:white}.relative{position:relative}.isolate{isolation:isolate}.invisible{visibility:hidden}.absolute{position:absolute}</style><body><div id="root"></div></body></html>'}));await page.goto('http://coverage.test/');await page.addScriptTag({content:built.outputFiles[0].text});await page.waitForFunction(()=>window.coverage);
  const unit=page.getByRole('textbox',{name:'Unit text',exact:true});assert.equal(await unit.inputValue(),'','default visual selection does not fill a blank field');
  const unitGroup=page.getByRole('radiogroup');assert(await unitGroup.evaluate(el=>el.classList.contains('lg-segmented')));
@@ -50,5 +64,5 @@ for(const engine of process.argv.includes('--webkit')?['webkit']:['chromium']){
  await page.locator('[data-material-toggle]').click();assert.equal(await header.getAttribute('data-glisse-refraction'),null);assert.equal(await chip.getAttribute('data-glisse-refraction'),null);
  if(engine==='webkit')await page.waitForFunction(()=>document.querySelector('[data-probe-header-material] canvas'));
  await page.locator('[data-material-toggle]').click();if(engine==='webkit')await page.waitForFunction(()=>!document.querySelector('[data-probe-header-material] canvas'));
- assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,`${engine}-${touch?'touch':'desktop'}.png`)});console.log(engine,touch?'touch':'desktop','PASS actual unit/default/custom selection, revision/QR backing, standalone plus semantics, hidden-lens gates with retained measurement geometry');await page.close();}finally{await browser.close()}
+ assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,`${engine}-${touch?'touch':'desktop'}.png`)});console.log(engine,touch?'touch':'desktop','PASS actual unit/default/custom selection, revision/QR backing, standalone plus semantics, hidden-lens gates with retained measurement geometry');await page.close();}}finally{await browser.close()}
 }
