@@ -38,11 +38,6 @@ export function PopupRow({
         <span className="text-body">{label}</span>
         {hint && <span data-setting-note className="text-callout text-muted-foreground">{hint}</span>}
       </div>
-      {/* `-mr-xxs`: the chevron chip — what is drawn at rest — ends on
-          the row's trailing edge with the switches, buttons and values
-          (`check-face` 4I); the `pr-xxs` inset is only seen under the
-          pointer, where the `fill` may spill that far into the row's
-          padding. The control itself is the one `PopupButton`. */}
       {preview && (
         <span data-setting-preview aria-hidden="true" className="flex flex-none">
           {preview}
@@ -54,7 +49,6 @@ export function PopupRow({
         onPick={onPick}
         label={label}
         mark={{ "data-setting-select": name }}
-        className="-mr-xxs"
       />
     </div>
   );

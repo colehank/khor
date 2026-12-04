@@ -2,6 +2,9 @@
  * stays literal; selecting a row is the only way to choose an entity. */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent, type ChangeEvent, type FocusEvent, type MouseEvent } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
+import { Glass } from 'glisse';
+import { Combobox } from '@/components/ui/combobox';
+import { useOverlayPortalContainer } from '@/components/ui/overlay-portal';
 import { gui } from '@/gen/catalog';
 import { Input } from '@/components/ui/input';
 import { MenuViewport, MENU_TALLEST } from '@/components/ui/menu-viewport';
@@ -22,23 +25,9 @@ export type FieldAction = {
   run: () => void;
   disabled?: boolean;
 };
-export function ChoiceField({
-  label,
-  value,
-  selected,
-  checked,
-  keepOpenOnPick = false,
-  leadingIcon,
-  options,
-  onPick,
-  actions = [],
-  onPendingChange,
-  onInput,
-  onSubmit,
-  multiline = false,
-  placeholder,
-  disabled = false
-}: {
+export type ChoiceFieldProps = {
+  /** Plain entity lists use the SDK Combobox. Composite is stable across async previews. */
+  presentation?: "plain" | "rich";
   label: string;
   value: string;
   selected?: string;
@@ -54,7 +43,30 @@ export function ChoiceField({
   multiline?: boolean;
   placeholder?: string;
   disabled?: boolean;
-}) {
+};
+
+export function ChoiceField(props: ChoiceFieldProps) {
+  return props.presentation === "plain" ? <PlainChoiceField {...props} /> : <RichChoiceField {...props} />;
+}
+
+function RichChoiceField({
+  label,
+  value,
+  selected,
+  checked,
+  keepOpenOnPick = false,
+  leadingIcon,
+  options,
+  onPick,
+  actions = [],
+  onPendingChange,
+  onInput,
+  onSubmit,
+  multiline = false,
+  placeholder,
+  disabled = false
+}: ChoiceFieldProps) {
+  const container = useOverlayPortalContainer();
   const uid = useId(),
     list = uid + '-list';
   const [open, setOpen] = useState(false),
@@ -173,24 +185,48 @@ export function ChoiceField({
     </button>);
   return <PopoverPrimitive.Root open={open} onOpenChange={setOpen}><div data-choice-field className="choice-field">
   <PopoverPrimitive.Anchor asChild><div className="choice-input">
-   {icon && <span className="choice-icon" aria-hidden="true">{icon}</span>}
-   {multiline ? <textarea {...fieldProps} ref={el => {
-            field.current = el;
-          }} rows={1} className={cn('choice-textarea min-h-touch w-full min-w-0 rounded-sm border-0 bg-fill px-in text-body text-foreground placeholder:text-tertiary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring', icon && 'pl-[calc(2*var(--gap-in)+var(--gap-base))]')} /> : <Input {...fieldProps} ref={el => {
-            field.current = el;
-          }} className={cn(icon && 'pl-[calc(2*var(--gap-in)+var(--gap-base))]')} />}
+   {multiline ? <Glass data-khor-glisse="" className="khor-glisse-control flex w-full min-w-0 items-start gap-in px-in py-in" style={{borderRadius:"var(--radius-sm)"}}>
+     {icon && <span aria-hidden="true" className="flex-none">{icon}</span>}
+     <textarea {...fieldProps} ref={el => {field.current=el;}} rows={1}
+       className="choice-textarea w-full min-w-0 resize-none border-0 bg-transparent p-0 text-body text-foreground placeholder:text-tertiary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring" />
+   </Glass> : <Input {...fieldProps} icon={icon} ref={el => {field.current=el;}} /> }
   </div></PopoverPrimitive.Anchor>
-  {open && <PopoverPrimitive.Portal><PopoverPrimitive.Content align="start" sideOffset={4} onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()} onFocusOutside={e => e.preventDefault()} onPointerDownOutside={e => {
+  {open && <PopoverPrimitive.Portal container={container}><PopoverPrimitive.Content align="start" sideOffset={4} onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()} onFocusOutside={e => e.preventDefault()} onPointerDownOutside={e => {
           if (field.current?.contains(e.target as Node)) e.preventDefault();
         }} style={{
           width: "var(--radix-popover-trigger-width)",
           maxHeight: `min(${MENU_TALLEST}px, var(--radix-popover-content-available-height))`
-        }} id={list} role="listbox" aria-label={label} aria-multiselectable={checked ? true : undefined} data-menu-frame className="glass z-50 overflow-hidden rounded-menu border-0 bg-glass-menu shadow-[var(--glass-in),var(--glass-shadow)] outline-none">
+        }} id={list} role="listbox" aria-label={label} aria-multiselectable={checked ? true : undefined} className="z-50 outline-none">
+   <Glass data-khor-glisse="" data-menu-frame className="khor-glisse-control flex max-h-[inherit] flex-col overflow-hidden" style={{borderRadius:"var(--radius-menu)"}}>
    <MenuViewport key={filtered.map(r => r.id).join('\0')} active={at} room="var(--radix-popover-content-available-height)">
     {!filtered.length && <div className="px-row py-in text-body text-muted-foreground">{gui.no_matches}</div>}
     {filtered.map(renderRow)}
    </MenuViewport>
    {actions.length > 0 && <div className="flex-none border-t border-border p-menu-inset">{actions.map((action,index)=>renderRow(action,filtered.length+index))}</div>}
+   </Glass>
   </PopoverPrimitive.Content></PopoverPrimitive.Portal>}
  </div></PopoverPrimitive.Root>;
+}
+
+
+/** Ordinary entity choices use the SDK's native combobox controller/motion.
+ * Rich previews, commands, multi-selection and literal text use the explicit
+ * composite above because the SDK does not express those contracts. */
+function PlainChoiceField({ label, value, selected, leadingIcon, options, onPick, onPendingChange, onSubmit, placeholder, disabled }: ChoiceFieldProps) {
+  const [query,setQuery] = useState<string | null>(null);
+  useEffect(() => () => onPendingChange?.(false),[onPendingChange]);
+  const reset = () => { setQuery(null); onPendingChange?.(false); };
+  return <div data-choice-field className="min-w-0">
+    <Combobox aria-label={label} value={selected ?? null} inputValue={query ?? value}
+      items={options.map(option => ({value:option.id,label:option.label}))}
+      icon={leadingIcon} placeholder={placeholder} disabled={disabled} empty={gui.no_matches}
+      filter={(item,text) => {const option=options.find(option=>option.id===item.value); return `${option?.label ?? item.label ?? item.value} ${option?.terms ?? ''}`.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase());}}
+      onValueChange={id => {reset(); if(id !== null) onPick(id);}}
+      onInput={event => {setQuery(event.currentTarget.value); onPendingChange?.(true);}}
+      onInputValueChange={() => {}}
+      onFocus={event=>event.currentTarget.select()}
+      onBlur={reset}
+      onKeyDown={event => {if(!imeKey(event) && (event.ctrlKey || event.metaKey) && event.key==='Enter'){event.preventDefault();onSubmit?.();}else if(event.key==='Escape' && !imeKey(event))reset();}}
+      className="w-full" />
+  </div>;
 }

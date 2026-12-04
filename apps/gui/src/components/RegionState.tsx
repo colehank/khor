@@ -20,7 +20,7 @@
 // `caption` there and hands its content through here unchanged.
 import { useEffect, useState, type ReactNode } from "react";
 
-import { IconReload } from "@/components/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
@@ -207,7 +207,7 @@ export function Waiting({
       )}
       {spin && (
         <div data-waiting={say ? "said" : "spinning"} className="flex flex-col items-center gap-row text-center">
-          <IconReload className="size-5 flex-none animate-spin text-muted-foreground motion-reduce:animate-none" />
+          <Spinner size="md" aria-hidden="true" className="flex-none" />
           {say && (
             <>
               <p role="status" className="max-w-measure text-callout text-muted-foreground tabular-nums">

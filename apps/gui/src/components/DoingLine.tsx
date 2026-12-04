@@ -5,6 +5,8 @@
 // ⚠️ 墓碑 (UX-48, the owner 2026-10-07): 「正在运行 pytest tests/ · 3 分钟」
 // and 「make · 退出 0 · 12 秒」. Whether it runs is the row's state word,
 // how long is the time under it; an exit code is the terminal's to show.
+import type { CSSProperties } from "react";
+import { Progress } from "@/components/ui/progress";
 import type { Doing } from "@/gen/bindings/Doing";
 import type { RowEnding } from "@/gen/bindings/RowEnding";
 import type { RowAction } from "@/components/RowMenu";
@@ -80,14 +82,9 @@ function RanSentence({ command, failed }: { command: string; failed: boolean }) 
 export function ProgressLine({ doing }: { doing: Doing }) {
   const p = doing.progress ?? 0;
   const busy = p === 255;
-  return (
-    <span data-progress={busy ? "busy" : p} data-progress-failed={doing.progress_failed || undefined} className="mt-xxs block h-[var(--ring-w)] overflow-hidden rounded-full bg-fill">
-      <span
-        className={doing.progress_failed ? "block h-full bg-[var(--state-failed)]" : busy ? "block h-full bg-[var(--state-busy)] opacity-40" : "block h-full bg-[var(--state-busy)]"}
-        style={{ width: `${busy ? 100 : p}%` }}
-      />
-    </span>
-  );
+  return <Progress data-progress={busy ? "busy" : p} data-progress-failed={doing.progress_failed || undefined}
+    max={100} value={busy ? undefined : p} className="mt-xxs"
+    style={{ "--lg-fill": doing.progress_failed ? "var(--state-failed)" : "var(--state-busy)" } as CSSProperties} />;
 }
 
 /** The last segment of a path, for a name. */
