@@ -962,3 +962,7 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 ### 会话液态玻璃（2026-12-04）
 
 完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE` 与 `LAB_REPORT`，默认完整检查也运行该组。`dev/lab/glisse-checks.mjs` 检查 Glisse 的实际控件、圆角边缘、草稿增高、材质重拟合时阅读锚点和视口不变、流式输出及降低透明度的聚焦态。窄屏中心像素检查覆盖黑底、白色代码块、密集中文和图片，测量三类前景文字的合成对比度、背景细节抑制与保留的颜色响应。先运行独立背景滤镜对照，不绘制滤镜的无头渲染器明确标记不支持像素验收。原生 iPhone / Android 的触摸、键盘、GPU 帧率和耗电，以及桌面各系统 WebView 的材质合成另行验收。
+
+### Whole-App Glisse migration (2026-12-04)
+
+`npm run glisse-ui` checks actual SDK control and business facades, form/IME/ref/clear semantics, real native overlays and focus/cancel ownership, desktop/touch navigation and true scroll refs. `npm run glisse-optics` compares the pinned upstream and patched WebKit DOM-lens rendering at DPR1/2/3, including target/background updates and guarded ESM/CJS installation. Both are source-only browser checks. The opt-in `KHOR_GLISSE_HEADFUL=1` runs the optical probe in a headed browser; no native iPhone acceptance is inferred. The exact dependency fix, storage tradeoff and evidence are in `docs/glisse-migration/WEBKIT.md`.

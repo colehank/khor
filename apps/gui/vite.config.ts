@@ -3,6 +3,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import {patchGlisse} from "./scripts/glisse-prefilter.mjs";
+
+// Install scripts may be intentionally skipped; never silently build stock
+// 1.0.2 with the known high-DPR WebKit sampling defect.
+patchGlisse(undefined,true);
 
 // KaTeX's sheet names three files per font (woff2, woff, ttf) and the
 // bundler would ship all three — about 0.8 MB the binary carries and no
