@@ -26,6 +26,18 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    }
    const copy=page.locator('[data-message-copy]:visible').last();
    assert.equal(Math.round((await copy.locator('svg').first().boundingBox()).width),16,'Copy remains an inline mark');
+   const assertCopyEdge=async node=>{
+    const edge=await node.evaluate(el=>{
+     const glyph=el.querySelector('svg').getBoundingClientRect(),message=el.closest('[data-message-actions]').getBoundingClientRect();
+     return el.parentElement.dataset.messageToolbar==='end'?glyph.right-message.right:glyph.left-message.left;
+    });assert(Math.abs(edge)<1,'Copy glyph aligns with its message edge: '+edge);
+   };
+   await assertCopyEdge(copy);
+   if(width!==390){
+    const user=page.locator('[data-message-actions]:has(>[data-message-toolbar="end"])').first();
+    await user.hover();await assertCopyEdge(user.locator('[data-message-copy]'));
+    await editor.hover();
+   }
    if(width===390){
     const back=page.locator('[data-session-header] [data-glass-circle]:visible').first();assert.equal(Math.round((await back.boundingBox()).height),44,'Session back restores the terminal touch geometry');
     const hit=await copy.evaluate(el=>getComputedStyle(el,'::after').height);assert(parseFloat(hit)>=44,'Small visible actions keep a 44px touch target');

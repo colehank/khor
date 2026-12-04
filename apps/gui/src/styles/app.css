@@ -3385,8 +3385,9 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* The session selects its completed answer before the transcript is virtualized. */
 [data-message-toolbar] {
   display: none;
-  /* Let the hit target extend into the gutter so its centered glyph meets the message edge. */
-  --copy-edge-offset: calc((var(--icon-mark) - var(--hit)) / 2);
+  /* Align the visible glyph; the independent transparent touch target extends
+     into the gutter without changing the button's 28px layout box. */
+  --copy-edge-offset: calc((var(--icon-mark) - var(--ctl-md)) / 2);
 }
 [data-message-toolbar="start"] > [data-message-copy] { margin-inline-start: var(--copy-edge-offset); }
 [data-message-toolbar="end"] > [data-message-copy] { margin-inline-end: var(--copy-edge-offset); }
