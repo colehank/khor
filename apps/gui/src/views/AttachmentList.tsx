@@ -4,6 +4,7 @@ import type {Attachment} from '@/lib/term-attachments';
 import {FileChoiceRow,sizeWord} from '@/views/FilesPane';
 import {FileKindIcon} from '@/components/FileKindIcon';
 import {IconClose,IconFiles} from '@/components/icons';
+import {Button} from '@/components/ui/button';
 import {gui} from '@/gen/catalog';
 
 export type DraftAttachment={key:string;name:string;size:number|null;thumb?:string|null;dir?:boolean;detail?:string;source?:Attachment|null;error?:string|null;busy?:boolean};
@@ -69,9 +70,9 @@ export function ComposerAttachmentRow({item, snippet, onOpen, onRemove, onRetry,
        </span>
      </span>
    </button>
-   {item.error && onRetry && <button type="button" disabled={disabled} onClick={onRetry}
-     className="min-h-touch shrink-0 rounded-md px-in text-callout">重试</button>}
-   <button type="button" data-attachment-remove data-files-select={item.name} aria-label={`${gui.remove} ${item.name}`}
-     disabled={disabled} onClick={onRemove} className="grid size-touch shrink-0 place-items-center rounded-full text-muted-foreground"><IconClose className="size-kind-mark"/></button>
+   {item.error && onRetry && <Button type="button" disabled={disabled} onClick={onRetry}
+     className="shrink-0">重试</Button>}
+   <Button type="button" size="icon" data-attachment-remove data-files-select={item.name} aria-label={`${gui.remove} ${item.name}`}
+     disabled={disabled} onClick={onRemove} className="shrink-0"><IconClose/></Button>
  </li>;
 }

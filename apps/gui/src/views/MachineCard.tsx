@@ -2674,14 +2674,13 @@ function Top({
         )}</div>
       </div>
       {!why && !all && ordered.length > TOP_SHOWN && (
-        <button
+        <Button
           type="button"
           data-top-all
           onClick={() => setAll(true)}
-          className="flex min-h-touch items-center rounded-sm text-callout text-muted-foreground hover:text-foreground"
         >
           {gui.top_show_all(ordered.length)}
-        </button>
+        </Button>
       )}
     </div>
   );
