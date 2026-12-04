@@ -11,11 +11,31 @@ import {Button} from '@/components/ui/button';
 import {useShortcuts} from '@/lib/shortcuts';
 import {PopupButton} from '@/components/ui/popup-button';
 
+// Mirrors a kept domain owner's visibility gate. This does not mount the
+// terminal transport or simulate its OSC52 parser.
+function KeptQuestionProbe(){
+ const [active,setActive]=useState(false),[pending,setPending]=useState(false),[accepted,setAccepted]=useState(0),[front,setFront]=useState(0);
+ return <>
+  <button data-kept-request onClick={()=>setPending(true)}>Background request</button>
+  <button data-kept-toggle onClick={()=>setActive(value=>!value)}>Toggle owner</button>
+  <button data-kept-front onClick={()=>setFront(value=>value+1)}>Foreground action</button>
+  <output data-kept-state>{JSON.stringify({active,pending,accepted,front})}</output>
+  <div aria-hidden={!active||undefined} style={active?{display:'contents'}:{visibility:'hidden',pointerEvents:'none',position:'absolute',inset:0,display:'flex'}}>
+   <Dialog open={active&&pending} onOpenChange={open=>{if(!open)setPending(false);}}>
+    <DialogContent data-kept-question><DialogTitle>Background owner question</DialogTitle><DialogFooter>
+     <Button data-kept-accept onClick={()=>{setAccepted(value=>value+1);setPending(false);}}>Accept background request</Button>
+    </DialogFooter></DialogContent>
+   </Dialog>
+  </div>
+ </>;
+}
+
 function Fixture(){
  const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false);
  useShortcuts({locked:false,go:()=>{},settings:()=>{},me:()=>{},doctor:()=>{},closePage:null,lock:null,find:()=>setSearchOpen(true),import:()=>{},toggleList:null,listFolded:false,order:[]});
  return <main style={{padding:30}}>
+  <KeptQuestionProbe/>
   {searchOpen&&<input data-shortcut-search autoFocus aria-label="Shell search" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();setSearchOpen(false);}}}/>}
   <button data-open-task onClick={()=>{setDirty(false);setTask(true);}}>Edit</button>
   <button data-open-selection onClick={()=>setSelection(true)}>Choose</button>
