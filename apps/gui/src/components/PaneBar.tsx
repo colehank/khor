@@ -29,8 +29,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
+import { imeKey } from "@/lib/ime";
 import { endsOnEnter } from "@/lib/field-swipe";
 import { keyLabel, useNewAct } from "@/lib/shortcuts";
 import { band } from "@/lib/scroll-edge";
@@ -205,7 +206,7 @@ export function PaneBar({
         // typed, the next — or the first, on an empty box — ends the
         // search. An open list of completions takes its own Escape first.
         onKeyDownCapture={(e) => {
-          if (!glass || e.key !== "Escape" || e.nativeEvent.isComposing) return;
+          if (!glass || e.key !== "Escape" || imeKey(e)) return;
           const t = e.target as HTMLElement;
           if (t.getAttribute("aria-expanded") === "true") return;
           e.preventDefault();
@@ -230,51 +231,11 @@ export function PaneBar({
             trail={seat === "side" ? <SearchHint /> : undefined}
           />
         ) : (
-          <div data-search-wrap className="relative min-w-0 flex-1">
-            <IconSearch className="pointer-events-none absolute top-1/2 left-2 z-10 -translate-y-1/2 text-tertiary" />
-            <Input
-              data-pane-search
-              data-search-field
-              type="search"
-              // The return key ends the box under a finger, and the
-              // keyboard goes (UX-43 §3).
-              enterKeyHint="search"
-              aria-label={searchLabel}
-              placeholder={searchLabel}
-              value={query}
-              onChange={(e) => onQuery(e.target.value)}
-              onKeyDown={endsOnEnter}
-              // The look is the text field's own (`ui/input`, components/
-              // TextField, 2026-09-28): `fill`, `radius-sm`, `body`, the
-              // `ring` on focus, and the finger floor (`min-h-touch`,
-              // tokens.css `--touch`) that used to be written here — a
-              // `min-h` because tailwind-merge does not read `ctl-md` as a
-              // height, so only a floor beats `h-ctl-md` (`button.tsx`
-              // wrote that trap down first). What is left here is room for
-              // the magnifier and, seated, the key hint.
-              className={cn("pl-7", seat === "side" && "pr-10 @max-3xs/bar:pr-2")}
-            />
-            {/* A clear button inside the field once it holds something
-                (F3.4; N20) — the × beside it leaves search. */}
-            {query !== "" && (
-              <button
-                type="button"
-                data-search-clear
-                aria-label={gui.search_clear}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onQuery("")}
-                className="absolute top-1/2 right-2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-full bg-fill-strong text-muted-foreground"
-              >
-                <IconClose className="size-affordance" />
-              </button>
-            )}
-            {/* Which range the box is on (第十三轮 第 4 条): typing narrows
-                this column; the word says how to widen it. */}
-            {seat === "side" && query === "" && (
-              <span className="pointer-events-none absolute top-1/2 right-2 flex -translate-y-1/2">
-                <SearchHint />
-              </span>
-            )}
+          <div data-search-wrap className="min-w-0 flex-1">
+            <SearchField data-pane-search data-search-field type="search" enterKeyHint="search"
+              aria-label={searchLabel} placeholder={searchLabel} value={query} onValueChange={onQuery}
+              onKeyDown={event => { if (!imeKey(event)) endsOnEnter(event); }}
+              trailing={seat === "side" && query === "" ? <SearchHint /> : undefined} />
           </div>
         )}
         </div>

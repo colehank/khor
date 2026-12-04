@@ -36,3 +36,9 @@ Direct `npm run test:types` and complete `npm run test:unit` passed after the co
 `node scripts/check-glisse-composites.mjs`: checkbox/indeterminate/radio, stepper bounds and single pointer increment, native select, known/unknown progress, spinner, glass buttons/toolbar, plain entity filtering, literal free text, multi/command/multiline choices and owning-dialog portal; desktop and touch.
 
 Artifacts default to `/Volumes/disk0/Khor/caches/tmp/glisse-controls-20261204`. Both suites pass installed Chromium and Playwright WebKit 27.2 (revision 2388), desktop and touch. They also exercise the actual ConfigSections numeric-choice row through a simulated settings backend, including its nonnumeric off endpoint. These isolated checks do not establish final whole-app appearance or real Safari/iOS behavior; those remain integration acceptance.
+
+## Pane search adoption
+
+SideFind and PaneBar’s plain search branch use real SDK SearchField, including its icon, clear control and retained native input ref/focus. PaneBar’s side keyboard hint is SDK trailing content. Custom tokenized Omnibox behavior and the action/filter menu remain their owners’ composites. IME composition and WebKit keyCode229 are checked before Escape/Enter handling.
+
+`node scripts/check-glisse-pane-search.mjs` (also `KHOR_BROWSER=webkit`): actual production SideFind/PaneBar, controlled query, SDK clear preserving input focus, leading and plus actions, IME229/composition, first Escape clearing/second closing with focus return, and Enter dismissing only on coarse pointers. Desktop/touch pass on both engines.
