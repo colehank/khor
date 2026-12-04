@@ -31,6 +31,11 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.locator('[data-open-task]').press('Enter');
   await page.locator('dialog.lg-modal[open]').waitFor();
   assert.equal(await native().count(),1,'task uses real native Glisse Modal');
+  await page.locator('[data-task-tooltip-trigger]').hover();
+  const help=page.locator('[data-slot="tooltip-content"]:visible');await help.waitFor();
+  assert(await help.evaluate(el=>!!el.closest('dialog[open]')&&!!el.querySelector('[data-app-glass-layer]')),'tooltip keeps its SDK material inside the owning native top layer');
+  await page.keyboard.press('Escape');await help.waitFor({state:'hidden'});
+  assert.equal(await native().count(),1,'tooltip dismissal does not close its task');
   await page.keyboard.press('Meta+k');
   assert.equal(await page.locator('[data-shortcut-search]').count(),0,'open native overlay blocks shell search');
   await page.getByRole('textbox',{name:'Name',exact:true}).fill('Draft');

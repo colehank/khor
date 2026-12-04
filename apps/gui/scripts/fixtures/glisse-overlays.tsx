@@ -19,7 +19,7 @@ import type {ContentSource} from '@/hooks/use-content-navigation';
 import {MobileContentSheet} from '@/views/MobileSessionContent';
 import {SessionPlaceSheet} from '@/views/SessionPlaceSheet';
 import {ContentPill} from '@/components/ContentDeck';
-import {TooltipProvider} from '@/components/ui/tooltip';
+import {TooltipProvider,Tooltip,TooltipTrigger,TooltipContent} from '@/components/ui/tooltip';
 
 // Real persistent content owners, without terminal/native-page transports.
 function PersistentContentProbe(){
@@ -72,6 +72,7 @@ function Fixture(){
   <Dialog open={task} onOpenChange={setTask}><TaskOverlay purpose="edit" data-editor><DialogTitle>Editor</DialogTitle>
    <TaskActions cancel={<Button data-cancel onClick={()=>setTask(false)}>Cancel</Button>} primary={<Button data-save type="submit" form="fixture-form">Save</Button>} dirty={dirty}/>
    <form id="fixture-form" onSubmit={event=>{event.preventDefault();setSaved('saved');setTask(false);}}><label>Name<input aria-label="Name" onChange={()=>setDirty(true)}/></label></form>
+   <Tooltip><TooltipTrigger asChild><button data-task-tooltip-trigger>Field help</button></TooltipTrigger><TooltipContent>Help inside modal</TooltipContent></Tooltip>
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
    <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>
    <output data-popup-readout>{JSON.stringify({multi,popupAction})}</output>
@@ -82,4 +83,4 @@ function Fixture(){
   <Dialog open={selection} onOpenChange={setSelection}><TaskOverlay purpose="selection" data-selection><DialogTitle>Choices</DialogTitle><TaskActions close={<Button onClick={()=>setSelection(false)}>Close choices</Button>}/><input aria-label="Filter"/>{Array.from({length:50},(_,i)=><p key={i}>Candidate {i+1}</p>)}</TaskOverlay></Dialog>
  </main>;
 }
-createRoot(document.getElementById('root')!).render(<TooltipProvider><Fixture/></TooltipProvider>);
+createRoot(document.getElementById('root')!).render(<TooltipProvider delayDuration={0}><Fixture/></TooltipProvider>);

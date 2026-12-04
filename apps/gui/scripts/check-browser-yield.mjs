@@ -16,6 +16,8 @@ let vite,browser;
 try {
  const api=put(`scripts/${prefix}-api.ts`, `
 export const inApp=true,calls=[];const pages=new Map(),destinations=new Map(),opening=new Set(),pending=[];let hold=false,moveHold=false;const moving=[];
+// Shared Glass observes the native window capability without invoking it.
+export const isMenuFace=false,windowAppearanceSupport=()=>Promise.resolve({supported:false,blur:false}),setWindowAppearance=()=>Promise.resolve();
 export const openPage=(tab,machine,url,at)=>{calls.push({cmd:'open',tab,machine,url,at});if(opening.has(tab)){calls.push({cmd:'label-conflict',tab});return Promise.reject(Error('webview label already exists'));}opening.add(tab);const run=()=>{opening.delete(tab);destinations.set(tab,{machine,url});if(!pages.has(tab))pages.set(tab,{visible:true,scroll:417,form:'kept'});else pages.get(tab).visible=true;return {addr:'',session:''};};return hold?new Promise(done=>pending.push(()=>done(run()))):Promise.resolve(run());};
 export const movePage=(tab,at)=>{calls.push({cmd:'move',tab,at});return moveHold?new Promise(done=>moving.push(done)):Promise.resolve();};
 export const hidePage=tab=>{calls.push({cmd:'hide',tab});if(pages.has(tab))pages.get(tab).visible=false;return Promise.resolve();};
@@ -43,7 +45,9 @@ window.fixture={normalize,render:props=>flushSync(()=>root.render(<Fixture {...p
  while(!ready&&Date.now()<deadline){try{ready=(await fetch(`http://localhost:${port}/${prefix}.html`,{signal:AbortSignal.timeout(1000)})).ok;}catch{}if(!ready)await pause(100);}
  assert(ready,log||'Vite did not serve the fixture');
  browser=await chromium.launch({channel:'chrome',headless:process.env.BROWSER_YIELD_HEADED!=='1'});const page=await browser.newPage({viewport:{width:1100,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(`http://localhost:${port}/${prefix}.html`);await page.waitForFunction(()=>window.nativeFixture?.state('page')?.visible);
+ await page.goto(`http://localhost:${port}/${prefix}.html`);await page.waitForFunction(()=>window.nativeFixture?.state('page')?.visible).catch(async error=>{
+  console.error({errors,body:await page.locator('body').innerText(),vite:log});throw error;
+ });
  for(const [address,want] of [['127.0.0.1:8924','http://127.0.0.1:8924/'],['localhost:8924/path?q=1','http://localhost:8924/path?q=1'],['LOCALHOST.:8924','http://localhost.:8924/'],['[::1]:8924','http://[::1]:8924/'],['127.1:8924','http://127.0.0.1:8924/'],['example.com','https://example.com'],['localhost.example.com','https://localhost.example.com'],['127.example.com','https://127.example.com'],['127.0.0.1.evil.example','https://127.0.0.1.evil.example'],['localhost@evil.example','https://localhost@evil.example'],['https://localhost:8924','https://localhost:8924'],['http://example.com','http://example.com'],['  ','']]) {
   assert.equal(await page.evaluate(value=>fixture.normalize(value),address),want||null,`wrong scheme for ${address}`);
  }
