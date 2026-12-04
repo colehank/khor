@@ -1,3 +1,4 @@
+import {SegmentedControl as GlassSegments} from "glisse";
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm, PiAccountDialog } from "@/views/PiAccount";
 // 额度: the API accounts a person registered, each as a dial.
@@ -2215,46 +2216,14 @@ function EditDialog({
               placeholder={DEFAULT_MARK}
               onChange={(e) => setUnit(e.target.value)}
             />
-            {/* **Shortcuts, not an enumeration.** 2026-09-07:「给几个
-                推荐选项,默认是 $」. Pressing one fills the box and
-                leaves it editable — the free field above is still the
-                whole answer, and a mark that is not on this row (a
-                person typing `₩`, or `USDT`) saves exactly the same
-                way. **The row must not read as a set of allowed
-                values**, which is why these are chips beside an open
-                field rather than a picker in front of one.
+            {/* Common shortcuts fill the free field; arbitrary marks remain
+                editable and are saved verbatim. A blank field displays the
+                default without storing it. Reselecting that default is still
+                an explicit shortcut action, so use the SDK callback directly. */}
+            <GlassSegments data-khor-glisse data-quota-unit-picks aria-label={gui.accounts_unit} size="md"
+              value={markOf(unit === "" ? null : unit)} onValueChange={setUnit} className="self-start"
+              items={UNIT_PICKS.map(mark=>({value:mark,label:<span data-quota-unit-pick={mark}>{mark}</span>}))}/>
 
-                Four, and the count is set by 「一行放得下」: they sit
-                on one line at the dialog's width with room to spare,
-                and a fifth buys a currency khor has never seen an
-                account in. `$` is first because it is the default.
-
-                **The one in force is marked**, so a person opening 编辑
-                can see what this account reads as today — including
-                when the box is empty and the answer is the default. The
-                mark is a real difference in ink (border and ground),
-                not a `data-` label about one. */}
-            <span data-quota-unit-picks className="flex flex-wrap items-center gap-1">
-              {UNIT_PICKS.map((m) => {
-                const on = m === markOf(unit === "" ? null : unit);
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    data-quota-unit-pick={m}
-                    onClick={() => setUnit(m)}
-                    className={cn(
-                      "flex-none rounded-full border px-2 py-0.5 text-caption",
-                      // The one in force is chosen: `fill-strong`, not
-                      // the brand wash (README 颜色, 4K).
-                      on ? "border-foreground/40 bg-fill-strong text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {m}
-                  </button>
-                );
-              })}
-            </span>
             <span data-quota-edit-unit-note className="text-caption text-muted-foreground">
               {gui.accounts_unit_blank(DEFAULT_MARK)}
             </span>

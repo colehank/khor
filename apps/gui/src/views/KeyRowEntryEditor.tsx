@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {IconMore,IconPlus} from "@/components/icons";
 import {Button} from "@/components/ui/button";
+import {useCoarse} from "@/hooks/use-coarse";
 import {Input} from "@/components/ui/input";
 import {AppMenu} from "@/components/ui/dropdown-menu";
 import {PopupRow} from "@/components/settings/PopupRow";
@@ -15,6 +16,7 @@ export function KeyRowEntryEditor({entry,onSave,onDelete,formId,onReady,onDirty}
   entry:CustomKeyEntry|null;onSave:(entry:CustomKeyEntry)=>void;onDelete?:()=>void;
   formId:string;onReady:(ready:boolean)=>void;onDirty?:(dirty:boolean)=>void;
 }) {
+  const coarse=useCoarse();
   const [id]=useState(()=>entry?.id??`custom:${crypto.randomUUID()}`);
   const [label,setLabel]=useState(entry?.label??"");
   const [steps,setSteps]=useState<KeyboardStroke[]>(()=>entry?entry.kind==="chord"?[{...entry.stroke}]:entry.steps.map(step=>({...step})):[emptyKeyboardStroke()]);
@@ -57,8 +59,8 @@ export function KeyRowEntryEditor({entry,onSave,onDelete,formId,onReady,onDirty}
           'separator',
           {label:<span data-key-step-remove>{gui.key_row_remove_step}</span>,destructive:true,onSelect:removeStep},
         ]}/>}
-        <button type="button" className="grid min-h-touch min-w-touch flex-none place-items-center rounded-sm bg-fill disabled:opacity-40" data-key-step-add aria-label={gui.key_row_add_step} title={gui.key_row_add_step}
-          disabled={!allComplete||steps.length>=KEY_ROW_LIMITS.steps} onClick={()=>{setSteps([...steps,emptyKeyboardStroke()]);setActive(steps.length);setKeyboard(true);setError(null);}}><IconPlus className="size-affordance"/></button>
+        <Button type="button" size={coarse?"lg":"md"} className="flex-none" icon={<IconPlus/>} data-key-step-add aria-label={gui.key_row_add_step} title={gui.key_row_add_step}
+          disabled={!allComplete||steps.length>=KEY_ROW_LIMITS.steps} onClick={()=>{setSteps([...steps,emptyKeyboardStroke()]);setActive(steps.length);setKeyboard(true);setError(null);}}/>
       </div>
       {label.trim()&&<span className="break-words text-body font-title">{label.trim()}</span>}
     </div>

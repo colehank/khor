@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { openCameraSettings, pair, said, scanTicket, type Ticket } from "@/api";
 import { GlassCircle } from "@/components/Glass";
+import { GlassSurface } from "@/components/GlassSurface";
 import { IconBack, IconChevronDown, IconFileTray, IconKeyboard } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { TaskActions } from "@/components/ui/dialog";
@@ -187,11 +188,11 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
                 <span className="text-headline font-label">{gui.scan_photo_library}</span>
               </header>
               <div data-sheet-hold className="flex min-h-0 flex-1 flex-col items-start overflow-y-auto overscroll-contain px-pane py-group">
-                <button type="button" data-join-pick-sample onClick={() => fill(photos.credential)}
-                  className="glass flex shrink-0 flex-col items-center gap-in rounded-xl p-in text-callout">
+                <GlassSurface asChild><button type="button" data-join-pick-sample onClick={() => fill(photos.credential)}
+                  className="flex shrink-0 flex-col items-center gap-in rounded-xl p-in text-callout">
                   <ExampleCode code={photos.qr} className="pairing-paper size-28 rounded-md p-in" />
                   {photos.device}
-                </button>
+                </button></GlassSurface>
               </div>
             </>
           ) : (

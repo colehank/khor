@@ -220,7 +220,7 @@ try{
   for(let index=0;index<5;index++){await small.locator('[data-key-step-add]').click();await small.locator('button[data-skbtn="{KeyC}"]').click();}
   const strip=await small.locator('[data-key-entry-steps]').evaluate(el=>({height:el.getBoundingClientRect().height,client:el.clientWidth,scroll:el.scrollWidth}));
   assert.ok(strip.height<=60&&strip.scroll>strip.client,'Many steps scroll horizontally and leave the mobile editor available');
-  const addBounds=await small.locator('[data-key-step-add]').boundingBox();assert.ok(addBounds&&addBounds.x>=0&&addBounds.x+addBounds.width<=width&&addBounds.width>=44,'Add stays visible beside the step strip');assert.ok(Math.abs(addBounds.x-firstAddBounds.x)<1,'Adding steps keeps the Add target in the same place');
+  const addBounds=await small.locator('[data-key-step-add]').boundingBox();assert.ok(addBounds&&addBounds.x>=0&&addBounds.x+addBounds.width<=width&&Math.round(addBounds.width)===40&&Math.round(addBounds.height)===40,'Add stays visible beside the step strip at the public SDK touch size');assert.ok(Math.abs(addBounds.x-firstAddBounds.x)<1,'Adding steps keeps the Add target in the same place');
   const save=await small.locator('[data-key-entry-save]').boundingBox();assert.ok(save&&save.x>=0&&save.x+save.width<=width,'Save remains in the fixed header');
   await small.screenshot({path:join(evidence,`mobile-key-editor-${width}.png`),fullPage:true});
   await small.locator('[data-key-entry-name]').fill('手机组合');await small.evaluate(()=>window.__keyWire.keyboard());await small.waitForFunction(()=>window.__keyWire.shown());

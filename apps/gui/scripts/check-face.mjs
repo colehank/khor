@@ -15848,13 +15848,8 @@ ${serverLog}`);
     //   whole of ②: prefilled, somebody who came to fix a *name* and
     //   pressed 保存 would leave with an override they never chose.
     //
-    //   ⚠️ **Which chip is lit is read as ink, not as a marker.** The
-    //   `data-quota-unit-pick` attribute is only how the probe finds
-    //   them; whether one is lit is a computed `background-color`, and
-    //   exactly one of the four may differ from the rest. A gate
-    //   reading the component's own `data-on` would pass an
-    //   implementation whose lighting had stopped working, because the
-    //   label and the paint come out of the same expression.
+    // The SDK's painted thumb must physically cover the selected shortcut.
+    // Read its geometry and material, independently of selection data attrs.
     const unitBox = async (row) => {
       await page.locator(`[data-quota-row="${row}"]`).click({ button: "right" });
       await wait(400);
@@ -15862,20 +15857,22 @@ ${serverLog}`);
       await wait(400);
       return await page.evaluate(() => {
         const box = document.querySelector("[data-quota-edit-unit]");
-        const chips = [...document.querySelectorAll("[data-quota-unit-pick]")];
-        const paint = (e) => getComputedStyle(e).backgroundColor;
-        const grounds = chips.map(paint);
-        // The odd one out by paint — no appeal to what the component
-        // says about itself.
-        const lit = chips.filter((e) => grounds.filter((g) => g === paint(e)).length === 1);
+        const group = document.querySelector('[data-quota-unit-picks]:not([aria-hidden="true"])');
+        const chips = [...(group?.querySelectorAll('[role="radio"]') ?? [])];
+        const thumb = group?.querySelector('.lg-segmented-thumb');
+        const surface = thumb && getComputedStyle(thumb);
+        const at = thumb?.getBoundingClientRect();
+        const painted = at && at.width > 0 && at.height > 0 && surface.opacity !== "0" && surface.visibility !== "hidden" && surface.backgroundColor !== "rgba(0, 0, 0, 0)";
+        const lit = painted ? chips.filter(chip => {const box=chip.getBoundingClientRect();const centre=box.left+box.width/2;return centre>=at.left&&centre<=at.right;}) : [];
+        const mark = chip => chip.querySelector('[data-quota-unit-pick]')?.getAttribute('data-quota-unit-pick');
         const tops = chips.map((e) => Math.round(e.getBoundingClientRect().top));
         return {
           drew: box !== null,
           value: box?.value ?? null,
           hint: box?.placeholder ?? null,
           shut: box === null ? null : box.disabled,
-          marks: chips.map((e) => e.getAttribute("data-quota-unit-pick")),
-          lit: lit.map((e) => e.getAttribute("data-quota-unit-pick")),
+          marks: chips.map(mark),
+          lit: lit.map(mark),
           // 「一行放得下」, read as one line: every chip on the same
           // top edge. A row that wrapped would put one of them lower.
           lines: [...new Set(tops)].length,
@@ -15889,7 +15886,7 @@ ${serverLog}`);
     //   **The chips are a shortcut, so pressing one has to reach the
     //   field** — and the field has to stay open afterwards, which is
     //   what separates 「推荐选项」 from a picker that owns the answer.
-    await page.locator('[data-quota-unit-pick="€"]').click();
+    await page.locator('[data-quota-unit-picks]:not([aria-hidden="true"])').getByRole('radio',{name:'€',exact:true}).click();
     await wait(250);
     const afterPress = await page.evaluate(() => {
       const box = document.querySelector("[data-quota-edit-unit]");

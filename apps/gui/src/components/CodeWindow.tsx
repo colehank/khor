@@ -308,6 +308,7 @@ export function CodeButton({ code, className, mark }: { code: CodeWindow; classN
           {...mark}
           data-code={code.up ? "on" : "off"}
           data-on={code.up}
+          tint={code.up ? "var(--rail-on-ink)" : undefined}
           aria-label={gui.code_tab}
           onClick={code.want}
           // At its neighbours' ink, not the ghost button's muted one (the

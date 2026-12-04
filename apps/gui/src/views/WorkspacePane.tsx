@@ -39,6 +39,7 @@ import { CodeButton, useCodeWindow } from "@/components/CodeWindow";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconBack, IconBranch, IconHistory, IconMore, IconEye } from "@/components/icons";
 import { GlassCapsule, GlassCircle } from "@/components/Glass";
+import { GlassSurface } from "@/components/GlassSurface";
 import { DeeperHeads, NarrowHead, SideSeat } from "@/components/SideHead";
 import { ListPane } from "@/components/ListPane";
 import { ScrollToTop } from "@/components/ScrollToTop";
@@ -1219,7 +1220,7 @@ export function WorkspacePane({
     setFace("preview");
   };
   const shortcuts = root !== "" && codeWin.offered ? <GlassCapsule size="head" data-ws-code-control>
-    <CodeButton code={codeWin} className="h-head-item-h w-head-item-h rounded-full data-[on=true]:glass-sel" />
+    <CodeButton code={codeWin} className="flex-none" />
   </GlassCapsule> : null;
   const workspaceActions = [
     ...(!narrow ? [{ key: "tree", label: gui.workspace_tree, run: () => side?.set(!tree) }] : []),
@@ -1235,9 +1236,9 @@ export function WorkspacePane({
       // the file as it is, and the compare switch.
       <div data-ws-file-tail className="flex flex-none items-center gap-in px-2">
         {/* Which revision this is, where the phone's name pill says it. */}
-        <span data-file-rev-chip title={`${rev.author} · ${rev.subject}`} className="glass rounded-full px-row py-1 font-mono text-callout text-foreground">
+        <GlassSurface data-file-rev-chip title={`${rev.author} · ${rev.subject}`} className="rounded-full px-row py-1 font-mono text-callout text-foreground">
           {shortId(rev)}
-        </span>
+        </GlassSurface>
         <GlassCircle aria-label={gui.file_rev_back} tip={gui.file_rev_back} data-file-rev-back onClick={() => { setRev(null); setFace(defaultFaceOf(file)); }}>
           <IconBack />
         </GlassCircle>
