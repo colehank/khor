@@ -18,7 +18,7 @@
   justify-content: flex-start;
 }
 [data-workspace-branch-picker] > [data-control-icon] { width: var(--ctl-glyph); height: var(--ctl-glyph); }
-[data-workspace-branch-picker] > [data-setting-trail] { margin-inline-start: auto; }
+[data-workspace-branch-picker] > [data-popup-value] { flex: 1; text-align: start; }
 [data-workspace-branch-picker] [data-workspace-branch-icon] { width: var(--ctl-glyph); }
 [data-workspace-branch] { flex: 1; min-width: 0; }
 [data-workspace-branch] > [data-popup-button] { max-width: 100%; }

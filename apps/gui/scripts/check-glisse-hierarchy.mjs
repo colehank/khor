@@ -71,6 +71,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     const head=document.querySelector('[data-ws-side-head]'),branch=nav.querySelector('[data-workspace-branch-picker]');
     const back=[...document.querySelectorAll('[data-ws-list-back],[data-screen-head] [data-back]')].find(el=>el.getClientRects().length);
     return{gap:parseFloat(getComputedStyle(nav).columnGap),branchGlass:branch.classList.contains('lg-glass'),branch:box(branch),branchIcon:box(branch.querySelector('[data-workspace-branch-icon] svg')),
+     branchTrail:box(branch.querySelector(':scope > svg:last-child')),branchEnd:parseFloat(getComputedStyle(branch).paddingRight),
      back:box(back),backIcon:box(back.querySelector('svg')),upper:box(head.querySelector('[data-glass-capsule]')),search:box(head.querySelector('[data-search-open]')),
      lower:box(nav.querySelector('[data-glass-capsule]')),items:[...nav.querySelectorAll('[data-workspace-view]')].map(box),icons:[...nav.querySelectorAll('[data-workspace-view] svg')].map(box)};
    });
@@ -78,6 +79,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    assert(Math.abs(header.branch.left-header.back.left)<1,'Branch and Back share their left edge: '+JSON.stringify(header));
    assert(Math.abs(header.branch.height-header.back.height)<1,'Branch and Back share their control scale');
    assert(Math.abs(header.branchIcon.center-header.back.center)<1,'Branch glyph shares the Back axis');
+   assert(Math.abs(header.branch.right-header.branchTrail.right-header.branchEnd)<1,'Branch disclosure keeps its trailing inset');
    assert(Math.abs(header.lower.left-header.upper.left)<1&&Math.abs(header.lower.right-header.search.right)<1,'Both toolbar rows share their outside edges: '+JSON.stringify(header));
    assert(Math.max(...header.items.map(r=>r.width))-Math.min(...header.items.map(r=>r.width))<1,'Destinations have equal seats');
    assert(header.icons.every(r=>Math.abs(r.width-header.backIcon.width)<1),'Both rows use the same control glyph scale');

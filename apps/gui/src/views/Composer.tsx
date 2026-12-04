@@ -413,7 +413,7 @@ export function AddSeat({
                 <span className="text-muted-foreground">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
                 <IconChevronRight className="size-affordance text-muted-foreground" />
               </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent sideOffset={8} className="min-w-nav-menu">
+                <DropdownMenuSubContent className="min-w-nav-menu">
                   {o.values.map((v, i) => (
                     <div key={v.value}>
                       {v.heading && v.heading !== o.values[i - 1]?.heading && (
