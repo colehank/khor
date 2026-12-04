@@ -6,6 +6,8 @@
 // family's circle; and the parts this app has no use for yet (submenus,
 // shortcut) are left out rather than vendored unused.
 import * as React from "react";
+import {Glass, Menu, type MenuProps} from "glisse";
+import {useOverlayPortalContainer} from "./overlay-portal";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 
 import { IconCheck } from "@/components/icons";
@@ -45,24 +47,17 @@ function DropdownMenuContent({
   children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-  return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        data-slot="dropdown-menu-content"
-        data-menu-frame
-        sideOffset={sideOffset}
-        collisionPadding={collisionPadding ?? { top: 8, left: 8, right: 8, bottom: bottomRoom() }}
-        className={cn(
-          "min-w-40 origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden",
-          "glass z-50 rounded-menu border-0 bg-glass-menu text-foreground shadow-[var(--glass-in),var(--glass-shadow)]",
-          "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className,
-        )}
-        {...props}
-      ><MenuViewport room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport></DropdownMenuPrimitive.Content>
-    </DropdownMenuPrimitive.Portal>
-  );
+  const container = useOverlayPortalContainer();
+  return <DropdownMenuPrimitive.Portal container={container}>
+    <DropdownMenuPrimitive.Content asChild data-slot="dropdown-menu-content" data-menu-frame
+      sideOffset={sideOffset} collisionPadding={collisionPadding ?? {top:8,left:8,right:8,bottom:bottomRoom()}} {...props}>
+      <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="rich-menu-semantics"
+        className={cn("z-50 min-w-40 overflow-hidden rounded-menu outline-none", className)}>
+        <MenuViewport room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport>
+      </Glass>
+    </DropdownMenuPrimitive.Content>
+  </DropdownMenuPrimitive.Portal>;
+
 }
 
 function DropdownMenuItem({
@@ -195,3 +190,9 @@ export {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 };
+
+/** Plain action menus use the SDK controller, morph, focus and spring. Rich
+ * checked/grouped/custom-trigger menus retain the explicit compatibility API. */
+export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu(props, ref) {
+  return <Menu ref={ref} data-slot="app-menu" data-khor-glisse data-glisse-component="menu" {...props}/>;
+});

@@ -13,6 +13,8 @@
 // typeahead, escape, dismiss, collision flipping — is one implementation
 // wearing two triggers, not two.
 import * as React from "react";
+import {Glass, ContextMenu as GlassContextMenu, type ContextMenuProps} from "glisse";
+import {useOverlayPortalContainer} from "./overlay-portal";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 
 import { cn } from "@/lib/utils";
@@ -33,22 +35,16 @@ function ContextMenuContent({
   children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
-  return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content
-        data-slot="context-menu-content"
-        data-menu-frame
-        className={cn(
-          "max-w-64 min-w-40 origin-(--radix-context-menu-content-transform-origin) overflow-hidden",
-          "glass z-50 rounded-menu border-0 bg-glass-menu text-foreground shadow-[var(--glass-in),var(--glass-shadow)]",
-          "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className,
-        )}
-        {...props}
-      ><MenuViewport room="var(--radix-context-menu-content-available-height, 100dvh)">{children}</MenuViewport></ContextMenuPrimitive.Content>
-    </ContextMenuPrimitive.Portal>
-  );
+  const container = useOverlayPortalContainer();
+  return <ContextMenuPrimitive.Portal container={container}>
+    <ContextMenuPrimitive.Content asChild data-slot="context-menu-content" data-menu-frame {...props}>
+      <Glass data-khor-glisse data-glisse-component="context-menu-compat" data-glisse-exception="labelled-context-semantics"
+        className={cn("z-50 min-w-40 max-w-64 overflow-hidden rounded-menu outline-none", className)}>
+        <MenuViewport room="var(--radix-context-menu-content-available-height, 100dvh)">{children}</MenuViewport>
+      </Glass>
+    </ContextMenuPrimitive.Content>
+  </ContextMenuPrimitive.Portal>;
+
 }
 
 function ContextMenuItem({
@@ -105,3 +101,7 @@ export {
   ContextMenuLabel,
   ContextMenuSeparator,
 };
+
+export const AppContextMenu = React.forwardRef<HTMLDivElement, ContextMenuProps>(function AppContextMenu(props, ref) {
+  return <GlassContextMenu ref={ref} data-slot="app-context-menu" data-khor-glisse data-glisse-component="context-menu" {...props}/>;
+});

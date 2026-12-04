@@ -1,0 +1,78 @@
+// Real SDK native-top-layer behavior, including retained rich Radix pickers.
+// Source-only: no generation, Cargo, product build or dependency writes.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {mkdir} from 'node:fs/promises';
+import {createServer} from 'vite';
+import {chromium} from 'playwright-core';
+const root=fileURLToPath(new URL('..',import.meta.url));
+const reports=process.env.KHOR_OVERLAY_REPORTS||'/Volumes/disk0/Khor/caches/tmp/glisse-overlays';
+await mkdir(reports,{recursive:true});
+const port=Number(process.env.KHOR_OVERLAY_PORT||23924);
+const html='<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#202635;color:#eee;font:14px system-ui}main>button{margin:10px}input{display:block;margin-block:10px}p{margin:12px 0}</style><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module" src="/scripts/fixtures/glisse-overlays.tsx"></script></body></html>';
+const server=await createServer({root,configFile:path.join(root,'vite.config.ts'),cacheDir:path.join(reports,'vite-cache'),server:{port,host:'127.0.0.1',strictPort:true},optimizeDeps:{entries:['scripts/fixtures/glisse-overlays.tsx']},plugins:[{name:'glisse-overlay-proof',configureServer(s){s.middlewares.use((req,res,next)=>{if(req.url==='/overlay-proof'){res.setHeader('Content-Type','text/html');return res.end(html);}next();});}}]});
+await server.listen();
+if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.0.1:${port}/overlay-proof`);for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{await server.close();process.exit(0)});}else{
+ let browser;
+ try{
+  browser=await chromium.launch({channel:'chrome',headless:true});
+  const page=await browser.newPage({viewport:{width:1000,height:800}}),errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${port}/overlay-proof`);
+  const native=()=>page.locator('dialog[open]');
+  await page.locator('[data-open-task]').click();
+  await page.locator('dialog.lg-modal[open]').waitFor();
+  assert.equal(await native().count(),1,'task uses real native Glisse Modal');
+  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Draft');
+  await page.locator('[data-popup-trigger]').click();
+  const options=page.getByRole('menuitemradio');
+  await options.last().waitFor();
+  assert(await options.last().evaluate(el=>!!el.closest('dialog[open]')),'rich candidates portal inside native top layer');
+  await options.last().click();
+  assert.equal(await page.locator('[data-popup-trigger]').getAttribute('value'),'second');
+  await page.locator('[data-rich-trigger]').click();
+  const checked=page.getByRole('menuitemcheckbox',{name:'Keep selected'});
+  await checked.click();
+  assert.equal(await checked.getAttribute('aria-checked'),'true','checked menu remains open and interactive');
+  await page.keyboard.press('Escape');
+  assert.equal(await native().count(),1,'first Escape belongs to open menu');
+  await page.locator('[data-popover-trigger]').click();
+  assert(await page.locator('[data-fact]').evaluate(el=>!!el.closest('dialog[open]')),'popover portals inside native top layer');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-task-discard]').waitFor();
+  assert.equal(await native().count(),2,'dirty close opens nested native confirmation');
+  await page.locator('[data-task-discard] button').first().click();
+  await page.waitForFunction(()=>document.querySelectorAll('dialog[open]').length===1);
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  assert.equal(await page.locator('[data-saved]').textContent(),'saved','header submit keeps form association');
+  assert(await page.locator('[data-open-task]').evaluate(el=>el===document.activeElement),'focus returns to programmatic opener');
+  await page.locator('[data-confirm-trigger]').click();
+  await page.locator('[data-confirm]').waitFor();
+  await page.locator('[data-confirm-close]').click();
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  assert(await page.locator('[data-confirm-trigger]').evaluate(el=>el===document.activeElement),'asChild trigger/close restores focus');
+  await page.locator('[data-plain-menu] button').first().click();
+  await page.getByRole('menuitem',{name:'Open editor',exact:true}).click();
+  await page.locator('dialog.lg-modal[open]').waitFor();
+  await page.locator('[data-cancel]').click();
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('[data-open-selection]').click();
+  await page.locator('dialog.lg-sheet[open]').waitFor();
+  assert(!await page.getByRole('textbox',{name:'Filter'}).evaluate(el=>el===document.activeElement),'selection sheet avoids unwanted keyboard autofocus');
+  await page.getByRole('textbox',{name:'Filter'}).focus();
+  await page.waitForFunction(()=>document.querySelector('[data-selection]')?.dataset.detent==='full');
+  await page.evaluate(()=>document.documentElement.style.setProperty('--app-h','430px'));
+  assert.equal(Math.round(await native().evaluate(el=>el.getBoundingClientRect().height)),430,'native top layer follows the host keyboard viewport');
+  await page.waitForFunction(()=>{const root=document.querySelector('dialog[open]'),panel=root?.querySelector('.lg-sheet-panel');if(!root||!panel)return false;const a=root.getBoundingClientRect(),b=panel.getBoundingClientRect();return b.top>=0&&b.bottom<=a.bottom+1;});
+  await page.screenshot({path:path.join(reports,'mobile-sheet.png')});
+  await page.evaluate(()=>document.documentElement.style.removeProperty('--app-h'));
+  await page.locator('[data-task-action=leading] button').last().click();
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  assert.deepEqual(errors,[],'no runtime exceptions');
+  console.log('PASS Glisse Modal/Dialog/Sheet, dirty nested confirmation, form submit, rich candidate/checkbox/popover portals, focus restore, SDK Menu and mobile keyboard viewport');
+ }finally{await browser?.close();await server.close();}
+}

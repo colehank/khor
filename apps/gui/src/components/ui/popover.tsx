@@ -13,6 +13,8 @@
 // opened it. It holds facts to read, not a form — a trap would be the
 // wrong promise.
 import * as React from "react";
+import {Glass} from "glisse";
+import {useOverlayPortalContainer} from "./overlay-portal";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 
 import { cn } from "@/lib/utils";
@@ -31,24 +33,19 @@ function PopoverContent({
   className,
   align = "center",
   sideOffset = 6,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
-  return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content
-        data-slot="popover-content"
-        align={align}
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-max max-w-64 origin-(--radix-popover-content-transform-origin) rounded-lg border bg-popover px-row py-in text-popover-foreground shadow-(--shadow-float) outline-none",
-          "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className,
-        )}
-        {...props}
-      />
-    </PopoverPrimitive.Portal>
-  );
+  const container = useOverlayPortalContainer();
+  // Glisse has no Popover API. Keep the nonmodal anchor/focus semantics,
+  // with the SDK material and no second hand-built blur layer.
+  return <PopoverPrimitive.Portal container={container}>
+    <PopoverPrimitive.Content asChild data-slot="popover-content" align={align} sideOffset={sideOffset} {...props}>
+      <Glass data-khor-glisse data-glisse-component="popover-compat" data-glisse-exception="nonmodal-popover"
+        className={cn("z-50 w-max max-w-64 rounded-lg px-row py-in outline-none", className)}>{children}</Glass>
+    </PopoverPrimitive.Content>
+  </PopoverPrimitive.Portal>;
+
 }
 
 
