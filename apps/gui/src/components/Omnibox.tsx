@@ -419,7 +419,7 @@ export function Omnibox({
         />
         </div>
         {/* **A clear button inside the field** (F3.4; N20), once there is
-            something to clear: the × beside the field leaves search,
+            something to clear: Cancel beside the field leaves search,
             this empties it. */}
         {field && (query !== "" || chosen.length > 0) && (
           <button
@@ -452,9 +452,8 @@ export function Omnibox({
           rows={{ groups: offered, at: coarse && !walked ? -1 : at }}
           onPick={press}
           className="absolute z-20"
-          // From the list column's edge where the box is seated in the
-          // left block's first row, from the box's own edge anywhere
-          // else (tokens.css `--menu-inset`).
+          // Adjacent to the field, independently constrained to the visible
+          // viewport; the native completion window retains its own geometry.
           style={suggestions.style}
         />
       )}

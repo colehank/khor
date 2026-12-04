@@ -50,6 +50,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    assert(await menu.locator('[data-menu-viewport]').evaluate(e=>e.scrollHeight>e.clientHeight),'Short viewports scroll suggestions internally');
    await page.screenshot({path:path.join(report,`${engine}-${width}-short.png`)});
    await page.keyboard.press('Escape');await page.keyboard.press('Escape');await source.waitFor();
+   await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-search-open'));
    await page.setViewportSize({width,height:844});await page.keyboard.press('Meta+k');
    const global=page.locator('[data-search-box]:visible');await global.waitFor();await global.fill('project');
    const globalMenu=page.locator('[data-search-rows]:visible');await globalMenu.waitFor();
@@ -58,8 +59,16 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.screenshot({path:path.join(report,`${engine}-${width}-global.png`)});
    await page.locator('[data-search-close]:visible').click();await global.waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-search-open'));
+   await page.setViewportSize({width,height:240});
+   const scrolling=await first.evaluateHandle(el=>{for(let node=el.parentElement;node;node=node.parentElement)if(node.scrollHeight>node.clientHeight+20&&/auto|scroll/.test(getComputedStyle(node).overflowY))return node;return null;});
+   assert(await scrolling.evaluate(el=>!!el),'The reading-position fixture must actually scroll');
+   await scrolling.evaluate(el=>el.scrollTop=85);const saved=await scrolling.evaluate(el=>el.scrollTop);assert(saved>0);
+   await source.click();await input.fill('zzzz不存在');await page.locator('[data-ws-row]:visible').waitFor({state:'hidden'});
+   await page.locator('[data-search-close]:visible').click();await source.waitFor();await first.waitFor();
+   await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-search-open'));
+   assert(Math.abs(await scrolling.evaluate(el=>el.scrollTop)-saved)<1,'Cancel restores reading position after a query empties the list');
    assert.deepEqual(errors,[]);results.push({engine,width,passed:true});
-  }catch(error){results.push({engine,width,passed:false,error:String(error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
+  }catch(error){results.push({engine,width,passed:false,error:String(error.stack??error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
   finally{console.log(JSON.stringify(results.at(-1)));await ctx.close();}
  }}finally{await browser.close();}
 }

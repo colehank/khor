@@ -38,6 +38,7 @@ import { endsOnEnter } from "@/lib/field-swipe";
 import { keyLabel, useNewAct } from "@/lib/shortcuts";
 import { band } from "@/lib/scroll-edge";
 import { cn } from "@/lib/utils";
+import {useListReading} from '@/hooks/use-list-reading';
 
 /** One choice in the filter menu. `key` is the backend's key, never a
     word this layer invented — see `PaneBar`'s filter prop.
@@ -188,6 +189,7 @@ export function PaneBar({
   const clippedSeat = useSideMenuPortal();
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
+  const reading=useListReading();
   const open = !!searchLabel && (!glass || searching || query !== "");
   /** **The glass head controls everywhere** (the audit fix plan F4.7;
       W17): seated or not — the workspace's sessions column, the tab
@@ -200,7 +202,11 @@ export function PaneBar({
     const row = from?.closest("[data-pane-bar]");
     onQuery("");
     setSearching(false);
-    requestAnimationFrame(() => row?.querySelector<HTMLElement>("[data-search-open]")?.focus());
+    requestAnimationFrame(() => {
+      reading.restore();
+      // A later action may already have focused another control or search.
+      if(document.activeElement===document.body)row?.querySelector<HTMLElement>("[data-search-open]")?.focus({preventScroll:true});
+    });
   };
   const box = searchLabel ? (
       <div
@@ -376,6 +382,7 @@ export function PaneBar({
             data-search-open
             onClick={(e) => {
               const row = e.currentTarget.parentElement;
+              reading.capture();
               setSearching(true);
               // The box takes the row on the next frame; the caret goes
               // into it, the way pressing search on a phone brings up the

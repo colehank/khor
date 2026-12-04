@@ -28,6 +28,7 @@
 //            rail toggles `pane` and every pane has one).
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {ScrollArea} from 'glisse';
+import {ListReadingContext} from '@/hooks/use-list-reading';
 import { createPortal } from "react-dom";
 
 import { IconReload } from "@/components/icons";
@@ -236,7 +237,7 @@ export function ListPane({
       {!mountSeamFirst && rule}
     </>
   );
-  return onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_;
+  return <ListReadingContext.Provider value={body}>{onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_}</ListReadingContext.Provider>;
 }
 
 /**

@@ -445,7 +445,7 @@ export function SideHead({
         // which is zero exactly where this floor is needed.
         // **The same field the list's search circle opens, in the same
         // place** (the audit fix plan F3.4; W06): the title row's glass
-        // capsule and its close circle, the wider range said by the
+        // capsule and its Cancel action, the wider range said by the
         // placeholder. It ends on the column's right line, where the
         // title row's controls do, and never past it. ⚠️ 墓碑: a 28-high
         // rectangle with a 2px ring and a 「搜全部」 key word, from the
@@ -510,9 +510,7 @@ export function SideHead({
                 // One menu's material (F1.6): the glass, its radius and
                 // inset, the chosen piece for the picked hit.
                 className="absolute z-50 flex flex-col overflow-hidden rounded-menu"
-                // From the list column's edge, not the box's: hung
-                // straight down they would lie over the rail's glyphs
-                // (tokens.css `--seat-menu-inset`).
+                // The same field-relative viewport policy as local search.
                 style={suggestions.style}
               >
                 {/* A hit that fails to draw takes the hits down with it,
