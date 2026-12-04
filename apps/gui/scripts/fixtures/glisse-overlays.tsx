@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Sub,SubTrigger} from '@radix-ui/react-dropdown-menu';
+import {DropdownMenuSub as Sub,DropdownMenuSubTrigger as SubTrigger} from '@/components/ui/dropdown-menu';
 import {createRoot} from 'react-dom/client';
 import 'glisse/styles.css';
 import '@/styles/tokens.css';

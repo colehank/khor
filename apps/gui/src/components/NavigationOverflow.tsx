@@ -20,7 +20,7 @@ export function NavigationOverflow({seats,onGo,onMore,onMe,mobile=false,children
   return <DropdownMenu open={open} onOpenChange={onOpenChange} modal={!mobile}>
     <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
     <DropdownMenuContent data-nav-menu align="end" side={mobile ? "top" : "bottom"}
-      onInteractOutside={event=>{if(mobile&&(event.target as HTMLElement)?.closest?.("[data-float-nav]"))event.preventDefault();}} sideOffset={8} className="min-w-nav-menu" onCloseAutoFocus={event=>{if(onCloseFocus){event.preventDefault();onCloseFocus();}}}>
+      onInteractOutside={event=>{if(mobile&&(event.target as HTMLElement)?.closest?.("[data-float-nav]"))event.preventDefault();}} className="min-w-nav-menu" onCloseAutoFocus={event=>{if(onCloseFocus){event.preventDefault();onCloseFocus();}}}>
       <DropdownMenuItem data-nav-me className="[&_svg]:size-nav-glyph" onSelect={onMe}>
         <IconNetwork/>{gui.my_khor}
       </DropdownMenuItem>

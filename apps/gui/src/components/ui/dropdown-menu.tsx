@@ -3,57 +3,72 @@
 // checkbox item is our own `IconCheck` rather than the stock one (one
 // family per screen — see components/icons.tsx); motion rides our tokens;
 // the radio item's mark is a dot of our own rather than a second icon
-// family's circle; and the parts this app has no use for yet (submenus,
-// shortcut) are left out rather than vendored unused.
+// family's circle; menus share source-relative placement, including compact
+// submenu pages, while Radix retains keyboard, dismissal and focus ownership.
 import * as React from "react";
 import {Glass, Menu, type MenuProps} from "glisse";
 import {useOverlayPortalContainer} from "./overlay-portal";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 
-import { IconCheck } from "@/components/icons";
+import { IconBack,IconCheck } from "@/components/icons";
+import {gui} from '@/gen/catalog';
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "./menu-viewport";
+import {assignRef,useMenuPlacement} from './menu-placement';
+
+const MenuAnchor=React.createContext<{trigger:React.RefObject<HTMLElement|null>;open:boolean;setOpen:(open:boolean)=>void}|null>(null);
+const MenuPlacement=React.createContext<(ReturnType<typeof useMenuPlacement>['placement']&{frame:React.RefObject<HTMLDivElement|null>})|null>(null);
+const SubAnchor=React.createContext<{trigger:React.RefObject<HTMLDivElement|null>;open:boolean;setOpen:(open:boolean)=>void}|null>(null);
+
+function DropdownMenuSub(props:React.ComponentProps<typeof DropdownMenuPrimitive.Sub>){
+  const trigger=React.useRef<HTMLDivElement|null>(null),[local,setLocal]=React.useState(props.defaultOpen??false);
+  const change=React.useCallback((open:boolean)=>{setLocal(open);props.onOpenChange?.(open);},[props.onOpenChange]);
+  return <SubAnchor.Provider value={{trigger,open:props.open??local,setOpen:change}}><DropdownMenuPrimitive.Sub {...props} open={props.open??local} onOpenChange={change}/></SubAnchor.Provider>;
+}
+const DropdownMenuSubTrigger=React.forwardRef<React.ComponentRef<typeof DropdownMenuPrimitive.SubTrigger>,React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger>>(function DropdownMenuSubTrigger(props,ref){
+  const anchor=React.useContext(SubAnchor),bind=React.useCallback((node:HTMLDivElement|null)=>{if(anchor)anchor.trigger.current=node;assignRef(ref,node);},[anchor?.trigger,ref]);
+  return <DropdownMenuPrimitive.SubTrigger {...props} ref={bind}/>;
+});
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+  const trigger=React.useRef<HTMLElement|null>(null),[local,setLocal]=React.useState(props.defaultOpen??false);
+  const open=props.open??local,change=React.useCallback((next:boolean)=>{setLocal(next);props.onOpenChange?.(next);},[props.onOpenChange]);
+  const value=React.useMemo(()=>({trigger,open,setOpen:change}),[open,change]);
+  return <MenuAnchor.Provider value={value}><DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} open={open}
+    onOpenChange={change}/></MenuAnchor.Provider>;
 }
 
-function DropdownMenuTrigger({
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
-  return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
-}
-
-/**
- * **A menu stops above what is under it** (V15): 8 from the screen's
- * edges, and on the narrow face 8 above the bottom bar (or the safe area
- * where no bar is drawn) — measured when it opens, since the bar floats.
- */
-function bottomRoom(): number {
-  if (typeof document === "undefined" || !document.documentElement.hasAttribute("data-narrow")) return 8;
-  const bar = [...document.querySelectorAll<HTMLElement>("[data-float-nav]")].find(
-    (e) => e.getClientRects().length > 0 && !e.closest("[data-screen-under]"),
-  );
-  if (bar) return Math.max(8, window.innerHeight - bar.getBoundingClientRect().top + 8);
-  const safe = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-bottom")) || 0;
-  return safe + 8;
-}
+const DropdownMenuTrigger=React.forwardRef<React.ComponentRef<typeof DropdownMenuPrimitive.Trigger>,React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Trigger>>(function DropdownMenuTrigger(props,ref){
+  const anchor=React.useContext(MenuAnchor);
+  const bind=React.useCallback((node:HTMLButtonElement|null)=>{if(anchor)anchor.trigger.current=node;assignRef(ref,node);},[anchor?.trigger,ref]);
+  // In-place menus must open after the initial press is released. Otherwise
+  // pointerup can hit the new option over the source and instantly select it.
+  return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" data-menu-source-open={anchor?.open||undefined} {...props} ref={bind}
+    onPointerDown={event=>{props.onPointerDown?.(event);if(anchor&&event.button===0&&!event.ctrlKey)event.preventDefault();}}
+    onClick={event=>{props.onClick?.(event);if(anchor&&!event.defaultPrevented&&!props.disabled&&event.button===0&&!event.ctrlKey)anchor.setOpen(!anchor.open);}}/>;
+});
 
 function DropdownMenuContent({
-  className,
-  sideOffset = 4,
+  className,style,ref,side,align,
+  sideOffset,
   // A menu keeps 8 from the screen's edges (the audit fix plan F4.6; N22).
   collisionPadding,
   children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const container = useOverlayPortalContainer();
+  const anchor=React.useContext(MenuAnchor),orphan=React.useRef<HTMLElement|null>(null),[element,setElement]=React.useState<HTMLDivElement|null>(null);
+  const content=React.useMemo(()=>({current:element}),[element]);
+  const {placement}=useMenuPlacement(anchor?.trigger??orphan,anchor?.open??true,align,side,content);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{setElement(node);assignRef(ref,node);},[ref]);
   return <DropdownMenuPrimitive.Portal container={container}>
     <DropdownMenuPrimitive.Content asChild data-slot="dropdown-menu-content" data-menu-frame
-      sideOffset={sideOffset} collisionPadding={collisionPadding ?? {top:8,left:8,right:8,bottom:bottomRoom()}} {...props}>
+      {...props} ref={bind}
+      side={placement.side} align={placement.align} sideOffset={sideOffset??placement.sideOffset}
+      collisionPadding={collisionPadding??placement.collisionPadding} updatePositionStrategy="always" hideWhenDetached>
       <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="rich-menu-semantics"
-        className={cn("z-50 min-w-40 overflow-hidden rounded-menu outline-none", className)}>
-        <MenuViewport room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport>
+        style={{...placement.style,...style}} className={cn("anchored-menu z-50 min-w-40 overflow-hidden rounded-menu outline-none", className)}>
+        <MenuPlacement.Provider value={{...placement,frame:content}}><MenuViewport limit="var(--menu-available-height, 60dvh)" room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport></MenuPlacement.Provider>
       </Glass>
     </DropdownMenuPrimitive.Content>
   </DropdownMenuPrimitive.Portal>;
@@ -63,14 +78,35 @@ function DropdownMenuContent({
 /** Nested choices need the same native-dialog portal seat as their parent.
  * MenuEntry has no submenu/open-state API, so Radix owns that semantic path;
  * the surface and its optics are the actual SDK Glass. */
-function DropdownMenuSubContent({className,children,sideOffset=4,collisionPadding,...props}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+function DropdownMenuSubContent({className,children,style,ref,alignOffset=0,sideOffset=4,collisionPadding,...props}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
   const container=useOverlayPortalContainer();
+  const placement=React.useContext(MenuPlacement),anchor=React.useContext(SubAnchor),[element,setElement]=React.useState<HTMLDivElement|null>(null);
+  const compact=!!(placement&&anchor&&placement.availableWidth<2*placement.width+sideOffset);
+  const [page,setPage]=React.useState<{sideOffset:number;alignOffset:number;width:number}|null>(null);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{setElement(node);assignRef(ref,node);},[ref]);
+  React.useLayoutEffect(()=>{
+    const parent=placement?.frame.current,source=anchor?.trigger.current,panel=element;
+    if(!compact||!anchor?.open||!parent||!source||!panel){setPage(null);return;}
+    let active=true;
+    const measure=()=>{
+      if(!active)return;const box=parent.getBoundingClientRect(),at=source.getBoundingClientRect(),height=panel.offsetHeight;
+      const y=parent.dataset.side==='top'?box.bottom-height:box.top,rtl=getComputedStyle(source).direction==='rtl';
+      const next={width:parent.offsetWidth,sideOffset:rtl?at.left-box.left-parent.offsetWidth:box.left-at.right,alignOffset:y-at.top};
+      setPage(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);
+    };
+    parent.setAttribute('data-menu-page-away','');measure();const observer=new ResizeObserver(measure);observer.observe(panel);
+    for(const animation of parent.getAnimations())void animation.finished.then(measure,()=>{});
+    return()=>{active=false;observer.disconnect();parent.removeAttribute('data-menu-page-away');requestAnimationFrame(()=>{if(source.isConnected&&parent.dataset.state==='open')source.focus({preventScroll:true});});};
+  },[compact,placement,anchor?.trigger,anchor?.open,element]);
   return <DropdownMenuPrimitive.Portal container={container}>
-    <DropdownMenuPrimitive.SubContent asChild data-slot="dropdown-menu-sub-content" data-menu-frame
-      sideOffset={sideOffset} collisionPadding={collisionPadding??{top:8,left:8,right:8,bottom:bottomRoom()}} {...props}>
+    <DropdownMenuPrimitive.SubContent asChild data-slot="dropdown-menu-sub-content" data-menu-frame data-menu-page={compact||undefined}
+      sideOffset={page?.sideOffset??sideOffset} alignOffset={page?.alignOffset??alignOffset}
+      collisionPadding={collisionPadding??placement?.collisionPadding??8} {...props} ref={bind}>
       <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="submenu-semantics"
-        className={cn("z-50 min-w-40 overflow-hidden rounded-menu outline-none",className)}>
-        <MenuViewport room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport>
+        style={{...placement?.style,...style,...(page?{width:page.width}:{})}} className={cn("anchored-menu z-50 min-w-40 overflow-hidden rounded-menu outline-none",className)}>
+        <MenuViewport limit="var(--menu-available-height, 60dvh)" room="var(--radix-dropdown-menu-content-available-height, 100dvh)">
+          {compact&&<><DropdownMenuItem data-menu-page-back onSelect={event=>{event.preventDefault();anchor?.setOpen(false);}}><IconBack className="size-affordance"/>{gui.back}</DropdownMenuItem><DropdownMenuSeparator/></>}{children}
+        </MenuViewport>
       </Glass>
     </DropdownMenuPrimitive.SubContent>
   </DropdownMenuPrimitive.Portal>;
@@ -199,6 +235,8 @@ export {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuSubContent,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
   DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuCheckboxItem,
@@ -211,5 +249,16 @@ export {
 /** Plain action menus use the SDK controller, morph, focus and spring. Rich
  * checked/grouped/custom-trigger menus retain the explicit compatibility API. */
 export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu({className,...props}, ref) {
-  return <Menu ref={ref} data-slot="app-menu" data-khor-glisse data-glisse-component="menu" className={cn('khor-glisse-menu',className)} {...props}/>;
+  const root=React.useRef<HTMLDivElement|null>(null),trigger=React.useRef<HTMLElement|null>(null),[active,setActive]=React.useState(false);
+  const {placement,refresh}=useMenuPlacement(trigger,active,props.align);
+  React.useEffect(()=>{
+    const button=trigger.current;if(!active||!button)return;
+    const sync=()=>{if(button.getAttribute('aria-expanded')!=='true')setActive(false);};
+    const watch=new MutationObserver(sync);watch.observe(button,{attributes:true,attributeFilter:['aria-expanded']});sync();return()=>watch.disconnect();
+  },[active]);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{root.current=node;trigger.current=node?.querySelector(':scope > button')??null;assignRef(ref,node);},[ref]);
+  return <Menu {...props} ref={bind} data-slot="app-menu" data-khor-glisse data-glisse-component="menu"
+    align={placement.align==='center'?'end':placement.align} style={{...placement.style,...props.style}}
+    onClickCapture={event=>{props.onClickCapture?.(event);if(!event.defaultPrevented&&trigger.current?.contains(event.target as Node)){refresh();setActive(true);}}}
+    className={cn('khor-glisse-menu',className)}/>;
 });

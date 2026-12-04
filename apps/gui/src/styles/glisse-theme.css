@@ -40,6 +40,17 @@
 [data-glass-capsule]>.lg-menu>.lg-button{--lg-control-size:var(--glass-item-h);height:var(--glass-item-h);width:var(--glass-item-w);padding:0;background:transparent;box-shadow:none}
 [data-glass-capsule]>.lg-menu>.lg-button>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
 [data-glass-capsule]>.lg-menu>.lg-button:hover{background:var(--fill)}
+/* One source-relative menu language across SDK actions and rich choices.
+   The original controllers retain focus, dismissal and collision semantics. */
+.anchored-menu{width:var(--menu-width);max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
+[data-menu-source-open]{opacity:0}
+[data-menu-page-away]{visibility:hidden;pointer-events:none}
+.anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
+.khor-glisse-menu>.lg-menu-card{top:var(--menu-bottom-shift,0);width:var(--menu-width);max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.khor-glisse-menu>.lg-menu-card[data-side=top]{top:auto;bottom:var(--menu-top-shift,0)}
+.khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
+@keyframes anchored-menu-enter{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.anchored-menu[data-state=open]{animation:none}}
 /* Use one icon slot consistently: nested labels must not fall back to the
    32px source artwork while adjacent SDK icons are drawn at 20px. */
 [data-landing-strip] [data-rail-item]>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}

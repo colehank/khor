@@ -73,7 +73,9 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   assert.equal(await checked.count(),1,'submenu back key keeps parent menu and task open');
   await page.locator('[data-nested-trigger]').focus();
   await page.keyboard.press('ArrowRight');
-  await page.getByRole('menuitem',{name:'Nested action',exact:true}).click();
+  const nestedAction=page.getByRole('menuitem',{name:'Nested action',exact:true});
+  assert(await nestedAction.evaluate(el=>el===document.activeElement),'keyboard entry focuses the submenu action');
+  await page.keyboard.press('Enter');
   await page.waitForFunction(()=>document.querySelector('[data-nested-value]')?.textContent==='chosen');
   await checked.waitFor({state:'hidden'});
   assert.equal(await native().count(),1,'nested action closes menu without closing task');
@@ -211,6 +213,13 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await touchPage.locator('[data-popup-trigger]').first().tap();
   await touchPage.getByRole('menuitemradio').last().tap();
   assert.equal(await touchPage.locator('[data-popup-trigger]').first().getAttribute('value'),'second','touch candidate remains interactive in native sheet');
+  await touchPage.locator('[data-rich-trigger]').tap();await touchPage.locator('[data-nested-trigger]').focus();await touchPage.keyboard.press('ArrowRight');
+  await touchPage.locator('[data-menu-page-back]:visible').tap();await touchPage.locator('[data-nested-content]').waitFor({state:'hidden'});
+  await touchPage.getByRole('menuitemcheckbox',{name:'Keep selected'}).waitFor({state:'visible'});
+  await touchPage.locator('[data-nested-trigger]').tap();await touchPage.locator('[data-menu-page-back]:visible').waitFor();
+  await touchPage.locator('[data-nested-content]').evaluate(async el=>{await Promise.allSettled(el.getAnimations().map(a=>a.finished));});
+  const subRect=await touchPage.locator('[data-nested-content]').boundingBox();assert(subRect.x>=19&&subRect.x+subRect.width<=371,'Compact submenu stays within the visible phone viewport');
+  await touchPage.getByRole('menuitem',{name:'Nested action',exact:true}).tap();await touchPage.waitForFunction(()=>document.querySelector('[data-nested-value]')?.textContent==='chosen');
   await touchPage.locator('[data-cancel]').tap();
   await touchPage.waitForFunction(()=>!document.querySelector('dialog[open]'));
   await touchPage.locator('[data-content-scope] button').first().tap();

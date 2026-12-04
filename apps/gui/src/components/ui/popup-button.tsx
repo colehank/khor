@@ -35,7 +35,7 @@ function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,
         <IconChevronDown data-setting-trail centred aria-hidden/>
       </Button></DropdownMenuTrigger>
     </div>
-    <DropdownMenuContent data-popup-menu={id} align="end" aria-label={label}
+    <DropdownMenuContent data-popup-menu={id} align={look==="glass"?"start":"end"} aria-label={label}
       className="min-w-(--radix-dropdown-menu-trigger-width) max-w-[calc(100vw-2*var(--gap-in))] font-sans"
       onInteractOutside={event=>{
         // Its closing animation can leave the previous dismiss layer mounted

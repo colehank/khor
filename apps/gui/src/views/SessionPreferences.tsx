@@ -90,7 +90,7 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
         {!effort && !modelBar && !docked && mode && <span data-lab-execution-badge>{mode}</span>}
       </span>
     </Button></DropdownMenuTrigger>
-    <DropdownMenuContent ref={panel} side={docked?'top':'bottom'} align="end" sideOffset={8} data-lab-preferences data-glisse-exception="paged-model-permission-menu" className="min-w-nav-menu composer-lab-menu" onKeyDown={e=>{if(e.key==='ArrowLeft'&&page){e.preventDefault();back();}}}>
+    <DropdownMenuContent ref={panel} side={docked?'top':'bottom'} align="end" data-lab-preferences data-glisse-exception="paged-model-permission-menu" className="min-w-nav-menu composer-lab-menu" onKeyDown={e=>{if(e.key==='ArrowLeft'&&page){e.preventDefault();back();}}}>
       {page && <><DropdownMenuItem data-session-menu-back onSelect={e=>{e.preventDefault();back();}}><IconBack className="size-affordance"/>返回</DropdownMenuItem><DropdownMenuSeparator/></>}
       {page === null ? <>
         {models?.values.length ? <OptionRows option={models} disabled={disabled} agent={agent}/> :

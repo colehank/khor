@@ -1080,6 +1080,11 @@
   --row-action-w: 74px;
   /* The composer's menus and its who panel. */
   --mode-menu-w: 232px;
+  /* Menus share anchors/bounds, while content chooses a regular/wide face. */
+  --menu-width: 280px;
+  --menu-wide: 320px;
+  --menu-edge: var(--gap-in);
+  --branch-control-min: 144px;
   --who-panel-w: 272px;
   --who-label-w: 52px;
   --who-mark: 18px;
@@ -3102,6 +3107,7 @@
 @media (pointer: coarse) {
   :root {
     --hit: var(--touch);
+    --menu-edge: var(--gap-group);
     --tree-row: var(--touch);
     /* **…and the first row with it** (2026-09-29). The row went to
        macOS's compact 38 for a mouse; a finger's target is 44 and a

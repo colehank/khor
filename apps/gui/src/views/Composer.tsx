@@ -19,7 +19,7 @@ import {ConversationGlass, useConversationGlass} from '@/components/Conversation
  * Agent conversations use two rows: the writing or confirmation
  * surface, then the controls. Machine notes keep the inline variant.
  */
-import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
+
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
 import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
@@ -37,6 +37,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSubContent,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { gui } from "@/gen/catalog";
@@ -306,7 +308,7 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
       <Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
         disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list data-glisse-exception="permission-radio-preview" className="w-(--mode-menu-w)">
+    <DropdownMenuContent side="top" align="start" data-chat-mode-list data-glisse-exception="permission-radio-preview" className="w-(--mode-menu-w)">
       <DropdownMenuRadioGroup aria-label="执行权限" value={current} onValueChange={id=>{if(!disabled && id!==current)onPick(id);}}>
         {visibleChoices.map(choice=><DropdownMenuRadioItem key={choice.id} value={choice.id} disabled={disabled || choice.fixed}
           indicator="check" aria-label={choice.name} aria-description={choice.note ?? undefined} data-mode-option={choice.id} data-full-access={permissionSymbol(choice.id)==='full'||undefined} data-mode-fixed={choice.fixed || undefined}
@@ -368,8 +370,6 @@ export function AddSeat({
       <DropdownMenuContent
         side="top"
         align="start"
-        alignOffset={-6}
-        sideOffset={16}
         data-chat-add-menu
         onCloseAutoFocus={(e) => e.preventDefault()}
         className="min-w-nav-menu"
@@ -402,8 +402,8 @@ export function AddSeat({
               <Switch on={o.on} label={o.name} onToggle={o.onToggle} mark={{ "data-chat-option": o.id }} className="-my-3" />
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuPrimitive.Sub key={o.id}>
-              <DropdownMenuPrimitive.SubTrigger
+            <DropdownMenuSub key={o.id}>
+              <DropdownMenuSubTrigger
                 data-chat-option={o.id}
                 data-value={o.current}
                 title={o.note ?? undefined}
@@ -412,7 +412,7 @@ export function AddSeat({
                 <span className="min-w-0 flex-1">{o.name}</span>
                 <span className="text-muted-foreground">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
                 <IconChevronRight className="size-affordance text-muted-foreground" />
-              </DropdownMenuPrimitive.SubTrigger>
+              </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent sideOffset={8} className="min-w-nav-menu">
                   {o.values.map((v, i) => (
                     <div key={v.value}>
@@ -430,7 +430,7 @@ export function AddSeat({
                     </div>
                   ))}
                 </DropdownMenuSubContent>
-            </DropdownMenuPrimitive.Sub>
+            </DropdownMenuSub>
           ),
         )}
       </DropdownMenuContent>

@@ -7,11 +7,13 @@ export function MenuViewport({
   children,
   active,
   room,
+  limit=MENU_TALLEST,
   className
 }: {
   children: ReactNode;
   active?: number;
   room?: CSSProperties['maxHeight'];
+  limit?: CSSProperties['maxHeight'];
   className?: string;
 }) {
   const viewport = useRef<HTMLDivElement>(null),
@@ -50,7 +52,7 @@ export function MenuViewport({
     if (chosen) reveal(chosen);
   }, [active]);
   return <div ref={viewport} data-menu-viewport data-sheet-hold className={cn('min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain', className)} style={{
-    maxHeight: room === undefined ? MENU_TALLEST : `min(${MENU_TALLEST}px, ${typeof room === 'number' ? room + 'px' : room})`
+    maxHeight: room === undefined ? limit : `min(${typeof limit==='number'?limit+'px':limit}, ${typeof room === 'number' ? room + 'px' : room})`
   }} onFocusCapture={e => {
     // Pointer focus must not move the pressed row between touchend and click.
     if (e.target.matches(':focus-visible')) reveal(e.target as HTMLElement);

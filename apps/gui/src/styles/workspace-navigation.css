@@ -13,7 +13,7 @@
   --lg-control-size: var(--glass-btn);
   --lg-field-glass: var(--glass-control-medium-fill);
   --lg-blur: var(--glass-control-medium-blur);
-  height: var(--glass-btn); max-width: 100%; gap: var(--gap-in);
+  height: var(--glass-btn); min-width: min(var(--branch-control-min), 100%); max-width: 100%; gap: var(--gap-in);
   padding-inline: calc((var(--glass-btn) - var(--ctl-glyph)) / 2) var(--gap-row);
 }
 [data-workspace-branch-picker] > [data-control-icon] { width: var(--ctl-glyph); height: var(--ctl-glyph); }

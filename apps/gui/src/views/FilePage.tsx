@@ -231,7 +231,7 @@ function useFileVerbs({
           <IconMore />
         </MoreButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent onCloseAutoFocus={e=>{const action=afterClose.current;afterClose.current=null;if(action){if(action.key==='locate')e.preventDefault();action.run();}}} align="end" side="top" sideOffset={8} data-file-more-menu className="min-w-nav-menu">
+      <DropdownMenuContent onCloseAutoFocus={e=>{const action=afterClose.current;afterClose.current=null;if(action){if(action.key==='locate')e.preventDefault();action.run();}}} align="end" side="top" data-file-more-menu className="min-w-nav-menu">
         {menu.map((m, i) => (
           <Fragment key={m.key}>
             {i > 0 && ["symbols", "history", "blame", "code"].includes(m.key) && !["symbols", "history", "blame", "code"].includes(menu[i-1].key) && <DropdownMenuSeparator />}
