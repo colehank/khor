@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkGlassReadability} from './glass-readability-checks.mjs';
 
 async function edgePixels(page) {
   await page.evaluate(() => {
@@ -102,8 +103,7 @@ export async function checkLiquidGlass(browser, {port, report, engine, widths=[1
           captures:document.querySelector('[data-khor-glass-backdrop]')?.dataset.liquidGlassCaptures};
       });
       assert.equal(rendering.state,'webgl');
-      assert(rendering.fillAlpha<=.22,'A clear writing surface must not retain the dense menu tint: '+rendering.fillAlpha);
-      assert.equal(rendering.blur,0,'The glass centre must remain sharp; scatter belongs only at the rim');
+      assert(rendering.fillAlpha>0&&rendering.fillAlpha<1,'The control material retains a translucent tint');
       assert.deepEqual(rendering.blurredAncestors,[],'An ancestor must not blur the entire writing surface');
       assert.equal(rendering.layers,1,'One material layer, not one layer per streamed chunk');
       assert(rendering.size.every(value=>value>0),'The library presents actual GPU output');
@@ -113,10 +113,31 @@ export async function checkLiquidGlass(browser, {port, report, engine, widths=[1
       const kept = await scroll.evaluate(readingPoint,anchor);
       assert(Math.abs(kept.top-anchor.top)<2,'Material refresh preserves the reading paragraph while the virtualizer measures rows: '+JSON.stringify({anchor,kept,before,after}));
       await page.screenshot({path:path.join(report,name+'.png')});
+      const readability=width===390?await checkGlassReadability(page,{report,name}):undefined;
       const pixelResponse=await edgePixels(page);
+      await page.emulateMedia({reducedMotion:'reduce'});
+      const transitions=await page.locator('[data-session-header] > :is([data-glass-circle],[data-deck-pill]),[data-chat-box]').evaluateAll(elements=>elements.map(el=>getComputedStyle(el).transitionDuration));
+      assert(transitions.every(value=>value.split(',').every(duration=>parseFloat(duration)===0)),'Reduced motion removes material transitions');
+      await page.emulateMedia({reducedMotion:'no-preference'});
       await page.evaluate(()=>window.__reduceGlass(true));
       await page.waitForFunction(()=>!document.querySelector('[data-khor-glass-layer], [data-liquid-glass-backdrop]'));
       assert.equal(await field.inputValue(),'保留这份草稿','Reduced transparency preserves the draft');
+      // Exercise the actual CSS media rule as well as the capture lifecycle.
+      // WebKit has no equivalent per-context reduced-transparency emulation.
+      if(engine==='chromium'){
+        const session=await context.newCDPSession(page);
+        await session.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+        for(const focused of [false,true]){
+          await field.evaluate((el,focused)=>focused?el.focus({preventScroll:true}):el.blur(),focused);
+          await page.waitForTimeout(300);
+          const opaque=await page.locator('[data-session-header] > :is([data-glass-circle],[data-deck-pill]),[data-chat-box]').evaluateAll(elements=>elements.every(el=>{
+            const style=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
+            return ctx.getImageData(0,0,1,1).data[3]===255&&(style.backdropFilter||style.webkitBackdropFilter)==='none';
+          }));
+          assert(opaque,'Reduced transparency keeps every control opaque, including focused input');
+        }
+        await session.send('Emulation.setEmulatedMedia',{features:[]});await session.detach();
+      }
       await page.evaluate(()=>window.__reduceGlass(false));
       await page.waitForFunction(()=>document.querySelector('[data-chat-box][data-khor-glass="webgl"]'));
       assert.equal(await field.inputValue(),'保留这份草稿');
@@ -131,7 +152,7 @@ export async function checkLiquidGlass(browser, {port, report, engine, widths=[1
         assert.equal(await page.locator('[data-chat-box] > [data-khor-glass-layer]').count(),1);
         await page.locator('[data-chat-stop]').click();
       }
-      measurements.push({width,theme,rendering,before,after,anchorDelta:kept.top-anchor.top,pixelResponse});
+      measurements.push({width,theme,rendering,before,after,anchorDelta:kept.top-anchor.top,pixelResponse,readability});
     } catch(error) {
       errors.push(`${name}: ${error.stack??error}`);
       await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});

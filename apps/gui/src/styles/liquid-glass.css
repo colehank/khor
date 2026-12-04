@@ -15,7 +15,7 @@
 [data-khor-glass="webgl"] > [data-khor-glass-layer] { opacity: 1; }
 /* A smooth optical scatter rather than the shader's sparse random frost
    samples, which make high-contrast type look grainy. */
-[data-khor-glass-layer] > canvas { filter: var(--glass-clear-scatter); }
+[data-khor-glass-layer] > canvas { filter: var(--glass-edge-scatter); }
 @media (prefers-reduced-transparency: reduce) {
   [data-khor-glass-layer] { display: none; }
 }

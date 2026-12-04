@@ -961,4 +961,4 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 
 ### 会话液态玻璃（2026-12-04）
 
-完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用已有 `LAB_BUNDLE` 与 `LAB_REPORT`。默认完整检查也运行该组。Chromium / WebKit、宽窄屏与浅深主题验证正式控件的 WebGL 输出、边缘蒙版、草稿增高、刷新材质时阅读视口和位置不变、真实夹具的流式输出、减少透明度切换及 GPU 不可用时释放捕获资源。原生 iPhone / Android 的触摸、键盘与 GPU 帧率，及桌面各系统 WebView 的材质合成另行验收；不把无页面错误当成折射已显示。
+完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用已有 `LAB_BUNDLE` 与 `LAB_REPORT`。默认完整检查也运行该组。Chromium / WebKit、宽窄屏与浅深主题验证正式控件的 WebGL 输出、边缘蒙版、草稿增高、刷新材质时阅读视口和位置不变、真实夹具的流式输出、减少透明度切换及 GPU 不可用时释放捕获资源。中心像素检查使用黑底、白色代码块、密集中文和图片，覆盖聚焦前后；测量正文、次要文字和权限警示与实际背景的合成对比度、背景细节抑制及保留的背景响应。先运行独立背景滤镜对照：不绘制滤镜的无头渲染器明确标记不支持像素验收，其余控件、布局和生命周期检查仍运行。原生 iPhone / Android 的触摸、键盘与 GPU 帧率，及桌面各系统 WebView 的材质合成另行验收；不把无页面错误当成折射已显示。

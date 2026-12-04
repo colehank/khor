@@ -29,13 +29,18 @@
 [data-chat-surface] [data-history-scrollbar]{bottom:var(--chat-composer-room,0rem)}
 [data-chat-surface] [data-history-edge-loading="newer"]{bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}
 [data-chat-surface] :is([data-chat-turn-index],[data-turn-index-empty]){margin-bottom:var(--chat-composer-room,0rem)}
-/* One clear material for navigation and writing. No menu tint or second
-   grey veil: shapes remain visible through the centre of the glass. */
+/* Native, live centre protection; the shared WebGL layer only refracts the
+   perimeter. Focus changes paint, never the input's geometry or scroll. */
 [data-session-header]>:is([data-glass-circle],[data-deck-pill]),
-[data-conversation-composer] [data-chat-box]{background:var(--glass-clear-fill);--glass-blur:var(--glass-clear-blur)}
+[data-conversation-composer] [data-chat-box]{background:var(--glass-control-fill);--glass-blur:var(--glass-control-filter)}
+[data-conversation-composer] [data-chat-box]{transition:background-color var(--dur-240) var(--ease-out),backdrop-filter var(--dur-240) var(--ease-out),-webkit-backdrop-filter var(--dur-240) var(--ease-out)}
+[data-conversation-composer] [data-chat-box]:has([data-composer-text]:focus){background:var(--glass-control-focus-fill);--glass-blur:var(--glass-control-focus-filter)}
 @supports not ((backdrop-filter:blur(0)) or (-webkit-backdrop-filter:blur(0))){
- [data-conversation-composer] [data-chat-box],[data-session-header] [data-deck-pill]{background:var(--glass-menu)}
+ [data-conversation-composer] [data-chat-box],[data-session-header]>:is([data-glass-circle],[data-deck-pill]){--glass-control-fill:var(--glass-menu);--glass-control-focus-fill:var(--glass-menu)}
 }
 @media (prefers-reduced-transparency:reduce){
- [data-conversation-composer] [data-chat-box],[data-session-header]>:is([data-glass-circle],[data-deck-pill]){background:var(--popover);-webkit-backdrop-filter:none;backdrop-filter:none}
+ [data-conversation-composer] [data-chat-box],[data-session-header]>:is([data-glass-circle],[data-deck-pill]){--glass-control-fill:var(--popover);--glass-control-focus-fill:var(--popover);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+@media (prefers-reduced-motion:reduce){
+ [data-conversation-composer] [data-chat-box],[data-session-header]>:is([data-glass-circle],[data-deck-pill]){transition:none}
 }
