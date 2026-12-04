@@ -33,6 +33,6 @@ Counts from `node apps/gui/scripts/glisse-inventory.mjs --json` are static JSX c
 
 Source types, complete unit checks and the integrated source-only browser suites have passed for the integrated core. Actual App navigation/settings/list and session checks are kept in private evidence directories. Browser checks distinguish Chromium, automated WebKit and native device evidence.
 
-Native iPhone Safari iOS27: the user confirms text backing rectangles are gone. A residual optical lattice remains and disappears when the public refraction switch is off. That remains an active blocker for calling this cross-platform visual migration complete.
+Native iPhone Safari iOS27: the text backing rectangles initially appeared gone but the user later reported their return. Both rectangles and an optical lattice remain unresolved. Refraction-off clears the lattice; DITHER-off with refraction retained does not. These remain blockers for calling cross-platform visual acceptance complete.
 
 Final consumer audit adds SDK revision/QR surfaces, key-row add, direct quota-unit SegmentedControl, public CodeButton tint, file preview error/save notices and plain wrapper cleanup. Hidden retained content uses existing show/visible/active booleans to suspend inherited refraction; it preserves DOM, editors and scroll state and does not force refraction on when shown again. The coverage and retained-owner browser checks are included in `glisse-ui`.

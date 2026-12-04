@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import path from 'node:path';
+import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {webkit} from 'playwright-core';
 import {glisseRoot,patchGlisse,upstreamSource} from './glisse-prefilter.mjs';
 const gui=fileURLToPath(new URL('..',import.meta.url));
-const out=process.env.KHOR_GLISSE_PREFILTER_OUT||'/Volumes/disk0/Khor/caches/tmp/glisse-prefilter';
+const out=process.env.KHOR_GLISSE_PREFILTER_OUT||path.join(tmpdir(),'khor-glisse-prefilter');
 mkdirSync(out,{recursive:true});patchGlisse(undefined,true);
 const scratch=mkdtempSync(path.join(out,'install-'));
 try{
@@ -44,10 +45,14 @@ try{for(const dpr of [1,2,3])for(const mode of ['stock','patched']){
   return{width:w,height:h,energy:high/n,mean:total/n};
  };
  await page.waitForTimeout(900);const initial=await page.evaluate(measure);console.log(mode,dpr,initial);await page.screenshot({path:path.join(out,`${mode}-dpr${dpr}-initial.png`)});assert(initial.mean>.1,'drawn rim must actually contain rendered background');
- // Repeated background updates and odd-sized target changes cannot keep stale mip levels.
+ // Background updates and odd-size target changes must refresh the sampled image.
  await page.evaluate(()=>{document.querySelector('[data-glisse-backdrop]').style.color='#ff4040';document.querySelector('[data-probe]').style.width='331px'});
  await page.waitForTimeout(350);const changed=await page.evaluate(measure);assert.equal(changed.width,331*dpr);assert.notEqual(changed.mean,initial.mean);
  await page.evaluate(()=>{document.querySelector('[data-glisse-backdrop]').style.color='white';document.querySelector('[data-probe]').style.width='365px'});await page.waitForTimeout(350);
+ // Cross the resolved/sparse boundary on the same targets, then return.
+ await page.evaluate(()=>document.querySelector('[data-probe]').style.setProperty('--lg-blur','27px'));
+ await page.waitForTimeout(350);const wide=await page.evaluate(measure);assert(wide.mean>.1&&Number.isFinite(wide.energy),'wide-blur fallback keeps a rendered image');
+ await page.evaluate(()=>document.querySelector('[data-probe]').style.setProperty('--lg-blur','6px'));await page.waitForTimeout(350);
  const frameTimes=await page.evaluate(async()=>{const lens=document.querySelector('[data-probe]'),times=[];let previous=performance.now();for(let i=0;i<45;i++)await new Promise(resolve=>requestAnimationFrame(now=>{times.push(now-previous);previous=now;lens.style.top=(30+i%20)+'px';resolve()}));return times.slice(5)});
  const p95=[...frameTimes].sort((a,b)=>a-b)[Math.floor(frameTimes.length*.95)];
  await page.screenshot({path:path.join(out,`${mode}-dpr${dpr}.png`)});assert.deepEqual(errors,[]);
