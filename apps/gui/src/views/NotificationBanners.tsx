@@ -4,6 +4,7 @@ import { nativeFilePreviewActive } from "@/lib/native-file-preview";
 import { useNativeNotifications } from "@/hooks/use-native-notifications";
 import { useWindowFocus } from "@/hooks/use-window-focus";
 import { GlassSurface } from "@/components/GlassSurface";
+import { Button } from "@/components/ui/button";
 import { SessionFace } from "@/components/SessionFace";
 import { IconClose, IconSessions } from "@/components/icons";
 import { gui } from "@/gen/catalog";
@@ -73,8 +74,8 @@ function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionR
         {content?<span className="line-clamp-2 break-words text-callout text-muted-foreground">{content}</span>:null}
       </span>
     </button>
-    {!narrow&&<button type="button" data-notification-dismiss aria-label={gui.close} className="notification-dismiss group min-h-touch min-w-touch flex-none items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      onClick={close}><span aria-hidden className="grid size-ctl-sm place-items-center rounded-full bg-fill text-muted-foreground group-hover:bg-fill-strong group-hover:text-foreground"><IconClose className="size-affordance"/></span></button>}
+    {!narrow&&<Button type="button" size="icon" data-notification-dismiss aria-label={gui.close} className="notification-dismiss flex-none"
+      onClick={close}><IconClose/></Button>}
   </GlassSurface>;
 }
 /** App chrome only: no saved list, no focus grab, and no banner while locked. */
