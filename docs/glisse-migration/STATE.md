@@ -41,3 +41,9 @@ The broader palette gate is not green: after correcting selectors to address acc
 Correction: the prior0a3439e6e default-off policy was an assistant mistake. User intent is balanced material + refraction + SDK motion, with only enhanced rim lighting cancelled. Source and preview must both default on. Previous8-case material evidence belongs to that superseded default-off revision; the corrected default is verified separately.
 
 Corrected-policy verification:8 App cases pass in Chromium/WebKit, light/dark, default-on and explicit Lab-off, retaining6px tint, baseline rim and draft/geometry. Public verification additionally asserts default refraction on. Native visual defects remain separate; no fallback-off default is authorized.
+
+## Current main edge follow-up
+
+User requests the edge appearance from current main7ab124171106 on the new glass. Reuse its ordinary gradient hairline/inset/shadow and selected conic rim, preserving balanced6px/.3675/.42 material, default refraction and SDK motion. The bounded pinned-SDK CSS skin uses existing pseudo-elements without new DOM, observers or drawing loops; SDK rim lighting is zero to avoid a second edge, not to disable bending. Native frosting, lens tint/hover and button press lighting keep their owners. Enhanced Lab edges remain opt-in.
+
+Targeted production composer/business and navigation suites pass in Chromium and WebKit (desktop/touch, native capability fallback, retained editor and scrolling). Sixteen actual-App material/navigation cases pass across light/dark and narrow/wide: rendered masked ordinary and conic selected edges, preserved SDK tint layer, balanced body, default-on/explicit-off refraction and retained draft/geometry. Screenshots inspected. Earlier palette/native visual limitations above remain unresolved.
