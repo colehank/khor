@@ -60,6 +60,29 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     });assert.equal(layout.overlaps.length,0,'Toolbar actions must not cover one another: '+JSON.stringify(layout));assert(layout.location.w>=64,'Address retains meaningful room: '+JSON.stringify(layout));assert(layout.controls.every(r=>r.x>=layout.box.x-1&&r.right<=layout.box.right+1),'Every toolbar target stays inside its pane');
     await page.screenshot({path:path.join(report,`${engine}-${width}-content.png`)});
    }
+   await page.goto(origin+'/app/?scene=workspaces&theme=dark&machines=1');
+   await page.locator('[data-ws-row]:visible').first().click();
+   const navigation=page.locator('[data-workspace-navigation][data-seat="workspace"]:visible');await navigation.waitFor();
+   await navigation.locator('[data-workspace-view="sessions"]').click();
+   await page.locator('[data-ws-sessions-list]:visible').waitFor();
+   await page.evaluate(async()=>{await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished));});
+   const header=await navigation.evaluate(nav=>{
+    const box=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height,center:r.left+r.width/2}};
+    const head=document.querySelector('[data-ws-side-head]'),branch=nav.querySelector('[data-workspace-branch-picker]');
+    const back=[...document.querySelectorAll('[data-ws-list-back],[data-screen-head] [data-back]')].find(el=>el.getClientRects().length);
+    return{gap:parseFloat(getComputedStyle(nav).columnGap),branchGlass:branch.classList.contains('lg-glass'),branch:box(branch),branchIcon:box(branch.querySelector('[data-workspace-branch-icon] svg')),
+     back:box(back),backIcon:box(back.querySelector('svg')),upper:box(head.querySelector('[data-glass-capsule]')),search:box(head.querySelector('[data-search-open]')),
+     lower:box(nav.querySelector('[data-glass-capsule]')),items:[...nav.querySelectorAll('[data-workspace-view]')].map(box),icons:[...nav.querySelectorAll('[data-workspace-view] svg')].map(box)};
+   });
+   assert(header.branchGlass,'The interactive branch picker has one glass surface');
+   assert(Math.abs(header.branch.left-header.back.left)<1,'Branch and Back share their left edge: '+JSON.stringify(header));
+   assert(Math.abs(header.branch.height-header.back.height)<1,'Branch and Back share their control scale');
+   assert(Math.abs(header.branchIcon.center-header.back.center)<1,'Branch glyph shares the Back axis');
+   assert(Math.abs(header.lower.left-header.upper.left)<1&&Math.abs(header.lower.right-header.search.right)<1,'Both toolbar rows share their outside edges: '+JSON.stringify(header));
+   assert(Math.max(...header.items.map(r=>r.width))-Math.min(...header.items.map(r=>r.width))<1,'Destinations have equal seats');
+   assert(header.icons.every(r=>Math.abs(r.width-header.backIcon.width)<1),'Both rows use the same control glyph scale');
+   assert(header.branch.right<=header.lower.left-header.gap+1,'Branch and destinations retain a gap');
+   await page.screenshot({path:path.join(report,`${engine}-${width}-workspace.png`)});
    assert.deepEqual(errors,[]);results.push({engine,width,passed:true});
   }catch(error){results.push({engine,width,passed:false,error:String(error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
   finally{await context.close()}

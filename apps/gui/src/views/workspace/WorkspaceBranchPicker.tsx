@@ -44,6 +44,7 @@ export function WorkspaceBranchPicker({ id, machine, root, branch, reference, bu
   if (notice !== null) choices.push({ value: "status", label: notice, disabled: true });
 
   return <PopupButton
+    look="glass"
     label={gui.git_branch_history}
     leading={<span data-workspace-branch-icon aria-hidden><IconBranch /></span>}
     value={reference ?? ""}

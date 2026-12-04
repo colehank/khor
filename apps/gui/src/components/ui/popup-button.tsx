@@ -12,7 +12,7 @@ export type PopupChoice={
   preview?:ReactNode;
   mark?:Record<string,string|boolean|undefined>;
 };
-type Props={choices:PopupChoice[];label:string;disabled?:boolean;look?:"plain"|"field";
+type Props={choices:PopupChoice[];label:string;disabled?:boolean;look?:"plain"|"field"|"glass";
   actions?:readonly {label:string;run:()=>void}[];leading?:ReactNode;mark?:Record<string,string|boolean|undefined>;className?:string;placeholder?:string;onOpenChange?:(open:boolean)=>void};
 
 function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,look="plain",actions,leading,mark,className,placeholder,onOpenChange}:Props&{values:string[];onPick:(value:string)=>void;multiple?:boolean}) {
@@ -28,7 +28,7 @@ function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,
   return <DropdownMenu modal={false} onOpenChange={onOpenChange}>
     <div data-popup-button={look} className={cn("relative flex min-w-0 items-center",look==="field"?"w-full":"flex-none",className)}>
       <DropdownMenuTrigger asChild><Button ref={trigger} type="button" value={values[0]??""} disabled={disabled} aria-label={`${label}: ${current}`} title={selected[0]?.note}
-        data-popup-trigger data-popup-owner={id} {...mark} size={coarse?"lg":"md"}
+        data-popup-trigger data-popup-owner={id} {...mark} variant={look==="glass"?"glass":"default"} size={look==="glass"?"auto":coarse?"lg":"md"}
         icon={leading??(!multiple?selected[0]?.preview:undefined)}
         className={cn("min-w-0",look==="field"&&"w-full")}>
         <span data-popup-value className={cn("min-w-0 truncate tabular-nums",look==="field"&&"flex-1")}>{current}</span>
@@ -78,7 +78,7 @@ export function PopupButton({value,onPick,...props}:Props&{value:string;onPick:(
   // composite: Select does not expose those contracts, Menu has no radio API.
   const coarse=useCoarse();
   const {choices,label,disabled,look="plain",actions,leading,mark,className,placeholder,onOpenChange}=props;
-  const native=!leading&&!actions?.length&&!onOpenChange&&choices.every(choice=>!choice.preview&&!choice.note&&!choice.short&&!choice.group&&!choice.groupNote&&!choice.mark);
+  const native=look!=="glass"&&!leading&&!actions?.length&&!onOpenChange&&choices.every(choice=>!choice.preview&&!choice.note&&!choice.short&&!choice.group&&!choice.groupNote&&!choice.mark);
   if(native){
     const current=choices.find(choice=>choice.value===value)?.label??placeholder??value;
     const items=choices.map(({value,label,disabled})=>({value,label,disabled}));

@@ -153,7 +153,7 @@ async function inspect(browser, scene, size, data = {}) {
         pill:box(nav.querySelector('[data-glass-capsule]')),
         items:[...nav.querySelectorAll('[data-glass-item]')].map(box)};
     });
-    const oldWidth=await page.addStyleTag({content:'[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > .glass {width:calc(3 * var(--strip-item) + 2 * var(--glass-pad))!important}'});
+    const oldWidth=await page.addStyleTag({content:'[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-glass-capsule] {width:calc(3 * var(--strip-item) + 2 * var(--glass-pad))!important}'});
     const oldEdges=await sessionEdges();
     assert(oldEdges.pill.left-oldEdges.actions.left>1,'The original intrinsic three-slot width reproduces the reported left-edge mismatch');
     await oldWidth.evaluate(el=>el.remove());

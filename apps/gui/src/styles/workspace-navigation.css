@@ -1,5 +1,4 @@
 [data-workspace-navigation] {
-  --ctl-glyph: var(--nav-glyph);
   display: flex; flex: none; align-items: center; gap: var(--gap-in);
   padding-inline: var(--tree-inset) var(--page-inset);
   font-size: var(--text-body); line-height: var(--lh-body);
@@ -10,22 +9,30 @@
 [data-workspace-navigation][data-seat="workspace"] > [data-workspace-branch-icon] { width: var(--glass-btn); }
 [data-workspace-branch-icon] { width: var(--tree-slot); display: grid; place-items: center; flex: none; color: var(--muted-foreground); }
 [data-workspace-branch-icon] svg { width: var(--ctl-glyph); height: var(--ctl-glyph); }
-[data-workspace-branch-picker] > span { padding-inline-start: calc((var(--glass-btn) - var(--ctl-glyph)) / 2); }
+[data-workspace-navigation] .lg-button[data-workspace-branch-picker] {
+  --lg-control-size: var(--glass-btn);
+  --lg-field-glass: var(--glass-control-medium-fill);
+  --lg-blur: var(--glass-control-medium-blur);
+  height: var(--glass-btn); max-width: 100%; gap: var(--gap-in);
+  padding-inline: calc((var(--glass-btn) - var(--ctl-glyph)) / 2) var(--gap-row);
+}
+[data-workspace-branch-picker] > [data-control-icon] { width: var(--ctl-glyph); height: var(--ctl-glyph); }
 [data-workspace-branch-picker] [data-workspace-branch-icon] { width: var(--ctl-glyph); }
 [data-workspace-branch] { flex: 1; min-width: 0; }
+[data-workspace-branch] > [data-popup-button] { max-width: 100%; }
 [data-workspace-branch] > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-[data-workspace-navigation] > .glass {
+[data-workspace-navigation] > [data-glass-capsule] {
   display: grid; grid-auto-flow: column; grid-auto-columns: var(--strip-item);
   align-items: center; justify-items: center;
   padding-inline: var(--glass-pad); flex: none;
 }
-[data-workspace-navigation] > .glass > button { width: var(--strip-item); height: var(--strip-item-h); }
+[data-workspace-navigation] > [data-glass-capsule] > button { width: var(--strip-item); height: var(--strip-item-h); }
 :root[data-narrow] [data-workspace-navigation] { min-height: var(--list-head); padding-bottom: 0; }
 
 /* Three destinations share the span of the head's two actions and Search.
    Keep the span in every view so selecting Sessions never shifts the pill. */
-[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > .glass {
+[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-glass-capsule] {
   width: calc(2 * var(--glass-item-w) + 2 * var(--glass-pad) + var(--gap-in) + var(--glass-btn));
   grid-auto-columns: minmax(0, 1fr);
 }
-[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > .glass > button { width: 100%; }
+[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-glass-capsule] > button { width: 100%; }
