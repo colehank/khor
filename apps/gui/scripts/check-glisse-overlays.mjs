@@ -62,6 +62,15 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   assert.equal(await page.locator('[data-saved]').textContent(),'saved','header submit keeps form association');
   await page.waitForFunction(()=>document.querySelector('[data-open-task]')===document.activeElement);
   assert(await page.locator('[data-open-task]').evaluate(el=>el===document.activeElement),'focus returns to programmatic keyboard opener');
+  await page.locator('[data-open-task]').press('Enter');
+  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Discarded draft');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-task-discard]').waitFor();
+  await page.locator('[data-task-discard] button').last().click();
+  await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  assert.equal(await page.locator('[data-saved]').textContent(),'saved','discard preserves only committed form state');
+  await page.waitForFunction(()=>document.querySelector('[data-open-task]')===document.activeElement,undefined,{timeout:3000});
+
   await page.locator('[data-confirm-trigger]').click();
   await page.locator('[data-confirm]').waitFor();
   await page.locator('[data-confirm-close]').click();
