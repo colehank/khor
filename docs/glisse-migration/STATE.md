@@ -1,6 +1,6 @@
 # State — 2026-12-04
 
-Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, current product source0a3439e6e5c8c5b0400e1eb5fe88c7df869a4474.
+Status: the whole-App **component and motion migration is implemented and ready for Lab review** on `feat/glisse-app`. Cross-platform refraction visual acceptance remains open; this is not a completed release or main merge. Base5818c891a, current product sourcefe4e73c1b2ab7eb74d72bccc619c752cd3ed32dc.
 
 ## Implementation
 
@@ -26,7 +26,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product0a3439e6e through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable productfe4e73c1b through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 
@@ -39,3 +39,5 @@ Direct types,260-token boot consistency and px checks pass. Eight actual App cas
 The broader palette gate is not green: after correcting selectors to address accessible SDK controls instead of optical copies, it reports pre-existing SDK filled-label and focus-colour mapping differences, then times out waiting for a fixture unread marker. Brand/foreground/focus tokens and SDK Button code are unchanged by this material follow-up. No contrast threshold or assertion was weakened; logs are retained as balanced-palette.log. These broader theme/fixture gaps remain follow-up work and are not presented as a passing palette suite.
 
 Correction: the prior0a3439e6e default-off policy was an assistant mistake. User intent is balanced material + refraction + SDK motion, with only enhanced rim lighting cancelled. Source and preview must both default on. Previous8-case material evidence belongs to that superseded default-off revision; the corrected default is verified separately.
+
+Corrected-policy verification:8 App cases pass in Chromium/WebKit, light/dark, default-on and explicit Lab-off, retaining6px tint, baseline rim and draft/geometry. Public verification additionally asserts default refraction on. Native visual defects remain separate; no fallback-off default is authorized.
