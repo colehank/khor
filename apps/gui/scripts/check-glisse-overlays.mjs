@@ -33,12 +33,23 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.keyboard.press('Meta+k');
   assert.equal(await page.locator('[data-shortcut-search]').count(),0,'open native overlay blocks shell search');
   await page.getByRole('textbox',{name:'Name',exact:true}).fill('Draft');
-  await page.locator('[data-popup-trigger]').click();
+  await page.locator('[data-popup-trigger]').first().click();
   const options=page.getByRole('menuitemradio');
   await options.last().waitFor();
   assert(await options.last().evaluate(el=>!!el.closest('dialog[open]')),'rich candidates portal inside native top layer');
   await options.last().click();
-  assert.equal(await page.locator('[data-popup-trigger]').getAttribute('value'),'second');
+  assert.equal(await page.locator('[data-popup-trigger]').first().getAttribute('value'),'second');
+  assert(await page.locator('[data-popup-trigger]').first().evaluate(el=>el.classList.contains('lg-button')),'rich popup trigger is real SDK Button');
+  await page.locator('[data-multi-popup]').click();
+  await page.getByRole('menuitemcheckbox',{name:'Alpha First letter',exact:true}).click();
+  await page.getByRole('menuitemcheckbox',{name:'Beta',exact:true}).click();
+  assert.equal(await page.locator('[data-multi-popup]').getAttribute('aria-expanded'),'true','multiple selection keeps popup open');
+  assert.deepEqual(JSON.parse(await page.locator('[data-popup-readout]').textContent()).multi,['a','b']);
+  assert.equal(await page.getByRole('menuitemcheckbox',{name:'Blocked',exact:true}).getAttribute('data-disabled'),'');
+  await page.getByRole('menuitem',{name:'Open detail action',exact:true}).click();
+  await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-popup-readout]').textContent).popupAction===1);
+  await page.locator('[data-multi-popup]').waitFor({state:'visible'});
+
   await page.locator('[data-rich-trigger]').click();
   const checked=page.getByRole('menuitemcheckbox',{name:'Keep selected'});
   await checked.click();
@@ -136,9 +147,9 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await touchPage.goto(`http://127.0.0.1:${port}/overlay-proof`);
   await touchPage.locator('[data-open-task]').tap();
   await touchPage.locator('dialog.lg-sheet[open]').waitFor();
-  await touchPage.locator('[data-popup-trigger]').tap();
+  await touchPage.locator('[data-popup-trigger]').first().tap();
   await touchPage.getByRole('menuitemradio').last().tap();
-  assert.equal(await touchPage.locator('[data-popup-trigger]').getAttribute('value'),'second','touch candidate remains interactive in native sheet');
+  assert.equal(await touchPage.locator('[data-popup-trigger]').first().getAttribute('value'),'second','touch candidate remains interactive in native sheet');
   await touchPage.locator('[data-cancel]').tap();
   await touchPage.waitForFunction(()=>!document.querySelector('dialog[open]'));
   await touchPage.locator('[data-plain-menu] button').first().tap();

@@ -9,7 +9,7 @@ import {AppMenu,DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMen
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {Button} from '@/components/ui/button';
 import {useShortcuts} from '@/lib/shortcuts';
-import {PopupButton} from '@/components/ui/popup-button';
+import {PopupButton,MultiPopupButton} from '@/components/ui/popup-button';
 
 // Mirrors a kept domain owner's visibility gate. This does not mount the
 // terminal transport or simulate its OSC52 parser.
@@ -31,7 +31,7 @@ function KeptQuestionProbe(){
 }
 
 function Fixture(){
- const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false);
+ const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false),[multi,setMulti]=useState<string[]>([]),[popupAction,setPopupAction]=useState(0);
  const [searchOpen,setSearchOpen]=useState(false);
  useShortcuts({locked:false,go:()=>{},settings:()=>{},me:()=>{},doctor:()=>{},closePage:null,lock:null,find:()=>setSearchOpen(true),import:()=>{},toggleList:null,listFolded:false,order:[]});
  return <main style={{padding:30}}>
@@ -46,6 +46,8 @@ function Fixture(){
    <TaskActions cancel={<Button data-cancel onClick={()=>setTask(false)}>Cancel</Button>} primary={<Button data-save type="submit" form="fixture-form">Save</Button>} dirty={dirty}/>
    <form id="fixture-form" onSubmit={event=>{event.preventDefault();setSaved('saved');setTask(false);}}><label>Name<input aria-label="Name" onChange={()=>setDirty(true)}/></label></form>
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
+   <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>
+   <output data-popup-readout>{JSON.stringify({multi,popupAction})}</output>
    <DropdownMenu><DropdownMenuTrigger asChild><button data-rich-trigger>Rich menu</button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuCheckboxItem checked={checked} onCheckedChange={setChecked} onSelect={event=>event.preventDefault()}>Keep selected</DropdownMenuCheckboxItem></DropdownMenuContent></DropdownMenu>
    <Popover><PopoverTrigger asChild><button data-popover-trigger>Facts</button></PopoverTrigger><PopoverContent><span data-fact>Fact inside modal</span></PopoverContent></Popover>
   </TaskOverlay></Dialog>

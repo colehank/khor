@@ -192,6 +192,11 @@ function DialogContent({
       const event = focusEvent("dialog-close-auto-focus");
       latest.current.onCloseAutoFocus?.(event);
       if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      // A newer nonmodal owner (for example shell search) may already have
+      // focused its input after native close but before the queued close
+      // event. Returning to this older opener must not steal that focus.
+      if (active instanceof HTMLElement && active !== document.body && active !== root && active !== dialog.opener.current && !root?.contains(active) && active.isConnected) return;
       if (dialog.opener.current?.isConnected) dialog.opener.current.focus({preventScroll:true});
     },
     // The host already tracks the keyboard's visible viewport. The native
