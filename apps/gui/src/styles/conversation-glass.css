@@ -9,7 +9,6 @@
   --lg-foreground: var(--foreground);
   --lg-fill: var(--brand-strong);
   --lg-destructive: var(--destructive);
-  --lg-press-stretch: none;
 }
 .conversation-glass {
   position: relative;
@@ -21,23 +20,6 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-}
-[data-session-glass][data-glass-circle] {
-  inline-size: var(--glass-btn);
-  block-size: var(--glass-btn);
-  border-radius: var(--radius-full);
-  padding: 0;
-  flex: none;
-  cursor: default;
-}
-/* The library's press spring owns this button; don't also shrink/fade it. */
-[data-session-glass][data-glass-circle]:active {
-  transform: none;
-  opacity: 1;
-}
-[data-session-glass][data-glass-circle] > svg {
-  width: var(--ctl-glyph);
-  height: var(--ctl-glyph);
 }
 /* Glisse's unlayered position:relative otherwise wins over Tailwind's
    absolute utility and places this button inside the writing row. */

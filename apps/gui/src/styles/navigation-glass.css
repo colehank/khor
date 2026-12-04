@@ -4,7 +4,6 @@
   --lg-rim-shine: var(--glass-rim-shine);
   --lg-foreground: var(--foreground);
   --lg-fill: var(--brand-strong);
-  --lg-press-stretch: none;
 }
 [data-navigation-glass] > [data-navigation-glass-decoration] {
   position: absolute;
@@ -12,21 +11,6 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-}
-[data-navigation-glass][data-glass-circle] {
-  inline-size: var(--glass-btn);
-  block-size: var(--glass-btn);
-  border-radius: var(--radius-full);
-  padding: 0;
-  cursor: default;
-}
-[data-navigation-glass][data-glass-circle] > svg {
-  width: var(--ctl-glyph);
-  height: var(--ctl-glyph);
-}
-[data-navigation-glass][data-glass-circle]:active {
-  transform: none;
-  opacity: 1;
 }
 [data-navigation-glass][data-glass-circle][data-on="true"] {
   --lg-foreground: var(--rail-on-ink);

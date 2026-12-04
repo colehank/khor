@@ -1,0 +1,12 @@
+/* Public Glisse contract. The SDK owns component surfaces, state and
+   springs; Khor supplies its balanced tint, brand and content ink. */
+:root {
+  --lg-glass: var(--glass-control-medium-fill);
+  --lg-blur: var(--glass-control-medium-blur);
+  --lg-rim-shine: var(--glass-rim-shine);
+  --lg-foreground: var(--foreground);
+  --lg-fill: var(--brand-strong);
+  --lg-on: var(--brand-strong);
+  --lg-destructive: var(--glass-control-destructive);
+  --lg-press-stretch: normal;
+}

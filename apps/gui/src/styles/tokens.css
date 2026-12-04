@@ -1022,9 +1022,9 @@
    * ⚠️ 墓碑: for one draft of this round these lived beside the old
    * three as `--control-sm/md/lg`. Two names for one question is the
    * thing the design system was written to end; `ctl-*` is its name. */
-  --ctl-sm: 22px;
-  --ctl-md: 28px;
-  --ctl-lg: 32px;
+  --ctl-sm: 28px;
+  --ctl-md: 32px;
+  --ctl-lg: 40px;
   /* A list or settings row: one line (32) or title over subtitle (48)
    * (`components/ListRow`). */
   --row-1: 32px;
@@ -1125,7 +1125,7 @@
    * window's edge on the 48 row: the blank the owner pointed at.
    * `check-boot` holds the arithmetic in both postures (a finger's lip
    * is at the foot of this file); `check-face` §12 measures it drawn. */
-  --tab-lip: 12px;
+  --tab-lip: 10px;
   /* **38: macOS's compact toolbar** (2026-09-29; 48 from 第十五轮 until
    * then) — Safari's and Finder's with 「使用紧凑布局」, every page ten
    * pixels taller. **Written, not summed** (docs/design-system/
@@ -2865,7 +2865,7 @@
    under a mouse outside the list column, which the list column patched
    back to 36 for itself and nobody else. */
 :root {
-  --glass-btn: 36px;
+  --glass-btn: 32px;
   /* **One glyph size for every glass control** (2026-10-02, the owner:
      「icon在不同的地方大小要一样」 — the landings strip drew 22, the
      machine head 18, VS Code beside it 16). The strip and its 更多, a
@@ -3024,7 +3024,7 @@
 @media (pointer: coarse) {
   :root {
     --slider-knob: 28px;
-    --glass-btn: 44px;
+    --glass-btn: 40px;
     --ctl-glyph: 26px;
     --nav-h: 64px;
     --nav-item: 76px;

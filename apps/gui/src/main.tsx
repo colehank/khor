@@ -6,6 +6,7 @@ import { MenuFace } from "./components/OmniMenu";
 import { Fault } from "./components/Fault";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/glisse-theme.css";
 import { followSystemTheme, mirroredPref, wearTheme } from "./theme";
 import { mirroredLang, speakLang } from "./lang";
 import { followWindowKey } from "./lib/window-key";

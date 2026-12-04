@@ -2,6 +2,7 @@ import {createContext, forwardRef, useContext, type ComponentProps} from 'react'
 import {Glass, Button as GlassButton, type GlassProps} from 'glisse';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
+import {useCoarse} from '@/hooks/use-coarse';
 
 /** Only the floating conversation uses this material. Notes and terminal
  * controls retain their own layout and interaction owners. */
@@ -25,8 +26,9 @@ type CircleProps=ComponentProps<'button'>&{tip?:string|false;tipSide?:'top'|'bot
 export const ConversationGlassCircle=forwardRef<HTMLButtonElement,CircleProps>(function ConversationGlassCircle(
   {children,className,tip,tipSide='bottom',size,...props},ref,
 ){
+  const coarse=useCoarse();
   const words=tip===false?null:tip??props['aria-label'];
-  const button=<GlassButton {...props} ref={ref} data-slot="button" data-glass-circle data-session-glass data-session-glass-material
-    className={cn('grid flex-none place-items-center rounded-full text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',size==='head'?'size-head-ctl':'size-glass-btn',className)}>{children}</GlassButton>;
+  const button=<GlassButton {...props} ref={ref} icon={children} size={size==='head'||coarse?'lg':'md'} data-slot="button" data-khor-glisse data-glass-circle data-session-glass data-session-glass-material
+    className={cn('flex-none',className)}/>;
   return words?<Tooltip><TooltipTrigger asChild>{button}</TooltipTrigger><TooltipContent side={tipSide}>{words}</TooltipContent></Tooltip>:button;
 });

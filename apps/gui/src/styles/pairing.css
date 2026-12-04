@@ -1,5 +1,5 @@
 /* Keep one sheet and one height through all pairing steps. */
-[data-join-sheet][data-slot="dialog-content"][data-task-frame][data-overlay-presentation="dialog"][data-overlay-initial="medium"] {
+[data-join-sheet][data-slot="dialog-content"]:not([data-khor-glisse])[data-task-frame][data-overlay-presentation="dialog"][data-overlay-initial="medium"] {
   height: var(--task-sheet-medium-height, calc(var(--dialog-visible-height) * 0.6));
 }
 [data-join-sheet] > [data-slot="dialog-body"] {
@@ -12,7 +12,7 @@
 [data-narrow] [data-join-sheet] {
   --task-sheet-top: 0;
 }
-[data-narrow] [data-join-sheet][data-detent="full"][data-task-frame][data-overlay-task] {
+[data-narrow] [data-join-sheet][data-detent="full"][data-task-frame]:not([data-khor-glisse])[data-overlay-task] {
   padding-top: calc(var(--safe-top) + var(--gap-row) + var(--grabber-h));
 }
 [data-narrow] [data-join-sheet][data-detent="full"] > [data-sheet-grabber] {
