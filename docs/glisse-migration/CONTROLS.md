@@ -50,3 +50,11 @@ Removed 74 legacy geometry/material class literals in the delegated business-con
 History search snippets are explicit native result rows because a wrapped, potentially many-line search result is not a fixed-height push button. History rail bookmark actions are SDK icon buttons. No permission, backend, selection, cancellation or search-controller behavior changed.
 
 Types and composite Chromium/WebKit desktop/touch checks pass. After merging the integration baseline, complete unit execution stops at the navigation px gate (FloatNav/LandingStrip literal control-width values); that unrelated gate was not weakened. All 45 commands after that gate were run separately and passed. Coordinator/navigation own the token correction and full integration rerun. Detailed candidates and removals are in the private controls artifact directory.
+
+## Token and completion composites
+
+Omnibox uses one actual SDK Glass surface around its native token/literal input controller. Token removal and clear-all are native internal actions on that same surface, avoiding nested glass buttons. Clear-all still removes both text and selected filter tokens. No generic Combobox replaces path-prefix, literal text, chip, Tab-completion or Enter-navigation semantics.
+
+OmniMenu’s rich row surface is actual SDK Glass. Ordinary closed menus unmount it. If the retained native presenter keeps rows while the document is hidden, it switches to a bare layout node and restores the SDK material on visibility return. Rows, click release, refs, scroll viewport and the dormant native presenter protocol are preserved.
+
+`node scripts/check-glisse-omnibox.mjs` (also `KHOR_BROWSER=webkit`) passes desktop/touch: no nested glass, token removal and whole-token Backspace, clear-all/focus retention, IME229, Tab completion versus Enter navigation, row release, Escape, hidden bare menu and unmount.

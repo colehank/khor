@@ -30,7 +30,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MachineAvatar } from "@/components/Avatar";
 import { IconClose, IconSearch } from "@/components/icons";
 import { OmniMenu, useFloatedMenu, type Candidate, type MenuRows, type OmniAxis } from "@/components/OmniMenu";
-import { Button } from "@/components/ui/button";
+import { Glass } from "glisse";
 import { gui } from "@/gen/catalog";
 import { useCoarse } from "@/hooks/use-coarse";
 import { cn } from "@/lib/utils";
@@ -65,36 +65,19 @@ export function OmniChip({
   return (
     <span
       data-chip={candidate.key}
-      // **No vertical padding of its own any more.** The remove inside
-      // it now stands at the finger's floor (tokens.css `--touch`), and
-      // that is what a chip is as tall as: padding on top of it would
-      // only push the box that holds it further past what the tallest
-      // thing in it needs. The chip is a token either way — what
-      // changed is that it is a token you can hit.
+      // Tokens keep one shared surface; their remove action is internal.
       className="flex flex-none items-center gap-1 rounded-sm bg-secondary pr-0.5 pl-1.5 text-callout"
     >
       {candidate.face !== undefined && candidate.face !== null && (
         <MachineAvatar face={candidate.face} className="size-kind-mark" />
       )}
       <span data-chip-label>{candidate.label}</span>
-      <Button
-        size="icon"
-        variant="ghost"
-        data-chip-remove={candidate.key}
-        aria-label={`${gui.remove} ${candidate.label}`}
-        // A floor rather than a size: `cn()` cannot lift `h-ctl-md` off
-        // the icon variant (button.tsx has the measurement), and
-        // `min-*` beats a height without needing to remove it. The
-        // glyph does not grow — the box does, and the ghost wash paints
-        // that box.
-        className="min-h-touch min-w-touch"
-        // The box must not lose focus to the press — where there is a
-        // box. Harmless where there is not.
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onRemove}
-      >
+      <button type="button" data-khor-native="token-action"
+        data-chip-remove={candidate.key} aria-label={`${gui.remove} ${candidate.label}`}
+        className="grid size-glass-btn flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-current focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring active:opacity-60"
+        onPointerDown={event => event.preventDefault()} onClick={onRemove}>
         <IconClose className="size-affordance" />
-      </Button>
+      </button>
     </span>
   );
 }
@@ -295,22 +278,12 @@ export function Omnibox({
 
   return (
     <div ref={strip} className="relative min-w-0 flex-1">
-      <div
+      <Glass
+        data-khor-glisse=""
         data-omnibox
         data-search-field={field ? "" : undefined}
-        className={cn(
-          // The strip is as tall as the floor and no taller: the box
-          // inside it is the thing a finger lands on, so the padding
-          // that used to sit above and below it would now only be
-          // distance between the field's edge and the target — bought
-          // at the cost of every bar this control rides in. Wrapped
-          // chips still have `gap-1` between rows.
-          "flex min-h-touch w-full flex-wrap items-center gap-xxs rounded-sm bg-fill px-2",
-          // The text field's focus ring (components/TextField,
-          // 2026-09-28): 2 px of `ring` flush outside the strip — it was
-          // a half-strength glow here and nothing on the plain box.
-          "focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring",
-        )}
+        className="khor-glisse-control flex min-h-glass-btn w-full flex-wrap items-center gap-xxs px-in focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring"
+        style={{borderRadius:"var(--radius-glass-btn)"}}
         // A click anywhere on the strip lands in the box — the chips do
         // not take focus, so the whole thing behaves as one field.
         onMouseDown={(e) => {
@@ -335,16 +308,10 @@ export function Omnibox({
           aria-label={label}
           placeholder={chips.length === 0 ? label : ""}
           value={query}
-          // **The one target on a browsing landing that is the landing**
-          // — where you are and where you go — and it measured 18 tall,
-          // the height of its own line of text. An `<input>` has no
-          // pseudo-elements to hang a bigger hit area on, so its box is
-          // its target and the box takes the floor (tokens.css
-          // `--touch`). The strip above sheds its padding in exchange,
-          // which is why the bar this rides in grows by four and not by
-          // fourteen.
+          // Native token editing and IME stay on one field, using the
+          // same pointer height as the surrounding SDK search controls.
           className={cn(
-            "min-h-touch min-w-0 flex-1 bg-transparent text-body outline-none",
+            "min-h-glass-btn min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-body outline-none",
             field ? "placeholder:text-tertiary" : "placeholder:text-muted-foreground md:text-callout",
           )}
           onFocus={() => setOpen(true)}
@@ -449,20 +416,21 @@ export function Omnibox({
           <button
             type="button"
             data-search-clear
+            data-khor-native="token-clear"
             aria-label={gui.search_clear}
-            onMouseDown={(e) => e.preventDefault()}
+            onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
               onQuery("");
               for (const k of chosen) onToggle(k);
               box.current?.focus();
             }}
-            className="grid size-6 flex-none place-items-center rounded-full bg-fill-strong text-muted-foreground"
+            className="grid size-glass-btn flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring active:opacity-60"
           >
             <IconClose className="size-affordance" />
           </button>
         )}
         {trail}
-      </div>
+      </Glass>
       {/* **Here only when it is not floating.** The floated one is the
           same component in the app's own small window, put there by
           `useFloatedMenu` above — one menu, two places to draw it. */}
