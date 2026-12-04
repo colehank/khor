@@ -1,4 +1,5 @@
 import {Glass as LiquidGlass} from 'glisse';
+import {GlassSurface} from '@/components/GlassSurface';
 import { readCommitAddress } from '@/lib/content-commit';
 import type { GitCommitSummary } from '@/gen/bindings/GitCommitSummary';
 /** The mobile session's current content owns one bottom deck. The
@@ -182,7 +183,11 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     return()=>{el.removeEventListener('focusin',expand);el.removeEventListener('click',expand);};
   },[el]);
   useEffect(()=>{
-    const modal=()=>[...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
+    const modal=()=>[...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(n=>
+      // SDK optical preparation can retain inert/aria-hidden menu copies;
+      // closed native dialogs also stay mounted. Neither owns Escape.
+      !n.closest('[inert],[aria-hidden="true"],[data-state="closed"]')&&
+      !(n instanceof HTMLDialogElement&&!n.open)&&n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
     const escape=(e:KeyboardEvent)=>{
       if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||modal())return;
       e.preventDefault();onClose();
@@ -198,5 +203,5 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('keydown',terminalEscape,true);document.removeEventListener('keydown',escape);};
   },[onClose]);
-  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><div ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</div></div>;
+  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><GlassSurface ref={setEl} data-detent={detent} data-content-panel data-glisse-component="persistent-content-sheet" data-glisse-exception="native-page-pan-lifecycle" className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</GlassSurface></div>;
 }

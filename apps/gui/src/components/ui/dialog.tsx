@@ -64,8 +64,9 @@ function DialogClose({asChild, onClick, ...props}: React.ComponentProps<typeof D
   }}/>;
 }
 
-// SessionPlaceSheet's persistent terminal deck still has its own controller.
-// Keep this standalone Radix scrim until that deck can adopt the Sheet API.
+// The persistent content deck's native pageSheet pan/lifecycle has no SDK
+// Sheet input API. Its Radix focus owner keeps this scrim; SDK Glass supplies
+// the panel material. Ordinary task sheets use the real SDK Sheet below.
 function DialogOverlay({className, ...props}: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
   return <DialogPrimitive.Overlay data-slot="dialog-overlay" data-scrim onClick={() => {}}
     className={cn("fixed inset-0 z-50 bg-(--sheet-scrim)", className)} {...props}/>;

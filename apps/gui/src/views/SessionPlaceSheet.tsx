@@ -39,6 +39,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useCallback, useState, type ReactNode } from "react";
 
 import { DialogOverlay } from "@/components/ui/dialog";
+import {GlassSurface} from "@/components/GlassSurface";
 import { gui } from "@/gen/catalog";
 import type { SideSeat } from "@/hooks/use-session-side";
 import { SideBody, type SideWho } from "@/views/SessionSide";
@@ -77,6 +78,7 @@ export function SessionPlaceSheet({
             sheet and dialog wears (UX-44 §2), `DialogOverlay`'s own. */}
         <DialogOverlay />
         <DialogPrimitive.Content
+          asChild
           ref={setEl}
           data-place-sheet
           data-detent={detent}
@@ -103,6 +105,7 @@ export function SessionPlaceSheet({
           // once in `app.css` (UX-44 §1).
           className="fixed inset-x-0 bottom-0 z-50 flex flex-col overflow-hidden outline-none"
         >
+          <GlassSurface data-glisse-component="persistent-content-sheet" data-glisse-exception="native-page-pan-lifecycle">
           <DialogPrimitive.Title className="sr-only">{gui.session_side}</DialogPrimitive.Title>
           {/* The grabber's band: where a pull is the sheet's at once. */}
           <div data-place-grab aria-hidden="true" className="flex h-[calc(2*var(--grabber-top)+var(--grabber-h))] flex-none justify-center pt-(--grabber-top)">
@@ -121,6 +124,7 @@ export function SessionPlaceSheet({
               {children}
             </SideBody>
           </div>
+          </GlassSurface>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

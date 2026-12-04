@@ -943,7 +943,7 @@ aside[data-side] {
    (UX-44 §2). A question stays a centred alert, and the wide face's
    dialogs keep `popover` (`ui/dialog`). ⚠️ 墓碑 (UX-37 → UX-44): a form
    sheet wore `popover` grey with a hairline on three sides. */
-:is([data-place-sheet], [data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task]) {
+:is([data-place-sheet]:not([data-khor-glisse]), [data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task]) {
   --card: var(--background);
   --side: var(--background);
   --popover: var(--background);

@@ -1,15 +1,38 @@
 import {useState} from 'react';
+import {Sub,SubTrigger} from '@radix-ui/react-dropdown-menu';
 import {createRoot} from 'react-dom/client';
 import 'glisse/styles.css';
 import '@/styles/tokens.css';
 import '@/styles/app.css';
 import '@/styles/glisse-theme.css';
+import '@/styles/session-content.css';
 import {Dialog,DialogContent,DialogTitle,DialogFooter,DialogTrigger,DialogClose,TaskOverlay,TaskActions} from '@/components/ui/dialog';
-import {AppMenu,DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuCheckboxItem} from '@/components/ui/dropdown-menu';
+import {AppMenu,DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuSubContent,DropdownMenuItem,DropdownMenuCheckboxItem} from '@/components/ui/dropdown-menu';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {Button} from '@/components/ui/button';
 import {useShortcuts} from '@/lib/shortcuts';
 import {PopupButton,MultiPopupButton} from '@/components/ui/popup-button';
+import {ContentScope} from '@/components/ContentScope';
+import {SeatBar,SeatPick} from '@/components/SeatTitle';
+import type {SideSeat} from '@/hooks/use-session-side';
+import type {ContentSource} from '@/hooks/use-content-navigation';
+import {MobileContentSheet} from '@/views/MobileSessionContent';
+import {SessionPlaceSheet} from '@/views/SessionPlaceSheet';
+import {ContentPill} from '@/components/ContentDeck';
+import {TooltipProvider} from '@/components/ui/tooltip';
+
+// Real persistent content owners, without terminal/native-page transports.
+function PersistentContentProbe(){
+ const [mobile,setMobile]=useState(false),[place,setPlace]=useState(false),[seat,onSeat]=useState<SideSeat>('recent'),[source,setSource]=useState<ContentSource>('workspace');
+ return <section data-persistent-probe>
+  <button data-open-mobile-content onClick={()=>setMobile(true)}>Open content deck</button><button data-open-place onClick={()=>setPlace(true)}>Open session side</button>
+  <div data-session-screen data-persistent-host style={{position:'relative',height:600,width:390,maxWidth:'100%'}}>
+   <div data-retained-editor style={{height:140,overflow:'auto'}}><input aria-label="Retained underlying draft" defaultValue="kept"/><p style={{height:400}}>Underlying content</p></div>
+   {mobile&&<MobileContentSheet onClose={()=>setMobile(false)}><input data-mobile-draft aria-label="Content deck draft" defaultValue="kept"/><div className="mobile-content-deck" style={{marginTop:'auto'}}><ContentPill><ContentScope value={source} onChange={setSource} inPill/></ContentPill><output data-mobile-content-source>{source}</output></div></MobileContentSheet>}
+  </div>
+  {place&&<SessionPlaceSheet open onOpenChange={setPlace} seat={seat} onSeat={onSeat} who={{face:null,title:'Session',word:null,kind:'shell',category:null}}><input data-side-find aria-label="Session side draft" defaultValue="kept"/></SessionPlaceSheet>}
+ </section>;
+}
 
 // Mirrors a kept domain owner's visibility gate. This does not mount the
 // terminal transport or simulate its OSC52 parser.
@@ -33,9 +56,13 @@ function KeptQuestionProbe(){
 function Fixture(){
  const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false),[multi,setMulti]=useState<string[]>([]),[popupAction,setPopupAction]=useState(0);
  const [searchOpen,setSearchOpen]=useState(false);
+ const [nested,setNested]=useState('');
+ const [seat,onSeat]=useState<SideSeat>('recent'),[source,setSource]=useState<ContentSource>('workspace');
  useShortcuts({locked:false,go:()=>{},settings:()=>{},me:()=>{},doctor:()=>{},closePage:null,lock:null,find:()=>setSearchOpen(true),import:()=>{},toggleList:null,listFolded:false,order:[]});
  return <main style={{padding:30}}>
   <KeptQuestionProbe/>
+  <PersistentContentProbe/>
+  <section data-remaining-menus><SeatPick.Provider value={{seat,onSeat:next=>{onSeat(next);document.querySelector<HTMLInputElement>('[data-retained-editor] input')?.focus({preventScroll:true});}}}><SeatBar/></SeatPick.Provider><ContentScope value={source} onChange={setSource} inPill/><output data-menu-destinations>{JSON.stringify({seat,source})}</output></section>
   {searchOpen&&<input data-shortcut-search autoFocus aria-label="Shell search" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();setSearchOpen(false);}}}/>}
   <button data-open-task onClick={()=>{setDirty(false);setTask(true);}}>Edit</button>
   <button data-open-selection onClick={()=>setSelection(true)}>Choose</button>
@@ -48,10 +75,11 @@ function Fixture(){
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
    <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>
    <output data-popup-readout>{JSON.stringify({multi,popupAction})}</output>
-   <DropdownMenu><DropdownMenuTrigger asChild><button data-rich-trigger>Rich menu</button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuCheckboxItem checked={checked} onCheckedChange={setChecked} onSelect={event=>event.preventDefault()}>Keep selected</DropdownMenuCheckboxItem></DropdownMenuContent></DropdownMenu>
+   <DropdownMenu><DropdownMenuTrigger asChild><button data-rich-trigger>Rich menu</button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuCheckboxItem checked={checked} onCheckedChange={setChecked} onSelect={event=>event.preventDefault()}>Keep selected</DropdownMenuCheckboxItem><Sub><SubTrigger data-nested-trigger>Nested choices</SubTrigger><DropdownMenuSubContent data-nested-content><DropdownMenuItem onSelect={()=>setNested('chosen')}>Nested action</DropdownMenuItem></DropdownMenuSubContent></Sub></DropdownMenuContent></DropdownMenu>
+   <output data-nested-value>{nested}</output>
    <Popover><PopoverTrigger asChild><button data-popover-trigger>Facts</button></PopoverTrigger><PopoverContent><span data-fact>Fact inside modal</span></PopoverContent></Popover>
   </TaskOverlay></Dialog>
   <Dialog open={selection} onOpenChange={setSelection}><TaskOverlay purpose="selection" data-selection><DialogTitle>Choices</DialogTitle><TaskActions close={<Button onClick={()=>setSelection(false)}>Close choices</Button>}/><input aria-label="Filter"/>{Array.from({length:50},(_,i)=><p key={i}>Candidate {i+1}</p>)}</TaskOverlay></Dialog>
  </main>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+createRoot(document.getElementById('root')!).render(<TooltipProvider><Fixture/></TooltipProvider>);
