@@ -1,6 +1,6 @@
 # State — 2026-12-04
 
-Current implementation: **the HIG/UI/UX hierarchy correction is implemented and in Lab review**, product `008ad21f262bed3f5b5d59b22c970acf3a4fe3f4` on `feat/glisse-app`. The audit baseline was `928a5d98c`, compared with main `7ab124171106`. See [HIG-AUDIT.md](HIG-AUDIT.md) for the findings and correction record. This is a reviewable feature implementation, not a main merge/release or native optical acceptance.
+Current implementation: **the HIG/UI/UX hierarchy correction is implemented and in Lab review**, product `a959cd87c05ce399d6419ccab60c1f793f64a43f` on `feat/glisse-app`. The audit baseline was `928a5d98c`, compared with main `7ab124171106`. See [HIG-AUDIT.md](HIG-AUDIT.md) for the findings and correction record. This is a reviewable feature implementation, not a main merge/release or native optical acceptance.
 
 Ordinary/ghost actions now remain in the content layer: copy, favorite, disclosure, tab-add and composer plus/model/permission have no independent optical surface. Related actions share one real outer Glass; prominent actions retain SDK feedback/loading. Main geometry22/28/32, glass36/44, tab lip12, role-specific icon slots and44px touch targets are restored through a bounded wrapper adapter. Tooltip text uses standard readable material. Balanced tint/6px blur, default refraction and main gradient/conic edges remain.
 
@@ -9,6 +9,13 @@ Content toolbars respond to their own pane width: compact source menu, shared ad
 Source-only verification: unit tests, integrated `glisse-ui`, direct types,260-token boot agreement, px/icons/tokens and pinned prefilter checks passed for the hierarchy implementation. Explicit WebKit overlay checks passed. Actual-App follow-up on immutablec4d4ead8b passed20/22 normal cases (GUI preferences/drafts/attachments, machine/workspace navigation, long-history anchors, streaming Stop/Send); the two pointer-open WebKit focus-to-BODY observations match the existing advisory. Keyboard-open settings passed4/4, navigation/list scrolling4/4 and actual Chromium touch session gesture1/1. These logs preserve the two advisories rather than presenting the suite as universally green. The final008ad21f2 delta only changes the copy offset and adds its regression assertions; its8-case hierarchy gate passed. Balanced material/default-refraction checks passed8 actual-App cases on c4d4ead8b; the copy follow-up does not change material code.
 
 Private evidence lives in `glisse-app-assessment` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`: `hig-copy-red`, `hig-008ad21f2`, `hig-final-app.log`, `hig-final-keyboard.log`, `hig-final-nav.log`, `hig-final-gesture.log`, `hig-final-material.log` and `hig-public-final.log`. Product builds use the clean detached preview checkout. Main and its unrelated uncommitted files remain untouched.
+
+
+## Workspace alignment follow-up
+
+User review requested branch glass and alignment between the workspace's two header rows. Producta959cd87c gives only this standalone navigation picker an explicit glass choice style; ordinary fields retain their roles. Branch glass/back share the left edge, icon axis and36/44 control scale. The lower destination group shares the upper filter/new/search outside edges; its width remains stable across file/history/session views. Toolbar glyphs now use the control scale rather than the bottom-navigation scale. Long references truncate before neighboring controls; the existing reference/history/snapshot controller and SDK feedback remain.
+
+Root cause: workspace-navigation still targeted the legacy `.glass` implementation class after the shared capsule migrated to SDK markup. Those rules now target the existing semantic `data-glass-capsule` contract, including the session-sidebar reuse. The old padded icon wrapper was also offsetting the glyph12px under a mouse and16px on touch; the lower group left edge was8px off the three upper actions. Baseline008ad21f2 fails the added branch-glass gate in all four Chromium widths. The corrected working App passes8 layout cases across both engines and four widths, and the branch/reference/history/snapshot workflow passes4 desktop/touch Chromium/WebKit cases in the light theme. Direct types, workspace navigation/repository-boundary checks and px gate pass. Immutable and public serving evidence is retained in `align-final.log` / `align-public.log`, with screenshots under `align-a959cd87c`.
 
 ## Implementation
 
@@ -34,7 +41,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product008ad21f2 through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable producta959cd87c through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 
