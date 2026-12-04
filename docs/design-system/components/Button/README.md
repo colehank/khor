@@ -1,6 +1,8 @@
 # Button
 
-普通按钮，`fill-strong` 的底、`ink` 的字、`radius-sm` 6 的角。三档高度：`ctl-sm` 22 给密排的行，`ctl-md` 28 是默认，`ctl-lg` 32 只给对话框。指针是手指时热区涨到 `touch` 44，样子不变。
+普通按钮为中性填充、`ink` 文字和完整胶囊圆角。三档可见高度：`ctl-sm` 22 给密排的行，`ctl-md` 28 是默认，`ctl-lg` 32 给任务操作。指针是手指时热区至少 `touch` 44，视觉面与热区分开。
+
+2026-12-04 HIG修订：`ghost` 是无独立材质的操作；用于复制、收藏、展开、标签新建及玻璃容器内的子操作。`default`／`secondary` 是内容层的标准填充按钮。明确的`glass`、`primary`／`filled`与破坏性确认才有SDK独立控制面。原生按钮保留refs、表单、loading与焦点，SDK保留适用组件的材质、spinner和弹簧。共享GlassCapsule只有一个材质所有者，组内GlassItem不创建折射层。
 
 2026-11-17：手机任务顶部的提交按钮统一使用 `Button compactTouch`，可见胶囊为 `ctl-lg` 32，实际按钮热区至少 `touch` 44，外侧留白仍可提交。`TaskOverlay` 的主操作和附件发送共用此呈现；桌面仍用原来的 `ctl-md` 28。可见面跟随普通／品牌变体、禁用与忙碌状态，焦点与按压仍由真实按钮持有。
 

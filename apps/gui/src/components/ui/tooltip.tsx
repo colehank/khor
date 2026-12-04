@@ -15,7 +15,6 @@
 // lit a label.
 import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { GlassSurface } from "@/components/GlassSurface";
 import { useOverlayPortalContainer } from "./overlay-portal";
 
 import { cn } from "@/lib/utils";
@@ -100,24 +99,23 @@ function TooltipContent({
   return (
     <TooltipPrimitive.Portal container={container}>
       <TooltipPrimitive.Content
-        asChild
         ref={attach}
         style={{...style, ...(suppressed ? {visibility:"hidden" as const} : {})}}
         data-slot="tooltip-content"
+        data-standard-material="tooltip"
         sideOffset={sideOffset}
         className={cn(
           // docs/design-system components/Tooltip: as wide as its word
           // (`w-max`, at most 256), caption and radius-sm. Radix owns the
-          // delay/placement; the SDK owns the floating material.
-          "z-50 w-max max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-sm px-in py-xxs text-caption text-balance text-foreground",
+          // delay/placement. Brief text hints use a readable standard surface.
+          "z-50 w-max max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-sm bg-popover shadow-float px-in py-xxs text-caption text-balance text-foreground",
           "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "animate-in fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none",
           className,
         )}
         {...props}
       >
-        <GlassSurface data-glisse-component="tooltip-compat" data-glisse-exception="tooltip-controller"
-          data-glisse-refraction={suppressed ? "off" : undefined}>{children}</GlassSurface>
+        {children}
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   );

@@ -22,9 +22,10 @@ try{for(const engine of ['chromium','webkit']){
   const state=async()=>JSON.parse(await page.locator('[data-readout]').textContent());
   await page.locator('[data-readout]').waitFor();
   const draft=page.getByRole('textbox',{name:'Draft',exact:true});await draft.focus();
-  const send=page.locator('[data-compose-proof] [data-chat-send]');
+  const send=page.locator('[data-compose-proof]').getByRole('button',{name:'发送',exact:true});
   await send.click();assert.equal((await state()).sent,1);assert(await draft.evaluate(el=>document.activeElement===el),'send keeps the editor focused');
-  assert.equal(await send.evaluate(el=>Math.round(el.getBoundingClientRect().height)),mobile?40:32,'legacy hit-floor styles must not override SDK geometry');
+  assert.equal(await send.evaluate(el=>Math.round(el.getBoundingClientRect().height)),mobile?36:32,'composer actions retain the existing inner geometry');
+  assert.equal(await page.locator('[data-compose-proof]').getByRole('button',{name:'添加到对话',exact:true}).evaluate(el=>el.classList.contains('lg-glass')),false,'add is quiet inside the shared composer');
   await page.locator('[data-chat-stop]').click();assert.equal((await state()).stopped,1);
   await page.locator('[data-compose-proof] button').filter({has:page.locator('svg')}).first().click();assert.equal((await state()).added,1);
   assert.equal(await page.locator('[data-busy-proof] button').getAttribute('aria-busy'),'true');

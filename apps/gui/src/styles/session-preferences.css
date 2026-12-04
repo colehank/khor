@@ -1,6 +1,11 @@
-/* Shared SDK Buttons own geometry, material, focus and press response. */
+/* One composer material; its model, permission and add controls are quiet. */
 .composer-lab-trigger{max-width:calc(4 * var(--touch));white-space:nowrap;flex:none}
 .composer-inline-trigger,.composer-lab-trigger.composer-inline-trigger{min-width:0;max-width:calc(4 * var(--touch));flex-shrink:1}
+.composer-inline-trigger{padding-inline:var(--gap-xxs);font-size:var(--text-body);gap:var(--gap-xxs)}
+.composer-inline-trigger>[data-control-icon]{width:var(--kind-mark-glyph);height:var(--kind-mark-glyph)}
+.lab-model-summary{display:flex;min-width:0;align-items:baseline;gap:var(--gap-xxs)}
+.lab-model-summary>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lab-model-summary>[data-lab-effort]{flex:none}
 [data-lab-session-settings-slot]{display:flex;align-items:center;flex:none;align-self:center}
 .composer-lab-menu{max-width:calc(100vw - 2 * var(--gap-row))}
 .composer-lab-menu-value{min-width:0;max-width:calc(3 * var(--touch));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground)}

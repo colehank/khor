@@ -3,7 +3,7 @@ import {useCallback,type ReactNode} from 'react';
 import {NavigationGlass} from '@/components/NavigationGlass';
 import {Toolbar} from 'glisse';
 import {ContentScope} from '@/components/ContentScope';
-import {GlassCircle} from '@/components/Glass';
+import {GlassCircle,GlassItem} from '@/components/Glass';
 import {IconBack,IconClose} from '@/components/icons';
 import {gui} from '@/gen/catalog';
 import type {ContentSource} from '@/hooks/use-content-navigation';
@@ -17,11 +17,18 @@ export function ContentToolbar({kind,source,onSource,children,actions,progress,o
     const locateLanding=kind==='page'?()=>head?.parentElement?.querySelector<HTMLElement>(':scope > [data-content-page-landing]')??null:undefined;
     return band(head,locateLanding);
   },[kind]);
-  const entries:ReactNode[]=[<ContentScope key="scope" value={source} onChange={onSource} segmented/>];
-  const columns=['auto'];
-  if(onBack){entries.push(<GlassCircle key="back" data-content-back aria-label={gui.back} tipSide="top" onClick={onBack}><IconBack/></GlassCircle>);columns.push('auto');}
-  entries.push(<NavigationGlass key="location" decoration bare={bareLocation} data-content-location-layer className="content-location-pill relative">{children}{progress}</NavigationGlass>);columns.push('minmax(0,1fr)');
-  if(actions){entries.push(actions);columns.push('auto');}
-  if(onClose){entries.push(<GlassCircle key="close" data-content-close disabled={pinned} aria-label={gui.close_tab} tipSide="top" onClick={onClose}><IconClose/></GlassCircle>);columns.push('auto');}
-  return <Toolbar ref={bind} data-khor-glisse="content-toolbar" data-band data-content-toolbar={kind} data-content-page-bar={kind==='page'||undefined} className="session-content-location-bar" style={{display:'grid',gridTemplateColumns:columns.join(' ')}} items={entries}/>;
+  const entries:ReactNode[]=[<div key="scope" data-content-toolbar-source>
+    <div data-content-source-wide><ContentScope value={source} onChange={onSource} segmented/></div>
+    <div data-content-source-compact><ContentScope value={source} onChange={onSource}/></div>
+  </div>];
+  entries.push(<NavigationGlass key="location" decoration bare={bareLocation} data-content-location-layer className="content-location-pill relative">
+    {onBack&&<GlassItem data-content-back aria-label={gui.back} tipSide="top" onClick={onBack}><IconBack/></GlassItem>}
+    {children}{progress}
+  </NavigationGlass>);
+  if(actions)entries.push(<div key="actions" data-content-toolbar-actions>{actions}</div>);
+  if(onClose)entries.push(<GlassCircle key="close" data-content-close disabled={pinned} aria-label={gui.close_tab} tipSide="top" onClick={onClose}><IconClose/></GlassCircle>);
+  return <div ref={bind} data-band data-content-toolbar={kind} data-content-page-bar={kind==='page'||undefined}
+    data-toolbar-actions={!!actions||undefined} data-toolbar-close={!!onClose||undefined} className="content-toolbar-frame">
+    <Toolbar data-khor-glisse="content-toolbar" className="session-content-location-bar" items={entries}/>
+  </div>;
 }

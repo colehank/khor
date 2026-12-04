@@ -54,9 +54,9 @@ try{
   await page.setContent('<html data-theme="dark"><body style="margin:0;background:#101010;color:white"><div id="root"></div></body></html>');
   await page.addScriptTag({content:built.outputFiles[0].text});
   await page.waitForFunction(()=>window.fixture);
-  assert(await page.getByRole("button",{name:"Press",exact:true}).evaluate(el=>el.classList.contains("lg-button")));
-  assert.equal(await page.getByRole("button",{name:"Press",exact:true}).getAttribute("data-size"),mobile?"lg":"md");
-  assert.equal(await page.getByRole("button",{name:"Explicit medium",exact:true}).getAttribute("data-size"),"md");
+  assert(await page.getByRole("button",{name:"Press",exact:true}).evaluate(el=>el.hasAttribute('data-khor-action')&&!el.classList.contains('lg-glass')),'ordinary content actions have no optical surface');
+  assert.equal(await page.getByRole("button",{name:"Press",exact:true}).getAttribute("data-control-size"),"default");
+  assert.equal(await page.getByRole("button",{name:"Explicit medium",exact:true}).getAttribute("data-control-size"),"md");
   await page.getByRole("button",{name:"Press",exact:true}).click();
   assert.equal(await page.evaluate(()=>fixture.counts.click),1);
   assert.equal(await page.evaluate(()=>fixture.counts.submit),0,"default action must not submit forms");
@@ -64,7 +64,7 @@ try{
   assert.equal(await page.evaluate(()=>fixture.counts.submit),1);
   assert(await page.getByRole("button",{name:"Disabled",exact:true}).isDisabled());
   assert.equal(await page.getByRole("button",{name:"Loading",exact:true}).getAttribute("aria-busy"),"true");
-  assert.equal(await page.getByRole("button",{name:"Icon",exact:true}).getAttribute("data-icon"),"only");
+  assert.equal(await page.getByRole("button",{name:"Icon",exact:true}).getAttribute("data-icon-only"),"true");
   assert.equal(await page.getByRole("textbox",{name:"Legacy input"}).evaluate(el=>el.parentElement.dataset.size),mobile?"lg":"md");
   await page.evaluate(()=>fixture.focus());
   assert(await page.getByRole("textbox",{name:"Legacy input"}).evaluate(el=>el===document.activeElement));

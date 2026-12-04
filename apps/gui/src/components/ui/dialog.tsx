@@ -298,7 +298,7 @@ function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof Dialog
         children:role === "close" ? <IconClose className="size-icon-mark"/> : role === "back" ? <><IconBack className="size-icon-mark"/>{leading.props.children}</> : leading.props.children,
       })}
     </div>
-    {actions?.primary && <div data-task-action="primary">{React.cloneElement(actions.primary, {variant:"primary", disabled:actions.busy || actions.primary.props.disabled, "aria-busy":actions.busy || actions.primary.props["aria-busy"]})}</div>}
+    {actions?.primary && <div data-task-action="primary">{React.cloneElement(actions.primary, {variant:"primary", compactTouch:true, disabled:actions.busy || actions.primary.props.disabled, "aria-busy":actions.busy || actions.primary.props["aria-busy"]})}</div>}
   </div>;
   return <>
     <DialogContent {...props} scrollable data-task-frame data-task-leading-role={role} data-task-footer={actions?.tools ? "" : undefined} onRequestDismiss={requestDismiss}

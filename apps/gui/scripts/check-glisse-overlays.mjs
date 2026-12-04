@@ -33,7 +33,7 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   assert.equal(await native().count(),1,'task uses real native Glisse Modal');
   await page.locator('[data-task-tooltip-trigger]').hover();
   const help=page.locator('[data-slot="tooltip-content"]:visible');await help.waitFor();
-  assert(await help.evaluate(el=>!!el.closest('dialog[open]')&&!!el.querySelector('[data-app-glass-layer]')),'tooltip keeps its SDK material inside the owning native top layer');
+  assert(await help.evaluate(el=>!!el.closest('dialog[open]')&&el.dataset.standardMaterial==='tooltip'&&!el.querySelector('[data-app-glass-layer]')),'text hints retain their native overlay owner without an optical lens');
   await page.keyboard.press('Escape');await help.waitFor({state:'hidden'});
   assert.equal(await native().count(),1,'tooltip dismissal does not close its task');
   await page.keyboard.press('Meta+k');
@@ -45,7 +45,7 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   assert(await options.last().evaluate(el=>!!el.closest('dialog[open]')),'rich candidates portal inside native top layer');
   await options.last().click();
   assert.equal(await page.locator('[data-popup-trigger]').first().getAttribute('value'),'second');
-  assert(await page.locator('[data-popup-trigger]').first().evaluate(el=>el.classList.contains('lg-button')),'rich popup trigger is real SDK Button');
+  assert(await page.locator('[data-popup-trigger]').first().evaluate(el=>el.hasAttribute('data-khor-action')&&!el.classList.contains('lg-glass')),'rich choices are standard content controls, not independent lenses');
   await page.locator('[data-multi-popup]').click();
   await page.getByRole('menuitemcheckbox',{name:'Alpha First letter',exact:true}).click();
   await page.getByRole('menuitemcheckbox',{name:'Beta',exact:true}).click();

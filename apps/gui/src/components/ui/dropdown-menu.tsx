@@ -210,6 +210,6 @@ export {
 
 /** Plain action menus use the SDK controller, morph, focus and spring. Rich
  * checked/grouped/custom-trigger menus retain the explicit compatibility API. */
-export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu(props, ref) {
-  return <Menu ref={ref} data-slot="app-menu" data-khor-glisse data-glisse-component="menu" {...props}/>;
+export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu({className,...props}, ref) {
+  return <Menu ref={ref} data-slot="app-menu" data-khor-glisse data-glisse-component="menu" className={cn('khor-glisse-menu',className)} {...props}/>;
 });

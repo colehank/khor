@@ -8,5 +8,63 @@
   --lg-fill: var(--brand-strong);
   --lg-on: var(--brand-strong);
   --lg-destructive: var(--glass-control-destructive);
+  --lg-ring: var(--ring);
   --lg-press-stretch: normal;
+}
+
+/* Khor owns layout geometry. This bounded adapter preserves its existing
+   control/target scale while Glisse owns standalone material and springs.
+   Content actions and shared-group children don't register optical lenses. */
+[data-control-icon]{display:inline-grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}
+[data-control-icon]>svg{display:block;width:100%;height:100%}
+.khor-button{position:relative;transition:background-color var(--dur-120) var(--ease-out),color var(--dur-120) var(--ease-out)}
+.khor-button:active:not(:disabled){background-color:var(--fill-strong)}
+.khor-button:disabled{color:var(--tertiary)}
+.khor-button[aria-pressed=true]{color:var(--foreground);background-color:var(--fill-strong)}
+.lg-button[data-khor-button]{--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);font-weight:var(--font-weight-body)}
+.lg-button[data-khor-button][data-control-size=sm]{--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
+.lg-button[data-khor-button][data-control-size=lg]{--lg-control-size:var(--ctl-lg)}
+.lg-button[data-khor-button][data-variant=filled]{color:var(--on-brand)}
+.lg-button[data-glass-circle]{--lg-control-size:var(--glass-btn);--lg-field-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur);height:var(--glass-btn);width:var(--glass-btn);padding:0;flex:none}
+.lg-button[data-glass-circle][data-size-context=head]{height:var(--head-ctl);width:var(--head-ctl)}
+.lg-button[data-khor-button],.lg-button[data-glass-circle],.khor-glisse-menu>.lg-button,[data-landing-strip] .lg-tab,[data-float-nav] .lg-tab{cursor:default}
+[data-glass-circle]>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
+.khor-glass-item{height:var(--glass-item-h);width:var(--glass-item-w);padding:0;color:var(--foreground)}
+.khor-glass-item>svg{width:var(--ctl-glyph);height:var(--ctl-glyph)}
+.khor-glass-item:is([data-on=true],[data-state=open]){color:var(--rail-on-ink);background:var(--fill-strong)}
+[data-glass-capsule][data-size-context=head]>.khor-glass-item{height:var(--head-item-h);width:var(--head-item-w)}
+/* A SDK menu inside a group is a thin action on the existing surface. */
+.khor-glisse-menu>.lg-button{--lg-control-size:var(--glass-btn);--lg-field-glass:var(--glass-control-medium-fill)}
+.khor-glisse-menu>.lg-button>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
+[data-glass-capsule]>.lg-menu{flex:none}
+[data-glass-capsule]>.lg-menu>.lg-button{--lg-control-size:var(--glass-item-h);height:var(--glass-item-h);width:var(--glass-item-w);padding:0;background:transparent;box-shadow:none}
+[data-glass-capsule]>.lg-menu>.lg-button>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
+[data-glass-capsule]>.lg-menu>.lg-button:hover{background:var(--fill)}
+/* Use one icon slot consistently: nested labels must not fall back to the
+   32px source artwork while adjacent SDK icons are drawn at 20px. */
+[data-landing-strip] [data-rail-item]>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
+[data-landing-strip].lg-tab-bar{--lg-tab-height:var(--glass-item-h);--lg-tab-inset:var(--glass-pad)}
+[data-float-nav].lg-tab-bar{--lg-tab-height:calc(var(--nav-h) - 2 * var(--glass-pad));--lg-tab-inset:var(--glass-pad)}
+[data-float-nav] .lg-tab{font-size:var(--text-caption)}
+[data-float-nav] .lg-tab-icon svg{height:var(--nav-glyph);width:var(--nav-glyph)}
+[data-segmented] [data-segment]{display:flex;align-items:center;justify-content:center;gap:var(--gap-xxs)}
+[data-segmented] [data-segment]>svg{height:var(--icon-mark);width:var(--icon-mark);flex:none}
+[data-content-scope-nav] [data-segment]>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
+.composer-icon-action,.lg-button.composer-icon-action{height:var(--composer-item);width:var(--composer-item);min-width:var(--composer-item);padding:0;--lg-control-size:var(--composer-item)}
+.composer-icon-action>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
+
+/* Fields in the content layer use its stable control scale. */
+.lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]){--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body)}
+.lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
+.lg-input:has(>[data-khor-field][data-field-size=lg]),.lg-select:has(>[data-khor-field][data-field-size=lg]){--lg-control-size:var(--ctl-lg)}
+
+@media (pointer:coarse){
+  /* The visible face and the transparent touch target are separate axes. */
+  [data-khor-action]::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,var(--touch));height:max(100%,var(--touch));translate:-50% -50%}
+  .lg-button[data-khor-button]:not([data-compact-primary]){--lg-control-size:var(--touch)}
+  .lg-button[data-khor-button][data-compact-primary]{--lg-control-size:var(--ctl-lg)}
+  .lg-button[data-khor-button][data-compact-primary]::before{content:"";position:absolute;left:50%;top:50%;width:max(100%,var(--touch));height:var(--touch);translate:-50% -50%}
+  .khor-button[data-popup-trigger]{min-height:var(--touch)}
+  :is(.lg-dialog-actions,[data-slot=dialog-footer]) [data-khor-action]{min-height:var(--touch)}
+  .lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]){--lg-control-size:var(--touch)}
 }

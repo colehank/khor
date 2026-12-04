@@ -26,7 +26,6 @@ import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/com
 import { arc, ARC0, SPAN } from "@/components/Face";
 import { Switch } from "@/components/settings/Switch";
 import { Button } from "@/components/ui/button";
-import { useCoarse } from "@/hooks/use-coarse";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -166,7 +165,6 @@ export function Tip({ label, children }: { label: string; children: ReactNode })
 
 /** ＋ as a plain glyph button (the menu or the picker hangs off it). */
 export function PlusSeat(props: React.ComponentProps<"button">) {
-  const coarse = useCoarse();
   return (
     <Button
       type="button"
@@ -174,9 +172,9 @@ export function PlusSeat(props: React.ComponentProps<"button">) {
       aria-label={gui.chat_add}
       {...props}
       data-glass-hit
-      size={coarse ? "lg" : "md"}
+      variant="ghost" size="auto" data-composer-action
       icon={<IconPlus />}
-      className={cn("flex-none", props.className)}
+      className={cn("composer-icon-action flex-none text-foreground", props.className)}
     />
   );
 }
@@ -196,7 +194,6 @@ export function SendSeat({
       takes the focus, as a button does, and the keyboard goes down. */
   keepFocus?: boolean;
 }) {
-  const coarse = useCoarse();
   return (
     <Button
       type="button"
@@ -208,9 +205,9 @@ export function SendSeat({
       onClick={onSend}
       loading={busy}
       variant="primary"
-      size={coarse ? "lg" : "md"}
+      size="auto" data-composer-action
       icon={<IconChevronUp />}
-      className="flex-none"
+      className="composer-icon-action flex-none"
     />
   );
 }
@@ -219,7 +216,6 @@ export function SendSeat({
     on a round button, no word (the name is the tooltip's and a screen
     reader's). */
 export function StopSeat({ onStop, tip }: { onStop: () => void; tip: boolean }) {
-  const coarse = useCoarse();
   const button = (
     <Button
       type="button"
@@ -227,9 +223,9 @@ export function StopSeat({ onStop, tip }: { onStop: () => void; tip: boolean }) 
       data-chat-stop
       aria-label={gui.chat_stop}
       onClick={onStop}
-      size={coarse ? "lg" : "md"}
+      size="auto" variant="secondary" data-composer-action
       icon={<span aria-hidden className="size-[calc(var(--composer-item)/3)] rounded-(--stop-corner) bg-current" />}
-      className="flex-none"
+      className="composer-icon-action flex-none"
     />
   );
   return tip ? (
@@ -289,8 +285,6 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
   onPick?: (id: string) => void;
   disabled?: boolean;
 }) {
-  const ink = permissionSymbol(current) === "full" ? "text-destructive" : "text-muted-foreground";
-  const label = <PermissionLabel mode={current} compact>{word}</PermissionLabel>;
   const triggerClass = "composer-inline-trigger min-w-0";
   const triggerIcon = <IconPermission symbol={permissionSymbol(current)}/>;
   const tint = permissionSymbol(current) === "full" ? "var(--destructive)" : undefined;
@@ -299,17 +293,17 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
     if (currentNote) return (
       <Popover>
         <PopoverTrigger asChild>
-          <Button data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
+          <Button variant="ghost" data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
         </PopoverTrigger>
         <PopoverContent align="start" side="top" aria-label={word} className="text-callout">{currentNote}</PopoverContent>
       </Popover>
     );
-    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-callout", ink)}>{label}</span>;
+    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
   }
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
+      <Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
         disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list data-glisse-exception="permission-radio-preview" className="w-(--mode-menu-w)">
@@ -540,7 +534,6 @@ function whoRows(who: Who) {
  * seat's tooltip. No cost anywhere in the composer (「右边不写美元」).
  */
 export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
-  const coarse = useCoarse();
   const [open, setOpen] = useState(false);
   const pct = who.usage ? Math.round((who.usage.used / who.usage.size) * 100) : null;
   const rows = whoRows(who);
@@ -555,9 +548,9 @@ export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
       data-usage-used={who.usage?.used}
       data-usage-size={who.usage?.size}
       aria-label={pct === null ? gui.chat_who : `${gui.chat_who}: ${gui.chat_context(String(pct))}`}
-      size={coarse ? "lg" : "md"}
+      size="auto" variant="ghost" data-composer-action
       icon={pct === null ? <who.Mark /> : <CtxDial pct={pct} />}
-      className="flex-none text-muted-foreground"
+      className="composer-icon-action flex-none text-muted-foreground"
     />
   );
   return (

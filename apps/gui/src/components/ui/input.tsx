@@ -35,6 +35,8 @@ function fieldProps({ className, onChange, onInput, onValueChange, clearable, va
     clearable: !onChange && (clearable ?? true),
     "data-slot": "input",
     "data-khor-glisse": "",
+    "data-khor-field": "",
+    "data-field-size": typeof size==='string'?size:undefined,
     className: cn("khor-glisse-control w-full min-w-0", className),
   };
 }

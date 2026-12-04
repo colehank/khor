@@ -1,5 +1,6 @@
 import { forwardRef, type ComponentProps, type ReactElement } from "react";
-import { Button as GlisseButton, Toolbar as GlisseToolbar } from "glisse";
+import { Glass, Button as GlisseButton } from "glisse";
+import {Button, type ButtonProps} from '@/components/ui/button';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCoarse } from "@/hooks/use-coarse";
@@ -20,30 +21,23 @@ export const GlassCircle = forwardRef<HTMLButtonElement, GlassButtonProps & Size
 ) {
   const coarse = useCoarse();
   return tipped(<GlisseButton ref={ref} type={type} data-slot="button" data-glass-circle data-khor-glisse=""
-    data-size-context={size} size={coarse ? "lg" : "md"} icon={children}
+    data-size-context={size} size={coarse ? "lg" : "md"} icon={<span data-control-icon>{children}</span>}
     className={cn("khor-glisse-control flex-none", className)} {...props} />,
     tip, props["aria-label"], tipSide);
 });
 
-/** Descriptor groups use one SDK glass capsule with native toolbar motion. */
-export const GlassToolbar = forwardRef<HTMLDivElement, ComponentProps<typeof GlisseToolbar>>(function GlassToolbar({className,...props},ref) {
-  return <GlisseToolbar ref={ref} data-khor-glisse="" className={cn("khor-glisse-control flex-none",className)} {...props}/>;
-});
-
 /** Complex children keep their actual refs, triggers and native event payloads.
- * SDK custom toolbar slots compose their individual SDK controls. */
+ * One SDK surface owns the material; its children are ordinary group actions.
+ * Toolbar custom slots don't create a shared material, so they aren't a group. */
 export function GlassCapsule({ className, size, children, ...props }: ComponentProps<"div"> & Size) {
-  return <GlassToolbar data-glass-capsule data-size-context={size} className={className}
-    items={[<div className="flex min-w-0 items-center gap-xxs">{children}</div>]} {...props}/>;
+  return <Glass data-khor-glisse="control-group" data-glass-capsule data-size-context={size}
+    className={cn("khor-glisse-control flex flex-none items-center rounded-full px-glass-pad",size==='head'?"h-head-ctl":"h-glass-btn",className)} {...props}>{children}</Glass>;
 }
 
-export const GlassItem = forwardRef<HTMLButtonElement, GlassButtonProps & { on?: boolean } & Tip>(
+export const GlassItem = forwardRef<HTMLButtonElement, ButtonProps & { on?: boolean } & Tip>(
   function GlassItem({ className, type = "button", on, tip, tipSide, children, ...props }, ref) {
-    const coarse = useCoarse();
-    const text = typeof children === "string" || typeof children === "number";
-    return tipped(<GlisseButton ref={ref} type={type} data-slot="button" data-glass-item data-khor-glisse=""
-      data-on={on || undefined} aria-pressed={on} tint={on ? "var(--rail-on-ink)" : undefined}
-      icon={text ? undefined : children} size={coarse ? "lg" : "md"} className={cn("khor-glisse-control flex-none", className)}
-      {...props}>{text ? children : undefined}</GlisseButton>,tip,props["aria-label"],tipSide);
+    return tipped(<Button ref={ref} type={type} data-glass-item variant="ghost" size="auto"
+      data-on={on || undefined} aria-pressed={on}
+      className={cn("khor-glass-item flex-none",className)} {...props}>{children}</Button>,tip,props["aria-label"],tipSide);
   },
 );

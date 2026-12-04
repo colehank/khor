@@ -2,10 +2,12 @@
 
 Counts from `node apps/gui/scripts/glisse-inventory.mjs --json` are static JSX call sites, not visible widgets. Shared facades render real SDK components. Presence of an unused export is not treated as adoption. Detailed interface gaps and focused evidence are in CONTROLS.md, NAVIGATION.md, OVERLAYS.md and WEBKIT.md.
 
+Lab review correction: component coverage is an inventory, not a design target or visual acceptance. [HIG-AUDIT.md](HIG-AUDIT.md) records overuse of individual glass Buttons, missing shared Toolbar groups and size/layout regressions. Applicable components must be selected by interaction and material role; a plain content action or a button inside shared glass does not need an independent optical surface.
+
 | SDK family | Production use / ownership |
 | --- | --- |
 | Glass | Compound address fields, rich completion surfaces, attachment previews, domain overlays and app backing. Foreground/editor ownership stays outside the backing where needed. |
-| Button | Shared App/AI action facades, circles/items, composer send/stop/plus, menus and confirmation actions. SDK owns press/stretch/loading/width transitions. |
+| Button | SDK owns standalone glass circles, prominent/filled and destructive confirmation controls, with its press/loading/motion. App/AI content actions, copy/favorite/disclosure/tab-add and composer add/model/permission use quiet native controls. Shared groups have one SDK Glass and native children, preserving trigger refs/form behavior. |
 | Input / SearchField | Forms and actual list/content/import/code/terminal searches; native refs, IME and validation retained. SDK owns field material and supported clearing. |
 | Switch / Checkbox | Settings and agent boolean questions; delete/remove preferences. SDK owns checked/drag feedback. |
 | Slider / Stepper | Settings ranges and ordered numeric-choice configuration, including nonnumeric off endpoints. SDK owns range/step interaction. |
@@ -23,7 +25,7 @@ Counts from `node apps/gui/scripts/glisse-inventory.mjs --json` are static JSX c
 
 - Rich entity/result/file-tree/machine rows, inline prose links, disclosure rows, turn rail navigation, document thumbnails and data-table cells remain semantic content interactions. A fixed-height glass push button is not an equivalent list/table renderer.
 - OS file/color pickers, native Sequoia transparent-window material, browser native selection and content engines remain their existing owners.
-- Glisse has no Textarea, Tooltip, Popover, Accordion, Table or date picker. Existing controllers remain; actual Glass supplies floating surfaces where appropriate. Tooltips now use the common Glass backing, preserve native-page suppression and portal into their owning native overlay.
+- Glisse has no Textarea, Tooltip, Popover, Accordion, Table or date picker. Existing controllers remain; actual Glass supplies floating surfaces where appropriate. Brief text tooltips use a standard readable surface, preserve native-page suppression and portal into their owning native overlay without registering another optical lens.
 - Closable/unsaved/frozen-width/reordered tabs, tokenized omnibox editing, terminal repeat keys, swipe rows and the held session switcher retain domain gestures. Ordinary SDK controls do not receive duplicate old press transforms.
 - SessionPlaceSheet and MobileContentSheet remain persistent content/native-view positioning and pan owners; SDK modal sheets are used for task panels. Replacing these owners would change mounted content and native viewport lifetimes.
 - The path-shaped switcher fan bond and morphing notice island use arbitrary clip paths. The SDK's rounded-rectangle optical shape does not represent that geometry. Their established gesture/shape rendering is an explicit exception; replacing only its backing would misrepresent its rim.

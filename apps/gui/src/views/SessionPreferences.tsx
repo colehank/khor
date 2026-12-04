@@ -83,7 +83,7 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
   },[page,open]);
   const summary=shortModel(models?.values.find(v=>v.value===models.current)?.name ?? model);
   const menu=<DropdownMenu open={open} onOpenChange={value=>{if(value){restore.current=null;setPage(null);}onOpen(value);}}>
-    <DropdownMenuTrigger asChild><Button data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
+    <DropdownMenuTrigger asChild><Button variant="ghost" data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
       aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger${docked?' composer-inline-trigger':''}`} icon={!docked?<IconChevronDown/>:undefined}>
       <span className="lab-model-summary"><span>{summary}</span>
         {effort && <span data-lab-effort className="text-muted-foreground">{effort}</span>}

@@ -1,0 +1,57 @@
+// Actual App design regression check. Use a frontend Lab, never a live host.
+import assert from 'node:assert/strict';
+import {mkdir,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {chromium,webkit} from 'playwright-core';
+const origin=process.env.LAB_ORIGIN??'http://127.0.0.1:23918';
+assert(['127.0.0.1','localhost'].includes(new URL(origin).hostname),'Use an isolated loopback frontend Lab');
+const report=process.env.LAB_REPORT??'/Volumes/disk0/Khor/caches/tmp/glisse-hierarchy';await mkdir(report,{recursive:true});
+const results=[];
+for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
+ if(process.env.ENGINE&&process.env.ENGINE!==engine)continue;
+ const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
+ try{for(const width of [390,760,980,1280]){
+  const context=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  try{
+   await page.goto(origin+'/app/?scene=gui&theme=dark&items=3&machines=3');
+   await page.locator('[data-chat-input]:visible').waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__' in window),'Only run against frontend Lab');
+   const editor=page.locator('[data-chat-input]:visible');await editor.fill('保留草稿与编辑位置');
+   for(const selector of ['[data-message-copy]','[data-chat-mode-menu]','[data-lab-dock-settings]','[data-chat-box] [data-glass-hit]','[data-tab-new]']){
+    const nodes=page.locator(selector+':visible');for(const node of await nodes.all())assert(await node.evaluate(el=>!el.classList.contains('lg-glass')&&getComputedStyle(el).backdropFilter==='none'),selector+' is a quiet action, not another optical surface');
+   }
+   for(const cap of await page.locator('[data-glass-capsule]:visible').all()){
+    assert(await cap.evaluate(el=>el.classList.contains('lg-glass')),'A shared capsule has one real outer material');
+    assert.equal(await cap.locator(':scope > .lg-glass').count(),0,'Group children have no independent glass surfaces');
+   }
+   const copy=page.locator('[data-message-copy]:visible').last();
+   assert.equal(Math.round((await copy.locator('svg').first().boundingBox()).width),16,'Copy remains an inline mark');
+   if(width===390){
+    const back=page.locator('[data-session-header] [data-glass-circle]:visible').first();assert.equal(Math.round((await back.boundingBox()).height),44,'Session back restores the terminal touch geometry');
+    const hit=await copy.evaluate(el=>getComputedStyle(el,'::after').height);assert(parseFloat(hit)>=44,'Small visible actions keep a 44px touch target');
+   }else{
+    const icon=page.locator('[data-landing-strip] [data-rail-item]>svg').first();assert.equal(Math.round((await icon.boundingBox()).width),22,'Navigation glyph uses Khor optical scale');
+    assert.equal(parseFloat(await page.locator('html').evaluate(el=>getComputedStyle(el).getPropertyValue('--glass-btn'))),36,'Desktop glass geometry is stable');
+   }
+   await page.locator('[data-chat-mode-menu]:visible').click();await page.locator('[data-chat-mode-list]:visible').waitFor();await page.keyboard.press('Escape');assert.equal(await editor.inputValue(),'保留草稿与编辑位置');
+   await page.screenshot({path:path.join(report,`${engine}-${width}-gui.png`)});
+   if(width!==390){
+    await page.goto(origin+'/app/?scene=content&theme=dark&items=3&machines=3');const bar=page.locator('[data-content-toolbar]:visible');await bar.waitFor();await page.locator('.cm-line:visible').first().waitFor();await page.waitForTimeout(250);
+    const layout=await bar.evaluate(root=>{
+     const live=e=>e.getClientRects().length&&!e.closest('[aria-hidden="true"],[inert],.lg-drawn');
+     const rect=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}};
+     const controls=[...root.querySelectorAll('button')].filter(live),box=rect(root),overlaps=[];
+     for(let a=0;a<controls.length;a++)for(let b=a+1;b<controls.length;b++){
+      const x=rect(controls[a]),y=rect(controls[b]);if(Math.min(x.right,y.right)-Math.max(x.x,y.x)>1&&Math.min(x.bottom,y.bottom)-Math.max(x.y,y.y)>1)overlaps.push([controls[a].getAttribute('aria-label'),controls[b].getAttribute('aria-label')]);
+     }
+     const location=root.querySelector('[data-content-location-layer]');return{box,location:rect(location),overlaps,controls:controls.map(e=>({label:e.getAttribute('aria-label'),...rect(e)}))};
+    });assert.equal(layout.overlaps.length,0,'Toolbar actions must not cover one another: '+JSON.stringify(layout));assert(layout.location.w>=64,'Address retains meaningful room: '+JSON.stringify(layout));assert(layout.controls.every(r=>r.x>=layout.box.x-1&&r.right<=layout.box.right+1),'Every toolbar target stays inside its pane');
+    await page.screenshot({path:path.join(report,`${engine}-${width}-content.png`)});
+   }
+   assert.deepEqual(errors,[]);results.push({engine,width,passed:true});
+  }catch(error){results.push({engine,width,passed:false,error:String(error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
+  finally{await context.close()}
+ }}finally{await browser.close()}
+}
+await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));for(const result of results)console.log(JSON.stringify(result));
+assert(results.every(r=>r.passed),'Glass hierarchy/geometry failures; see '+report);

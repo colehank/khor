@@ -28,7 +28,7 @@ export const ConversationGlassCircle=forwardRef<HTMLButtonElement,CircleProps>(f
 ){
   const coarse=useCoarse();
   const words=tip===false?null:tip??props['aria-label'];
-  const button=<GlassButton {...props} ref={ref} icon={children} size={size==='head'||coarse?'lg':'md'} data-slot="button" data-khor-glisse data-glass-circle data-session-glass data-session-glass-material
+  const button=<GlassButton {...props} ref={ref} icon={<span data-control-icon>{children}</span>} size={size==='head'||coarse?'lg':'md'} data-size-context={size} data-slot="button" data-khor-glisse data-glass-circle data-session-glass data-session-glass-material
     className={cn('flex-none',className)}/>;
   return words?<Tooltip><TooltipTrigger asChild>{button}</TooltipTrigger><TooltipContent side={tipSide}>{words}</TooltipContent></Tooltip>:button;
 });
