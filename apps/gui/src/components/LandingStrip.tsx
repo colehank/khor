@@ -22,7 +22,7 @@
  */
 import { useRef, type ReactNode } from "react";
 
-import { GlassCircle } from "@/components/Glass";
+import {NavigationGlass,NavigationGlassCircle} from '@/components/NavigationGlass';
 import { IconMore } from "@/components/icons";
 import {NavigationOverflow} from "@/components/NavigationOverflow";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -105,11 +105,11 @@ export function LandingStrip({
     // circle's column below. The phone's bar keeps all five in one
     // (`FloatNav`). ⚠️ 墓碑 (UX-19): 更多 as the capsule's fifth seat.
     <div data-landing-pair className="flex min-w-0 flex-1 items-center gap-in">
-      <nav
+      <NavigationGlass
         ref={strip}
         data-landing-strip
         aria-label={gui.nav}
-        className="glass flex h-strip-h min-w-0 flex-1 items-center justify-between rounded-full px-glass-pad"
+        className="flex h-strip-h min-w-0 flex-1 items-center justify-between rounded-full px-glass-pad"
       >
         {seats.map((s) => (
           <Seat key={s.key} label={s.name} on={active === s.key} mark={{ "data-landing": s.key }} onClick={() => onGo(s.key)}>
@@ -121,14 +121,14 @@ export function LandingStrip({
             )}
           </Seat>
         ))}
-      </nav>
-      <NavigationOverflow seats={more} onGo={onGo} onMore={onMore} onMe={onMe}><GlassCircle
+      </NavigationGlass>
+      <NavigationOverflow seats={more} onGo={onGo} onMore={onMore} onMe={onMe}><NavigationGlassCircle
         data-rail-item data-rail-more data-on={moreOn}
         aria-label={gui.rail_more} aria-current={moreOn ? "page" : undefined}
         className={cn("data-[state=open]:glass-sel",moreOn && "glass-sel text-[var(--rail-on-ink)]")}
       >
         <IconMore />
-      </GlassCircle></NavigationOverflow>
+      </NavigationGlassCircle></NavigationOverflow>
     </div>
   );
 }

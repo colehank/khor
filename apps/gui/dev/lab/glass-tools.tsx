@@ -21,7 +21,7 @@ function GlassTools(){
     const frames=new Set<number>();
     const nextFrame=(run:()=>void)=>{const frame=requestAnimationFrame(()=>{frames.delete(frame);run()});frames.add(frame)};
     const apply=()=>{
-      for(const surface of document.querySelectorAll<HTMLElement>('[data-session-glass-material]')){
+      for(const surface of document.querySelectorAll<HTMLElement>('[data-session-glass-material],[data-navigation-glass-material]')){
         if(surface.closest('[inert]'))continue;
         if(surface.dataset.labGlassMaterial===value&&surface.dataset.labGlassEdge===edge)continue;
         surface.dataset.labGlassMaterial=value;
