@@ -1,15 +1,22 @@
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import 'glisse/styles.css';
+import '@/styles/tokens.css';
+import '@/styles/app.css';
+import '@/styles/glisse-theme.css';
 import {Dialog,DialogContent,DialogTitle,DialogFooter,DialogTrigger,DialogClose,TaskOverlay,TaskActions} from '@/components/ui/dialog';
 import {AppMenu,DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuCheckboxItem} from '@/components/ui/dropdown-menu';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {Button} from '@/components/ui/button';
+import {useShortcuts} from '@/lib/shortcuts';
 import {PopupButton} from '@/components/ui/popup-button';
 
 function Fixture(){
  const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false);
+ const [searchOpen,setSearchOpen]=useState(false);
+ useShortcuts({locked:false,go:()=>{},settings:()=>{},me:()=>{},doctor:()=>{},closePage:null,lock:null,find:()=>setSearchOpen(true),import:()=>{},toggleList:null,listFolded:false,order:[]});
  return <main style={{padding:30}}>
+  {searchOpen&&<input data-shortcut-search autoFocus aria-label="Shell search" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();setSearchOpen(false);}}}/>}
   <button data-open-task onClick={()=>{setDirty(false);setTask(true);}}>Edit</button>
   <button data-open-selection onClick={()=>setSelection(true)}>Choose</button>
   <output data-saved>{saved}</output>

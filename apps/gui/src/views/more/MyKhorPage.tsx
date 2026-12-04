@@ -33,6 +33,7 @@
 //
 // Motion: a seat fades in on appearing and out on leaving; nothing else
 // moves on its own.
+import {Glass as LiquidGlass} from "glisse";
 import {
   useCallback,
   useEffect,
@@ -440,10 +441,10 @@ export function MyKhorPage({
             <GlassCircle aria-label={gui.back} data-more-back data-more-close data-dial-back onClick={onClose}>
               <IconBack />
             </GlassCircle>
-            <div data-dial-pill className="glass flex h-glass-btn min-w-0 flex-1 items-center gap-in rounded-full ps-row pe-1">
+            <LiquidGlass data-khor-glisse data-dial-pill className="flex h-glass-btn min-w-0 flex-1 items-center gap-in rounded-full ps-row pe-1">
               <span className="min-w-0 flex-1 truncate text-body font-title">{gui.my_khor}</span>
               {segment("data-dial-segment")}
-            </div>
+            </LiquidGlass>
             <AppMenu aria-label={gui.rail_more} data-dial-more icon={<IconMore/>} align="end" items={addMenu}/>
           </div>
         </div>
@@ -982,19 +983,20 @@ function Float({ at, children }: { at: DOMRect | null; children: ReactNode }) {
     setPos((was) => (was && was.left === x && was.top === y ? was : { left: x, top: y }));
   }, [at, children]);
   return (
-    <div
+    <LiquidGlass
       ref={ref}
+      data-khor-glisse data-glisse-component="popover-compat" data-glisse-exception="dial-virtual-anchor"
       data-dial-card
       role="dialog"
       className={cn(
-        "glass absolute z-20 w-[calc(var(--nav-menu)+2*var(--gap-base))] rounded-menu bg-glass-menu p-menu-inset text-foreground shadow-[var(--glass-in),var(--glass-shadow)]",
+        "absolute z-20 w-[calc(var(--nav-menu)+2*var(--gap-base))] rounded-menu p-menu-inset",
         "animate-in fade-in-0 zoom-in-95 duration-[var(--dur-180)] ease-[var(--ease-out)]",
         pos === null && "invisible",
       )}
       style={pos ?? undefined}
     >
       {children}
-    </div>
+    </LiquidGlass>
   );
 }
 
@@ -1045,19 +1047,16 @@ function Item({
   onPress: () => void;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant={destructive ? "destructive" : "ghost"}
       {...mark}
       data-dial-item
       onClick={onPress}
-      className={cn(
-        "flex min-h-menu-item w-full cursor-default items-center gap-row rounded-menu-item px-row text-start text-body outline-none hover:glass-sel focus-visible:glass-sel",
-        destructive && "text-destructive",
-      )}
+      className="w-full justify-start gap-row text-start"
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {k && <span className="flex-none text-callout text-tertiary tabular-nums">{k}</span>}
-    </button>
+    </Button>
   );
 }
 

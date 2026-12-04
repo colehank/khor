@@ -18,6 +18,7 @@ type DialogState = {
   change: (open: boolean) => void;
   titleId: string;
   opener: React.RefObject<HTMLElement | null>;
+  trigger: React.RefObject<HTMLElement | null>;
 };
 const DialogContext = React.createContext<DialogState | null>(null);
 function useDialog() {
@@ -29,6 +30,7 @@ function Dialog({open: controlled, defaultOpen = false, onOpenChange, children}:
   const [own, setOwn] = React.useState(defaultOpen);
   const open = controlled ?? own;
   const opener = React.useRef<HTMLElement | null>(null);
+  const pressedTrigger = React.useRef<HTMLElement | null>(null);
   const titleId = React.useId();
   const change = React.useCallback((next: boolean) => {
     if (controlled === undefined) setOwn(next);
@@ -39,9 +41,10 @@ function Dialog({open: controlled, defaultOpen = false, onOpenChange, children}:
     const at = document.activeElement;
     const menu = at instanceof HTMLElement ? at.closest<HTMLElement>('[role="menu"]') : null;
     const trigger = menu?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : null;
-    opener.current = trigger ?? (at instanceof HTMLElement && at !== document.body ? at : null);
+    opener.current = pressedTrigger.current ?? trigger ?? (at instanceof HTMLElement && at !== document.body ? at : null);
+    pressedTrigger.current = null;
   }, [open]);
-  const value = React.useMemo(() => ({open, change, titleId, opener}), [open, change, titleId]);
+  const value = React.useMemo(() => ({open, change, titleId, opener, trigger:pressedTrigger}), [open, change, titleId]);
   return <DialogContext.Provider value={value}>{children}</DialogContext.Provider>;
 }
 function DialogTrigger({asChild, onClick, ...props}: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
@@ -49,7 +52,7 @@ function DialogTrigger({asChild, onClick, ...props}: React.ComponentProps<typeof
   const Component = asChild ? Slot : "button";
   return <Component type="button" data-slot="dialog-trigger" aria-haspopup="dialog" aria-expanded={dialog.open} {...props} onClick={event => {
     onClick?.(event);
-    if (!event.defaultPrevented) dialog.change(true);
+    if (!event.defaultPrevented) {dialog.trigger.current = event.currentTarget;dialog.change(true);}
   }}/>;
 }
 function DialogClose({asChild, onClick, ...props}: React.ComponentProps<typeof DialogPrimitive.Close>) {
@@ -95,16 +98,22 @@ function DialogContent({
     if (typeof ref === "function") ref(node);
     else if (ref) ref.current = node;
   }, [ref]);
+  const pointerStartedHere = React.useRef(false);
   const pickerEscape = React.useRef(false);
   const source = React.useRef<"escape" | "outside" | "gesture">("gesture");
+  React.useLayoutEffect(() => {
+    if (dialog.open) {pointerStartedHere.current = false;source.current = "gesture";}
+  }, [dialog.open]);
   const [activeSnap, setActiveSnap] = React.useState<SheetSnapPoint | null>(null);
   const points = React.useMemo<SheetSnapPoint[] | undefined>(() => {
-    if (!policy.resizable) return undefined;
-    return policy.initial === "large" ? [.94] : [.5, .94];
-  }, [policy.resizable, policy.initial]);
+    // Content-sized tasks use Sheet's intrinsic sizing. Numbered stops
+    // belong only to tasks that asked for a viewport-height presentation.
+    if (!policy.resizable || policy.initial === "fit") return undefined;
+    return policy.maximum === "medium" ? [.5] : [.5, .94];
+  }, [policy.resizable, policy.initial, policy.maximum]);
   React.useEffect(() => {
-    if (dialog.open) setActiveSnap(points?.[0] ?? null);
-  }, [dialog.open, points]);
+    if (dialog.open) setActiveSnap((policy.initial === "large" ? points?.at(-1) : points?.[0]) ?? null);
+  }, [dialog.open, points, policy.initial]);
   const latest = React.useRef({onOpenAutoFocus, onCloseAutoFocus});
   latest.current = {onOpenAutoFocus, onCloseAutoFocus};
   const focusEvent = React.useCallback((name: string) => {
@@ -130,6 +139,11 @@ function DialogContent({
     if (next) return dialog.change(true);
     if (pickerEscape.current) {pickerEscape.current = false;return;}
     if (source.current === "outside") {
+      // Opening from a touch menu happens on pointerup. The click that
+      // follows belongs to that menu, not the new sheet's scrim. Only a
+      // press that started in this top layer can dismiss it outside.
+      if (!pointerStartedHere.current) return;
+      pointerStartedHere.current = false;
       const event = new CustomEvent("dialog-interact-outside", {cancelable:true, detail:{originalEvent:outsideEvent.current}});
       content?.dispatchEvent(event);
       if (!policy.outside) event.preventDefault();
@@ -148,11 +162,12 @@ function DialogContent({
     onOpenChange:requestClose,
     dismissible:policy.dismissible,
     "data-khor-glisse":"",
+    "data-state":dialog.open ? "open" : "closed",
     "data-glisse-component":(policy.presentation === "sheet" || policy.presentation === "actions") ? "sheet" : policy.task ? "modal" : "dialog",
     "aria-labelledby":props["aria-labelledby"] ?? dialog.titleId,
     "aria-describedby":props["aria-describedby"],
     role:policy.task ? "dialog" as const : undefined,
-    onPointerDownCapture:() => { source.current = "gesture"; },
+    onPointerDownCapture:() => { pointerStartedHere.current = true;source.current = "gesture"; },
     onClickCapture:(event: React.MouseEvent<HTMLDialogElement>) => {
       if (content && !content.contains(event.target as Node) && !(event.target as Element).closest('[role="menu"],[role="listbox"]')) {
         source.current = "outside";
@@ -188,7 +203,7 @@ function DialogContent({
       data-khor-glisse data-glisse-component={common["data-glisse-component"]}
       data-overlay-purpose={purpose} data-overlay-task={policy.task ? "" : undefined}
       data-overlay-presentation={policy.presentation} data-overlay-initial={policy.initial}
-      data-overlay-max={policy.maximum} data-detent={policy.presentation === "sheet" ? activeSnap === points?.at(-1) ? "full" : "half" : undefined}
+      data-overlay-max={policy.maximum} data-detent={policy.presentation === "sheet" && points ? activeSnap === points.at(-1) ? "full" : "half" : undefined}
       data-scrollable={scrollable ? "" : undefined}
       className={cn("flex min-h-0 min-w-0 flex-col gap-row outline-none", className)} style={style}
       onFocusCapture={event => {
@@ -251,8 +266,13 @@ function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof Dialog
       return;
     }
     const button = body?.closest("dialog")?.querySelector<HTMLButtonElement>('[data-task-action="leading"] button');
-    if (button) button.click();
-    else nativeClose.current();
+    if (button) {
+      // Sheet suppresses the click following a drag until this event turn
+      // ends. Run the real business button after that guard is released;
+      // otherwise its cancellation/back callback is swallowed as a drag click.
+      const fallback = nativeClose.current;
+      window.setTimeout(() => {if (button.isConnected) button.click();else fallback();}, 0);
+    } else nativeClose.current();
   };
   const requestDismiss = (fallback: () => void) => {
     nativeClose.current = fallback;
