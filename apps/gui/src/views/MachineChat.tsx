@@ -35,6 +35,7 @@ import {listenNativeDragDrop} from '@/lib/native-events';
 import { takeDraft } from "@/lib/composer-handoff";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { cli, gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
 import { YIELD_MS } from "@/lib/tempo";
@@ -633,16 +634,12 @@ function FileChip({
       )}
       {moving && (
         <div className="flex items-center gap-2">
-          <div
+          <Progress
             data-file-progress={pct}
-            role="progressbar"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-fill"
-          >
-            <div className="h-full bg-foreground/40" style={{ width: `${pct}%` }} />
-          </div>
+            aria-label={gui.bcast_taking}
+            value={pct} max={100}
+            className="min-w-0 flex-1"
+          />
           <span className="flex-none text-caption tabular-nums text-muted-foreground">
             {fmtSize(m.moved)} / {fmtSize(size)}
           </span>

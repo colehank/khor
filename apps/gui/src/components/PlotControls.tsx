@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { IconMore } from "@/components/icons";
+import { GlassSurface } from "@/components/GlassSurface";
+import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 /**
  * **A figure's axis label, and the one button that changes what the
@@ -244,17 +246,16 @@ export function PlotSettings({
           (W-V6). */}
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
+          <Button
             type="button"
             data-plot-settings
             data-open={open ? "" : undefined}
             aria-expanded={open}
             aria-label={rows.map((r) => r.word).join(" / ")}
             onClick={() => setOpen(!open)}
-            className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-          >
-            <IconMore className="size-4" />
-          </button>
+            size="icon"
+            icon={<IconMore />}
+          />
         </TooltipTrigger>
         {!open && <TooltipContent side="top">{rows.map((r) => r.word).join(" / ")}</TooltipContent>}
       </Tooltip>
@@ -263,7 +264,7 @@ export function PlotSettings({
         // opening it cannot push the drawing down — the same rule the
         // label it replaces followed ("one place, the contents swapped,
         // the height fixed").
-        <div
+        <GlassSurface
           ref={panel}
           data-plot-settings-open
           //   ⚠️ **`w-max`, not `min-w-max`.** A min-width outranks a
@@ -282,32 +283,16 @@ export function PlotSettings({
           //   **It floats over the figure** (2026-09-28): `popover`,
           //   `float`, `radius-lg` — it was the card's own `card`, flat
           //   on the drawing it covers.
-          className="absolute left-0 right-auto top-full z-10 mt-in flex w-max flex-col gap-in rounded-lg border bg-popover px-row py-row shadow-(--shadow-float)"
+          className="absolute left-0 right-auto top-full z-10 mt-in flex w-max flex-col gap-in rounded-lg px-row py-row"
         >
           {rows.map((r) => (
             <div key={r.key} data-plot-set={r.key} className="flex items-center gap-in">
               <span className="shrink-0 text-callout text-muted-foreground">{r.word}</span>
-              <span className="flex flex-wrap">
-                {r.options.map((o) => (
-                  <button
-                    key={o.key}
-                    type="button"
-                    data-plot-axis={o.key}
-                    data-on={o.key === r.chosen ? "true" : "false"}
-                    aria-pressed={o.key === r.chosen}
-                    onClick={() => onPick(r.key, o.key)}
-                    className={cn(
-                      "inline-flex min-h-touch min-w-touch items-center justify-center rounded-sm px-in text-callout hover:text-foreground",
-                      o.key === r.chosen ? "font-title text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {o.word}
-                  </button>
-                ))}
-              </span>
+              <SegmentedControl label={r.word} value={r.chosen} onChange={value=>onPick(r.key,value)}
+                options={r.options.map(o=>({key:o.key,label:o.word,mark:{'data-plot-axis':o.key}}))}/>
             </div>
           ))}
-        </div>
+        </GlassSurface>
       )}
     </span>
   );

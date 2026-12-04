@@ -3,6 +3,7 @@ import type { SessionRow } from "@/api";
 import { nativeFilePreviewActive } from "@/lib/native-file-preview";
 import { useNativeNotifications } from "@/hooks/use-native-notifications";
 import { useWindowFocus } from "@/hooks/use-window-focus";
+import { GlassSurface } from "@/components/GlassSurface";
 import { SessionFace } from "@/components/SessionFace";
 import { IconClose, IconSessions } from "@/components/icons";
 import { gui } from "@/gen/catalog";
@@ -37,10 +38,10 @@ function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionR
     if(!cancelled&&current.dy < -height*.45){close();return;}
     setOffset(0);pause();
   };
-  return <div ref={element} data-notification-banner={item.key} data-notification-closing={closing||undefined}
+  return <GlassSurface ref={element} data-notification-banner={item.key} data-notification-closing={closing||undefined}
     data-notification-engaged={engaged||undefined} data-notification-arrived={arrived||undefined} data-notification-dragging={dragging||undefined}
     style={offset?{transform:`translateY(${offset}px)`,opacity:Math.max(.3,1-Math.abs(offset)/(element.current?.offsetHeight??1))}:undefined}
-    className="notification-banner glass flex min-w-0 items-start gap-in rounded-2xl p-row"
+    className="notification-banner flex min-w-0 items-start gap-in rounded-2xl p-row"
     onPointerEnter={event=>{if(event.pointerType==="mouse"){hovered.current=true;setEngaged(true);pause();}}}
     onPointerLeave={event=>{if(event.pointerType==="mouse"){hovered.current=false;setEngaged(focused.current);pause();}}}
     onFocusCapture={()=>{focused.current=true;setEngaged(true);pause();}} onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget)){focused.current=false;setEngaged(hovered.current);pause();}}}
@@ -74,7 +75,7 @@ function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionR
     </button>
     {!narrow&&<button type="button" data-notification-dismiss aria-label={gui.close} className="notification-dismiss group min-h-touch min-w-touch flex-none items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       onClick={close}><span aria-hidden className="grid size-ctl-sm place-items-center rounded-full bg-fill text-muted-foreground group-hover:bg-fill-strong group-hover:text-foreground"><IconClose className="size-affordance"/></span></button>}
-  </div>;
+  </GlassSurface>;
 }
 /** App chrome only: no saved list, no focus grab, and no banner while locked. */
 export function NotificationBanners({state,sessions,onOpen,narrow}: {state:NotificationState;sessions:SessionRow[];onOpen:(item:NotificationBanner)=>boolean;narrow:boolean}) {

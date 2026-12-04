@@ -5,6 +5,7 @@ import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { gui } from "@/gen/catalog";
 import { ChoiceField } from "@/components/ui/choice-field";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { PopupButton } from "@/components/ui/popup-button";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -98,7 +99,7 @@ export function PiAccountForm({ account, home: initialHome = "", onDone, onCance
       </div>)}
       {state?.prompt && <div className="space-y-in" key={state.ask}>
         <label className="text-callout" htmlFor="pi-auth-answer">{state.prompt.message}</label>
-        {state.prompt.type === "select" ? <ChoiceField presentation="plain" label={state.prompt.message} value={state.prompt.options?.find((o) => o.id === answer)?.label ?? ""} selected={answer} options={state.prompt.options ?? []} onPick={setAnswer} /> : <Input id="pi-auth-answer" data-pi-auth-answer type={state.prompt.type === "secret" ? "password" : "text"} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={answer} placeholder={state.prompt.placeholder} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void reply(); } }} />}
+        {state.prompt.type === "select" ? <Select id="pi-auth-answer" aria-label={state.prompt.message} value={answer} items={[{value:'',label:gui.choice_placeholder,disabled:true},...(state.prompt.options ?? []).map(option=>({value:option.id,label:option.label}))]} onValueChange={setAnswer} /> : <Input id="pi-auth-answer" data-pi-auth-answer type={state.prompt.type === "secret" ? "password" : "text"} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={answer} placeholder={state.prompt.placeholder} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void reply(); } }} />}
         <Button data-pi-auth-continue disabled={responding || (state.prompt.type !== "text" && !answer.trim())} onClick={() => void reply()}>{gui.agent_auth_continue}</Button>
       </div>}
     </div>}

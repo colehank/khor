@@ -1,5 +1,7 @@
 import {Button} from "@/components/ui/button";
 import {SearchField} from "@/components/ui/input";
+import {GlassSurface} from "@/components/GlassSurface";
+import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogFooter} from "@/components/ui/dialog";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {linkIntent,canActivateTerminalLink,type LinkIntent} from "@/lib/content-link-intent";
 import {claimTerminalLinkClicks} from "@/lib/term-link-gesture";
@@ -3456,18 +3458,15 @@ export function TerminalPane({
         <div data-term-room ref={roomRef} aria-hidden />
       </div>
       {asking && (
-        <div
-          data-term-ask
-          role="alertdialog"
-          className="glass absolute inset-x-2 bottom-2 z-20 flex flex-col gap-in rounded-lg p-3 font-sans"
-        >
-          <span className="text-body">{asking.text}</span>
+        <Dialog open={active&&!hidden} onOpenChange={open=>{if(!open){asking.stop();setAsking(null);}}}>
+        <DialogContent data-term-ask>
+          <DialogHeader><DialogTitle>{asking.text}</DialogTitle></DialogHeader>
           {asking.detail && (
             <span data-term-ask-detail className="truncate text-callout text-muted-foreground" style={{ fontFamily: "var(--font-term)" }}>
               {asking.detail}
             </span>
           )}
-          <span className="flex justify-end gap-in">
+          <DialogFooter>
             <Button
               type="button"
               data-term-ask-no
@@ -3491,18 +3490,19 @@ export function TerminalPane({
             >
               {asking.yes}
             </Button>
-          </span>
-        </div>
+          </DialogFooter>
+        </DialogContent>
+        </Dialog>
       )}
       {composingText && (
-        <div
+        <GlassSurface
           data-term-composing
           aria-hidden
-          className="glass pointer-events-none absolute inset-x-2 bottom-2 z-10 truncate rounded-md px-3 py-1 text-[length:var(--text-term)]"
+          className="pointer-events-none absolute inset-x-2 bottom-2 z-10 truncate rounded-md px-3 py-1 text-[length:var(--text-term)]"
           style={{ fontFamily: "var(--font-term)", marginBottom: composeLift }}
         >
           {composingText}
-        </div>
+        </GlassSurface>
       )}
       {peek && (
         // **A picture, opened whole** (roadmap 3.3): over the pane, fitted,
@@ -3571,10 +3571,10 @@ export function TerminalPane({
         </div>
       )}
       {blockMenu && (
-        <div
+        <GlassSurface
           data-term-block-menu
           role="menu"
-          className="glass absolute z-20 flex min-w-44 flex-col rounded-lg p-1"
+          className="absolute z-20 flex min-w-44 flex-col rounded-lg p-1"
           style={{
             left: Math.max(8, Math.min(blockMenu.x, (boxRef.current?.clientWidth ?? 0) - 192)),
             top: Math.max(8, Math.min(blockMenu.y, (boxRef.current?.clientHeight ?? 0) - 48 * blockMenu.acts.length)),
@@ -3597,7 +3597,7 @@ export function TerminalPane({
               {a.label}
             </button>
           ))}
-        </div>
+        </GlassSurface>
       )}
       {/* The way back down, and the only sign that anything arrived
           while the reader was up in history. Two sentences on one
@@ -3664,7 +3664,7 @@ export function TerminalPane({
         </div>
       )}
     </div>
-    {active&&!attachmentOpen&&attachments.length>0&&<div className="pointer-events-none absolute bottom-0 right-0 z-10 p-row"><Button data-term-attachment-resume className="pointer-events-auto min-h-touch" onMouseDown={event=>event.preventDefault()} onClick={openAttachment}>待发送 · {attachments.length} 项</Button></div>}
+    {active&&!attachmentOpen&&attachments.length>0&&<div className="pointer-events-none absolute bottom-0 right-0 z-10 p-row"><Button data-term-attachment-resume className="pointer-events-auto" onMouseDown={event=>event.preventDefault()} onClick={openAttachment}>待发送 · {attachments.length} 项</Button></div>}
     {/* **Under a finger, the keys a soft keyboard lacks and the switch
         for the keyboard** (`TermKeys`, 2026-10-02). On the narrow face
         they go to the session bar (row 2, and row 1's right end); where

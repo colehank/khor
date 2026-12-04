@@ -1,5 +1,6 @@
 import {useComposeLayout} from '@/hooks/use-compose-layout';
 import {useComposeNavigation} from '@/components/SessionBar';
+import {GlassSurface} from "@/components/GlassSurface";
 import {ConversationGlass, useConversationGlass} from '@/components/ConversationGlass';
 /**
  * **The conversation's input: one glass capsule** (the redesign,
@@ -47,7 +48,7 @@ import { gaugeColor } from "@/lib/vitals";
 /** Our glass menu (`FloatNav`'s 更多, the page field's machines). */
 /** Our glass menu, as a popover wears it (the who panel): the one menu's
     material and geometry (`ui/dropdown-menu`). */
-const MENU = "glass rounded-menu border-0 bg-glass-menu p-menu-inset text-foreground shadow-[var(--glass-in),var(--glass-shadow)]";
+const MENU = "rounded-menu p-menu-inset text-foreground";
 
 /** What the text keeps while typing before the who seat gives way. */
 const TEXT_FLOOR_SEAT = 120;
@@ -84,7 +85,7 @@ export function Composer({
 }) {
   const cap = useRef<HTMLDivElement>(null);
   const glass = useConversationGlass();
-  const Surface = glass ? ConversationGlass : 'div';
+  const Surface = glass ? ConversationGlass : GlassSurface;
   const composeNavigation=useComposeNavigation();
   useComposeLayout(cap,composeNavigation,stacked);
   const [seatGone, setSeatGone] = useState(false);
@@ -125,7 +126,7 @@ export function Composer({
       data-lab-compose-input={composeNavigation||undefined}
       data-seat-gone={seatGone || undefined}
       data-chat-compose-stacked={stacked || undefined}
-      className={cn(!glass&&'glass', "relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
+      className={cn("relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
         stacked ? "flex-col items-stretch" : "items-end")}
     >
       {!confirmation && attachmentPreview}

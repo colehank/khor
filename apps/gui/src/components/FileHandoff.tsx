@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { gui } from "@/gen/catalog";
 import { sizeWord } from "@/views/FilesPane";
 import type { FileHandoffControl } from "@/hooks/use-file-handoff";
@@ -45,9 +46,7 @@ export function FileHandoffStatus({ handoff }: Props) {
           )}
         </div>
         {p.phase === "downloading" && p.total > 0 && (
-          <div role="progressbar" aria-label={gui.file_open_preparing} aria-valuenow={p.moved} aria-valuemin={0} aria-valuemax={p.total} className="h-progress-h overflow-hidden rounded-full bg-fill">
-            <div className="h-full bg-foreground" style={{ width: `${Math.min(100, p.moved / p.total * 100)}%` }} />
-          </div>
+          <Progress aria-label={gui.file_open_preparing} value={p.moved} max={p.total}/>
         )}
       </div>
     </div>

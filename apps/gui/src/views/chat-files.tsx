@@ -45,6 +45,7 @@ import { IconChevronDown } from "@/components/icons";
 import { PathCut } from "@/components/PathCut";
 import { PathField } from "@/components/PathField";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { GlassSurface } from "@/components/GlassSurface";
 import { Button } from "@/components/ui/button";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { gui } from "@/gen/catalog";
@@ -190,10 +191,18 @@ export function ComposerAttachments({ items, onRemove, machine, here, onRetry, b
 }) {
   // Wait for the first expansion before loading file facts and destination.
   const [open, setOpen] = useState<boolean | null>(null);
+  const [retainedMaterial,setRetainedMaterial]=useState(false);
   const [looking, setLooking] = useState<string | Attachment | null>(null);
   const detailsId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(open){setRetainedMaterial(true);return;}
+    if(!retainedMaterial)return;
+    const duration=details.current?cssTimeMs(getComputedStyle(details.current).getPropertyValue('--dur-240')):0;
+    const timer=setTimeout(()=>setRetainedMaterial(false),Number.isFinite(duration)?duration:0);
+    return()=>clearTimeout(timer);
+  },[open,retainedMaterial]);
   useFieldDismiss(open === true, () => {
     // The portalled file preview and directory picker temporarily own all clicks.
     if (details.current?.closest('[aria-hidden="true"]')) return [document.body];
@@ -242,8 +251,8 @@ export function ComposerAttachments({ items, onRemove, machine, here, onRetry, b
           {open && <IconChevronDown centred className="size-kind-mark flex-none text-muted-foreground"/>}
           </span>
         </button>
-      <div ref={details} id={detailsId} role="region" aria-label="附件详情" data-composer-attachment-details data-expanded={open || undefined}
-        className="glass absolute z-10 rounded-xl text-popover-foreground"
+      <GlassSurface bare={!open&&!retainedMaterial} ref={details} id={detailsId} role="region" aria-label="附件详情" data-composer-attachment-details data-expanded={open || undefined}
+        className="absolute z-10 rounded-xl text-popover-foreground"
         inert={!open} onKeyDown={event => {
           if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
           event.stopPropagation();
@@ -268,7 +277,7 @@ export function ComposerAttachments({ items, onRemove, machine, here, onRetry, b
                 </span>}
             </div>
         </>}
-      </div>
+      </GlassSurface>
       <AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/>
     </>
   );

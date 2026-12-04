@@ -38,6 +38,7 @@ import { caretCoveredAt, editorIn, hasSymbolsIn, placeLine, topLineOf } from "@/
 import type { EditorHistorySlot } from "@/lib/code/history";
 import { preloadEditor } from "@/components/CodeEditor.lazy";
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
+import { GlassSurface } from "@/components/GlassSurface";
 import { officeFormat } from "@/components/OfficePreview";
 import {ContentPill} from '@/components/ContentDeck';
 import { DeckBand, TabSheet } from "@/components/SessionBar";
@@ -649,23 +650,23 @@ export function FilePage({
         className="pointer-events-none absolute inset-x-0 bottom-[var(--dock-safe-bottom)] flex flex-col items-stretch"
       >
         {verbs.said && (
-          <span data-file-said className="glass pointer-events-auto mx-auto mb-in rounded-full px-row py-1 text-callout text-muted-foreground">
+          <GlassSurface data-file-said className="pointer-events-auto mx-auto mb-in rounded-full px-row py-1 text-callout text-muted-foreground">
             {verbs.said}
-          </span>
+          </GlassSurface>
         )}
         {folded ? (
           // **Safari's capsule** (UX-29): the name alone, centred, on glass
           // over the file, its ink from the ground behind it. ⚠️ 墓碑
           // (UX-13/14): a 24-pt strip across the width.
-          <button
+          <GlassSurface asChild><button
             type="button"
             data-deck-strip
             data-deck-ink={ink}
             onClick={() => { scrollIntent.current.reset(); setFolded(false); }}
-            className="glass pointer-events-auto mx-auto mb-in flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] flex-none animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
+            className="pointer-events-auto mx-auto mb-in flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] flex-none animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
           >
             <span className="min-w-0 truncate">{contentDeck?.folded ?? name}</span>
-          </button>
+          </button></GlassSurface>
         ) : (
           <div className="pointer-events-auto flex h-[calc(var(--glass-btn)+2*var(--gap-in))] flex-none items-center gap-in px-row">
             {<GlassCircle

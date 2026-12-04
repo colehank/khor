@@ -16695,7 +16695,7 @@ ${serverLog}`);
         await page.locator(`${at} [data-plot-settings]`).click();
         await wait(150);
       }
-      await page.locator(`${panel} [data-plot-set="${which}"] [data-plot-axis="${key}"]`).click();
+      await page.locator(`${panel} [data-plot-set="${which}"] [role=radio] [data-plot-axis="${key}"]`).click();
       // Shut it again: the panel stays open across picks (three rows,
       // one visit), so leaving it open would put an overlay over every
       // measurement below.
@@ -20508,7 +20508,7 @@ ${serverLog}`);
         await wait(120);
       }
       await page
-        .locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${which}"] [data-plot-axis="${key}"]`)
+        .locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${which}"] [role=radio] [data-plot-axis="${key}"]`)
         .click();
       await page.locator("[data-machine-card] [data-plot-settings]").click();
       await wait(300);
@@ -20742,7 +20742,7 @@ ${serverLog}`);
           //   ⚠️ **In the section, not the figure, since 2026-09-28**:
           //   the ••• and its panel moved to the processes section's
           //   heading row, so the figure no longer contains them.
-          words: [...(plot.closest("[data-machine-section]") ?? plot).querySelectorAll("[data-plot-settings-open] [data-plot-axis]")].length,
+          words: [...(plot.closest("[data-machine-section]") ?? plot).querySelectorAll("[data-plot-settings-open] [role=radio] [data-plot-axis]")].length,
           rows: [...(plot.closest("[data-machine-section]") ?? plot).querySelectorAll("[data-plot-settings-open] [data-plot-set]")].map((n) => n.dataset.plotSet).join(","),
           //   Collapsed, each axis carries one word — and it has to be
           //   the quantity that axis is *drawn with*, not a fixed
@@ -20792,7 +20792,7 @@ ${serverLog}`);
         await wait(120);
       }
       await page
-        .locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${which}"] [data-plot-axis="${key}"]`)
+        .locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${which}"] [role=radio] [data-plot-axis="${key}"]`)
         .click();
       await page.locator("[data-machine-card] [data-plot-settings]").click();
       await wait(250);
@@ -20824,7 +20824,7 @@ ${serverLog}`);
     }).then(async () => {
       await page.locator("[data-machine-card] [data-plot-settings]").click();
       await wait(200);
-      const n = await page.locator('[data-machine-card] [data-plot-settings-open] [data-plot-set="x"] [data-plot-axis]').count();
+      const n = await page.locator('[data-machine-card] [data-plot-settings-open] [data-plot-set="x"] [role=radio] [data-plot-axis]').count();
       await page.locator("[data-machine-card] [data-plot-settings]").click();
       await wait(200);
       return n;
@@ -20876,7 +20876,7 @@ ${serverLog}`);
       //   list**: the day a machine reports video memory for every
       //   process, that count rises on its own.
       const rowWords = async (row) =>
-        page.locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${row}"] [data-plot-axis]`).count();
+        page.locator(`[data-machine-card] [data-plot-settings-open] [data-plot-set="${row}"] [role=radio] [data-plot-axis]`).count();
       //   ⚠️ **Tombstone: 「the panel opened 2 × AXIS_COUNT words」 was
       //   asserted here.** With three rows of which one is deliberately
       //   shorter, a single product is the wrong shape for the claim —
@@ -22230,7 +22230,7 @@ ${serverLog}`);
           //   「一致地什么都没有」 passing a containment test is exactly
           //   this gate's way of being blind, so what it holds is
           //   counted here and asserted below.
-          picks: el.querySelectorAll("[data-plot-axis]").length,
+          picks: el.querySelectorAll("[role=radio] [data-plot-axis]").length,
           rows: el.querySelectorAll("[data-plot-set]").length,
         };
       }, at);
@@ -39629,7 +39629,7 @@ ${serverLog}`);
       const h1 = await listH();
       if (nomatch.rows !== 0 || nomatch.said !== "没有匹配项") fail(`${where} b · a word nothing holds shows ${JSON.stringify(nomatch)} — 「没有匹配项」 in the list's place`);
       if (Math.abs(h1 - h0) > 1) fail(`${where} b · the list was ${h0} tall and is ${h1} with no match — it keeps its height while it filters`);
-      await tap("[data-import-clear]");
+      await tap('[data-import-find] button[aria-label="Clear"]');
       const cleared = await page.locator("[data-import-field]").inputValue();
       if (cleared !== "" || (await rowIds()).length !== reachableN) fail(`${where} b · the clear mark left 「${cleared}」 and ${(await rowIds()).length} rows`);
       console.log(`${where} b · ${JSON.stringify({ ...b, hits, h0, h1 })}`);

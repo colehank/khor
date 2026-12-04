@@ -35,6 +35,15 @@ try{for(const engine of ['chromium','webkit']){
   await page.locator('.content-search-field').getByRole('button',{name:'Clear',exact:true}).click();assert.equal((await state()).query,'');assert(await search.evaluate(el=>document.activeElement===el),'native clear keeps editing focus');
   const imported=page.getByRole('searchbox',{name:'Import search',exact:true});await imported.fill('remote');await page.locator('[data-import-find]').getByRole('button',{name:'Clear',exact:true}).click();assert.equal((await state()).importQuery,'');
   await page.getByRole('checkbox',{name:'Agree',exact:true}).click();await page.getByRole('button',{name:'确认',exact:true}).click();assert.deepEqual((await state()).answer,{action:'accept',content:{agree:true}});
+  await page.getByRole('button',{name:'Axis',exact:true}).click();
+  const choices=page.getByRole('radiogroup',{name:'Axis',exact:true});await choices.getByRole('radio',{name:'CPU',exact:true}).click();
+  assert.equal(await choices.getByRole('radio',{name:'CPU',exact:true}).getAttribute('aria-checked'),'true');
+  await page.keyboard.press('Escape');
+  const details=page.locator('[data-composer-attachment-details]'),owner=await details.elementHandle();
+  assert.equal(await details.locator('[data-app-glass-layer]').count(),0,'closed attachments do not register invisible glass lenses');
+  await page.locator('[data-composer-attachment-preview]').click();await details.waitFor({state:'visible'});
+  assert.equal(await details.locator('[data-app-glass-layer]').count(),1);assert(await details.evaluate((el,before)=>el===before,owner),'expansion preserves the measured DOM owner');
+  await page.locator('[data-composer-attachment-preview]').click();await page.waitForFunction(()=>!document.querySelector('[data-composer-attachment-details] [data-app-glass-layer]'));
   assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,`${engine}-${mobile?'touch':'desktop'}.png`)});await page.close();
  }}finally{await browser.close()}
 }console.log('PASS production composer actions/focus/loading, SDK geometry under app styles, search clear/IME and agent boolean form in Chromium/WebKit desktop and touch');}finally{await server.close()}

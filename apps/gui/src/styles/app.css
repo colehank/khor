@@ -409,7 +409,7 @@ input[type="search"]::-webkit-search-decoration {
 }
 /* Inline completions must contribute their height inside a bounded form;
    otherwise the absolute menu is clipped by the dialog's scroller. */
-[data-slot="dialog-content"]:not([data-khor-glisse]) [data-path-suggestions] > [data-menu-frame] {
+[data-slot="dialog-content"]:not([data-khor-glisse]) [data-path-suggestions] > [data-menu-frame]:not([data-khor-glisse]) {
   position: static;
 }
 /* Selection tasks keep a stable workspace while filtering. The phone's
@@ -537,7 +537,6 @@ input[type="search"]::-webkit-search-decoration {
   display: flex;
   flex-direction: column;
   max-width: var(--dialog-w);
-  background: var(--glass-menu);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -595,10 +594,10 @@ input[type="search"]::-webkit-search-decoration {
   border-top: var(--hair) solid var(--border);
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  [data-composer-attachment-details] { background: var(--popover); }
+  [data-composer-attachment-details]:not([data-khor-glisse]) { background: var(--popover); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  [data-composer-attachment-details] {
+  [data-composer-attachment-details]:not([data-khor-glisse]) {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -2272,7 +2271,7 @@ aside[data-side] {
    keeps its anatomy (`Omnibox`, `PaneBar`); the material, the height and
    the round ends are the glass controls'. Unlayered, so it wins over the
    field's own utilities. */
-[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]) {
+[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]):not([data-khor-glisse], [data-khor-glisse] *) {
   position: relative;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -2285,7 +2284,7 @@ aside[data-side] {
 /* Its rim, the glass utility's ring (round 7). A plain box's glass is on
    its wrapper (`data-search-wrap`): an input draws no pseudo-element, so
    the input itself goes clear inside it. */
-[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap])::before {
+[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]):not([data-khor-glisse], [data-khor-glisse] *)::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -2298,7 +2297,7 @@ aside[data-side] {
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
 }
-[data-search-glass] [data-search-wrap] input[data-search-field] {
+[data-search-glass] [data-search-wrap]:not([data-khor-glisse], [data-khor-glisse] *) input[data-search-field]:not([data-khor-glisse]) {
   background: transparent;
   min-height: var(--glass-btn);
 }
@@ -3179,19 +3178,19 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 :root[data-window-fullscreen] #root::after{display:none}
 
 /* Only rows scroll or fade. The glass rim stays on its fixed frame. */
-[data-menu-frame]{display:flex;flex-direction:column;overflow:hidden;isolation:isolate}
-[data-menu-frame]::before{z-index:2}
+[data-menu-frame]:not([data-khor-glisse]){display:flex;flex-direction:column;overflow:hidden;isolation:isolate}
+[data-menu-frame]:not([data-khor-glisse])::before{z-index:2}
 /* An ancestor's backdrop filter is a sampling boundary: a completion
    outside its field cannot blur the page behind that field. A separate
    native menu window has the same limitation across WebViews. Use the
    existing thick popover surface there, independently of window opacity;
    ordinary portalled menus retain their dense glass and backdrop blur. */
-.glass [data-menu-frame],
-[data-menu-native] [data-menu-frame] {
+.glass [data-menu-frame]:not([data-khor-glisse]),
+[data-menu-native] [data-menu-frame]:not([data-khor-glisse]) {
   background: var(--popover);
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  [data-menu-frame] { background: var(--popover); }
+  [data-menu-frame]:not([data-khor-glisse]) { background: var(--popover); }
 }
 [data-menu-viewport]{flex:1 1 auto;min-height:0;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:thin}
 
@@ -3268,7 +3267,6 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
   animation: notification-arrive var(--dur-240) var(--ease-out) both;
   transition: transform var(--dur-240) var(--ease-out), opacity var(--dur-180) var(--ease-out);
   pointer-events: auto;
-  background: var(--glass-menu);
 }
 [data-notification-native] { opacity: 0; }
 .notification-dismiss { display: none; }
@@ -3306,10 +3304,10 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
   .notification-banner[data-notification-closing] { animation: none; }
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  .notification-banner { background: var(--popover); }
+  .notification-banner:not([data-khor-glisse]) { background: var(--popover); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .notification-banner {
+  .notification-banner:not([data-khor-glisse]) {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

@@ -958,11 +958,11 @@ export function MachineVerbs({
           is an editor to open; chosen while its window is up — still a
           button, not a switch. */}
       {coded && code && (
-        <div className="glass grid size-head-ctl flex-none place-items-center rounded-full">
+        <div className="flex flex-none items-center">
           <CodeButton
             code={code}
             mark={measure ? undefined : { "data-verb": "code" }}
-            className="h-head-item-h w-head-item-h rounded-full data-[on=true]:glass-sel"
+            className="flex-none"
           />
         </div>
       )}
@@ -1914,7 +1914,6 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
                     variant="ghost"
                     size="sm"
                     data-watch-remove={p}
-                    className="min-h-touch"
                     onClick={() => setDraft((d) => d.filter((q) => q !== p))}
                   >
                     {gui.remove}
@@ -1964,7 +1963,6 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
             <Button
               size="sm"
               data-watch-add
-              className="min-h-touch"
               onClick={() => (typed.trim() ? add() : document.querySelector<HTMLElement>("[data-watch-input]")?.focus())}
             >
               {gui.watch_add}
@@ -1974,7 +1972,7 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
                 size="sm"
                 data-watch-save
                 data-failed={failed !== null}
-                className="min-h-touch data-[failed=true]:text-state-failed"
+                className="data-[failed=true]:text-state-failed"
                 disabled={saving}
                 aria-busy={saving || undefined}
                 onClick={save}
