@@ -24,7 +24,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
     await frame.locator(khor?'[data-machine-chat-scroll]':'[data-chat-scroll]').waitFor();
     await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
     assert.equal(await frame.locator('[data-session-header]:visible').count(),1,`${name}: every conversation has its conversation header`);
-    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back][data-glass-circle]').count(),1,'The conversation uses the terminal Back button in the same scroll band as the outer list');
+    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back]:not([inert])[data-glass-circle]').count(),1,'The conversation uses the terminal Back button in the same scroll band as the outer list');
     assert.equal(await frame.locator('[data-session-header] [data-lab-session-settings]').count(),0);
     await frame.locator('[data-chat-box] [data-lab-dock-settings]:visible').waitFor();
     assert.equal(await frame.locator('[data-deck-pill-row]:visible').count(),0,'A conversation must not fall back to the terminal bottom deck');
@@ -37,7 +37,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
       const header=root.querySelector('[data-session-header]');
       const capsule=root.querySelector('[data-chat-box]'),avatar=root.querySelector('[data-session-avatar]');
       return {header:box(header),identity:box(header.querySelector('[data-session-identity]')),scroll:box(root.querySelector('[data-band-scroll]')),padding:parseFloat(getComputedStyle(root.querySelector('[data-machine-chat-scroll],[data-chat-scroll]')).paddingTop),capsule:box(capsule),avatar:box(avatar),height:innerHeight,
-        title:box(header?.querySelector('[data-session-header-title]')),sameTitle:avatar?.closest('button')===header.querySelector('[data-session-header-title]')?.closest('button')&&avatar?.closest('button')?.getAttribute('aria-label')==='打开会话底栏：'+header?.querySelector('[data-session-header-title]')?.textContent,back:box(header?.querySelector('[data-lab-model-back]')),newSession:box(header?.querySelector('[data-lab-new-session]'))};
+        title:box(header?.querySelector('[data-session-header-title]')),sameTitle:avatar?.closest('button')===header.querySelector('[data-session-header-title]')?.closest('button')&&avatar?.closest('button')?.getAttribute('aria-label')==='打开会话底栏：'+header?.querySelector('[data-session-header-title]')?.textContent,back:box(header?.querySelector('[data-lab-model-back]:not([inert])')),newSession:box(header?.querySelector('[data-lab-new-session]'))};
     });
     const check=async phase=>{
       const g=await measure();geometry.push({phase,...g});

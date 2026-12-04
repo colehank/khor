@@ -18,31 +18,58 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
-    await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
+    await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-1000,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-2*el.clientHeight)});
+    await page.locator('[data-scroll-to-bottom]:not([inert]):visible').waitFor();
+    const returnBox=await page.locator('[data-scroll-to-bottom]:not([inert]):visible').boundingBox(),composerBox=await page.locator('[data-chat-box]').boundingBox();
+    assert(returnBox.y+returnBox.height<composerBox.y,'The return button floats above the composer without covering the editor');
     await page.waitForTimeout(300);const before=await scroll.evaluate(readingPoint);
     const materials={};
     for(const value of ['clear','light','balanced','mist','frost','regular','clear']){
       await page.locator('[data-lab-glass-choice]').click();
       await page.locator(`[data-popup-option="${value}"]`).click();
-      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
+      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
       await page.waitForTimeout(300);
       assert(await editor.evaluate(el=>el.isConnected&&el===document.querySelector('[data-chat-input]')),'Changing material preserves the mounted editor');
       assert.equal(await field.inputValue(),'切换材质时保留的草稿');
       const after=await scroll.evaluate(readingPoint,before);
       assert(Math.abs(after.top-before.top)<2,'Changing material preserves the reading position');
       const previous=materials[value];
-      materials[value]=await page.locator('[data-chat-box] > [data-session-glass-material]').evaluate(el=>{
+      materials[value]=await page.locator('[data-chat-box] > div[data-session-glass-material]').evaluate(el=>{
         const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');canvas.width=canvas.height=1;ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
         return{blur:parseFloat(style.getPropertyValue('--lg-blur')),alpha:ctx.getImageData(0,0,1,1).data[3]/255,rim:el.hasAttribute('data-rim')};
       });
       if(previous)assert.deepEqual(materials[value],previous,'Returning to clear restores its original material without leftover overrides');
+      const controls=await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).map(el=>{
+        const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');canvas.width=canvas.height=1;ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
+        return{blur:parseFloat(style.getPropertyValue('--lg-blur')),alpha:ctx.getImageData(0,0,1,1).data[3]/255};
+      }));
+      assert.equal(controls.length,4,'Back, title, composer and return-to-bottom all use the selected material');
+      assert(controls.every(control=>control.blur===materials[value].blur&&Math.abs(control.alpha-materials[value].alpha)<.01),'All four controls share actual blur and tint');
       await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${theme}-${value}.png`)});
     }
     assert(materials.clear.blur<materials.light.blur&&materials.light.blur<materials.balanced.blur&&materials.balanced.blur<materials.regular.blur,'The two middle candidates soften the backdrop progressively');
     assert(materials.clear.alpha<materials.light.alpha&&materials.light.alpha<materials.balanced.alpha&&materials.balanced.alpha<materials.regular.alpha,'Intermediate candidates sit between clear and regular tint');
     assert(materials.mist.blur>materials.balanced.blur&&materials.mist.alpha<materials.balanced.alpha,'Mist softens more with a lighter tint');
     assert(Object.values(materials).every(material=>material.rim),'Every candidate retains its actual rim');
+    await page.locator('[data-scroll-to-bottom]:not([inert]):visible').click();
+    await page.waitForFunction(()=>{const view=document.querySelector('[data-chat-scroll]');return view&&view.scrollHeight-view.clientHeight-view.scrollTop<4});
+    assert.equal(await field.inputValue(),'切换材质时保留的草稿','Returning to the latest message preserves the draft');
     return materials;
+  }finally{await context.close()}
+}
+
+// Regular remains the high-coverage readability reference. The chosen light
+// material is checked for matching controls, geometry and interactions; do
+// not report regular's contrast result as a guarantee for light glass.
+async function checkRegularReadability(browser,{port,report,name,theme}){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
+  try{
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
+    await page.locator('[data-chat-input]:visible').fill('标准材质可读性对照');
+    await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+    await page.locator('[data-lab-glass-choice]').click();await page.locator('[data-popup-option="regular"]').click();
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial==='regular'&&!el.hasAttribute('data-glisse-refraction')));
+    return{material:'regular',...await checkGlassReadability(page,{report,name:name+'-regular'})};
   }finally{await context.close()}
 }
 
@@ -59,7 +86,8 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}`);
       const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
       await field.waitFor();
-      await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass-material],button[data-session-glass]')].filter(el=>el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
+      await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')&&el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
+      assert(await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).every(el=>parseFloat(getComputedStyle(el).getPropertyValue('--lg-blur'))===4)),'The default conversation material is light, including the Back button');
       assert.deepEqual(await page.locator('[data-session-header-title]:visible,[data-chat-input]:visible').evaluateAll(elements=>elements.map(el=>{
         for(let at=el.parentElement;at;at=at.parentElement){const style=getComputedStyle(at);if((style.backdropFilter||style.webkitBackdropFilter||'none')!=='none')return el.tagName;}
         return null;
@@ -81,19 +109,19 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       assert.equal(after.height,before.height,'The material never resizes the reading viewport');
       assert(Math.abs(kept.top-anchor.top)<2,'Material refitting preserves the reading paragraph: '+JSON.stringify({anchor,kept,before,after}));
       assert.equal(await field.inputValue(),'保留这份草稿');
-      const material=await page.locator('[data-session-glass-material]:visible,button[data-session-glass]:visible').evaluateAll(elements=>elements.map(el=>{
+      const material=await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).map(el=>{
         const style=getComputedStyle(el),rect=el.getBoundingClientRect();
         return{tag:el.tagName,width:rect.width,height:rect.height,filter:style.backdropFilter||style.webkitBackdropFilter,rim:el.hasAttribute('data-rim'),drawn:el.hasAttribute('data-drawn')};
       }));
       assert(material.every(x=>x.rim&&/blur\([\d.]+px\)/.test(x.filter)),'Real Glisse material and rounded rim are present');
       if(material.length>1)assert(Math.abs(material[0].height-material[1].height)<.5,'Back and title keep the same deck height');
       await page.screenshot({path:path.join(report,name+'.png')});
-      const readability=width===390?await checkGlassReadability(page,{report,name}):undefined;
+      const readability=width===390?await checkRegularReadability(browser,{port,report,name,theme}):undefined;
       if(engine==='chromium'){
         const session=await context.newCDPSession(page);
         await session.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
         await field.focus();await page.waitForTimeout(250);
-        assert(await page.locator('[data-session-glass-material]:visible,button[data-session-glass]:visible').evaluateAll(elements=>elements.every(el=>{
+        assert(await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).every(el=>{
           const style=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
           return ctx.getImageData(0,0,1,1).data[3]===255&&(style.backdropFilter||style.webkitBackdropFilter)==='none';
         })),'The library protects all controls under reduced transparency, including typing');

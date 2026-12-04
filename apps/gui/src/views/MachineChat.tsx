@@ -323,7 +323,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           </div>
         )}
         <Composer stacked
-          floating={showReturn && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
+          floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer" onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
             onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}

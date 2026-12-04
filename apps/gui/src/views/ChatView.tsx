@@ -2001,7 +2001,7 @@ export function ChatView({
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
   const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
-    <ScrollToBottom data-chat-bottom fresh={fresh} placement={still || gone ? "viewport" : "composer"}
+    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement={still || gone ? "viewport" : "composer"}
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
   );

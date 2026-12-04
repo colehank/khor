@@ -391,6 +391,8 @@
   /* Glisse owns frost and optics. These foreground/fill mappings keep
      Khor's small controls readable while the backdrop retains its colour. */
   --glass-control-fill: rgba(255, 255, 255, 0.70);
+  --glass-control-light-fill: rgba(255, 255, 255, 0.28);
+  --glass-control-light-blur: 4px;
   --glass-control-secondary: rgba(26, 26, 20, 0.86);
   --glass-control-destructive: rgba(110, 45, 37, 0.973);
   /* **A head with content under it is a bar of the ground's own glass**
@@ -2113,6 +2115,7 @@
   --knob: #ffffff;
   --glass: rgba(120, 120, 114, 0.24);
   --glass-control-fill: rgba(40, 40, 40, 0.80);
+  --glass-control-light-fill: rgba(40, 40, 40, 0.32);
   --glass-control-secondary: rgba(238, 238, 231, 0.86);
   --glass-control-destructive: rgba(239, 197, 190, 0.974);
   --glass-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 30%, rgba(255, 255, 255, 0.02) 58%, rgba(255, 255, 255, 0.14) 100%);

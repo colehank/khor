@@ -18,6 +18,7 @@ function GlassTools(){
     const nextFrame=(run:()=>void)=>{const frame=requestAnimationFrame(()=>{frames.delete(frame);run()});frames.add(frame)};
     const apply=()=>{
       for(const surface of document.querySelectorAll<HTMLElement>('[data-session-glass-material]')){
+        if(surface.closest('[inert]'))continue;
         if(surface.dataset.labGlassMaterial===value)continue;
         surface.dataset.labGlassMaterial=value;
         const variant=value==='clear'?'clear':'regular';

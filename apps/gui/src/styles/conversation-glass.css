@@ -1,7 +1,8 @@
 /* Glisse owns the material and optical lifecycle. Khor supplies its type,
    accent and existing control geometry, shared with the terminal deck. */
 [data-session-glass] {
-  --lg-glass: var(--glass-control-fill);
+  --lg-glass: var(--glass-control-light-fill);
+  --lg-blur: var(--glass-control-light-blur);
   --muted-foreground: var(--glass-control-secondary);
   --destructive: var(--glass-control-destructive);
   --lg-foreground: var(--foreground);
@@ -13,14 +14,14 @@
   position: relative;
   isolation: isolate;
 }
-.conversation-glass > [data-session-glass-material] {
+.conversation-glass > [data-session-glass-decoration] {
   position: absolute;
   inset: 0;
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
 }
-[data-session-header] > [data-glass-circle] {
+[data-session-glass][data-glass-circle] {
   inline-size: var(--glass-btn);
   block-size: var(--glass-btn);
   border-radius: var(--radius-full);
@@ -29,11 +30,16 @@
   cursor: default;
 }
 /* The library's press spring owns this button; don't also shrink/fade it. */
-[data-session-header] > [data-glass-circle]:active {
+[data-session-glass][data-glass-circle]:active {
   transform: none;
   opacity: 1;
 }
-[data-session-header] > [data-glass-circle] > svg {
+[data-session-glass][data-glass-circle] > svg {
   width: var(--ctl-glyph);
   height: var(--ctl-glyph);
+}
+/* Glisse's unlayered position:relative otherwise wins over Tailwind's
+   absolute utility and places this button inside the writing row. */
+[data-session-glass][data-scroll-to-bottom] {
+  position: absolute;
 }

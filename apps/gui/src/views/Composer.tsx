@@ -123,7 +123,6 @@ export function Composer({
       ref={cap}
       data-chat-box
       data-session-glass={glass||undefined}
-      {...(glass?{variant:'regular' as const}:{})}
       data-lab-compose-input={composeNavigation||undefined}
       data-seat-gone={seatGone || undefined}
       data-chat-compose-stacked={stacked || undefined}

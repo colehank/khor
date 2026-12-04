@@ -25,7 +25,7 @@ try{
   const transcript=page.locator('[data-session-content] [data-band-scroll]:visible');
   const padding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingTop));
   const bottomPadding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingBottom));
-  const pill=header.locator('[data-deck-pill]'),back=header.locator('[data-lab-model-back]');
+  const pill=header.locator('[data-deck-pill]'),back=header.locator('[data-lab-model-back]:not([inert])');
   const pillRect=await pill.boundingBox(),backRect=await back.boundingBox();
   assert(Math.abs(pillRect.height-backRect.height)<=1,'Header capsule and return button share terminal deck geometry');
   assert(Math.abs(head.y-content.y)<=1 && padding>=head.height && content.y+content.height>=cap.y+cap.height-1 && bottomPadding>=cap.height,
