@@ -1,3 +1,4 @@
+import {ScrollArea} from 'glisse';
 import {PageHistory,PageReload,usePageSteps} from '@/browse/PageControls';
 import {focusPageAddress} from '@/lib/page-address-focus';
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -705,7 +706,7 @@ export function BrowseLanding({
     );
 
   const tabList = (
-    <div data-tab-switcher className="h-full min-h-0 overflow-y-auto">
+    <ScrollArea data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
       <SideList
         rows={side}
         query={query}
@@ -718,7 +719,7 @@ export function BrowseLanding({
         emptyHow={gui.page_none_how}
         none={gui.no_matches}
       />
-    </div>
+    </ScrollArea>
   );
 
   /**
@@ -835,7 +836,7 @@ export function BrowseLanding({
             </GlassCircle>
           }
         />
-        <div data-tab-switcher data-nav-clear className="min-h-0 flex-1 overflow-y-auto">
+        <ScrollArea data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
           <SideList
             query={query}
             rows={side.filter((r) => mine.has(r.id))}
@@ -843,7 +844,7 @@ export function BrowseLanding({
             empty={<span data-page-none>{gui.side_pages_here_none}</span>}
             none={gui.no_matches}
           />
-        </div>
+        </ScrollArea>
       </section>
     );
   }

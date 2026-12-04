@@ -27,6 +27,7 @@
 //            every landing with a column can put it away, because the
 //            rail toggles `pane` and every pane has one).
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {ScrollArea} from 'glisse';
 import { createPortal } from "react-dom";
 
 import { IconReload } from "@/components/icons";
@@ -223,9 +224,9 @@ export function ListPane({
           // utility itself, and this attribute is what a probe measures
           // (第 1 条).
           <div data-scroll-viewport className="min-h-0 flex-1 overflow-hidden">
-            <div ref={setBody} data-pane-body data-glisse-backdrop="" className="h-full overflow-y-auto">
+            <ScrollArea ref={setBody} data-khor-glisse="list-scroll" data-pane-body data-glisse-backdrop="" className="h-full min-h-0">
               {children}
-            </div>
+            </ScrollArea>
           </div>
         ) : (
           children

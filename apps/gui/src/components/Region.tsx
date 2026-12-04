@@ -31,6 +31,7 @@
 // **The open tab is the board's colour and joins it** — that is the
 // whole of how a tab says it is in front (`TabStrip`): its bottom edge
 // has no edge, and the board is what it is continuous with.
+import {Toolbar,ToolbarTitle} from 'glisse';
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -204,63 +205,17 @@ export function PageHead({
       the two lines and `gap-in` off them. Empty, it takes no room. */
   avatarRef?: (el: HTMLElement | null) => void;
 }) {
-  return (
-    <div data-page-head className="flex min-w-0 flex-1 items-center gap-row self-stretch px-page">
-      {/* The mark and the name it stands for are one clump — `gap-in`,
-          「inside one thing」 — where the page's buttons stand `gap-row`
-          off. Both are centred in R0, so the mark and the pair share the
-          row's centreline. */}
-      <div className="flex min-w-0 flex-1 items-center gap-in">
-      {avatarRef && <span ref={avatarRef} data-page-avatar className="flex flex-none empty:hidden" />}
-      {/* The name over its second line, the pair centred in R0 — on the
-          centreline the window's buttons and the search box stand on.
-          **Set one leading rung tight** (2026-09-29, R0 at 38): the name
-          on `body`'s 18 rather than `title-sm`'s own 20, and the page's
-          second line on `caption`'s 14 (`PageSubtitle`'s callers):
-          18 + 14 = 32 leaves 3 over and under, where 20 + 16 = 36 left
-          one and the second line's descenders stood on R0's hairline.
-          Sizes unchanged — 15 and 12. A name alone is centred the same
-          either way. */}
-      <div className="flex min-w-0 flex-1 flex-col justify-center">
-        {/* The name's line: the name, then what qualifies it on the same
-            baseline. **The words beside give way first** — a large
-            shrink factor against the name's one — so a long branch is
-            cut before the directory's own name is. On `caption`'s
-            leading, so the line stays the name's 18 tall. */}
-        <div className="flex min-w-0 items-baseline gap-in">
-          {title && <h1 data-page-title className="min-w-0 truncate text-title-sm font-title">
-            {title}
-          </h1>}
-          {asideRef && (
-            <span
-              ref={asideRef}
-              data-page-title-aside
-              className="flex min-w-0 shrink-[1000] items-baseline gap-xxs overflow-hidden whitespace-nowrap text-callout text-muted-foreground empty:hidden"
-            />
-          )}
-        </div>
-        {/* **The second line keeps its room when it is empty** (the audit
-            fix plan F4.9; W21): a page with no subtitle has its name on
-            the same line as one with — the name dropped 6 when the line
-            went. */}
-        {/* The second line's room is kept when it is empty, at the line
-            a subtitle is set in (W-V10: 外观's head was 2 shorter). */}
-        {subRef && <div ref={subRef} data-page-subtitle className="flex min-h-(--text-callout--line-height) min-w-0" />}
-      </div>
-      </div>
-      {caption && (
-        <span data-region-caption className="flex-none truncate text-caption text-tertiary tabular-nums">
-          {caption}
-        </span>
-      )}
-      {(actions || seatRef) && (
-        <div data-page-actions className="flex flex-none items-center gap-in">
-          {seatRef && <span ref={seatRef} data-page-actions-seat className="contents" />}
-          {actions}
-        </div>
-      )}
-    </div>
-  );
+  const identity=<div key="identity" className="flex min-w-0 flex-1 items-center gap-in">
+    {avatarRef&&<span ref={avatarRef} data-page-avatar className="flex flex-none empty:hidden"/>}
+    <ToolbarTitle className="min-w-0 flex-1" title={<span className="flex min-w-0 items-baseline gap-in">
+      {title&&<span role="heading" aria-level={1} data-page-title className="min-w-0 truncate">{title}</span>}
+      {asideRef&&<span ref={asideRef} data-page-title-aside className="flex min-w-0 shrink-[1000] items-baseline gap-xxs overflow-hidden whitespace-nowrap text-callout text-muted-foreground empty:hidden"/>}
+    </span>} subtitle={subRef?<span ref={subRef} data-page-subtitle className="flex min-h-(--text-callout--line-height) min-w-0"/>:undefined}/>
+  </div>;
+  const entries:ReactNode[]=[identity];const columns=['minmax(0,1fr)'];
+  if(caption){entries.push(<span key="caption" data-region-caption className="flex-none truncate text-caption text-tertiary tabular-nums">{caption}</span>);columns.push('auto');}
+  if(actions||seatRef){entries.push(<div key="actions" data-page-actions className="flex flex-none items-center gap-in">{seatRef&&<span ref={seatRef} data-page-actions-seat className="contents"/>}{actions}</div>);columns.push('auto');}
+  return <Toolbar data-khor-glisse="page-toolbar" data-page-head className="min-w-0 flex-1 gap-row self-stretch px-page" style={{display:'grid',gridTemplateColumns:columns.join(' ')}} items={entries}/>;
 }
 
 export function Region({

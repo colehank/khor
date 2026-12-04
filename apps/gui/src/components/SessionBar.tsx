@@ -69,6 +69,8 @@
 // not drawn: the wide face has no row that belongs to the open session.
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import {Button as GlassButton} from 'glisse';
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { DeckBand } from "@/components/DeckBand";
 
 import { TabAvatar, type TabFace } from "@/browse/TabStrip";
@@ -486,9 +488,9 @@ export function SessionScreen({
             </GlassCircle>
           )}
           {editor ? (
-            <div data-deck-pill data-deck-editing className="glass flex h-glass-btn min-w-0 flex-1 items-center rounded-full">
+            <NavigationGlass data-deck-pill data-deck-editing className="flex h-glass-btn min-w-0 flex-1 items-center rounded-full">
               {editor}
-            </div>
+            </NavigationGlass>
           ) : (
             // **The pill and its slot** (UX-31): the seats in one row of
             // the capsule's height, and under them one slot — the
@@ -496,13 +498,13 @@ export function SessionScreen({
             // reloads, else the status strip for a session — in the same
             // glass. The corner is the one-row capsule's, so a pill grown
             // by a strip keeps the same ends.
-            <div
+            <NavigationGlass
               ref={setDeckPill}
               data-deck-pill
               data-pill-signal={signal}
               data-tap={stops.length ? "grow" : "sheet"}
               aria-label={gui.session_tabs}
-              className="glass relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-glass-btn"
+              className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-glass-btn"
               // While grown the pill is the island: one piece of glass.
               style={island ? { visibility: "hidden" } : undefined}
             >
@@ -519,17 +521,17 @@ export function SessionScreen({
                 <span ref={setLead} data-session-bar-lead className="flex flex-none items-center empty:hidden" />
               </div>
               <PillSlot loading={loading} share={loadingShare} seat={setProgress} />
-            </div>
+            </NavigationGlass>
           )}
           {editor ? (
-            <button
-              type="button"
+            <GlassButton
+              data-khor-glisse="deck-cancel"
+              size="lg"
               data-deck-edit-cancel
               onClick={onEditCancel}
-              className="glass flex h-glass-btn flex-none items-center rounded-full px-row text-body"
             >
               {gui.delete_keep}
-            </button>
+            </GlassButton>
           ) : (
             <>
               <span ref={setTrail} data-session-bar-trail className="flex flex-none items-center gap-in empty:hidden" />
@@ -676,17 +678,16 @@ export function TabSheetRows({faces,active,onFocus,onClose,onNew,newLabel,canClo
   return (
         <div className="flex min-w-0 flex-col">
           {onNew && (
-            <button
-              type="button"
+            <GlassButton
+              data-khor-glisse="sheet-create"
+              size="lg"
+              icon={<IconPlus/>}
               data-tab-sheet-new
               onClick={onNew}
-              className="flex min-h-list-row items-center gap-row rounded-md px-in text-left text-body text-foreground"
+              className="self-start"
             >
-              <span className="grid size-list-face flex-none place-items-center">
-                <IconPlus />
-              </span>
               {newLabel ?? gui.new_tab}
-            </button>
+            </GlassButton>
           )}
           {faces.map((f) => (
             <div
@@ -710,15 +711,14 @@ export function TabSheetRows({faces,active,onFocus,onClose,onNew,newLabel,canClo
                 </span>
               </button>
               {actions?.(f)}
-              {(!canClose || canClose(f)) && <button
-                type="button"
+              {(!canClose || canClose(f)) && <GlassButton
+                data-khor-glisse="sheet-close"
+                size="md"
+                icon={<IconClose/>}
                 data-tab-sheet-close={f.id}
                 aria-label={gui.close}
                 onClick={() => onClose(f.id)}
-                className="grid min-h-touch min-w-touch flex-none place-items-center text-muted-foreground"
-              >
-                <IconClose />
-              </button>}
+              />}
             </div>
           ))}
 

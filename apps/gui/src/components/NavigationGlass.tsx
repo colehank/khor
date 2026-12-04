@@ -1,32 +1,28 @@
 import {forwardRef,useSyncExternalStore,type ComponentProps} from 'react';
-import {Glass,Button as GlassButton} from 'glisse';
-import {GlassCircle} from '@/components/Glass';
-import {Tooltip,TooltipContent,TooltipTrigger} from '@/components/ui/tooltip';
+import {Glass,TabBar,type TabBarProps} from 'glisse';
 import {onWindowSurface} from '@/lib/window-surface';
 import {cn} from '@/lib/utils';
-import '@/styles/navigation-glass.css';
 
 const nativeChrome=()=>typeof document!=='undefined'&&document.documentElement.hasAttribute('data-window-transparent')&&document.documentElement.hasAttribute('data-window-native-chrome');
 const serverChrome=()=>false;
+export const useNativeNavigationChrome=()=>useSyncExternalStore(onWindowSurface,nativeChrome,serverChrome);
 
-/** Khor's navigation owns repeated-click folding, overflow triggers and
- * selection travel. Its independent Glisse backing supplies the material;
- * the native Sequoia window keeps its established material path. */
-export const NavigationGlass=forwardRef<HTMLElement,ComponentProps<'nav'>>(function NavigationGlass({children,className,...props},ref){
-  const native=useSyncExternalStore(onWindowSurface,nativeChrome,serverChrome);
-  return <nav {...props} ref={ref} data-navigation-glass data-navigation-glass-native={native||undefined}
-    className={cn('relative isolate',native&&'glass',className)}>
-    {!native&&<Glass data-navigation-glass-material data-navigation-glass-decoration aria-hidden="true"/>}
-    {children}
-  </nav>;
+/** SDK selection and spring motion own ordinary navigation. Native transparent
+ * windows keep their platform material instead of painting a second backdrop. */
+export const NavigationTabs=forwardRef<HTMLDivElement,TabBarProps>(function NavigationTabs({items,value,defaultValue,link,onValueChange,className,...props},ref){
+  const native=useNativeNavigationChrome();
+  if(!native)return <TabBar {...props} ref={ref} data-khor-glisse="tab-bar" items={items} value={value} defaultValue={defaultValue} link={link} onValueChange={onValueChange} className={className}/>;
+  return <div {...props} ref={ref} role="tablist" data-navigation-glass-native className={cn('glass flex items-center rounded-full',className)}>
+    {items.map(item=><button key={item.value} type="button" role="tab" aria-selected={value===item.value} onClick={()=>onValueChange?.(item.value)} className={cn('relative flex min-w-0 flex-1 flex-col items-center justify-center rounded-full px-3 py-2',value===item.value&&'glass-sel')}>{item.icon}{item.label}</button>)}
+  </div>;
 });
 
-type CircleProps=ComponentProps<typeof GlassCircle>;
-export const NavigationGlassCircle=forwardRef<HTMLButtonElement,CircleProps>(function NavigationGlassCircle({children,className,tip,tipSide='bottom',size,...props},ref){
-  const native=useSyncExternalStore(onWindowSurface,nativeChrome,serverChrome);
-  if(native)return <GlassCircle {...props} ref={ref} className={className} tip={tip} tipSide={tipSide} size={size}>{children}</GlassCircle>;
-  const words=tip===false?null:tip??props['aria-label'];
-  const button=<GlassButton {...props} ref={ref} data-slot="button" data-glass-circle data-navigation-glass data-navigation-glass-material
-    className={cn('grid flex-none place-items-center rounded-full text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',size==='head'?'size-head-ctl':'size-glass-btn',className)}>{children}</GlassButton>;
-  return words?<Tooltip><TooltipTrigger asChild>{button}</TooltipTrigger><TooltipContent side={tipSide}>{words}</TooltipContent></Tooltip>:button;
+/** Material for Khor's domain controls that the SDK has no direct equivalent
+ * for (closable/reorderable tabs and the held session deck). Selection and
+ * gesture motion remain with those controls; Glass owns optics only. */
+export const NavigationGlass=forwardRef<HTMLDivElement,ComponentProps<'div'>&{bare?:boolean;decoration?:boolean}>(function NavigationGlass({bare,decoration,children,className,...props},ref){
+  const native=useNativeNavigationChrome();
+  if(bare||native)return <div {...props} ref={ref} data-navigation-glass-native={native&&!bare||undefined} className={cn(!bare&&'glass',className)}>{children}</div>;
+  if(decoration)return <div {...props} ref={ref} className={cn('relative isolate',className)}><Glass data-khor-glisse="navigation-decoration" data-navigation-glass-decoration aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',zIndex:-1,pointerEvents:'none'}}/>{children}</div>;
+  return <Glass {...props} ref={ref} data-khor-glisse="business-navigation" className={className}>{children}</Glass>;
 });

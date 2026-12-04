@@ -1,3 +1,5 @@
+import {ScrollArea} from 'glisse';
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { useTabReorder } from "@/browse/use-tab-reorder";
 import { usePillSignal } from "@/lib/pill-signal";
 // A browsing landing's tabs, in the two shapes a browser has.
@@ -808,7 +810,8 @@ export function TabStrip({
           条:「标签会被移动条顶出窗口. 且此条无法拖动」): `app.css` hides it
           on `[data-tab-strip]`; the wheel and the faded ends are the ways
           past the edge. */}
-      <div
+      <NavigationGlass
+        bare={nested}
         ref={capsule}
         data-tab-capsule
         data-tabs-held={held !== null || undefined}
@@ -825,7 +828,7 @@ export function TabStrip({
         // 22:55: 「全挤在左边了」): the tabs from the row's start, ＋ after
         // the last one, the act circle at the end. ⚠️ 墓碑 (UX-25): the
         // capsule as long as its tabs, at the left.
-        className={cn(!nested && "glass", "relative flex h-glass-tabs min-w-0 flex-1 items-center self-center rounded-full px-glass-pad")}
+        className="relative flex h-glass-tabs min-w-0 flex-1 items-center self-center rounded-full px-glass-pad"
       >
       <div
         ref={strip}
@@ -1189,7 +1192,7 @@ export function TabStrip({
           </Button>
         </span>
       )}
-      </div>
+      </NavigationGlass>
       {/* The secondary buttons, one seat so they step out together (the
           fold above); kept mounted, the verbs' seat is a portal's. */}
       <span ref={extras} data-tab-extras className={cn("flex flex-none items-center gap-in empty:hidden", folded && "hidden")}>
@@ -1334,7 +1337,7 @@ export function TabSwitcher({
           session looks the same here as in its list. Closing is the
           row's menu's, as before. ⚠️ 墓碑: rows of their own, 44 high
           with a 40 face and a grey block. */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea data-khor-glisse="tab-switcher-scroll" className="min-h-0 flex-1">
         <SideList
           rows={shown.map(
             (f): SideRow => ({
@@ -1362,7 +1365,7 @@ export function TabSwitcher({
           label={() => ""}
           none={gui.no_matches}
         />
-      </div>
+      </ScrollArea>
     </div>
   );
 }
