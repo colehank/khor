@@ -65,9 +65,9 @@ import { MachineFace } from "@/components/SessionFace";
 import { IconBack, IconMore } from "@/components/icons";
 import { WINDOW_DRAG } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { AppContextMenu } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, TaskOverlay, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AppMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -267,26 +267,12 @@ export function MyKhorPage({
     else setResetting(true);
   };
 
-  const addMenu = (Item: typeof ContextMenuItem | typeof DropdownMenuItem, Sep: typeof ContextMenuSeparator | typeof DropdownMenuSeparator) => (
-    <>
-      <Item data-dial-add="add" onSelect={() => onAdd()}>
-        {gui.add_machine}
-      </Item>
-      <Item data-dial-add="relay" onSelect={() => setAddingRelay(true)}>
-        {gui.relays_add}
-      </Item>
-      <Sep />
-      <Item
-        data-dial-add="rearrange"
-        onSelect={() => {
-          setAngles({});
-          keepAngles({});
-        }}
-      >
-        {gui.dial_rearrange}
-      </Item>
-    </>
-  );
+  const addMenu = [
+    {label:<span data-dial-add="add">{gui.add_machine}</span>,onSelect:()=>onAdd()},
+    {label:<span data-dial-add="relay">{gui.relays_add}</span>,onSelect:()=>setAddingRelay(true)},
+    "separator" as const,
+    {label:<span data-dial-add="rearrange">{gui.dial_rearrange}</span>,onSelect:()=>{setAngles({});keepAngles({});}},
+  ];
 
   const segment = (mark: string) => (
     <SegmentedControl<View>
@@ -387,9 +373,7 @@ export function MyKhorPage({
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {view === "map" ? (
-          <ContextMenu>
-            <ContextMenuTrigger asChild>
-              <div data-dial-ground className="absolute inset-0">
+          <AppContextMenu aria-label={gui.rail_more} items={addMenu} data-dial-ground className="absolute inset-0">
                 <Dial
                   me={me}
                   others={others}
@@ -411,10 +395,7 @@ export function MyKhorPage({
                     })
                   }
                 />
-              </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent data-dial-menu>{addMenu(ContextMenuItem, ContextMenuSeparator)}</ContextMenuContent>
-          </ContextMenu>
+          </AppContextMenu>
         ) : (
           <Matrix me={me} others={others} rows={devices} narrow={narrow} onOpen={(id, at) => setOpened({ id, at })} />
         )}
@@ -463,16 +444,7 @@ export function MyKhorPage({
               <span className="min-w-0 flex-1 truncate text-body font-title">{gui.my_khor}</span>
               {segment("data-dial-segment")}
             </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <GlassCircle aria-label={gui.rail_more} data-dial-more>
-                  <IconMore />
-                </GlassCircle>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" sideOffset={8} data-dial-menu className="min-w-nav-menu">
-                {addMenu(DropdownMenuItem, DropdownMenuSeparator)}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <AppMenu aria-label={gui.rail_more} data-dial-more icon={<IconMore/>} align="end" items={addMenu}/>
           </div>
         </div>
       )}

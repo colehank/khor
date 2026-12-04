@@ -26,6 +26,7 @@ import { useState } from "react";
 
 import { setConfig } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { gui } from "@/gen/catalog";
 import { useCoarse } from "@/hooks/use-coarse";
@@ -92,7 +93,7 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
           data-action-sheet
           purpose="actions"
         >
-          <div className="flex flex-col overflow-hidden rounded-lg bg-popover">
+          <div className="flex flex-col gap-in">
             <DialogHeader className="items-center gap-xxs px-pane pt-base pb-in text-center">
               <DialogTitle className="text-callout font-title text-muted-foreground">
                 {pending?.name ? gui.delete_named(pending.name) : gui.delete}
@@ -106,25 +107,22 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
                 </div>
               )}
             </DialogHeader>
-            <button
-              type="button"
+            <Button
+              variant="destructive"
               data-delete-go
               disabled={going}
               aria-busy={going || undefined}
               onClick={press}
-              className="min-h-touch border-t text-title-sm text-destructive"
             >
               {gui.delete}
-            </button>
+            </Button>
           </div>
-          <button
-            type="button"
+          <Button
             data-delete-keep
             onClick={keep}
-            className="min-h-touch rounded-lg bg-popover text-title-sm font-title"
           >
             {gui.delete_keep}
-          </button>
+          </Button>
         </DialogContent>
       </Dialog>
     );
@@ -144,14 +142,7 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
           {pending?.says}
         </div>
         <label className="flex items-center gap-2 text-callout text-muted-foreground">
-          <input
-            data-delete-never-ask
-            type="checkbox"
-            checked={never}
-            onChange={(e) => setNever(e.target.checked)}
-            // The finger floor on the box itself (tokens.css `--touch`).
-            className="size-4 min-h-touch min-w-touch"
-          />
+          <Checkbox data-delete-never-ask aria-label={gui.never_ask} checked={never} onCheckedChange={setNever}/>
           {gui.never_ask}
         </label>
         {refused !== null && (

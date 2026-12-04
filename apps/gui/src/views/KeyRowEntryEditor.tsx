@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {IconMore,IconPlus} from "@/components/icons";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
-import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator} from "@/components/ui/dropdown-menu";
+import {AppMenu} from "@/components/ui/dropdown-menu";
 import {PopupRow} from "@/components/settings/PopupRow";
 import {SwitchRow} from "@/components/settings/SwitchRow";
 import {gui} from "@/gen/catalog";
@@ -51,16 +51,12 @@ export function KeyRowEntryEditor({entry,onSave,onDelete,formId,onReady,onDirty}
           </div>)}
         </div>
 
-        {steps.length>1&&<DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild><button type="button" data-key-step-menu aria-label={gui.key_row_step_actions(active+1)} className="grid min-h-touch min-w-touch flex-none place-items-center rounded-sm bg-fill"><IconMore className="size-affordance"/></button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>{gui.key_row_step(active+1)}</DropdownMenuLabel>
-            <DropdownMenuItem data-key-step-up disabled={active===0} onSelect={()=>move(active,-1)}>{gui.key_row_earlier}</DropdownMenuItem>
-            <DropdownMenuItem data-key-step-down disabled={active===steps.length-1} onSelect={()=>move(active,1)}>{gui.key_row_later}</DropdownMenuItem>
-            <DropdownMenuSeparator/>
-            <DropdownMenuItem data-key-step-remove className="text-destructive focus:text-destructive" onSelect={removeStep}>{gui.key_row_remove_step}</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>}
+        {steps.length>1&&<AppMenu data-key-step-menu aria-label={gui.key_row_step_actions(active+1)} icon={<IconMore/>} align="end" items={[
+          {label:<span data-key-step-up>{gui.key_row_earlier}</span>,disabled:active===0,onSelect:()=>move(active,-1)},
+          {label:<span data-key-step-down>{gui.key_row_later}</span>,disabled:active===steps.length-1,onSelect:()=>move(active,1)},
+          'separator',
+          {label:<span data-key-step-remove>{gui.key_row_remove_step}</span>,destructive:true,onSelect:removeStep},
+        ]}/>}
         <button type="button" className="grid min-h-touch min-w-touch flex-none place-items-center rounded-sm bg-fill disabled:opacity-40" data-key-step-add aria-label={gui.key_row_add_step} title={gui.key_row_add_step}
           disabled={!allComplete||steps.length>=KEY_ROW_LIMITS.steps} onClick={()=>{setSteps([...steps,emptyKeyboardStroke()]);setActive(steps.length);setKeyboard(true);setError(null);}}><IconPlus className="size-affordance"/></button>
       </div>

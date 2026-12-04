@@ -10,10 +10,9 @@ import {useDraftState} from '@/hooks/use-draft-count';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { fetchCheckout, fetchGitLog, fetchGitStatus, searchIn, type Found, type GitLog } from "@/api";
-import { GlassCircle } from "@/components/Glass";
 import { IconPlus } from "@/components/icons";
 import { SideFind } from "@/components/SideFind";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {AppMenu} from "@/components/ui/dropdown-menu";
 import { SeatHead } from "@/components/SeatHead";
 import { gui } from "@/gen/catalog";
 import type { GitStatus } from "@/gen/bindings/GitStatus";
@@ -239,39 +238,8 @@ export function SideWorkspace({
       there to take it. */
   const [make, setMake] = useState<{ kind: "file" | "dir"; at: number } | null>(null);
   useEffect(() => { if (makeRequest) { setHunt(""); setMake(makeRequest); } }, [makeRequest]);
-  const madeFromMenu = useRef<"file" | "dir" | null>(null);
-  const plus = (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <GlassCircle aria-label={gui.new_item} data-side-new>
-          <IconPlus />
-        </GlassCircle>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={(e) => {
-          const kind = madeFromMenu.current;
-          if (kind === null) return;
-          madeFromMenu.current = null;
-          e.preventDefault();
-          setHunt("");
-          setMake({ kind, at: Date.now() });
-        }}
-      >
-        {(["file", "dir"] as const).map((kind) => (
-          <DropdownMenuItem
-            key={kind}
-            data-side-new-item={kind}
-            onSelect={() => {
-              madeFromMenu.current = kind;
-            }}
-          >
-            {kind === "file" ? gui.file_new : gui.dir_new}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const plus = <AppMenu aria-label={gui.new_item} data-side-new icon={<IconPlus/>} align="end"
+    items={(["file", "dir"] as const).map(kind => ({label:<span data-side-new-item={kind}>{kind === "file" ? gui.file_new : gui.dir_new}</span>, onSelect:() => {setHunt("");setMake({kind,at:Date.now()});}}))}/>;
   // A file come back to was read when it was opened, not again now.
   const readSeen = useRef(spot ? file : null);
   useEffect(() => {

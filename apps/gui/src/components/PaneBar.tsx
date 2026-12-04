@@ -12,22 +12,21 @@
 //
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useState, type CSSProperties } from "react";
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconClose, IconFilter, IconPlus, IconSearch } from "@/components/icons";
 import { Omnibox, type OmniAxis } from "@/components/Omnibox";
 import { SearchHint, SideSeat } from "@/components/SideHead";
 import {
+  AppMenu,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -182,8 +181,6 @@ export function PaneBar({
   // gives the row to the window's corner and the buttons, and the name a
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
-  const pending = useRef<PaneAction | null>(null);
-  useLayoutEffect(() => () => { pending.current = null; }, []);
   const glass = seat === "side";
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
@@ -345,29 +342,9 @@ export function PaneBar({
           the narrow face, which has no R0. That put every act twice on
           the wide face; the owner took R0's copy away. */}
       {actions && actions.length > 1 ? (
-        <DropdownMenu onOpenChange={(open) => { if (open) pending.current = null; }}>
-          <DropdownMenuTrigger asChild>
-            <Plus aria-label={gui.new_item} data-pane-new>
-              <IconPlus />
-            </Plus>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
-            const action = pending.current;
-            pending.current = null;
-            if (!action) return;
-            event.preventDefault();
-            action.onSelect();
-          }}>
-            {actions.map((a, i) => (
-              <DropdownMenuItem key={a.key} data-new-item={a.key} onSelect={() => { if (a.afterClose) pending.current = a; else a.onSelect(); }}>
-                {a.label}
-                {/* The first act is the one ⌘N runs (`useNewAct` above),
-                    and only from the seated bar. */}
-                {i === 0 && seat === "side" && newKey && <DropdownMenuShortcut>{newKey}</DropdownMenuShortcut>}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
+          items={actions.map((a, i) => ({label:<span data-new-item={a.key}>{a.label}{i === 0 && seat === "side" && newKey && <span className="ms-in text-muted-foreground">{newKey}</span>}</span>, onSelect:a.onSelect}))}/>
+
       ) : actions && actions.length > 0 && (
         <Plus aria-label={actions[0].label} data-pane-new onClick={actions[0].onSelect}>
           <IconPlus />

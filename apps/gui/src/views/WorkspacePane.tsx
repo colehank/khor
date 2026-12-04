@@ -47,12 +47,7 @@ import { PathCrumbs } from "@/components/PathCrumbs";
 import { RegionLead } from "@/components/Region";
 import { WINDOW_DRAG } from "@/components/shell";
 import { RowMenu, type RowAction } from "@/components/RowMenu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {AppMenu} from "@/components/ui/dropdown-menu";
 import { stalestTab, useTabsLimit } from "@/browse/tab-limit";
 import { type TabFace } from "@/browse/TabStrip";
 import { fileKind } from "@/components/SessionFace";
@@ -1301,10 +1296,8 @@ export function WorkspacePane({
   const switches = <div data-ws-switches className="flex flex-none items-center gap-in">
     {status && <span data-region-caption className="min-w-0 truncate text-caption text-tertiary">{status}</span>}
     {file !== null && diffOf(file) === null && rev === null ? fileTail : <>{fileTail}{shortcuts}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><GlassCircle aria-label={gui.rail_more} data-ws-more><IconMore /></GlassCircle></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">{workspaceActions.map(action => <DropdownMenuItem key={action.key} onSelect={action.run}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent>
-      </DropdownMenu>
+      <AppMenu aria-label={gui.rail_more} data-ws-more icon={<IconMore/>} align="end"
+        items={workspaceActions.map(action => ({label:action.label,onSelect:action.run}))}/>
     </>}
   </div>;
 
