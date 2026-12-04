@@ -81,10 +81,10 @@ const GRAPHIC_FLOOR = 3.0;
  */
 const HAIR_FLOOR = 1.2;
 /**
- * **The selected row's block and the glass stand off the ground** (L*).
- * The row's grey measures 7.7 light, 14.5 dark; the glass over the
- * ground 6.1 / 10.6. 4 is the float's own step: a surface a person sees
- * as a surface.
+ * **The selected row's block stands off the ground** (L*).
+ * Balanced glass (2026-12-04) instead keeps the backdrop visible and
+ * separates its boundary with a rim and shadow. Its former 4 L* block
+ * rule described the old grey plate, not the approved clear material.
  */
 const SURFACE_STEP = 4;
 /**
@@ -376,6 +376,9 @@ try {
         border: g("--border"),
         glass: g("--glass"),
         glassSel: g("--glass-sel"),
+        glassBlur: g("--glass-blur"),
+        glassRim: g("--glass-rim"),
+        glassShadow: g("--glass-shadow"),
         words: Object.fromEntries(
           ["busy", "blocked", "done", "errored", "failed", "idle"].map((w) => [
             w,
@@ -403,7 +406,7 @@ try {
         ground: lstar(ground),
         float: lstar(rgb(t.popover)),
         glass: lstar(flatten(parse(t.glass), ground)),
-        chosen: lstar(flatten(parse(t.glassSel), ground)),
+        chosen: lstar(flatten(parse(t.glassSel), flatten(parse(t.glass), ground))),
         row: lstar(flatten(parse(t.fillStrong), ground)),
       };
       const hair = contrast(flatten(parse(t.border), ground), ground);
@@ -424,8 +427,12 @@ try {
       if (Math.abs(L.row - L.ground) < SURFACE_STEP) {
         fail(`${scheme}: the selected row's grey (--fill-strong) is ${say(Math.abs(L.row - L.ground))} L* off the ground, under ${SURFACE_STEP}`);
       }
-      if (Math.abs(L.glass - L.ground) < SURFACE_STEP) {
-        fail(`${scheme}: the glass (--glass) is ${say(Math.abs(L.glass - L.ground))} L* off the ground, under ${SURFACE_STEP}`);
+      const alpha = parse(t.glass)[3], selectedAlpha = parse(t.glassSel)[3];
+      if (alpha <= 0 || alpha >= 0.5 || selectedAlpha <= 0 || selectedAlpha >= 1) {
+        fail(`${scheme}: balanced glass and its selected lens must transmit the backdrop (${t.glass}, ${t.glassSel})`);
+      }
+      if (!t.glassBlur.includes('blur(6px)') || !t.glassRim.includes('gradient(') || !t.glassShadow.includes('rgba(')) {
+        fail(`${scheme}: balanced glass needs the common 6px frost, a rim and a separating shadow`);
       }
       // **The chosen piece of glass** (the owner, 2026-10-02): in light it
       // turns white and lifts, brighter than the glass; in dark it is the
@@ -449,7 +456,7 @@ try {
         ground,
         float: rgb(t.popover),
         glass: flatten(parse(t.glass), ground),
-        "chosen glass": flatten(parse(t.glassSel), ground),
+        "chosen glass": flatten(parse(t.glassSel), flatten(parse(t.glass), ground)),
       };
       const inks = { ink: t.ink, secondary: t.inkMuted, destructive: t.destructive, tertiary: t.tertiary, ring: t.ring };
       for (const [name, ink] of Object.entries(inks)) {

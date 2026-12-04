@@ -15,6 +15,7 @@ export async function checkGlassSelection(browser,{port,report,engine}){
   {theme:'light',material:'frost',opacity:65},
   {theme:'light',material:'frost',opacity:100},
   {theme:'light',material:'solid',opacity:20},
+  {theme:'dark',material:'solid',opacity:100},
   {theme:'dark',material:'frost',opacity:20},
  ];
  try{
@@ -34,7 +35,10 @@ export async function checkGlassSelection(browser,{port,report,engine}){
      row.surfaces[kind]=await pill.evaluate(el=>{
       const cs=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;
       const ctx=canvas.getContext('2d');ctx.fillStyle=cs.backgroundColor;ctx.fillRect(0,0,1,1);
-      return {fill:cs.backgroundColor,alpha:ctx.getImageData(0,0,1,1).data[3]/255,opacity:cs.opacity};
+      const glass=el.closest('.glass'),base=glass&&getComputedStyle(glass);
+      return {fill:cs.backgroundColor,alpha:ctx.getImageData(0,0,1,1).data[3]/255,opacity:cs.opacity,
+       baseFill:base?.backgroundColor,blur:base?.backdropFilter||base?.webkitBackdropFilter,
+       rim:getComputedStyle(el,'::before').backgroundImage,shadow:cs.boxShadow};
      });
     }
     if(choice.theme==='light'&&choice.opacity===20&&choice.material!=='solid'){
@@ -58,9 +62,11 @@ export async function checkGlassSelection(browser,{port,report,engine}){
     measurements.push(row);
     for(const [kind,surface] of Object.entries(row.surfaces)){
      assert.equal(surface.opacity,'1',`${kind}: only the fill becomes translucent, not text/icons`);
+     assert(surface.rim!=='none'&&surface.shadow!=='none',`${label} ${kind}: a clear lens needs a visible boundary`);
+     if(choice.material==='solid')assert.equal(surface.blur,'blur(6px) saturate(1.5)',`${label} ${kind}: use the common balanced frost`);
      const translucent=choice.theme==='light'&&choice.material!=='solid';
      if(translucent)assert.equal(surface.alpha,0,`${label} ${kind}: use the same transparent-ground mechanism as dark; a thick white tint is not sufficient (${surface.fill})`);
-     else if(choice.theme==='light')assert.equal(surface.alpha,1,`${label} ${kind}: keep the original solid selection`);
+     else if(choice.material==='solid')assert(surface.alpha>0&&surface.alpha<1,`${label} ${kind}: a selected lens must transmit the backdrop (${surface.fill})`);
      else assert.equal(surface.alpha,0,`${label} ${kind}: preserve the dark transparent selection`);
      if(surface.light){
       surface.backdropDelta=Math.max(...surface.light.map((v,k)=>Math.abs(v-surface.dark[k])));
