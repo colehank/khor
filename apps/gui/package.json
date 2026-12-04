@@ -184,7 +184,8 @@
     "glisse-ui": "node scripts/glisse-prefilter.mjs --check && node scripts/check-glisse-controls.mjs && node scripts/check-glisse-composites.mjs && node scripts/check-glisse-navigation.mjs && node scripts/check-glisse-sidebar.mjs && node scripts/check-glisse-overlays.mjs && node scripts/check-glisse-pane-search.mjs && node scripts/check-glisse-omnibox.mjs && node scripts/check-glisse-business.mjs && node scripts/check-glisse-coverage.mjs && node scripts/check-glisse-retained.mjs",
     "glisse-optics": "node scripts/check-glisse-prefilter.mjs",
     "glisse-hierarchy": "node scripts/check-glisse-hierarchy.mjs",
-    "menu-placement": "node scripts/check-menu-placement.mjs"
+    "menu-placement": "node scripts/check-menu-placement.mjs",
+    "search-layout": "node scripts/check-search-layout.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

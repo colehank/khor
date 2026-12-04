@@ -15,7 +15,8 @@
 import { Fragment, useState, type CSSProperties } from "react";
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
-import { IconClose, IconFilter, IconPlus, IconSearch } from "@/components/icons";
+import { IconFilter, IconPlus, IconSearch } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { Omnibox, type OmniAxis } from "@/components/Omnibox";
 import { SearchHint, SideSeat, useSideMenuPortal } from "@/components/SideHead";
 import {
@@ -353,13 +354,12 @@ export function PaneBar({
       {open ? (
         <>
           {box}
-          <GlassCircle
-            aria-label={gui.search_close}
+          <Button variant="ghost" size="lg"
             data-search-close
             onClick={(e) => endSearch(e.currentTarget)}
           >
-            <IconClose />
-          </GlassCircle>
+            {gui.delete_keep}
+          </Button>
         </>
       ) : (
         <>

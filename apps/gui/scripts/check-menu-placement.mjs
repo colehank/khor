@@ -15,12 +15,11 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
   const geometry=async(trigger,menu)=>{
    await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
    const a=await trigger.boundingBox(),b=await menu.boundingBox();assert(a&&b);
-   const overlap=Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y);
-   assert(overlap>=Math.min(a.height,b.height)/2,'Menu expands over its source: '+JSON.stringify({a,b}));
-   const edge=width===390?20:8;
-   assert(b.x>=edge-1&&b.x+b.width<=width-edge+1,'Menu stays inside horizontal safe edges: '+JSON.stringify(b));
+   assert(b.x<=a.x+1&&b.x+b.width>=a.x+a.width-1&&b.y<=a.y+1&&b.y+b.height>=a.y+a.height-1,'Menu fully covers its source: '+JSON.stringify({a,b}));
+   const edge=width===390?20:8,left=Math.min(edge,a.x),right=Math.min(edge,width-a.x-a.width);
+   assert(b.x>=left-1&&b.x+b.width<=width-right+1,'Menu stays inside horizontal safe edges: '+JSON.stringify(b));
    const foot=await page.evaluate(()=>window.visualViewport?window.visualViewport.offsetTop+window.visualViewport.height:innerHeight);
-   assert(b.y>=edge-1&&b.y+b.height<=foot-edge+1,'Menu stays inside vertical safe edges: '+JSON.stringify(b));
+   assert(b.y>=Math.min(edge,a.y)-1&&b.y+b.height<=foot-Math.min(edge,foot-a.y-a.height)+1,'Menu stays inside vertical safe edges: '+JSON.stringify(b));
    return {a,b};
   };
   try{

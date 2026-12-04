@@ -43,13 +43,14 @@ import { createPortal } from "react-dom";
 
 import { find as findAll, type FindHit } from "@/api";
 import { Fault } from "@/components/Fault";
-import { IconClose, IconSearch } from "@/components/icons";
+import { IconSearch } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "@/components/ui/menu-viewport";
-import { GlassCircle } from "@/components/Glass";
+import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
 
 /**
  * Where a landing's head and its list column go: two seats the shell
@@ -272,6 +273,8 @@ export function SideHead({
   const [at, setAt] = useState(0);
   const box = useRef<HTMLInputElement>(null);
   const seat = useRef<HTMLDivElement>(null);
+  const searchAnchor=useRef<HTMLDivElement>(null);
+  const suggestions=useSuggestionPlacement(searchAnchor,open&&word.trim()!=='');
 
   /** What held focus before ⌘K, given it back on close (F3.7; W20). */
   const before = useRef<HTMLElement | null>(null);
@@ -457,7 +460,7 @@ export function SideHead({
           )}
           style={{ left: narrow ? START : "var(--gap-group)", right: 0 }}
         >
-          <div data-search-wrap data-khor-glisse="search-layout" className="relative flex min-w-0 flex-1 items-center">
+          <div ref={searchAnchor} data-search-wrap data-khor-glisse="search-layout" className="relative flex min-w-0 flex-1 items-center">
             <SearchField
               size="lg"
               ref={box}
@@ -496,6 +499,7 @@ export function SideHead({
                 window moves. */}
             {word.trim() !== "" && (
               <NavigationGlass
+                ref={suggestions.ref}
                 id="khor-search-rows"
                 data-search-rows
                 data-menu-frame
@@ -505,15 +509,15 @@ export function SideHead({
                 // it hangs over — `card` was the board's own colour.
                 // One menu's material (F1.6): the glass, its radius and
                 // inset, the chosen piece for the picked hit.
-                className="absolute top-full right-0 z-50 mt-2 flex flex-col overflow-hidden rounded-menu"
+                className="absolute z-50 flex flex-col overflow-hidden rounded-menu"
                 // From the list column's edge, not the box's: hung
                 // straight down they would lie over the rail's glyphs
                 // (tokens.css `--seat-menu-inset`).
-                style={{ left: "var(--seat-menu-inset)" }}
+                style={suggestions.style}
               >
                 {/* A hit that fails to draw takes the hits down with it,
                     never the window (`components/Fault`). */}
-                <MenuViewport active={at}>
+                <MenuViewport active={at} room={suggestions.style.maxHeight}>
                 <Fault name="find" reset={word} className="h-auto flex-none p-row">
                   <Hits shown={shown} at={at} go={go} />
                 </Fault>
@@ -521,9 +525,7 @@ export function SideHead({
               </NavigationGlass>
             )}
           </div>
-          <GlassCircle aria-label={gui.search_close} data-search-close onClick={() => setOpen(false)}>
-            <IconClose />
-          </GlassCircle>
+          <Button variant="ghost" size="lg" data-search-close onClick={() => setOpen(false)}>{gui.delete_keep}</Button>
         </div>
       )}
     </div>

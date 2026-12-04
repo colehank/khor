@@ -15,6 +15,9 @@
 /* Khor owns layout geometry. This bounded adapter preserves its existing
    control/target scale while Glisse owns standalone material and springs.
    Content actions and shared-group children don't register optical lenses. */
+.lg-glass.absolute{position:absolute}
+.lg-glass.fixed{position:fixed}
+.lg-glass.sticky{position:sticky}
 [data-control-icon]{display:inline-grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}
 [data-control-icon]>svg{display:block;width:100%;height:100%}
 .khor-button{position:relative;transition:background-color var(--dur-120) var(--ease-out),color var(--dur-120) var(--ease-out)}
@@ -42,11 +45,11 @@
 [data-glass-capsule]>.lg-menu>.lg-button:hover{background:var(--fill)}
 /* One source-relative menu language across SDK actions and rich choices.
    The original controllers retain focus, dismissal and collision semantics. */
-.anchored-menu{width:var(--menu-width);max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
+.anchored-menu{width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
 [data-menu-source-open]{opacity:0}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
-.khor-glisse-menu>.lg-menu-card{top:var(--menu-bottom-shift,0);width:var(--menu-width);max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.khor-glisse-menu>.lg-menu-card{top:var(--menu-bottom-shift,0);width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
 .khor-glisse-menu>.lg-menu-card[data-side=top]{top:auto;bottom:var(--menu-top-shift,0)}
 .khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
 @keyframes anchored-menu-enter{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:scale(1)}}
@@ -64,6 +67,8 @@
 .composer-icon-action,.lg-button.composer-icon-action{height:var(--composer-item);width:var(--composer-item);min-width:var(--composer-item);padding:0;--lg-control-size:var(--composer-item)}
 .composer-icon-action>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
 
+[data-search-tokens]{scrollbar-width:none}
+[data-search-tokens]::-webkit-scrollbar{display:none}
 /* Fields in the content layer use its stable control scale. */
 .lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]){--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body)}
 .lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}

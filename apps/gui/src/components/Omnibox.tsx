@@ -25,7 +25,7 @@
 // the box, and the same composition guard first of all — mid-组词 the
 // Enter that picks a candidate belongs to the IME, and a box that read it
 // would eat the choice and commit a half-typed word.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { MachineAvatar } from "@/components/Avatar";
 import { IconClose, IconSearch } from "@/components/icons";
@@ -36,6 +36,7 @@ import { useCoarse } from "@/hooks/use-coarse";
 import { cn } from "@/lib/utils";
 import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { imeKey } from "@/lib/ime";
+import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
 
 // **The rows live with the rows.** A menu is drawn in two places now — in
 // this page, and in a small window of the app's own when a browsing tab's
@@ -170,6 +171,10 @@ export function Omnibox({
   // is the control, and a completion list narrower than the box it
   // completes reads as belonging to something else.
   const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    // Keep the caret reachable after adding a token; only this lane scrolls.
+    if(field&&document.activeElement===box.current){const lane=box.current?.parentElement;if(lane)lane.scrollLeft=lane.scrollWidth;}
+  },[field,chosen]);
   useFieldDismiss(open, () => [strip.current], () => {
     if (document.activeElement === box.current) box.current?.blur();
     else { setOpen(false); onLeave?.(); }
@@ -262,6 +267,7 @@ export function Omnibox({
     {onDismiss: () => { if (document.activeElement === box.current) box.current?.blur(); else { setOpen(false); onLeave?.(); } }},
   );
 
+  const suggestions=useSuggestionPlacement(strip,shown&&!floated);
   const chips = chosen
     .map((key) => {
       for (const a of axes) {
@@ -282,12 +288,12 @@ export function Omnibox({
         data-khor-glisse=""
         data-omnibox
         data-search-field={field ? "" : undefined}
-        className="khor-glisse-control flex min-h-glass-btn w-full flex-wrap items-center gap-xxs px-in focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring"
+        className={cn("khor-glisse-control flex min-h-glass-btn w-full items-center gap-xxs px-in focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring",field?"flex-nowrap":"flex-wrap")}
         style={{borderRadius:"var(--radius-glass-btn)"}}
         // A click anywhere on the strip lands in the box — the chips do
         // not take focus, so the whole thing behaves as one field.
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
+          if (e.target === e.currentTarget||(e.target instanceof HTMLElement&&e.target.hasAttribute('data-search-tokens'))) {
             e.preventDefault();
             box.current?.focus();
             setOpen(true);
@@ -295,6 +301,7 @@ export function Omnibox({
         }}
       >
         {lead ?? <IconSearch className="pointer-events-none flex-none text-tertiary" />}
+        <div data-search-tokens={field?"":undefined} className={field?"flex min-w-0 flex-1 items-center gap-xxs overflow-x-auto":"contents"}>
         {chips.map((c) => (
           <OmniChip key={c.key} candidate={c} onRemove={() => onToggle(c.key)} />
         ))}
@@ -311,7 +318,8 @@ export function Omnibox({
           // Native token editing and IME stay on one field, using the
           // same pointer height as the surrounding SDK search controls.
           className={cn(
-            "min-h-glass-btn min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-body outline-none",
+            "min-h-glass-btn flex-1 appearance-none border-0 bg-transparent p-0 text-body outline-none",
+            field ? "min-w-glass-btn" : "min-w-0",
             field ? "placeholder:text-tertiary" : "placeholder:text-muted-foreground md:text-callout",
           )}
           onFocus={() => setOpen(true)}
@@ -409,6 +417,7 @@ export function Omnibox({
             }
           }}
         />
+        </div>
         {/* **A clear button inside the field** (F3.4; N20), once there is
             something to clear: the × beside the field leaves search,
             this empties it. */}
@@ -436,16 +445,17 @@ export function Omnibox({
           `useFloatedMenu` above — one menu, two places to draw it. */}
       {shown && !floated && (
         <OmniMenu
+          menuRef={suggestions.ref}
           // **Nothing is picked in advance under a finger** (F3.4; N20):
           // a highlighted first row is the keyboard's promise of what
           // Enter does, and a finger has no Enter.
           rows={{ groups: offered, at: coarse && !walked ? -1 : at }}
           onPick={press}
-          className="absolute top-full z-20 mt-2"
+          className="absolute z-20"
           // From the list column's edge where the box is seated in the
           // left block's first row, from the box's own edge anywhere
           // else (tokens.css `--menu-inset`).
-          style={{ left: "var(--menu-inset)", width: "calc(100% - var(--menu-inset))" }}
+          style={suggestions.style}
         />
       )}
     </div>
