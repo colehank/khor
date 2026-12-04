@@ -14,7 +14,7 @@ function readingPoint(element,saved){
 export async function checkComparison(browser,{port,report,engine,theme='dark'}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1&refraction=on`);
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
@@ -91,7 +91,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
 async function checkRegularReadability(browser,{port,report,name,theme}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1&refraction=on`);
     await page.locator('[data-chat-input]:visible').fill('标准材质可读性对照');
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
     await page.locator('[data-lab-glass-choice]').click();await page.locator('[data-popup-option="regular"]').click();

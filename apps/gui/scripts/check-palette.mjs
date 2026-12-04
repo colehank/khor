@@ -322,15 +322,15 @@ try {
     // App.tsx), and this helper runs once per scheme — the second time
     // devices is already open. A hop through sessions makes devices a
     // fresh switch every time, which always leaves the list expanded.
-    await page.locator('[data-rail-item][data-landing="sessions"]:visible').click();
+    await page.getByRole("tab", {name: "会话", exact: true}).click();
     await wait(200);
-    await page.locator('[data-rail-item][data-landing="devices"]:visible').click();
+    await page.getByRole("tab", {name: "机器", exact: true}).click();
     await wait(400);
     // 添加机器… is the machines landing's one act, so ＋ is it (round
     // join-d); its SSH 主机 page holds the dialog's primary 添加.
     await page.locator("[data-side-head] [data-pane-new]").click();
     await wait(400);
-    const ssh = page.locator('[role="menu"] [data-new-item="ssh"]');
+    const ssh = page.getByRole("menuitem", {name: /SSH/});
     if ((await ssh.count()) !== 1) throw new Error("probe dead: 添加机器 did not open on the machines landing's ＋");
     await ssh.click();
     await wait(600);
@@ -814,9 +814,9 @@ try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.reload({ waitUntil: "load" });
     await wait(1200);
-    await page.locator('[data-rail-item][data-landing="devices"]:visible').click();
+    await page.getByRole("tab", {name: "机器", exact: true}).click();
     await wait(200);
-    await page.locator('[data-rail-item][data-landing="sessions"]:visible').click();
+    await page.getByRole("tab", {name: "会话", exact: true}).click();
     await wait(400);
     const opener = page.locator("[data-list] [data-row-open]").first();
     if ((await opener.count()) === 0) throw new Error("probe dead: the routed session rows drew no [data-row-open] — no selected row to measure");
@@ -1017,9 +1017,9 @@ try {
     await page.evaluate(() => window.localStorage.removeItem("khor.sessions.tabs"));
     await page.reload({ waitUntil: "load" });
     await wait(1200);
-    await page.locator('[data-rail-item][data-landing="devices"]:visible').click();
+    await page.getByRole("tab", {name: "机器", exact: true}).click();
     await wait(200);
-    await page.locator('[data-rail-item][data-landing="sessions"]:visible').click();
+    await page.getByRole("tab", {name: "会话", exact: true}).click();
     await wait(400);
     const opener = page.locator("[data-list] [data-row-open]").first();
     if ((await opener.count()) === 0) throw new Error("probe dead: the routed terminal row drew no [data-row-open]");
@@ -1101,7 +1101,7 @@ try {
     );
     // Off the terminal first: its screen holds the keyboard, and the
     // question here is the hits, not who hears ⌘K inside a pty.
-    await page.locator('[data-rail-item][data-landing="devices"]:visible').click();
+    await page.getByRole("tab", {name: "机器", exact: true}).click();
     await wait(400);
     for (const scheme of ["light", "dark"]) {
       await flipTheme(page, scheme);
@@ -1267,9 +1267,9 @@ try {
       hosts: true,
     }));
     await page.route("**/devices", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(devices) }));
-    await page.locator('[data-rail-item][data-landing="sessions"]:visible').click();
+    await page.getByRole("tab", {name: "会话", exact: true}).click();
     await wait(200);
-    await page.locator('[data-rail-item][data-landing="devices"]:visible').click();
+    await page.getByRole("tab", {name: "机器", exact: true}).click();
     const drawnBy = Date.now() + 8_000;
     const markSel = '[data-side-row] [data-mark-at="face"]';
     while ((await page.locator(markSel).count()) < devices.length && Date.now() < drawnBy) await wait(200);

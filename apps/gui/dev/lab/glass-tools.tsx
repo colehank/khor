@@ -9,12 +9,12 @@ const choices=[
   {value:'medium',label:'均衡玻璃',note:'轻透与柔透之间，保留通透并稍增柔化'},
   {value:'balanced',label:'柔透玻璃',note:'更柔和的背景，文字更容易辨认'},
   {value:'mist',label:'薄雾玻璃',note:'轻底色、较强模糊，保留背景色彩'},
-  {value:'regular',label:'标准玻璃',note:'柔化背景，保留边缘折射'},
+  {value:'regular',label:'标准玻璃',note:'柔化背景，采用较厚染色'},
   {value:'frost',label:'柔雾玻璃',note:'保留模糊与亮边，关闭折射'},
 ];
 function GlassTools(){
   const [value,setValue]=useState('medium');
-  const [edge,setEdge]=useState('enhanced');
+  const [edge,setEdge]=useState('original');
   useLayoutEffect(()=>{
     const previousEdge=document.documentElement.dataset.labGlassEdge;
     document.documentElement.dataset.labGlassEdge=edge;

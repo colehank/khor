@@ -15,6 +15,6 @@
 
 ## 已知平台边界
 
-iPhone Safari iOS27 的折射画布仍会出现文字矩形底和像素格；关闭折射的对照已由用户确认消除两者。`refraction=off` 仅是 Lab 对照参数，保留 SDK 控件、模糊、高光和交互动效，不代表产品默认已修改，也不代表折射缺陷已修复。
+iPhone Safari iOS27 的折射画布仍会出现文字矩形底和像素格；关闭折射的对照已由用户确认消除两者。当前 App 默认采用均衡材质并关闭实时折射，保留 SDK 控件、模糊、普通高光和交互动效；这不代表折射缺陷已修复。Lab 可显式使用 `refraction=on` 对照，默认边缘已恢复强化前的版本。
 
 自动化 Chromium／WebKit 验证交互、状态与 DOM 生命周期。当前自动化 WebKit 不绘制原生 CSS 背景模糊，截图不能替代 iPhone Safari、原生窗口与软键盘的视觉验收。组件接入覆盖和原生折射验收分别记录在 COVERAGE.md、STATE.md 与 WEBKIT.md。

@@ -20,6 +20,12 @@ import { wearTermPalette } from "./lib/term-theme";
 import { followWindowSurface } from "./lib/window-surface";
 import { followUpdatePreparation } from "./lib/update-lifecycle";
 
+// Balanced glass keeps frost, tint and SDK motion across platforms. The
+// unresolved drawn refraction path is only enabled by an explicit Lab probe.
+const experimentalRefraction = "__KHOR_LAB__" in window &&
+  new URLSearchParams(window.location.search).get("refraction") === "on";
+document.documentElement.dataset.glisseRefraction = experimentalRefraction ? "on" : "off";
+
 // **The theme is stamped before React is asked for a frame** (批 D2).
 //
 // Every stylesheet keys its dark half off `:root[data-theme]` now
