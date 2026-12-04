@@ -52,7 +52,7 @@ async function documentBytes(source: string | File): Promise<ArrayBuffer> {
 type Lock = "encrypted" | "invalid-password" | "unsupported-encryption";
 function OfficeTool({ className, ...props }: ComponentProps<typeof Button>) {
   return <Button variant="ghost" size="sm" type="button" title={props["aria-label"]} {...props}
-    className={cn("min-h-(--hit) min-w-(--hit) shrink-0 gap-in aria-pressed:bg-fill-strong aria-pressed:text-foreground [&_svg]:size-affordance", className)}/>;
+    className={cn("shrink-0 gap-in", className)}/>;
 }
 
 function OfficeGlassTool({ className, ...props }: ComponentProps<"button">) {
@@ -302,9 +302,9 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
           {query.trim() && <span data-office-find-count role="status" className="text-caption tabular-nums text-muted-foreground">
             {matches === null ? gui.office_searching : matches.total ? (matches.index + 1) + " / " + matches.total : gui.no_matches}
           </span>}
-          <Button size="icon" variant="ghost" aria-label={gui.match_prev} disabled={!matches?.total} onClick={() => nextMatch(-1)}><IconBack/></Button>
-          <Button size="icon" variant="ghost" aria-label={gui.match_next} disabled={!matches?.total} onClick={() => nextMatch(1)}><IconForward/></Button>
-          <Button size="icon" variant="ghost" aria-label={gui.close} onClick={closeFind}><IconClose/></Button>
+          <Button size="icon" variant="ghost" aria-label={gui.match_prev} disabled={!matches?.total} onClick={() => nextMatch(-1)} icon={<IconBack/>} />
+          <Button size="icon" variant="ghost" aria-label={gui.match_next} disabled={!matches?.total} onClick={() => nextMatch(1)} icon={<IconForward/>} />
+          <Button size="icon" variant="ghost" aria-label={gui.close} onClick={closeFind} icon={<IconClose/>} />
         </div>
       </div>;
   const tools = reader && <div className={cn("items-center", toolbarSeat ? "hidden @lg/reading:flex" : "flex gap-xxs")}>
@@ -413,19 +413,15 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
       </div>, anchor.surface,
     )}
     {format === "pptx" && reader && page && pages && <div className="flex flex-none items-center justify-center gap-in border-t px-3 text-callout">
-      <Button size="icon" variant="ghost" className="min-h-touch min-w-touch" aria-label={gui.page_back} disabled={page.index <= 0}
-        onClick={() => run(() => pages.go(page.index - 1))}>
-        <IconBack className="size-affordance"/>
-      </Button>
+      <Button size="icon" variant="ghost" aria-label={gui.page_back} disabled={page.index <= 0}
+        onClick={() => run(() => pages.go(page.index - 1))} icon={<IconBack />} />
       <span aria-live="polite" className="tabular-nums">{page.index + 1} / {page.count}</span>
-      <Button size="icon" variant="ghost" className="min-h-touch min-w-touch" aria-label={gui.page_forward} disabled={page.index + 1 >= page.count}
-        onClick={() => run(() => pages.go(page.index + 1))}>
-        <IconForward className="size-affordance"/>
-      </Button>
+      <Button size="icon" variant="ghost" aria-label={gui.page_forward} disabled={page.index + 1 >= page.count}
+        onClick={() => run(() => pages.go(page.index + 1))} icon={<IconForward />} />
     </div>}
     {notice && <div role="status" className="flex flex-none items-center justify-between gap-in border-t px-row text-callout text-muted-foreground">
       <span>{notice}</span>
-      <Button size="icon" variant="ghost" aria-label={gui.close} onClick={() => setNotice(null)}><IconClose/></Button>
+      <Button size="icon" variant="ghost" aria-label={gui.close} onClick={() => setNotice(null)} icon={<IconClose/>} />
     </div>}
   </div>;
 }

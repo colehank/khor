@@ -1248,7 +1248,7 @@ export function WorkspacePane({
             tip={gui.file_face_preview}
             data-file-face-toggle={face}
             onClick={() => setFace((f) => f === "preview" ? "source" : "preview")}
-            className={cn(face === "preview" && "glass-sel text-[var(--rail-on-ink)]")}
+            tint={face === "preview" ? "var(--rail-on-ink)" : undefined}
           >
             <IconEye />
           </GlassCircle>
@@ -1259,7 +1259,7 @@ export function WorkspacePane({
           tip={revCompare ? gui.file_rev_alone : gui.file_rev_compare}
           data-file-rev-compare
           onClick={() => setRevCompare(!revCompare)}
-          className={cn(revCompare && "glass-sel text-[var(--rail-on-ink)]")}
+          tint={revCompare ? "var(--rail-on-ink)" : undefined}
         >
           <IconBranch />
         </GlassCircle>

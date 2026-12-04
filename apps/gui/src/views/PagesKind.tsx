@@ -87,31 +87,25 @@ function PageAddress({ tab, at, onEdit }: RestProps) {
         variant="ghost"
         data-page-back
         aria-label={gui.page_back}
-        className="min-h-touch min-w-touch flex-none text-muted-foreground"
+        className="flex-none"
         onClick={step("back")}
-      >
-        <IconBack />
-      </Button>
+        icon={<IconBack />} />
       <Button
         size="icon"
         variant="ghost"
         data-page-forward
         aria-label={gui.page_forward}
-        className="min-h-touch min-w-touch flex-none text-muted-foreground"
+        className="flex-none"
         onClick={step("forward")}
-      >
-        <IconForward />
-      </Button>
+        icon={<IconForward />} />
       <Button
         size="icon"
         variant="ghost"
         data-page-reload
         aria-label={gui.page_reload}
-        className="min-h-touch min-w-touch flex-none text-muted-foreground"
+        className="flex-none"
         onClick={step("reload")}
-      >
-        <IconReload />
-      </Button>
+        icon={<IconReload />} />
       <button
         type="button"
         data-address-rest

@@ -137,7 +137,7 @@ export function ImportDialog({open,onOpenChange,onImported}:{
         </section>)}
         {error&&<span data-import-error role="alert" className="text-callout text-destructive">{error}</span>}
       </DialogBody>
-      <TaskActions busy={busy!==null} close={<Button data-dialog-cancel className="min-h-touch" onClick={()=>onOpenChange(false)}>{gui.close}</Button>}/>
+      <TaskActions busy={busy!==null} close={<Button data-dialog-cancel onClick={()=>onOpenChange(false)}>{gui.close}</Button>}/>
     </TaskOverlay>
   </Dialog>;
 }

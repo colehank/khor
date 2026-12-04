@@ -180,7 +180,7 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
           {photos ? (
             <>
               <header className="flex items-center gap-row px-row pt-row">
-                <GlassCircle aria-label={gui.back} tip={false} className="pairing-camera-control size-touch"
+                <GlassCircle aria-label={gui.back} tip={false} className="pairing-camera-control"
                   onClick={() => setStep("scan")}>
                   <IconBack className="size-icon-mark" />
                 </GlassCircle>
@@ -205,10 +205,10 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
                           : photoState === "selecting" ? gui.scan_photo_library : notice}
                       </span>
                       {photoState === "idle" && (problem === "denied" ? (
-                        <Button variant="ghost" className="glass pairing-camera-control min-h-touch" data-scan-settings
+                        <Button variant="ghost" className="pairing-camera-control" data-scan-settings
                           onClick={() => void openCameraSettings()}>{gui.scan_open_settings}</Button>
                       ) : (
-                        <Button variant="ghost" className="glass pairing-camera-control min-h-touch"
+                        <Button variant="ghost" className="pairing-camera-control"
                           onClick={() => setAttempt(value => value + 1)}>{gui.region_retry}</Button>
                       ))}
                     </div>
@@ -232,12 +232,12 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
                 {photoError && <span className="pairing-camera-hint self-center rounded-full px-in py-xxs text-center text-callout"
                   role="alert">{photoError}</span>}
                 <div className="flex items-center justify-between gap-in">
-                  <Button variant="ghost" data-join-photos className="pairing-camera-control glass min-h-touch gap-in"
-                    disabled={photoState !== "idle"} onClick={choosePhoto}>
-                    <IconFileTray className="size-icon-mark" />
+                  <Button variant="ghost" data-join-photos className="pairing-camera-control gap-in"
+                    disabled={photoState !== "idle"} onClick={choosePhoto} icon={<IconFileTray  />}>
+
                     {gui.scan_photo_library}
                   </Button>
-                  <Button variant="ghost" data-join-manual className="pairing-camera-control glass min-h-touch gap-in"
+                  <Button variant="ghost" data-join-manual className="pairing-camera-control gap-in"
                     onClick={() => {
                       cameraRequest.current?.abort();
                       photoRequest.current?.abort();
@@ -245,8 +245,8 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
                       setExpanded(true);
                       setError(null);
                       setStep("confirm");
-                    }}>
-                    <IconKeyboard className="size-icon-mark" />
+                    }} icon={<IconKeyboard  />}>
+
                     {gui.scan_enter_credential}
                   </Button>
                 </div>
@@ -277,7 +277,7 @@ export function JoinMachine({ open, sample, credential, onCredentialChange, onCl
         {device && <p className="text-title-md font-title break-words">{gui.pair_confirm_host(device)}</p>}
         {!expanded && (
           <Button variant="ghost" aria-expanded={false} onClick={() => setExpanded(true)}
-            className="min-h-touch justify-between bg-fill text-foreground">
+            className="justify-between">
             {gui.pair_credential_filled}
             <IconChevronDown className="size-icon-mark" />
           </Button>

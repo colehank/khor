@@ -42,3 +42,11 @@ Artifacts default to `/Volumes/disk0/Khor/caches/tmp/glisse-controls-20261204`. 
 SideFind and PaneBar’s plain search branch use real SDK SearchField, including its icon, clear control and retained native input ref/focus. PaneBar’s side keyboard hint is SDK trailing content. Custom tokenized Omnibox behavior and the action/filter menu remain their owners’ composites. IME composition and WebKit keyCode229 are checked before Escape/Enter handling.
 
 `node scripts/check-glisse-pane-search.mjs` (also `KHOR_BROWSER=webkit`): actual production SideFind/PaneBar, controlled query, SDK clear preserving input focus, leading and plus actions, IME229/composition, first Escape clearing/second closing with focus return, and Enter dismissing only on coarse pointers. Desktop/touch pass on both engines.
+
+## Caller control cleanup
+
+Removed 74 legacy geometry/material class literals in the delegated business-control files; excluded coordinator-active and navigation-owned files. Public SDK icon props now carry 22 leading icons, so the SDK owns their sizing and icon-only seats. Input monospace text for network endpoints/hex values and terminal search remains a semantic typography exception; state/danger/selected ink uses public tint where converted. SDK GlassCircle/GlassItem now expose the SDK Button props (except their Khor size contract).
+
+History search snippets are explicit native result rows because a wrapped, potentially many-line search result is not a fixed-height push button. History rail bookmark actions are SDK icon buttons. No permission, backend, selection, cancellation or search-controller behavior changed.
+
+Types and composite Chromium/WebKit desktop/touch checks pass. After merging the integration baseline, complete unit execution stops at the navigation px gate (FloatNav/LandingStrip literal control-width values); that unrelated gate was not weakened. All 45 commands after that gate were run separately and passed. Coordinator/navigation own the token correction and full integration rerun. Detailed candidates and removals are in the private controls artifact directory.

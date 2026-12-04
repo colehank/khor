@@ -72,7 +72,7 @@ export function KeyRowEntryEditor({entry,onSave,onDelete,formId,onReady,onDirty}
     <div className="flex flex-wrap gap-in"><Button type="button" data-key-show-keyboard aria-expanded={keyboard} onClick={()=>setKeyboard(!keyboard)}>{keyboard?gui.keyboard_hide:gui.keyboard_show}</Button>{current.key&&<Button type="button" data-key-entry-clear variant="ghost" onClick={()=>update({key:null})}>{gui.key_row_clear}</Button>}</div>
     {keyboard&&<TerminalKeyboard stroke={current} onChange={stroke=>update(stroke)}/>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
-    {onDelete&&<Button type="button" data-key-entry-delete className="min-h-touch self-start" variant="ghost" onClick={onDelete}>{gui.delete}</Button>}
+    {onDelete&&<Button type="button" data-key-entry-delete className="self-start" variant="ghost" onClick={onDelete}>{gui.delete}</Button>}
   </form>;
 }
 type KeyStrokeUpdate=Partial<KeyboardStroke>;

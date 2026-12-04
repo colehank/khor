@@ -505,7 +505,7 @@ export function FilesPane({
                         // own. The width floor is here so that a shorter
                         // word in the catalog cannot quietly take the
                         // target back under.
-                        className="min-h-touch min-w-touch flex-none"
+                        className="flex-none"
                         onClick={() => take(full)}
                       >
                         {gui.take_file}

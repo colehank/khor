@@ -22,7 +22,7 @@ export function AddMachineHint({ onAdd }: { onAdd: () => void }) {
     <div data-machine-add-guidance className="px-in py-base [[data-narrow]_&]:px-0">
       <div className="flex flex-col items-start gap-in px-row text-callout text-muted-foreground [[data-narrow]_&]:px-group">
         <span>{gui.devices_empty_how}</span>
-        <Button size="sm" data-machine-add className="pointer-coarse:min-h-touch" onClick={onAdd}>
+        <Button size="sm" data-machine-add onClick={onAdd}>
           {gui.add_machine}
         </Button>
       </div>
@@ -94,7 +94,6 @@ export function PendingStrip() {
             <Button
               size="sm"
               data-approve={r.id}
-              className="pointer-coarse:min-h-touch"
               disabled={busy}
               aria-busy={busy || undefined}
               onClick={() => approve(r.id)}

@@ -114,7 +114,7 @@ function FindBar({ view, state }: { view: EditorView; state: EditorState }) {
               (e.shiftKey ? findPrevious : findNext)(view);
             }
           }}
-          className="min-w-0 w-48 font-sans"
+          className="min-w-0 w-48"
         />
         <span data-code-find-hits className="min-w-12 text-right font-sans text-caption tabular-nums text-muted-foreground">
           {hitsText}

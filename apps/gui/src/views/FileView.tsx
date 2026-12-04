@@ -259,7 +259,7 @@ function Away({
       {word && <span className="text-callout text-muted-foreground">{word}</span>}
       <FileHandoffAction handoff={handoff} preview={preview}/>
       {takes && !handoff.supported && (
-        <Button size="sm" data-file-take onClick={onTake} className="mt-1 min-h-touch min-w-touch">
+        <Button size="sm" data-file-take onClick={onTake} className="mt-1">
           {gui.file_take}
         </Button>
       )}
@@ -986,7 +986,7 @@ function FileBody({
     {lookError !== null && <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-2">
       <div role="alert" data-file-preview-error className="pointer-events-auto flex max-w-full items-center gap-3 rounded-lg border bg-popover px-3 py-1.5 text-callout text-muted-foreground shadow-(--shadow-float)">
         <span className="min-w-0 break-words">{lookError}</span>
-        <Button size="sm" onClick={() => setReread(n => n + 1)} className="min-h-touch">{gui.region_retry}</Button>
+        <Button size="sm" onClick={() => setReread(n => n + 1)}>{gui.region_retry}</Button>
         <button type="button" aria-label={gui.close} onClick={() => setLookFailure(null)} className="grid min-h-touch min-w-touch place-items-center"><IconClose className="size-affordance" /></button>
       </div>
     </div>}
@@ -1307,7 +1307,6 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={theirs}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_take_theirs}
                 </Button>
@@ -1317,7 +1316,6 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={merge}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_merge}
                 </Button>
@@ -1327,7 +1325,6 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={mine}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_keep_mine}
                 </Button>

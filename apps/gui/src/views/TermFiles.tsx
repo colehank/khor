@@ -134,9 +134,9 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>
   <div data-files-actions className={cn("flex min-h-touch flex-none items-center",road.send?"justify-between":"justify-end")}>
    {road.send ? <>
-    <Button data-files-cancel variant="ghost" className="min-h-touch" disabled={road.stopping||(road.busy&&!road.cancel)} onClick={()=>road.busy?road.cancel?.():finish()}>{road.busy&&road.cancel?'取消传输':'取消'}</Button>
-    <Button data-files-send compactTouch variant={road.selected.length?"primary":"default"} className={road.selected.length?"min-h-touch":"min-h-touch text-muted-foreground"} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
-   </> : <Button data-files-done compactTouch variant={road.selected.length?"primary":"default"} className="min-h-touch" disabled={road.busy||picking} onClick={()=>finish()}>完成</Button>}
+    <Button data-files-cancel variant="ghost" disabled={road.stopping||(road.busy&&!road.cancel)} onClick={()=>road.busy?road.cancel?.():finish()}>{road.busy&&road.cancel?'取消传输':'取消'}</Button>
+    <Button data-files-send compactTouch variant={road.selected.length?"primary":"default"} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
+   </> : <Button data-files-done compactTouch variant={road.selected.length?"primary":"default"} disabled={road.busy||picking} onClick={()=>finish()}>完成</Button>}
   </div>
   <div data-attachment-split data-files-body className="flex min-h-0 flex-1 flex-col gap-row overflow-y-auto overscroll-contain pb-in">
    <section data-files-source className="flex flex-none flex-col gap-in" aria-labelledby={sourceTitle}>
@@ -144,8 +144,8 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
     <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-row gap-y-in">
      <span className="text-callout text-muted-foreground">本机</span>
      <div data-files-local className="flex min-w-0 items-center gap-in">
-      <Button data-files-pick="device" disabled={road.busy} className="min-h-touch gap-in text-callout" onClick={()=>picker.current?.click()}><IconFile className="size-kind-mark"/>文件</Button>
-      {!road.filesOnly&&<Button data-files-pick="folder" disabled={road.busy||picking} className="min-h-touch gap-in text-callout" onClick={()=>void pickFolders()}><IconFiles className="size-kind-mark"/>目录</Button>}
+      <Button data-files-pick="device" disabled={road.busy} className="gap-in" onClick={()=>picker.current?.click()} icon={<IconFile />}>文件</Button>
+      {!road.filesOnly&&<Button data-files-pick="folder" disabled={road.busy||picking} className="gap-in" onClick={()=>void pickFolders()} icon={<IconFiles />}>目录</Button>}
      </div>
      <span className="text-callout text-muted-foreground">其他机器</span>
      <AttachmentMachines sources={sources} machine={road.machine} busy={road.busy} onPick={device=>setAt({machine:device,path:''})}/>
@@ -196,9 +196,9 @@ function AttachmentMachines({sources,machine,busy,onPick}:{sources:DeviceRow[];m
  const hidden=sources.slice(count);
  return <div ref={row} data-files-machine-row data-files-source-count={sources.length} className="relative flex min-h-touch min-w-0 items-center gap-in overflow-hidden">
   {!sources.length&&<span className="text-callout text-muted-foreground">暂无其他机器</span>}
-  {sources.map((device,index)=><Button key={device.id} data-files-machine-chip={device.name} aria-hidden={index>=count||undefined} tabIndex={index>=count?-1:undefined} title={device.shown} disabled={busy} className={cn('w-max min-h-touch max-w-nav-menu min-w-0 flex-none gap-in text-callout',index>=count&&'invisible pointer-events-none absolute left-0 top-0')} onClick={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="truncate">{device.shown}</span></Button>)}
+  {sources.map((device,index)=><Button key={device.id} data-files-machine-chip={device.name} aria-hidden={index>=count||undefined} tabIndex={index>=count?-1:undefined} title={device.shown} disabled={busy} className={cn("w-max max-w-nav-menu min-w-0 flex-none gap-in",index>=count&&'invisible pointer-events-none absolute left-0 top-0')} onClick={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="truncate">{device.shown}</span></Button>)}
   <DropdownMenu modal={false}>
-   <DropdownMenuTrigger asChild><Button ref={more} data-files-machines data-files-machine-count={hidden.length} aria-label={`更多机器，${hidden.length} 台`} aria-hidden={!hidden.length||undefined} tabIndex={hidden.length?undefined:-1} variant="ghost" disabled={busy||!hidden.length} className={cn('size-touch flex-none p-0',!hidden.length&&'invisible pointer-events-none absolute left-0 top-0')}><IconMore className="size-affordance"/></Button></DropdownMenuTrigger>
+   <DropdownMenuTrigger asChild><Button ref={more} data-files-machines data-files-machine-count={hidden.length} aria-label={`更多机器，${hidden.length} 台`} aria-hidden={!hidden.length||undefined} tabIndex={hidden.length?undefined:-1} variant="ghost" disabled={busy||!hidden.length} className={cn("flex-none",!hidden.length&&'invisible pointer-events-none absolute left-0 top-0')} icon={<IconMore />} /></DropdownMenuTrigger>
    <DropdownMenuContent data-files-machines-menu align="end" aria-label="选择来源机器" className="min-w-nav-menu max-w-[calc(100vw-2*var(--gap-row))]">
     {hidden.map(device=><DropdownMenuItem key={device.id} data-files-machine={device.name} data-files-session={device.name===machine||undefined} onSelect={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="min-w-0 flex-1 truncate">{device.shown}</span>{device.name===machine?<span className="text-caption text-muted-foreground">{gui.files_session}</span>:device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}</DropdownMenuItem>)}
    </DropdownMenuContent>
@@ -242,7 +242,7 @@ export function AttachmentDestination({machine,into,onInto,busy=false,className,
      <span data-send-into-path className="truncate text-callout text-popover-foreground">{path}</span>
    </span> : <><span aria-hidden="true">：</span><span data-send-into-path className="min-w-0 flex-1 truncate">{path}</span></>}
   </div>
-  <Button variant="ghost" className="min-h-touch flex-none" data-send-into-change aria-label="更改附件保存位置" disabled={busy} onClick={pick}>更改</Button>
-  {reset&&<Button variant="ghost" className="min-h-touch flex-none" data-send-into-reset disabled={busy} onClick={reset}>恢复默认</Button>}
+  <Button variant="ghost" className="flex-none" data-send-into-change aria-label="更改附件保存位置" disabled={busy} onClick={pick}>更改</Button>
+  {reset&&<Button variant="ghost" className="flex-none" data-send-into-reset disabled={busy} onClick={reset}>恢复默认</Button>}
  </div>}/>;
 }

@@ -497,11 +497,11 @@ function KeyRowList({editing,setEditing,formId,onReady,onDirty}: {editing:Custom
       {problem !== null ? (
         <div data-key-row-damaged className="flex flex-col gap-in py-in">
           <p role="alert" className="text-body">{gui.key_row_damaged}</p>
-          <Button className="min-h-touch self-start" data-key-row-reset onClick={() => { resetKeyRow(); setError(false); }}>{gui.key_row_reset}</Button>
+          <Button className="self-start" data-key-row-reset onClick={() => { resetKeyRow(); setError(false); }}>{gui.key_row_reset}</Button>
         </div>
       ) : temporary && <p data-key-row-temporary className="py-in text-callout text-muted-foreground">{gui.key_row_temporary}</p>}
       {error && <p role="alert" className="text-callout text-destructive">{gui.key_row_invalid}</p>}
-      {editing === undefined && problem === null && row.length < KEY_ROW_LIMITS.entries && <Button data-key-row-add className="min-h-touch my-in self-start" onClick={() => { setError(false); setEditing(null); }}>{gui.key_row_add}</Button>}
+      {editing === undefined && problem === null && row.length < KEY_ROW_LIMITS.entries && <Button data-key-row-add className="my-in self-start" onClick={() => { setError(false); setEditing(null); }}>{gui.key_row_add}</Button>}
       {editing !== undefined && problem === null ? (
         <KeyRowEntryEditor key={editing?.id ?? "new"} formId={formId} onReady={onReady} onDirty={onDirty} entry={editing} onSave={save} onDelete={editing ? remove : undefined} />
       ) : row.map((s) => {

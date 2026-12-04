@@ -179,11 +179,9 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
   return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
     onPointerEnter={() => { pointerInside.current = true; }} onPointerLeave={() => { pointerInside.current = false; }}
     className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
-    <Button ref={favoriteToggle} size="sm" variant="ghost" className="w-full self-start px-0 md:w-ctl-md"
+    <Button ref={favoriteToggle} size="icon" variant="ghost" className="self-start"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}
-      data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }}>
-      <IconBookmark marked={favoritesOnly}/>
-    </Button>
+      data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }} icon={<IconBookmark marked={favoritesOnly}/>} />
     {(!locations.length || failed || busy) && <span className="sr-only" role="status">
       {failed ? gui.history_read_failed : busy ? gui.history_searching : gui.history_turn_empty}
     </span>}
@@ -259,7 +257,7 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
                 {Number.isFinite(date.getTime()) ? date.toLocaleString(speaking(), { dateStyle: "medium", timeStyle: "short" }) : gui.history_turn_preview}
               </span>
               <Button ref={open === turn.entry ? previewSave : undefined} size="sm" variant="ghost" aria-label={label} title={label} aria-pressed={pinned}
-                data-turn-preview-save onClick={() => save(turn)}><IconBookmark marked={pinned}/></Button>
+                data-turn-preview-save onClick={() => save(turn)} icon={<IconBookmark marked={pinned}/>} />
             </div>
             {preview ? <button type="button" data-turn-preview-jump
               className="block w-full space-y-xxs rounded-sm text-start focus-visible:outline-ring" onClick={() => jump(turn)}>

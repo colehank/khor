@@ -130,10 +130,10 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
           {label:gui.history_copy,onSelect:()=>void copy(hit)},
           ...(hit.record?[{label:<span>{gui.history_export}{!exporter.available&&<span className="block text-caption text-muted-foreground">{gui.history_export_unavailable}</span>}</span>,disabled:!exporter.available,onSelect:()=>void exportRecord(hit)}]:[]),
         ]}>
-        <Button data-history-find-hit size="sm" variant="ghost" disabled={!!busy}
-          className="mb-in h-auto w-full justify-start whitespace-pre-wrap break-all text-left" onClick={() => void inspect(hit)}>
+        <button type="button" data-khor-native="result-row" data-history-find-hit disabled={!!busy}
+          className="mb-in min-h-touch w-full whitespace-pre-wrap break-all rounded-sm border-0 bg-transparent px-in py-in text-left text-body text-foreground hover:bg-fill focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40" onClick={() => void inspect(hit)}>
           <span className="min-w-0"><span className="tabular-nums text-muted-foreground">{index + 1} · </span>{hit.snippet}</span>
-        </Button>
+        </button>
       </AppContextMenu>}</VirtualRows>
       {state && !state.done && !state.error && !state.reset && <Button size="sm" disabled={!!busy} onClick={() => { setExcerpt(null); setNotice(null); current.current?.next(); }}>{gui.history_find_more}</Button>}
       {!!state?.unsearchedRanges && <p role="status" className="text-muted-foreground">{gui.history_find_partial}</p>}

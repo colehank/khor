@@ -264,10 +264,10 @@ export function useCodeWindow(pointed: string | null, dir: string): CodeWindow {
               {gui.code_consent}
             </div>
             <DialogFooter>
-              <Button variant="ghost" size="sm" data-code-no onClick={() => setAsking(false)} className="min-h-touch">
+              <Button variant="ghost" size="sm" data-code-no onClick={() => setAsking(false)}>
                 {gui.code_consent_no}
               </Button>
-              <Button variant="primary" size="sm" data-code-go onClick={go} className="min-h-touch">
+              <Button variant="primary" size="sm" data-code-go onClick={go}>
                 {gui.code_consent_go}
               </Button>
             </DialogFooter>
@@ -313,10 +313,8 @@ export function CodeButton({ code, className, mark }: { code: CodeWindow; classN
           // At its neighbours' ink, not the ghost button's muted one (the
           // audit, SYS-09: it read dimmer, almost disabled); the hover is
           // the glass controls' shared one (`app.css`, `[data-code]`).
-          className={cn("text-foreground hover:bg-transparent hover:text-foreground", className)}
-        >
-          <IconCode />
-        </Button>
+          className={cn("", className)}
+          icon={<IconCode />} />
       </TooltipTrigger>
       <TooltipContent side="bottom">{gui.code_tab}</TooltipContent>
     </Tooltip>

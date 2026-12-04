@@ -169,7 +169,7 @@ export function SecurityPage({
             // is a verb on the lock, not a thing made.
             data-security-lock-now
             onClick={onLockNow}
-            className="min-h-touch min-w-touch flex-none"
+            className="flex-none"
           >
             {gui.lock_now}
           </Button>
@@ -302,7 +302,7 @@ export function SecurityPage({
                     data-web-key-show
                     aria-pressed={showKey}
                     onClick={() => setShowKey((was) => !was)}
-                    className="min-h-touch min-w-touch flex-none"
+                    className="flex-none"
                   >
                     {showKey ? gui.web_key_hide : gui.web_key_show}
                   </Button>
@@ -361,7 +361,7 @@ export function SecurityPage({
                   setPin(e.target.value);
                   setPinWhy(null);
                 }}
-                className="min-h-touch w-full"
+                className="w-full"
               />
             </form>
             <Why text={pinWhy} />

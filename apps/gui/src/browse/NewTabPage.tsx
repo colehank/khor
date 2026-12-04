@@ -161,14 +161,12 @@ export function NewTabPage({
                   data-forget-device={place.device}
                   aria-label={gui.forget_place(kind.words.recent)}
                   className={cn(
-                    "min-h-touch min-w-touch mr-3 flex-none text-muted-foreground",
+                    "mr-3 flex-none",
                     !narrow &&
                       "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100",
                   )}
                   onClick={() => onForget(place)}
-                >
-                  <IconClose className="size-affordance" />
-                </Button>
+                  icon={<IconClose  />} />
             </div>
           </div>
         );

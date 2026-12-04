@@ -472,7 +472,7 @@ export function MyKhorPage({
             placeholder={gui.identity_leave_type_name}
             value={typedName}
             onChange={(e) => setTypedName(e.target.value)}
-            className="min-h-touch w-full"
+            className="w-full"
           />
           {refused && (
             <p data-net-leave-refused className="text-callout text-destructive">
@@ -530,7 +530,7 @@ export function MyKhorPage({
             placeholder={gui.reset_type_name}
             value={typedName}
             onChange={(e) => setTypedName(e.target.value)}
-            className="min-h-touch w-full"
+            className="w-full"
           />
           {refused && (
             <p data-reset-refused className="text-callout text-destructive">

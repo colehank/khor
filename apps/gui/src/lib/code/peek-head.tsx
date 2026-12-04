@@ -46,27 +46,21 @@ function Head({ at, of, step, revert, close }: HeadActs) {
       {/* One change has no other to walk to: the steps are not drawn. */}
       {of > 1 &&
         tipped(
-          <Button variant="ghost" size="icon" className={glyph} data-peek-prev aria-label={gui.git_hunk_prev} onMouseDown={keep} onClick={() => step(-1)}>
-            <IconChevronUp className="size-affordance" />
-          </Button>,
+          <Button variant="ghost" size="icon" className={glyph} data-peek-prev aria-label={gui.git_hunk_prev} onMouseDown={keep} onClick={() => step(-1)} icon={<IconChevronUp  />} />,
           gui.git_hunk_prev,
         )}
       {of > 1 &&
         tipped(
-          <Button variant="ghost" size="icon" className={glyph} data-peek-next aria-label={gui.git_hunk_next} onMouseDown={keep} onClick={() => step(1)}>
-            <IconChevronDown className="size-affordance" />
-          </Button>,
+          <Button variant="ghost" size="icon" className={glyph} data-peek-next aria-label={gui.git_hunk_next} onMouseDown={keep} onClick={() => step(1)} icon={<IconChevronDown  />} />,
           gui.git_hunk_next,
         )}
       {revert !== null && (
-        <Button variant="ghost" size="sm" className="min-h-touch" data-peek-revert onMouseDown={keep} onClick={revert}>
+        <Button variant="ghost" size="sm" data-peek-revert onMouseDown={keep} onClick={revert}>
           {gui.git_revert}
         </Button>
       )}
       {tipped(
-        <Button variant="ghost" size="icon" className={glyph} data-peek-close aria-label={gui.close} onMouseDown={keep} onClick={close}>
-          <IconClose className="size-affordance" />
-        </Button>,
+        <Button variant="ghost" size="icon" className={glyph} data-peek-close aria-label={gui.close} onMouseDown={keep} onClick={close} icon={<IconClose  />} />,
         gui.close,
       )}
     </>

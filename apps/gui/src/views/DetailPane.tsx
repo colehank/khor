@@ -198,10 +198,8 @@ export function CopyId({
       variant={variant}
       data-copy-id
       data-said={said ?? undefined}
-      // `min-h-touch` — the finger floor (tokens.css `--touch`). The
-      // `sm` look stays; the box it is pressed in grows to 44, and the
-      // ghost wash paints that box.
-      className="min-h-touch flex-none data-[said=failed]:text-state-failed"
+      tint={said === "failed" ? "var(--state-failed)" : undefined}
+      className="flex-none"
       onClick={copy}
     >
       {said === "copied" ? gui.copied : said === "failed" ? gui.copy_failed : gui.copy_id}
@@ -703,7 +701,7 @@ export function DetailPane({
             <EmptyState
               action={
                 onNew && (
-                  <Button size="sm" variant="secondary" data-empty-new className="min-h-touch" onClick={onNew}>
+                  <Button size="sm" variant="secondary" data-empty-new onClick={onNew}>
                     {gui.new_session}
                   </Button>
                 )

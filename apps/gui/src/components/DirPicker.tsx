@@ -161,7 +161,7 @@ export function DirPicker({
           )}
         </FormGrid>
         </DialogBody>
-        <TaskActions busy={taking} cancel={<Button data-dialog-cancel onClick={() => onOpenChange(false)} className="min-h-touch">
+        <TaskActions busy={taking} cancel={<Button data-dialog-cancel onClick={() => onOpenChange(false)}>
             {gui.delete_keep}
           </Button>} primary={<Button
             variant="primary"
@@ -170,7 +170,6 @@ export function DirPicker({
             onMouseDown={e=>e.preventDefault()}
             aria-busy={taking || undefined}
             onClick={take}
-            className="min-h-touch"
           >
             {gui.dir_picker_take}
           </Button>}/>

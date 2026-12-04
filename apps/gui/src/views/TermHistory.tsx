@@ -78,7 +78,6 @@ function Unmarked({ onClose }: { onClose: () => void }) {
         <Button
           autoFocus
           data-term-tmux-copy
-          className="min-h-touch min-w-touch"
           onClick={() =>
             void navigator.clipboard.writeText(TMUX_ZSHRC).then(
               () => setCopied("copied"),

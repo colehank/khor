@@ -10,8 +10,8 @@ export function FileHandoffAction({ handoff, preview = false }: Props & {preview
   const busy = handoff.progress.phase === "downloading" || handoff.progress.phase === "opening";
   return (
     <div className="flex flex-wrap items-center justify-center gap-in">
-    {preview && handoff.previewSupported && <Button data-file-native-preview className="min-h-touch min-w-touch" disabled={busy} onClick={handoff.preview}>{gui.file_face_preview}</Button>}
-    {handoff.supported && <Button data-file-open-other className="min-h-touch min-w-touch" disabled={busy} onClick={handoff.open}>
+    {preview && handoff.previewSupported && <Button data-file-native-preview disabled={busy} onClick={handoff.preview}>{gui.file_face_preview}</Button>}
+    {handoff.supported && <Button data-file-open-other disabled={busy} onClick={handoff.open}>
       {gui.file_open_other}
     </Button>}
     </div>
@@ -34,13 +34,13 @@ export function FileHandoffStatus({ handoff }: Props) {
               <span className="whitespace-nowrap tabular-nums text-muted-foreground">
                 {sizeWord(p.moved)}{p.total > 0 ? ` / ${sizeWord(p.total)}` : ""}
               </span>
-              <Button size="sm" className="min-h-touch" onClick={handoff.cancel}>{gui.delete_keep}</Button>
+              <Button size="sm" onClick={handoff.cancel}>{gui.delete_keep}</Button>
             </>
           )}
           {p.phase === "error" && (
             <>
-              <Button size="sm" className="min-h-touch" onClick={handoff.retry}>{gui.region_retry}</Button>
-              <Button size="sm" className="min-h-touch" onClick={handoff.cancel}>{gui.delete_keep}</Button>
+              <Button size="sm" onClick={handoff.retry}>{gui.region_retry}</Button>
+              <Button size="sm" onClick={handoff.cancel}>{gui.delete_keep}</Button>
             </>
           )}
         </div>

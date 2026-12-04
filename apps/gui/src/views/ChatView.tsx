@@ -2212,8 +2212,8 @@ export function ChatView({
               <p className="text-muted-foreground">{reason === "unconfirmed" ? gui.chat_send_unconfirmed : reason === "failed" ? gui.notice_say_failed_short(home ?? machine ?? gui.machine_here) : gui.chat_cancelled_draft}</p>
               <p className="truncate">{(draft.text || [...draft.attachments.map(file => file.name), ...draft.documents.map(([name]) => name)].join(" · ")).slice(0, 160)}</p>
             </div>
-            {reason !== "unconfirmed" && <Button size="sm" data-chat-draft-add onClick={() => addDraft(draft)} className="min-h-touch pointer-fine:min-h-ctl-md">{gui.chat_add_draft}</Button>}
-            <Button size="sm" variant="ghost" data-chat-draft-drop onClick={() => discardDraft(draft)} className="min-h-touch pointer-fine:min-h-ctl-md">{gui.chat_discard_draft}</Button>
+            {reason !== "unconfirmed" && <Button size="sm" data-chat-draft-add onClick={() => addDraft(draft)}>{gui.chat_add_draft}</Button>}
+            <Button size="sm" variant="ghost" data-chat-draft-drop onClick={() => discardDraft(draft)}>{gui.chat_discard_draft}</Button>
           </div>
         ))}
         </div>
@@ -2250,7 +2250,7 @@ export function ChatView({
             <span data-chat-readonly className="min-w-0 flex-1 text-muted-foreground">
               {ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly}
             </span>
-            {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)}><IconSearch /></Button>}
+            {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)} icon={<IconSearch />} />}
             {gone && openWhy && !ended && (
               <Button data-chat-retry size="sm" onClick={() => setAttempt((n) => n + 1)}>
                 {gui.region_retry}

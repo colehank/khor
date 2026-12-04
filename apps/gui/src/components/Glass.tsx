@@ -13,8 +13,9 @@ function tipped(button: ReactElement, tip: string | false | undefined, label: un
 }
 
 type Size = { size?: "head" };
+type GlassButtonProps = Omit<ComponentProps<typeof GlisseButton>, "size">;
 
-export const GlassCircle = forwardRef<HTMLButtonElement, ComponentProps<"button"> & Size & Tip>(function GlassCircle(
+export const GlassCircle = forwardRef<HTMLButtonElement, GlassButtonProps & Size & Tip>(function GlassCircle(
   { className, type = "button", size, tip, tipSide, children, ...props }, ref,
 ) {
   const coarse = useCoarse();
@@ -36,7 +37,7 @@ export function GlassCapsule({ className, size, children, ...props }: ComponentP
     items={[<div className="flex min-w-0 items-center gap-xxs">{children}</div>]} {...props}/>;
 }
 
-export const GlassItem = forwardRef<HTMLButtonElement, ComponentProps<"button"> & { on?: boolean } & Tip>(
+export const GlassItem = forwardRef<HTMLButtonElement, GlassButtonProps & { on?: boolean } & Tip>(
   function GlassItem({ className, type = "button", on, tip, tipSide, children, ...props }, ref) {
     const coarse = useCoarse();
     const text = typeof children === "string" || typeof children === "number";

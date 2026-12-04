@@ -125,7 +125,7 @@ function RelayServerRow({ url, mine, keyed, preferred, busy, pick, remove }: {
           </span>
         )}
       </Row>
-      {remove && <Button onClick={remove} disabled={busy} data-setting-trail className="min-h-touch min-w-touch flex-none">{gui.remove}</Button>}
+      {remove && <Button onClick={remove} disabled={busy} data-setting-trail className="flex-none">{gui.remove}</Button>}
     </div>
   );
 }
@@ -351,7 +351,7 @@ export function RelayAddDialog({
             placeholder={gui.relays_hint}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
-            className="min-h-touch w-full font-mono"
+            className="w-full font-mono"
           />
           {/* The relay's shared key, when its operator set one
               (`khor relay --token`, iroh-relay's shared_token).
@@ -365,7 +365,7 @@ export function RelayAddDialog({
             placeholder={gui.relays_key_hint}
             value={typedKey}
             onChange={(e) => setTypedKey(e.target.value)}
-            className="min-h-touch w-full font-mono"
+            className="w-full font-mono"
           />
           <Input
             type="number"
@@ -375,7 +375,7 @@ export function RelayAddDialog({
             placeholder={gui.net_qad_port}
             value={qad}
             onChange={(e) => setQad(e.target.value)}
-            className="min-h-touch w-full font-mono"
+            className="w-full font-mono"
           />
         </form>
         {refused && (
