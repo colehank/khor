@@ -12,7 +12,7 @@
 // The page is moved by a variable on the host (`--swipe`, `app.css`
 // `[data-swipe-host]`), never by React state: a finger is sixty moves a
 // second, and the screen under it must not re-render for any of them.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 /** How far in from the screen's edge a back swipe may start. */
@@ -25,6 +25,9 @@ const FLING = 0.5;
 export function useEdgeSwipe(host: HTMLElement | null, back: (() => void) | null) {
   const run = useRef(back);
   run.current = back;
+  // The destination's optics only need phase changes. Finger positions
+  // remain imperative, so this does not rerender the page on touchmove.
+  const [revealing, setRevealing] = useState(false);
 
   useEffect(() => {
     if (!host) return;
@@ -51,6 +54,7 @@ export function useEdgeSwipe(host: HTMLElement | null, back: (() => void) | null
     const clear = () => {
       mark("data-swiping", false);
       mark("data-settling", false);
+      setRevealing(false);
       host.style.removeProperty("--swipe");
       root.style.removeProperty("--swipe");
     };
@@ -79,6 +83,7 @@ export function useEdgeSwipe(host: HTMLElement | null, back: (() => void) | null
           return;
         }
         mark("data-swiping", true);
+        setRevealing(true);
       }
       // The content under the finger never sees a swipe's moves.
       e.preventDefault();
@@ -143,4 +148,5 @@ export function useEdgeSwipe(host: HTMLElement | null, back: (() => void) | null
       clear();
     };
   }, [host]);
+  return revealing;
 }

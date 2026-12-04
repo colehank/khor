@@ -3162,7 +3162,7 @@ export default function App() {
             ? fileBack.go
             : () => setScreen("list");
   const [swipeHost, setSwipeHost] = useState<HTMLDivElement | null>(null);
-  useEdgeSwipe(swipeHost, swipeBack);
+  const revealing = useEdgeSwipe(swipeHost, swipeBack);
   // **Esc is the same way back** (UX-7, keyboard only): a narrow screen's
   // ‹, for someone without a pointer. Only where nothing nearer wants the
   // key — a field or the terminal keeps Esc (a shell needs it), and an
@@ -3585,6 +3585,7 @@ export default function App() {
           {under && (
             <div
               data-screen-under
+              data-glisse-refraction={leaving || revealing ? undefined : "off"}
               data-leaving={leaving || undefined}
               aria-hidden
               inert
