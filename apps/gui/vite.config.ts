@@ -93,12 +93,8 @@ const previewAssets: Plugin = {
         fileName: `licenses/silurus-ooxml/${name}`,
         source: readFileSync(new URL(`./node_modules/@silurus/ooxml/${name}`, import.meta.url)),
       });
-      this.emitFile({
-        type: "asset",
-        fileName: `licenses/simple-liquid-glass/${name}`,
-        source: readFileSync(new URL(`./node_modules/simple-liquid-glass/${name}`, import.meta.url)),
-      });
     }
+    this.emitFile({type:"asset",fileName:"licenses/glisse/LICENSE",source:readFileSync(new URL("./node_modules/glisse/LICENSE",import.meta.url))});
     const pdf = new URL("./node_modules/pdfjs-dist/", import.meta.url);
     this.emitFile({ type: "asset", fileName: "licenses/pdfjs/LICENSE", source: readFileSync(new URL("LICENSE", pdf)) });
     for (const directory of ["cmaps", "standard_fonts", "wasm", "iccs"]) {

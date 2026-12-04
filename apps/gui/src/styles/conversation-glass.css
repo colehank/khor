@@ -1,0 +1,28 @@
+/* Glisse owns the material and optical lifecycle. Khor supplies its type,
+   accent and existing control geometry, shared with the terminal deck. */
+[data-session-glass] {
+  --lg-glass: var(--glass-control-fill);
+  --muted-foreground: var(--glass-control-secondary);
+  --destructive: var(--glass-control-destructive);
+  --lg-foreground: var(--foreground);
+  --lg-fill: var(--brand-strong);
+  --lg-destructive: var(--destructive);
+  --lg-press-stretch: none;
+}
+[data-session-header] > [data-glass-circle] {
+  inline-size: var(--glass-btn);
+  block-size: var(--glass-btn);
+  border-radius: var(--radius-full);
+  padding: 0;
+  flex: none;
+  cursor: default;
+}
+/* The library's press spring owns this button; don't also shrink/fade it. */
+[data-session-header] > [data-glass-circle]:active {
+  transform: none;
+  opacity: 1;
+}
+[data-session-header] > [data-glass-circle] > svg {
+  width: var(--ctl-glyph);
+  height: var(--ctl-glyph);
+}

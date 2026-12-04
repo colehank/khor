@@ -2,6 +2,11 @@
 
 Files khor's interface ships that were made by others, with their licences.
 
+## Glisse
+
+- Floating conversation controls use `glisse` 1.0.2.
+- Licence: MIT, Copyright (c) Kelvin Zhang — `licenses/glisse/LICENSE`.
+
 ## Nerd Fonts — Symbols Only (mono face)
 
 - File: `src/assets/fonts/SymbolsNerdFontMono-Regular.ttf`, from the

@@ -33,11 +33,11 @@ export async function checkGlassReadability(page,{report,name}){
   if(!await nativeBackdrop(page))return {pixelSupported:false,reason:'Independent backdrop-filter control is not drawn by this browser renderer'};
   const field=page.locator('[data-chat-input]:visible'),glass=page.locator('[data-chat-box]');
   const palette=await glass.evaluate(el=>{
-    const css=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
-    return Object.fromEntries(['foreground','muted-foreground','destructive'].map(role=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=css.getPropertyValue('--'+role);ctx.fillRect(0,0,1,1);return[role,[...ctx.getImageData(0,0,1,1).data]]}));
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
+    return Object.fromEntries(['foreground','muted-foreground','destructive'].map(role=>{const probe=document.createElement('span');probe.style.color='var(--'+role+')';el.append(probe);const colour=getComputedStyle(probe).color;probe.remove();ctx.clearRect(0,0,1,1);ctx.fillStyle=colour;ctx.fillRect(0,0,1,1);return[role,[...ctx.getImageData(0,0,1,1).data]]}));
   });
   await page.evaluate(()=>{
-    const glass=document.querySelector('[data-chat-box]'),root=document.querySelector('[data-khor-glass-backdrop]'),scroll=document.querySelector('[data-chat-scroll]');
+    const glass=document.querySelector('[data-chat-box]'),root=document.querySelector('[data-chat-column] > [data-virtual-list]')??document.querySelector('[data-chat-column]'),scroll=document.querySelector('[data-chat-scroll]');
     const row=[...root.children].reverse().find(el=>el.getBoundingClientRect().height>=glass.offsetHeight);
     if(!row)throw new Error('No bounded backing row for the readability check');
     const background=document.createElement('div');background.dataset.glassCalibration='';

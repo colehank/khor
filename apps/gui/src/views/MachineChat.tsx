@@ -248,6 +248,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
         ref={scroller}
         // The deck folds while the messages are read (UX-13, `lib/deck-fold`).
         data-machine-chat-scroll
+        data-glisse-backdrop=""
         onScroll={onScroll}
         onClickCapture={captureDisclosure}
         // The messages are read and copied (app.css 选字与手).

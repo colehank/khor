@@ -2059,6 +2059,7 @@ export function ChatView({
         data-global-history={globalScrollbar || undefined}
         data-scroll-before={history?.window.older ? '' : undefined}
         data-chat-scroll
+        data-glisse-backdrop=""
         onTouchMove={preserveTouchReading}
         onScroll={() => {
           const wasReadingLatest = readingLatest.current;

@@ -388,17 +388,11 @@
   --scroll-return-surface: #e8e8e3;
   --scroll-return-tint: rgba(232, 232, 227, 0.92);
   --glass-blur: blur(28px) saturate(1.85);
-  /* Floating controls soften backing text and bound its luminance so their
-     foreground stays readable. Colour and movement still pass through. */
-  --glass-control-fill: rgba(255, 255, 255, 0.22);
-  --glass-control-focus-fill: rgba(255, 255, 255, 0.30);
-  --glass-control-filter-light: blur(14px) saturate(0.85) contrast(0.08) brightness(1.9);
-  --glass-control-filter-dark: blur(14px) saturate(0.85) contrast(0.4) brightness(0.28);
-  --glass-control-focus-filter-light: blur(18px) saturate(0.8) contrast(0.06) brightness(1.9);
-  --glass-control-focus-filter-dark: blur(18px) saturate(0.8) contrast(0.3) brightness(0.28);
-  --glass-control-filter: var(--glass-control-filter-light);
-  --glass-control-focus-filter: var(--glass-control-focus-filter-light);
-  --glass-edge-scatter: blur(1px);
+  /* Glisse owns frost and optics. These foreground/fill mappings keep
+     Khor's small controls readable while the backdrop retains its colour. */
+  --glass-control-fill: rgba(255, 255, 255, 0.70);
+  --glass-control-secondary: rgba(26, 26, 20, 0.86);
+  --glass-control-destructive: rgba(110, 45, 37, 0.973);
   /* **A head with content under it is a bar of the ground's own glass**
      (round HEADS, 2026-10-03; `app.css` `[data-band]`): the ground at a
      translucency that still reads as the ground, blurred, with a
@@ -2118,10 +2112,9 @@
   --segment: rgba(244, 244, 239, 0.16);
   --knob: #ffffff;
   --glass: rgba(120, 120, 114, 0.24);
-  --glass-control-fill: rgba(0, 0, 0, 0.14);
-  --glass-control-focus-fill: rgba(0, 0, 0, 0.22);
-  --glass-control-filter: var(--glass-control-filter-dark);
-  --glass-control-focus-filter: var(--glass-control-focus-filter-dark);
+  --glass-control-fill: rgba(40, 40, 40, 0.80);
+  --glass-control-secondary: rgba(238, 238, 231, 0.86);
+  --glass-control-destructive: rgba(239, 197, 190, 0.974);
   --glass-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 30%, rgba(255, 255, 255, 0.02) 58%, rgba(255, 255, 255, 0.14) 100%);
   --glass-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --glass-shadow: 0 20px 50px -16px rgba(0, 0, 0, 0.7);

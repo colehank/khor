@@ -14,7 +14,7 @@ import {checkConversationNavigation} from './conversation-navigation-checks.mjs'
 import {checkWorkbench} from './workbench-checks.mjs';
 import {checkSessionImport} from './session-import-checks.mjs';
 import {checkGlassSelection} from './glass-selection-checks.mjs';
-import {checkLiquidGlass} from './liquid-glass-checks.mjs';
+import {checkLiquidGlass} from './glisse-checks.mjs';
 import {chromium, webkit} from 'playwright-core';
 import {spawn} from 'node:child_process';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';

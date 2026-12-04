@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {checkGlassReadability} from './glass-readability-checks.mjs';
+
+function readingPoint(element,saved){
+  const rect=element.getBoundingClientRect();
+  const paragraph=[...element.querySelectorAll('[data-chat-column] p')].find(el=>saved
+    ?el.textContent===saved.text
+    :el.getBoundingClientRect().top>rect.top+100&&el.getBoundingClientRect().bottom<rect.bottom-100);
+  if(!paragraph)throw new Error('The reading paragraph disappeared');
+  return{text:paragraph.textContent,top:paragraph.getBoundingClientRect().top-rect.top};
+}
+
+/** Production controls and transport-backed App. No stand-in glass or
+ * replacement scroller. Headless engines do not establish phone frame rate. */
+export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,390],themes=['light','dark']}){
+  const errors=[],measurements=[];
+  for(const width of widths)for(const theme of themes){
+    const name=`glisse-${engine}-${width}-${theme}`;
+    const context=await browser.newContext({viewport:{width,height:844},colorScheme:theme,isMobile:width<500,hasTouch:width<500});
+    const page=await context.newPage();page.setDefaultTimeout(20000);
+    const onError=error=>errors.push(`${name}: ${error}`);page.on('pageerror',onError);
+    try{
+      await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}`);
+      const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
+      await field.waitFor();
+      await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass]')].filter(el=>el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
+      assert.equal(await page.locator('[data-session-glass].glass').count(),0,'One material on each control');
+      assert.equal(await page.locator('[data-khor-glass-layer],[data-liquid-glass-backdrop]').count(),0,'The previous screenshot/render chain is gone');
+      const initial=await box.boundingBox();
+      await field.fill('中文草稿\n'+'自动增高的输入内容。'.repeat(30));
+      assert.equal(await field.evaluate(el=>document.activeElement===el),true,'The editor keeps its focus owner');
+      assert((await box.boundingBox()).height>initial.height,'A long draft still grows the existing composer');
+      await field.fill('保留这份草稿');
+      await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+      await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
+      await page.waitForTimeout(250);
+      const before=await scroll.evaluate(el=>({top:el.scrollTop,height:el.clientHeight})),anchor=await scroll.evaluate(readingPoint);
+      await scroll.evaluate(el=>{const row=el.querySelector('[data-index]');if(row)row.style.backgroundColor='var(--fill)'});
+      await page.waitForTimeout(450);
+      const after=await scroll.evaluate(el=>({top:el.scrollTop,height:el.clientHeight})),kept=await scroll.evaluate(readingPoint,anchor);
+      assert.equal(after.height,before.height,'The material never resizes the reading viewport');
+      assert(Math.abs(kept.top-anchor.top)<2,'Material refitting preserves the reading paragraph: '+JSON.stringify({anchor,kept,before,after}));
+      assert.equal(await field.inputValue(),'保留这份草稿');
+      const material=await page.locator('[data-session-glass]:visible').evaluateAll(elements=>elements.map(el=>{
+        const style=getComputedStyle(el),rect=el.getBoundingClientRect();
+        return{tag:el.tagName,width:rect.width,height:rect.height,filter:style.backdropFilter||style.webkitBackdropFilter,rim:el.hasAttribute('data-rim'),drawn:el.hasAttribute('data-drawn')};
+      }));
+      assert(material.every(x=>x.rim&&/blur\([\d.]+px\)/.test(x.filter)),'Real Glisse material and rounded rim are present');
+      if(material.length>1)assert(Math.abs(material[0].height-material[1].height)<.5,'Back and title keep the same deck height');
+      await page.screenshot({path:path.join(report,name+'.png')});
+      const readability=width===390?await checkGlassReadability(page,{report,name}):undefined;
+      if(engine==='chromium'){
+        const session=await context.newCDPSession(page);
+        await session.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+        await field.focus();await page.waitForTimeout(250);
+        assert(await page.locator('[data-session-glass]:visible').evaluateAll(elements=>elements.every(el=>{
+          const style=getComputedStyle(el),canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
+          return ctx.getImageData(0,0,1,1).data[3]===255&&(style.backdropFilter||style.webkitBackdropFilter)==='none';
+        })),'The library protects all controls under reduced transparency, including typing');
+        await session.send('Emulation.setEmulatedMedia',{features:[]});await session.detach();
+      }
+      measurements.push({width,theme,material,anchorDelta:kept.top-anchor.top,readability});
+    }catch(error){errors.push(`${name}: ${error.stack??error}`);await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
+    finally{page.off('pageerror',onError);await context.close();}
+  }
+  // A separate context keeps snapshot request cancellation on navigation
+  // out of this check of the real streaming composer.
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();
+  try{
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=stream&theme=dark`);
+    const field=page.locator('[data-chat-input]:visible');await field.fill('流式输出期间继续写草稿');
+    await page.locator('[data-chat-stop]').waitFor();const previous=await page.locator('[data-chat-scroll]').innerText();
+    await page.waitForFunction(text=>document.querySelector('[data-chat-scroll]')?.innerText!==text,previous);
+    assert.equal(await field.inputValue(),'流式输出期间继续写草稿');await page.locator('[data-chat-stop]').click();
+  }catch(error){errors.push(`Streaming ${engine}: ${error.stack??error}`)}finally{await context.close()}
+  return{name:`Conversation Glisse ${engine}`,measurements,errors};
+}
