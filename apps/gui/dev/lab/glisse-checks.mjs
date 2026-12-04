@@ -11,26 +11,38 @@ function readingPoint(element,saved){
   return{text:paragraph.textContent,top:paragraph.getBoundingClientRect().top-rect.top};
 }
 
-async function checkComparison(browser,{port,report,engine}){
-  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:'dark'}),page=await context.newPage();
+export async function checkComparison(browser,{port,report,engine,theme='dark'}){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=dark&glass-compare=1`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
     await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
     await page.waitForTimeout(300);const before=await scroll.evaluate(readingPoint);
-    for(const value of ['clear','frost','regular']){
+    const materials={};
+    for(const value of ['clear','light','balanced','mist','frost','regular','clear']){
       await page.locator('[data-lab-glass-choice]').click();
       await page.locator(`[data-popup-option="${value}"]`).click();
-      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].every(el=>el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
+      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
       await page.waitForTimeout(300);
       assert(await editor.evaluate(el=>el.isConnected&&el===document.querySelector('[data-chat-input]')),'Changing material preserves the mounted editor');
       assert.equal(await field.inputValue(),'切换材质时保留的草稿');
       const after=await scroll.evaluate(readingPoint,before);
       assert(Math.abs(after.top-before.top)<2,'Changing material preserves the reading position');
-      await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${value}.png`)});
+      const previous=materials[value];
+      materials[value]=await page.locator('[data-chat-box] > [data-session-glass-material]').evaluate(el=>{
+        const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');canvas.width=canvas.height=1;ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
+        return{blur:parseFloat(style.getPropertyValue('--lg-blur')),alpha:ctx.getImageData(0,0,1,1).data[3]/255,rim:el.hasAttribute('data-rim')};
+      });
+      if(previous)assert.deepEqual(materials[value],previous,'Returning to clear restores its original material without leftover overrides');
+      await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${theme}-${value}.png`)});
     }
+    assert(materials.clear.blur<materials.light.blur&&materials.light.blur<materials.balanced.blur&&materials.balanced.blur<materials.regular.blur,'The two middle candidates soften the backdrop progressively');
+    assert(materials.clear.alpha<materials.light.alpha&&materials.light.alpha<materials.balanced.alpha&&materials.balanced.alpha<materials.regular.alpha,'Intermediate candidates sit between clear and regular tint');
+    assert(materials.mist.blur>materials.balanced.blur&&materials.mist.alpha<materials.balanced.alpha,'Mist softens more with a lighter tint');
+    assert(Object.values(materials).every(material=>material.rim),'Every candidate retains its actual rim');
+    return materials;
   }finally{await context.close()}
 }
 
