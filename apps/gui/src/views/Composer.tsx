@@ -1,5 +1,6 @@
 import {useComposeLayout} from '@/hooks/use-compose-layout';
 import {useComposeNavigation} from '@/components/SessionBar';
+import {ConversationGlass, useConversationGlass} from '@/components/ConversationGlass';
 /**
  * **The conversation's input: one glass capsule** (the redesign,
  * 2026-10-02, the owner after Gemini's: 「gui 的 session 会话, 输入栏现在
@@ -83,6 +84,8 @@ export function Composer({
   floating?: ReactNode;
 }) {
   const cap = useRef<HTMLDivElement>(null);
+  const glass = useConversationGlass();
+  const Surface = glass ? ConversationGlass : 'div';
   const composeNavigation=useComposeNavigation();
   useComposeLayout(cap,composeNavigation,stacked);
   const [seatGone, setSeatGone] = useState(false);
@@ -98,7 +101,7 @@ export function Composer({
     if (seat && seat.offsetWidth > 0) seatW.current = seat.offsetWidth;
     // Controls that take space beside the text.
     const others = [...el.children].filter(
-      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && k.offsetWidth > 0,
+      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && !['absolute','fixed'].includes(getComputedStyle(k).position) && k.offsetWidth > 0,
     );
     const free = inner - others.reduce((n, k) => n + k.offsetWidth + gap, 0);
     // With the seat back in, what the text would keep.
@@ -116,13 +119,14 @@ export function Composer({
     return () => ro.disconnect();
   }, [stacked]);
   return (
-    <div
+    <Surface
       ref={cap}
       data-chat-box
+      data-session-glass={glass||undefined}
       data-lab-compose-input={composeNavigation||undefined}
       data-seat-gone={seatGone || undefined}
       data-chat-compose-stacked={stacked || undefined}
-      className={cn("glass relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
+      className={cn(!glass&&'glass', "relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
         stacked ? "flex-col items-stretch" : "items-end")}
     >
       {!confirmation && attachmentPreview}
@@ -140,7 +144,7 @@ export function Composer({
         </div>
       </> : <>{lead}{children}{trail}</>}
       {floating}
-    </div>
+    </Surface>
   );
 }
 

@@ -407,6 +407,7 @@ pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
                     .is_some_and(|value| !value.is_empty())
             }) && payload["sandbox_policy"].is_object()
         }
+        Some("world_state") => payload["full"].is_boolean() && payload["state"].is_object(),
         Some("compacted") => {
             payload["message"].is_string() || payload["replacement_history"].is_array()
         }

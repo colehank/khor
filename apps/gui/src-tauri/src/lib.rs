@@ -1076,6 +1076,25 @@ async fn history_cancel(id: String, binding: String, request_key: String) -> Res
     khor_gui_core::chat::history_cancel(&Node::root_from_env(), &id, &binding, &request_key).await
 }
 #[tauri::command]
+async fn history_turns(
+    id: String,
+    binding: String,
+    cursor: Option<String>,
+    before: Option<String>,
+    request_key: String,
+) -> Result<khor_gui_core::chat::HistoryTurns, String> {
+    khor_gui_core::chat::history_turns(
+        &Node::root_from_env(),
+        &id,
+        &binding,
+        cursor.as_deref(),
+        before.as_deref(),
+        &request_key,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn history_seek(
     id: String,
     binding: String,
@@ -6186,6 +6205,7 @@ pub fn run() {
             history_cancel,
             history_page,
             history_seek,
+            history_turns,
             history_record,
             history_projection,
             ls,

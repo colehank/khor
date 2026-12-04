@@ -178,7 +178,8 @@
     "notification-banners": "node scripts/check-notification-banners.mjs",
     "type-size": "node scripts/check-type-size.mjs",
     "lab:workbench": "storybook dev --config-dir dev/lab/storybook --port 23912 --no-open",
-    "lab:workbench:build": "storybook build --config-dir dev/lab/storybook"
+    "lab:workbench:build": "storybook build --config-dir dev/lab/storybook",
+    "history-tools-ui": "node scripts/check-history-tools-ui.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -211,6 +212,7 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "glisse": "1.0.2",
     "hast-util-from-html": "^2.0.3",
     "hast-util-to-jsx-runtime": "^2.3.6",
     "html-url-attributes": "^3.0.1",

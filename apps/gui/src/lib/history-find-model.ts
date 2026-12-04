@@ -1,4 +1,5 @@
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
+import { historyDisplayPage } from './history-window';
 import type { HistoryItem } from './history-paint';
 import { appendHistoryEntry, historyReferenceBetween, type HistoryPaintStep } from './history-paint';
 import { toolInputText, type AcpUpdate } from './acp-view';
@@ -14,6 +15,7 @@ const utf8 = new TextEncoder();
 export type FindQuery = { text: string; caseSensitive: boolean };
 export type FindHit = {
   before: string;
+  message?: NonNullable<HistoryPage['entries'][number]['message']>;
   entry: string;
   part: number;
   from: number;
@@ -232,10 +234,18 @@ export function historyFindBatch(raw: FindQuery) {
       const saved = matcher.checkpoint();
       const result = matcher.feed(text.slice(offset), 1);
       const entry = items[item].historyEntries[0];
+      const message = items[item].message?.range;
+      const complete = !!result.ranges.length && projection.complete
+        && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail);
+      // The backward cursor is pinned to the queried EOF. A complete indexed
+      // body on this page needs no forward replay of a possibly growing tail.
+      const pinned = complete && !message && items[item].historyEntries.length === 1
+        && page.entries.some(source => source.key === entry && source.source_end !== undefined);
       const proposed = result.ranges.map(range => ({ before: page.newer,
         entry, part, ...range,
-        complete: projection!.complete && historyPartComplete(painted, painted.indexOf(items[item]), page, atTail), atTail,
-        ...(plainHistoryText(items[item]) ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
+        ...(message ? {message} : {}),
+        complete, atTail,
+        ...(plainHistoryText(items[item]) && !pinned ? {replay:{...replayStart(items[item],page),endBefore:page.newer,
           last:items[item].historyEntries.at(-1)!,ceiling,completeStart:true}} : {}),
         snippet: findSnippet(text, range.from, range.to) }));
       const bytes = proposed.reduce((sum, hit) => sum + utf8.encode(JSON.stringify(hit)).length + 1, 0);
@@ -266,10 +276,11 @@ export function historyFindBatch(raw: FindQuery) {
         throw new Error('history search entry key exceeds its metadata budget');
       if (utf8.encode(page.newer).length > 4096 || (page.older !== null && utf8.encode(page.older).length > 4096))
         throw new Error('history search source cursor exceeds its metadata budget');
+      page = historyDisplayPage(page);
       current = page;
       if(firstPage){
         const last=page.entries.at(-1), record=last?.record;
-        ceiling={entry:last?.key ?? null,end:record?.end ?? (page.references.length ? Math.max(...page.references.map(ref=>ref.end)) : null),
+        ceiling={entry:last?.key ?? null,end:last?.source_end ?? last?.message?.block_end ?? record?.end ?? (page.references.length ? Math.max(...page.references.map(ref=>ref.end)) : null),
           unknown:page.references.some(reference=>!record || historyReferenceBetween(reference,record,null))};
       }
       const out: HistoryPaintStep[]=[...context.facts];

@@ -15,6 +15,7 @@
 import { useRef, type ReactNode } from "react";
 import { IconMore } from "@/components/icons";
 import {NavigationOverflow} from "@/components/NavigationOverflow";
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { useTravel } from "@/lib/travel";
 import { gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
@@ -77,14 +78,14 @@ export function FloatNav({seats,more,active,moreOn,onGo,onMore,onMe,className}: 
     // bar 更多 is not a button of its own — ⚠️ 墓碑, round 8 split it into
     // a circle beside the capsule; the wide strip keeps that). The four
     // landings (UX-11), then 更多 with its word under the glyph.
-    <nav
+    <NavigationGlass
       ref={bar}
       data-float-nav
       aria-label={gui.nav}
       // The padding keeps the hairline the glass had before its edge
       // became a ring (round 7), so the capsule is still 314 wide.
       className={cn(
-        "glass flex h-nav-h max-w-[calc(100%-2*var(--nav-gap))] items-stretch rounded-full p-[calc(var(--gap-xxs)+var(--hair))] select-none",
+        "flex h-nav-h max-w-[calc(100%-2*var(--nav-gap))] items-stretch rounded-full p-[calc(var(--gap-xxs)+var(--hair))] select-none",
         className,
       )}
     >
@@ -99,6 +100,6 @@ export function FloatNav({seats,more,active,moreOn,onGo,onMore,onMe,className}: 
         <IconMore />
         <span className="text-nav-label">{gui.rail_more}</span>
       </button></NavigationOverflow>
-    </nav>
+    </NavigationGlass>
   );
 }

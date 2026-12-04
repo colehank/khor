@@ -44,7 +44,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
   const [readout, setReadout] = useState<Readout | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const {scroller,column,onScroll,captureDisclosure,toBottom,away,fresh,following,readingLatest,capturePositionTicket,acceptRestoredPosition} = useChatScroll(readout);
+  const {scroller,column,onScroll,captureDisclosure,toBottom,showReturn,fresh,following,readingLatest,capturePositionTicket,acceptRestoredPosition} = useChatScroll(readout);
   const restore = useRef(positions.get(row.id));
   useLayoutEffect(()=>{
     const saved=restore.current;
@@ -98,7 +98,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
   const openFile = (path: string) => askOpenPath(row.home,path,false,null,row.id);
   return <section ref={root} data-child-session data-child-session-readonly data-child-session-ref={row.id} className="relative flex min-h-0 flex-1 flex-col">
     <div data-scroll-viewport className="flex min-h-0 flex-1 flex-col">
-    <div ref={scroller} data-chat-scroll onScroll={onScroll} onClickCapture={captureDisclosure} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
+    <div ref={scroller} data-chat-scroll data-glisse-backdrop="" onScroll={onScroll} onClickCapture={captureDisclosure} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
       <div ref={column} data-chat-column data-selectable className="mx-auto w-full max-w-measure space-y-1 break-words text-read">
         {failure && <div role="status" className="flex items-center gap-in py-in text-callout text-muted-foreground"><span>{failure}</span><Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button></div>}
         {!readout && !failure && <p role="status" className="py-row text-callout text-muted-foreground">{gui.content_loading}</p>}
@@ -128,7 +128,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
       </div>
     </div>
     </div>
-    {away&&<ScrollToBottom fresh={fresh} onClick={toBottom}/>}
+    {showReturn&&<ScrollToBottom material="conversation" fresh={fresh} onClick={toBottom}/>}
     <BarSeat at="above"><div className="flex min-h-touch flex-none items-center gap-in px-row py-in text-caption text-muted-foreground">
       <span data-chat-readonly className="min-w-0 flex-1">{gui.chat_readonly}</span><StatusWord word={row.word}/>
       {onParent&&<Button size="sm" variant="ghost" data-child-session-parent onClick={onParent}>{gui.child_session_parent}</Button>}

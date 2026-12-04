@@ -2,6 +2,7 @@ import {sessionImportFixture} from './session-import-fixture';
 import labMedia from './data/media.generated.json';
 import {noticeFixture} from './notice-fixture';
 import {longHistoryFrames} from './long-history';
+import {projectFixtureTurns} from './history-turns';
 // Data-only fixture for the complete production App; never imported by its normal entry.
 import {navigationFixture,FixtureRefusal} from './navigation';
 import {officeFixturePreview,officeFixtures,visualFixturePreview,visualFixtures} from './preview-fixtures';
@@ -300,8 +301,8 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     const claudeCode=options.claudeCode&&i===0;
     const source=claudeCode?providerSample("claude"):sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0&&!claudeCode?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
   let frames = ids.map((_, i) => sampleWithSettings(i));
-  const historyStats={pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
-  const makeCanonical = () => canonicalChatFixture({pageSize:options.pageSize??128,ids: ids.slice(0, 4),
+  const historyStats={turnPages:0,pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
+  const makeCanonical = () => canonicalChatFixture({projectTurns:projectFixtureTurns,pageSize:options.pageSize??128,ids: ids.slice(0, 4),
     takeFrames: (id: string) => {
       const index = ids.indexOf(id);
       return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index))
@@ -368,7 +369,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           ...khorUpdates.map(receipt=>({kind:'note',update:{update:JSON.parse(receipt)}})),
           ...(!khorRunning ? [{kind:'turn',stop:'EndTurn',at_ms:khorEndedAt}] : []),
         ];
-        snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>snapshot.splice(0)}));
+        snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>snapshot.splice(0)}));
       }
       return view({id,binding:'import-fixture:'+id});
     }
@@ -523,7 +524,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
         if(reply.kind==='imported'&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
           importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
-          snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+          snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
         return reply;
       }
@@ -636,6 +637,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
         return path === 'term_attach' ? {bytes: btoa(screen), seq: 1}
           : ['term_stream', 'term_wait'].includes(path) ? {bytes: '', seq: 1, gone: false, reset: false, stall: null} : null;
       }
+      if(path==='history_turns')historyStats.turnPages++;
       if(path==='history_page'){
         historyStats.pages++;if(body.newer)historyStats.forward++;else historyStats.backward++;
         historyStats.last=[...historyStats.last,{cursor:body.cursor,newer:!!body.newer}].slice(-16);

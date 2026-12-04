@@ -180,7 +180,7 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
     <div ref={band} data-deck-band data-band-size={faces.length} data-band-past={past||undefined} data-band-phase={exploring?'rail':steering.phase==='pending'?'pending':state.mode}
       data-band-steer-phase={steering.phase} data-band-direction={exploring?steering.direction:state.direction} data-band-preview={faces[exploring?steering.preview:state.preview]?.id}
       data-band-tier={steering.tier} data-band-interval={steering.interval} data-band-pulse={steering.pulse} data-band-overview={steering.overview}
-      data-sheet-hold={!!onOverview||exploring||undefined} className={cn("deck-band relative min-w-0",header?"max-w-full":"h-full flex-1 overflow-hidden")}
+      data-sheet-hold={!!onOverview||exploring||undefined} className={cn("deck-band relative min-w-0",header?"flex h-full flex-1 items-center max-w-full":"h-full flex-1 overflow-hidden")}
       tabIndex={onOverview&&!onTitle?0:undefined} role={onOverview&&!onTitle?'button':undefined} aria-label={onOverview&&!onTitle?gui.switch_tabs(faces.length):undefined}
       aria-description={onOverview&&!onTitle?gesture:undefined}
       style={{touchAction:'none'}} onPointerDown={down} onPointerMove={moving} onPointerUp={e=>finish(e.pointerId)} onPointerCancel={lost} onLostPointerCapture={lost}
@@ -191,7 +191,7 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
       onContextMenu={e=>{if(state.mode!=='idle'||steering.phase!=='idle')e.preventDefault();}}>
       {header && faces[at] && <button type="button" data-session-identity data-deck-title
         aria-label={gui.session_header_open(faces[at].label)} aria-description={gui.session_header_hold}
-        onClick={onTitleClick} className="flex min-h-touch max-w-full items-center gap-in text-left text-headline">
+        onClick={onTitleClick} className="flex h-full min-h-touch min-w-0 w-full items-center gap-in text-left text-body">
         {renderFace?.(faces[at],'cur')}
       </button>}
       {!header&&faces.length>0&&slots.map(({slot,index})=>{

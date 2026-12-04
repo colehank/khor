@@ -1510,7 +1510,9 @@ mod tests {
         assert_eq!(records.len(), 4);
         assert_eq!(records[0]["images"][0][1], image);
         assert_eq!(records[0]["files"][0][1], "正文");
-        assert_eq!(records[1], records[2]);
+        assert!(records[1]["at_ms"].is_i64() && records[2]["at_ms"].is_i64());
+        assert_eq!(records[1]["notification"], records[2]["notification"]);
+        assert_eq!(records[1]["turn"], records[2]["turn"]);
         assert_eq!(records[3]["outcome"], "ended");
     }
 

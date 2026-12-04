@@ -37,6 +37,10 @@ pub enum Record<'a> {
 }
 
 impl TranscriptWindow {
+    pub(super) fn bytes_of(&self, range: &Range<u64>) -> &[u8] {
+        &self.bytes
+            [(range.start - self.range.start) as usize..(range.end - self.range.start) as usize]
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.bytes.len() >= SCAN_BYTES
             || self.range.start > self.range.end

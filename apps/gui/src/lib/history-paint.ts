@@ -1,7 +1,9 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
 import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
-import { gui } from '@/gen/catalog';
+import { gui } from '../gen/catalog';
+import { messageCoverage, type MessageCoverage } from './history-message';
+import { HISTORY_CACHE_LIMITS } from './history-window';
 export type HistoryTextSpan = {entry: string; from: number; to: number};
 export type HistoryContributionPoint = {entry: string; offset: number};
 export type SessionDiagnostic = { who: 'sys'; text: string; severity?: string };
@@ -22,6 +24,7 @@ export function turnDiagnostic(stop: string): SessionDiagnostic | undefined {
 export type HistoryItem = (AcpItem | SessionDiagnostic) & {
   historyKey: string;
   displayKey?: string;
+  message?: MessageCoverage;
   atMs?: number;
   /** Contributions belong only to the currently retained bounded window. */
   historyEntries: string[];
@@ -84,7 +87,12 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     return nextRecord;
   // The reader distinguishes complete native messages/prompts from streamed
   // ACP chunks. Record offsets alone cannot tell those two meanings apart.
-  if (entry.starts_message) out.push({ who: 'boundary' });
+  const tail = out.at(-1);
+  const lastSpan = tail && 'historyKey' in tail ? tail.message?.range.start : undefined;
+  const plain = ['agent_message_chunk', 'user_message_chunk', 'agent_thought_chunk'].includes(update.sessionUpdate ?? '')
+    && !Array.isArray(update.content) && update.content?.type === 'text';
+  if (entry.starts_message || (plain && lastSpan !== entry.message?.start &&
+    (lastSpan !== undefined || entry.message !== undefined))) out.push({ who: 'boundary' });
   const before = out.slice();
   const start = out.length;
   const orphan = update.sessionUpdate === 'tool_call_update'
@@ -96,13 +104,18 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     const atMs = prior?.atMs ?? timeOf(entry);
     const from=prior && 'text' in prior ? prior.text.length : 0;
     const spans='text' in next
-      ? prior?.historyTextSpans===null || (prior?.historyTextSpans?.length ?? 0)>=512 ? null
+      ? prior?.historyTextSpans===null || (prior?.historyTextSpans?.length ?? 0)>=HISTORY_CACHE_LIMITS.entries ? null
         : [...(prior?.historyTextSpans ?? []),{entry:entry.key,from,to:next.text.length}]
       : undefined;
     out[index] = { ...next,
+      ...(next.who==='tool'?{...((entry as HistoryEntry&{tool_summary?:import('@/gen/bindings/HistoryTool').HistoryTool}).tool_summary?{sourceTool:(entry as HistoryEntry&{tool_summary:import('@/gen/bindings/HistoryTool').HistoryTool}).tool_summary}:{}),deferred:entry.tool_deferred??(prior?.who==='tool'?prior.deferred:undefined),toolChange:{
+        content:'content' in update||(prior?.who==='tool'&&prior.toolChange?.content)||false,output:'rawOutput' in update||(prior?.who==='tool'&&prior.toolChange?.output)||false,locations:'locations' in update||(prior?.who==='tool'&&prior.toolChange?.locations)||false,
+        clear:'content' in update?(update.content==null||Array.isArray(update.content)&&update.content.length===0):(prior?.who==='tool'&&prior.toolChange?.clear)||false,
+      }}:{}),
       ...(atMs === undefined ? {} : { atMs }),
       ...(spans===undefined ? {} : {historyTextSpans:spans}),
-      historyKey: prior?.historyKey ?? `${entry.key}:${index - start}`,
+      ...(entry.message ? {message:messageCoverage(prior?.message, entry)} : {}),
+      historyKey: prior?.historyKey ?? (entry.message ? `${entry.message.start}:0:0` : `${entry.key}:${index - start}`),
       historyEntries: [...(prior?.historyEntries ?? []), entry.key],
       historyRecords: [...(prior?.historyRecords ?? []), {entry: entry.key, record}],
     } as HistoryItem;
@@ -205,7 +218,8 @@ export function latestHistoryBody(past: HistoryItem[], entries: HistoryEntry[]):
 
 /** Reuse disclosure owners only through retained record contributions. Each
  * previous owner is assigned at most once; callers drop previous on reset. */
-export function retainHistoryIdentity(previous: HistoryItem[], next: HistoryItem[]): HistoryItem[] {
+export type HistoryIdentity = {who:string;historyKey:string;historyEntries:readonly string[];displayKey?:string};
+export function retainHistoryIdentity<T extends HistoryIdentity>(previous: readonly HistoryIdentity[], next: readonly T[]): (T & {displayKey:string})[] {
   const owners = new Map<string, string>();
   for (const item of previous)
     for (const key of item.historyEntries)

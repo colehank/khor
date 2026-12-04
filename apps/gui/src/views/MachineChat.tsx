@@ -38,7 +38,7 @@ import { Button } from "@/components/ui/button";
 import { cli, gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
 import { YIELD_MS } from "@/lib/tempo";
-import { BarSeat } from "@/components/SessionBar";
+import {ConversationComposer} from "@/components/ConversationComposer";
 import { Composer, COMPOSER_TEXT, ModeSeat } from "@/views/Composer";
 import { imeKey } from "@/lib/ime";
 import { IconShield } from "@/components/icons";
@@ -86,7 +86,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     }
   }, [log?.messages]);
   const agentUpdates=log?.messages.flatMap(m=>{const a=m.command?.agent;return a&&a.model===agent?.config?.model?a.updates:[];})??[];
-  const { scroller, column, following: stickToEnd, away, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
+  const { scroller, column, following: stickToEnd, away, showReturn, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
   const atEnd = !away;
   const seenMessages = useRef(new Set<string>());
   /** The box, for the keyboard's switch (`TermKeys`). */
@@ -239,7 +239,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const ready = draft.trim()!==""||pending.length>0;
 
   return (
-    <div ref={dropBox} data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
+    <div ref={dropBox} data-chat-surface data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
       onDragOver={event=>{if(!active||!event.dataTransfer.types.includes('Files'))return;event.preventDefault();setDropping(true);}}
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropping(false);}}
       onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);setRefused(null);}catch(error){setRefused(said(error));}}}>
@@ -248,6 +248,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
         ref={scroller}
         // The deck folds while the messages are read (UX-13, `lib/deck-fold`).
         data-machine-chat-scroll
+        data-glisse-backdrop=""
         onScroll={onScroll}
         onClickCapture={captureDisclosure}
         // The messages are read and copied (app.css 选字与手).
@@ -307,7 +308,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           the writing is. On the narrow face it sits above the deck
           (`components/SessionBar`, 2026-10-13), like the agent composer. */}
       <DraftAlternatives draftKey={`khor:${id}`} />
-      <BarSeat at="above">
+      <ConversationComposer>
       <div className="flex-none px-row pt-in pb-in">
       <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
@@ -322,7 +323,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           </div>
         )}
         <Composer stacked
-          floating={away && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
+          floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer" onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
             onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}
@@ -401,7 +402,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
 
       </div>
       </div>
-      </BarSeat>
+      </ConversationComposer>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}

@@ -433,6 +433,12 @@ jobs:
           cargo test --locked -p khor-node --lib commands::tests -- --test-threads=1
           cargo test --locked -p khor-node --lib duplicate_status_reports_do_not_refresh -- --test-threads=1
           cargo test --locked -p khor-node --test live --test pairing -- --test-threads=1
+      - name: Verify indexed ACP history and legacy peer compatibility
+        run: |
+          cargo test --locked -p khor-node --lib session_content::message
+          cargo test --locked -p khor-node --lib paired_acp_message_history
+          cargo test --locked -p khor-node --lib transcript_page::messages
+          cargo test --locked -p khor-gui-core --test message_history
       - name: Verify network configuration and self-hosted relay isolation
         run: |
           cargo test --locked -p khor-net --lib configuration::tests

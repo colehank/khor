@@ -223,7 +223,7 @@ export function ListPane({
           // utility itself, and this attribute is what a probe measures
           // (第 1 条).
           <div data-scroll-viewport className="min-h-0 flex-1 overflow-hidden">
-            <div ref={setBody} data-pane-body className="h-full overflow-y-auto">
+            <div ref={setBody} data-pane-body data-glisse-backdrop="" className="h-full overflow-y-auto">
               {children}
             </div>
           </div>

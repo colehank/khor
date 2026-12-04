@@ -58,13 +58,16 @@ const { exportHistoryRecord, exportHistoryToApp, completeHistoryRecord } = expor
 const presentationBuilt=await build({entryPoints:[resolve('src/lib/history-record-presentation.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const presentationModule={exports:{}};
 Function('module','exports',presentationBuilt.outputFiles[0].text)(presentationModule,presentationModule.exports);
-const {presentHistoryRecord,historyRecordSlots,historyRecordFailure}=presentationModule.exports;
+const {presentHistoryRecord,historyRecordSlots,historyRecordFailure,emptyHistoryRecords}=presentationModule.exports;
 const writerBuilt=await build({entryPoints:[resolve('src/lib/native-file-writer.ts')],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'native-writer-io',setup(build){build.onLoad({filter:/[\\/]src[\\/]api\.ts$/},()=>({contents:['fileExportBegin','fileExportAppend','fileExportFinish','fileHandoffCancel','fileHandoffSave'].map(name=>`export const ${name}=(...args)=>globalThis.__nativeWriterIO.${name}(...args);`).join('\n'),loader:'ts'}));}}]});
 const writerModule={exports:{}};Function('module','exports',writerBuilt.outputFiles[0].text)(writerModule,writerModule.exports);
 const {nativeFileWriter}=writerModule.exports;
 const budgetBuilt=await build({entryPoints:[resolve('src/lib/history-record-budget.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const budgetModule={exports:{}};Function('module','exports',budgetBuilt.outputFiles[0].text)(budgetModule,budgetModule.exports);
 const {admitHistoryRecord,retainHistoryRecord}=budgetModule.exports;
+const mediaBuilt=await build({entryPoints:[resolve('src/lib/history-media.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
+const mediaModule={exports:{}};Function('module','exports',mediaBuilt.outputFiles[0].text)(mediaModule,mediaModule.exports);
+const {acquireHistoryMedia}=mediaModule.exports;
 const query = (text, caseSensitive = false) => ({ text, caseSensitive });
 const note = (key, update) => ({ key, starts_message: true, record: null, frame: { kind: 'note', update: { update } } });
 const text = (key, value) => note(key, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
@@ -78,6 +81,28 @@ const replayPages=(older,newer)=>({page:async(cursor,forward=false)=>{
 }});
 const checks = [];
 function test(name, run) { checks.push([name, run]); }
+test('copying an indexed search hit uses its original complete response while the tail grows', async () => {
+  const entry={...text('0:0','needle at captured EOF'), starts_message:false, source_end:80,
+    record:{start:0,end:12,item:0,missing_start:false,missing_end:false,cursor:'first-record'}};
+  const captured={...page([entry]),older:null,newer:'captured-EOF'};
+  const hit=historyFindBatch(query('needle')).page(captured).hits[0];
+  assert(hit?.complete);assert.equal(hit.replay,undefined);
+  const answer=await historyFindAction('copy',hit,{page:async(cursor,forward)=>{
+    assert.equal(cursor,'captured-EOF');assert.equal(forward,false);return captured;
+  }});
+  assert.deepEqual(answer,{text:'needle at captured EOF',complete:true,from:0});
+});
+test('a confirmed private source record does not split search or copying of normal text',async()=>{
+  const ref=(start,end,item)=>({start,end,item,cursor:'raw-'+start,missing_start:false,missing_end:false});
+  const entries=[{...text('first','hel'),record:ref(0,10,0)},
+    {...text('second','lo'),record:ref(20,30,0),starts_message:false}];
+  const wire={...page(entries,[ref(10,20,null)]),older:null,hidden:[{start:10,end:20}]};
+  const result=historyFindBatch(query('hello')).page(wire);
+  assert.equal(result.unsearchedRanges,0);
+  assert.equal(result.hits.length,1);
+  assert.deepEqual(await historyFindAction('copy',result.hits[0],{page:async()=>wire}),
+    {text:'hello',from:0,complete:true});
+});
 test('uses the actual rendered projection, not fields or encoded attachment bytes', () => {
   const entries = [text('1:0', 'visible'), note('2:0', { sessionUpdate: 'agent_message_chunk',
     content: { type: 'image', data: 'HIDDEN_NEEDLE', mimeType: 'image/png' }, HIDDEN_NEEDLE: 'not body' })];
@@ -701,6 +726,37 @@ test('record completion accepts a fragment that became a parsed inline message',
     assert.deepEqual(calls, [[fragment.cursor, fragment.missing_end]]);
   }
 });
+test('forward record lookup can replay a proven prefix before reaching the requested fragment end', async () => {
+  const start = 100;
+  const ref = (from, end, missingEnd = true) => ({start: from, end, item: null, cursor: String(end), missing_start: from !== start, missing_end: missingEnd});
+  const basis = ref(start, 550);
+  const pages = [ref(start, 250), ref(250, 400), ref(start, 550), ref(550, 700, false)];
+  const calls = [];
+  const result = await completeHistoryRecord({
+    page: async (cursor, newer) => {
+      calls.push([cursor, newer]);
+      const piece = pages[calls.length - 1];
+      return {...page([], [piece]), newer: 'page-' + calls.length, has_more: piece.missing_end};
+    },
+    project: async (cursor, from, end) => {
+      assert.deepEqual([cursor, from, end], ['700', start, 700]);
+      return {record: ref(start, 700, false)};
+    },
+  }, basis, new AbortController().signal);
+  assert.deepEqual(calls, [['550', true], ['page-1', true], ['page-2', true], ['page-3', true]]);
+  assert.deepEqual([result.start, result.end], [start, 700]);
+
+  for (const invalid of [ref(start, 250), ref(280, 400), ref(250, 400, false), {...ref(250, 400), missing_start: false}]) {
+    let reads = 0;
+    await assert.rejects(completeHistoryRecord({
+      page: async () => {
+        assert(++reads <= 2, 'replayed bytes must advance inside the same physical record');
+        return {...page([], [reads === 1 ? pages[0] : invalid]), newer: 'page-' + reads, has_more: true};
+      }, project: () => assert.fail('unproven records cannot be projected'),
+    }, basis, new AbortController().signal), /incomplete/);
+    assert.equal(reads, 2);
+  }
+});
 test('raw export rejects reset, unfinished records and cancellation instead of guessing a complete boundary', async () => {
   const basis = {start: 100, end: 200, cursor: 'basis', missing_start: true, missing_end: true, item: null};
   const unused = () => { throw new Error('invalid source must not be projected'); };
@@ -726,6 +782,23 @@ test('valid JSON retains only source-proven physical record boundaries', async (
     await scanner.return();
   }
 });
+test('overlapping deferred fragments share one projection and only proven empty slots are reused',()=>{
+ const part=(start,end,missing_start,missing_end,item=null)=>({start,end,missing_start,missing_end,item,cursor:'source-'+start});
+ const first=part(20,80,false,true),middle=part(60,120,true,true),last=part(80,140,true,false);
+ const after=part(140,160,false,false),sibling=part(20,80,false,true,1);
+ const slots=historyRecordSlots([], [first,sibling,middle,last,after]);
+ assert.deepEqual(slots.flat(),[first,sibling,after]);
+ const empty=emptyHistoryRecords();
+ empty.remember(first);
+ assert(!empty.has(first),'a fragment is never proof of empty output');
+ empty.remember(part(20,140,false,false,0));
+ assert(empty.has({...middle,item:0}));
+ assert(!empty.has(first),'one empty slot cannot suppress a whole record');
+ assert(!empty.has(sibling));assert(!empty.has(after));
+ empty.remember(part(20,140,false,false));
+ assert(empty.has(first));assert(empty.has(sibling));assert(empty.has(last));
+ assert(!empty.has(part(20,180,false,false)),'an extended record must be inspected again');
+});
 test('confirmed bookkeeping records are silent and unsupported projections differ from failed reads',async()=>{
  const bytes=new TextEncoder().encode('{"type":"compacted","payload":{"message":"state"}}');
  const ref={cursor:'complete-empty',start:0,end:bytes.length,missing_start:false,missing_end:false,item:null};
@@ -739,7 +812,7 @@ test('confirmed bookkeeping records are silent and unsupported projections diffe
  assert.deepEqual(await presentHistoryRecord(source,{...ref,item:0},new AbortController().signal),[]);
  const signal=new AbortController().signal;
  await assert.rejects(presentHistoryRecord({...source,record:async()=>{throw Error('PRIVATE network context');}},ref,signal),
-   error=>historyRecordFailure(error)==='read');
+   error=>error.constructor.name==='HistoryReadError');
  const missing={...source,page:async()=>({entries:[],references:[],encoded_bytes:32,has_more:false,newer:'end'})};
  await assert.rejects(presentHistoryRecord(missing,{...ref,missing_end:true},signal),error=>historyRecordFailure(error)==='partial');
  const deep=Buffer.from('['.repeat(129)+'0'+']'.repeat(129));
@@ -869,6 +942,45 @@ test('repeated cached raw ranges still yield the worker task queue within one sc
     assert.equal(reads, 1, 'all repeated body visits deliberately reuse the same original chunk');
     assert.equal(taskRan, true, 'cached-range scans must service cancellation tasks before finishing');
   } finally { clearTimeout(timer); }
+});
+test('media survives viewport retirement and revisits without restarting source IO',async()=>{
+ let loads=0,finish,signal;
+ const load=async stop=>{loads++;signal=stop;return new Promise(resolve=>{finish=resolve})};
+ const first=acquireHistoryMedia('media-viewport-revisit',load);await Promise.resolve();first.release();
+ const next=acquireHistoryMedia('media-viewport-revisit',load);assert.equal(loads,1);assert.equal(signal.aborted,false);
+ const body={id:'image',title:'Image',kind:'other',status:'completed',media:[{kind:'image',data:'QUJD',mime:'image/png'}]};finish(body);
+ assert.equal(await next.promise,body);next.release();const revisit=acquireHistoryMedia('media-viewport-revisit',load);
+ assert.equal(await revisit.promise,body);assert.equal(loads,1);revisit.release();
+ let tries=0;const failure=acquireHistoryMedia('media-retry',async()=>{tries++;throw Error('offline')});await assert.rejects(failure.promise,/offline/);failure.release();
+ const retry=acquireHistoryMedia('media-retry',async()=>{tries++;return body});assert.equal(await retry.promise,body);assert.equal(tries,2);retry.release();
+});
+test('unused media work and stalled media reads retire with a retryable error',async()=>{
+ const timeout=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=new Map();let serial=0;
+ globalThis.setTimeout=(fn,ms)=>{const id=++serial;timers.set(id,{fn,ms});return id};globalThis.clearTimeout=id=>timers.delete(id);
+ try{for(const [key,delay]of [['media-deadline',60000],['media-abandoned',15000]]){
+  let signal;const lease=acquireHistoryMedia(key,async stop=>{signal=stop;return new Promise(()=>{})});await Promise.resolve();
+  const rejected=assert.rejects(lease.promise,error=>error.constructor.name==='HistoryReadError');if(delay===15000)lease.release();
+  const timer=[...timers.values()].find(timer=>timer.ms===delay);assert(timer);timer.fn();await rejected;assert.equal(signal.aborted,true);lease.release();
+ }assert.equal(timers.size,0,'Retired source work leaves no deadline timers');}finally{globalThis.setTimeout=timeout;globalThis.clearTimeout=clear}
+});
+test('decoded media revisits obey their separate bounded cache',async()=>{
+ const data='QUJD'.repeat(500000),body={id:'image',media:[{kind:'image',data,mime:'image/png'}]};let firstLoads=0;
+ const load=async()=>{firstLoads++;return body};let first=acquireHistoryMedia('media-cache-first',load);await first.promise;first.release();
+ for(let i=0;i<7;i++){const lease=acquireHistoryMedia('media-cache-'+i,async()=>body);await lease.promise;lease.release()}
+ first=acquireHistoryMedia('media-cache-first',load);await first.promise;assert.equal(firstLoads,2,'The oldest unmounted large image is evicted');first.release();
+});
+test('media previews read each original chunk once with bounded lookahead', async () => {
+  const data='QUJD'.repeat(300000),raw={notification:{update:{sessionUpdate:'tool_call',toolCallId:'image',title:'Image',kind:'other',status:'completed',content:[{type:'content',content:{type:'image',mimeType:'image/png',data}}]}}};
+  const bytes=Buffer.from(JSON.stringify(raw)+'\n'),ref={start:0,end:bytes.length,cursor:'media',item:0,missing_start:false,missing_end:false};
+  let reads=0,active=0,peak=0,cooperated=false;const timer=setTimeout(()=>{cooperated=true},0);
+  const source={page:async()=>{throw Error('complete source needs no page')},record:async(_cursor,from)=>{
+    reads++;active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,1));active--;
+    const end=Math.min(from+65536,bytes.length);return {offset:from,next:end<bytes.length?end:null,data:bytes.subarray(from,end).toString('base64')};
+  },project:async(_cursor,_start,_end,scaffold)=>({record:ref,entries:scaffold?[note('projection:0',JSON.parse(scaffold).notification.update)]:[],transforms:[],complete:!!scaffold})};
+  try{const result=await presentHistoryRecord(source,ref,new AbortController().signal,undefined,undefined,false,true);
+    assert.equal(result[0].media[0].data,data);assert(reads<=Math.ceil(bytes.length/65536),'The scaffold and selected media reuse original chunks');
+    assert(peak>1&&peak<=4,'Latency is overlapped within four source reads');assert(cooperated,'Large media decoding yields to UI tasks');
+  }finally{clearTimeout(timer)}
 });
 test('giant searches expose source errors and incomplete structure, with no full text fallback', async () => {
   const ref = { start: 0, end: 2, cursor: 'raw', item: null, missing_start: false, missing_end: false };

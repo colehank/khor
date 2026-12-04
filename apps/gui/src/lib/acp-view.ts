@@ -2,13 +2,19 @@
 export type AcpDiff = { path: string; old: string | null; next: string };
 export type AcpPatch = { path: string; text: string };
 export type AcpTool = {
+  presentation?:import('@/gen/bindings/ToolPresentation').ToolPresentation;
+  deferred?:boolean;
+  sourceRecords?:import('@/gen/bindings/HistoryRecordRef').HistoryRecordRef[];
+  sourceTool?:import('@/gen/bindings/HistoryTool').HistoryTool;
+  toolChange?:{content:boolean;output:boolean;locations:boolean;clear:boolean};
+  name?:string;
   id: string; title: string; kind: string; status: string; raw: unknown;
   where: string[]; diff: AcpDiff | null; out: string | null;
   diffs?: AcpDiff[]; patches?: AcpPatch[]; media?:AcpResource[];
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
-export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string};
+export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
 export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
 
@@ -79,14 +85,14 @@ export function toolInputText(raw: unknown, maxBytes = Infinity): {
     return { text: undefined, command: false, complete: false };
   return { text: JSON.stringify(raw, null, 2), command: false, complete: true };
 }
-type AcpBlock={type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
+type AcpBlock={annotations?:{audience?:string[]};type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
 function contentResource(content:AcpBlock):AcpResource{
- return {who:'resource',kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType};
+ return {who:'resource',kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType,audience:content.annotations?.audience};
 }
 export type AcpUpdate = {
   messageId?: string;
   compactionId?:string;summary?:AcpBlock[]|null;error?:string|null;
-  sessionUpdate?: string; toolCallId?: string; title?: string | null; kind?: string; status?: string;
+  sessionUpdate?: string; toolCallId?: string; name?:string|null; title?: string | null; kind?: string; status?: string;
   rawInput?: unknown; rawOutput?: unknown; locations?: { path?: string; line?: number }[];
   content?: AcpBlock | { type?: string; content?: AcpBlock; path?: string; oldText?: string | null; newText?: string }[] | null;
   entries?: { content?: string; status?: string; priority?: string }[];
@@ -111,10 +117,20 @@ function details(u: AcpUpdate) {
   // distinction instead of treating a patch fragment as a complete new file.
   const patches: AcpPatch[] = (Array.isArray(raw.changes) ? raw.changes : []).filter((c) => c && typeof c.path === "string" && typeof c.diff === "string").map((c) => ({ path: c.path, text: c.diff }));
   const texts = content.flatMap((c) => c.type === "content" && c.content?.type === "text" && typeof c.content.text === "string" ? [c.content.text] : c.type==='content'&&typeof c.content?.resource?.text==='string'?[c.content.resource.text]:[]);
-  const media=content.flatMap(c=>c.type==='content'&&c.content&&c.content.type!=='text'?[contentResource(c.content)]:[]);
+  let media=content.flatMap(c=>c.type==='content'&&c.content&&c.content.type!=='text'?[contentResource(c.content)]:[]);
+  // Earlier Codex adapters retained generated pixels/MCP media only in the
+  // original app-server item. Replay them without rewriting that recording.
+  if(!media.length&&raw.type==='imageGeneration'&&typeof raw.result==='string'&&raw.result){
+    media=[{who:'resource',kind:'image',name:'result.png',mime:'image/png',data:raw.result,uri:typeof raw.savedPath==='string'?raw.savedPath:undefined}];
+  }else if(!media.length&&raw.type==='mcpToolCall'){
+    const result=raw.result&&typeof raw.result==='object'?raw.result as Record<string,unknown>:{};
+    media=(Array.isArray(result.content)?result.content:[]).flatMap(block=>block&&typeof block==='object'&&block.type!=='text'?[contentResource(block as AcpBlock)]:[]);
+  }
   const rawText = "content" in u || u.rawOutput == null ? null : typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);
   const commandAction = codexCommandAction(raw, u.kind);
-  return { diffs, patches, ...(media.length?{media}:{}), ...(commandAction ? { commandAction } : {}),
+  const presentation=raw.type==='fileChange'?{action:'edit',subject:Array.isArray(raw.changes)&&raw.changes.length===1?raw.changes[0].path:null}
+   :raw.type==='imageGeneration'?{action:'imageGeneration',subject:null}:raw.type==='imageView'?{action:'imageView',subject:typeof raw.path==='string'?raw.path:null}:undefined;
+  return { diffs, patches, ...(presentation?{presentation}:{}), ...(media.length?{media}:{}), ...(commandAction ? { commandAction } : {}),
     out: texts.length ? texts.join("\n") : patches.length ? null : rawText };
 }
 
@@ -178,8 +194,18 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return false;
   if (!u.toolCallId) return false;
   const data = details(u);
+  // A repeated start for the same invocation updates the original row. IDs may
+  // be reused after a user/turn boundary; content boundaries alone do not reset it.
+  let repeated = false;
   if (u.sessionUpdate === "tool_call") {
-    out.push({ who: "tool", id: u.toolCallId, title: u.title ?? "", kind: u.kind ?? "other", status: u.status ?? "pending", raw: u.rawInput ?? null,
+    for (let i = out.length - 1; i >= 0; i--) {
+      const item = out[i];
+      if (item.who === 'user' || item.who === 'boundary' && 'turn' in item && item.turn) break;
+      if (item.who === 'tool' && (item as AcpTool).id === u.toolCallId) { repeated = true; break; }
+    }
+  }
+  if (u.sessionUpdate === "tool_call" && !repeated) {
+    out.push({ who: "tool", id: u.toolCallId,...(u.name?{name:u.name}:{}), title: u.title ?? "", kind: u.kind ?? "other", status: u.status ?? "pending", raw: u.rawInput ?? null,
       where: (u.locations ?? []).flatMap((l) => l.path ? [l.path] : []), diff: data.diffs[0] ?? null, ...data });
     return true;
   }
@@ -188,7 +214,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     const at = out[i] as AcpTool & { who: "tool" };
     const replacesContent = "content" in u;
     const clearsContent = replacesContent && (u.content == null || (Array.isArray(u.content) && u.content.length === 0));
-    out[i] = { ...at, title: u.title ?? at.title, kind: u.kind ?? at.kind, status: u.status ?? at.status, raw: u.rawInput ?? at.raw,
+    out[i] = { ...at,...(u.name?{name:u.name}:{}),...(data.presentation?{presentation:data.presentation}:{}), title: u.title ?? at.title, kind: u.kind ?? at.kind, status: u.status ?? at.status, raw: u.rawInput ?? at.raw,
       where: u.locations ? u.locations.flatMap((l) => l.path ? [l.path] : []) : at.where,
       // A reported edit remains a transcript artifact when Claude replaces
       // its content with a textual execution receipt. Explicit clears remove it.
@@ -196,7 +222,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
       diffs: clearsContent ? [] : data.diffs.length ? data.diffs : at.diffs,
       patches: u.rawOutput != null ? data.patches : at.patches,
       ...(u.kind && u.kind !== "execute" ? { commandAction: undefined } : data.commandAction ? { commandAction: data.commandAction } : {}),
-      ...(replacesContent&&(at.media||data.media)?{media:data.media??[]}:{}),
+      ...((replacesContent&&(at.media||data.media)||data.media?.length)?{media:data.media??[]}:{}),
       out: replacesContent || u.rawOutput != null ? data.out : at.out };
     return true;
   }
@@ -257,6 +283,7 @@ export function groupAgentActivity(items: readonly ActivityItem[], { contiguousT
   const groups = new Map<number, { kind: "tools" | "permissions"; indices: number[] }>();
   const owner = new Map<number, number>();
   let tools: number[] | undefined;
+  let toolGroup:string|undefined;
   let permissions: number[] | undefined;
   for (const [index, item] of items.entries()) {
     if ((contiguousTools && item.who !== "tool") || item.who === "user" || item.who === "ask" ||
@@ -264,6 +291,10 @@ export function groupAgentActivity(items: readonly ActivityItem[], { contiguousT
     if (item.who !== "ask" || item.answer === null) permissions = undefined;
     let indices: number[];
     if (item.who === "tool") {
+      const source=item.sourceTool?.summary,position=source&&(contiguousTools?source.span:source.group).position;
+      const key=position?`${position.start}:${position.item}`:undefined;
+      if(key!==undefined&&toolGroup!==undefined&&key!==toolGroup)tools=undefined;
+      toolGroup=key;
       if (!tools) groups.set(index, { kind: "tools", indices: tools = [] });
       indices = tools;
     } else if (item.who === "ask" && item.answer !== null) {

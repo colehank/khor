@@ -177,7 +177,7 @@ export async function checkWorkspaceSessions(browser,{port,report,engine,mobile=
   const rows=page.locator('[data-ws-sessions-list] [data-row-open]');if(khor)await page.locator('[data-ws-sessions-list] [data-row="wide/all"] [data-row-open]').click();else await rows.first().click();
   if(khor){
    await page.locator('[data-ws-sessions] [data-machine-chat-scroll]:visible').waitFor();
-   if(mobile)await page.locator('[data-ws-sessions] [data-lab-model-back]:visible').click();
+   if(mobile)await page.locator('[data-ws-sessions] [data-lab-model-back]:not([inert]):visible').click();
    await page.locator('[data-ws-sessions-list] [data-side-disclosure="wide/all"]').click();
    await page.locator('[data-ws-sessions-list] [data-child-task-row="fixture-run/fixture-child-0"]').click();
    const child=page.locator('[data-ws-sessions] [data-child-session]:visible');
@@ -198,7 +198,7 @@ export async function checkWorkspaceSessions(browser,{port,report,engine,mobile=
    await child.waitFor({state:'detached'});
    await page.locator('[data-ws-sessions] [data-machine-chat-scroll]:visible').waitFor();
    if(mobile){
-    await page.locator('[data-ws-sessions] [data-lab-model-back]:visible').click();
+    await page.locator('[data-ws-sessions] [data-lab-model-back]:not([inert]):visible').click();
     await page.locator('[data-ws-sessions-list] [data-side-disclosure="wide/all"]').click();
    }
    await checkCommandTab(page,{report,name:`workspace-${mobile?'mobile':'desktop'}-${engine}`,mobile,workspace:true});

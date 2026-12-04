@@ -17,8 +17,13 @@ pub(crate) mod requests;
 
 #[path = "session_content/journal.rs"]
 pub(crate) mod journal;
+pub(crate) mod message_store;
+#[cfg(test)]
+#[path = "session_content/message_wire_tests.rs"]
+mod message_wire_tests;
 #[path = "session_content/observations.rs"]
 mod observations;
+pub mod turn_directory;
 pub use observations::refuse_control;
 pub(crate) use observations::{ListedCandidate, Observation, ObservationKind};
 

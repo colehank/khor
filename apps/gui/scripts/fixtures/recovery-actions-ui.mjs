@@ -299,10 +299,16 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     await page.evaluate(({A})=>{
       window.__recoveryWire.offer(A,'alpha',{current_run:'continued-run',next_attempt_epoch:'2'});
       window.__recoveryProbe.patch({word:'idle',dead:false,ended:null});
-      window.__recoveryWire.releaseAction(0,{kind:'opened',id:'alpha',run_id:'continued-run'});
     },{A});
+    // Live row metadata can arrive before the recovery reply. It opens a
+    // control pipe that the confirmed continuation subsequently replaces.
+    await until(async()=>(await helpers.calls('chat_wait')).length>0,'live metadata opens the provisional attachment');
+    const provisional=(await helpers.calls('chat_wait')).at(-1).args.lease;
+    await page.evaluate(()=>window.__recoveryWire.releaseAction(0,{kind:'opened',id:'alpha',run_id:'continued-run'}));
     await until(()=>page.locator('[data-tab=alpha][data-pill-signal=rejoin]').count().then(n=>n===0),'successful continuation clears activity');
-    await until(async()=>(await helpers.calls('chat_open')).length>0,'continued owner really opens a new view');await helpers.capture();await helpers.check(['Complete known history.']);
+    await until(async()=>(await helpers.calls('chat_wait')).some(call=>call.args.lease!==provisional),'continued owner polls on its replacement attachment');
+    await helpers.capture();
+    await helpers.check(['Complete known history.']);
     await page.evaluate(({A})=>{
       window.__recoveryWire.offer(A,'alpha',{execution:'ended',action:'native',current_run:'continued-run',next_attempt_epoch:'2'});
       window.__recoveryProbe.patch({word:'failed',dead:true,ended:{exit:1}});

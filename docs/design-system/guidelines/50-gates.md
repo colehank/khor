@@ -749,7 +749,7 @@ CodeBlock 等组件；Lucide 只允许集中适配文件导入，应用导航仍
 ### 会话输入与导航（2026-10-25）
 
 - `npm run session-navigation`：直接运行正式会话扇形状态机与几何；首项即时预选、三档容差、循环、回中、取消、过冲刹车、边缘起手、紧凑布局和标题边界。
-- `npm run session-navigation-ui`：仅替换数据源的正式 App；GUI 输入与模型菜单、右下头像、终端／展开药丸、鼠标／浏览器触摸、取消与回中、草稿隔离、窄宽屏和键盘布局。浏览器模拟不代替 iPhone 握姿与系统键盘验收。
+- `npm run session-navigation-ui`：仅替换数据源的正式 App；GUI 浮动玻璃输入、顶栏标签胶囊与正文端点留白、模型菜单、头像、终端／展开药丸、鼠标／浏览器触摸、取消与回中、草稿隔离、窄宽屏和键盘布局。浏览器模拟不代替 iPhone 握姿与系统键盘验收。
 
 
 ### 代码治理首批回归（2026-10-25）
@@ -830,6 +830,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run directory-watch-consumers`：`node scripts/check-directory-watch-consumers.mjs`。
 - `npm run history-search-ui`：`node scripts/check-history-search-ui.mjs`。
 - `HISTORY_SCROLL_UI_EVIDENCE=<私有验收目录> npm run history-scroll-ui`：正式 ChatView、分页读取与 TanStack 动态测量；Chromium / WebKit、宽窄屏分别检查分组回答和整条回答跨页，覆盖连续双向分页跨过缓存淘汰、逐帧文字锚点、真正末尾的流式跟随和视口缩高。只模拟有界历史 IO，不宣称替代 iPhone 原生键盘与触摸验收。
+- `HISTORY_TOOLS_EVIDENCE=<私有验收目录> npm run history-tools-ui`：正式 ChatView 的历史工具摘要、按需目录与单项详情。Chromium / WebKit、宽窄屏检查局部装入时完整计数、折叠及展开目录不读取正文、详情重试和取消、独立重访缓存、媒体在滚离及前后台切换时连续读取、旧节点回退和 260 项目录分页；执行前后核对源文件指纹。
 - `npm run history-reader`：`node scripts/check-history-reader.mjs`。
 - `npm run page-loading-hook`：`node scripts/check-page-loading-hook.mjs`。
 - `npm run attachment-view`：`node scripts/check-attachment-view.mjs`。
@@ -956,3 +957,8 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 
 
 `npm run ended-terminal`：正式 EndedPane 的真实浏览器验收，覆盖初次读取骨架、读取失败与重试、无保存内容、命令账本、终端快照、启动错误、刷新保留内容和迟到应答隔离。加入 test:interaction。`npm run chat-recovery` 的 `retained-remote-ended-shell` 场景另查远端 shell 从存活变为结束且本机没有结束元数据时仍保留原终端和最终输出，以及冷开的已结束 mux 不会重新附着。传输夹具不代替真实远端节点和原生 App 的运行验证。
+
+
+### 会话液态玻璃（2026-12-04）
+
+完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE` 与 `LAB_REPORT`，默认完整检查也运行该组。`dev/lab/glisse-checks.mjs` 检查 Glisse 的实际控件、圆角边缘、草稿增高、材质重拟合时阅读锚点和视口不变、流式输出及降低透明度的聚焦态。窄屏中心像素检查覆盖黑底、白色代码块、密集中文和图片，测量三类前景文字的合成对比度、背景细节抑制与保留的颜色响应。先运行独立背景滤镜对照，不绘制滤镜的无头渲染器明确标记不支持像素验收。原生 iPhone / Android 的触摸、键盘、GPU 帧率和耗电，以及桌面各系统 WebView 的材质合成另行验收。

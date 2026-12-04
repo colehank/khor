@@ -5,6 +5,15 @@ type Read = (from: number, end: number) => Promise<Uint8Array>;
 type Account = (bytes: number) => Promise<void> | null;
 const utf8 = new TextEncoder();
 
+/** Preview restoration consumes chunks rather than scheduling one Promise per
+ * decoded character. The same JSON string lexer validates escapes and UTF-8. */
+export async function* recordStringChunks(range: Pick<RecordStringRange,'start'|'end'|'container'>,read:Read,account:Account):AsyncGenerator<string>{
+ if(range.container){let piece='';for await(const char of recordString(range,read,account)){piece+=char;if(piece.length>=4096){yield piece;piece=''}}if(piece)yield piece;return;}
+ let piece='';const decoder=decodeRecordString(range.start,char=>{piece+=char;return true});
+ for(let from=range.start;from<range.end;){const bytes=await read(from,range.end);decoder.push(bytes,from);from+=bytes.length;const pause=account(bytes.length);if(pause)await pause;if(piece){yield piece;piece=''}}
+ decoder.finish(range.end);
+}
+
 /** The existing normalizer may decode one JSON-encoded input string. Its
  * ranges use decoded UTF-8 offsets inside that one original container. */
 export async function* recordString(range: Pick<RecordStringRange, 'start' | 'end' | 'container'>, read: Read, account: Account): AsyncGenerator<string> {

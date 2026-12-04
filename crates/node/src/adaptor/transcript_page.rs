@@ -9,6 +9,11 @@ use super::{
     transcript_window::{self, Record},
 };
 
+#[path = "message_page.rs"]
+pub(crate) mod messages;
+#[path = "native_window.rs"]
+pub(crate) mod native;
+
 pub const EVENT_LIMIT: usize = 128;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -20,9 +25,15 @@ pub struct Cursor {
     position: Position,
     pending: Option<PendingRecord>,
     waiting_for_append: bool,
+    /// An indexed tail poll can refresh exactly the block it already delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logical_tail_start: Option<u64>,
 }
 
 impl Cursor {
+    pub fn observation_cursor(&self) -> Result<Self, String> {
+        self.seek_range(&self.source, self.len, self.len)
+    }
     pub fn is_for_source(&self, source: &str) -> bool {
         self.source == source
     }
@@ -34,6 +45,22 @@ impl Cursor {
             && !self.waiting_for_append
     }
 
+    pub fn same_observation(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.file == other.file
+            && self.len == other.len
+            && self.modified == other.modified
+    }
+
+    pub fn directory_position(&self) -> &Position {
+        &self.position
+    }
+
+    pub fn at_position(&self, source: &str, position: Position) -> Result<Self, String> {
+        let mut cursor = self.seek_range(source, position.start, position.end)?;
+        cursor.position.item = position.item;
+        Ok(cursor)
+    }
     pub fn source_bytes(&self) -> u64 {
         self.len
     }
@@ -53,6 +80,7 @@ impl Cursor {
             },
             pending: None,
             waiting_for_append: false,
+            logical_tail_start: None,
             ..self.clone()
         })
     }
@@ -76,6 +104,7 @@ impl Cursor {
             },
             pending: None,
             waiting_for_append: false,
+            logical_tail_start: None,
             ..self.clone()
         })
     }
@@ -110,14 +139,34 @@ pub struct Reference {
 pub struct Page<T = Utterance> {
     pub events: Vec<Event<T>>,
     pub references: Vec<Reference>,
+    /// Complete physical records proven to contain only private replay metadata.
+    /// Keep these independent of the fragment references used for reconstruction.
+    pub hidden: Vec<Range<u64>>,
     pub older: Option<Cursor>,
     pub reset: bool,
     pub newer: Cursor,
     pub has_more: bool,
+    pub indexing: bool,
     origin: Cursor,
+    // Folded blocks retain their physical end for cursor_after. Large messages
+    // additionally carry the extent needed to seek all their transport blocks.
+    message_blocks: std::collections::BTreeMap<u64, (Option<Range<u64>>, u64)>,
 }
 
 impl<T> Page<T> {
+    /// Last source byte (exclusive) covered by a folded ACP block. The record
+    /// cursor itself continues to refer to exactly one original JSONL entry.
+    pub fn folded_end(&self, position: &Position) -> Option<u64> {
+        self.message_blocks
+            .get(&position.start)
+            .map(|(_, end)| *end)
+            .filter(|end| *end > position.end)
+    }
+    pub fn message_block(&self, start: u64) -> Option<(&Range<u64>, u64)> {
+        self.message_blocks
+            .get(&start)
+            .and_then(|(range, end)| range.as_ref().map(|range| (range, *end)))
+    }
     pub fn cursor_before(&self, position: Position) -> Cursor {
         Cursor {
             position,
@@ -125,7 +174,15 @@ impl<T> Page<T> {
         }
     }
     pub fn cursor_after(&self, mut position: Position) -> Cursor {
-        position.item += 1;
+        if let Some((_, end)) = self.message_blocks.get(&position.start) {
+            position = Position {
+                start: *end,
+                end: *end,
+                item: 0,
+            };
+        } else {
+            position.item += 1;
+        }
         Cursor {
             position,
             ..self.origin.clone()
@@ -135,10 +192,10 @@ impl<T> Page<T> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FileVersion {
-    file: String,
-    len: u64,
-    modified: (u64, u32),
+pub(crate) struct FileVersion {
+    pub(crate) file: String,
+    pub(crate) len: u64,
+    pub(crate) modified: (u64, u32),
 }
 
 /// Capture only an already-published complete EOF. The writer and the
@@ -195,7 +252,7 @@ pub(crate) fn capture_eof(
 }
 
 impl FileVersion {
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let modified = metadata
             .modified()?
@@ -236,10 +293,21 @@ impl FileVersion {
         })
     }
 
-    fn changed(&self, cursor: &Cursor) -> bool {
+    pub(crate) fn changed(&self, cursor: &Cursor) -> bool {
         self.file != cursor.file
             || self.len < cursor.len
             || (self.len == cursor.len && self.modified != cursor.modified)
+    }
+
+    pub(crate) fn end_cursor(&self, source: &str) -> Cursor {
+        self.cursor(
+            source,
+            Position {
+                start: self.len,
+                end: self.len,
+                item: 0,
+            },
+        )
     }
 
     fn cursor(&self, source: &str, position: Position) -> Cursor {
@@ -251,6 +319,7 @@ impl FileVersion {
             position,
             pending: None,
             waiting_for_append: false,
+            logical_tail_start: None,
         }
     }
 }
@@ -482,10 +551,13 @@ pub fn parse_prepared<T>(
             Ok(Page {
                 events: vec![],
                 references: vec![],
+                hidden: vec![],
                 older: None,
                 newer: cursor.clone(),
                 has_more: false,
                 reset: false,
+                indexing: false,
+                message_blocks: Default::default(),
                 origin: observation.cursor(
                     source,
                     Position {
@@ -515,7 +587,7 @@ pub fn read_page<T>(
     parse_prepared(prepared, source, cursor, false, parse, cancelled)
 }
 
-fn record_time(text: &str) -> Option<i64> {
+pub(crate) fn record_time(text: &str) -> Option<i64> {
     #[derive(Deserialize)]
     struct Clock<'a> {
         at_ms: Option<i64>,
@@ -680,10 +752,13 @@ fn parse_older<T>(
     Ok(Page {
         events: events.into(),
         references,
+        hidden: vec![],
         older,
         reset,
         newer,
         has_more: false,
+        indexing: false,
+        message_blocks: Default::default(),
         origin: observation.cursor(
             source,
             Position {
@@ -858,11 +933,14 @@ fn parse_forward<T>(
     Ok(Page {
         events,
         references,
+        hidden: vec![],
         older: None,
         newer,
         has_more,
         reset: false,
         origin,
+        indexing: false,
+        message_blocks: Default::default(),
     })
 }
 
