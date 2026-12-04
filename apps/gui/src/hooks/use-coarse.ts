@@ -1,23 +1,28 @@
-// Whether a finger is what presses this page (`(pointer: coarse)`).
-//
-// **The pointer, never the width** (docs/UX.md, 2026-10-02): an iPad is
-// wide and has fingers, a Mac window dragged narrow has a mouse. The
-// stylesheet asks the same question for the floors (`tokens.css`, the
-// coarse block); this is the same question for the things that exist
-// only under a finger — the keys a soft keyboard lacks and the switch
-// for the keyboard (`views/TermKeys`).
-import { useEffect, useState } from "react";
+// Pointer capability is shared by controls, independent of viewport width.
+// One media subscription also keeps server-rendered source checks window-free.
+import { useSyncExternalStore } from "react";
 
 const COARSE = "(pointer: coarse)";
+let media: MediaQueryList | undefined;
+const listeners = new Set<() => void>();
+const query = () => {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+  return media ??= window.matchMedia(COARSE);
+};
+const changed = () => { for (const listener of listeners) listener(); };
+const subscribe = (listener: () => void) => {
+  const current = query();
+  if (!current) return () => {};
+  if (listeners.size === 0) current.addEventListener("change", changed);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) current.removeEventListener("change", changed);
+  };
+};
+const snapshot = () => query()?.matches ?? false;
+const serverSnapshot = () => false;
 
 export function useCoarse(): boolean {
-  const [coarse, setCoarse] = useState(() => window.matchMedia(COARSE).matches);
-  useEffect(() => {
-    const m = window.matchMedia(COARSE);
-    const on = (e: MediaQueryListEvent) => setCoarse(e.matches);
-    setCoarse(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return coarse;
+  return useSyncExternalStore(subscribe, snapshot, serverSnapshot);
 }

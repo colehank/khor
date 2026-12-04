@@ -4,11 +4,11 @@ The public Khor facades render Glisse 1.0.2 components. The SDK owns the materia
 
 ## API
 
-- `ui/button`: existing Button variants and sizes, native button ref/props; `icon?: ReactNode`, `loading?: boolean`, `tint?: string`. Primary/filled maps to SDK filled, destructive to SDK destructive, other push actions to SDK glass. Default/icon/auto map to md32, sm28 and lg40.
-- `ui/input`: native input ref/events/validation, SDK `onValueChange(string)`, icon, trailing, clearable and size. `SearchField` adds the existing Khor search glyph. Existing onChange handlers receive the real input event once; SDK clear is enabled only with the public value callback API. SDK wrappers carry `.khor-glisse-control`; data-* goes to the real input.
+- `ui/button`: existing Button variants and sizes, native button ref/props; `icon?: ReactNode`, `loading?: boolean`, `tint?: string`. Primary/filled maps to SDK filled, destructive to SDK destructive, other push actions to SDK glass. Implicit default/icon/auto map to md32 for mouse and lg40 for coarse pointers; explicit sm28/md32/lg40 stay explicit.
+- `ui/input`: native input ref/events/validation, SDK `onValueChange(string)`, icon, trailing, clearable and size. `SearchField` adds the existing Khor search glyph. Existing onChange handlers receive the real input event once; SDK clear is enabled only with the public value callback API. Implicit legacy Input/SearchField sizes use md32 for mouse and lg40 for coarse pointers. SDK wrappers carry `.khor-glisse-control`; data-* goes to the real input.
 - `settings/Switch`: existing on/label/onToggle contract; SDK Switch owns drag and press. SwitchRow supplies only labels and layout.
 - `settings/Slider`: existing numeric range contract and end labels; SDK Slider owns range editing/lens. ticks is retained as metadata, not a second hand-drawn track.
-- `ui/segmented-control`: existing value/options/onChange/group mark contract. SDK SegmentedControl owns keyboard and moving lens. Groups containing disabled items use SDK RadioGroup, because the SDK lens has no disabled-item API.
+- `ui/segmented-control`: existing value/options/onChange/group mark contract. SDK SegmentedControl owns keyboard and moving lens, md32 for mouse and lg40 for coarse pointers. Groups containing disabled items use SDK RadioGroup, because the SDK lens has no disabled-item API.
 - `ui/{checkbox,radio-group,stepper,select,combobox,progress,spinner}`: typed SDK public props and native refs, with the shared adapter markers. Checkbox uses onCheckedChange; choice controls use onValueChange.
 - `ChoiceField presentation="plain"`: SDK Combobox for plain entity lists (text labels/terms, one selection). presentation defaults to rich. The explicit choice avoids replacing the input controller as asynchronously fetched preview rows arrive.
 - `GlassCircle`, `GlassItem`: real SDK icon Buttons, md for mouse and lg for touch; preserve refs, tooltips and native event payloads.
@@ -27,10 +27,10 @@ The public Khor facades render Glisse 1.0.2 components. The SDK owns the materia
 
 ## Validation
 
-Direct `npm run test:types` and complete `npm run test:unit` passed for the first controls batch. No generate/native/release build hooks ran.
+Direct `npm run test:types` and complete `npm run test:unit` passed after the controls and composites batches. A shared useSyncExternalStore pointer subscription preserves server rendering and avoids a media-query listener per button. No generate/native/release build hooks ran.
 
 `node scripts/check-glisse-controls.mjs`: actual SDK roots, default-button form behavior, submit, loading/disabled/icon controls, native ref/focus/input/currentTarget/IME, SDK search clear, switch and range/segment keyboard; desktop and touch.
 
 `node scripts/check-glisse-composites.mjs`: checkbox/indeterminate/radio, stepper bounds and single pointer increment, native select, known/unknown progress, spinner, glass buttons/toolbar, plain entity filtering, literal free text, multi/command/multiline choices and owning-dialog portal; desktop and touch.
 
-Artifacts default to `/Volumes/disk0/Khor/caches/tmp/glisse-controls-20261204`. These isolated Chromium checks do not establish final whole-app appearance or real Safari/iOS behavior; those remain integration acceptance.
+Artifacts default to `/Volumes/disk0/Khor/caches/tmp/glisse-controls-20261204`. Both suites pass installed Chromium and Playwright WebKit 27.2 (revision 2388), desktop and touch. They also exercise the actual ConfigSections numeric-choice row through a simulated settings backend, including its nonnumeric off endpoint. These isolated checks do not establish final whole-app appearance or real Safari/iOS behavior; those remain integration acceptance.

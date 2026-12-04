@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { RadioGroup, SegmentedControl as GlisseSegmentedControl } from "glisse";
 
+import { useCoarse } from "@/hooks/use-coarse";
 import { feel } from "@/lib/haptics";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ export function SegmentedControl<K extends string>({ label, value, options, onCh
   className?: string;
   appearance?: "standard" | "glass";
 }) {
+  const coarse = useCoarse();
   const items = options.map(option => ({ value: option.key, disabled: option.disabled,
     label: <span data-segment={option.key} data-on={option.key === value} title={option.title} {...option.mark}>{option.label}</span> }));
   const props = {
@@ -34,5 +36,5 @@ export function SegmentedControl<K extends string>({ label, value, options, onCh
   // preserves this contract and keyboard/form behavior for those groups.
   return options.some(option => option.disabled)
     ? <RadioGroup {...props} orientation="horizontal" />
-    : <GlisseSegmentedControl {...props} size="md" />;
+    : <GlisseSegmentedControl {...props} size={coarse ? "lg" : "md"} />;
 }

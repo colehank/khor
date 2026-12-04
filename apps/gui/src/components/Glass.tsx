@@ -39,9 +39,10 @@ export function GlassCapsule({ className, size, children, ...props }: ComponentP
 export const GlassItem = forwardRef<HTMLButtonElement, ComponentProps<"button"> & { on?: boolean } & Tip>(
   function GlassItem({ className, type = "button", on, tip, tipSide, children, ...props }, ref) {
     const coarse = useCoarse();
+    const text = typeof children === "string" || typeof children === "number";
     return tipped(<GlisseButton ref={ref} type={type} data-slot="button" data-glass-item data-khor-glisse=""
       data-on={on || undefined} aria-pressed={on} tint={on ? "var(--rail-on-ink)" : undefined}
-      icon={children} size={coarse ? "lg" : "md"} className={cn("khor-glisse-control flex-none", className)}
-      {...props}/>,tip,props["aria-label"],tipSide);
+      icon={text ? undefined : children} size={coarse ? "lg" : "md"} className={cn("khor-glisse-control flex-none", className)}
+      {...props}>{text ? children : undefined}</GlisseButton>,tip,props["aria-label"],tipSide);
   },
 );

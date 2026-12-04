@@ -3,6 +3,7 @@ import { Input as GlisseInput, SearchField as GlisseSearchField } from "glisse";
 
 import { IconSearch } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { useCoarse } from "@/hooks/use-coarse";
 
 type NativeInputProps = Omit<React.ComponentProps<"input">, "size" | "value" | "defaultValue">;
 export type InputProps = NativeInputProps & {
@@ -39,11 +40,13 @@ function fieldProps({ className, onChange, onInput, onValueChange, clearable, va
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(props, ref) {
-  return <GlisseInput ref={ref} {...fieldProps(props)} />;
+  const coarse = useCoarse();
+  return <GlisseInput ref={ref} {...fieldProps({...props,size:typeof props.size === "string" ? props.size : coarse ? "lg" : "md"})} />;
 });
 
 const SearchField = React.forwardRef<HTMLInputElement, InputProps>(function SearchField(props, ref) {
-  return <GlisseSearchField ref={ref} icon={<IconSearch />} {...fieldProps(props)} />;
+  const coarse = useCoarse();
+  return <GlisseSearchField ref={ref} icon={<IconSearch />} {...fieldProps({...props,size:typeof props.size === "string" ? props.size : coarse ? "lg" : "md"})} />;
 });
 
 export { Input, SearchField };

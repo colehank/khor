@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 
 const gui = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = process.env.KHOR_GLISSE_CONTROLS_OUT ?? "/Volumes/disk0/Khor/caches/tmp/glisse-controls-20261204";
@@ -26,6 +26,7 @@ function Fixture(){
   <form onSubmit={e=>{e.preventDefault();counts.current.submit++}}>
    <Button aria-label="Press" onClick={()=>counts.current.click++}>Press</Button>
    <Button type="submit">Submit</Button>
+   <Button size="md">Explicit medium</Button>
    <Button disabled>Disabled</Button>
    <Button loading>Loading</Button>
    <Button size="icon" aria-label="Icon"><svg viewBox="0 0 24 24"><path d="M4 12h16" stroke="currentColor"/></svg></Button>
@@ -43,7 +44,8 @@ createRoot(document.getElementById("root")).render(<Fixture/>);
 `;
 const built = await build({stdin:{contents:fixture,resolveDir:gui,loader:"tsx"},bundle:true,format:"iife",write:false,alias:{"@":path.join(gui,"src")},jsx:"automatic",plugins:[{name:"quiet-haptics",setup(build){build.onResolve({filter:/^@\/lib\/haptics$/},()=>({path:"haptics",namespace:"fixture"}));build.onLoad({filter:/.*/,namespace:"fixture"},()=>({contents:"export const feel=()=>{};"}));}}]});
 writeFileSync(path.join(artifacts,"controls.js"),built.outputFiles[0].text);
-const browser=await chromium.launch({executablePath:process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",headless:true});
+const engine=process.env.KHOR_BROWSER ?? "chromium";
+const browser=await (engine==="webkit"?webkit:chromium).launch({executablePath:engine==="webkit"?(process.env.WEBKIT ?? "/Volumes/disk0/Khor/caches/playwright/webkit-2388/pw_run.sh"):(process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),headless:true});
 const errors=[];
 try{
  for(const mobile of [false,true]){
@@ -53,6 +55,8 @@ try{
   await page.addScriptTag({content:built.outputFiles[0].text});
   await page.waitForFunction(()=>window.fixture);
   assert(await page.getByRole("button",{name:"Press",exact:true}).evaluate(el=>el.classList.contains("lg-button")));
+  assert.equal(await page.getByRole("button",{name:"Press",exact:true}).getAttribute("data-size"),mobile?"lg":"md");
+  assert.equal(await page.getByRole("button",{name:"Explicit medium",exact:true}).getAttribute("data-size"),"md");
   await page.getByRole("button",{name:"Press",exact:true}).click();
   assert.equal(await page.evaluate(()=>fixture.counts.click),1);
   assert.equal(await page.evaluate(()=>fixture.counts.submit),0,"default action must not submit forms");
@@ -61,6 +65,7 @@ try{
   assert(await page.getByRole("button",{name:"Disabled",exact:true}).isDisabled());
   assert.equal(await page.getByRole("button",{name:"Loading",exact:true}).getAttribute("aria-busy"),"true");
   assert.equal(await page.getByRole("button",{name:"Icon",exact:true}).getAttribute("data-icon"),"only");
+  assert.equal(await page.getByRole("textbox",{name:"Legacy input"}).evaluate(el=>el.parentElement.dataset.size),mobile?"lg":"md");
   await page.evaluate(()=>fixture.focus());
   assert(await page.getByRole("textbox",{name:"Legacy input"}).evaluate(el=>el===document.activeElement));
   await page.getByRole("textbox",{name:"Legacy input"}).fill("中文 abc");
@@ -85,7 +90,7 @@ try{
   assert.equal(await page.evaluate(()=>fixture.read().choice),"b");
   assert.equal(await group.getByRole("radio",{name:"Beta",exact:true}).getAttribute("aria-checked"),"true");
   assert(await page.getByRole("radio",{name:"Unavailable",exact:true}).isDisabled());
-  await page.screenshot({path:path.join(artifacts,mobile?"mobile.png":"desktop.png")});
+  await page.screenshot({path:path.join(artifacts,engine+(mobile?"-mobile.png":"-desktop.png"))});
   await page.close();
  }
  assert.deepEqual(errors,[]);

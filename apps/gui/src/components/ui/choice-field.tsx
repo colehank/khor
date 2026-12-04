@@ -222,8 +222,8 @@ function PlainChoiceField({ label, value, selected, leadingIcon, options, onPick
       icon={leadingIcon} placeholder={placeholder} disabled={disabled} empty={gui.no_matches}
       filter={(item,text) => {const option=options.find(option=>option.id===item.value); return `${option?.label ?? item.label ?? item.value} ${option?.terms ?? ''}`.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase());}}
       onValueChange={id => {reset(); if(id !== null) onPick(id);}}
-      onInput={event => {setQuery(event.currentTarget.value); onPendingChange?.(true);}}
-      onInputValueChange={() => {}}
+      onInput={() => onPendingChange?.(true)}
+      onInputValueChange={setQuery}
       onFocus={event=>event.currentTarget.select()}
       onBlur={reset}
       onKeyDown={event => {if(!imeKey(event) && (event.ctrlKey || event.metaKey) && event.key==='Enter'){event.preventDefault();onSubmit?.();}else if(event.key==='Escape' && !imeKey(event))reset();}}
