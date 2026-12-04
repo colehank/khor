@@ -1,11 +1,8 @@
-import {forwardRef,useSyncExternalStore,type ComponentProps} from 'react';
+import {forwardRef,type ComponentProps} from 'react';
 import {Glass,TabBar,type TabBarProps} from 'glisse';
-import {onWindowSurface} from '@/lib/window-surface';
+import {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
+export {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
 import {cn} from '@/lib/utils';
-
-const nativeChrome=()=>typeof document!=='undefined'&&document.documentElement.hasAttribute('data-window-transparent')&&document.documentElement.hasAttribute('data-window-native-chrome');
-const serverChrome=()=>false;
-export const useNativeNavigationChrome=()=>useSyncExternalStore(onWindowSurface,nativeChrome,serverChrome);
 
 /** SDK selection and spring motion own ordinary navigation. Native transparent
  * windows keep their platform material instead of painting a second backdrop. */
