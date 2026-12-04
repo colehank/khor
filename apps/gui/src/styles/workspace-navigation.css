@@ -15,8 +15,10 @@
   --lg-blur: var(--glass-control-medium-blur);
   height: var(--glass-btn); min-width: min(var(--branch-control-min), 100%); max-width: 100%; gap: var(--gap-in);
   padding-inline: calc((var(--glass-btn) - var(--ctl-glyph)) / 2) var(--gap-row);
+  justify-content: flex-start;
 }
 [data-workspace-branch-picker] > [data-control-icon] { width: var(--ctl-glyph); height: var(--ctl-glyph); }
+[data-workspace-branch-picker] > [data-setting-trail] { margin-inline-start: auto; }
 [data-workspace-branch-picker] [data-workspace-branch-icon] { width: var(--ctl-glyph); }
 [data-workspace-branch] { flex: 1; min-width: 0; }
 [data-workspace-branch] > [data-popup-button] { max-width: 100%; }
