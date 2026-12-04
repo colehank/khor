@@ -61,6 +61,7 @@ import { HtmlView } from "@/components/HtmlView";
 import { Notebook, preloadNotebook } from "@/components/Notebook.lazy";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { GlassSurface } from "@/components/GlassSurface";
 import { IconClose } from "@/components/icons";
 import { cli, gui, msg } from "@/gen/catalog";
 import { parseDelimited } from "@/lib/csv";
@@ -984,11 +985,11 @@ function FileBody({
   const previewSurface = (children: ReactNode) => <div data-file-preview className="relative flex min-h-0 flex-1 flex-col">
     {children}
     {lookError !== null && <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-2">
-      <div role="alert" data-file-preview-error className="pointer-events-auto flex max-w-full items-center gap-3 rounded-lg border bg-popover px-3 py-1.5 text-callout text-muted-foreground shadow-(--shadow-float)">
+      <GlassSurface role="alert" data-file-preview-error className="pointer-events-auto flex max-w-full items-center gap-3 rounded-lg px-3 py-1.5 text-callout text-muted-foreground">
         <span className="min-w-0 break-words">{lookError}</span>
         <Button size="sm" onClick={() => setReread(n => n + 1)}>{gui.region_retry}</Button>
-        <button type="button" aria-label={gui.close} onClick={() => setLookFailure(null)} className="grid min-h-touch min-w-touch place-items-center"><IconClose className="size-affordance" /></button>
-      </div>
+        <Button aria-label={gui.close} onClick={() => setLookFailure(null)} icon={<IconClose />} />
+      </GlassSurface>
     </div>}
   </div>;
   if (kind === "video" || kind === "audio") return localFile&&!localUrl?<div/>:previewSurface(<ResourcePreview machine={machine} path={path} media={kind} sourceUrl={localUrl}/>);
@@ -1273,7 +1274,7 @@ function FileBody({
           {/* Floating over the file, so the one floating language
               (20-states 浮层, 2026-09-28): it was the board's `card`
               under a shadow of Tailwind's scale. */}
-          <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-1.5 text-callout text-muted-foreground shadow-(--shadow-float)">
+          <GlassSurface className="pointer-events-auto flex max-w-full flex-wrap items-center gap-3 rounded-lg px-3 py-1.5 text-callout text-muted-foreground">
             {/* **Which trouble, from the disk and not from the words**
                 (`lib/save-road`): the far machine's refusal is in its
                 own language; what decides is what the file holds now. */}
@@ -1330,7 +1331,7 @@ function FileBody({
                 </Button>
               </span>
             )}
-          </div>
+          </GlassSurface>
         </div>
       )}
     </div>

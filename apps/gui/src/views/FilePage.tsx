@@ -275,7 +275,7 @@ function useFileVerbs({
                 aria-pressed={ground.ground === g}
                 data-preview-ground-key={g}
                 onClick={() => ground.set(g)}
-                className={cn(ground.ground === g && "glass-sel text-[var(--rail-on-ink)]")}
+                tint={ground.ground === g ? "var(--rail-on-ink)" : undefined}
               >
                 {g === "auto" ? gui.preview_ground_auto : g === "light" ? gui.preview_ground_light : gui.preview_ground_dark}
               </Button>
@@ -695,10 +695,9 @@ export function FilePage({
               {rev !== null ? (
                 <GlassItem
                   aria-label={compare ? gui.file_rev_alone : gui.file_rev_compare}
-                  aria-pressed={compare}
+                  on={compare}
                   data-file-rev-compare
                   onClick={() => setCompare(!compare)}
-                  className={cn(compare && "glass-sel text-[var(--rail-on-ink)]")}
                 >
                   <IconBranch />
                 </GlassItem>
@@ -732,7 +731,7 @@ export function FilePage({
                 data-file-face-toggle={face}
                 tip={!coarse && gui.file_face_preview}
                 onClick={turn}
-                className={cn(face === "preview" && "glass-sel text-[var(--rail-on-ink)]")}
+                tint={face === "preview" ? "var(--rail-on-ink)" : undefined}
               >
                 <IconEye />
               </GlassCircle>

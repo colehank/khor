@@ -25,6 +25,7 @@ Counts from `node apps/gui/scripts/glisse-inventory.mjs --json` are static JSX c
 - OS file/color pickers, native Sequoia transparent-window material, browser native selection and content engines remain their existing owners.
 - Glisse has no Textarea, Tooltip, Popover, Accordion, Table or date picker. Existing controllers remain; actual Glass supplies floating surfaces where appropriate.
 - Closable/unsaved/frozen-width/reordered tabs, tokenized omnibox editing, terminal repeat keys, swipe rows and the held session switcher retain domain gestures. Ordinary SDK controls do not receive duplicate old press transforms.
+- SessionPlaceSheet and MobileContentSheet remain persistent content/native-view positioning and pan owners; SDK modal sheets are used for task panels. Replacing these owners would change mounted content and native viewport lifetimes.
 - The path-shaped switcher fan bond and morphing notice island use arbitrary clip paths. The SDK's rounded-rectangle optical shape does not represent that geometry. Their established gesture/shape rendering is an explicit exception; replacing only its backing would misrepresent its rim.
 - Kept inactive owners must not open native questions or continue costly invisible lens drawing. Root attachment panels release the material after their exit animation; hidden measurement/kept surfaces use the documented refraction switch where geometry must remain mounted.
 
@@ -33,3 +34,5 @@ Counts from `node apps/gui/scripts/glisse-inventory.mjs --json` are static JSX c
 Source types, complete unit checks and the integrated source-only browser suites have passed for the integrated core. Actual App navigation/settings/list and session checks are kept in private evidence directories. Browser checks distinguish Chromium, automated WebKit and native device evidence.
 
 Native iPhone Safari iOS27: the user confirms text backing rectangles are gone. A residual optical lattice remains and disappears when the public refraction switch is off. That remains an active blocker for calling this cross-platform visual migration complete.
+
+Final consumer audit adds SDK revision/QR surfaces, key-row add, direct quota-unit SegmentedControl, public CodeButton tint, file preview error/save notices and plain wrapper cleanup. Hidden retained content uses existing show/visible/active booleans to suspend inherited refraction; it preserves DOM, editors and scroll state and does not force refraction on when shown again. The coverage and retained-owner browser checks are included in `glisse-ui`.

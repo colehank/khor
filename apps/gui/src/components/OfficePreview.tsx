@@ -348,7 +348,7 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
     {toolbarSeat && reader && finding && (locationSeat ? createPortal(
       <div data-content-reader-find className="flex min-w-0 flex-1">{findBar}</div>, locationSeat,
     ) : <div data-workspace-reader-find
-      className="absolute end-in top-in z-20 flex h-glass-btn w-(--dialog-w) max-w-[calc(100%-var(--gap-row))] items-center rounded-full border bg-popover shadow-(--shadow-float)">
+      className="absolute end-in top-in z-20 flex h-glass-btn w-(--dialog-w) max-w-[calc(100%-var(--gap-row))] items-center">
       {findBar}
     </div>)}
     <div className="flex min-h-0 flex-1 flex-col">

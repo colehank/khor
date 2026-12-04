@@ -910,22 +910,19 @@ export function MachineVerbs({
     ...(pagesHere ? [{ key: "borrow-web", word: gui.borrow_web, Icon: IconBrowser, on: webOn, run: onWeb }] : []),
   ];
   const coded = !!code?.offered;
-  // **A switch and its companion share one chosen pill** (the owner,
-  // 2026-10-02: 「这个+要和session在一个圈里面」): while 会话 is on, the
-  // pill holds its glyph and the ＋ side by side — two buttons, one
-  // drawing. The pill is the switch's own fill moved one level out, so it
-  // grows by exactly the ＋ the capsule grows by.
-  const item = (measure: boolean, { key, word, Icon, on, run }: Verb, inPill: boolean) => (
+  // The switch and its companion stay together in the SDK toolbar.
+  // Individual SDK controls carry selection tint; a CSS glass-sel face
+  // here would paint another material over the toolbar.
+  const item = (measure: boolean, { key, word, Icon, on, run }: Verb) => (
     <GlassItem
       key={key}
       aria-label={word}
       aria-pressed={on === undefined ? undefined : on}
       data-verb={measure ? undefined : key}
-      on={inPill ? undefined : on}
+      on={on}
       onClick={run}
       // The probe's copy is never pointed at.
       tip={measure ? false : undefined}
-      className={cn(inPill && on && "text-[var(--rail-on-ink)]")}
     >
       <Icon />
     </GlassItem>
@@ -937,16 +934,16 @@ export function MachineVerbs({
           if (v.rides) return null;
           const riders = [];
           for (let j = i + 1; j < verbs.length && verbs[j].rides; j++) riders.push(verbs[j]);
-          if (riders.length === 0) return item(measure, v, false);
+          if (riders.length === 0) return item(measure, v);
           return (
-            <div key={v.key} data-verb-pill={measure ? undefined : v.key} className="flex flex-none items-center rounded-full glass-sel">
+            <div key={v.key} data-verb-pill={measure ? undefined : v.key} className="flex flex-none items-center">
               {/* **The ＋ on the left of 会话** (the audit fix plan F3.2;
                   W02): the capsule stands at the head's right end and
                   grows leftward, so 会话 — and 文件, 浏览 after it — keep
                   their x when the ＋ appears; the second press on the
                   same spot turns 会话 off. */}
-              {riders.map((r) => item(measure, r, true))}
-              {item(measure, v, true)}
+              {riders.map((r) => item(measure, r))}
+              {item(measure, v)}
             </div>
           );
         })}
