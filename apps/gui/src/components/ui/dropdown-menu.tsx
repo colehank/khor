@@ -49,7 +49,7 @@ const DropdownMenuTrigger=React.forwardRef<React.ComponentRef<typeof DropdownMen
 });
 
 function DropdownMenuContent({
-  className,style,ref,side,align,
+  className,style,ref,side,align,alignOffset,
   sideOffset,
   // A menu keeps 8 from the screen's edges (the audit fix plan F4.6; N22).
   collisionPadding,
@@ -63,8 +63,9 @@ function DropdownMenuContent({
   const bind=React.useCallback((node:HTMLDivElement|null)=>{setElement(node);assignRef(ref,node);},[ref]);
   return <DropdownMenuPrimitive.Portal container={container}>
     <DropdownMenuPrimitive.Content asChild data-slot="dropdown-menu-content" data-menu-frame
+      data-menu-expansion-scope={placement.scope}
       {...props} ref={bind}
-      side={placement.side} align={placement.align} sideOffset={sideOffset??placement.sideOffset}
+      side={placement.side} align={placement.align} alignOffset={alignOffset??placement.alignOffset} sideOffset={sideOffset??placement.sideOffset}
       collisionPadding={collisionPadding??placement.collisionPadding} updatePositionStrategy="always" hideWhenDetached>
       <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="rich-menu-semantics"
         style={{...placement.style,...style}} className={cn("anchored-menu z-50 min-w-40 overflow-hidden rounded-menu outline-none", className)}>
@@ -249,16 +250,24 @@ export {
 /** Plain action menus use the SDK controller, morph, focus and spring. Rich
  * checked/grouped/custom-trigger menus retain the explicit compatibility API. */
 export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu({className,...props}, ref) {
-  const root=React.useRef<HTMLDivElement|null>(null),trigger=React.useRef<HTMLElement|null>(null),[active,setActive]=React.useState(false);
+  const root=React.useRef<HTMLDivElement|null>(null),[source,setSource]=React.useState<HTMLElement|null>(null),[active,setActive]=React.useState(false);
+  const trigger=React.useMemo(()=>({current:source}),[source]);
   const {placement,refresh}=useMenuPlacement(trigger,active,props.align);
   React.useEffect(()=>{
-    const button=trigger.current;if(!active||!button)return;
-    const sync=()=>{if(button.getAttribute('aria-expanded')!=='true')setActive(false);};
-    const watch=new MutationObserver(sync);watch.observe(button,{attributes:true,attributeFilter:['aria-expanded']});sync();return()=>watch.disconnect();
-  },[active]);
-  const bind=React.useCallback((node:HTMLDivElement|null)=>{root.current=node;trigger.current=node?.querySelector(':scope > button')??null;assignRef(ref,node);},[ref]);
+    if(!root.current)return;
+    const sync=()=>{
+      // SDK material/context updates can replace the trigger DOM node.
+      const button=root.current?.querySelector<HTMLElement>(':scope > button')??null;setSource(old=>old===button?old:button);
+      const card=root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card');
+      const showing=card?.dataset.phase==='open'||card?.dataset.phase==='leaving'||button?.getAttribute('aria-expanded')==='true';
+      setActive(old=>old===showing?old:showing);
+    };
+    const watch=new MutationObserver(sync);watch.observe(root.current!,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-expanded','data-phase']});sync();return()=>watch.disconnect();
+  },[source]);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{root.current=node;setSource(node?.querySelector<HTMLElement>(':scope > button')??null);assignRef(ref,node);},[ref]);
   return <Menu {...props} ref={bind} data-slot="app-menu" data-khor-glisse data-glisse-component="menu"
+    data-menu-expansion-scope={placement.scope}
     align={placement.align==='center'?'end':placement.align} style={{...placement.style,...props.style}}
-    onClickCapture={event=>{props.onClickCapture?.(event);if(!event.defaultPrevented&&trigger.current?.contains(event.target as Node)){refresh();setActive(true);}}}
+    onClickCapture={event=>{props.onClickCapture?.(event);const button=root.current?.querySelector<HTMLElement>(':scope > button');if(!event.defaultPrevented&&button?.contains(event.target as Node)){if(button===source)refresh();else setSource(button);}}}
     className={cn('khor-glisse-menu',className)}/>;
 });

@@ -441,11 +441,13 @@ export function MyKhorPage({
             <GlassCircle aria-label={gui.back} data-more-back data-more-close data-dial-back onClick={onClose}>
               <IconBack />
             </GlassCircle>
+            <div data-menu-expansion="header" className="flex min-w-0 flex-1 items-center gap-in">
             <LiquidGlass data-khor-glisse data-dial-pill className="flex h-glass-btn min-w-0 flex-1 items-center gap-in rounded-full ps-row pe-1">
               <span className="min-w-0 flex-1 truncate text-body font-title">{gui.my_khor}</span>
               {segment("data-dial-segment")}
             </LiquidGlass>
             <AppMenu aria-label={gui.rail_more} data-dial-more icon={<IconMore/>} align="end" items={addMenu}/>
+            </div>
           </div>
         </div>
       )}

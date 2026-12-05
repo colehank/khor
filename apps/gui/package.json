@@ -185,7 +185,8 @@
     "glisse-optics": "node scripts/check-glisse-prefilter.mjs",
     "glisse-hierarchy": "node scripts/check-glisse-hierarchy.mjs",
     "menu-placement": "node scripts/check-menu-placement.mjs",
-    "search-layout": "node scripts/check-search-layout.mjs"
+    "search-layout": "node scripts/check-search-layout.mjs",
+    "menu-expansion": "node scripts/check-menu-expansion.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

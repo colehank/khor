@@ -1,22 +1,35 @@
-import {useCallback,useLayoutEffect,useState,type CSSProperties,type RefObject,type Ref} from 'react';
+import {useCallback,useId,useLayoutEffect,useRef,useState,type CSSProperties,type RefObject,type Ref} from 'react';
 import {autoUpdate} from '@floating-ui/dom';
 
 type Align='start'|'center'|'end';
 type Side='top'|'right'|'bottom'|'left';
+export function menuExpansionSource(trigger:HTMLElement){
+ let capsule:HTMLElement|null=null;
+ for(let node:HTMLElement|null=trigger;node;node=node.parentElement){
+  if(node!==trigger&&node.matches('[data-menu-frame],.lg-menu-card'))break;
+  const kind=node.dataset.menuExpansion;
+  if(kind==='source')return {element:trigger,kind:'source' as const};
+  if(kind==='header')return {element:node,kind:'header' as const};
+  if(kind==='capsule'&&!capsule)capsule=node;
+ }
+ return capsule?{element:capsule,kind:'capsule' as const}:{element:trigger,kind:'source' as const};
+}
 /** Shared placement policy, not a second floating/menu controller. Radix still
  * resolves collisions; SDK Menu still owns its in-place surface and spring. */
 export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,content?:HTMLElement|null){
  const style=getComputedStyle(trigger),token=(name:string,fallback:number)=>parseFloat(style.getPropertyValue(name))||fallback;
  const edge=token('--menu-edge',8),view=window.visualViewport;
  const left=view?.offsetLeft??0,top=view?.offsetTop??0,width=view?.width??window.innerWidth,height=view?.height??window.innerHeight;
- const at=trigger.getBoundingClientRect(),boundary=trigger.closest('[data-chat-box],[data-workspace-navigation],[data-pane-bar],[data-content-toolbar],[data-session-bar],[data-float-nav],[data-side-l0]')?.getBoundingClientRect();
+ const source=menuExpansionSource(trigger),at=source.element.getBoundingClientRect(),button=trigger.getBoundingClientRect();
+ const sdk=trigger.closest('.khor-glisse-menu')?.getBoundingClientRect()??button;
+ const boundary=trigger.closest('[data-chat-box],[data-workspace-navigation],[data-pane-bar],[data-content-toolbar],[data-session-bar],[data-float-nav],[data-side-l0]')?.getBoundingClientRect();
  // Preferred margins cannot cut through the source itself. Inherit a toolbar's
  // closer edge while keeping the menu inside the visible viewport.
  const safe={left:Math.min(edge,Math.max(0,at.left-left)),right:Math.min(edge,Math.max(0,left+width-at.right)),
   top:Math.min(edge,Math.max(0,at.top-top)),bottom:Math.min(edge,Math.max(0,top+height-at.bottom))};
- const availableWidth=Math.max(0,width-safe.left-safe.right),desired=Math.max(token('--menu-width',280),Math.min(at.width,availableWidth));
+ const availableWidth=Math.max(0,width-safe.left-safe.right),desired=source.kind==='header'?Math.min(at.width,availableWidth):Math.max(token('--menu-width',280),Math.min(at.width,availableWidth));
  const rtl=style.direction==='rtl',middle=boundary?boundary.left+boundary.width/2:left+width/2;
- let held=align??((at.left+at.width/2<middle)!==rtl?'start':'end');
+ let held=source.kind==='header'?'start':align??((at.left+at.width/2<middle)!==rtl?'start':'end');
  const room=(value:Align)=>value==='center'?availableWidth:(value==='end')!==rtl?at.right-left-safe.left:left+width-safe.right-at.left;
  if(held!=='center'&&room(held)<desired){const other=held==='start'?'end':'start';if(room(other)>room(held))held=other;}
  let bottom=top+height-safe.bottom;
@@ -27,15 +40,21 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  const direction=side??(below<wanted&&above>below?'top':'bottom');
  const blockRoom=!content?Math.max(above,below):direction==='top'?above:direction==='bottom'?below:height-safe.top-safe.bottom;
  const shift=direction==='top'?Math.max(0,at.bottom-bottom):Math.max(0,top+safe.top-at.top);
- return {width:desired,availableWidth,align:held,side:direction,sideOffset:direction==='top'||direction==='bottom'?-at.height+shift:edge,
+ const inline=held==='center'?at.left+(at.width-desired)/2:(held==='end')!==rtl?at.right-desired:at.left;
+ const alignOffset=held==='center'?at.left+at.width/2-button.left-button.width/2:(held==='end')!==rtl?button.right-at.right:at.left-button.left;
+ return {scope:source.kind,width:desired,availableWidth,align:held,alignOffset,side:direction,
+  sideOffset:direction==='top'?button.top-at.bottom+shift:direction==='bottom'?at.top-button.bottom+shift:edge,
   collisionPadding:{...safe,bottom:Math.max(safe.bottom,top+height-bottom)},
   style:{'--menu-available-width':`${availableWidth}px`,'--menu-inline-room':`${Math.max(0,room(held))}px`,
    '--menu-bottom-shift':`${Math.max(0,top+safe.top-at.top)}px`,'--menu-top-shift':`${Math.max(0,at.bottom-bottom)}px`,
+   '--menu-sdk-inline':`${inline-sdk.left}px`,'--menu-sdk-down':`${at.top-sdk.top+Math.max(0,top+safe.top-at.top)}px`,
+   '--menu-sdk-up':`${sdk.bottom-at.bottom+Math.max(0,at.bottom-bottom)}px`,
    '--menu-available-height':`${Math.max(0,Math.min(height*.6,blockRoom))}px`,'--menu-source-width':`${at.width}px`,'--menu-source-height':`${at.height}px`} as CSSProperties};
 }
 
 export function useMenuPlacement(trigger:RefObject<HTMLElement|null>,active:boolean,align?:Align,side?:Side,content?:RefObject<HTMLElement|null>){
- const [placement,setPlacement]=useState<ReturnType<typeof readMenuPlacement>>({width:280,availableWidth:Infinity,align:align??'end',side:side??'bottom',sideOffset:0,
+ const owner=useId(),restoreVersion=useRef(0);
+ const [placement,setPlacement]=useState<ReturnType<typeof readMenuPlacement>>({scope:'source',width:280,availableWidth:Infinity,align:align??'end',alignOffset:0,side:side??'bottom',sideOffset:0,
   collisionPadding:{top:8,left:8,right:8,bottom:8},style:{}});
  const refresh=useCallback(()=>{
   if(!trigger.current)return;
@@ -44,14 +63,24 @@ export function useMenuPlacement(trigger:RefObject<HTMLElement|null>,active:bool
  },[trigger,align,side,content]);
  useLayoutEffect(()=>{
   if(!active||!trigger.current)return;let frame=0;
+  const button=trigger.current,source=menuExpansionSource(button),group=source.element!==button,version=++restoreVersion.current;
+  let outside=false;
+  if(group)source.element.setAttribute('data-menu-expanded',owner);
+  const away=(event:PointerEvent)=>{const target=event.target as Node;if(!source.element.contains(target)&&!content?.current?.contains(target))outside=true;};
+  if(group)document.addEventListener('pointerdown',away,true);
   const update=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh);};
   // The same mature observer utility Radix uses also tracks moving anchors
   // during viewport/keyboard animations, without observing closed menus.
-  const stop=autoUpdate(trigger.current,content?.current??trigger.current,refresh,{animationFrame:true});
+  const stop=autoUpdate(button,content?.current??source.element,refresh,{animationFrame:true});
+  const hostSize=new ResizeObserver(refresh);if(group)hostSize.observe(source.element);
   window.visualViewport?.addEventListener('resize',update);window.visualViewport?.addEventListener('scroll',update);
-  return()=>{cancelAnimationFrame(frame);stop();
+  return()=>{cancelAnimationFrame(frame);stop();hostSize.disconnect();document.removeEventListener('pointerdown',away,true);
+   if(group&&source.element.getAttribute('data-menu-expanded')===owner){
+    source.element.removeAttribute('data-menu-expanded');
+    requestAnimationFrame(()=>{if(!outside&&restoreVersion.current===version&&!source.element.hasAttribute('data-menu-expanded')&&button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true});});
+   }
    window.visualViewport?.removeEventListener('resize',update);window.visualViewport?.removeEventListener('scroll',update);};
- },[active,refresh,trigger,content]);
+ },[active,refresh,trigger,content,owner]);
  return {placement,refresh};
 }
 

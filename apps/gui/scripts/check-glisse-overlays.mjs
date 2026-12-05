@@ -119,7 +119,13 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.locator('dialog.lg-modal[open]').waitFor();
   await page.locator('[data-cancel]').click();
   await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+  const seatCapsule=await page.locator('[data-seat-bar]:visible').elementHandle();
+  const seatBox=await seatCapsule.evaluate(el=>el.getBoundingClientRect().toJSON());
   await page.locator('[data-seat-more] button').first().click();
+  await page.waitForFunction(el=>el.hasAttribute('data-menu-expanded'),seatCapsule);
+  const seatMenu=await page.locator('[data-seat-more] [role=menu]').boundingBox();
+  assert(seatMenu.x<=seatBox.left+1&&seatMenu.y<=seatBox.top+1&&seatMenu.x+seatMenu.width>=seatBox.right-1&&seatMenu.y+seatMenu.height>=seatBox.bottom-1,'SDK menu takes over the complete side-control capsule');
+  assert.equal(await seatCapsule.evaluate(el=>getComputedStyle(el).visibility),'hidden');
   await page.locator('[data-seat-more-item="machine"]').click();
   await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-menu-destinations]').textContent).seat==='machine');
   await page.locator('[data-seat-more] [role="menu"]').waitFor({state:'hidden'});

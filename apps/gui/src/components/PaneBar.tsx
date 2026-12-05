@@ -352,6 +352,7 @@ export function PaneBar({
   const bar = glass ? (
     <div
       data-pane-bar
+      data-menu-expansion="header"
       data-searching={open || undefined}
       data-search-glass
       className="@container/bar flex min-h-glass-btn min-w-0 flex-1 items-center gap-in"
@@ -398,6 +399,7 @@ export function PaneBar({
   ) : (
     <div
       data-pane-bar
+      data-menu-expansion="header"
       // The one search field everywhere (F3.4; W06): glass, as the list's.
       data-search-glass
       // `min-h`, not `h`: chips make the box taller than one row, and a
