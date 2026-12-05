@@ -8,7 +8,9 @@ Current implementation: **unified C native frosting**, on `feat/glisse-app`. The
 
 ## Compact desktop navigation (2026-12-05)
 
-When the existing sidebar owner folds the list, primary navigation retains only the selected destination icon and its badge. Pressing it restores the list and complete navigation. No second open state or mobile navigation change is introduced. The reserved leading region and source glyph position remain stable. The sidebar browser regression covers single-icon folding, keyboard reopening and retained list/search/draft state; local full-App review covers normal and overflow destinations.
+The owner clarified that the **entire sidebar folds**, not only its navigation choices. Keep the existing persisted sidebar state. Replace the manually offset compact control with Glisse SidebarTrigger as the first normal-flow control in the content header. The page toolbar/tab strip immediately follows it in the same flex row. SDK owns toggle/ARIA and the original sidebar controller; no independent corner portal, fixed coordinate or full list-width placeholder is retained. Only the current icon/badge remains. Use the existing icon slot so the glyph is centered at22px.
+
+No opened detail now uses the shared EmptyState with destination-specific selection text and a Show Sidebar action while folded. Existing detail and drafts stay mounted. Chinese/English additions are regenerated using a verified cached canonical catalog generator, without a native/Cargo build. The old fixed preview fails the new SDK-control regression; actual-App checks cover full folding, corner alignment, workspaces/devices empty states, both reopen paths and a retained GUI draft.
 
 ## Held session backdrop (2026-12-05)
 

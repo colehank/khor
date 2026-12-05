@@ -3033,6 +3033,8 @@ day-none = "No record in the last 24 hours"
 # The session's side panel (UX-30).
 session-side = "Side panel"
 side-show = "Open the side panel"
+sidebar-empty-workspace = "Select a workspace"
+sidebar-empty-hint = "Choose what to view from the sidebar"
 side-hide = "Close the side panel"
 side-seam = "Resize the side panel"
 recent-none = "Nowhere yet"

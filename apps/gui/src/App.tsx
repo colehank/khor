@@ -1,5 +1,6 @@
 import {ScrollArea} from 'glisse';
 import {AppSidebar} from '@/components/AppSidebar';
+import {Button} from '@/components/ui/button';
 import {retainComposerFiles} from '@/lib/composer-files';
 import {retainSessionDocuments} from '@/hooks/use-session-documents';
 import {SessionLinkScope} from "@/views/SessionLinkScope";
@@ -82,7 +83,7 @@ import { SessionContentPane } from "@/views/SessionContent";
 import { useContentNavigation } from "@/hooks/use-content-navigation";
 import { MobileContentSheet } from "@/views/MobileSessionContent";
 import { useBrowseTabs } from "@/browse/use-browse-tabs";
-import { gui, msg } from "@/gen/catalog";
+import { gui, msg, menu } from "@/gen/catalog";
 import { lasting } from "@/words";
 import {
   forgetSidePlace,
@@ -164,7 +165,7 @@ import { MachineCard, MachineVerbs } from "@/views/MachineCard";
 import { MachineFiles } from "@/views/MachineFiles";
 import { FullScreenProvider } from "@/lib/full-screen";
 import { MachineWeb } from "@/views/MachineWeb";
-import { RegionState, Waiting } from "@/components/RegionState";
+import { EmptyState, RegionState, Waiting } from "@/components/RegionState";
 import { Fault } from "@/components/Fault";
 import { MeshNow } from "@/views/MeshNow";
 import { AddMachineDialog } from "@/views/AddMachine";
@@ -1526,7 +1527,6 @@ export default function App() {
   const strip = (
     <LandingStrip
       collapsed={folded}
-      onExpand={listPane.expand}
       portalMenu={!folded&&!dial}
       seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
       more={navOrder.slice(NAV_SHOWN).map(seatOf)}
@@ -1542,21 +1542,11 @@ export default function App() {
       onMe={openMyKhor}
     />
   );
-  /** **Folded, the strip does not move** (the audit fix plan F3.1; W01):
-      the content's first row starts with a lead as wide as the list's
-      default column, the strip right-aligned in it exactly as it stands
-      over that column — so the glyph pressed to fold is still under the
-      pointer to unfold, and the tabs begin after it. Only a list dragged
-      wider than the default moves it, by at most the cap's 80. */
+  /** The SDK trigger is the leading control in the content toolbar. Normal
+      flex layout places the page/tab toolbar immediately after it. */
   const foldedLead = folded ? (
-    <div
-      data-folded-lead
-      {...WINDOW_DRAG}
-      className="flex w-list flex-none items-center justify-end self-stretch ps-wide-lead-start pe-row"
-      style={{marginInlineStart:"var(--gap-in)",width:listPane.width}}
-    >
-      {strip}
-    </div>
+    <div data-folded-lead {...WINDOW_DRAG}
+      className="flex flex-none items-center self-stretch ps-wide-lead-start pe-in">{strip}</div>
   ) : null;
   const nav = (
     <FloatNav
@@ -2964,6 +2954,11 @@ export default function App() {
     />
   ) : null;
 
+  const emptyDetail = !narrow&&!detail ? <EmptyState data-sidebar-empty
+    headline={landing==='workspaces'?gui.sidebar_empty_workspace:landing==='devices'?gui.page_choose_machine:gui.pick_a_session}
+    action={folded?<Button data-sidebar-empty-open onClick={listPane.expand}>{menu.show_sidebar}</Button>:undefined}>
+    {gui.sidebar_empty_hint}
+  </EmptyState> : null;
 
   const dialogs = (
     <>
@@ -3823,11 +3818,11 @@ export default function App() {
                   caption={stale ? gui.backend_unreachable : !side.open ? content.error : undefined}
 
                 >
-                  <Fault name="detail" reset={seamAt}>{detail}</Fault>
+                  <Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault>
                 </SessionFrame>
               ) : (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {landing === "workspaces" && openWs !== null ? <div data-ws-region data-region data-region-kind="tabs" className="flex min-h-0 flex-1 flex-col"><Fault name="detail" reset={seamAt}>{detail}</Fault></div> : <Region
+                  {landing === "workspaces" && openWs !== null ? <div data-ws-region data-region data-region-kind="tabs" className="flex min-h-0 flex-1 flex-col"><Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault></div> : <Region
                     kind={sessions ? "tabs" : "detail"}
                     title={pageTitle}
                     // The open machine's verbs, and nothing else: with
@@ -3847,7 +3842,7 @@ export default function App() {
                     caption={stale ? gui.backend_unreachable : undefined}
                   >
                     <Fault name="detail" reset={seamAt}>
-                      {detail}
+                      {detail??emptyDetail}
                     </Fault>
                   </Region>}
                 </div>

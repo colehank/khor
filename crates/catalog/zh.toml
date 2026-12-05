@@ -4968,6 +4968,8 @@ day-none = "近 24 小时没有记录"
 # one mixed newest-first list.
 session-side = "附栏"
 side-show = "打开附栏"
+sidebar-empty-workspace = "选择一个工作区"
+sidebar-empty-hint = "从边栏选择要查看的内容"
 side-hide = "收起附栏"
 side-seam = "调整附栏宽度"
 # The one way from the column to the main area (UX-30 §4): a file's
