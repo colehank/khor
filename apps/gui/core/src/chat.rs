@@ -2248,6 +2248,11 @@ pub(crate) fn put_paths_on(
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
         let src = Path::new(p);
+        if src.is_dir() {
+            let at = khor_node::drops::copy_into(src, &dir, &khor_node::drops::Job::default())?;
+            out.push(at.display().to_string());
+            continue;
+        }
         let (digest, size) = khor_node::transfer::digest_file(src)?;
         // The same bytes are the same file: kept, not copied again.
         if let Some(r) = khor_node::road::receipt(root, &digest)
@@ -2351,6 +2356,41 @@ mod put_tests {
         assert_eq!(again, first);
         assert_eq!(std::fs::read_to_string(&want).unwrap(), "# notes\n");
         chat_leave(&root, id, &lease).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conversation_folder_landing_preserves_nested_files_and_empty_directories() {
+        let root = std::env::temp_dir().join(format!("khor-chat-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("source/project");
+        std::fs::create_dir_all(source.join("nested/empty")).unwrap();
+        std::fs::write(source.join("root.txt"), "root bytes").unwrap();
+        std::fs::write(source.join("nested/child.txt"), "nested bytes").unwrap();
+        let paths = [source.display().to_string()];
+        let landed = put_paths_on(&root, None, &paths, "").unwrap();
+        let folder = root.join("khor-drop/project");
+        assert_eq!(landed, vec![folder.display().to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(folder.join("root.txt")).unwrap(),
+            "root bytes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("nested/child.txt")).unwrap(),
+            "nested bytes"
+        );
+        assert!(folder.join("nested/empty").is_dir());
+        assert!(
+            source.join("nested/child.txt").is_file(),
+            "Selection sources survive delivery"
+        );
+        let custom = root.join("chosen");
+        std::fs::create_dir_all(&custom).unwrap();
+        assert_eq!(
+            put_paths_on(&root, None, &paths, &custom.display().to_string()).unwrap(),
+            vec![custom.join("project").display().to_string()]
+        );
+        assert!(custom.join("project/nested/empty").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 

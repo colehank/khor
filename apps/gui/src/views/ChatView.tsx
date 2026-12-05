@@ -2344,7 +2344,7 @@ export function ChatView({
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
           <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
-            machine:machine??null,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,
+            machine:machine??null,cwd:null,into,onInto:setInto,selected:attachmentSources,
             add:files.addSources,
             remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
             replace:(item,file)=>{const key=pendingKeyFor(item);if(key)files.replace(key,file);},

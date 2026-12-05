@@ -580,8 +580,8 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
         const base=path.startsWith('term_drop_')?'/preview/staging/':String(body.into??'/preview/khor-drop')+'/';
         return base+String(body.name??body.path??'attachment');
       }
-      if(path==='term_drop_folder')return '/preview/staging/'+String(body.name);
-      if(path==='term_drop_forget')return null;
+      if(path==='term_drop_folder'){attachmentEvents.push({operation:path,...body});return '/preview/staging/'+String(body.name);}
+      if(path==='term_drop_forget'){attachmentEvents.push({operation:path,...body});return null;}
       if(path==='chat_put_paths'){
         attachmentEvents.push({operation:path,...body});
         return body.paths.map((path:string)=>String(body.into??'/preview/khor-drop')+'/'+path.split('/').pop());

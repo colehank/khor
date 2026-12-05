@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
+import {checkConversationFolders} from './folder-attachment-checks.mjs';
 export async function checkAttachmentDraft(browser,{port,report,engine,width=390}){
  const height=width===320?568:844,mobile=width<500,name=`attachment-draft-${engine}-${width}`;
  const context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile});
@@ -175,5 +176,7 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   for(const sample of previewLayouts)if(Math.abs(sample.file.left-sample.frame.left)>1||Math.abs(sample.file.width-sample.frame.width)>1)layoutIssues.push({issue:'File preview must use the complete content-sheet width',...sample});
   assert.deepEqual(layoutIssues,[],'Attachment pages share workspace width and the session face seat');
  }catch(e){errors.push(String(e.stack??e));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}finally{await context.close();}
- return {name,imagePreviews,sizes,directoryLayouts,panelWidths,previewLayouts,errors};
+ const folders=errors.length?null:await checkConversationFolders(browser,{port,report,engine,width,scene:'gui'});
+ if(folders)errors.push(...folders.errors);
+ return {name,imagePreviews,sizes,directoryLayouts,panelWidths,previewLayouts,folders,errors};
 }

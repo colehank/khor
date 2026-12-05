@@ -316,7 +316,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
         <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
-          machine:attachmentMachine,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,add:attachments.addSources,
+          machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
           replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},
           dropFiles:attachments.addFiles,busy:sending||attachments.busy,progress:null}}/>

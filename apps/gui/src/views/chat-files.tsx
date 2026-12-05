@@ -35,10 +35,10 @@ import { fileManagerLabel } from "@/lib/file-actions";
 // on (Finder on the Mac, the system's share sheet on a phone).
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal } from "@/api";
+import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal, termDropForget } from "@/api";
 import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
-import {deviceAttachments,pathAttachment,type Attachment} from '@/lib/term-attachments';
+import {deviceAttachments,pathAttachment,prepareAttachments,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconChevronDown } from "@/components/icons";
@@ -91,9 +91,9 @@ export function usePendingFiles(upload: {
   const [preparing,setPreparing]=useState(false);
   const lock=useRef(false);
   const addSources=(entries:Attachment[])=>store.add(entries.map(source=>{
-    const file=source.device?.files[0]?.file;
+    const file=source.dir?undefined:source.device?.files[0]?.file;
     return {key:store.key(),name:source.name,size:source.size,thumb:file?.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null,
-      inline:null,path:!source.device&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&source.from===targetMachine};
+      inline:null,path:!source.device&&!source.native&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&!source.native&&source.from===targetMachine};
   }));
   const addFiles=(files:File[])=>addSources(deviceAttachments(files,false,'这台设备'));
   const addLocalPaths=(paths:string[])=>addSources(paths.map(path=>pathAttachment(path,null,'这台设备')));
@@ -113,7 +113,7 @@ export function usePendingFiles(upload: {
       for(const item of entries){
         // Execution home may finish resolving after selection. A reference
         // belongs to its source machine, not whichever home was first painted.
-        if(item.source&&!item.source.device&&item.source.from===targetMachine){
+        if(item.source&&!item.source.device&&!item.source.native&&item.source.from===targetMachine){
           store.patch(item.key,{path:item.source.path,reference:true,error:null});continue;
         }
         if(item.path!==null&&(!item.source||(!item.reference&&item.landedInto===into&&item.landedOn===targetMachine)))continue;
@@ -122,8 +122,16 @@ export function usePendingFiles(upload: {
         try{
           const source=item.source;
           if(!source)throw new Error('请重新添加此附件');
-          const file=source.device?.files[0]?.file;
-          const path=file?await upload.put(file,into):(await upload.putPaths([source.from?await pullFile(source.from,source.path):source.path],into))[0];
+          const file=source.dir?undefined:source.device?.files[0]?.file;
+          let path:string|undefined;
+          if(source.dir&&source.device){
+            // Reuse terminal tree staging, retaining every relative path and
+            // empty directory. Only this send owns these temporary copies.
+            const prepared=await prepareAttachments([source],()=>false);
+            if(!prepared)throw new Error('附件未能准备');
+            try{path=(await upload.putPaths(prepared.items.map(item=>item.path),into))[0];}
+            finally{await termDropForget(prepared.staged).catch(()=>{});}
+          }else path=file?await upload.put(file,into):(await upload.putPaths([source.from?await pullFile(source.from,source.path):source.path],into))[0];
           if(!path)throw new Error('附件未能送达');
           const inline:[string,string]|null=file?.type.startsWith('image/')&&file.size<=INLINE_MAX?[file.type,await base64Of(file)]:null;
           store.patch(item.key,{path,inline,encoding:false,landedInto:into,landedOn:targetMachine,reference:false});

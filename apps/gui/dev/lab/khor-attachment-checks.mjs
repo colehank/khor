@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkConversationFolders} from './folder-attachment-checks.mjs';
 export async function checkKhorAttachments(browser,{port,report,engine,width=390}){
  const name=`khor-attachments-${engine}-${width}`,mobile=width<500;
  const context=await browser.newContext({viewport:{width,height:844},hasTouch:mobile,isMobile:mobile});
@@ -48,5 +49,7 @@ export async function checkKhorAttachments(browser,{port,report,engine,width=390
   assert.equal(await page.locator('[data-chat-pending-file="khor-note.txt"]').count(),0);
   await page.screenshot({path:path.join(report,name+'.png')});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}finally{await context.close();}
- return {name,observed,errors};
+ const folders=errors.length?null:await checkConversationFolders(browser,{port,report,engine,width,scene:'khor'});
+ if(folders)errors.push(...folders.errors);
+ return {name,observed,folders,errors};
 }
