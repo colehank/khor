@@ -49,12 +49,31 @@
 [data-menu-source-open]{opacity:0}
 [data-menu-expanded]{visibility:hidden}
 [data-menu-expanded] .lg-menu-card:is([data-phase=open],[data-phase=leaving]){visibility:visible}
-.anchored-menu[data-menu-expansion-scope=header],.khor-glisse-menu[data-menu-expansion-scope=header]>.lg-menu-card{width:var(--menu-source-width);min-width:var(--menu-source-width)}
+/* A backdrop-filter creates a stacking context. Lift the active local group
+   with its SDK menu so later toolbar glass cannot cover the menu's rows. */
+[data-menu-expanded],.khor-glisse-menu:not([data-menu-retired]):has(>.lg-menu-card:is([data-phase=open],[data-phase=leaving])),.lg-glass:has(>.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
+[data-band]:has(.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
 .khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
 .khor-glisse-menu>.lg-menu-card[data-side=top]{top:auto;bottom:var(--menu-sdk-up,0)}
 .khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
+/* Menus use the existing denser semantic tint: content underneath must not be
+   confused with a menu label. Floating control glass keeps its balanced tint. */
+[data-menu-frame].lg-glass,.khor-glisse-menu>.lg-menu-card>.lg-menu-surface,.lg-context-menu-card>.lg-menu-surface{--lg-glass:var(--glass-menu)}
+/* The SDK action menu and rich picker use the same menu scale. Keep the SDK's
+   surface, highlight plate and motion; normalize only Khor's type/row slots. */
+.khor-glisse-menu>.lg-menu-card,.lg-context-menu-card{font-family:var(--font-sans);font-size:var(--text-body);line-height:1.5;border-radius:var(--menu-r)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-content{padding:var(--menu-inset)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{min-height:var(--menu-item);padding:0 var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon{width:var(--icon-mark);height:var(--icon-mark)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon>svg{width:100%;height:100%}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-plate{border-radius:calc(var(--menu-r) - var(--menu-inset))}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-separator{margin:var(--gap-xxs) var(--gap-row)}
+.lg-menu-card[data-menu-superseded][data-phase],[data-menu-expanded] .lg-menu-card[data-menu-superseded],.anchored-menu[data-menu-superseded]{visibility:hidden;pointer-events:none}
+/* The pinned SDK paints inline trigger opacity through its exit spring. A
+   replaced menu already left the foreground, so its source is available now. */
+.khor-glisse-menu[data-menu-retired]>.lg-button{opacity:1!important}
 @keyframes anchored-menu-enter{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.anchored-menu[data-state=open]{animation:none}}
 /* Use one icon slot consistently: nested labels must not fall back to the

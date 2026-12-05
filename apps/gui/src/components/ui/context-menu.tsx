@@ -19,25 +19,36 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "./menu-viewport";
+import {assignRef} from './menu-placement';
+import {anotherMenuOwns,retireSdkMenu,useMenuOwner} from './menu-owner';
+
+const ContextAnchor=React.createContext<{source:React.RefObject<HTMLElement|null>;content:React.RefObject<HTMLDivElement|null>;replaced:React.RefObject<boolean>}|null>(null);
 
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
+  const source=React.useRef<HTMLElement|null>(null),content=React.useRef<HTMLDivElement|null>(null),replaced=React.useRef(false),[local,setLocal]=React.useState(false),open=props.open??local;
+  const change=(next:boolean)=>{setLocal(next);props.onOpenChange?.(next);};
+  useMenuOwner(open,source,()=>{replaced.current=true;content.current?.setAttribute('data-menu-superseded','');change(false);});
+  React.useLayoutEffect(()=>{if(open){replaced.current=false;content.current?.removeAttribute('data-menu-superseded');}},[open]);
+  const anchor=React.useMemo(()=>({source,content,replaced}),[]);
+  return <ContextAnchor.Provider value={anchor}><ContextMenuPrimitive.Root data-slot="context-menu" modal={false} {...props} open={open} onOpenChange={change}/></ContextAnchor.Provider>;
 }
 
-function ContextMenuTrigger({
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
-  return <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />;
-}
+const ContextMenuTrigger=React.forwardRef<React.ComponentRef<typeof ContextMenuPrimitive.Trigger>,React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Trigger>>(function ContextMenuTrigger(props,ref){
+  const anchor=React.useContext(ContextAnchor),bind=React.useCallback((node:HTMLSpanElement|null)=>{if(anchor)anchor.source.current=node;assignRef(ref,node);},[anchor,ref]);
+  return <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} ref={bind}/>;
+});
 
 function ContextMenuContent({
   className,
   children,
+  ref,onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   const container = useOverlayPortalContainer();
+  const anchor=React.useContext(ContextAnchor),bind=React.useCallback((node:HTMLDivElement|null)=>{if(anchor)anchor.content.current=node;assignRef(ref,node);},[anchor,ref]);
   return <ContextMenuPrimitive.Portal container={container}>
-    <ContextMenuPrimitive.Content asChild data-slot="context-menu-content" data-menu-frame {...props}>
+    <ContextMenuPrimitive.Content asChild data-slot="context-menu-content" data-menu-frame {...props} ref={bind}
+      onCloseAutoFocus={event=>{if(anchor&&(anchor.replaced.current||anotherMenuOwns(anchor.source.current))){event.preventDefault();return;}onCloseAutoFocus?.(event);}}>
       <Glass data-khor-glisse data-glisse-component="context-menu-compat" data-glisse-exception="labelled-context-semantics"
         className={cn("z-50 min-w-40 max-w-64 overflow-hidden rounded-menu outline-none", className)}>
         <MenuViewport room="var(--radix-context-menu-content-available-height, 100dvh)">{children}</MenuViewport>
@@ -103,5 +114,15 @@ export {
 };
 
 export const AppContextMenu = React.forwardRef<HTMLDivElement, ContextMenuProps>(function AppContextMenu(props, ref) {
-  return <GlassContextMenu ref={ref} data-slot="app-context-menu" data-khor-glisse data-glisse-component="context-menu" {...props}/>;
+  const source=React.useRef<HTMLDivElement|null>(null),[surface,setSurface]=React.useState<HTMLElement|null>(null);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{source.current=node;assignRef(ref,node);},[ref]);
+  useMenuOwner(!!surface,source,()=>retireSdkMenu(surface));
+  React.useEffect(()=>{
+    if(!surface?.parentElement)return;
+    const watch=new MutationObserver(()=>{if(!surface.isConnected)setSurface(old=>old===surface?null:old);});
+    watch.observe(surface.parentElement,{childList:true});return()=>watch.disconnect();
+  },[surface]);
+  return <GlassContextMenu ref={bind} data-slot="app-context-menu" data-khor-glisse data-glisse-component="context-menu" {...props}
+    onFocusCapture={event=>{props.onFocusCapture?.(event);const card=(event.target as HTMLElement).closest<HTMLElement>('.lg-context-menu-card');if(card)setSurface(card);}}
+    onOpenChange={next=>{if(next)queueMicrotask(()=>{const card=Array.from(source.current?.ownerDocument.querySelectorAll<HTMLElement>('.lg-context-menu-card[data-phase=open]')??[]).filter(card=>card.getAttribute('aria-label')===props['aria-label']).at(-1);if(card)setSurface(card);});props.onOpenChange?.(next);}}/>;
 });

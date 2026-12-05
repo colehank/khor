@@ -352,7 +352,6 @@ export function PaneBar({
   const bar = glass ? (
     <div
       data-pane-bar
-      data-menu-expansion="header"
       data-searching={open || undefined}
       data-search-glass
       className="@container/bar flex min-h-glass-btn min-w-0 flex-1 items-center gap-in"
@@ -377,12 +376,13 @@ export function PaneBar({
           ) : (
             <span className="flex-1" />
           )}
+          <div data-menu-expansion="group" data-pane-actions className="relative flex flex-none items-center gap-in">
           {hasActs && <GlassCapsule>{acts}</GlassCapsule>}
           {searchLabel && <GlassCircle
             aria-label={gui.search_open}
             data-search-open
             onClick={(e) => {
-              const row = e.currentTarget.parentElement;
+              const row = e.currentTarget.closest('[data-pane-bar]');
               reading.capture();
               setSearching(true);
               // The box takes the row on the next frame; the caret goes
@@ -393,13 +393,13 @@ export function PaneBar({
           >
             <IconSearch />
           </GlassCircle>}
+          </div>
         </>
       )}
     </div>
   ) : (
     <div
       data-pane-bar
-      data-menu-expansion="header"
       // The one search field everywhere (F3.4; W06): glass, as the list's.
       data-search-glass
       // `min-h`, not `h`: chips make the box taller than one row, and a

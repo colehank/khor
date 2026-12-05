@@ -1,18 +1,24 @@
 import {useCallback,useId,useLayoutEffect,useRef,useState,type CSSProperties,type RefObject,type Ref} from 'react';
 import {autoUpdate} from '@floating-ui/dom';
+import {anotherMenuOwns} from './menu-owner';
 
 type Align='start'|'center'|'end';
 type Side='top'|'right'|'bottom'|'left';
 export function menuExpansionSource(trigger:HTMLElement){
+ const wide=parseFloat(getComputedStyle(trigger).getPropertyValue('--menu-wide'))||320;
  let capsule:HTMLElement|null=null;
  for(let node:HTMLElement|null=trigger;node;node=node.parentElement){
   if(node!==trigger&&node.matches('[data-menu-frame],.lg-menu-card'))break;
   const kind=node.dataset.menuExpansion;
   if(kind==='source')return {element:trigger,kind:'source' as const};
-  if(kind==='header')return {element:node,kind:'header' as const};
-  if(kind==='capsule'&&!capsule)capsule=node;
+  // A title/search row is layout, not a menu source. Only a bounded, explicitly
+  // grouped set of controls can be replaced; long bars keep their context.
+  if((kind==='group'||kind==='capsule')&&node.getBoundingClientRect().width<=wide){
+   if(kind==='group')return {element:node,kind:'group' as const};
+   if(kind==='capsule'&&!capsule)capsule=node;
+  }
  }
- return capsule?{element:capsule,kind:'capsule' as const}:{element:trigger,kind:'source' as const};
+ return capsule?{element:capsule,kind:'group' as const}:{element:trigger,kind:'source' as const};
 }
 /** Shared placement policy, not a second floating/menu controller. Radix still
  * resolves collisions; SDK Menu still owns its in-place surface and spring. */
@@ -27,9 +33,9 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  // closer edge while keeping the menu inside the visible viewport.
  const safe={left:Math.min(edge,Math.max(0,at.left-left)),right:Math.min(edge,Math.max(0,left+width-at.right)),
   top:Math.min(edge,Math.max(0,at.top-top)),bottom:Math.min(edge,Math.max(0,top+height-at.bottom))};
- const availableWidth=Math.max(0,width-safe.left-safe.right),desired=source.kind==='header'?Math.min(at.width,availableWidth):Math.max(token('--menu-width',280),Math.min(at.width,availableWidth));
+ const availableWidth=Math.max(0,width-safe.left-safe.right),desired=Math.max(token('--menu-width',280),Math.min(at.width,availableWidth));
  const rtl=style.direction==='rtl',middle=boundary?boundary.left+boundary.width/2:left+width/2;
- let held=source.kind==='header'?'start':align??((at.left+at.width/2<middle)!==rtl?'start':'end');
+ let held=align??((at.left+at.width/2<middle)!==rtl?'start':'end');
  const room=(value:Align)=>value==='center'?availableWidth:(value==='end')!==rtl?at.right-left-safe.left:left+width-safe.right-at.left;
  if(held!=='center'&&room(held)<desired){const other=held==='start'?'end':'start';if(room(other)>room(held))held=other;}
  let bottom=top+height-safe.bottom;
@@ -77,7 +83,7 @@ export function useMenuPlacement(trigger:RefObject<HTMLElement|null>,active:bool
   return()=>{cancelAnimationFrame(frame);stop();hostSize.disconnect();document.removeEventListener('pointerdown',away,true);
    if(group&&source.element.getAttribute('data-menu-expanded')===owner){
     source.element.removeAttribute('data-menu-expanded');
-    requestAnimationFrame(()=>{if(!outside&&restoreVersion.current===version&&!source.element.hasAttribute('data-menu-expanded')&&button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true});});
+    requestAnimationFrame(()=>{if(!outside&&!anotherMenuOwns(button)&&restoreVersion.current===version&&!source.element.hasAttribute('data-menu-expanded')&&button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true});});
    }
    window.visualViewport?.removeEventListener('resize',update);window.visualViewport?.removeEventListener('scroll',update);};
  },[active,refresh,trigger,content,owner]);

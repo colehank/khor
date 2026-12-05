@@ -15,8 +15,9 @@ import {gui} from '@/gen/catalog';
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "./menu-viewport";
 import {assignRef,useMenuPlacement} from './menu-placement';
+import {anotherMenuOwns,retireSdkMenu,useMenuOwner} from './menu-owner';
 
-const MenuAnchor=React.createContext<{trigger:React.RefObject<HTMLElement|null>;open:boolean;setOpen:(open:boolean)=>void}|null>(null);
+const MenuAnchor=React.createContext<{trigger:React.RefObject<HTMLElement|null>;content:React.RefObject<HTMLDivElement|null>;replaced:React.RefObject<boolean>;open:boolean;setOpen:(open:boolean)=>void}|null>(null);
 const MenuPlacement=React.createContext<(ReturnType<typeof useMenuPlacement>['placement']&{frame:React.RefObject<HTMLDivElement|null>})|null>(null);
 const SubAnchor=React.createContext<{trigger:React.RefObject<HTMLDivElement|null>;open:boolean;setOpen:(open:boolean)=>void}|null>(null);
 
@@ -31,10 +32,12 @@ const DropdownMenuSubTrigger=React.forwardRef<React.ComponentRef<typeof Dropdown
 });
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  const trigger=React.useRef<HTMLElement|null>(null),[local,setLocal]=React.useState(props.defaultOpen??false);
+  const trigger=React.useRef<HTMLElement|null>(null),content=React.useRef<HTMLDivElement|null>(null),replaced=React.useRef(false),[local,setLocal]=React.useState(props.defaultOpen??false);
   const open=props.open??local,change=React.useCallback((next:boolean)=>{setLocal(next);props.onOpenChange?.(next);},[props.onOpenChange]);
-  const value=React.useMemo(()=>({trigger,open,setOpen:change}),[open,change]);
-  return <MenuAnchor.Provider value={value}><DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} open={open}
+  useMenuOwner(open,trigger,()=>{replaced.current=true;content.current?.setAttribute('data-menu-superseded','');change(false);});
+  React.useLayoutEffect(()=>{if(open){replaced.current=false;content.current?.removeAttribute('data-menu-superseded');}},[open]);
+  const value=React.useMemo(()=>({trigger,content,replaced,open,setOpen:change}),[open,change]);
+  return <MenuAnchor.Provider value={value}><DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={false} {...props} open={open}
     onOpenChange={change}/></MenuAnchor.Provider>;
 }
 
@@ -49,7 +52,7 @@ const DropdownMenuTrigger=React.forwardRef<React.ComponentRef<typeof DropdownMen
 });
 
 function DropdownMenuContent({
-  className,style,ref,side,align,alignOffset,
+  className,style,ref,side,align,alignOffset,onCloseAutoFocus,hideWhenDetached=true,
   sideOffset,
   // A menu keeps 8 from the screen's edges (the audit fix plan F4.6; N22).
   collisionPadding,
@@ -60,13 +63,14 @@ function DropdownMenuContent({
   const anchor=React.useContext(MenuAnchor),orphan=React.useRef<HTMLElement|null>(null),[element,setElement]=React.useState<HTMLDivElement|null>(null);
   const content=React.useMemo(()=>({current:element}),[element]);
   const {placement}=useMenuPlacement(anchor?.trigger??orphan,anchor?.open??true,align,side,content);
-  const bind=React.useCallback((node:HTMLDivElement|null)=>{setElement(node);assignRef(ref,node);},[ref]);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{setElement(node);if(anchor)anchor.content.current=node;assignRef(ref,node);},[ref,anchor?.content]);
   return <DropdownMenuPrimitive.Portal container={container}>
     <DropdownMenuPrimitive.Content asChild data-slot="dropdown-menu-content" data-menu-frame
       data-menu-expansion-scope={placement.scope}
       {...props} ref={bind}
+      onCloseAutoFocus={event=>{if(anchor&&(anchor.replaced.current||anotherMenuOwns(anchor.trigger.current))){event.preventDefault();return;}onCloseAutoFocus?.(event);}}
       side={placement.side} align={placement.align} alignOffset={alignOffset??placement.alignOffset} sideOffset={sideOffset??placement.sideOffset}
-      collisionPadding={collisionPadding??placement.collisionPadding} updatePositionStrategy="always" hideWhenDetached>
+      collisionPadding={collisionPadding??placement.collisionPadding} updatePositionStrategy="always" hideWhenDetached={hideWhenDetached}>
       <Glass data-khor-glisse data-glisse-component="menu-compat" data-glisse-exception="rich-menu-semantics"
         style={{...placement.style,...style}} className={cn("anchored-menu z-50 min-w-40 overflow-hidden rounded-menu outline-none", className)}>
         <MenuPlacement.Provider value={{...placement,frame:content}}><MenuViewport limit="var(--menu-available-height, 60dvh)" room="var(--radix-dropdown-menu-content-available-height, 100dvh)">{children}</MenuViewport></MenuPlacement.Provider>
@@ -250,9 +254,11 @@ export {
 /** Plain action menus use the SDK controller, morph, focus and spring. Rich
  * checked/grouped/custom-trigger menus retain the explicit compatibility API. */
 export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu({className,...props}, ref) {
-  const root=React.useRef<HTMLDivElement|null>(null),[source,setSource]=React.useState<HTMLElement|null>(null),[active,setActive]=React.useState(false);
+  const root=React.useRef<HTMLDivElement|null>(null),reopening=React.useRef(false),[source,setSource]=React.useState<HTMLElement|null>(null),[active,setActive]=React.useState(false),[retired,setRetired]=React.useState(false);
   const trigger=React.useMemo(()=>({current:source}),[source]);
-  const {placement,refresh}=useMenuPlacement(trigger,active,props.align);
+  const {placement,refresh}=useMenuPlacement(trigger,active&&!retired,props.align);
+  const claim=useMenuOwner(active&&!retired,root,()=>{setRetired(true);retireSdkMenu(root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card')??null);});
+  React.useLayoutEffect(()=>{if(!active)setRetired(false);},[active]);
   React.useEffect(()=>{
     if(!root.current)return;
     const sync=()=>{
@@ -260,14 +266,18 @@ export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppM
       const button=root.current?.querySelector<HTMLElement>(':scope > button')??null;setSource(old=>old===button?old:button);
       const card=root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card');
       const showing=card?.dataset.phase==='open'||card?.dataset.phase==='leaving'||button?.getAttribute('aria-expanded')==='true';
+      // Reopening an exit reuses the SDK's mounted card. Its mount-only focus
+      // setup won't run again, so return focus to that same live menu.
+      if(reopening.current&&card?.dataset.phase==='open'){reopening.current=false;card.querySelector<HTMLElement>('.lg-menu-item:not(:disabled)')?.focus({preventScroll:true});}
       setActive(old=>old===showing?old:showing);
     };
     const watch=new MutationObserver(sync);watch.observe(root.current!,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-expanded','data-phase']});sync();return()=>watch.disconnect();
   },[source]);
   const bind=React.useCallback((node:HTMLDivElement|null)=>{root.current=node;setSource(node?.querySelector<HTMLElement>(':scope > button')??null);assignRef(ref,node);},[ref]);
   return <Menu {...props} ref={bind} data-slot="app-menu" data-khor-glisse data-glisse-component="menu"
+    data-menu-retired={retired||undefined}
     data-menu-expansion-scope={placement.scope}
     align={placement.align==='center'?'end':placement.align} style={{...placement.style,...props.style}}
-    onClickCapture={event=>{props.onClickCapture?.(event);const button=root.current?.querySelector<HTMLElement>(':scope > button');if(!event.defaultPrevented&&button?.contains(event.target as Node)){if(button===source)refresh();else setSource(button);}}}
+    onClickCapture={event=>{props.onClickCapture?.(event);const button=root.current?.querySelector<HTMLElement>(':scope > button');if(!event.defaultPrevented&&button?.contains(event.target as Node)){if(button.getAttribute('aria-expanded')!=='true'){const card=root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card');reopening.current=card?.dataset.phase==='leaving';card?.removeAttribute('data-menu-superseded');setRetired(false);claim();}if(button===source)refresh();else setSource(button);}}}
     className={cn('khor-glisse-menu',className)}/>;
 });

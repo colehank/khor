@@ -31,7 +31,7 @@ export const GlassCircle = forwardRef<HTMLButtonElement, GlassButtonProps & Size
  * Toolbar custom slots don't create a shared material, so they aren't a group. */
 export function GlassCapsule({ className, size, children, ...props }: ComponentProps<"div"> & Size) {
   return <Glass data-khor-glisse="control-group" data-glass-capsule data-menu-expansion="capsule" data-size-context={size}
-    className={cn("khor-glisse-control flex flex-none items-center rounded-full px-glass-pad",size==='head'?"h-head-ctl":"h-glass-btn",className)} {...props}>{children}</Glass>;
+    className={cn("khor-glisse-control inline-flex flex-none items-center rounded-full px-glass-pad",size==='head'?"h-head-ctl":"h-glass-btn",className)} {...props}>{children}</Glass>;
 }
 
 export const GlassItem = forwardRef<HTMLButtonElement, ButtonProps & { on?: boolean } & Tip>(

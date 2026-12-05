@@ -31,6 +31,18 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.locator('[data-open-task]').press('Enter');
   await page.locator('dialog.lg-modal[open]').waitFor();
   assert.equal(await native().count(),1,'task uses real native Glisse Modal');
+  const peer=page.locator('[data-peer-sdk] > button');await peer.click();
+  const peerCard=page.locator('[data-peer-sdk] > .lg-menu-card[data-phase=open]');await peerCard.waitFor();
+  await page.locator('[data-peer-sdk-context]').click({button:'right',position:{x:8,y:8}});
+  const peerContext=page.locator('.lg-context-menu-card[data-phase=open]');await peerContext.waitFor();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-peer-sdk] > .lg-menu-card')).visibility==='hidden');
+  assert(await peerContext.evaluate(el=>!!el.closest('dialog[open]')),'SDK context menu keeps the native top-layer owner');
+  await page.keyboard.press('Escape');await peerContext.waitFor({state:'hidden'});
+  await peer.click();await peerCard.waitFor();
+  await page.locator('[data-peer-context]').click({button:'right',position:{x:8,y:8}});await page.locator('[data-peer-context-list]').waitFor();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-peer-sdk] > .lg-menu-card')).visibility==='hidden');
+  assert(await page.locator('[data-peer-context-list]').evaluate(el=>!!el.closest('dialog[open]')),'rich context menu shares the native portal seat');
+  await page.keyboard.press('Escape');await page.locator('[data-peer-context-list]').waitFor({state:'hidden'});
   await page.locator('[data-task-tooltip-trigger]').hover();
   const help=page.locator('[data-slot="tooltip-content"]:visible');await help.waitFor();
   assert(await help.evaluate(el=>!!el.closest('dialog[open]')&&el.dataset.standardMaterial==='tooltip'&&!el.querySelector('[data-app-glass-layer]')),'text hints retain their native overlay owner without an optical lens');

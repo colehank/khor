@@ -20,6 +20,16 @@ import {MobileContentSheet} from '@/views/MobileSessionContent';
 import {SessionPlaceSheet} from '@/views/SessionPlaceSheet';
 import {ContentPill} from '@/components/ContentDeck';
 import {TooltipProvider,Tooltip,TooltipTrigger,TooltipContent} from '@/components/ui/tooltip';
+import {AppContextMenu,ContextMenu,ContextMenuTrigger,ContextMenuContent,ContextMenuItem} from '@/components/ui/context-menu';
+
+function RootMenuProbe(){
+ return <div data-menu-peers className="flex items-center gap-in">
+  <ContextMenu><ContextMenuTrigger asChild><button data-peer-context>Row</button></ContextMenuTrigger><ContextMenuContent data-peer-context-list><ContextMenuItem>Row action</ContextMenuItem></ContextMenuContent></ContextMenu>
+  <AppContextMenu aria-label="SDK context actions" items={[{label:'Context action'}]}><button data-peer-sdk-context>Context</button></AppContextMenu>
+  <div className="flex-1"/>
+  <AppMenu data-peer-sdk aria-label="Peer actions" items={[{label:'Peer action'}]}/>
+ </div>;
+}
 
 // Real persistent content owners, without terminal/native-page transports.
 function PersistentContentProbe(){
@@ -72,6 +82,7 @@ function Fixture(){
   <Dialog open={task} onOpenChange={setTask}><TaskOverlay purpose="edit" data-editor><DialogTitle>Editor</DialogTitle>
    <TaskActions cancel={<Button data-cancel onClick={()=>setTask(false)}>Cancel</Button>} primary={<Button data-save type="submit" form="fixture-form">Save</Button>} dirty={dirty}/>
    <form id="fixture-form" onSubmit={event=>{event.preventDefault();setSaved('saved');setTask(false);}}><label>Name<input aria-label="Name" onChange={()=>setDirty(true)}/></label></form>
+   <RootMenuProbe/>
    <Tooltip><TooltipTrigger asChild><button data-task-tooltip-trigger>Field help</button></TooltipTrigger><TooltipContent>Help inside modal</TooltipContent></Tooltip>
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
    <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>

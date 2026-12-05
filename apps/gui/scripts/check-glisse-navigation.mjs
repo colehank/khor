@@ -60,6 +60,11 @@ try{
   await mobile.getByRole('tab').last().click();
   await page.locator('[data-nav-menu]').waitFor();await page.keyboard.press('Escape');await page.locator('[data-nav-menu]').waitFor({state:'detached'});
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-float-nav] [role=tab]')].filter(tab=>!tab.closest('[aria-hidden="true"],[inert]')&&tab.getClientRects().length>0).at(-1)===document.activeElement,{},{timeout:2000});
+  await mobile.getByRole('tab').last().click();await page.locator('[data-nav-menu]').waitFor();
+  const devicesTab=mobile.getByRole('tab',{name:'Devices',exact:true});await devicesTab.click();
+  await page.locator('[data-nav-menu]').waitFor({state:'detached',timeout:1500});
+  assert.equal(await page.evaluate(()=>window.actions.at(-1)),'devices','A peer navigation tab activates with one click while More is open');
+  assert(await devicesTab.evaluate(el=>el===document.activeElement),'Closing More does not steal focus from the chosen tab');
   await mobile.getByRole('tab').last().click();
   await page.locator('[data-more-landing="quota"]').click();
   assert.equal(await page.evaluate(()=>window.actions.at(-1)),'quota');

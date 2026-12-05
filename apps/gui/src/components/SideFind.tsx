@@ -40,7 +40,6 @@ export function SideFind({
   return (
     <div data-side-find data-search-glass className={cn("flex min-h-pane-head flex-none items-center gap-in px-(--page-inset)", className)}>
       {leading}
-      <div data-menu-expansion="header" className="flex min-w-0 flex-1 items-center gap-in">
       <div data-search-wrap className="relative min-w-0 flex-1">
         <SearchField
           data-side-find-field
@@ -65,7 +64,6 @@ export function SideFind({
         />
       </div>
       {plus}
-      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-// Menus take over their declared container; navigation remains independent.
+// Menus take over a local control group; titles and navigation stay legible.
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -18,26 +18,31 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.goto(origin+'/app/?scene=workspaces&machines=3&theme=dark');
    const first=page.locator('[data-ws-row]:visible').first();await first.waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    await page.evaluate(async()=>await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished)));
-   const header=await page.locator('[data-pane-bar]:visible').first().elementHandle(),source=await header.$('[data-pane-filter]'),search=await header.$('[data-search-open]'),at=await rect(header),row=await first.boundingBox();
+   const header=await page.locator('[data-pane-bar]:visible').first().elementHandle(),source=await header.$('[data-pane-filter]'),search=await header.$('[data-search-open]'),group=await source.evaluateHandle(el=>el.closest('[data-pane-actions]')??el.closest('[data-glass-capsule]')??el),at=await rect(group),row=await first.boundingBox();
    await source.click();const panel=page.locator('[data-slot=dropdown-menu-content]:visible');await panel.waitFor();
    await panel.evaluate(async el=>await Promise.allSettled(el.getAnimations().map(a=>a.finished)));
-   assert(contains(at,await panel.boundingBox()),'Filter covers the whole header through Search: '+JSON.stringify({at,panel:await panel.boundingBox()}));
-   assert.equal(await header.evaluate(el=>getComputedStyle(el).visibility),'hidden','The original title and peer controls leave as one container');
-   assert.equal(await search.evaluate(el=>getComputedStyle(el).visibility),'hidden','Search is taken over too');
+   assert(contains(at,await panel.boundingBox()),'Filter covers its local action group: '+JSON.stringify({at,panel:await panel.boundingBox()}));
+   assert((await panel.boundingBox()).width<=await header.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--menu-wide')))+1,'Menu remains within the shared menu width instead of taking over the full header');
+   assert.equal(await header.evaluate(el=>getComputedStyle(el).visibility),'visible','The page header stays in place and visible');
+   assert.equal(await group.evaluate(el=>getComputedStyle(el).visibility),'hidden','Only the local source group is taken over');
+   assert.equal(await header.evaluate(el=>getComputedStyle(el.querySelector('[data-list-title]')).visibility),'visible','The title remains available for orientation');
    assert(Math.abs((await first.boundingBox()).y-row.y)<1,'Opening does not move list content');
    await page.screenshot({path:path.join(report,`${engine}-${width}-header.png`)});
    await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});await page.waitForFunction(el=>document.activeElement===el,source);
    assert.equal(await header.evaluate(el=>getComputedStyle(el).visibility),'visible');
    await first.click();await page.locator('[data-workspace-branch-picker]:visible').waitFor();
    const host=await page.locator('[data-ws-side-head] [data-pane-bar]:visible').elementHandle(),action=await host.$('[data-pane-new]');
-   const sdk=await action.evaluate(el=>el.matches('[data-slot=app-menu]')),button=sdk?await action.$(':scope > button'):action,box=await rect(host);
+   const sdk=await action.evaluate(el=>el.matches('[data-slot=app-menu]')),button=sdk?await action.$(':scope > button'):action,local=await action.evaluateHandle(el=>el.closest('[data-pane-actions]')??el.closest('[data-glass-capsule]')??el),box=await rect(local);
    const back=page.locator('[data-ws-list-back]:visible,[data-screen-head] [data-back]:visible').first();assert(await back.count());const backBox=await back.boundingBox();
    await button.click();const card=page.locator(sdk?'.lg-menu-card[data-phase=open]:visible':'[data-sidebar-actions]:visible');await card.waitFor();
-   await page.waitForFunction(el=>el.hasAttribute('data-menu-expanded'),host);
+   await page.waitForFunction(el=>el.hasAttribute('data-menu-expanded'),local);
    if(sdk)await page.waitForFunction(()=>{const card=document.querySelector('.lg-menu-card[data-phase=open]');return card&&!card.hasAttribute('data-morphing')&&getComputedStyle(card.querySelector('.lg-menu-surface')).opacity==='1';});
    else await card.evaluate(async el=>await Promise.allSettled(el.getAnimations().map(a=>a.finished)));
+   assert(await card.evaluate(el=>[...el.querySelectorAll('[role=menuitem]')].every(row=>{const r=row.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===row||row.contains(hit);})), 'Every New action stays above adjacent header controls and is directly clickable');
    assert(contains(box,await card.boundingBox()),'SDK and clipped-sidebar actions share the same container policy');
-   assert.equal(await host.evaluate(el=>getComputedStyle(el).visibility),'hidden','The whole source container stays hidden while expanded');
+   assert.equal(await host.evaluate(el=>getComputedStyle(el).visibility),'visible','The header itself is not replaced');
+   assert.equal(await local.evaluate(el=>getComputedStyle(el).visibility),'hidden','The local control group stays hidden while expanded');
+   assert((await card.boundingBox()).width<=await host.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--menu-wide')))+1,'New actions use a bounded local menu');
    assert.equal(await back.evaluate(el=>getComputedStyle(el).visibility),'visible','Back stays independent');
    assert(!contains(backBox,await card.boundingBox()),'Menu does not take over Back');
    await page.screenshot({path:path.join(report,`${engine}-${width}-sdk.png`)});
