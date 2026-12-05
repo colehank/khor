@@ -1,6 +1,14 @@
 # State — 2026-12-05
 
-Current implementation: **shared deck geometry and search-overlay ownership are implemented and in Lab review**, product `4c8ba5d894d56f596c7aaf735491ca3ba66cb10f` on `feat/glisse-app`. This follows the HIG hierarchy and bounded local menu audit in `65d4e842d`. Main remains `7ab124171106`. See [HIG-AUDIT.md](HIG-AUDIT.md) for the findings and correction record. This is a reviewable feature implementation, not a main merge/release or native optical acceptance.
+Current implementation: **Safari DOM glass color, clipping and whole-face composition are corrected and in Lab review**, product `605bd603b265a0c463a3bc9d275dac60dc8a3c2f` on `feat/glisse-app`. Shared deck geometry and search-overlay ownership from `4c8ba5d89` remain. Main remains `7ab124171106`. This is a reviewable feature implementation, not a main merge/release or iPhone optical acceptance.
+
+## Safari optical correction (2026-12-05)
+
+The real macOS Safari reproduction isolated the DOM snapshot path: opaque RGB ending in blue0 was discarded as transparent, and invisible swipe-delete content leaked through ignored ancestor clips. Correct both and use the SDK's existing complete-face output to avoid mixing native CSS center blur with a painted rim. Marked chat/list viewports now provide their actual opaque base. Preserve balanced6px blur/tint, refraction and original main edges. No extra renderer/pass/loop or GPU readback is introduced. [WEBKIT.md](WEBKIT.md) records the bounded pinned dependency changes and remaining limits.
+
+Direct types, complete unit tests, integrated Chromium/WebKit glisse-ui,8 actual-App hierarchy cases and16 light/dark material/navigation cases pass. The optical gate checks real DPR1/2/3 output, guards/idempotence, live clipping and foreground exclusion. Native macOS26.6 Safari26.6 was checked with dark/light list scrolling, menus and the actual read-only conversation; the reproduced title backing and red hidden-action contamination are no longer visible. The native display is DPR1: iOS27 still needs fresh physical review. Test tabs were closed and zoom restored.
+
+Private evidence: `glisse-app-assessment/safari-20261205` (optics/regression, types/units/UI, hierarchy/material and immutable build/public logs). Preview builds use a clean detached `605bd603b` checkout; the authenticated entry serves that product. The original stable Lab and snapshot workers remain separate. No main merge/release or upstream message was sent.
 
 ## Shared decks and candidate-flow correction (2026-12-05)
 
@@ -94,7 +102,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product4c8ba5d89 through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product605bd603b through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 
