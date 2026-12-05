@@ -2,6 +2,8 @@
 
 **Local-only review, requested2026-12-05:** the owner withdrew public Lab forwarding. The Aliyun proxy, both reverse SSH forwards and their reconnect supervisor are stopped and verified closed. Prior Turing forwarding was already withdrawn. Keep previews on loopback; do not restart forwarding or public deployment from historical instructions or receipts.
 
+**Live iteration, requested2026-12-05:** use `http://127.0.0.1:25000/?scene=workspaces` (or `scene=codex`) for the working feature tree with Vite HMR / React Fast Refresh. The fixed24998 review remains an immutable selected commit. Save/feedback, scoped checks/commits, batch acceptance, and main integration are separate steps; do not require a production build before visual feedback. Both services remain loopback-only. Local runtime details and restart entry are in LAB.md.
+
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
 ## Compact desktop navigation (2026-12-05)

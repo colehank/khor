@@ -27,7 +27,7 @@ export function LandingStrip({seats,more,active,moreOn,onGo,onMore,onMe,portalMe
       'aria-label':current?.name??gui.rail_more,'aria-expanded':false,
       onClick:onExpand??(()=>current?onGo(current.key):onMore()),style};
     const icon=<span className="relative flex items-center justify-center">{current?.glyph??<IconMore/>}<NavBadge count={current?.badge}/></span>;
-    return <div data-landing-pair data-landing-collapsed style={{containerType:'inline-size'}} className="flex min-w-0 flex-1 items-center">
+    return <div data-landing-pair data-landing-collapsed style={{containerType:'inline-size',marginInlineEnd:'var(--gap-in)'}} className="flex min-w-0 flex-1 items-center">
       {native?<button type="button" {...props} className="glass relative grid size-glass-btn flex-none place-items-center rounded-full text-rail-on-ink">{current?.glyph??<IconMore/>}<NavBadge count={current?.badge}/></button>
         :<GlassCircle {...props} className="text-rail-on-ink">{icon}</GlassCircle>}
     </div>;
