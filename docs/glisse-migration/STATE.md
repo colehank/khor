@@ -2,6 +2,10 @@
 
 Current implementation: **ListPane delegates its scroll edge to Glisse ScrollArea**, on `feat/glisse-app`. The optical renderer remains the native-center/rim version from `d2635d6d827968bc0bb2743d9911f0e64a15514c`, with refraction enabled. Color classification, hidden-action clipping and resolved rim sampling remain corrected; the whole-face workaround in605bd603b is superseded. Shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or a claim of iPhone/Chrome motion parity.
 
+## Upstream-SDK native feedback (2026-12-05)
+
+The user confirms that the same-App published Glisse1.0.2 control also exhibits the refraction problem on their iPhone Safari. This excludes a Khor-patch-only explanation but does not establish an upstream-only cause. A clean standalone image/DOM/native-frost comparison is available as authenticated `build=minimal102`, with no Khor CSS or wrappers. Native review of that smaller case is pending. Keep product refraction and material policy unchanged while isolating the integration boundary; see WEBKIT.md for the control and evidence limits.
+
 ## Standard ScrollArea integration and official-site comparison (2026-12-05)
 
 The user reports that Glisse's own site behaves normally in their Safari. This supersedes the proposed blanket default-off direction: no default refraction change was applied. A same-engine390/DPR3 inspection finds two directly marked IMG backdrops on the official homepage, while Khor's60-item workspace fixture marks one DOM list with681 descendants. These are different input/render paths; the comparison identifies an integration boundary, not a proven iPhone bottleneck.

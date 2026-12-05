@@ -2,6 +2,14 @@
 
 User evidence: iPhone Safari on iOS27 shows a pixel lattice in refracted glass and local opaque backing behind foreground words. The latter occurs in both GUI composing controls and unselected bottom navigation labels (IMG_5835.jpeg / IMG_5836.jpeg). They are separate acceptance items. Foreground computed backgrounds being transparent does not establish correct native composition.
 
+## Published-SDK control and clean reproduction (2026-12-05)
+
+The user reports the same refraction problem in the same-App control built with published Glisse1.0.2. That control reverses the bounded Khor SDK patches in memory and validates the exact published ESM hash; App74288f6e1, every external CSS hash, fixtures and material values remain identical. Khor's SDK patches are therefore not necessary to reproduce the reported problem. This alone does not distinguish upstream DOM rendering from Khor's styles, layout or integration.
+
+The official backdrop example directly marks an IMG. Its working appearance is not a like-for-like test of a live text container. Upstream documentation explicitly supports marked containers too, so do not describe DOM refraction as categorically unsupported. Unmarked content on WebKit uses SDK native frosting and rim lighting without geometric bending.
+
+A private standalone control now imports only React and published Glisse, with no Khor CSS, tokens, components, probe, shader or layer changes. One mounted Glass uses default regular material. Its three sources are a marked image, marked scrolling DOM text, and the same unmarked DOM text. Chromium/WebKit structural checks cover all three; native iPhone optical and continuous-gesture results are pending. The authenticated Lab selector names it `build=minimal102`; source and evidence live under `glisse-app-assessment/upstream-sdk-review/minimal`. Product refraction stays enabled. No upstream issue or PR has been sent.
+
 ## Bounded dependency correction
 
 Published Glisse1.0.2 uses two separable Gaussian passes with17 taps separated by0.375 standard deviations. At6 CSS-pixel blur and DPR3, the source samples are6.75 device pixels apart. A standalone automated WebKit reproduction shows high-frequency lattice aliasing without Khor styles. Chromium's live-backdrop path differs.
