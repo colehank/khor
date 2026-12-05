@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {webkit} from 'playwright-core';
 import {glisseRoot,patchGlisse,upstreamSource} from './glisse-prefilter.mjs';
-import {safariSource} from './glisse-safari.mjs';
+import {safariSource,wholeFaceReplacements} from './glisse-safari.mjs';
 const gui=fileURLToPath(new URL('..',import.meta.url));
 const out=process.env.KHOR_GLISSE_PREFILTER_OUT||path.join(tmpdir(),'khor-glisse-prefilter');
 mkdirSync(out,{recursive:true});patchGlisse(undefined,true);
@@ -17,6 +17,9 @@ try{
  for(const file of ['index.js','index.cjs'])writeFileSync(path.join(scratch,'dist',file),upstreamSource(readFileSync(path.join(glisseRoot(),'dist',file),'utf8'),file));
  assert.throws(()=>patchGlisse(scratch,true),/lacks the verified/);
  assert.equal(patchGlisse(scratch),2);assert.equal(patchGlisse(scratch),0);assert.equal(patchGlisse(scratch,true),0);
+ // Upgrade the exact previous whole-face revision without losing color/clipping fixes.
+ for(const file of ['index.js','index.cjs']){let source=readFileSync(path.join(glisseRoot(),'dist',file),'utf8');for(const [old,next]of wholeFaceReplacements)source=source.replace(old,next);writeFileSync(path.join(scratch,'dist',file),source);}
+ assert.equal(patchGlisse(scratch),2);assert.equal(patchGlisse(scratch,true),0);
  writeFileSync(path.join(scratch,'dist/index.cjs'),'unexpected changed dependency');
  assert.throws(()=>patchGlisse(scratch),/differs from pinned/,'unknown dependency content fails closed');
  writeFileSync(path.join(scratch,'package.json'),'{"version":"1.0.3"}');assert.throws(()=>patchGlisse(scratch),/changing Glisse version/);

@@ -1,12 +1,12 @@
 // Bounded fixes for Glisse 1.0.2's WebKit DOM-backdrop renderer.
 // Keep its scene, texture pool and two blur passes; resolve ordinary blur
-// at base texel density and compose the opaque marked face once.
+// at base texel density; keep the live center on the native compositor.
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {safariReplacements} from './glisse-safari.mjs';
+import {safariReplacements,wholeFaceReplacements} from './glisse-safari.mjs';
 
 const original={
  'index.js':'ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f',
@@ -20,9 +20,13 @@ const resolved={
  'index.js':'85fb9951166d40ca6fd12405857c86d609cfa94dfb97344b742d3de99128649d',
  'index.cjs':'ec4c5a9af24424e2f1bf02028cda9a4dfac3cefe657220f128d6a18ddd4afa75',
 };
-const patched={
+const wholeFace={
  'index.js':'f78c4757b7fa15085d100832bbac9f119d531c9a3b7be6a9f92e8ac3dc6d5370',
  'index.cjs':'4017c789b59063af0773cd67aced057a95e72ce891ce7678ab5fa1db2d4e98da',
+};
+const patched={
+ 'index.js':'78bc39b9a2c339683dcf5687394c3843e2dfa55909f052ea1111e6dcc26d46e3',
+ 'index.cjs':'132fd5b6201b549abf757696e5e9bae05d56de54fc52130ab1862c966b4c05e2',
 };
 const hash=source=>createHash('sha256').update(source).digest('hex');
 const replacements=[
@@ -91,7 +95,7 @@ const samplingReplacements=[...replacements,...pairedReplacements];
 const allReplacements=[...samplingReplacements,...safariReplacements];
 
 export function prefilterSource(source,file){
- if(hash(source)===legacy[file]||hash(source)===resolved[file])source=upstreamSource(source,file);
+ if(hash(source)===legacy[file]||hash(source)===resolved[file]||hash(source)===wholeFace[file])source=upstreamSource(source,file);
  if(hash(source)!==original[file])throw Error(`Glisse ${file} differs from pinned 1.0.2; review the upstream fix before updating this patch`);
  for(const [before,after]of allReplacements){
   if(source.split(before).length!==2)throw Error(`Glisse ${file} patch context is not unique: ${before}`);
@@ -102,7 +106,7 @@ export function prefilterSource(source,file){
 
 /** Reproduce the pinned upstream entry point for A/B regression fixtures. */
 export function upstreamSource(source,file){
- const steps=hash(source)===legacy[file]?replacements:hash(source)===resolved[file]?samplingReplacements:hash(source)===patched[file]?allReplacements:null;
+ const steps=hash(source)===legacy[file]?replacements:hash(source)===resolved[file]?samplingReplacements:hash(source)===wholeFace[file]?[...allReplacements,...wholeFaceReplacements]:hash(source)===patched[file]?allReplacements:null;
  if(!steps)throw Error(`Glisse ${file} is not the verified patched entry point`);
  for(const [before,after]of [...steps].reverse())source=source.replace(after,before);
  if(hash(source)!==original[file])throw Error(`Cannot recover pinned Glisse ${file} for comparison`);

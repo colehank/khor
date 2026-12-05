@@ -1,11 +1,8 @@
 // Bounded corrections to the pinned DOM-backdrop renderer. Keep its scene,
-// texture pool and passes; do not mix a drawn face with CSS backdrop blur.
+// texture pool and passes; the compositor keeps the live blurred center.
 export const safariReplacements=[
  ['const transparent = (colour) => colour === "transparent" || /,\\s*0\\)$|\\/\\s*0\\)$/.test(colour);',
   'const transparent = (colour) => colour === "transparent" || /(?:^rgba?\\([^,]+,[^,]+,[^,]+,|\\/)\\s*(?:0(?:\\.0*)?|\\.0+)%?\\s*\\)$/.test(colour);'],
- ['colour = seen * min(lens.b, lens.a);','colour = seen * lens.a;'],
- ['glass.prepend(layer);\n\t\t\t\tglass.setAttribute("data-drawn", "");\n\t\t\t\tmade.lenses.add(drawn);',
-  'glass.prepend(layer);\n\t\t\t\tglass.setAttribute("data-drawn", "whole");\n\t\t\t\tmade.lenses.add(drawn);'],
  [`const visit = (element, alpha) => {
 		const style = getComputedStyle(element);
 		if (style.display === "none" || element.classList.contains("lg-drawn")) return;
@@ -86,6 +83,13 @@ function readable(media)`],
 			pen.globalAlpha = piece.alpha;
 			piece.paint(pen, box);
 			pen.restore();`],
+];
+
+// Previous whole-face workaround, retained only to upgrade/reproduce that exact revision.
+export const wholeFaceReplacements=[
+ ['colour = seen * min(lens.b, lens.a);','colour = seen * lens.a;'],
+ ['glass.prepend(layer);\n\t\t\t\tglass.setAttribute("data-drawn", "");\n\t\t\t\tmade.lenses.add(drawn);',
+  'glass.prepend(layer);\n\t\t\t\tglass.setAttribute("data-drawn", "whole");\n\t\t\t\tmade.lenses.add(drawn);'],
 ];
 
 export function safariSource(source){
