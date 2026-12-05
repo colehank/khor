@@ -185,6 +185,7 @@
     "glisse-optics": "node scripts/check-glisse-prefilter.mjs && node scripts/check-glisse-safari.mjs",
     "glisse-hierarchy": "node scripts/check-glisse-hierarchy.mjs",
     "glisse-scroll-area": "node scripts/check-glisse-scroll-area.mjs",
+    "scroll-area-ui": "node scripts/check-scroll-area-ui.mjs",
     "menu-placement": "node scripts/check-menu-placement.mjs",
     "search-layout": "node scripts/check-search-layout.mjs",
     "menu-expansion": "node scripts/check-menu-expansion.mjs",

@@ -1,4 +1,4 @@
-import {ScrollArea} from 'glisse';
+import {ScrollArea} from '@/components/ScrollArea';
 import {NavigationGlass} from '@/components/NavigationGlass';
 import { useTabReorder } from "@/browse/use-tab-reorder";
 import { usePillSignal } from "@/lib/pill-signal";

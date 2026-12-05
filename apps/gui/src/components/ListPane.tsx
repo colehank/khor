@@ -27,8 +27,8 @@
 //            every landing with a column can put it away, because the
 //            rail toggles `pane` and every pane has one).
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
-import {ScrollArea} from 'glisse';
-import {ListReadingContext} from '@/hooks/use-list-reading';
+import {ScrollArea} from '@/components/ScrollArea';
+import {ListReadingContext,ListReadingRegistrationContext} from '@/hooks/use-list-reading';
 import { createPortal } from "react-dom";
 
 import { IconReload } from "@/components/icons";
@@ -226,7 +226,7 @@ export function ListPane({
           // utility itself, and this attribute is what a probe measures
           // (第 1 条).
           <div data-scroll-viewport className="min-h-0 flex-1 overflow-hidden">
-            <ScrollArea ref={setBody} bar="var(--band-h)" data-glisse-scroll-edges="" data-khor-glisse="list-scroll" data-pane-body data-glisse-backdrop="" className="h-full min-h-0">
+            <ScrollArea ref={setBody} bar="var(--band-h, 0px)" data-khor-glisse="list-scroll" data-pane-body className="h-full min-h-0">
               {children}
             </ScrollArea>
           </div>
@@ -237,7 +237,7 @@ export function ListPane({
       {!mountSeamFirst && rule}
     </>
   );
-  return <ListReadingContext.Provider value={body}>{onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_}</ListReadingContext.Provider>;
+  return <ListReadingContext.Provider value={body}><ListReadingRegistrationContext.Provider value={scroll?null:setBody}>{onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_}</ListReadingRegistrationContext.Provider></ListReadingContext.Provider>;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 import { Fragment, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { fetchGitHistory, said } from "@/api";
 import { Waiting } from "@/components/RegionState";
@@ -42,7 +43,7 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
   );
   const needle = query.trim().toLocaleLowerCase();
   const commits = current?.data.commits.filter(commit => `${commit.id} ${commit.subject} ${commit.author}`.toLocaleLowerCase().includes(needle)) ?? [];
-  return <div key={place} ref={reading} data-workspace-log data-files-list aria-busy={view.busy} className="min-h-0 flex-1 overflow-y-auto">
+  return <ScrollArea key={place} ref={reading} bar="var(--band-h, 0px)" data-workspace-log data-files-list aria-busy={view.busy} className="min-h-0 flex-1">
     {current !== null && liveHead?.known && liveHead.id !== current.data.head && <div data-workspace-log-updated className="flex items-center justify-between gap-in px-page py-in text-caption text-muted-foreground">
       <span>{gui.git_history_updated}</span>
       <Button type="button" disabled={view.busy} onClick={() => memory.invalidate()}>{gui.file_reread}</Button>
@@ -60,7 +61,7 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
       <Button type="button" data-workspace-log-older disabled={view.busy || view.refreshRequested || current.data.next === null}
         onClick={() => { void memory.go(current.index + 1, request); }}>{gui.git_history_older}</Button>
     </nav>}
-  </div>;
+  </ScrollArea>;
 }
 
 function CommitRows({ commits, active, onOpen }: {

@@ -1,7 +1,7 @@
 // Production ChatView, virtual rows and scroll hooks; only the bounded history IO is simulated.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync,readdirSync,statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {createServer} from 'vite';
@@ -18,7 +18,7 @@ assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown en
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
 assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
-const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
+const files=directory=>readdirSync(directory).flatMap(name=>{const file=join(directory,name);return statSync(file).isDirectory()?files(file):[file];});
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
 const before=fingerprint();
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');

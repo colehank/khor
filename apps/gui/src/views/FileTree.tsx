@@ -1,5 +1,6 @@
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 // The workspace's own tree (工作区批⑦). One project, one root, and no
 // way above it.
 //
@@ -827,8 +828,8 @@ export function FileTree({
         </button>
       )}
       {moveError && <div role="alert" className="px-4 py-2 text-callout text-state-failed">{moveError}</div>}
-      <div data-files-list data-drop-target={dropTarget?.dir === root ? String(dropTarget.valid) : undefined}
-        className={cn("min-h-0 flex-1 overflow-y-auto", dropTarget?.dir === root && dropTarget.valid && "bg-fill")}>
+      <ScrollArea bar="var(--band-h, 0px)" data-files-list data-khor-glisse="files-scroll" data-drop-target={dropTarget?.dir === root ? String(dropTarget.valid) : undefined}
+        className="min-h-0 flex-1">
         {rootError !== undefined ? (
           // **The one thing this must never be is blank** — the node's
           // own sentence, at the size of something meant to be read
@@ -998,7 +999,7 @@ export function FileTree({
           </>
         )}
         <ScrollToTop />
-      </div>
+      </ScrollArea>
       {/* One dialog for the whole tree, not one per row: what is being
           asked about is state, and a sheet per row would be one mounted
           component per file in the project. */}

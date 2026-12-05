@@ -29,6 +29,7 @@ import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconBack, IconFiles, IconCheck, IconPreview } from "@/components/icons";
 import { RowMenu } from "@/components/RowMenu";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 import { Button } from "@/components/ui/button";
 import { cli, gui } from "@/gen/catalog";
 import { pathDrag } from "@/lib/path-drag";
@@ -258,7 +259,7 @@ export function FilesPane({
   // poll apart. What is left is the listing.
   return (
     <section ref={listElement} className="flex h-full min-w-0 flex-col">
-      <div data-files-list className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea bar="var(--band-h, 0px)" data-files-list className="min-h-0 flex-1">
         {error ? (
           // **The one thing this must never be is blank.** Enter in the
           // address bar says where to go; arriving is a different fact,
@@ -548,7 +549,7 @@ export function FilesPane({
           </>
         )}
         <ScrollToTop />
-      </div>
+      </ScrollArea>
     </section>
   );
 }

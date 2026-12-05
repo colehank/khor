@@ -1,4 +1,5 @@
-import {ScrollArea,Button as GlassButton} from 'glisse';
+import {Button as GlassButton} from 'glisse';
+import {ScrollArea} from '@/components/ScrollArea';
 import {PageHistory,PageReload,usePageSteps} from '@/browse/PageControls';
 import {focusPageAddress} from '@/lib/page-address-focus';
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -837,7 +838,7 @@ export function BrowseLanding({
             </GlassCircle>
           }
         />
-        <ScrollArea data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
+        <ScrollArea bar="var(--band-h, 0px)" data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
           <SideList
             query={query}
             rows={side.filter((r) => mine.has(r.id))}

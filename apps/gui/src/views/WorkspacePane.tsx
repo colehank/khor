@@ -43,6 +43,7 @@ import { GlassSurface } from "@/components/GlassSurface";
 import { DeeperHeads, NarrowHead, SideSeat } from "@/components/SideHead";
 import { ListPane } from "@/components/ListPane";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 import { PaneBar, type ArrangeOption } from "@/components/PaneBar";
 import { PathCrumbs } from "@/components/PathCrumbs";
 import { RegionLead } from "@/components/Region";
@@ -1303,12 +1304,12 @@ export function WorkspacePane({
   </div>;
 
   const workspaceSessionList = (
-    <div data-ws-sessions-list className="min-h-0 flex-1 overflow-y-auto">
+    <ScrollArea bar="var(--band-h, 0px)" data-ws-sessions-list className="min-h-0 flex-1">
       <SessionsList rows={mine} devices={devices} query={query} words={words} selected={picked ?? made}
         onSelect={(row) => { sessionTabs.open(row.id); showSessionDetail(true); }}
         onChildSession={(parent,child)=>{const id=delegatedSessionId(parent,child);rememberDelegatedSession(id,child);sessionTabs.open(parent.id);sessionTabs.open(id);showSessionDetail(true);}}
         onPin={onPin} onClose={onClose} pinFailed={pinFailed} closeRefused={closeRefused} showVia={false} />
-    </div>
+    </ScrollArea>
   );
 
   const workspaceTitle = (
@@ -1761,7 +1762,7 @@ export function Hits({
   const actions = useFileObjectActions(here, dir);
   const short = (p: string) => under(dir, p);
   return (
-    <div data-tree-results className="min-h-0 flex-1 overflow-y-auto">
+    <ScrollArea bar="var(--band-h, 0px)" data-tree-results className="min-h-0 flex-1">
       {error !== null && (
         // The machine's own sentence, at the size of something meant to
         // be read — `FileTree`'s rule for a branch that refused.
@@ -1818,7 +1819,7 @@ export function Hits({
         </div>
       )}
       <ScrollToTop />
-    </div>
+    </ScrollArea>
   );
 }
 

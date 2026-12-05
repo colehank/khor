@@ -853,10 +853,10 @@ export function MachineVerbs({
   onWeb: () => void;
 }) {
   const verbs = [
-    {key:'metrics',label:gui.machine_metrics,icon:<IconPulse/>,run:onMetrics},
     {key:'sessions',label:gui.machine_sessions,icon:<IconSessions/>,run:onSessions},
     {key:'browse-files',label:gui.browse_files,icon:<IconFiles/>,run:onFiles},
     ...(pagesHere?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
+    {key:'metrics',label:gui.machine_metrics,icon:<IconPulse/>,run:onMetrics},
   ];
   const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':'metrics';
   const choose=(key:string)=>verbs.find(verb=>verb.key===key)?.run();
