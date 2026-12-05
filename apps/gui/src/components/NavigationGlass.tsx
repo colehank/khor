@@ -9,8 +9,8 @@ import {cn} from '@/lib/utils';
 export const NavigationTabs=forwardRef<HTMLDivElement,TabBarProps>(function NavigationTabs({items,value,defaultValue,link,onValueChange,className,...props},ref){
   const native=useNativeNavigationChrome();
   if(!native)return <TabBar {...props} ref={ref} data-khor-glisse="tab-bar" items={items} value={value} defaultValue={defaultValue} link={link} onValueChange={onValueChange} className={className}/>;
-  return <div {...props} ref={ref} role="tablist" data-navigation-glass-native className={cn('glass flex items-center rounded-full',className)}>
-    {items.map(item=><button key={item.value} type="button" role="tab" aria-selected={value===item.value} onClick={()=>onValueChange?.(item.value)} className={cn('relative flex min-w-0 flex-1 flex-col items-center justify-center rounded-full px-3 py-2',value===item.value&&'glass-sel')}>{item.icon}{item.label}</button>)}
+  return <div {...props} ref={ref} role="tablist" data-navigation-glass-native className={cn('glass flex items-center rounded-full p-glass-pad',className)}>
+    {items.map(item=><button key={item.value} type="button" role="tab" aria-selected={value===item.value} onClick={()=>onValueChange?.(item.value)} className={cn('relative flex min-w-0 flex-1 flex-col items-center justify-center rounded-full px-row',value===item.value&&'glass-sel')}>{item.icon}{item.label}</button>)}
   </div>;
 });
 

@@ -83,7 +83,15 @@
 /* Use one icon slot consistently: nested labels must not fall back to the
    32px source artwork while adjacent SDK icons are drawn at 20px. */
 [data-landing-strip] [data-rail-item]>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
+/* The same navigation ink and material in both responsive shapes. The SDK
+   still owns the moving lens, its label copies and press/drag springs. */
+:is([data-landing-strip],[data-float-nav]).lg-tab-bar{--lg-field-glass:var(--glass-control-medium-fill);--lg-within:var(--glass-control-medium-fill);--lg-tab-selected:var(--rail-on-ink);--lg-tab-well:var(--glass-sel);--lg-tab-selection:transparent}
 [data-landing-strip].lg-tab-bar{--lg-tab-height:var(--glass-item-h);--lg-tab-inset:var(--glass-pad)}
+[data-landing-strip] :is(.lg-tab,.lg-tab-copy){gap:0}
+[data-navigation-glass-native][role=tablist]>[role=tab][aria-selected=true]{color:var(--rail-on-ink)}
+[data-landing-strip][data-navigation-glass-native]>[role=tab]{width:var(--lg-tab-width);height:var(--glass-item-h);flex:none}
+[data-float-nav][data-navigation-glass-native]>[role=tab]{height:calc(var(--nav-h) - 2 * var(--glass-pad))}
+:is([data-rail-more],[data-landing-current])[data-on=true]{--lg-foreground:var(--rail-on-ink);color:var(--rail-on-ink)}
 [data-float-nav].lg-tab-bar{--lg-tab-height:calc(var(--nav-h) - 2 * var(--glass-pad));--lg-tab-inset:var(--glass-pad)}
 [data-float-nav] .lg-tab{font-size:var(--text-caption)}
 [data-float-nav] .lg-tab-icon svg{height:var(--nav-glyph);width:var(--nav-glyph)}

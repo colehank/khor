@@ -4,6 +4,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {chromium,webkit} from 'playwright-core';
 import {checkBrowserSidebar} from '../dev/lab/browser-sidebar-checks.mjs';
+import {checkNavigationSelection} from '../dev/lab/navigation-selection-checks.mjs';
 const origin=process.env.LAB_ORIGIN??'http://127.0.0.1:23918';
 assert(['127.0.0.1','localhost'].includes(new URL(origin).hostname),'Use an isolated loopback frontend Lab');
 const report=process.env.LAB_REPORT??'/Volumes/disk0/Khor/caches/tmp/glisse-hierarchy';await mkdir(report,{recursive:true});
@@ -27,6 +28,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    await page.locator('[data-chat-input]:visible').waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__' in window),'Only run against frontend Lab');
    await assertBackdropBase(page);
    const editor=page.locator('[data-chat-input]:visible');await editor.fill('保留草稿与编辑位置');
+   if(width!==390)await checkNavigationSelection(page,{desktop:true});
    for(const selector of ['[data-message-copy]','[data-chat-mode-menu]','[data-lab-dock-settings]','[data-chat-box] [data-glass-hit]','[data-tab-new]']){
     const nodes=page.locator(selector+':visible');for(const node of await nodes.all())assert(await node.evaluate(el=>!el.classList.contains('lg-glass')&&getComputedStyle(el).backdropFilter==='none'),selector+' is a quiet action, not another optical surface');
    }
@@ -72,6 +74,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    }
    await page.goto(origin+'/app/?scene=workspaces&theme=dark&machines=1');
    await page.locator('[data-ws-row]:visible').first().waitFor();await assertBackdropBase(page);
+   if(width===390)await checkNavigationSelection(page,{desktop:false});
    await page.locator('[data-ws-row]:visible').first().click();
    const navigation=page.locator('[data-workspace-navigation][data-seat="workspace"]:visible');await navigation.waitFor();
    await navigation.locator('[data-workspace-view="sessions"]').click();

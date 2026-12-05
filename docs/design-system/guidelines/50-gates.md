@@ -985,3 +985,5 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 The local expansion gate also hit-tests every New row against adjacent header controls; the narrow working baseline fails because a later workspace band covers its second item. Navigation checks open More then activate a peer tab with one physical click, require the menu to close and retain the new tab's focus, and keep the existing Escape-return/native-chrome paths.
 
 `glisse-hierarchy` 的桌面浏览器回归通过 `dev/lab/browser-sidebar-checks.mjs` 操作真实 App：无网页时再次选择浏览器仍保留共享顶栏／空态和恢复入口，打开新页后折叠只影响侧栏，原标签宿主与地址区继续可见。该检查沿用当前命令，不另启一个 gate。
+
+同一检查使用 `dev/lab/navigation-selection-checks.mjs` 验主导航品牌色。桌面在 GUI 页头比较主导航与内容标签的顶边、高度、有效圆角、均衡底色及选中底；手机在工作区列表读取实际可见的底部导航。SDK 的可访问标签在静止选中时有意透明，检查必须读取真正绘制的着色副本，并避开预热用的隐藏副本。

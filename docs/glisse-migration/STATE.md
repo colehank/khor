@@ -16,6 +16,14 @@ No opened detail now uses the shared EmptyState with destination-specific select
 
 Browser's no-tab and loading branches bypassed Region, so neither consumed the shared folded header. Re-selecting Browser hid the sidebar with no reopen control. Both states now use Region; no-tab shows the shared EmptyState and Show Sidebar action. Existing-page rendering stays unchanged. The actual-App Browser regression is wired into glisse-hierarchy and checks empty/open-page folding, both reopen routes, and retained tab/address content. The previous runtime fails the missing-trigger assertion before the fix.
 
+## Primary navigation selection and peer material (2026-12-05)
+
+The desktop primary bar incorrectly supplied its glyphs as TabBar labels. It never entered the SDK icon-navigation mode, so its selected paint stayed neutral while the phone's proper icon slots received accent ink. Move desktop glyphs into icon slots and retain separate accessible names. Both shapes now use the existing rail-on-ink exactly; More, folded triggers and the native-chrome fallback retain that ink too. The primary capsule shares the content tabs' balanced tint and neutral selection material, existing main rim, height and inset. An SDK nested-glass adapter aligns tint inside Sidebar without adding another backdrop-filter. The native fallback also uses the shared capsule geometry instead of padding-driven height. Published SDK, root C frosting policy and content-tab ownership stay unchanged.
+
+The new actual-App helper is part of glisse-hierarchy. Its first run against the preceding implementation fails on neutral selected ink; the same read also records the differing capsule tints. Focused review includes theme/viewport changes, destination switching, folding/reopening with an unsent draft, and the native capability path. Live25000 serves these edits immediately; fixed24998 stays pinned.
+
+Verification passed: direct TypeScript, all16 Chromium/WebKit × light/dark ×390/760/980/1280 focused cases (including native-capability checks on the12 desktop cases), and all8 full glisse-hierarchy cases. The latter also retain content-toolbar/workspace geometry and the Browser empty/open-page recovery regression. Screenshots were reviewed for the aligned capsule and green primary icon. Native-capability simulation is not a substitute for installed-app/iPhone acceptance.
+
 ## Held session backdrop (2026-12-05)
 
 The owner's IMG_5850 report requires direct blur without a dim-first phase, full GUI backdrop coverage including the composer and top background, and a clear held source pill. Separate the untinted native blur from the candidate fade/geometry and measure the whole visible session. Clip out the original pill's actual rounded bounds without moving or cloning its DOM; keep the existing arc, pointer capture and cancellation owners. Reduced transparency retains its solid fallback. No refraction, screenshot or background repaint path is added.
