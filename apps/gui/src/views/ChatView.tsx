@@ -51,6 +51,7 @@ import { useNarrow } from "@/hooks/use-narrow";
 import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {ConversationComposer} from "@/components/ConversationComposer";
+import {ScrollArea} from "@/components/ScrollArea";
 import { sessionMark } from "@/components/BrandIcons";
 import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
@@ -2053,13 +2054,13 @@ export function ChatView({
       {sourceBinding && !narrow && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
-      <div
+      <ScrollArea
         ref={scroller}
+        bar="calc(var(--band-h, 0px) + var(--gap-row))"
         id={scrollId}
         data-global-history={globalScrollbar || undefined}
         data-scroll-before={history?.window.older ? '' : undefined}
         data-chat-scroll
-        data-glisse-backdrop=""
         onTouchMove={preserveTouchReading}
         onScroll={() => {
           const wasReadingLatest = readingLatest.current;
@@ -2076,7 +2077,7 @@ export function ChatView({
           }
         }}
         onClickCapture={captureDisclosure}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 py-3 [overflow-anchor:none]"
+        className="min-h-0 min-w-0 flex-1"
       >
         {/* **The reading column, and the one place it is set.** The pane
             is as wide as the window lets it be; a line of prose is not.
@@ -2217,7 +2218,7 @@ export function ChatView({
           </div>
         ))}
         </div>
-      </div>
+      </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
         history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
       </div>

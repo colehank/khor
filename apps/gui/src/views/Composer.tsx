@@ -274,9 +274,10 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
   onPick?: (id: string) => void;
   disabled?: boolean;
 }) {
+  const quiet=useConversationGlass();
   const triggerClass = "composer-inline-trigger min-w-0";
   const triggerIcon = <IconPermission symbol={permissionSymbol(current)}/>;
-  const tint = permissionSymbol(current) === "full" ? "var(--destructive)" : undefined;
+  const tint = !quiet && permissionSymbol(current) === "full" ? "var(--destructive)" : undefined;
   const accessibleName = gui.chat_access_current(word);
   if (!choices?.some(choice=>!choice.fixed) || !onPick) {
     if (currentNote) return (
@@ -287,7 +288,7 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
         <PopoverContent align="start" side="top" aria-label={word} className="text-callout">{currentNote}</PopoverContent>
       </Popover>
     );
-    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
+    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",!quiet&&permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
   }
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
   return <ActionMenu label={accessibleName} side="top" align="start" width="var(--menu-wide)"

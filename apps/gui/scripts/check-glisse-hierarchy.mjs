@@ -53,6 +53,12 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    }
    if(width===390){
     const back=page.locator('[data-session-header] [data-glass-circle]:visible').first();assert.equal(Math.round((await back.boundingBox()).height),44,'Session back restores the terminal touch geometry');
+    const header=page.locator('[data-session-header]:visible');
+    assert.equal(await header.locator('[data-session-header-actions] > button:not([inert])').count(),2,'One shared group contains Panel and New');
+    assert(await header.locator('[data-session-identity-seat]').evaluate(el=>!el.classList.contains('lg-glass')&&!el.querySelector('[data-session-glass-decoration]')),'Avatar and title have no capsule material');
+    assert(await header.evaluate(el=>el.hasAttribute('data-band-sdk')&&getComputedStyle(el,'::before').content==='none'),'The actual transcript ScrollArea owns the header edge');
+    const typography=await editor.evaluate(el=>{const field=getComputedStyle(el),placeholder=getComputedStyle(el,'::placeholder');return{font:field.fontSize,color:placeholder.color};});
+    assert(await page.locator('[data-composer-actions] .composer-inline-trigger').evaluateAll((nodes,want)=>nodes.every(node=>{const style=getComputedStyle(node);return style.fontSize===want.font&&style.color===want.color;}),typography),'Composer choices match the writing font and placeholder gray');
     const hit=await copy.evaluate(el=>getComputedStyle(el,'::after').height);assert(parseFloat(hit)>=44,'Small visible actions keep a 44px touch target');
    }else{
     const icon=page.locator('[data-landing-strip] [data-rail-item]>svg').first();assert.equal(Math.round((await icon.boundingBox()).width),22,'Navigation glyph uses Khor optical scale');

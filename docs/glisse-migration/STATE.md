@@ -8,6 +8,16 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Conversation header and writing hierarchy (2026-12-06)
+
+The owner replaces the conversation identity capsule with Back / plain avatar+title / one shared Panel+New group. The existing identity click and long-press fan remain owned by DeckBand; explicit Panel and New call the same existing actions. Back, avatar seat and control dimensions keep their shared scale, while the identity gap uses the row token and the title uses title weight. No glass surface remains behind the identity.
+
+Conversation controls now match the writing field's read font and placeholder gray (the observed mobile mismatch was16px versus17px). This includes permission, model and reasoning strength. The quiet composer no longer applies the full-access tint to its trigger; the permission menu retains its detailed full-access treatment.
+
+ChatView now uses the shared ScrollArea facade on its actual transcript viewport, superseding the earlier native-div exception below. The public bar depth follows the measured header plus its reading inset; SDK edges replace the previous header-only glass treatment. TanStack, history paging, touch handling and reader restoration still address the same inner element. The existing source-wide history scrollbar takes precedence over the SDK's physical-window track.
+
+Direct types and scoped Chromium checks pass: actual390px App header/material geometry, equal composer type/color, Panel open/close with retained draft, real touch hold/cancel preserving the selected session and New creating exactly one tab. The narrow long-history and global-scrollbar scenarios also pass, including bidirectional page anchors, eviction, return to the true tail, viewport shrink, streaming follow, source-wide drag and Home/End. The existing hierarchy gate now asserts the new header and typography contract. Evidence: `session-header-smoke.json`, `session-header-final.png` and `session-header-history` in the private assessment directory. Full matrices and physical iPhone acceptance remain deferred; HMR25000 is current and main is untouched.
+
 ## ScrollArea ownership and workspace completion (2026-12-06)
 
 Machine destinations now read Sessions / Files / Browser / Metrics; Metrics remains the default and no destination can be deselected. Keyboard Home/End follow that order.

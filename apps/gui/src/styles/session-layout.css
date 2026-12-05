@@ -1,4 +1,5 @@
 [data-session-header]{position:relative;z-index:10}
+[data-session-header] [data-session-identity]{gap:var(--gap-row)}
 .lab-model-summary{display:flex;align-items:baseline;gap:var(--gap-xxs);min-width:0;white-space:nowrap}
 .lab-model-summary>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .lab-model-summary>span:not(:first-child){flex:none}
@@ -11,9 +12,12 @@
 [data-lab-compose-expanded]>[data-composer-text]{grid-column:1/-1;grid-row:1}
 [data-lab-compose-expanded]>:is([data-lab-add],[data-chat-send],[data-chat-stop]){grid-row:2}
 
-/* Conversation glass floats over the same transcript it blurs. Lists keep
-   their full-width title fade; the session header uses only its own controls. */
-[data-session-header][data-band-material="glass"]::before{content:none}
+/* The SDK edge belongs to the same native transcript viewport that TanStack
+   measures. The title and its controls float over that one reading surface. */
+[data-chat-scroll]{padding-inline:var(--gap-base);overflow-anchor:none}
+/* Long source-backed conversations already have a global history scrollbar.
+   Keep its semantic range instead of adding a second, window-only track. */
+.lg-scroll-area:has(>[data-global-history])>.lg-scroller{display:none}
 [data-chat-surface]{position:relative}
 [data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),
 [data-session-screen][data-deck-at="top"]>[data-session-composer]:has([data-chat-box]){position:absolute;inset-inline:0;bottom:0;z-index:10;pointer-events:none}
