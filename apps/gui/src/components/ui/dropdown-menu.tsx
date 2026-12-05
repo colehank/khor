@@ -17,7 +17,7 @@ export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppM
       // SDK material/context updates can replace the trigger DOM node.
       const button=root.current?.querySelector<HTMLElement>(':scope > button')??null;setSource(old=>old===button?old:button);
       const card=root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card');
-      const showing=card?.dataset.phase==='open'||card?.dataset.phase==='leaving'||button?.getAttribute('aria-expanded')==='true';
+      const showing=card?.dataset.phase==='open'||button?.getAttribute('aria-expanded')==='true';
       // Reopening an exit reuses the SDK's mounted card. Its mount-only focus
       // setup won't run again, so return focus to that same live menu.
       if(reopening.current&&card?.dataset.phase==='open'){reopening.current=false;card.querySelector<HTMLElement>('.lg-menu-item:not(:disabled)')?.focus({preventScroll:true});}

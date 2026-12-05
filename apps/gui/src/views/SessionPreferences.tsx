@@ -75,7 +75,7 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
   },[page,open]);
   const summary=shortModel(models?.values.find(v=>v.value===models.current)?.name ?? model);
   const entries:ActionMenuEntry[]=[
-    ...(page?[{label:'返回',icon:<IconBack/>,mark:{'data-session-menu-back':true},keepOpen:true,onSelect:back},'separator' as const]:[]),
+    ...(page?[{label:'返回',icon:<IconBack/>,back:true,mark:{'data-session-menu-back':true},keepOpen:true,onSelect:back},'separator' as const]:[]),
     ...(page===null?[
       ...(models?.values.length?optionRows({option:models,disabled,agent}):model?[{label:summary,heading:true}]:[]),
       ...((models?.values.length||model)?['separator' as const]:[]),

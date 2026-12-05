@@ -47,8 +47,9 @@
 [data-sdk-menu-anchor]>.lg-menu-card{pointer-events:auto}
 [data-menu-check]{display:grid;place-items:center;width:var(--icon-mark);height:var(--icon-mark);margin-inline-start:auto;flex:none}
 [data-menu-check]>svg,[data-menu-next]{width:var(--icon-mark);height:var(--icon-mark);flex:none}
+[data-menu-next]>svg{display:block;width:100%;height:100%}
 [data-menu-next]{margin-inline-start:auto}
-.composer-lab-choice>[data-menu-check]{position:absolute;inset-inline-end:var(--gap-row);top:50%;transform:translateY(-50%)}
+.composer-lab-choice [data-menu-check]{position:absolute;inset-inline-end:var(--gap-row);top:50%;transform:translateY(-50%)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-heading]{opacity:1;min-height:0;color:var(--muted-foreground);font-size:var(--text-caption);padding-block:var(--gap-xxs)}
 .khor-glisse-menu>.lg-button>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
 [data-glass-capsule]>.lg-menu{flex:none}
@@ -73,8 +74,8 @@
 /* Menus use the existing denser semantic tint: content underneath must not be
    confused with a menu label. Floating control glass keeps its balanced tint. */
 [data-menu-frame].lg-glass,.khor-glisse-menu>.lg-menu-card>.lg-menu-surface,.lg-context-menu-card>.lg-menu-surface{--lg-glass:var(--glass-menu)}
-/* The SDK action menu and rich picker use the same menu scale. Keep the SDK's
-   surface, highlight plate and motion; normalize only Khor's type/row slots. */
+/* The SDK action menu and rich picker use the same menu scale, surface and
+   highlight plate. Row geometry is committed before the SDK measures it. */
 .khor-glisse-menu>.lg-menu-card,.lg-context-menu-card{font-family:var(--font-sans);font-size:var(--text-body);line-height:1.5;border-radius:var(--menu-r)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-content{padding:var(--menu-inset)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{min-height:var(--menu-item);padding:0 var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
@@ -86,6 +87,26 @@
 /* The pinned SDK paints inline trigger opacity through its exit spring. A
    replaced menu already left the foreground, so its source is available now. */
 .khor-glisse-menu[data-menu-retired]>.lg-button{opacity:1!important}
+/* Glisse 1.0.2 captures the first page's size for its complete morph lifetime.
+   A shorter child page therefore closes through stale geometry. Keep the
+   SDK's controller/cleanup, but present all menus at their natural size with
+   its existing fade keyframe. No width/height, blur or text-clipping animation.
+   !important only shields these slots from the pinned SDK's inline spring. */
+.lg-menu-card{--lg-press-stretch:none}
+.lg-menu-card:not([data-phase=ahead]){transform:none!important}
+.lg-menu-card[data-phase=open]{opacity:1}
+.lg-menu-card[data-phase=leaving]{opacity:0!important;animation:none}
+.lg-menu-card>.lg-menu-surface{inset:0!important;width:auto!important;height:auto!important;transform:none!important;border-radius:inherit!important;opacity:1!important;--lg-landed:1!important}
+.lg-menu-card>.lg-menu-content{transform:none!important;filter:none!important;clip-path:none!important;opacity:1!important}
+.lg-menu-card>.lg-menu-glyph{display:none}
+.khor-glisse-menu:has(>.lg-menu-card[data-phase=open])>.lg-button{opacity:0!important}
+.khor-glisse-menu:has(>.lg-menu-card[data-phase=leaving])>.lg-button{opacity:1!important}
+/* The SDK's reduced-motion presentation remains in control. Only extend its
+   fade to ordinary motion; do not introduce a separate reduced-mode policy. */
+@media(prefers-reduced-motion:no-preference){
+  .lg-menu-card{transition:opacity var(--dur-120) var(--ease-out)}
+  .lg-menu-card[data-phase=open]{animation:lg-menu-fade var(--dur-120) var(--ease-out)}
+}
 @keyframes anchored-menu-enter{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.anchored-menu[data-state=open]{animation:none}}
 /* Use one icon slot consistently: nested labels must not fall back to the

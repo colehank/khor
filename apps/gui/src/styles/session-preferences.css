@@ -12,11 +12,10 @@
 .composer-lab-menu-note{max-width:calc(6 * var(--touch));white-space:normal;line-height:var(--text-caption--line-height)}
 .khor-glisse-menu .lg-menu-item.composer-lab-choice{flex-direction:column;align-items:flex-start;justify-content:center;gap:var(--gap-xxs);padding:var(--gap-in) var(--ctl-lg) var(--gap-in) var(--gap-row)}
 .composer-lab-choice>.lg-menu-icon:empty{display:none}
-.composer-lab-choice>span:first-child{left:auto;right:var(--gap-row)}
-.composer-lab-choice>span:not(:first-child),.composer-lab-choice>small{max-width:100%;overflow-wrap:anywhere}
+.composer-lab-choice>[data-menu-item-label]>span,.composer-lab-choice>[data-menu-item-label]>small{max-width:100%;overflow-wrap:anywhere}
 .composer-lab-choice small{font-size:var(--text-caption);line-height:var(--text-caption--line-height);color:var(--muted-foreground)}
 .composer-lab-fact{display:flex;align-items:baseline;justify-content:space-between;gap:var(--gap-row)}
-.composer-lab-fact>span:last-child{min-width:0;max-width:calc(4 * var(--touch));text-align:right;overflow-wrap:anywhere;color:var(--foreground)}
+.composer-lab-fact>[data-menu-item-label]>span:last-child{min-width:0;max-width:calc(4 * var(--touch));text-align:right;overflow-wrap:anywhere;color:var(--foreground)}
 .composer-lab-model-id{display:block;max-width:calc(6 * var(--touch));font-family:var(--font-mono);overflow-wrap:anywhere;white-space:normal}
 [data-session-navigation-root] [data-send-into]{padding-inline:var(--gap-in)}
 [data-session-navigation-root] [data-session-composer]:empty{display:none}

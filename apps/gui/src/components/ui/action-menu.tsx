@@ -13,42 +13,58 @@ export type ActionMenuItem={
   checked?:boolean;role?:'menuitemradio'|'menuitemcheckbox';
   heading?:boolean;className?:string;mark?:Record<string,string|boolean|undefined>;
   title?:string;description?:string;
-  keepOpen?:boolean;closeOnResolve?:boolean;disclosure?:boolean;
+  keepOpen?:boolean;closeOnResolve?:boolean;disclosure?:boolean;back?:boolean;
   onSelect?:()=>unknown;
   items?:ActionMenuEntry[];
 };
 export type ActionMenuEntry=ActionMenuItem|'separator';
 
-/** Glisse owns rows, highlight travel, keyboard, morph and dismissal. This
+/** Glisse owns rows, highlight travel, keyboard, lifecycle and dismissal. This
  * adapter supplies only the contracts absent from 1.0.2: checked metadata,
  * persistent choices and nested pages. No parallel menu surface/controller. */
 export function sdkMenuItems(items:ActionMenuEntry[]):SdkEntry[]{
+  const icons=items.some(item=>item!=='separator'&&item.icon!=null&&!item.back);
   return items.map(item=>item==='separator'?item:{
-    label:<>{item.label}{item.checked!==undefined&&<span data-menu-check aria-hidden>{item.checked&&<IconCheck/>}</span>}{(item.items||item.disclosure)&&<IconChevronRight data-menu-next/>}</>,
-    icon:item.icon,disabled:item.disabled||item.heading,destructive:item.destructive,
+    label:<MenuItemLabel item={item} inlineIcon={!icons?item.icon:undefined}/>,
+    icon:icons?item.icon:undefined,disabled:item.disabled||item.heading,destructive:item.destructive,
     onSelect:item.onSelect,
   });
+}
+
+/** Ref commit precedes the SDK's layout read. Applying row geometry later in
+ * a MutationObserver gives its spring a stale destination and leaks text. */
+function MenuItemLabel({item,inlineIcon}:{item:ActionMenuItem;inlineIcon?:ReactNode}){
+  const bind=useCallback((node:HTMLSpanElement|null)=>{const row=node?.closest<HTMLElement>('.lg-menu-item');if(row)decorateMenuRow(row,item);},[item]);
+  return <span ref={bind} data-menu-item-label style={{display:'contents'}}>
+    {inlineIcon&&<span className="lg-menu-icon" aria-hidden>{inlineIcon}</span>}{item.label}
+    {item.checked!==undefined&&<span data-menu-check aria-hidden>{item.checked&&<IconCheck/>}</span>}
+    {(item.items||item.disclosure)&&<span data-menu-next aria-hidden><IconChevronRight/></span>}
+  </span>;
 }
 
 export function decorateMenu(card:HTMLElement,items:ActionMenuEntry[]){
   card.dataset.khorGlisse='menu';
   for(const row of card.querySelectorAll<HTMLElement>('.lg-menu-item')){
     const item=items[Number(row.dataset.index)];if(!item||item==='separator')continue;
-    row.dataset.menuRow='';row.className=cn('lg-menu-item',item.className);
-    row.setAttribute('role',item.role??'menuitem');
-    if(item.checked!==undefined){row.setAttribute('aria-checked',String(item.checked));row.dataset.state=item.checked?'checked':'unchecked';}
-    else {row.removeAttribute('aria-checked');delete row.dataset.state;}
-    if(item.heading)row.dataset.menuHeading='';else delete row.dataset.menuHeading;
-    if(item.disabled)row.dataset.disabled='';else delete row.dataset.disabled;
-    if(item.title)row.title=item.title;else row.removeAttribute('title');
-    if(item.description)row.setAttribute('aria-description',item.description);else row.removeAttribute('aria-description');
-    // SDK reuses its keyed row buttons as a menu page changes. Clear marks
-    // from the preceding page instead of leaking an option's identity.
-    for(const key of (row.dataset.menuMarks??'').split(' ').filter(Boolean))row.removeAttribute(key);
-    const marks=Object.entries(item.mark??{}).filter(([,value])=>value!==undefined);
-    for(const [key,value] of marks)row.setAttribute(key,String(value));
-    row.dataset.menuMarks=marks.map(([key])=>key).join(' ');
+    decorateMenuRow(row,item);
   }
+}
+
+function decorateMenuRow(row:HTMLElement,item:ActionMenuItem){
+  row.dataset.menuRow='';row.className=cn('lg-menu-item',item.className);
+  row.setAttribute('role',item.role??'menuitem');
+  if(item.checked!==undefined){row.setAttribute('aria-checked',String(item.checked));row.dataset.state=item.checked?'checked':'unchecked';}
+  else {row.removeAttribute('aria-checked');delete row.dataset.state;}
+  if(item.heading)row.dataset.menuHeading='';else delete row.dataset.menuHeading;
+  if(item.disabled)row.dataset.disabled='';else delete row.dataset.disabled;
+  if(item.title)row.title=item.title;else row.removeAttribute('title');
+  if(item.description)row.setAttribute('aria-description',item.description);else row.removeAttribute('aria-description');
+  // SDK reuses its keyed row buttons as a menu page changes. Clear marks
+  // from the preceding page instead of leaking an option's identity.
+  for(const key of (row.dataset.menuMarks??'').split(' ').filter(Boolean))row.removeAttribute(key);
+  const marks=Object.entries(item.mark??{}).filter(([,value])=>value!==undefined);
+  for(const [key,value] of marks)row.setAttribute(key,String(value));
+  row.dataset.menuMarks=marks.map(([key])=>key).join(' ');
 }
 
 type TriggerProps=HTMLAttributes<HTMLElement>&{disabled?:boolean;ref?:React.Ref<HTMLElement>;icon?:ReactNode};
@@ -77,15 +93,20 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const container=useOverlayPortalContainer();
   const {placement,refresh}=useMenuPlacement(source,open,align,side,card);
   const back=()=>{restoreFocus.current=parentFocus.current.pop()??null;setPage(old=>old.slice(0,-1));};
-  const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;
+  const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,back:true,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;
   const visibleRef=useRef(visible);visibleRef.current=visible;
   useMenuOwner(open,source,()=>{retireSdkMenu(card.current);change(false);});
   useLayoutEffect(()=>{
-    if(open){closed.current=false;outside.current=false;setPresent(true);refresh();}
+    if(open){
+      closed.current=false;outside.current=false;setPresent(true);refresh();
+      if(card.current?.dataset.phase==='leaving'){
+        card.current.removeAttribute('data-menu-superseded');host.current?.querySelector<HTMLButtonElement>(':scope > button')?.click();
+      }
+    }
     else if(card.current?.dataset.phase==='open')card.current.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));
   },[open,refresh]);
   const done=useCallback(()=>{
-    if(closed.current)return;closed.current=true;change(false);setPage([]);parentFocus.current=[];restoreFocus.current=null;
+    if(closed.current)return;closed.current=true;change(false);
     const event=new Event('closeAutoFocus',{cancelable:true});latest.current.onCloseAutoFocus?.(event);
     if(!event.defaultPrevented&&!outside.current)requestAnimationFrame(()=>{
       if(!latest.current.open&&!source.current?.closest('[data-menu-expanded]')&&!outside.current)source.current?.focus({preventScroll:true});
@@ -107,7 +128,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
         decorateMenu(next,visibleRef.current);
         if(next.dataset.phase==='open'){opened.current=true;starting.current=false;}
         if(next.dataset.phase==='leaving'&&opened.current)done();
-      }else if(opened.current){setPresent(false);opened.current=false;starting.current=false;}
+      }else if(opened.current){setPresent(false);setPage([]);parentFocus.current=[];restoreFocus.current=null;opened.current=false;starting.current=false;}
     };
     const watch=new MutationObserver(sync);watch.observe(element,{childList:true,subtree:true,attributes:true,attributeFilter:['data-phase']});
     sync();
@@ -146,7 +167,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     data-khor-glisse data-glisse-component="menu" data-sdk-menu-anchor
     className="khor-glisse-menu" align={placement.align==='start'?'start':'end'}
     style={{position:'fixed',left:at.left,top:at.top,width:at.width,height:at.height,...placement.style,...(width?{'--menu-width':width}:{}),direction:source.current?getComputedStyle(source.current).direction:undefined} as CSSProperties}
-    icon={<span data-menu-source-glyph>{original.icon}{original.children}</span>}
+    icon={original.icon??null}
     items={sdkMenuItems(visible)} onClickCapture={capture}
     onKeyDownCapture={event=>{
       contentProps?.onKeyDown?.(event);if(event.defaultPrevented)return;
