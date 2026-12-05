@@ -12,6 +12,10 @@ The owner clarified that the **entire sidebar folds**, not only its navigation c
 
 No opened detail now uses the shared EmptyState with destination-specific selection text and a Show Sidebar action while folded. Existing detail and drafts stay mounted. Chinese/English additions are regenerated using a verified cached canonical catalog generator, without a native/Cargo build. The old fixed preview fails the new SDK-control regression; actual-App checks cover full folding, corner alignment, workspaces/devices empty states, both reopen paths and a retained GUI draft.
 
+## Browser sidebar follow-up (2026-12-05)
+
+Browser's no-tab and loading branches bypassed Region, so neither consumed the shared folded header. Re-selecting Browser hid the sidebar with no reopen control. Both states now use Region; no-tab shows the shared EmptyState and Show Sidebar action. Existing-page rendering stays unchanged. The actual-App Browser regression is wired into glisse-hierarchy and checks empty/open-page folding, both reopen routes, and retained tab/address content. The previous runtime fails the missing-trigger assertion before the fix.
+
 ## Held session backdrop (2026-12-05)
 
 The owner's IMG_5850 report requires direct blur without a dim-first phase, full GUI backdrop coverage including the composer and top background, and a clear held source pill. Separate the untinted native blur from the candidate fade/geometry and measure the whole visible session. Clip out the original pill's actual rounded bounds without moving or cloning its DOM; keep the existing arc, pointer capture and cancellation owners. Reduced transparency retains its solid fallback. No refraction, screenshot or background repaint path is added.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {chromium,webkit} from 'playwright-core';
+import {checkBrowserSidebar} from '../dev/lab/browser-sidebar-checks.mjs';
 const origin=process.env.LAB_ORIGIN??'http://127.0.0.1:23918';
 assert(['127.0.0.1','localhost'].includes(new URL(origin).hostname),'Use an isolated loopback frontend Lab');
 const report=process.env.LAB_REPORT??'/Volumes/disk0/Khor/caches/tmp/glisse-hierarchy';await mkdir(report,{recursive:true});
@@ -95,6 +96,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    assert(header.icons.every(r=>Math.abs(r.width-header.backIcon.width)<1),'Both rows use the same control glyph scale');
    assert(header.branch.right<=header.lower.left-header.gap+1,'Branch and destinations retain a gap');
    await page.screenshot({path:path.join(report,`${engine}-${width}-workspace.png`)});
+   if(width!==390)await checkBrowserSidebar(page,origin);
    assert.deepEqual(errors,[]);results.push({engine,width,passed:true});
   }catch(error){results.push({engine,width,passed:false,error:String(error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
   finally{await context.close()}

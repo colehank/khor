@@ -77,11 +77,14 @@ import { FOLD_AT, foldStep, inkOver, UnfoldHold, type DeckInk, type FoldMemo } f
 import { usePageIcons } from '@/hooks/use-page-icons';
 import { pageKind } from "@/components/SessionFace";
 import { ListPane } from "@/components/ListPane";
+import {Region} from '@/components/Region';
+import {EmptyState,RegionState} from '@/components/RegionState';
+import {Button} from '@/components/ui/button';
 import { PaneBar } from "@/components/PaneBar";
 import type { RowAction } from "@/components/RowMenu";
 import { SideList, type SideRow } from "@/components/SideList";
 import type { PaneWidth } from "@/hooks/use-list-width";
-import { gui } from "@/gen/catalog";
+import { gui, menu } from "@/gen/catalog";
 import { useTabHost } from "@/lib/shortcuts";
 import { ago, groupLabel } from "@/words";
 
@@ -947,12 +950,15 @@ export function BrowseLanding({
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">{body}</div>
         </Tabs>
-      ) : tabs.empty ? (
-        // Nothing open: the column says so; the content stays empty, with
-        // no tabs capsule and no field to aim at nothing.
-        <div data-page-none-body className="h-full" />
       ) : (
-        <div data-browse-waiting className="h-full" />
+        // The shared region keeps the content toolbar and sidebar trigger
+        // present even before the first page, or while tabs are loading.
+        <Region kind="tabs">
+          {tabs.empty?<EmptyState data-page-none-body data-browse-empty headline={gui.page_none}
+            action={pane?.collapsed?<Button data-browse-empty-open onClick={pane.expand}>{menu.show_sidebar}</Button>:undefined}>
+            {pane?.collapsed?gui.sidebar_empty_hint:gui.page_none_how}
+          </EmptyState>:<RegionState state="loading-never"/>}
+        </Region>
       )}
     </section>
   );
