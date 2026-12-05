@@ -14,7 +14,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[],failures=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   try{
    await page.goto(origin+'/app/?scene=workspaces&machines=3&theme=dark');await page.locator('[data-ws-row]:visible').first().click();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
-   const branch=page.locator('[data-workspace-branch-picker]:visible');await branch.waitFor();
+   const branch=page.locator('[data-workspace-branch-picker]:not([aria-hidden=true]):not([inert]):visible');await branch.waitFor();
    const root=await page.locator('[data-slot=app-menu]:visible').first().elementHandle(),button=await root.$(':scope > button');await button.click();
    const card=await root.waitForSelector('.lg-menu-card[data-phase=open]',{state:'visible'});
    await page.waitForFunction(el=>!el.hasAttribute('data-morphing')&&getComputedStyle(el.querySelector('.lg-menu-surface')).opacity==='1',card);

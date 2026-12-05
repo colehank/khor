@@ -1,6 +1,6 @@
 # State — 2026-12-05
 
-Current implementation: **the HIG/UI/UX hierarchy correction and full-container menu expansion are implemented and in Lab review**, product `2833c59eaccadab81cfb062d7eecf75a123875e9` on `feat/glisse-app`. The audit baseline was `928a5d98c`, compared with main `7ab124171106`. See [HIG-AUDIT.md](HIG-AUDIT.md) for the findings and correction record. This is a reviewable feature implementation, not a main merge/release or native optical acceptance.
+Current implementation: **the HIG/UI/UX hierarchy correction and bounded local menu audit are implemented and in Lab review**, product `65d4e842d95e6ad5cbc1c7a04707ee4951f5f055` on `feat/glisse-app`. The audit baseline was `928a5d98c`, compared with main `7ab124171106`. See [HIG-AUDIT.md](HIG-AUDIT.md) for the findings and correction record. This is a reviewable feature implementation, not a main merge/release or native optical acceptance.
 
 Ordinary/ghost actions now remain in the content layer: copy, favorite, disclosure, tab-add and composer plus/model/permission have no independent optical surface. Related actions share one real outer Glass; prominent actions retain SDK feedback/loading. Main geometry22/28/32, glass36/44, tab lip12, role-specific icon slots and44px touch targets are restored through a bounded wrapper adapter. Tooltip text uses standard readable material. Balanced tint/6px blur, default refraction and main gradient/conic edges remain.
 
@@ -10,6 +10,16 @@ Source-only verification: unit tests, integrated `glisse-ui`, direct types,260-t
 
 Private evidence lives in `glisse-app-assessment` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`: `hig-copy-red`, `hig-008ad21f2`, `hig-final-app.log`, `hig-final-keyboard.log`, `hig-final-nav.log`, `hig-final-gesture.log`, `hig-final-material.log` and `hig-public-final.log`. Product builds use the clean detached preview checkout. Main and its unrelated uncommitted files remain untouched.
 
+
+## Local menu audit and correction (2026-12-05)
+
+User review replaces the previous whole-header policy with Apple Preview-style local action groups. Product65d4e842d retains title/Back/navigation context, covers only bounded source groups and keeps shared menu width tiers. New/More SDK rows now use Khor body type, pointer/touch row heights, inset and corners. Menus restore the existing denser glass-menu tint for legibility; other controls keep balanced glass and default refraction. [MENU-AUDIT.md](MENU-AUDIT.md) records the production entry-point audit, primary design sources, fixes and verification scope.
+
+Shared root ownership coordinates SDK/Radix dropdowns and contexts, retiring an old exit surface before showing the next menu, immediately restoring its source, supporting rapid reuse and preventing late focus theft. Existing controllers retain their rows, nested choice, springs and cleanup. The previously direct top-navigation SDK Menu now uses the facade. Primary More remains above its navigation bar; its controlled proxy is not hidden as a detached real source. Peer tabs close More in one click without restoring old focus. Search focus now follows the semantic PaneBar through the new group wrapper. Capsules hug content by default. Active SDK menus raise only their existing group/band stacking planes, so the workspace's later sticky band cannot cover the second New row; the coverage area does not grow.
+
+Immutable65d4e842d passes32 actual-App cases in Chromium/WebKit:6 local expansion with individual New-row hit tests,6 interaction with frame-by-frame root counts/rapid pointer reactivation and machine/session/quota landing checks,6 source placement,6 search layout and8 hierarchy/alignment cases. Direct types, complete source-only unit tests, both engines' native dialog overlay suites and navigation suites pass, including rich/SDK context switches, retained destination focus and the peer-tab path. The placement script initially matched a transient inert SDK optical button copy; final selectors exclude aria-hidden/inert replicas while preserving every containment, safe-edge and focus assertion. The correction is test-only; Lab runtime source remains65d4e842d.
+
+Private evidence in the existing assessment directory: `local-menu-red`, `menu-interaction-red`, `menu-rapid-red`, `menu-stack-red`, `audit-{menu-expansion,menu-interaction,menu-placement,search-layout,glisse-hierarchy}-65d4e842d`, matching `audit-*-final.log`, `audit-unit-final.log`, `audit-overlays-{chromium,webkit}.log` and `audit-navigation.log`. `audit-public-final.log` confirms exact source revision, authenticated mobile App, default refraction on, explicit-off comparison and preservation of the stable original Lab. The Aliyun entry serves clean detached builds with previous hashed assets retained. Main and unrelated working files remain untouched; native optical/performance limitations below are unchanged.
 
 ## Workspace alignment follow-up
 
@@ -37,7 +47,7 @@ Immutable4584dbc85 passes20 actual-App cases in Chromium/WebKit:6 search-layout,
 
 Private evidence in the existing assessment directory: `search-layout-red`, `menu-cover-red`, `search-reading-red`, `search-4584dbc85`, `search-menu-4584dbc85`, `search-hierarchy-4584dbc85`, `search-final-green.log`, `search-menu-final-green.log`, `search-hierarchy-final-green.log`, `search-reading-unit.log`, `search-native-*`, `search-omni-*`, `search-overlays-*` and `search-public-final.log`. The existing authenticated Aliyun entry serves this source from clean detached builds; older hashed assets and the stable original Lab are retained. Feature pushed, main untouched.
 
-## Full-container menu expansion (2026-12-05)
+## Full-container menu expansion (2026-12-05, superseded by local-scope review)
 
 User review requires the entire source block to be taken over. Product2833c59ea declares shared header/capsule/source boundaries: PaneBar title/actions/Search, SideFind search/new and the device-network title/actions region are complete header sources; shared GlassCapsule controls are capsule sources; independent selectors keep their own source. Header boundaries take precedence over inner capsules, while nested menus stop ancestor lookup. Back, primary navigation and Send retain separate regions. Header menu width matches its source; capsule/independent menus keep the shared width tiers and viewport/dock rules.
 
@@ -71,7 +81,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product2833c59ea through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product65d4e842d through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 

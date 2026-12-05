@@ -30,7 +30,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.screenshot({path:path.join(report,`${engine}-${width}-header.png`)});
    await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});await page.waitForFunction(el=>document.activeElement===el,source);
    assert.equal(await header.evaluate(el=>getComputedStyle(el).visibility),'visible');
-   await first.click();await page.locator('[data-workspace-branch-picker]:visible').waitFor();
+   await first.click();await page.locator('[data-workspace-branch-picker]:not([aria-hidden=true]):not([inert]):visible').waitFor();
    const host=await page.locator('[data-ws-side-head] [data-pane-bar]:visible').elementHandle(),action=await host.$('[data-pane-new]');
    const sdk=await action.evaluate(el=>el.matches('[data-slot=app-menu]')),button=sdk?await action.$(':scope > button'):action,local=await action.evaluateHandle(el=>el.closest('[data-pane-actions]')??el.closest('[data-glass-capsule]')??el),box=await rect(local);
    const back=page.locator('[data-ws-list-back]:visible,[data-screen-head] [data-back]:visible').first();assert(await back.count());const backBox=await back.boundingBox();

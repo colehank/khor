@@ -25,7 +25,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
   try{
    await page.goto(origin+'/app/?scene=workspaces&machines=1');await page.locator('[data-ws-row]:visible').first().waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    await page.locator('[data-ws-row]:visible').first().click();
-   const branch=page.locator('[data-workspace-branch-picker]:visible');await branch.waitFor();
+   const branch=page.locator('[data-workspace-branch-picker]:not([aria-hidden=true]):not([inert]):visible');await branch.waitFor();
    const header=await page.locator('[data-workspace-navigation]:visible').boundingBox();await branch.click();
    const list=page.locator('[data-popup-menu]:visible');await list.waitFor();await geometry(branch,list);
    assert((await branch.boundingBox()).width>=143,'Short branch values retain a useful resting width');
