@@ -1,5 +1,5 @@
 import {Glass as LiquidGlass} from 'glisse';
-import {GlassSurface} from '@/components/GlassSurface';
+import {ContentSheetSurface} from '@/components/ContentSheetSurface';
 import { readCommitAddress } from '@/lib/content-commit';
 import type { GitCommitSummary } from '@/gen/bindings/GitCommitSummary';
 /** The mobile session's current content owns one bottom deck. The
@@ -203,5 +203,5 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('keydown',terminalEscape,true);document.removeEventListener('keydown',escape);};
   },[onClose]);
-  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><GlassSurface ref={setEl} data-detent={detent} data-content-panel data-glisse-component="persistent-content-sheet" data-glisse-exception="native-page-pan-lifecycle" className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</GlassSurface></div>;
+  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><ContentSheetSurface ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</ContentSheetSurface></div>;
 }

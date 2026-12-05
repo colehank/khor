@@ -3,7 +3,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from '
 import {createPortal} from 'react-dom';
 import {fetchDevices,nativeFolders,said,termDropForget,termPickFolders,type DeviceRow} from '@/api';
 import {MachineAvatar} from '@/components/Avatar';
-import {IconBack,IconFile,IconFiles,IconDevices,IconClose} from '@/components/icons';
+import {IconBack,IconFile,IconFiles,IconClose} from '@/components/icons';
 import {AttachmentPanelTabs} from '@/components/AttachmentPanelTabs';
 import {ScrollArea} from '@/components/ScrollArea';
 import {ContentSearch} from '@/components/ContentSearch';
@@ -68,7 +68,6 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
  const picker=useRef<HTMLInputElement>(null),folders=useRef<HTMLInputElement>(null),panel=useRef<HTMLDivElement>(null);
  const [devices,setDevices]=useState<DeviceRow[]>([]),[error,setError]=useState<string|null>(null),[picking,setPicking]=useState(false);
  const [at,setAt]=useState<Place|null>(null),[look,setLook]=useState<Attachment|null>(null);
- const [devicePage,setDevicePage]=useState(false);
  const sending=useRef(false),mounted=useRef(true);
  const restore=useRef<HTMLElement|null>(null),oldHold=useRef<number|null>(null);
  const [height]=useState(()=>keyboardBand || keyboardCover()||footHeld()||keyboardHeight());
@@ -137,16 +136,8 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
   if(event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=true]'))event.preventDefault();
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>
   <div data-files-actions className="flex min-h-touch min-w-0 flex-none items-center gap-in pb-in">
-   {at||devicePage?<>
-    <Button variant="ghost" size="icon" data-files-panel-back aria-label={gui.back} onClick={()=>{
-      if(at){const path=at.path.replace(/\/$/,'');if(path&&path!=='/')setAt({...at,path:path.slice(0,path.lastIndexOf('/'))||'/'});else setAt(null);}
-      else setDevicePage(false);
-    }} icon={<IconBack/>}/>
-    <span data-files-panel-title className="min-w-0 flex-1 truncate text-headline">{at?`${at.machine.shown} · ${at.path||'/'}`:'设备文件'}</span>
-   </>:<>
-    {road.onKeys?<AttachmentPanelTabs value="files" onFiles={()=>{}} onKeys={road.onKeys}/>:<span className="text-headline">添加附件</span>}
-    <span className="min-w-0 flex-1"/>
-   </>}
+   {road.onKeys?<AttachmentPanelTabs value="files" onFiles={()=>{}} onKeys={road.onKeys}/>:<span className="text-headline">添加附件</span>}
+   <span className="min-w-0 flex-1"/>
    {road.send?<>
     {road.busy&&road.cancel&&<Button data-files-cancel variant="ghost" disabled={road.stopping} onClick={road.cancel}>取消传输</Button>}
     <Button data-files-send variant={road.selected.length?'primary':'default'} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
@@ -154,27 +145,29 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
    {(!keyboardManaged||terminalOverlay&&!keyboardBand)&&<Button variant="ghost" size="icon" data-files-done aria-label={gui.close} onClick={()=>finish()} icon={<IconClose/>}/>}
   </div>
   <div data-attachment-split data-files-body className="flex min-h-0 flex-1 flex-col overflow-hidden">
-   {at?<DirectoryBody embedded place={at} onPath={path=>setAt(previous=>previous?.path===path?previous:previous?{...previous,path}:null)}
-      onClose={()=>setAt(null)} selected={own} inherited={inherited} onToggle={toggle} onOpen={setLook} busy={road.busy} filesOnly={road.filesOnly}/>
-    :devicePage?<ScrollArea data-files-machines className="min-h-0 flex-1" bar={0}>
-      {sources.map(device=><button key={device.id} type="button" data-files-machine={device.name} disabled={road.busy} onClick={()=>setAt({machine:device,path:''})}
-        className="flex min-h-touch w-full items-center gap-row rounded-md px-in py-in text-left text-body hover:bg-fill disabled:opacity-40">
-        <MachineAvatar face={device.face} className="size-avatar flex-none"/><span className="min-w-0 flex-1 truncate">{device.shown}</span>
-        {device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}
-      </button>)}
-      {!sources.length&&<p className="p-row text-callout text-muted-foreground">没有可用的设备</p>}
-    </ScrollArea>:<ScrollArea data-files-source className="min-h-0 flex-1" bar={0}>
-      <div data-files-local className={cn('grid gap-row py-row',road.filesOnly?'grid-cols-2':'grid-cols-3')}>
-        <AttachmentEntry label="本机文件" icon={<IconFile/>} mark="device" disabled={road.busy} onClick={()=>picker.current?.click()}/>
+   <ScrollArea data-files-source className="min-h-0 flex-1" bar={0}>
+      <section data-files-local aria-label="本机" className="pb-in">
+       <h3 className="pb-xxs text-caption text-muted-foreground">本机</h3>
+       <div className={cn('grid gap-row',road.filesOnly?'grid-cols-1':'grid-cols-2')}>
+        <AttachmentEntry label="文件" icon={<IconFile/>} mark="device" disabled={road.busy} onClick={()=>picker.current?.click()}/>
         {!road.filesOnly&&<AttachmentEntry label="文件夹" icon={<IconFiles/>} mark="folder" disabled={road.busy||picking} onClick={()=>void pickFolders()}/>}
-        <AttachmentEntry label="设备文件" icon={<IconDevices/>} mark="machines" disabled={road.busy} onClick={()=>setDevicePage(true)}/>
-      </div>
+       </div>
+      </section>
+      <section data-files-machines aria-label="其他设备" className="pb-in">
+       <h3 className="pb-xxs text-caption text-muted-foreground">其他设备</h3>
+       {sources.map(device=><button key={device.id} type="button" data-files-machine={device.name} disabled={road.busy} onClick={()=>setAt({machine:device,path:''})}
+         className="flex min-h-touch w-full items-center gap-row rounded-md px-in py-in text-left text-body hover:bg-fill focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40">
+         <MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="min-w-0 flex-1 truncate">{device.shown}</span>
+         {device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}
+       </button>)}
+       {!sources.length&&<p className="py-in text-callout text-muted-foreground">没有可用的设备</p>}
+      </section>
       {road.send&&road.selected.length>0&&<section data-files-selection className="pb-in">
         <div data-files-selection-scroll className="max-h-[calc(var(--attachment-panel-height)/3)] overflow-y-auto overscroll-contain rounded-md">
           <AttachmentList items={road.selected.map(entry=>({...entry,source:entry,detail:entry.shown}))} busy={road.busy} onOpen={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)entry.dir?browse(entry):setLook(entry);}} onRemove={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)toggle(entry);}}/>
         </div>
       </section>}
-    </ScrollArea>}
+    </ScrollArea>
   </div>
   <section data-files-destination className="flex min-h-touch min-w-0 flex-none items-center gap-in border-t" aria-label="发送到">
    <span className="flex-none text-caption text-muted-foreground">发送到</span>
@@ -185,13 +178,14 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
   {error&&<p role="alert" className="text-caption text-destructive">{error}</p>}
   {road.busy&&<p data-files-transfer role="status" className="text-caption text-muted-foreground">{road.progress===null?'正在发送':`正在发送 · ${Math.round(road.progress*100)}%`}</p>}
  </div>,document.body)}
+ <AttachmentDirectory place={at} onClose={()=>setAt(null)} selected={own} inherited={inherited} onToggle={toggle} onOpen={setLook} busy={road.busy} filesOnly={road.filesOnly}/>
  <AttachmentFile entry={look} devices={devices} onClose={()=>setLook(null)}/>
  </>;
 }
 
 function AttachmentEntry({label,icon,mark,disabled,onClick}:{label:string;icon:React.ReactNode;mark:string;disabled:boolean;onClick:()=>void}){
  return <button type="button" data-files-pick={mark} disabled={disabled} onClick={onClick}
-   className="flex min-h-[calc(2*var(--touch))] min-w-0 flex-col items-center justify-center gap-in rounded-xl bg-fill px-in text-callout hover:bg-fill-strong disabled:opacity-40">
+   className="flex min-h-touch min-w-0 items-center justify-center gap-in rounded-xl bg-fill px-in text-callout hover:bg-fill-strong disabled:opacity-40">
    <span className="grid size-[var(--ctl-glyph)] place-items-center [&>svg]:size-full">{icon}</span><span>{label}</span>
  </button>;
 }
@@ -207,18 +201,17 @@ function AttachmentDirectory({place,onClose,selected,inherited,onToggle,onOpen,b
   <DirectoryBody key={place.machine.id+' '+(place.root?.key??'')} place={place} onClose={onClose} selected={selected} inherited={inherited} onToggle={onToggle} onOpen={onOpen} busy={busy} filesOnly={filesOnly}/>
  }</ContentOverlay>;
 }
-function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly,embedded=false,onPath}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place;embedded?:boolean;onPath?:(path:string)=>void}){
- const [localPath,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
- const path=embedded?place.path:localPath;
- const navigate=(path:string)=>{if(embedded)onPath?.(path);else setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
+function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place}){
+ const [path,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
+ const navigate=(path:string)=>{setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
  const entry=(full:string,dir:boolean,size:number|null=null)=>place.root?localEntry(place.root,full,dir):pathAttachment(full,place.machine.me?null:place.machine.name,place.machine.shown,dir,size);
  const listing=useMemo<DirListing|undefined>(()=>place.root?{path,entries:deviceFolderEntries(place.root,path.replace(/^\//,'')).map(row=>({name:row.name,dir:row.dir,size:row.file?.size??0,at_ms:row.file?.lastModified??0,from:null,received_ms:null})),truncated:false}:undefined,[place.root,path]);
  return <div data-files-directory-body className="flex min-h-0 flex-1 flex-col">
   <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={()=>{}} open={null} sourceListing={listing} filter={filter} selection={{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
-  {!embedded&&<ContentDeck data-files-directory-deck>
+  <ContentDeck data-files-directory-deck>
    <GlassCircle aria-label="返回附件" data-files-directory-back onClick={onClose}><IconBack/></GlassCircle>
    <ContentPill bare data-files-search><ContentSearch leading={<PillFace data-files-directory-avatar role="img" aria-label={place.machine.shown} title={place.machine.shown}><MachineFace face={place.machine.face} system={place.machine.vitals?.vitals.system??null} size="tab"/></PillFace>} label="搜索或输入路径" value={query} autoFocus={false} onEditing={()=>{}} onChange={value=>{setQuery(value);const split=value.lastIndexOf('/');if(split>=0){setPath(value.slice(0,split)||'/');setFilter(value.slice(split+1));}else setFilter(value);}} onEnter={()=>{if(query.endsWith('/'))navigate(query);if(document.activeElement instanceof HTMLElement)document.activeElement.blur();}}/></ContentPill>
-  </ContentDeck>}
+  </ContentDeck>
  </div>;
 }
 /** Destination is contextual to the open conversation, not another form. */

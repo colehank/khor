@@ -14,11 +14,15 @@ export async function checkConversationFolders(browser,{port,report,engine,width
   const add=page.locator('[data-lab-add]:visible'),picker=page.locator('[data-attachment-picker]:visible');
   await add.click();await picker.waitFor();
   assert.equal(await picker.locator('[data-files-pick="folder"]').count(),1,'GUI and Khor expose directory selection');
-  await picker.locator('[data-files-pick="machines"]').click();await picker.locator('[data-files-machine]').first().click();
-  const directory=picker.locator('[data-files-directory-body]'),project=directory.locator('[data-files-select="project"]');
+  assert.equal(await picker.locator('[data-files-local]').getAttribute('aria-label'),'本机');
+  assert.equal(await picker.locator('[data-files-machines]').getAttribute('aria-label'),'其他设备');
+  await picker.locator('[data-files-machine]').first().click();
+  const sheet=page.locator('[data-attachment-directory]:visible'),directory=sheet.locator('[data-files-directory-body]'),project=directory.locator('[data-files-select="project"]');
+  await sheet.waitFor();await sheet.evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+  if(mobile){const frame=await sheet.evaluate(node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return {left:r.left,right:r.right,bottom:r.bottom,border:[s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth],material:node.querySelector(':scope > [data-app-glass-layer]')!==null};});assert.deepEqual(frame.border,['0px','0px','0px','0px']);assert(!frame.material);assert(Math.abs(frame.left)<1&&Math.abs(frame.right-width)<1&&Math.abs(frame.bottom-844)<1,'Content sheet fills the screen width to its bottom: '+JSON.stringify(frame));}
   await project.waitFor();assert.equal(await project.isDisabled(),false,'Network folders can be selected as complete directories');
   await project.click();assert.equal(await project.getAttribute('aria-pressed'),'true');await project.click();
-  for(let i=0;i<24&&!await picker.locator('[data-files-pick="folder"]').count();i++)await picker.locator('[data-files-panel-back]').click();
+  await sheet.locator('[data-files-directory-back]').click();await sheet.waitFor({state:'hidden'});
   await mkdir(report,{recursive:true});source=await mkdtemp(path.join(report,name+'-source-'));
   const folder=path.basename(source);await mkdir(path.join(source,'nested'));
   await writeFile(path.join(source,'root.txt'),'root original bytes');await writeFile(path.join(source,'nested','child.txt'),'nested original bytes');

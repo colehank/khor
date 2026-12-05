@@ -9,14 +9,11 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
  const environment={platform:mobile?width===412?'android':'ios':'desktop',theme:width===412||!mobile?'dark':'light',material:mobile?'solid':'frost',background:'dark',opacity:mobile?100:20,keyboard:0,safeTop:mobile?width===412?24:47:0,safeBottom:mobile?width===412?24:34:0};
  const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
  let gui=false;
- const picker=page.locator('[data-attachment-picker]:visible'),directory=picker.locator('[data-files-directory-body]'),preview=page.locator('[data-attachment-file]:visible');
+ const picker=page.locator('[data-attachment-picker]:visible'),directory=page.locator('[data-attachment-directory]:visible'),preview=page.locator('[data-attachment-file]:visible');
  const selected=name=>page.locator(`${gui?'[data-composer-attachment-details][data-expanded]':'[data-attachment-picker]'} [data-files-selected="${name}"]`);
  const choose=file=>picker.locator('[data-files-input]').setInputFiles(file);
- const home=async()=>{
-  for(let i=0;i<24&&!await picker.locator('[data-files-pick="machines"]').count();i++)await picker.locator('[data-files-panel-back]').click();
-  await picker.locator('[data-files-pick="machines"]').waitFor();
- };
- const pickMachine=async name=>{await home();await picker.locator('[data-files-pick="machines"]').click();await picker.locator(`[data-files-machine="${name}"]`).click();};
+ const home=async()=>{if(await directory.count()){await directory.locator('[data-files-directory-back]').click();await directory.waitFor({state:'hidden'});}await picker.locator('[data-files-pick="device"]').waitFor();};
+ const pickMachine=async name=>{await home();await picker.locator(`[data-files-machine="${name}"]`).click();};
  const sourceMachine=async()=>{const sources=(await api('devices')).filter(d=>d.hosts&&!d.me);assert(sources.length);await pickMachine(sources[0].name);};
  const details=async()=>{const chip=page.locator('[data-composer-attachment-preview]');if(await chip.getAttribute('aria-expanded')!=='true')await chip.click();await page.locator('[data-composer-attachment-details][data-expanded]').waitFor();};
 
@@ -65,7 +62,7 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   const surface=await picker.evaluate(node=>{const color=getComputedStyle(node).backgroundColor;const probe=document.createElement('span');probe.style.background='var(--background)';node.append(probe);const expected=getComputedStyle(probe).backgroundColor;probe.remove();return {color,expected};});
   assert.equal(surface.color,surface.expected,'Attachment band shares the conversation background');
   assert.equal(await picker.evaluate(node=>getComputedStyle(node).borderTopWidth),'0px','No divider above the attachment band');
-  assert.equal(await picker.locator('[data-files-pick]').count(),3);
+  assert.equal(await picker.locator('[data-files-pick]').count(),2);
   assert.equal(await selected('draft.txt').locator('[data-files-size]').innerText(),'19 B','Browser file size is visible in the selected row');
   assert.equal(await picker.evaluate(node=>getComputedStyle(node).position),'fixed');
   await measurePanel('initial-'+width,'[data-terminal]');
@@ -84,7 +81,6 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   await unchanged('terminal above the attachment band');
   assert.match(await picker.locator('[data-files-actions]').innerText(),/发送 \(1\)/);
   for(const button of await picker.locator('[data-files-pick]').all())assert(await button.evaluate(node=>{const outer=node.getBoundingClientRect();return [...node.children].every(child=>{const r=child.getBoundingClientRect();return r.top>=outer.top&&r.bottom<=outer.bottom;});}),'Source button contents fit without overlapping adjacent elements');
-  await picker.locator('[data-files-pick="machines"]').click();
   const sources=(await api('devices')).filter(device=>device.hosts&&!device.me);
   assert.equal(await picker.locator('[data-files-machine]').count(),sources.length,'Every source stays available in the inline device page');
   await home();
@@ -92,7 +88,7 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   await choose({name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('original attachment')});await selected('draft.txt').waitFor();
   await page.screenshot({path:path.join(report,name+'-layout.png')});
   assert.match(await picker.locator('[data-send-to-machine]').getAttribute('aria-label'),/发送到.*保存文件夹/);assert.equal(await picker.locator('[data-send-into-label]').count(),0);assert.match(await picker.locator('[data-send-to-machine]').innerText(),/·/);assert.equal((await picker.locator('[data-send-into-change]').innerText()).trim(),'更改');
-  const other=(await api('devices')).filter(d=>d.hosts&&!d.me).at(-1);assert(other);await pickMachine(other.name);await directory.waitFor();assert((await picker.locator('[data-files-panel-title]').innerText()).includes(other.shown),'Choosing another machine opens that machine');await home();await directory.waitFor({state:'hidden'});await unchanged('other machine choice');
+  const other=(await api('devices')).filter(d=>d.hosts&&!d.me).at(-1);assert(other);await pickMachine(other.name);await directory.waitFor();assert.equal(await directory.locator('[data-files-directory-avatar]').getAttribute('aria-label'),other.shown,'Choosing another machine opens that machine');await home();await directory.waitFor({state:'hidden'});await unchanged('other machine choice');
   assert.equal(await picker.locator('[data-files-input]').getAttribute('accept'),null);assert.match(await picker.locator('[data-send-into-path]').innerText(),/khor-drop/);await green();assert.equal((await api('__ai_preview/attachment-events')).length,0);
   // Native/internal drops only carry paths. Read metadata from the source,
   // without staging/uploading files or borrowing the destination's facts.
@@ -114,12 +110,12 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   await image('terminal');await unchanged('local file page and return');
   await picker.locator('[data-files-folder-input]').evaluate(input=>{const file=new File(['nested original bytes'],'inside.txt',{type:'text/plain'});Object.defineProperty(file,'webkitRelativePath',{value:'local-folder/nested/inside.txt'});const data=new DataTransfer();data.items.add(file);input.files=data.files;input.dispatchEvent(new Event('change',{bubbles:true}));});
   await selected('local-folder').locator('button').first().click();await directory.waitFor();await directory.locator('[data-files-name="nested"] button').first().click();await directory.locator('[data-files-name="inside.txt"]').waitFor();assert.equal(await directory.locator('[data-files-select="inside.txt"]').isDisabled(),true,'Selected local folder includes its descendants');
-  await directory.locator('[data-files-name="inside.txt"] [data-files-open]').click();await preview.locator('.cm-editor').waitFor();assert.match(await preview.innerText(),/nested original bytes/);await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});assert.match(await picker.locator('[data-files-panel-title]').innerText(),/nested/);await directory.locator('[data-up]').click();await directory.locator('[data-files-name="nested"]').waitFor();await home();await directory.waitFor({state:'hidden'});await selected('local-folder').locator('[data-files-select]').click();await unchanged('local folder navigation');
+  await directory.locator('[data-files-name="inside.txt"] [data-files-open]').click();await preview.locator('.cm-editor').waitFor();assert.match(await preview.innerText(),/nested original bytes/);await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});assert.match(await directory.locator('[data-files-search] input').inputValue(),/nested/);await directory.locator('[data-up]').click();await directory.locator('[data-files-name="nested"]').waitFor();await home();await directory.waitFor({state:'hidden'});await selected('local-folder').locator('[data-files-select]').click();await unchanged('local folder navigation');
 
   await selected('draft.txt').locator('[data-files-open]').click();await preview.locator('[data-code-editor],.cm-editor').first().waitFor();await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});
   await sourceMachine();await directory.waitFor();await directory.locator('[data-files-entry]').first().waitFor();
-  const band=await picker.boundingBox();
-  assert.equal(await page.locator('[data-attachment-directory]').count(),0,'Source directories stay in the same keyboard band');
+  const band=await directory.boundingBox();
+  assert.equal(await directory.locator('[data-files-directory-body]').count(),1,'Remote files use the shared content sheet');
   const list=await directory.locator('[data-files-list]').boundingBox();
   assert(list.height>=44&&list.y>=band.y&&list.y+list.height<=band.y+band.height,'Inline directory remains inside the band');
   directoryLayouts.push({band,list});
@@ -135,7 +131,7 @@ export async function checkAttachmentDraft(browser,{port,report,engine,width=390
   await home();await directory.waitFor({state:'hidden'});await selected(remoteName).waitFor();
   await selected(remoteName).locator('button').first().click();await selected(remoteName).waitFor({state:'hidden'});
   await sourceMachine();await directory.locator('[data-files-name="project"]').waitFor();await directory.locator('[data-files-select="project"]').click();assert.equal(await directory.locator('[data-files-select="project"]').getAttribute('aria-pressed'),'true');
-  await home();await directory.waitFor({state:'hidden'});await selected('project').locator('button').first().click();await directory.waitFor();await directory.locator('[data-files-entry]').first().waitFor();assert.match(await picker.locator('[data-files-panel-title]').innerText(),/project/);await home();await directory.waitFor({state:'hidden'});
+  await home();await directory.waitFor({state:'hidden'});await selected('project').locator('button').first().click();await directory.waitFor();await directory.locator('[data-files-entry]').first().waitFor();assert.match(await directory.locator('[data-files-search] input').inputValue(),/project/);await home();await directory.waitFor({state:'hidden'});
   await selected('project').locator('[data-files-select]').click();await selected('project').waitFor({state:'hidden'});
   await choose(Array.from({length:12},(_,i)=>({name:`long-${i}.txt`,mimeType:'text/plain',buffer:Buffer.from('draft')})));
   const layout=await picker.evaluate(root=>{const source=root.querySelector('[data-files-source]'),list=root.querySelector('[data-files-selection-scroll]');const before=source.scrollTop;list.scrollTop=list.scrollHeight;const rect=root.getBoundingClientRect();return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,scrolled:list.scrollTop,independent:source.scrollTop===before};});assert(layout.left>=0&&layout.right<=width+1&&layout.top>=0&&layout.bottom<=height+1);assert(layout.scrolled>0&&layout.independent);
