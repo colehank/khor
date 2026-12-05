@@ -4,7 +4,7 @@ Current implementation: **ListPane delegates its scroll edge to Glisse ScrollAre
 
 ## Upstream-SDK native feedback (2026-12-05)
 
-The user confirms that the same-App published Glisse1.0.2 control also exhibits the refraction problem on their iPhone Safari. The clean standalone `build=minimal102` then reproduces a lattice only in B (DOM refraction); B has no black backing, and A (image) and C (native frosting) are clean. The lattice is reproducible without Khor, in the upstream DOM-refraction path. Black backing remains a separate actual-App integration defect, with its exact cause unresolved. Keep product refraction and material policy unchanged; a per-background alternative has not been approved or applied. See WEBKIT.md for evidence limits.
+The user confirms that the same-App published Glisse1.0.2 control also exhibits the refraction problem on their iPhone Safari. The clean standalone `build=minimal102` then reproduces a lattice only in B (DOM refraction); B has no black backing, and A (image) and C (native frosting) are clean. The lattice is reproducible without Khor, in the upstream DOM-refraction path. Black backing remains a separate actual-App integration defect, with its exact cause unresolved. The owner subsequently rejects per-background switching because conversations mix media and text, favors unified C, and requests WebKit research first. No product policy change is applied in that research turn. WEBKIT.md records the primary issues, pending SVG-filter PRs, recent preview fixes and why none establishes a shipped cure for our grid.
 
 ## Standard ScrollArea integration and official-site comparison (2026-12-05)
 
