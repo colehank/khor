@@ -1,5 +1,8 @@
 [data-session-header]{position:relative;z-index:10}
 [data-session-header] [data-session-identity]{gap:var(--gap-row)}
+/* Match the Back circle by painted diameter, including the external state
+   ring. Only the header grows; tab-strip and terminal faces keep their size. */
+[data-session-header] [data-session-avatar]{width:var(--glass-btn);height:var(--glass-btn);--tab-face:calc(var(--glass-btn) - 2 * (var(--halo-gap) + var(--halo-w)));--kind-mark-tab:var(--kind-mark);--kind-mark-tab-glyph:var(--kind-mark-glyph)}
 .lab-model-summary{display:flex;align-items:baseline;gap:var(--gap-xxs);min-width:0;white-space:nowrap}
 .lab-model-summary>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .lab-model-summary>span:not(:first-child){flex:none}

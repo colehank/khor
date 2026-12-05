@@ -54,7 +54,9 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    if(width===390){
     const back=page.locator('[data-session-header] [data-glass-circle]:visible').first();assert.equal(Math.round((await back.boundingBox()).height),44,'Session back restores the terminal touch geometry');
     const header=page.locator('[data-session-header]:visible');
-    assert.equal(await header.locator('[data-session-header-actions] > button:not([inert])').count(),2,'One shared group contains Panel and New');
+    const avatar=await header.locator('[data-session-avatar] [data-side-face]').evaluate(el=>{const box=el.getBoundingClientRect(),style=getComputedStyle(el),rim=parseFloat(style.getPropertyValue('--halo-gap'))+parseFloat(style.getPropertyValue('--halo-w'));return{diameter:box.width+2*rim,centerY:box.y+box.height/2};});
+    const backBox=await back.boundingBox();assert(Math.abs(avatar.diameter-backBox.width)<1&&Math.abs(avatar.centerY-backBox.y-backBox.height/2)<1,'Avatar and external halo match the Back circle and share its center');
+    assert.equal(await header.locator('[data-session-header-actions] > button:not([inert])').count(),1,'The header has only New; the identity opens content');
     assert(await header.locator('[data-session-identity-seat]').evaluate(el=>!el.classList.contains('lg-glass')&&!el.querySelector('[data-session-glass-decoration]')),'Avatar and title have no capsule material');
     assert(await header.evaluate(el=>el.hasAttribute('data-band-sdk')&&getComputedStyle(el,'::before').content==='none'),'The actual transcript ScrollArea owns the header edge');
     const typography=await editor.evaluate(el=>{const source=el.closest('[data-conversation-composer]'),probe=document.createElement('span');probe.style.cssText='font-size:var(--text-callout);color:var(--muted-foreground)';source.append(probe);const style=getComputedStyle(probe),want={font:style.fontSize,color:style.color};probe.remove();return want;});

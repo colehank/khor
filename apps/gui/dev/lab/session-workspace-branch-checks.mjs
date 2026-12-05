@@ -11,7 +11,7 @@ export async function checkSessionWorkspaceBranches(browser,{port,report,engine,
   await page.goto(`http://127.0.0.1:${port}/app/?scene=claude&machines=1`);
   await page.evaluate(()=>{window.__branchReadCalls=[];const original=window.fetch;window.fetch=async(input,init)=>{const request=new Request(input,init),url=new URL(request.url);if(url.pathname.startsWith('/api/'))window.__branchReadCalls.push({url:url.pathname,body:await request.clone().text()});return original(request);};});
   const input=page.locator('[data-chat-input]');await input.fill('保留会话草稿');
-  await page.locator('[data-session-open-panel]:visible').click();
+  await page.locator('[data-session-identity]:visible').click();
   const side=page.locator('[data-side-workspace]:visible');await side.waitFor();
   const panel=page.locator('[data-content-panel]');
   await panel.locator('.mobile-content-pill [data-deck-band]').click();
