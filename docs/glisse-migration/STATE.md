@@ -1,6 +1,16 @@
 # State — 2026-12-05
 
-Current implementation: **Safari glass keeps its live blurred center on the native compositor**, product `d2635d6d827968bc0bb2743d9911f0e64a15514c` on `feat/glisse-app`. Color classification, hidden-action clipping and resolved rim sampling remain corrected; the whole-face workaround in605bd603b is superseded. Shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or a claim of iPhone/Chrome motion parity.
+Current implementation: **ListPane delegates its scroll edge to Glisse ScrollArea**, on `feat/glisse-app`. The optical renderer remains the native-center/rim version from `d2635d6d827968bc0bb2743d9911f0e64a15514c`, with refraction enabled. Color classification, hidden-action clipping and resolved rim sampling remain corrected; the whole-face workaround in605bd603b is superseded. Shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or a claim of iPhone/Chrome motion parity.
+
+## Standard ScrollArea integration and official-site comparison (2026-12-05)
+
+The user reports that Glisse's own site behaves normally in their Safari. This supersedes the proposed blanket default-off direction: no default refraction change was applied. A same-engine390/DPR3 inspection finds two directly marked IMG backdrops on the official homepage, while Khor's60-item workspace fixture marks one DOM list with681 descendants. These are different input/render paths; the comparison identifies an integration boundary, not a proven iPhone bottleneck.
+
+ListPane already used ScrollArea but omitted `bar`, leaving its unbarred edge wash alongside Khor's legacy mask and blurred header. Give the public bar prop the measured real title depth. The SDK now owns the progressive blur/fade, scrollbar and browser differences. Retain Khor's title measurement, overlap, native scroll ref and pull/search behavior, but skip its second padding/mask/backdrop on these SDK ports. The desktop band must attach to SidebarHeader itself: keeping it on the header's nested child prevents it reaching the content sibling and leaves the list with a zero bar depth. Other document/history band owners remain unchanged.
+
+Verification: the new ownership check and actual-App gate first fail on the old implementation. Direct types and complete unit checks pass. Eight actual-App edge cases cover Chromium/WebKit,390/1280 and light/dark; eight existing search-layout cases cover390/430/760/1280; four isolated Sidebar cases cover resizing, collapse/inert, retained draft/scroll, menus and native-window material. Actual macOS Safari was inspected in a separate owned window and closed afterward. iPhone appearance and gesture smoothness still require physical review; packaged WebKit does not establish native backdrop-filter pixels. The general gates checker still reports the pre-existing deck-flow/helper reachability and postinstall-documentation failures; the new named gate is documented.
+
+Private evidence: `glisse-app-assessment/scrollarea-*` and `official-khor-paths.json`. The stable old-build review and original Lab remain independent. The optical renderer is deliberately unchanged while this scroll-edge correction is reviewed.
 
 ## Safari motion follow-up (2026-12-05)
 

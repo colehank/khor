@@ -207,7 +207,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   }
   const discoverFades = () => {
     const scroller = b.scroller;
-    if (!scroller || head?.dataset.bandMaterial === "glass") { clearFades(); return; }
+    if (!scroller || scroller.hasAttribute('data-glisse-scroll-edges') || head?.dataset.bandMaterial === "glass") { clearFades(); return; }
     const marker = '[data-sticky-head], [data-sticky-body]';
     const branches = marker+', [data-band]';
     const bodies:HTMLElement[] = [];
@@ -259,6 +259,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     size.unobserve(el);
     el.removeAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll');
     if (head) el.style.removeProperty("--band-pad");
+    head?.removeAttribute('data-band-sdk');
     if (owner.get(el) === b) owner.delete(el);
   };
   const find = () => {
@@ -269,7 +270,9 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
       if (b.scroller) release(b.scroller);
       if (found) {
         // Its own top padding, read before the band's is added to it.
-        if (head) found.style.setProperty("--band-pad", getComputedStyle(found).paddingTop);
+        // ScrollArea's public bar prop already supplies its own padding.
+        // Keep the measured depth/overlap, without counting it a second time.
+        if (head && !found.hasAttribute('data-glisse-scroll-edges')) found.style.setProperty("--band-pad", getComputedStyle(found).paddingTop);
         found.setAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll', "");
         size.observe(found);
         owner.set(found, b);
@@ -277,6 +280,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
       b.scroller = found;
       if (head) parent.toggleAttribute("data-band-over", !!found);
     }
+    head?.toggleAttribute('data-band-sdk', !!found?.hasAttribute('data-glisse-scroll-edges'));
     setOverlap(found && locateOverlap ? locateOverlap() : null);
     discoverFades();
     cancelAnimationFrame(frame);

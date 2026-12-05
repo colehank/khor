@@ -2557,6 +2557,9 @@ aside[data-side] {
   transition: opacity var(--dur-180) var(--ease-out);
 }
 [data-band][data-scrolled]::before, [data-sticky-head][data-sticky-held]::before { opacity: 1; }
+/* ScrollArea owns its progressive edge, including WebKit's backdrop path.
+   A second blurred header and outer content mask distort the same rows twice. */
+[data-band][data-band-sdk]::before { content: none; }
 [data-sticky-group]:has(> [data-sticky-body="flush"]) > [data-sticky-head]::before { bottom: 0; }
 :is([data-sticky-surface], [data-sticky-fading]) {
   --sticky-fade-strength: 0;
@@ -2587,7 +2590,7 @@ aside[data-side] {
 [data-band-over] > [data-band-under] {
   margin-top: calc(-1 * var(--band-h));
 }
-[data-band-scroll] {
+[data-band-scroll]:not([data-glisse-scroll-edges]) {
   padding-top: calc(var(--band-h) + var(--band-pad));
   scroll-padding-top: var(--band-h);
 }

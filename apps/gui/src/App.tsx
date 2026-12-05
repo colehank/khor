@@ -3713,7 +3713,7 @@ export default function App() {
           <AppSidebar pane={listPane} hidden={dial} listRef={seats.setList}
             list={morePage !== null && !dial ? moreList : undefined}
             header={
-            <div ref={band} data-band data-wide-band className="flex flex-none flex-col">
+            <div className="flex flex-none flex-col">
               {(
                 <div
                   data-wide-top

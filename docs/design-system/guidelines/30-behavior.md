@@ -1305,6 +1305,8 @@ HIG修订的`glisse-hierarchy`门在隔离的真实前端App检查：辅助操�
 
 取消搜索保留进入前的阅读位置：ListPane拥有真实ScrollArea视口，标题通过React上下文保存／恢复，门户不另找DOM滚动条。`search-layout`追加实际滚动后搜到零结果再取消的检查，旧fddc9ca63在三档Chromium先红；恢复仅写回原视口，焦点不使页面跳动。
 
+ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责滚动边缘。Khor 标题测量保留高度与布局连接，不再给这些视口补第二层 mask、标题模糊或顶部内边距；非 SDK 文档保持原所有者。桌面 SidebarHeader 与内容为兄弟节点，标题控制器连接到 SDK Header 本体。`sticky-fade` 的 SDK 单一所有者检查先红；`glisse-scroll-area` 在完整前端 Lab 检查 Chromium／WebKit、宽窄及浅深主题的实际 bar、无额外染色带、单份内边距和搜索取消后的阅读位置。自动化不替代 iPhone 的原生合成及滑动验收。
+
 
 ### 菜单按局部控件组展开（2026-12-05，复核修订）
 
