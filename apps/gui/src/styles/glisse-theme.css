@@ -69,8 +69,8 @@
 [data-band]:has(.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
-.khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
-.khor-glisse-menu>.lg-menu-card[data-side=top]{top:auto;bottom:var(--menu-sdk-up,0)}
+.khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto;width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.khor-glisse-menu[data-menu-side=top]>.lg-menu-card{top:auto;bottom:var(--menu-sdk-up,0)}
 .khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
 /* Menus use the existing denser semantic tint: content underneath must not be
    confused with a menu label. Floating control glass keeps its balanced tint. */

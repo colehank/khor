@@ -42,8 +42,13 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  for(const dock of document.querySelectorAll<HTMLElement>('[data-float-nav]')){
   if(dock.getClientRects().length&&!dock.contains(trigger)&&!dock.closest('[data-screen-under],[inert]'))bottom=Math.min(bottom,dock.getBoundingClientRect().top-edge);
  }
- const above=at.bottom-top-safe.top,below=bottom-at.top,wanted=content?.offsetHeight??0;
- const direction=side??(below<wanted&&above>below?'top':'bottom');
+ const above=at.bottom-top-safe.top,below=bottom-at.top;
+ const wanted=content?Math.max(content.offsetHeight,content.querySelector<HTMLElement>('.lg-menu-content')?.scrollHeight??0):0;
+ // A requested side is a preference, not permission to shrink a header menu
+ // to one row. Measure natural content, even after a previous height cap.
+ let direction=side??(below<wanted&&above>below?'top':'bottom');
+ if(direction==='top'&&above<wanted&&below>above)direction='bottom';
+ else if(direction==='bottom'&&below<wanted&&above>below)direction='top';
  const blockRoom=!content?Math.max(above,below):direction==='top'?above:direction==='bottom'?below:height-safe.top-safe.bottom;
  const shift=direction==='top'?Math.max(0,at.bottom-bottom):Math.max(0,top+safe.top-at.top);
  const inline=held==='center'?at.left+(at.width-desired)/2:(held==='end')!==rtl?at.right-desired:at.left;

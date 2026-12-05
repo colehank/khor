@@ -37,18 +37,22 @@ export async function checkDestinationSegments(page,origin){
   await page.locator('[data-side-open]'+live).first().click();
   const group=page.locator('[data-machine-verbs]'+live);await group.waitFor();await sdk(group);
   const original=await group.elementHandle(),before=await group.boundingBox();
-  const sessions=group.locator('[data-verb=sessions]'),files=group.locator('[data-verb=browse-files]'),browser=group.locator('[data-verb=borrow-web]');
-  assert.equal(await group.locator('button[aria-checked=true]').count(),0,'Overview has no selected destination');
+  const metrics=group.locator('[data-verb=metrics]'),sessions=group.locator('[data-verb=sessions]'),files=group.locator('[data-verb=browse-files]'),browser=group.locator('[data-verb=borrow-web]');
+  assert.equal(await group.locator('button[role=radio]').count(),4,'Metrics, Sessions, Files and Browser are explicit destinations');
+  assert.equal(await metrics.getAttribute('aria-checked'),'true','Opening a machine defaults to Metrics');
+  await metrics.click();assert.equal(await group.locator('button[aria-checked=true]').count(),1,'Metrics cannot be deselected');
   await sessions.click();assert.equal(await sessions.getAttribute('aria-checked'),'true');
   assert.equal(await page.locator('[data-verb=new-session-on]'+live).count(),1,'New Session remains an independent action');
   const after=await group.boundingBox();assert(Math.abs(before.x-after.x)<1&&before.width===after.width,'New Session does not shift the destination seats');
-  await sessions.focus();await page.keyboard.press('Home');assert.equal(await sessions.getAttribute('aria-checked'),'true','Home does not toggle the current view off');
+  await sessions.focus();await page.keyboard.press('Home');assert.equal(await metrics.getAttribute('aria-checked'),'true','Home selects Metrics');
   await hold(page,group,sessions,files);assert.equal(await files.getAttribute('aria-checked'),'true','SDK drag selects Files');
-  await files.click();assert.equal(await group.locator('button[aria-checked=true]').count(),0,'Clicking the active destination returns to overview');
+  await files.click();assert.equal(await files.getAttribute('aria-checked'),'true','Clicking the active destination retains it');
   await sessions.click();await sessions.focus();await page.keyboard.press('End');assert.equal(await browser.getAttribute('aria-checked'),'true');
   await page.keyboard.press('ArrowLeft');assert.equal(await files.getAttribute('aria-checked'),'true');
   assert(await original.evaluate(el=>el.isConnected),'Destination SDK controller survives body changes');
   await sdk(group);
+  const machines=page.locator('[data-side-open]'+live);
+  if(await machines.count()>1){await machines.nth(1).click();await page.waitForFunction(()=>document.querySelector('[data-machine-verbs] button[data-verb=metrics][aria-checked=true]'));}
 
   await page.goto(origin+'/?scene=workspaces&theme=dark');await page.locator('[data-ws-row]'+live).first().click();
   const destinations=page.locator('[data-workspace-destinations]'+live);await destinations.waitFor();await sdk(destinations);
@@ -61,5 +65,10 @@ export async function checkDestinationSegments(page,origin){
   await active('sessions').focus();await page.keyboard.press('Home');assert.equal(await active('files').getAttribute('aria-checked'),'true');
   const unchanged=await destinations.boundingBox();assert(Math.abs(unchanged.x-alignment.left)<1&&Math.abs(unchanged.x+unchanged.width-alignment.right)<1,'Destination seats keep their span as the page changes');
   await sdk(destinations);
-  return{machine:true,workspace:true,heldSdkLens:true,keyboard:true,reselectOverview:true,geometry:true};
+  await page.getByText('package.json',{exact:true}).click();await page.locator('[data-file-more]'+live).click();
+  const menu=page.locator('[data-file-more-menu]'+live);await menu.waitFor();
+  const actions=await menu.evaluate(el=>{const c=el.querySelector('.lg-menu-content'),r=el.getBoundingClientRect();return{h:c.clientHeight,natural:c.scrollHeight,side:el.parentElement.dataset.menuSide,rows:[...c.querySelectorAll('.lg-menu-item')].map(row=>{const b=row.getBoundingClientRect();return b.top>=r.top&&b.bottom<=r.bottom&&row.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));})};});
+  assert(actions.h>=actions.natural&&actions.rows.every(Boolean),'Top file menu shows every action with a real hit target');assert.equal(actions.side,'bottom','Preferred top flips when the header has no room');
+  await page.keyboard.press('Escape');
+  return{machine:true,workspace:true,heldSdkLens:true,keyboard:true,metricsDefault:true,alwaysSelected:true,geometry:true,headerFileMenu:true};
 }

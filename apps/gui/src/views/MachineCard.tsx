@@ -25,7 +25,7 @@ import { DIAL_CARD_SIZE, DIAL_CARD_STROKE, hugRatio } from "@/components/Face";
    ended is this card reading them. */
 import { AxisLabel, PlotSettings } from "@/components/PlotControls";
 import { PLOT, dotRadius, dotSpan, everyRowHas, labelSeat, tickFractions, usePlotBox, xTickY } from "@/lib/plot";
-import { IconBack, IconBrowser, IconChevronDown, IconChevronUp, IconFiles, IconPlus, IconSessions } from "@/components/icons";
+import { IconBack, IconBrowser, IconChevronDown, IconChevronUp, IconFiles, IconPlus, IconPulse, IconSessions } from "@/components/icons";
 import { GlassCircle } from "@/components/Glass";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNarrow } from "@/hooks/use-narrow";
@@ -811,12 +811,13 @@ function Strip({ row, rows, sayModel }: { row: DeviceRow; rows: DeviceRow[]; say
 
 /** Fixed machine-body destinations use the complete SDK SegmentedControl:
  * its press, drag, selection lens and keyboard stay with that one owner.
- * Selecting the current destination again returns to the dashboard. New
+ * Metrics is the default; activating a selected destination keeps it. New
  * Session and VS Code are independent actions, outside the choices. */
 export function MachineVerbs({
   row,
   onNewSession,
   code,
+  onMetrics,
   sessionsOn,
   onSessions,
   filesOn,
@@ -836,10 +837,11 @@ export function MachineVerbs({
       in the narrow head on the other, and a remount across the breakpoint
       would drop the window's handle. */
   code?: CodeWindow;
+  onMetrics: () => void;
   /** **会话 and 文件 are switches of this page's body** (the redesign,
       2026-10-02): pressed, the body is this machine's sessions, or its
       files in place (`MachineFiles` — the owner: 「文件按钮点击后，不要跳转
-      到工作区」); pressed again, the dashboard. The shell keeps them
+      到工作区」). The shell keeps Metrics, Sessions, Files and Browser
       exclusive. Opening a new session here is the independent ＋ action
       shown while sessions are the body. */
   sessionsOn: boolean;
@@ -851,17 +853,18 @@ export function MachineVerbs({
   onWeb: () => void;
 }) {
   const verbs = [
+    {key:'metrics',label:gui.machine_metrics,icon:<IconPulse/>,run:onMetrics},
     {key:'sessions',label:gui.machine_sessions,icon:<IconSessions/>,run:onSessions},
     {key:'browse-files',label:gui.browse_files,icon:<IconFiles/>,run:onFiles},
     ...(pagesHere?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
   ];
-  const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':null;
+  const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':'metrics';
   const choose=(key:string)=>verbs.find(verb=>verb.key===key)?.run();
   // The fixed choices, their held lens and every transition belong to one
   // SDK SegmentedControl. New Session and VS Code are separate actions.
   return <div data-machine-head-buttons className="relative flex flex-none items-center gap-in">
     {sessionsOn&&row.hosts&&<GlassCircle size="head" data-verb="new-session-on" aria-label={gui.open_term_on_ask} onClick={()=>onNewSession(row)}><IconPlus/></GlassCircle>}
-    <SegmentedControl label={gui.nav} value={active} onChange={choose} onReselect={choose} appearance="glass"
+    <SegmentedControl label={gui.nav} value={active} onChange={choose} appearance="glass"
       mark={{'data-machine-verbs':true}} options={verbs.map(verb=>({...verb,mark:{'data-verb':verb.key,'data-on':verb.key===active?'true':undefined}}))}/>
     {code?.offered&&<CodeButton code={code} mark={{'data-verb':'code'}} className="flex-none"/>}
   </div>;

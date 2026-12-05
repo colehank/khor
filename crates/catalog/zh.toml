@@ -3434,6 +3434,7 @@ term-history = "缓存行数"
 term-history-note = "约 {0} MB 每个终端"
 # A machine's page: its sessions instead of its dashboard.
 machine-sessions = "这台机器上的会话"
+machine-metrics = "指标"
 # Pull to refresh on a list.
 pull-to-sync = "下拉同步"
 release-to-sync = "松开同步"

@@ -2268,14 +2268,15 @@ export default function App() {
       <MachineVerbs
         row={openDevice}
         code={machineCode}
+        onMetrics={() => setMachineBody("dashboard")}
         sessionsOn={machineBody === "sessions"}
-        onSessions={() => setMachineBody((b) => (b === "sessions" ? "dashboard" : "sessions"))}
+        onSessions={() => setMachineBody("sessions")}
         filesOn={machineBody === "files"}
-        onFiles={() => setMachineBody((b) => (b === "files" ? "dashboard" : "files"))}
+        onFiles={() => setMachineBody("files")}
         // 浏览 in place (round 14): the third switch, exclusive with the
         // other two. ⚠️ 墓碑: it opened a new tab on the 浏览 landing.
         webOn={machineBody === "web"}
-        onWeb={() => setMachineBody((b) => (b === "web" ? "dashboard" : "web"))}
+        onWeb={() => setMachineBody("web")}
         // The sessions pane's own wizard, opened with this machine picked
         // (2026-09-06:「会话是对应会话页的新建 session」).
         onNewSession={(row) => openNewSession(row.name)}

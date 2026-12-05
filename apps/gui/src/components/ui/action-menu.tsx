@@ -1,5 +1,5 @@
 import {Menu,type MenuEntry as SdkEntry} from 'glisse';
-import {cloneElement,useCallback,useLayoutEffect,useRef,useState,type CSSProperties,type HTMLAttributes,type ReactElement,type ReactNode} from 'react';
+import {cloneElement,useCallback,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type HTMLAttributes,type ReactElement,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {IconBack,IconCheck,IconChevronRight} from '@/components/icons';
 import {gui} from '@/gen/catalog';
@@ -91,7 +91,8 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const parentFocus=useRef<number[]>([]),restoreFocus=useRef<number|null>(null);
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
   const container=useOverlayPortalContainer();
-  const {placement,refresh}=useMenuPlacement(source,open,align,side,card);
+  const measured=useMemo(()=>({current:surface}),[surface]);
+  const {placement,refresh}=useMenuPlacement(source,open,align,side,measured);
   const back=()=>{restoreFocus.current=parentFocus.current.pop()??null;setPage(old=>old.slice(0,-1));};
   const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,back:true,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;
   const visibleRef=useRef(visible);visibleRef.current=visible;
@@ -119,6 +120,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     if(!button)return;button.tabIndex=-1;button.setAttribute('aria-hidden','true');
     const sync=()=>{
       const next=element.querySelector<HTMLDivElement>(':scope > .lg-menu-card');
+      const fresh=next!==card.current;
       card.current=next;setSurface(old=>old===next?old:next);assignRef(contentRef,next);
       if(next){
         for(const [key,value] of Object.entries(contentProps??{}))if(!key.startsWith('on')&&key!=='className'&&key!=='style'&&value!==undefined)next.setAttribute(key,String(value));
@@ -126,6 +128,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
         next.className=cn('lg-menu-card',contentProps?.className);
         Object.assign(next.style,contentProps?.style);
         decorateMenu(next,visibleRef.current);
+        if(fresh)refresh();
         if(next.dataset.phase==='open'){opened.current=true;starting.current=false;}
         if(next.dataset.phase==='leaving'&&opened.current)done();
       }else if(opened.current){setPresent(false);setPage([]);parentFocus.current=[];restoreFocus.current=null;opened.current=false;starting.current=false;}
@@ -140,7 +143,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     };
     document.addEventListener('pointerdown',away,true);
     return()=>{watch.disconnect();document.removeEventListener('pointerdown',away,true);assignRef(contentRef,null);};
-  },[element,contentRef,contentProps,done]);
+  },[element,contentRef,contentProps,done,refresh]);
   useLayoutEffect(()=>{if(card.current)decorateMenu(card.current,visible);},[visible]);
   useLayoutEffect(()=>{
     const menu=card.current;if(!menu)return;
@@ -151,7 +154,8 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     menu.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
     const plate=menu.querySelector<HTMLElement>('.lg-menu-plate');
     for(const property of ['width','height','transform'])plate?.style.removeProperty(property);
-  },[items,page]);
+    refresh();
+  },[items,page,refresh]);
   useLayoutEffect(()=>{
     if(!card.current||(!page.length&&restoreFocus.current===null))return;
     const target=restoreFocus.current===null?'.lg-menu-item:not(:disabled):not([data-menu-back])':`.lg-menu-item[data-index="${restoreFocus.current}"]`;
@@ -175,6 +179,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   };
   return <>{sourceTrigger}{present&&at&&createPortal(<Menu ref={bind} aria-label={label}
     data-khor-glisse data-glisse-component="menu" data-sdk-menu-anchor
+    data-menu-side={placement.side}
     className="khor-glisse-menu" align={placement.align==='start'?'start':'end'}
     style={{position:'fixed',left:at.left,top:at.top,width:at.width,height:at.height,...placement.style,...(width?{'--menu-width':width}:{}),direction:source.current?getComputedStyle(source.current).direction:undefined} as CSSProperties}
     icon={original.icon??null}

@@ -1,4 +1,4 @@
-import {useRef,type ReactNode} from "react";
+import type {ReactNode} from "react";
 import { RadioGroup, SegmentedControl as GlisseSegmentedControl } from "glisse";
 
 import { useCoarse } from "@/hooks/use-coarse";
@@ -15,19 +15,16 @@ export type Segment<K extends string = string> = {
   mark?: Record<string, string | boolean | undefined>;
 };
 
-export function SegmentedControl<K extends string>({ label, value, options, onChange, onReselect, mark, className, appearance = "standard" }: {
+export function SegmentedControl<K extends string>({ label, value, options, onChange, mark, className, appearance = "standard" }: {
   label: string;
   value: K | null;
   options: Segment<K>[];
   onChange: (key: K) => void;
-  /** A page switch can return to its overview when selected again. */
-  onReselect?: (key: K) => void;
   mark?: Record<string, string | boolean | undefined>;
   className?: string;
   appearance?: "standard" | "glass";
 }) {
   const coarse = useCoarse();
-  const clicked=useRef(false);
   const icons=options.length>0&&options.every(option=>option.icon!=null);
   const items = options.map(option => ({ value: option.key, disabled: option.disabled,
     label: <span data-segment={option.key} data-on={option.key === value} title={option.title}
@@ -47,9 +44,7 @@ export function SegmentedControl<K extends string>({ label, value, options, onCh
     "aria-label": label, "data-segmented": "", "data-khor-glisse": "", "data-appearance": appearance,
     "data-icon-segments":icons||undefined,
     ...mark, value, items,
-    onClickCapture:()=>{clicked.current=true;},
-    onKeyDownCapture:()=>{clicked.current=false;},
-    onValueChange: (next: string) => { const reselect=clicked.current;clicked.current=false;if (next !== value) { feel("selection"); onChange(next as K); } else if(reselect)onReselect?.(next as K); },
+    onValueChange: (next: string) => { if (next !== value) { feel("selection"); onChange(next as K); } },
     className: cn("khor-glisse-control max-w-full min-w-0", className),
   };
   // The SDK segmented lens has no disabled-item API. Its native RadioGroup
