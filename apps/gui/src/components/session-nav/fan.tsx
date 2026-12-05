@@ -27,7 +27,7 @@ function TitleWords({text}:{text:string}){
   return <>{words.map((word,i)=>/\p{Script=Han}/u.test(word)?<span data-fan-word key={i}>{word}</span>:word)}</>;
 }
 /** A fresh layer owns one continuous cyclic position per contact. */
-export function FanLayer({faces,state,frame,phase,duration,create=true,overComposer=false}:{faces:TabFace[];state:FanState;frame:Frame;phase:string;duration:number;create?:boolean;overComposer?:boolean}){
+export function FanLayer({faces,state,frame,phase,duration,backdrop,create=true,overComposer=false}:{faces:TabFace[];state:FanState;frame:Frame;phase:string;duration:number;backdrop:Pick<Frame,'left'|'top'|'width'|'height'>&{clipPath:string};create?:boolean;overComposer?:boolean}){
   const {pullDown=false}=frame;
   const lastDirection=useRef(0);if(state.direction)lastDirection.current=state.direction;
   const closing=phase==='settling'||phase==='fading';
@@ -44,8 +44,9 @@ export function FanLayer({faces,state,frame,phase,duration,create=true,overCompo
   // Reflect the complete drawing, including the liquid handoff. Keep the far
   // action parked just above the composer even when the viewport has extra room.
   const bottomInset=Math.max(0,frame.target.y-frame.gap-frame.touch*.1);
-  return createPortal(<div data-deck-selector data-lab-left-fan data-over-composer={overComposer||undefined} data-fan-placement={frame.placement} data-fan-slots={frame.slots} data-fan-phase={phase} data-fan-lane={state.lane??undefined} data-fan-cancel={state.cancelArmed||undefined} data-fan-selected={candidate?.id} data-fan-position={position} data-fan-total={state.ids.length} data-fan-intent={motion.control.intent} data-fan-progress={motion.control.progress} data-fan-direction={state.direction} data-fan-tier={state.tier} data-fan-interval={state.interval} data-fan-pulse={state.pulse} data-fan-cursor={steering} data-fan-angle={Math.atan2(state.origin.y-state.point.y,state.origin.x-state.point.x)*180/Math.PI} data-fan-radius={Math.hypot(state.point.x-state.origin.x,state.point.y-state.origin.y)} data-compact={frame.compact||undefined} className="lab-thumb-fan" style={{left:frame.left,top:frame.top,width:frame.width,height:frame.height}}>
-    <div className="deck-selector-dimmer"/>
+  return createPortal(<>
+    <div data-session-selector-backdrop aria-hidden="true" className="session-selector-backdrop" style={backdrop}/>
+    <div data-deck-selector data-lab-left-fan data-over-composer={overComposer||undefined} data-fan-placement={frame.placement} data-fan-slots={frame.slots} data-fan-phase={phase} data-fan-lane={state.lane??undefined} data-fan-cancel={state.cancelArmed||undefined} data-fan-selected={candidate?.id} data-fan-position={position} data-fan-total={state.ids.length} data-fan-intent={motion.control.intent} data-fan-progress={motion.control.progress} data-fan-direction={state.direction} data-fan-tier={state.tier} data-fan-interval={state.interval} data-fan-pulse={state.pulse} data-fan-cursor={steering} data-fan-angle={Math.atan2(state.origin.y-state.point.y,state.origin.x-state.point.x)*180/Math.PI} data-fan-radius={Math.hypot(state.point.x-state.origin.x,state.point.y-state.origin.y)} data-compact={frame.compact||undefined} className="lab-thumb-fan" style={{left:frame.left,top:frame.top,width:frame.width,height:frame.height}}>
     <div className="absolute inset-0" data-fan-pull-down={pullDown||undefined}
       style={pullDown?{transform:`translateY(${bottomInset}px) scaleY(-1)`}:undefined}>
       <div className="lab-fan-identities" data-dimmed={motion.control.progress>0||undefined} style={{opacity:1-.7*motion.control.progress}} aria-hidden="true">
@@ -64,5 +65,5 @@ export function FanLayer({faces,state,frame,phase,duration,create=true,overCompo
       <FanActions motion={motion} create={create} pullDown={pullDown}/>
       {hint&&(!pullDown||frame.slots>1)&&<span data-lab-fan-hint className="lab-fan-cancel-hint" style={{left:frame.width/2,top:Math.max(frame.gap,frame.height-frame.touch*.5)}} aria-hidden="true"><span>{hint}</span></span>}
     </div>
-  </div>,document.body);
+  </div></>,document.body);
 }

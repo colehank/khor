@@ -22,7 +22,15 @@ function PillExplore({band,faces,state,origin,reach,create,fromHeader}:Props){
     const bottom=fromHeader?Math.min(visibleBottom,Math.max(composerTop,top+5*touch)):rect.top;
     const frame=fanFrame({left,top,width,height:Math.max(0,bottom-top),touch,gap,
       originX:origin-left,originY:(fromHeader?bottom:rect.y+rect.height/2)-top,placement:'bottom',pullDown:fromHeader});
-    return {...frame,overComposer:fromHeader&&bottom>composerTop+1};
+    const backdropTop=Math.max(host.top,viewport?.offsetTop??0),height=Math.max(0,visibleBottom-backdropTop);
+    // The held pill stays in its original DOM and keeps pointer capture. Cut
+    // its real capsule out of the blur instead of moving or cloning it.
+    const pill=trigger.closest<HTMLElement>('[data-deck-pill]')??trigger,source=pill.getBoundingClientRect();
+    const radius=Math.min(source.width/2,source.height/2,parseFloat(getComputedStyle(pill).borderTopLeftRadius)||0);
+    const x=source.left-left,y=source.top-backdropTop,right=x+source.width,bottomEdge=y+source.height,r=radius;
+    const hole=`M ${x+r} ${y} H ${right-r} A ${r} ${r} 0 0 1 ${right} ${y+r} V ${bottomEdge-r} A ${r} ${r} 0 0 1 ${right-r} ${bottomEdge} H ${x+r} A ${r} ${r} 0 0 1 ${x} ${bottomEdge-r} V ${y+r} A ${r} ${r} 0 0 1 ${x+r} ${y} Z`;
+    return {...frame,overComposer:fromHeader&&bottom>composerTop+1,
+      backdrop:{left,top:backdropTop,width,height,clipPath:`path(evenodd, "M 0 0 H ${width} V ${height} H 0 Z ${hole}")`}};
   };
   const [frame,setFrame]=useState(measure);
   useLayoutEffect(()=>{
@@ -47,7 +55,7 @@ function PillExplore({band,faces,state,origin,reach,create,fromHeader}:Props){
   const start={x:frame.originX,y:frame.originY};
   const action=state.intent==='new'?'new':state.overview?'overview':'fan';
   const fan:FanState={phase:action,lane:state.intent==='handoff'?'handoff':action,held:true,origin:start,point:{x:start.x+state.dx,y:start.y+state.dy},ids:faces.map(f=>f.id),hot:state.preview,position:state.position,target:state.target,armed:state.overview,cancelArmed:state.intent==='keep',direction:state.direction,tier:state.tier,interval:state.interval,pulse:state.pulse,deflection:Math.max(-1,Math.min(1,state.dx/reach)),cursor:state.cursor,acquired:true,opened:state.opened,intent:state.intent};
-  return <FanLayer overComposer={frame.overComposer} faces={faces} state={fan} frame={frame} phase={fan.phase} create={create} duration={cssTimeMs(getComputedStyle(band.current!).getPropertyValue('--dur-120'))}/>;
+  return <FanLayer backdrop={frame.backdrop} overComposer={frame.overComposer} faces={faces} state={fan} frame={frame} phase={fan.phase} create={create} duration={cssTimeMs(getComputedStyle(band.current!).getPropertyValue('--dur-120'))}/>;
 }
 export function DeckExplore(props:Props){
   const screen=props.band.current&&exploreHost(props.band.current);

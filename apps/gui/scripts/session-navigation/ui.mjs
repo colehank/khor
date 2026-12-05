@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright-core';
+import {checkFanBackdrop} from "./backdrop.mjs";
 const base=process.env.LAYOUT_LAB_URL??'http://localhost:23805',shots=process.env.SESSION_NAV_EVIDENCE??'/Volumes/disk0/Khor/caches/session-production-proof/fan';
 mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:process.env.PW_HEADLESS==='1'});let page;
@@ -36,7 +37,7 @@ try{
   assert(field.width>cap.width*.85 && field.y+field.height<=plus.y+1,'The writing row spans the composer above its controls');
   await page.locator('[data-composer-text]').fill('这是一段换行后仍应独占完整文字空间的草稿。\n第二行继续输入。');
   await page.locator('[data-lab-compose-expanded]').waitFor();
-  const expanded=await page.locator('[data-chat-box]').boundingBox(),text=await page.locator('[data-composer-text]').boundingBox(),avatar=await identity.boundingBox(),send=await page.locator('[data-chat-send]').boundingBox(),picker=await model.boundingBox();
+  const expanded=await page.locator('[data-chat-box]').boundingBox(),text=await page.locator('[data-composer-text]').boundingBox(),avatar=await identity.boundingBox(),send=await page.locator('[data-chat-send]:not([inert]):visible').boundingBox(),picker=await model.boundingBox();
   const controlsTop=(await page.locator('[data-composer-actions]').boundingBox()).y;
   assert(text.y+text.height<=controlsTop+1&&text.width>expanded.width*.85,'Full-width text above controls');
   assert(picker.x+picker.width<=send.x+1&&send.x+send.width<=expanded.x+expanded.width,'Model precedes Send inside the composer');
@@ -85,6 +86,7 @@ try{
  const hold=async()=>{
   const a=await identity().boundingBox(),point={x:a.x+a.width/2,y:a.y+a.height/2};
   await page.mouse.move(point.x,point.y);await page.mouse.down();await fan().waitFor();
+  await checkFanBackdrop(page);
   const held=await identity().boundingBox();
   assert.deepEqual(held,a,'Previewing leaves the identity anchored');
   assert.equal(await fan().getAttribute('data-fan-selected'),await selected(),'A hold starts on the opened session');

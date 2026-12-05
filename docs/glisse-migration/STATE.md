@@ -1,6 +1,14 @@
 # State — 2026-12-05
 
+**Local-only review, requested2026-12-05:** the owner withdrew public Lab forwarding. The Aliyun proxy, both reverse SSH forwards and their reconnect supervisor are stopped and verified closed. Prior Turing forwarding was already withdrawn. Keep previews on loopback; do not restart forwarding or public deployment from historical instructions or receipts.
+
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
+
+## Held session backdrop (2026-12-05)
+
+The owner's IMG_5850 report requires direct blur without a dim-first phase, full GUI backdrop coverage including the composer and top background, and a clear held source pill. Separate the untinted native blur from the candidate fade/geometry and measure the whole visible session. Clip out the original pill's actual rounded bounds without moving or cloning its DOM; keep the existing arc, pointer capture and cancellation owners. Reduced transparency retains its solid fallback. No refraction, screenshot or background repaint path is added.
+
+The old tinted gradient and the intermediate uncut blur each fail the focused regression before their fixes. `session-navigation/backdrop.mjs` checks immediate untinted/unanimated blur, viewport coverage and the clear rounded source capsule. The existing navigation UI fixture now targets the non-inert send button, rather than a transient SDK press duplicate. Verification passes: direct types, navigation engine/state/geometry checks, all45 real-App navigation UI checks (including long drafts, short/landscape layouts and cancellation), and eight focused Chromium/WebKit GUI/terminal light/dark checks of immediate blur, full viewport coverage and the rounded clear pill. Local evidence is in the session-backdrop directory; native iPhone appearance remains a user review item. All Lab forwarding remains stopped.
 
 ## Unified C implementation (2026-12-05)
 
