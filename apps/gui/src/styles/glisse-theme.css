@@ -10,6 +10,7 @@
   --lg-destructive: var(--glass-control-destructive);
   --lg-ring: var(--ring);
   --lg-press-stretch: normal;
+  --lg-control-pad: calc(var(--gap-row) + var(--gap-xxs) / 2);
 }
 
 /* Khor owns layout geometry. This bounded adapter preserves its existing
@@ -81,7 +82,10 @@
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{min-height:var(--menu-item);padding:0 var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon{width:var(--icon-mark);height:var(--icon-mark)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon>svg{width:100%;height:100%}
-:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-plate{border-radius:calc(var(--menu-r) - var(--menu-inset))}
+/* Sliding a plate between unequal-height rows briefly extends the scroll
+   bounds: scrollbars appear, narrow the rows and move the pointer's target.
+   Native-style hover changes location immediately; keep only its light fade. */
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-plate{border-radius:calc(var(--menu-r) - var(--menu-inset));transition:opacity var(--dur-120) var(--ease-out)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-separator{margin:var(--gap-xxs) var(--gap-row)}
 .lg-menu-card[data-menu-superseded][data-phase],[data-menu-expanded] .lg-menu-card[data-menu-superseded],.anchored-menu[data-menu-superseded]{visibility:hidden;pointer-events:none}
 /* The pinned SDK paints inline trigger opacity through its exit spring. A
@@ -133,7 +137,7 @@
 [data-search-tokens]{scrollbar-width:none}
 [data-search-tokens]::-webkit-scrollbar{display:none}
 /* Fields in the content layer use its stable control scale. */
-.lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]){--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);max-width:none;min-width:0}
+.lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]),[data-choice-multiline]{--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);max-width:none;min-width:0}
 .lg-combobox:has([data-khor-combobox]){max-width:none;min-width:0}
 .lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
 .lg-input:has(>[data-khor-field][data-field-size=lg]),.lg-select:has(>[data-khor-field][data-field-size=lg]){--lg-control-size:var(--ctl-lg)}
@@ -150,5 +154,5 @@
   .lg-button[data-khor-button][data-compact-primary]::before{content:"";position:absolute;left:50%;top:50%;width:max(100%,var(--touch));height:var(--touch);translate:-50% -50%}
   .khor-button[data-popup-trigger]{min-height:var(--touch)}
   :is(.lg-dialog-actions,[data-slot=dialog-footer]) [data-khor-action]{min-height:var(--touch)}
-  .lg-input:has(>[data-khor-field][data-field-size]),.lg-select:has(>[data-khor-field][data-field-size]){--lg-control-size:var(--touch)}
+  .lg-input:has(>[data-khor-field][data-field-size]),.lg-select:has(>[data-khor-field][data-field-size]),[data-choice-multiline]{--lg-control-size:var(--touch)}
 }

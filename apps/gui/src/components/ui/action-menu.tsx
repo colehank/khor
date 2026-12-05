@@ -19,7 +19,7 @@ export type ActionMenuItem={
 };
 export type ActionMenuEntry=ActionMenuItem|'separator';
 
-/** Glisse owns rows, highlight travel, keyboard, lifecycle and dismissal. This
+/** Glisse owns rows, highlight, keyboard, lifecycle and dismissal. This
  * adapter supplies only the contracts absent from 1.0.2: checked metadata,
  * persistent choices and nested pages. No parallel menu surface/controller. */
 export function sdkMenuItems(items:ActionMenuEntry[]):SdkEntry[]{

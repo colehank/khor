@@ -189,10 +189,12 @@ function RichChoiceField({
     </button>);
   return <PopoverPrimitive.Root open={open} onOpenChange={setOpen}><div data-choice-field className="choice-field">
   <PopoverPrimitive.Anchor asChild><div className="choice-input">
-   {multiline ? <Glass data-khor-glisse="" className="khor-glisse-control flex w-full min-w-0 items-start gap-in px-in py-in" style={{borderRadius:"var(--radius-sm)"}}>
-     {icon && <span aria-hidden="true" className="flex-none">{icon}</span>}
+   {multiline ? <Glass data-khor-glisse="" data-choice-multiline className="khor-glisse-control choice-multiline" onMouseDown={event=>{
+     if(event.target!==field.current){event.preventDefault();field.current?.focus();}
+   }}>
+     {icon && <span aria-hidden="true" className="choice-field-icon">{icon}</span>}
      <textarea {...fieldProps} ref={el => {field.current=el;}} rows={1}
-       className="choice-textarea w-full min-w-0 resize-none border-0 bg-transparent p-0 text-body text-foreground placeholder:text-tertiary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring" />
+       className="choice-textarea w-full min-w-0 resize-none border-0 bg-transparent text-body text-foreground placeholder:text-tertiary outline-none" />
    </Glass> : <Input {...fieldProps} icon={icon} ref={el => {field.current=el;}} /> }
   </div></PopoverPrimitive.Anchor>
   {open && <PopoverPrimitive.Portal container={container}><PopoverPrimitive.Content align="start" sideOffset={4} onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()} onFocusOutside={e => e.preventDefault()} onPointerDownOutside={e => {

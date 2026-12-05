@@ -20,6 +20,8 @@ ContentScope’s workspace/browser segmented branch now uses shared SDK Segmente
 
 ## Explicit limits and native cases
 
+The launch-command multiline editor uses native textarea on one SDK Glass, sharing the ordinary Input's material variables, inset, single-line height and corner radius. It expands only for additional lines, retaining its native editor and literal/IME/selection behavior. Glisse1.0.2 has no Textarea component; this is an explicit composite, not a claimed SDK field. The focused actual-App field/hover check confirms geometry/material parity and grow/shrink without remounting.
+
 - Button asChild/inline-link compositions retain their native element; they are not styled to impersonate a Glisse push button.
 - No active common Input caller supplies native numeric size; its old type remains accepted for native-prop spreads, while actual control geometry uses SDK sizes. Width belongs to layout.
 - SDK per-item attributes are not public. SegmentedControl option marks are on label spans, which the SDK copies into aria-hidden lens layers. Interaction checks scope to the actual radio; do not count raw marker copies.
