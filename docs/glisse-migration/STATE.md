@@ -10,6 +10,8 @@ Current implementation: **unified C native frosting**, on `feat/glisse-app`. The
 
 ## Conversation header and writing hierarchy (2026-12-06)
 
+Visual feedback supersedes the equal-size composer treatment below: permission/model/effort now use callout type (mobile14px) and a caption-sized permission glyph (12px), keeping44px hit targets. The earlier gray used the glass's86% secondary ink and read almost like body text. Capture page secondary ink before entering the material and apply it only to composer setting triggers, including their reasoning label; dark mode now uses the normal62% secondary gray. Direct types and a focused actual390px Chromium check verify matching14px labels, page-secondary color,12px glyph and retained target sizes. Evidence: `composer-quiet-smaller.json` and its screenshot. HMR25000 updates immediately; no broad verification was repeated for this visual adjustment.
+
 The owner replaces the conversation identity capsule with Back / plain avatar+title / one shared Panel+New group. The existing identity click and long-press fan remain owned by DeckBand; explicit Panel and New call the same existing actions. Back, avatar seat and control dimensions keep their shared scale, while the identity gap uses the row token and the title uses title weight. No glass surface remains behind the identity.
 
 Conversation controls now match the writing field's read font and placeholder gray (the observed mobile mismatch was16px versus17px). This includes permission, model and reasoning strength. The quiet composer no longer applies the full-access tint to its trigger; the permission menu retains its detailed full-access treatment.
