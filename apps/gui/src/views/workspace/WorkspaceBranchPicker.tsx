@@ -13,7 +13,7 @@ export function WorkspaceBranchPicker({ id, machine, root, branch, reference, bu
   reference?: string;
   busy: boolean;
   onPick: (reference?: string) => void;
-  onTool: (tool: GitTool) => void;
+  onTool?: (tool: GitTool) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState<Extract<GitExploreResult, { kind: "references" }> | null>(null);
@@ -52,11 +52,11 @@ export function WorkspaceBranchPicker({ id, machine, root, branch, reference, bu
     onPick={value => onPick(value || undefined)}
     mark={{ id, "data-workspace-branch-picker": true, "aria-busy": busy }}
     onOpenChange={next => { setError(null); setOpen(next); }}
-    actions={[
+    actions={onTool ? [
       { label: gui.git_compare, run: () => onTool("compare") },
       { label: gui.git_merge_preview, run: () => onTool("merge") },
       { label: gui.git_worktrees, run: () => onTool("worktrees") },
       { label: gui.git_remotes, run: () => onTool("remotes") },
-    ]}
+    ] : []}
   />;
 }

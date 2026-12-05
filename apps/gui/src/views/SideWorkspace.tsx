@@ -1,16 +1,20 @@
 import { WorkspaceNavigation } from '@/components/WorkspaceNavigation';
 import { WorkspaceHistory } from '@/views/workspace/WorkspaceHistory';
 import { WorkspaceHistoryMemory } from '@/views/workspace/workspace-history';
+import {WorkspaceBranchPicker} from '@/views/workspace/WorkspaceBranchPicker';
+import {WorkspaceSnapshotFile,WorkspaceSnapshotTree} from '@/views/workspace/WorkspaceSnapshot';
+import {useGitResource,versionName,type Version} from '@/views/workspace/git-versions';
 import type { GitCommitSummary } from '@/gen/bindings/GitCommitSummary';
 import { useDirectoryWatch } from "@/hooks/use-directory-watch";
 import { useHidden } from "@/hooks/use-hidden";
 import { directoryScopeIsNative, directoryWatchScopes } from "@/lib/directory-watch";
 import {useDraftState} from '@/hooks/use-draft-count';
 /** Rooted files open locally or through the session's existing content-tab owner. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { fetchCheckout, fetchGitLog, fetchGitStatus, searchIn, type Found, type GitLog } from "@/api";
-import { IconPlus } from "@/components/icons";
+import { fetchCheckout, fetchGitCommit, fetchGitLog, fetchGitStatus, searchIn, said, type Found, type GitLog } from "@/api";
+import { IconBack, IconPlus } from "@/components/icons";
+import {Button} from '@/components/ui/button';
 import { SideFind } from "@/components/SideFind";
 import {AppMenu} from "@/components/ui/dropdown-menu";
 import { SeatHead } from "@/components/SeatHead";
@@ -24,7 +28,6 @@ import { requestFileLocation } from "@/lib/file-location";
 import { FilePage } from "@/views/FilePage";
 import { useRepositoryHistory } from "@/hooks/use-repository-history";
 import { CommitPage } from "@/views/CommitPage";
-import { HistorySheet } from "@/views/FileHistory";
 import { FileTree } from "@/views/FileTree";
 import { directoryPrefix, homeRelative, isWindowsPath, parentPath, pathLeaf } from "@/lib/path-input";
 import { Hits } from "@/views/WorkspacePane";
@@ -62,6 +65,7 @@ export function SideWorkspace({
   onOpenCommit,
   historyView,
   onHistoryView,
+  onReadOnlyChange,
   onContentMoved,
   onContentGone,
   findLeading,
@@ -79,6 +83,7 @@ export function SideWorkspace({
   onOpenCommit?: (commit:GitCommitSummary,keep:boolean)=>void;
   historyView?:boolean;
   onHistoryView?:(history:boolean)=>void;
+  onReadOnlyChange?:(readOnly:boolean)=>void;
   onContentMoved?: (from:string,to:string)=>void;
   onContentGone?: (path:string)=>void;
   findLeading?: ReactNode;
@@ -186,7 +191,35 @@ export function SideWorkspace({
   const setHistoryOpen=onHistoryView??route.setHistoryOpen;
   const [historyMemory]=useState(()=>new WorkspaceHistoryMemory());
   const hosted=onOpenCommit!==undefined;
+  const localCommitLease=useRef(0);
+  const [historyError,setHistoryError]=useState<string|null>(null);
+  useEffect(()=>()=>{localCommitLease.current++;},[machine,root]);
+  const openHistoryCommit=(commit:GitCommitSummary,keep:boolean)=>{
+    if(onOpenCommit){onOpenCommit(commit,keep);return;}
+    const ticket=++localCommitLease.current;setHistoryError(null);
+    void fetchGitCommit(machine,root,commit.id).then(value=>{if(ticket===localCommitLease.current){setFile(null);setCommit(value.commit);}},error=>{if(ticket===localCommitLease.current)setHistoryError(said(error));});
+  };
   const repo=checkout?.machine===machine&&checkout.root===root?checkout.repo:git!==null;
+  const branchPickerId=useId(),scope=JSON.stringify([machine,root]);
+  const [requested,setRequested]=useState<{scope:string;reference:string}|null>(null);
+  const [selectedVersion,setSelectedVersion]=useState<{scope:string;version:Version}|null>(null);
+  const reference=requested?.scope===scope?requested.reference:null;
+  const resolved=useGitResource({machine,root},reference?{kind:'resolve',reference}:null,'resolved');
+  const version=selectedVersion?.scope===scope?selectedVersion.version:null;
+  const [snapshotPath,setSnapshotPath]=useState<string|null>(null),[readingSnapshot,setReadingSnapshot]=useState(false);
+  const snapshotHistory=useMemo(()=>new WorkspaceHistoryMemory(),[scope,version?.commit]);
+  useEffect(()=>{
+    if(!reference||!resolved.value)return;
+    setSelectedVersion({scope,version:{reference,commit:resolved.value.commit}});
+    setSnapshotPath(null);setReadingSnapshot(false);
+  },[scope,reference,resolved.value]);
+  useEffect(()=>onReadOnlyChange?.(version!==null),[version!==null,onReadOnlyChange]);
+  const chooseReference=(next?:string)=>{
+    localCommitLease.current++;setHistoryError(null);
+    if(!next){setRequested(null);setSelectedVersion(null);setSnapshotPath(null);setReadingSnapshot(false);return;}
+    if(next===reference)resolved.retry();
+    setRequested({scope,reference:next});
+  };
 
   // git's letters move with khor's acts anywhere in this checkout — the
   // main area's tree, a save there (UX-43 §1, `lib/tree-changed`).
@@ -257,9 +290,25 @@ export function SideWorkspace({
           it was scrolled. */}
       <div data-glisse-refraction={file !== null || commit !== null ? "off" : undefined} className={file !== null || commit !== null ? "invisible absolute inset-0 flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
         {onLeave && <SeatHead title={pathLeaf(root) || root} back={onLeave} backLabel={backLabel} />}
-        {!hideFind && <SideFind onEnter={onSearchEnter} leading={findLeading} label={gui.tree_search} query={hunt} onQuery={setHunt} plus={plus} />}
-        {hosted && <WorkspaceNavigation branch={git?.branch??''} repo={repo} view={historyOpen?'history':'files'} onView={view=>setHistoryOpen(view==='history')} seat="session"/>}
-        {hosted && historyOpen ? <WorkspaceHistory machine={machine} root={root} query={hunt} memory={historyMemory} active={null} onOpen={(commit,keep)=>onOpenCommit?.(commit,keep)}/>:hunt.trim() !== "" ? (
+        {!hideFind && (!version||historyOpen) && <SideFind onEnter={onSearchEnter} leading={findLeading} label={gui.tree_search} query={hunt} onQuery={setHunt} plus={version?undefined:plus} />}
+        {repo && <WorkspaceNavigation branch={git?.branch??''} repo={repo} view={historyOpen?'history':'files'} onView={view=>{localCommitLease.current++;setHistoryError(null);setReadingSnapshot(false);setHistoryOpen(view==='history');}} seat="session"
+          branchPicker={repo&&<WorkspaceBranchPicker id={branchPickerId} machine={machine} root={root} branch={git?.branch??null} reference={version?.reference}
+            busy={!!reference&&!resolved.value&&!resolved.error} onPick={chooseReference}/>}/>}
+        {reference&&resolved.error&&<p role="alert" className="px-page py-in text-callout text-muted-foreground">{resolved.error}</p>}
+        {historyError&&<p role="alert" className="px-page py-in text-callout text-muted-foreground">{historyError}</p>}
+        {version&&<p data-git-read-only title={version.commit} className="truncate px-page py-in text-caption text-muted-foreground">{gui.git_snapshot} · {versionName(version.reference)}</p>}
+        {historyOpen&&repo ? <WorkspaceHistory machine={machine} root={root} query={hunt} memory={version?snapshotHistory:historyMemory} snapshot={version?.commit} active={null} onOpen={openHistoryCommit}/>:version?<>
+          <div hidden={readingSnapshot} className="min-h-0 flex-1 flex-col" style={{display:readingSnapshot?'none':'flex'}}>
+            <WorkspaceSnapshotTree key={version.commit} machine={machine} root={root} version={version} selected={snapshotPath} onOpen={path=>{setSnapshotPath(path);setReadingSnapshot(true);}}/>
+          </div>
+          {readingSnapshot&&snapshotPath!==null&&<div data-session-snapshot-page className="flex min-h-0 flex-1 flex-col">
+            <div className="flex min-h-touch flex-none items-center gap-in px-row">
+              <Button variant="ghost" size="icon" data-session-snapshot-back aria-label={gui.back} onClick={()=>setReadingSnapshot(false)} icon={<IconBack/>}/>
+              <span className="min-w-0 flex-1 truncate text-callout" title={snapshotPath}>{snapshotPath}</span>
+            </div>
+            <WorkspaceSnapshotFile key={version.commit+' '+snapshotPath} machine={machine} root={root} version={version} path={snapshotPath}/>
+          </div>}
+        </>:hunt.trim() !== "" ? (
           <Hits
             found={found}
             error={huntError}
@@ -295,7 +344,7 @@ export function SideWorkspace({
             onMade={() => setGitAt((n) => n + 1)}
             make={make}
             onMakeSeen={() => setMake(null)}
-            headCommit={treeHead || hosted ? null : headCommit}
+            headCommit={treeHead || hosted || repo ? null : headCommit}
             onCommitLine={() => setHistoryOpen(true)}
           /></>
         )}
@@ -305,17 +354,6 @@ export function SideWorkspace({
           <CommitPage key={commit.id} machine={machine} root={root} commit={commit} onBack={backToHistory} />
         </div>
       )}
-      {!hosted && <HistorySheet
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        machine={machine}
-        path={root}
-        repo
-        onPick={(c) => {
-          setFile(null);
-          setCommit(c);
-        }}
-      />}
       {file !== null && (
         <div data-files-page className="relative flex min-h-0 flex-1 flex-col bg-background">
           <FilePage

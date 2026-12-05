@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkSessionWorkspaceBranches} from './session-workspace-branch-checks.mjs';
 
 export async function checkWorkspaceGitTools(browser,{port,report,engine,width,theme='light'}){
   const mobile=width<500;
@@ -129,7 +130,9 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
     await activate(worktrees.locator('[data-git-worktree="/preview/research-notes"]').getByRole('button',{name:'打开工作区'}));
     await page.locator('[data-file-tree][data-tree-root="/preview/research-notes"]').waitFor();
     assert.deepEqual(errors,[]);
-    return {name,errors};
+    const session=mobile?await checkSessionWorkspaceBranches(browser,{port,report,engine,width}):null;
+    if(session)errors.push(...session.errors);
+    return {name,session,errors};
   }finally{
     if(errors.length)console.log(errors);
     await context.close();

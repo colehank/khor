@@ -50,6 +50,7 @@ export function PathField({
   files = false,
   placement = "below",
   menuLayout = "adaptive",
+  inPill = false,
   onKeyDown,
   ...rest
 }: Omit<ComponentProps<"input">, "value" | "onChange" | "onKeyDown"> & {
@@ -71,6 +72,8 @@ export function PathField({
   placement?: "above" | "below";
   /** Toolbars keep suggestions floating; forms may grow inline on narrow screens. */
   menuLayout?: "adaptive" | "overlay";
+  /** The surrounding navigation capsule already supplies the material. */
+  inPill?: boolean;
   onKeyDown?: ComponentProps<"input">["onKeyDown"];
 }) {
   const seat = useRef<HTMLDivElement>(null), menu = useRef<HTMLDivElement>(null);
@@ -281,9 +284,10 @@ export function PathField({
     onValueChange(fresh.dirs.has(name) ? directoryPrefix(`${base}${name}`) : `${base}${name}`);
   };
 
+  const Field = inPill ? 'input' : Input;
   return (
     <div ref={seat} className="relative min-w-0 flex-1">
-      <Input
+      <Field
         {...rest}
         role="combobox"
         aria-expanded={open}

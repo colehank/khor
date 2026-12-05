@@ -6,7 +6,6 @@ import {MachineAvatar} from '@/components/Avatar';
 import {PathField} from '@/components/PathField';
 import {OmniMenu} from '@/components/OmniMenu';
 import {MENU_TALLEST} from '@/components/ui/menu-viewport';
-import {Input} from '@/components/ui/input';
 import {useFieldDismiss} from '@/hooks/use-field-dismiss';
 import {directoryPrefix,homeRelative} from '@/lib/path-input';
 import {imeKey} from '@/lib/ime';
@@ -62,14 +61,14 @@ export function ContentPathField({device,devices,path,base=path,mobile,onDirecto
      <MachineAvatar face={device.face} className="size-tab-face"/>
    </button>
    {choosing?<div className="content-path-machine-query">
-     <Input ref={machineInput} autoFocus aria-label={gui.page_choose_machine} placeholder={gui.page_choose_machine} value={machineQuery} onChange={e=>{setMachineQuery(e.target.value);setAt(-1);}} onKeyDown={e=>{
+     <input ref={machineInput} autoFocus aria-label={gui.page_choose_machine} placeholder={gui.page_choose_machine} value={machineQuery} onChange={e=>{setMachineQuery(e.target.value);setAt(-1);}} onKeyDown={e=>{
        if(imeKey(e))return;
        if((e.key==='ArrowDown'||e.key==='ArrowUp')&&candidates.length){e.preventDefault();setAt(n=>n<0?(e.key==='ArrowDown'?0:candidates.length-1):(n+(e.key==='ArrowDown'?1:-1)+candidates.length)%candidates.length);}
        if(e.key==='Enter'&&candidates[at<0?0:at]){e.preventDefault();void pick(candidates[at<0?0:at]);}
        if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setChoosing(false);}
      }}/>
      <OmniMenu style={mobile?{maxHeight:room}:undefined} className={mobile?'content-location-offers content-location-offers-above':'content-location-offers'} rows={{groups:[{key:'machines',label:gui.devices_tab,candidates:candidates.map(d=>({key:d.id,label:d.shown,face:d.face,on:d.id===device.id})),empty:gui.no_matches}],at}} onPick={id=>{const d=candidates.find(d=>d.id===id);if(d)void pick(d);}}/>
-   </div>:<PathField ref={pathInput} machine={device.name} value={draft} onValueChange={value=>{if(value.startsWith('@'))choose(value);else setDraft(value);}} files keepHome={false} autoFocus placement={mobile?'above':'below'} menuLayout="overlay" aria-label={gui.dir_path_hint} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{if(e.key==='Backspace'&&e.currentTarget.selectionStart===0&&e.currentTarget.selectionEnd===0){e.preventDefault();choose();}if(e.key==='Escape'&&e.currentTarget.getAttribute('aria-expanded')!=='true'){e.preventDefault();e.stopPropagation();onLeave();}}} onSubmit={()=>void go()}/>}
+   </div>:<PathField ref={pathInput} machine={device.name} value={draft} onValueChange={value=>{if(value.startsWith('@'))choose(value);else setDraft(value);}} inPill files keepHome={false} autoFocus placement={mobile?'above':'below'} menuLayout="overlay" aria-label={gui.dir_path_hint} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{if(e.key==='Backspace'&&e.currentTarget.selectionStart===0&&e.currentTarget.selectionEnd===0){e.preventDefault();choose();}if(e.key==='Escape'&&e.currentTarget.getAttribute('aria-expanded')!=='true'){e.preventDefault();e.stopPropagation();onLeave();}}} onSubmit={()=>void go()}/>}
    {error&&<p role="alert" className="content-location-error">{error}</p>}
  </div>;
 }
