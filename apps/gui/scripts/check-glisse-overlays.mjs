@@ -43,6 +43,12 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-peer-sdk] > .lg-menu-card')).visibility==='hidden');
   assert(await page.locator('[data-peer-context-list]').evaluate(el=>!!el.closest('dialog[open]')),'rich context menu shares the native portal seat');
   await page.keyboard.press('Escape');await page.locator('[data-peer-context-list]').waitFor({state:'hidden'});
+  const taskSearch=page.getByRole('searchbox',{name:'Task search',exact:true});await taskSearch.click();
+  const candidates=page.locator('[data-omni-menu]:visible');await candidates.waitFor();
+  assert(await candidates.evaluate(el=>!!el.closest('dialog[open]')),'Portalled candidates remain inside the native top-layer owner');
+  await candidates.locator('[data-omni-item]').click();assert.equal(await page.locator('[data-task-search-pick]').textContent(),'task:result');
+  assert(await taskSearch.evaluate(el=>el===document.activeElement),'Candidate selection retains the native modal caret');
+  await page.keyboard.press('Escape');await candidates.waitFor({state:'hidden'});
   await page.locator('[data-task-tooltip-trigger]').hover();
   const help=page.locator('[data-slot="tooltip-content"]:visible');await help.waitFor();
   assert(await help.evaluate(el=>!!el.closest('dialog[open]')&&el.dataset.standardMaterial==='tooltip'&&!el.querySelector('[data-app-glass-layer]')),'text hints retain their native overlay owner without an optical lens');

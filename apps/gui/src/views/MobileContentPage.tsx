@@ -6,7 +6,7 @@ import {forgetRecentByDevice,pageStep,said,type DeviceRow} from '@/api';
 import {useLoading} from '@/browse/use-loading';
 import {pageFail} from '@/browse/page-fail';
 import {PillProgress} from '@/components/SessionBar';
-import {ContentPill} from '@/components/ContentDeck';
+import {ContentDeck,ContentPill} from '@/components/ContentDeck';
 import {ContentToolbar} from '@/components/ContentToolbar';
 import {NewTabPage} from '@/browse/NewTabPage';
 import {usePlaces} from '@/browse/use-places';
@@ -49,7 +49,7 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
       <PageHistory tab={handle} steps={steps}/>
       <PageField inPill suggestAddresses={false} steps={false} tab={handle} machine={device} devices={devices} at={draft} onDraft={setDraft} first={device.id} autoFocus={editing} onEditingChange={setEditing} onLeave={()=>setEditing(false)} onMachine={d=>onPoint(d,draft)} onGo={(url,d)=>go(d,url)}/>
       <PageReload tab={handle} busy={busy}/>
-    </ContentToolbar>:<div data-content-deck className="mobile-content-deck">
+    </ContentToolbar>:<ContentDeck>
       <GlassCircle data-content-back aria-label={gui.back} onClick={()=>navigation.returnToPicker(tab.session)}><IconBack/></GlassCircle>
       <ContentPill className="relative">
         {!editing&&<PageHistory tab={handle} steps={steps}/>}
@@ -60,6 +60,6 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
         {progress}
       </ContentPill>
       {editing&&<GlassCircle data-content-edit-end aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>}
-    </div>}
+    </ContentDeck>}
   </div>;
 }

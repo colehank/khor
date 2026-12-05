@@ -51,6 +51,7 @@ import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "@/components/ui/menu-viewport";
 import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
+import {OverlayPortal} from '@/components/ui/overlay-portal';
 
 /**
  * Where a landing's head and its list column go: two seats the shell
@@ -274,7 +275,7 @@ export function SideHead({
   const box = useRef<HTMLInputElement>(null);
   const seat = useRef<HTMLDivElement>(null);
   const searchAnchor=useRef<HTMLDivElement>(null);
-  const suggestions=useSuggestionPlacement(searchAnchor,open&&word.trim()!=='');
+  const suggestions=useSuggestionPlacement(searchAnchor,open&&word.trim()!=='',()=>setOpen(false));
 
   /** What held focus before ⌘K, given it back on close (F3.7; W20). */
   const before = useRef<HTMLElement | null>(null);
@@ -333,11 +334,11 @@ export function SideHead({
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (seat.current && !seat.current.contains(e.target as Node)) setOpen(false);
+      if (seat.current && !seat.current.contains(e.target as Node)&&!suggestions.panel?.contains(e.target as Node)) setOpen(false);
     };
     window.addEventListener("pointerdown", away);
     return () => window.removeEventListener("pointerdown", away);
-  }, [open]);
+  }, [open,suggestions.panel]);
 
   useEffect(() => {
     if (!open) {
@@ -497,7 +498,7 @@ export function SideHead({
             {/* Hung from the box, not from the page: the row is the
                 anchor, and what is under it stays under it however the
                 window moves. */}
-            {word.trim() !== "" && (
+            {word.trim() !== "" && <OverlayPortal>
               <NavigationGlass
                 ref={suggestions.ref}
                 id="khor-search-rows"
@@ -509,7 +510,7 @@ export function SideHead({
                 // it hangs over — `card` was the board's own colour.
                 // One menu's material (F1.6): the glass, its radius and
                 // inset, the chosen piece for the picked hit.
-                className="absolute z-50 flex flex-col overflow-hidden rounded-menu"
+                className="z-50 flex flex-col overflow-hidden rounded-menu"
                 // The same field-relative viewport policy as local search.
                 style={suggestions.style}
               >
@@ -521,7 +522,7 @@ export function SideHead({
                 </Fault>
                 </MenuViewport>
               </NavigationGlass>
-            )}
+            </OverlayPortal>}
           </div>
           <Button variant="ghost" size="lg" data-search-close onClick={() => setOpen(false)}>{gui.delete_keep}</Button>
         </div>

@@ -6,6 +6,7 @@ import {ContentScope} from '@/components/ContentScope';
 import {GlassCircle,GlassItem} from '@/components/Glass';
 import {IconBack,IconClose} from '@/components/icons';
 import {gui} from '@/gen/catalog';
+import './deck-layout.css';
 import type {ContentSource} from '@/hooks/use-content-navigation';
 import {band} from '@/lib/scroll-edge';
 
@@ -21,7 +22,7 @@ export function ContentToolbar({kind,source,onSource,children,actions,progress,o
     <div data-content-source-wide><ContentScope value={source} onChange={onSource} segmented/></div>
     <div data-content-source-compact><ContentScope value={source} onChange={onSource}/></div>
   </div>];
-  entries.push(<NavigationGlass key="location" decoration bare={bareLocation} data-content-location-layer className="content-location-pill relative">
+  entries.push(<NavigationGlass key="location" decoration bare={bareLocation} data-content-location-layer className="deck-pill-row content-location-pill relative">
     {onBack&&<GlassItem data-content-back aria-label={gui.back} tipSide="top" onClick={onBack}><IconBack/></GlassItem>}
     {children}{progress}
   </NavigationGlass>);

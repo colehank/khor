@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { imeKey } from "@/lib/ime";
 import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
+import {OverlayPortal} from '@/components/ui/overlay-portal';
 
 // **The rows live with the rows.** A menu is drawn in two places now — in
 // this page, and in a small window of the app's own when a browsing tab's
@@ -175,7 +176,7 @@ export function Omnibox({
     // Keep the caret reachable after adding a token; only this lane scrolls.
     if(field&&document.activeElement===box.current){const lane=box.current?.parentElement;if(lane)lane.scrollLeft=lane.scrollWidth;}
   },[field,chosen]);
-  useFieldDismiss(open, () => [strip.current], () => {
+  useFieldDismiss(open, () => [strip.current,suggestions.panel], () => {
     if (document.activeElement === box.current) box.current?.blur();
     else { setOpen(false); onLeave?.(); }
   });
@@ -267,7 +268,7 @@ export function Omnibox({
     {onDismiss: () => { if (document.activeElement === box.current) box.current?.blur(); else { setOpen(false); onLeave?.(); } }},
   );
 
-  const suggestions=useSuggestionPlacement(strip,shown&&!floated);
+  const suggestions=useSuggestionPlacement(strip,shown&&!floated,()=>setOpen(false));
   const chips = chosen
     .map((key) => {
       for (const a of axes) {
@@ -443,7 +444,7 @@ export function Omnibox({
       {/* **Here only when it is not floating.** The floated one is the
           same component in the app's own small window, put there by
           `useFloatedMenu` above — one menu, two places to draw it. */}
-      {shown && !floated && (
+      {shown && !floated && <OverlayPortal>
         <OmniMenu
           menuRef={suggestions.ref}
           // **Nothing is picked in advance under a finger** (F3.4; N20):
@@ -451,12 +452,12 @@ export function Omnibox({
           // Enter does, and a finger has no Enter.
           rows={{ groups: offered, at: coarse && !walked ? -1 : at }}
           onPick={press}
-          className="absolute z-20"
+          className="z-50"
           // Adjacent to the field, independently constrained to the visible
           // viewport; the native completion window retains its own geometry.
           style={suggestions.style}
         />
-      )}
+      </OverlayPortal>}
     </div>
   );
 }

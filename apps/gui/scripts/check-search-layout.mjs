@@ -10,8 +10,8 @@ const results=[];
 for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
  if(process.env.ENGINE&&process.env.ENGINE!==engine)continue;
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
- try{for(const width of [390,760,1280]){
-  const ctx=await browser.newContext({viewport:{width,height:844},hasTouch:width===390,isMobile:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];
+ try{for(const width of [390,430,760,1280]){
+  const ctx=await browser.newContext({viewport:{width,height:844},hasTouch:width<=430,isMobile:width<=430,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];
   page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   try{
    await page.goto(origin+'/app/?scene=workspaces&machines=1&theme=dark');
@@ -26,7 +26,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
     assert(Math.abs(row.y-before.row.y)<1,'Suggestions never push the list: '+JSON.stringify({before:before.row,row}));
     assert(Math.abs(field.y+field.height/2-cancel.y-cancel.height/2)<1,'Cancel stays centered on the field');
    };
-   assert.equal(await menu.evaluate(e=>getComputedStyle(e).position),'absolute','Suggestions stay out of document flow');
+   assert.equal(await menu.evaluate(e=>getComputedStyle(e).position),'fixed','Suggestions stay out of document flow');
    await stable();assert.match(await page.locator('[data-search-close]:visible').innerText(),/取消|Cancel/);
    assert.equal(await page.locator('[data-search-clear]:visible').count(),0,'Empty fields have no clear action');
    const candidate=menu.locator('[data-omni-item]').first();await candidate.click();
@@ -45,7 +45,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await source.click();await menu.waitFor();await page.setViewportSize({width,height:600});await stable();
    const bounds=await menu.boundingBox();assert(bounds.y+bounds.height<=600+1,'Suggestions fit the smaller visible viewport');
    await page.screenshot({path:path.join(report,`${engine}-${width}.png`)});
-   await page.setViewportSize({width,height:width===390?270:180});await menu.waitFor();
+   await page.setViewportSize({width,height:width<=430?270:180});await menu.waitFor();
    await page.waitForFunction(()=>{const el=document.querySelector('[data-omni-menu]'),dock=[...document.querySelectorAll('[data-float-nav]')].find(e=>e.getClientRects().length);return el&&el.getBoundingClientRect().bottom<=(dock?dock.getBoundingClientRect().top:innerHeight)+1;});
    assert(await menu.locator('[data-menu-viewport]').evaluate(e=>e.scrollHeight>e.clientHeight),'Short viewports scroll suggestions internally');
    await page.screenshot({path:path.join(report,`${engine}-${width}-short.png`)});
@@ -54,7 +54,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.setViewportSize({width,height:844});await page.keyboard.press('Meta+k');
    const global=page.locator('[data-search-box]:visible');await global.waitFor();await global.fill('project');
    const globalMenu=page.locator('[data-search-rows]:visible');await globalMenu.waitFor();
-   assert.equal(await globalMenu.evaluate(e=>getComputedStyle(e).position),'absolute','Global suggestions also stay out of layout');
+   assert.equal(await globalMenu.evaluate(e=>getComputedStyle(e).position),'fixed','Global suggestions also stay out of layout');
    assert(Math.abs((await first.boundingBox()).y-before.row.y)<1,'Global search leaves the list in place');
    await page.screenshot({path:path.join(report,`${engine}-${width}-global.png`)});
    await page.locator('[data-search-close]:visible').click();await global.waitFor({state:'hidden'});

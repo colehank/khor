@@ -18,7 +18,8 @@ import type {SideSeat} from '@/hooks/use-session-side';
 import type {ContentSource} from '@/hooks/use-content-navigation';
 import {MobileContentSheet} from '@/views/MobileSessionContent';
 import {SessionPlaceSheet} from '@/views/SessionPlaceSheet';
-import {ContentPill} from '@/components/ContentDeck';
+import {ContentDeck,ContentPill} from '@/components/ContentDeck';
+import {Omnibox} from '@/components/Omnibox';
 import {TooltipProvider,Tooltip,TooltipTrigger,TooltipContent} from '@/components/ui/tooltip';
 import {AppContextMenu,ContextMenu,ContextMenuTrigger,ContextMenuContent,ContextMenuItem} from '@/components/ui/context-menu';
 
@@ -38,7 +39,7 @@ function PersistentContentProbe(){
   <button data-open-mobile-content onClick={()=>setMobile(true)}>Open content deck</button><button data-open-place onClick={()=>setPlace(true)}>Open session side</button>
   <div data-session-screen data-persistent-host style={{position:'relative',height:600,width:390,maxWidth:'100%'}}>
    <div data-retained-editor style={{height:140,overflow:'auto'}}><input aria-label="Retained underlying draft" defaultValue="kept"/><p style={{height:400}}>Underlying content</p></div>
-   {mobile&&<MobileContentSheet onClose={()=>setMobile(false)}><input data-mobile-draft aria-label="Content deck draft" defaultValue="kept"/><div className="mobile-content-deck" style={{marginTop:'auto'}}><ContentPill><ContentScope value={source} onChange={setSource} inPill/></ContentPill><output data-mobile-content-source>{source}</output></div></MobileContentSheet>}
+   {mobile&&<MobileContentSheet onClose={()=>setMobile(false)}><input data-mobile-draft aria-label="Content deck draft" defaultValue="kept"/><ContentDeck style={{marginTop:'auto'}}><ContentPill><ContentScope value={source} onChange={setSource} inPill/></ContentPill><output data-mobile-content-source>{source}</output></ContentDeck></MobileContentSheet>}
   </div>
   {place&&<SessionPlaceSheet open onOpenChange={setPlace} seat={seat} onSeat={onSeat} who={{face:null,title:'Session',word:null,kind:'shell',category:null}}><input data-side-find aria-label="Session side draft" defaultValue="kept"/></SessionPlaceSheet>}
  </section>;
@@ -66,6 +67,8 @@ function KeptQuestionProbe(){
 function Fixture(){
  const [task,setTask]=useState(false),[selection,setSelection]=useState(false),[saved,setSaved]=useState(''),[dirty,setDirty]=useState(false),[value,setValue]=useState('first'),[checked,setChecked]=useState(false),[multi,setMulti]=useState<string[]>([]),[popupAction,setPopupAction]=useState(0);
  const [searchOpen,setSearchOpen]=useState(false);
+ const [taskQuery,setTaskQuery]=useState('');
+ const [taskPicked,setTaskPicked]=useState('');
  const [nested,setNested]=useState('');
  const [seat,onSeat]=useState<SideSeat>('recent'),[source,setSource]=useState<ContentSource>('workspace');
  useShortcuts({locked:false,go:()=>{},settings:()=>{},me:()=>{},doctor:()=>{},closePage:null,lock:null,find:()=>setSearchOpen(true),import:()=>{},toggleList:null,listFolded:false,order:[]});
@@ -83,6 +86,7 @@ function Fixture(){
    <TaskActions cancel={<Button data-cancel onClick={()=>setTask(false)}>Cancel</Button>} primary={<Button data-save type="submit" form="fixture-form">Save</Button>} dirty={dirty}/>
    <form id="fixture-form" onSubmit={event=>{event.preventDefault();setSaved('saved');setTask(false);}}><label>Name<input aria-label="Name" onChange={()=>setDirty(true)}/></label></form>
    <RootMenuProbe/>
+   <Omnibox label="Task search" query={taskQuery} onQuery={setTaskQuery} axes={[{key:'task',label:'',candidates:[{key:'task:result',label:'Task result'}]}]} chosen={[]} onToggle={setTaskPicked}/><output data-task-search-pick>{taskPicked}</output>
    <Tooltip><TooltipTrigger asChild><button data-task-tooltip-trigger>Field help</button></TooltipTrigger><TooltipContent>Help inside modal</TooltipContent></Tooltip>
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
    <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>

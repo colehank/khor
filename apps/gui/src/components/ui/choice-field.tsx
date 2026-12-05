@@ -5,6 +5,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Glass } from 'glisse';
 import { Combobox } from '@/components/ui/combobox';
 import { useOverlayPortalContainer } from '@/components/ui/overlay-portal';
+import {useMenuOwner} from './menu-owner';
 import { gui } from '@/gen/catalog';
 import { Input } from '@/components/ui/input';
 import { MenuViewport, MENU_TALLEST } from '@/components/ui/menu-viewport';
@@ -77,6 +78,7 @@ function RichChoiceField({
     [at, setAt] = useState(-1);
   const chosen = options.find(o => o.id === selected);
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  useMenuOwner(open,field,()=>setOpen(false));
   const filtered = options.filter(o => !edited || `${o.label} ${o.terms || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const rows = [...filtered, ...actions];
   const enabled = rows.map((row, index) => 'disabled' in row && row.disabled ? -1 : index).filter(index => index >= 0);

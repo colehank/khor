@@ -71,6 +71,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { createPortal } from "react-dom";
 import {Button as GlassButton} from 'glisse';
 import {NavigationGlass} from '@/components/NavigationGlass';
+import {ContentDeck,PillRow} from '@/components/ContentDeck';
 import { DeckBand } from "@/components/DeckBand";
 
 import { TabAvatar, type TabFace } from "@/browse/TabStrip";
@@ -472,14 +473,15 @@ export function SessionScreen({
             {editorAbove}
           </div>
         )}
-        <div
+        <ContentDeck
           data-session-deck
+          safeArea={false}
           {...WINDOW_DRAG}
           hidden={folded}
           // One glass row tall with the pill at one row; a pill grown by
           // its slot (UX-31) grows the deck under the circles, which keep
           // the first row.
-          className="relative flex min-h-[calc(var(--glass-btn)+2*var(--gap-in))] flex-none items-start gap-in px-row py-in"
+          className="relative"
         >
           {/* ‹ gives the editor its room (UX-38 §3): Safari's address
               field runs the width, with 取消 beside it. */}
@@ -489,7 +491,7 @@ export function SessionScreen({
             </GlassCircle>
           )}
           {editor ? (
-            <NavigationGlass data-deck-pill data-deck-editing className="flex h-glass-btn min-w-0 flex-1 items-center rounded-full">
+            <NavigationGlass data-deck-pill data-deck-editing className="deck-pill-row">
               {editor}
             </NavigationGlass>
           ) : (
@@ -509,7 +511,7 @@ export function SessionScreen({
               // While grown the pill is the island: one piece of glass.
               style={island ? { visibility: "hidden" } : undefined}
             >
-              <div data-deck-pill-row className="flex h-glass-btn min-w-0 items-center gap-in ps-1 pe-1">
+              <PillRow data-deck-pill-row>
                 <span ref={setPill} data-deck-pill-lead className="flex flex-none items-center empty:hidden" />
                 <DeckBand placement="bottom" faces={faces} active={active} onFocus={onFocus} onTitle={stops.length ? grown.grow : onTitle} onNew={onNew} onOverview={() => onTabs ? onTabs() : setSheet(true)} />
                 {caption && (
@@ -520,7 +522,7 @@ export function SessionScreen({
                   </span>
                 )}
                 <span ref={setLead} data-session-bar-lead className="flex flex-none items-center empty:hidden" />
-              </div>
+              </PillRow>
               <PillSlot loading={loading} share={loadingShare} seat={setProgress} />
             </NavigationGlass>
           )}
@@ -539,7 +541,7 @@ export function SessionScreen({
             </>
           )}
           {island && !editor && <NoticeIsland placement="bottom" list={stops} pill={deckPill} growth={grown.growth} seat="size-glass-item-h" />}
-        </div>
+        </ContentDeck>
         <div ref={setUnder} data-session-bar-under className="flex flex-none flex-col empty:hidden" />
       </div>
   );
