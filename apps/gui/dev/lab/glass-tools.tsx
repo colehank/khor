@@ -10,7 +10,7 @@ const choices=[
   {value:'balanced',label:'柔透玻璃',note:'更柔和的背景，文字更容易辨认'},
   {value:'mist',label:'薄雾玻璃',note:'轻底色、较强模糊，保留背景色彩'},
   {value:'regular',label:'标准玻璃',note:'柔化背景，采用较厚染色'},
-  {value:'frost',label:'柔雾玻璃',note:'保留模糊与亮边，关闭折射'},
+  {value:'frost',label:'柔雾玻璃',note:'原生磨砂对照，与标准同染色'},
 ];
 function GlassTools(){
   const [value,setValue]=useState('medium');
@@ -18,8 +18,6 @@ function GlassTools(){
   useLayoutEffect(()=>{
     const previousEdge=document.documentElement.dataset.labGlassEdge;
     document.documentElement.dataset.labGlassEdge=edge;
-    const frames=new Set<number>();
-    const nextFrame=(run:()=>void)=>{const frame=requestAnimationFrame(()=>{frames.delete(frame);run()});frames.add(frame)};
     const apply=()=>{
       for(const surface of document.querySelectorAll<HTMLElement>('[data-session-glass-material],[data-navigation-glass-material]')){
         if(surface.closest('[inert]'))continue;
@@ -28,18 +26,14 @@ function GlassTools(){
         surface.dataset.labGlassEdge=edge;
         const variant=value==='clear'?'clear':'regular';
         if(surface.dataset.variant!==variant)surface.dataset.variant=variant;
-        // Refit through the public switch so WebKit's drawn rim also reads
-        // the new material. A CSS change alone only updates native frosting.
-        surface.dataset.glisseRefraction='off';
-        if(value!=='frost')nextFrame(()=>nextFrame(()=>{
-          if(surface.isConnected&&surface.dataset.labGlassMaterial===value)surface.removeAttribute('data-glisse-refraction');
-        }));
+        // Native frosting follows CSS directly; no optical re-fit or
+        // per-surface refraction toggle is needed under the App's C policy.
       }
     };
     apply();const observer=new MutationObserver(apply);
     observer.observe(document.body,{childList:true,subtree:true});
     return()=>{
-      observer.disconnect();for(const frame of frames)cancelAnimationFrame(frame);
+      observer.disconnect();
       if(previousEdge===undefined)delete document.documentElement.dataset.labGlassEdge;
       else document.documentElement.dataset.labGlassEdge=previousEdge;
     };

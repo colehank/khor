@@ -1,4 +1,5 @@
-// Bounded fixes for Glisse 1.0.2's WebKit DOM-backdrop renderer.
+// Historical, opt-in fixtures for Glisse 1.0.2's WebKit DOM renderer.
+// App uses native frosting; install and Vite must not invoke this patcher.
 // Keep its scene, texture pool and two blur passes; resolve ordinary blur
 // at base texel density; keep the live center on the native compositor.
 import {createHash} from 'node:crypto';
@@ -6,7 +7,7 @@ import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {safariReplacements,wholeFaceReplacements} from './glisse-safari.mjs';
+import {safariReplacements,wholeFaceReplacements} from "./glisse-safari.mjs";
 
 const original={
  'index.js':'ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f',
@@ -106,6 +107,7 @@ export function prefilterSource(source,file){
 
 /** Reproduce the pinned upstream entry point for A/B regression fixtures. */
 export function upstreamSource(source,file){
+ if(hash(source)===original[file])return source;
  const steps=hash(source)===legacy[file]?replacements:hash(source)===resolved[file]?samplingReplacements:hash(source)===wholeFace[file]?[...allReplacements,...wholeFaceReplacements]:hash(source)===patched[file]?allReplacements:null;
  if(!steps)throw Error(`Glisse ${file} is not the verified patched entry point`);
  for(const [before,after]of [...steps].reverse())source=source.replace(after,before);

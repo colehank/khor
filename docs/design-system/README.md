@@ -215,4 +215,6 @@ Mobile / Desktop 共用一份母图，App 内部主题不切换安装图标。
 
 Safari 真机验收另守文字背后不出现纯色矩形、边缘晕染不出现像素格。负责人提供的 IMG_5831.jpeg、IMG_5832.jpeg 为当前缺陷基线，Chrome 未出现同一现象；自动化 WebKit 的通过不能替代真实 Safari 的合成验收。
 
-2026-12-05 列表滚动边缘：ListPane 使用 Glisse ScrollArea 的 `bar` 接收真实标题高度，由 SDK 负责渐进模糊、渐隐、滚动条及浏览器差异。同一区域不叠加旧标题 backdrop-filter、正文 mask 或重复顶部内边距。原有标题测量、下拉刷新、阅读位置及非 ListPane 文档的滚动所有者保留；桌面 SidebarHeader 本身连接标题测量，不把控制器留在 SDK 标题包装的内部。玻璃折射策略保持开启，官网图片背景与 Khor 长文本背景的成本另行比较。
+2026-12-05 列表滚动边缘：ListPane 使用 Glisse ScrollArea 的 `bar` 接收真实标题高度，由 SDK 负责渐进模糊、渐隐、滚动条及浏览器差异。同一区域不叠加旧标题 backdrop-filter、正文 mask 或重复顶部内边距。原有标题测量、下拉刷新、阅读位置及非 ListPane 文档的滚动所有者保留；桌面 SidebarHeader 本身连接标题测量，不把控制器留在 SDK 标题包装的内部。
+
+2026-12-05 负责人选定 C：全 App 统一使用浏览器原生磨砂处理玻璃背后的实时图文，不按内容类型切换。保留均衡染色、6px 模糊、main 原有边缘及 SDK 控件动效，不运行 Canvas／WebGL 背景重绘或 SVG 位移折射。根策略覆盖门户菜单与独立窗口，旧 Lab 折射参数不改变它。独立的历史折射对照仍可用于研究；不再在安装或构建时改写 SDK。门为 `npm run glisse-native`，iPhone 原生外观和滑动继续验收。

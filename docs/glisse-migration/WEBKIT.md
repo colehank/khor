@@ -1,5 +1,9 @@
 # WebKit optical sampling and foreground composition
 
+## Current policy: unified C (2026-12-05)
+
+The owner selected native frosting for the entire App after the research and mixed-content review. The browser handles the live text/images directly; geometric refraction is disabled at the document root. Balanced tint,6px blur, original main edges and Glisse component motion remain. Published SDK files are no longer modified by postinstall or Vite. The corrections below are historical experiments reproduced only by isolated optical fixtures, not the product rendering path. Standalone A/B/C and pinned old builds remain available for comparison.
+
 User evidence: iPhone Safari on iOS27 shows a pixel lattice in refracted glass and local opaque backing behind foreground words. The latter occurs in both GUI composing controls and unselected bottom navigation labels (IMG_5835.jpeg / IMG_5836.jpeg). They are separate acceptance items. Foreground computed backgrounds being transparent does not establish correct native composition.
 
 ## Published-SDK control and clean reproduction (2026-12-05)
@@ -29,7 +33,7 @@ The first correction generated and sampled input mip chains for those passes. It
 
 For ordinary blur, removing two target mip chains uses about18% less of that three-target texture pool than the first correction. This is a pool-storage estimate, not total page GPU memory or a native performance guarantee. A float-target alternative was researched privately but is not shipped.
 
-`apps/gui/scripts/glisse-prefilter.mjs` restricts the change to exact published1.0.2 ESM/CJS hashes, validates both files before writing, is idempotent and fails closed on unknown version/content. It can upgrade the exact previous Khor patch. Postinstall applies it and Vite independently verifies it; installs with `--ignore-scripts` must run the patch explicitly. The original shared node_modules is untouched; root/preview use a private dependency overlay. Upstream MIT notices remain. Review or remove the patch on the next SDK update; no upstream issue or PR has been sent.
+The historical `apps/gui/scripts/glisse-prefilter.mjs` restricts its optional experiment to exact published1.0.2 ESM/CJS hashes, validates both files before writing, is idempotent and fails closed on unknown version/content. It can upgrade the exact previous Khor patch. Postinstall and Vite formerly required it; both requirements are now removed. Optical checks transform the stock source inside their isolated fixture builds. The original shared node_modules is untouched; root/preview use a private dependency overlay. Upstream MIT notices remain. No upstream issue or PR has been sent.
 
 ## Local evidence and limits
 

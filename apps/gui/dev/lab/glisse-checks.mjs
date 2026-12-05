@@ -14,7 +14,7 @@ function readingPoint(element,saved){
 export async function checkComparison(browser,{port,report,engine,theme='dark'}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1&refraction=on`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
@@ -27,7 +27,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     for(const value of ['clear','light','medium','balanced','mist','frost','regular','clear']){
       await page.locator('[data-lab-glass-choice]').click();
       await page.locator(`[data-popup-option="${value}"]`).click();
-      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')&&(el.dataset.glisseRefraction==='off')===(value==='frost')),value);
+      await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')),value);
       await page.waitForTimeout(300);
       assert(await editor.evaluate(el=>el.isConnected&&el===document.querySelector('[data-chat-input]')),'Changing material preserves the mounted editor');
       assert.equal(await field.inputValue(),'切换材质时保留的草稿');
@@ -44,7 +44,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
         return{blur:parseFloat(style.getPropertyValue('--lg-blur')),alpha:ctx.getImageData(0,0,1,1).data[3]/255};
       }));
       assert.equal(controls.length,4,'Back, title, composer and return-to-bottom all use the selected material');
-      assert(controls.every(control=>control.blur===materials[value].blur&&Math.abs(control.alpha-materials[value].alpha)<.01),'All four controls share actual blur and tint');
+      assert(controls.every(control=>control.blur===materials[value].blur&&Math.abs(control.alpha-materials[value].alpha)<.01),'All four controls share actual blur and tint: '+JSON.stringify({value,controls,material:materials[value]}));
       await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${theme}-${value}.png`)});
     }
     assert(materials.clear.blur<materials.light.blur&&materials.light.blur<materials.medium.blur&&materials.medium.blur<materials.balanced.blur&&materials.balanced.blur<materials.regular.blur,'The middle candidates soften the backdrop progressively');
@@ -55,17 +55,18 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     await page.locator('[data-popup-option="medium"]').click();
     const edges={};
     for(const edge of ['enhanced','original','enhanced']){
-      await page.locator('[data-lab-glass-edge-choice]').click();
-      await page.locator(`[data-popup-option="${edge}"]`).click();
+      const choice=page.locator('[data-lab-glass-edge-choice]');
+      if(await choice.evaluate(el=>el.tagName==='SELECT'))await choice.selectOption(edge);
+      else{await choice.click();await page.locator(`[data-popup-option="${edge}"]`).click();}
       await page.waitForFunction(edge=>document.documentElement.dataset.labGlassEdge===edge&&[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassEdge===edge&&!el.hasAttribute('data-glisse-refraction')),edge);
       await page.waitForTimeout(300);
       const paints=await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).map(el=>{
-        const style=getComputedStyle(el),rim=style.getPropertyValue('--lg-rim');
+        const style=getComputedStyle(el),rim=getComputedStyle(el,'::before').backgroundImage+'|'+getComputedStyle(el,'::after').backgroundImage+'|'+style.boxShadow;
         let hash=2166136261;for(const char of rim)hash=Math.imul(hash^char.charCodeAt(0),16777619)>>>0;
         return{shine:parseFloat(style.getPropertyValue('--lg-rim-shine')),fill:style.backgroundColor,blur:style.getPropertyValue('--lg-blur'),rim:hash};
       }));
       assert.equal(paints.length,4,'Edge comparison covers all four real controls');
-      assert(paints.every(paint=>paint.shine===(theme==='dark'?(edge==='enhanced'?.18:.13):(edge==='enhanced'?.36:.3))),'The edge choice applies the intended public rim intensity');
+      assert(paints.every(paint=>paint.shine===(edge==='original'?0:theme==='dark'?.18:.36)),'The edge choice applies the intended public rim intensity');
       if(edges[edge])assert.deepEqual(paints,edges[edge],'Returning to the enhanced edge restores the same painted material');
       edges[edge]=paints;
       assert(await editor.evaluate(el=>el===document.querySelector('[data-chat-input]')),'Edge changes preserve the mounted editor');
@@ -76,7 +77,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     for(let i=0;i<4;i++){
       assert.equal(edges.original[i].fill,edges.enhanced[i].fill,'Edge changes preserve centre tint');
       assert.equal(edges.original[i].blur,edges.enhanced[i].blur,'Edge changes preserve centre frost');
-      assert.notEqual(edges.original[i].rim,edges.enhanced[i].rim,'The actual generated rim changes, not just its CSS setting');
+      assert.notEqual(edges.original[i].rim,edges.enhanced[i].rim,'The actual painted edge changes, not just its CSS setting');
     }
     await page.locator('[data-scroll-to-bottom]:not([inert]):visible').click();
     await page.waitForFunction(()=>{const view=document.querySelector('[data-chat-scroll]');return view&&view.scrollHeight-view.clientHeight-view.scrollTop<4});
@@ -91,7 +92,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
 async function checkRegularReadability(browser,{port,report,name,theme}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1&refraction=on`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
     await page.locator('[data-chat-input]:visible').fill('标准材质可读性对照');
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
     await page.locator('[data-lab-glass-choice]').click();await page.locator('[data-popup-option="regular"]').click();
@@ -113,6 +114,8 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}`);
       const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
       await field.waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-glisse-refraction'),'off','App uses unified native C');
+      assert.equal(await page.locator('.lg-drawn canvas,.lg-optic canvas').count(),0,'No refraction canvas in the real conversation');
       await page.waitForFunction(()=>{const visible=[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')&&el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden');return visible.length&&visible.every(el=>el.hasAttribute('data-rim'))});
       assert(await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).every(el=>parseFloat(getComputedStyle(el).getPropertyValue('--lg-blur'))===6)),'The default conversation material is medium, including the Back button');
       assert.deepEqual(await page.locator('[data-session-header-title]:visible,[data-chat-input]:visible').evaluateAll(elements=>elements.map(el=>{
@@ -124,6 +127,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       const initial=await box.boundingBox();
       await field.fill('中文草稿\n'+'自动增高的输入内容。'.repeat(30));
       assert.equal(await field.evaluate(el=>document.activeElement===el),true,'The editor keeps its focus owner');
+      await page.waitForFunction(height=>document.querySelector('[data-chat-box]')?.getBoundingClientRect().height>height,initial.height);
       assert((await box.boundingBox()).height>initial.height,'A long draft still grows the existing composer');
       await field.fill('保留这份草稿');
       await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});

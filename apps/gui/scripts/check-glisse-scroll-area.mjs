@@ -62,7 +62,7 @@ for (const [engine, driver] of [['chromium', chromium], ['webkit', webkit]]) {
         await page.locator('[data-search-close]:visible').click();
         await page.waitForFunction(() => Math.abs((document.querySelector('[data-glisse-scroll-edges]')?.scrollTop ?? 0)-180)<1);
         assert(await saved.evaluate(element => element===document.querySelector('[data-glisse-scroll-edges]')), 'Search retains the actual scroll port');
-        assert.equal(await page.locator('html').getAttribute('data-glisse-refraction'), 'on', 'Glass refraction policy stays unchanged');
+        assert.equal(await page.locator('html').getAttribute('data-glisse-refraction'), 'off', 'Unified C native frosting stays active');
         assert.deepEqual(errors, []);
         await page.screenshot({path:path.join(report, `${engine}-${width}-${theme}.png`)});
         results.push({engine,width,theme,before,scrolled,errors});

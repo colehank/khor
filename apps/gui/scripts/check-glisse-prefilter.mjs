@@ -6,11 +6,11 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {webkit} from 'playwright-core';
-import {glisseRoot,patchGlisse,upstreamSource} from './glisse-prefilter.mjs';
-import {safariSource,wholeFaceReplacements} from './glisse-safari.mjs';
+import {glisseRoot,patchGlisse,upstreamSource,prefilterSource} from "./glisse-prefilter.mjs";
+import {safariSource,wholeFaceReplacements} from "./glisse-safari.mjs";
 const gui=fileURLToPath(new URL('..',import.meta.url));
 const out=process.env.KHOR_GLISSE_PREFILTER_OUT||path.join(tmpdir(),'khor-glisse-prefilter');
-mkdirSync(out,{recursive:true});patchGlisse(undefined,true);
+mkdirSync(out,{recursive:true});
 const scratch=mkdtempSync(path.join(out,'install-'));
 try{
  mkdirSync(path.join(scratch,'dist'));writeFileSync(path.join(scratch,'package.json'),' {"version":"1.0.2"}');
@@ -18,7 +18,7 @@ try{
  assert.throws(()=>patchGlisse(scratch,true),/lacks the verified/);
  assert.equal(patchGlisse(scratch),2);assert.equal(patchGlisse(scratch),0);assert.equal(patchGlisse(scratch,true),0);
  // Upgrade the exact previous whole-face revision without losing color/clipping fixes.
- for(const file of ['index.js','index.cjs']){let source=readFileSync(path.join(glisseRoot(),'dist',file),'utf8');for(const [old,next]of wholeFaceReplacements)source=source.replace(old,next);writeFileSync(path.join(scratch,'dist',file),source);}
+ for(const file of ['index.js','index.cjs']){let source=prefilterSource(upstreamSource(readFileSync(path.join(glisseRoot(),'dist',file),'utf8'),file),file);for(const [old,next]of wholeFaceReplacements)source=source.replace(old,next);writeFileSync(path.join(scratch,'dist',file),source);}
  assert.equal(patchGlisse(scratch),2);assert.equal(patchGlisse(scratch,true),0);
  writeFileSync(path.join(scratch,'dist/index.cjs'),'unexpected changed dependency');
  assert.throws(()=>patchGlisse(scratch),/differs from pinned/,'unknown dependency content fails closed');
@@ -31,7 +31,7 @@ const bundles={};
 for(const mode of ['stock','patched']){
  // Compare sparse/resolved sampling with the SAME face mask, background and
  // clipping. Otherwise the old transparent rim has less signal by definition.
- const plugins=mode==='stock'?[{name:'pinned-upstream-comparison',setup(builder){builder.onLoad({filter:/glisse\/dist\/index\.js$/},args=>({contents:safariSource(upstreamSource(readFileSync(args.path,'utf8'),'index.js')),loader:'js'}))}}]:[];
+ const plugins=[{name:'isolated-optics-comparison',setup(builder){builder.onLoad({filter:/glisse\/dist\/index\.js$/},args=>{const stock=upstreamSource(readFileSync(args.path,'utf8'),'index.js');return{contents:mode==='stock'?safariSource(stock):prefilterSource(stock,'index.js'),loader:'js'};})}}];
  const result=await build({plugins,stdin:{contents:fixture,resolveDir:gui,loader:'tsx'},bundle:true,write:false,format:'iife',define:{'process.env.NODE_ENV':'"production"'}});
  bundles[mode]=result.outputFiles[0].text;
 }

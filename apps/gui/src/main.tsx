@@ -20,11 +20,10 @@ import { wearTermPalette } from "./lib/term-theme";
 import { followWindowSurface } from "./lib/window-surface";
 import { followUpdatePreparation } from "./lib/update-lifecycle";
 
-// Balanced glass retains refraction and the original, unenhanced rim.
-// Only an explicit Lab comparison disables bending.
-const labRefractionOff = "__KHOR_LAB__" in window &&
-  new URLSearchParams(window.location.search).get("refraction") === "off";
-document.documentElement.dataset.glisseRefraction = labRefractionOff ? "off" : "on";
+// Unified C: the browser composites live text and media behind the glass.
+// Keep Glisse's material and motion without a repainted/refraction backdrop.
+// This root policy also covers portaled menus and ignores old Lab URL flags.
+document.documentElement.dataset.glisseRefraction = "off";
 
 // **The theme is stamped before React is asked for a frame** (批 D2).
 //
