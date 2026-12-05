@@ -20,6 +20,8 @@ Glisse1.0.2 measures only the initial card size, so its close morph retains stal
 
 Row metadata is committed before the SDK measures, rather than only in a later MutationObserver. Back alone does not allocate a shared leading icon column. Internal child pages remain present until the SDK removes the card; disclosure and check slots have consistent geometry. One scoped desktop Chromium smoke checks actual root/child geometry, close/reopen/focus, alignment and retained draft; full integration validation remains deferred.
 
+Hover uses an opacity-only plate transition so unequal-height rows cannot temporarily extend the scroller. On item/page replacement, the adapter sends the SDK's pointer-leave event and clears stale plate geometry before paint: an invisible plate from a longer parent still contributes scroll bounds otherwise. The SDK remains responsible for the next row highlight. Real long-menu scrolling is retained; fitting child pages are checked with visible, space-consuming scrollbars rather than only overlay scrollbar defaults.
+
 ## Why persistent content keeps its controller
 
 These panels are not ordinary form tasks. `useContentSheet` / `useSheetPan` owns an existing native-page bridge: `pageSheet(tab,{height,full})` configures the embedded native WebView, `onPageWord('page:sheet',tab,...)` receives native `start` / move / `end` / `cancel` height and velocity, and blur, visibility loss, tab replacement and unmount explicitly release native ownership with `pageSheet(tab,null)`. A native view does not emit the DOM pointer stream that SDK Sheet's panel listens to.

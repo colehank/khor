@@ -143,6 +143,16 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   },[element,contentRef,contentProps,done]);
   useLayoutEffect(()=>{if(card.current)decorateMenu(card.current,visible);},[visible]);
   useLayoutEffect(()=>{
+    const menu=card.current;if(!menu)return;
+    // The SDK keeps its hover plate across item/page changes. Opacity zero
+    // still contributes the old row's bounds to a shorter page's scroller.
+    // Reset its current row through the SDK listener, then remove only the
+    // stale plate geometry before paint. The next pointer move owns it again.
+    menu.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
+    const plate=menu.querySelector<HTMLElement>('.lg-menu-plate');
+    for(const property of ['width','height','transform'])plate?.style.removeProperty(property);
+  },[items,page]);
+  useLayoutEffect(()=>{
     if(!card.current||(!page.length&&restoreFocus.current===null))return;
     const target=restoreFocus.current===null?'.lg-menu-item:not(:disabled):not([data-menu-back])':`.lg-menu-item[data-index="${restoreFocus.current}"]`;
     card.current.querySelector<HTMLElement>(target)?.focus({preventScroll:true});restoreFocus.current=null;
