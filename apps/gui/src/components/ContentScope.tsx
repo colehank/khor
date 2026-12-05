@@ -11,7 +11,7 @@ export function ContentScope({value,onChange,inPill=false,segmented=false}:{valu
     mark={{'data-content-scope':true,'data-content-scope-nav':true,'data-content-scope-segmented':true}}
     options={sources.map(source=>({key:source,title:source==='workspace'?gui.workspaces_tab:gui.browser_tab,
       mark:{'data-content-source':source},
-      label:<>{source==='workspace'?<IconFiles/>:<IconBrowser/>}<span className="sr-only">{source==='workspace'?gui.workspaces_tab:gui.browser_tab}</span></>}))}/>;
+      icon:source==='workspace'?<IconFiles/>:<IconBrowser/>,label:source==='workspace'?gui.workspaces_tab:gui.browser_tab}))}/>;
   const glyph=value==='workspace'?<IconFiles/>:<IconBrowser/>;
   return <AppMenu data-band-control data-content-scope data-in-pill={inPill||undefined} aria-label={gui.content_scope} icon={glyph} align="start"
     items={sources.map(source=>({icon:source==='workspace'?<IconFiles/>:<IconBrowser/>,label:<span data-content-source={source} aria-current={source===value?'page':undefined}>{source==='workspace'?gui.workspaces_tab:gui.browser_tab}</span>,onSelect:()=>onChange(source)}))}/>;

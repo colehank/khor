@@ -164,8 +164,6 @@
 .session-content-location-bar>.lg-toolbar-slot:has(>[data-content-toolbar-actions]){grid-area:actions;justify-content:flex-end}
 .session-content-location-bar>.lg-toolbar-slot:has(>[data-content-close]){grid-area:close}
 [data-content-source-compact]{display:none}
-[data-content-source-wide] [data-segmented]{--lg-tab-width:var(--glass-item-w);--lg-control-size:var(--glass-btn);height:var(--glass-btn);flex:none}
-[data-content-source-wide] .lg-tab{width:var(--glass-item-w)}
 @container (max-width:24rem){
   [data-content-source-wide]{display:none}
   [data-content-source-compact]{display:flex}

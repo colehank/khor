@@ -26,7 +26,8 @@ import { DIAL_CARD_SIZE, DIAL_CARD_STROKE, hugRatio } from "@/components/Face";
 import { AxisLabel, PlotSettings } from "@/components/PlotControls";
 import { PLOT, dotRadius, dotSpan, everyRowHas, labelSeat, tickFractions, usePlotBox, xTickY } from "@/lib/plot";
 import { IconBack, IconBrowser, IconChevronDown, IconChevronUp, IconFiles, IconPlus, IconSessions } from "@/components/icons";
-import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
+import { GlassCircle } from "@/components/Glass";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNarrow } from "@/hooks/use-narrow";
 import { NarrowHead } from "@/components/SideHead";
 import { SeatPick } from "@/components/SeatTitle";
@@ -41,7 +42,6 @@ import { fontOf, measurer } from "@/components/PathCut";
 import { tickSet } from "@/lib/ruler";
 import { isDown } from "@/lib/topology";
 import { useKept } from "@/lib/kept";
-import { useTravel } from "@/lib/travel";
 import { cn } from "@/lib/utils";
 import { mount as mountDay } from "@/day/day-core.js";
 import type { DayPanel, DayWords } from "@/day/day-core.js";
@@ -809,47 +809,10 @@ function Strip({ row, rows, sayModel }: { row: DeviceRow; rows: DeviceRow[]; say
   );
 }
 
-/**
- * The card's verbs, in one row — the pane stops being a pure dashboard
- * here (docs/KHOR.md 等价: the CLI can already `open --on`, `ls` and
- * `borrow` this machine from any terminal, so the card owes the same
- * moves).
- *
- * **Three verbs, one per landing this machine can be the subject of**
- * (2026-09-03:「右侧是终端、文件、借网三个操作按钮」): a session on it,
- * its disk, its network. 复制 id left this row the same day — the id is
- * on the card, and pressing it copies (`CopyId`'s `id` face), so a
- * button that fetched a visible string was a control with nothing left
- * to do.
- *
- * **Icons, and the rail's own three** (2026-09-06:「开会话、看文件、借网,
- * 用侧边栏 icon 替代。点击后进入对应的侧边栏内容」). Each verb lands on
- * one landing — sessions, files, browser — and the glyph the rail wears
- * for that landing is the one word for it this app already has; a
- * second vocabulary for the same three places is what the word buttons
- * were. The word survives as the name a screen reader hears and a
- * tooltip shows, so nothing is lost to somebody who cannot read a
- * glyph, and the catalog keeps owning it.
- *
- * **开会话 opens the sessions pane's wizard, with this machine picked**
- * — it used to open a bare shell over there directly, and could fail
- * (the far machine away), so it wore a failure word and a disable.
- * Opening a dialog cannot fail; the refusal, if one comes, lands in the
- * wizard where the four answers are, which is where a person can
- * change one. The other two are local navigation and never could fail.
- *
- * **Toolbar buttons, not rail glyphs** (2026-09-28 UI 审计). They
- * were the rail's own drawing at the rail's size (`--icon-rail`, 32) in
- * a 28 button — the heaviest marks in R0, next to a 15 title. They are
- * R0's page buttons, so they wear what R0's other icon button (a 「…」
- * page's close) wears: a `--ctl-md` ghost square, the hit floor from
- * `--hit` (`min-h-touch` reads it), a name in a tooltip. The glyph is
- * still the rail's — the one word this app has for each place — drawn
- * at its own 24 (2026-09-30, the owner: 「顶部右侧的几个 icon 太小了,
- * 明显没有把空间充分利用上」; at 20, the 「…」 list's size, three of them
- * left a 38 row mostly air). components/Icon: a 24 glyph never goes
- * down to the 16 canvas.
- */
+/** Fixed machine-body destinations use the complete SDK SegmentedControl:
+ * its press, drag, selection lens and keyboard stay with that one owner.
+ * Selecting the current destination again returns to the dashboard. New
+ * Session and VS Code are independent actions, outside the choices. */
 export function MachineVerbs({
   row,
   onNewSession,
@@ -877,8 +840,8 @@ export function MachineVerbs({
       2026-10-02): pressed, the body is this machine's sessions, or its
       files in place (`MachineFiles` — the owner: 「文件按钮点击后，不要跳转
       到工作区」); pressed again, the dashboard. The shell keeps them
-      exclusive. Opening a new session here is ＋, which the capsule shows
-      while the sessions are the body. */
+      exclusive. Opening a new session here is the independent ＋ action
+      shown while sessions are the body. */
   sessionsOn: boolean;
   onSessions: () => void;
   filesOn: boolean;
@@ -887,94 +850,21 @@ export function MachineVerbs({
   webOn: boolean;
   onWeb: () => void;
 }) {
-  type Verb = {
-    key: string;
-    word: string;
-    Icon: (p: { className?: string }) => ReactNode;
-    on?: boolean;
-    /** A companion the switch before it reveals while on: drawn inside
-        that switch's chosen pill, still a button of its own. */
-    rides?: boolean;
-    run: () => void;
-  };
-  const verbs: Verb[] = [
-    { key: "sessions", word: gui.machine_sessions, Icon: IconSessions, on: sessionsOn, run: onSessions },
-    ...(sessionsOn && row.hosts
-      ? [{ key: "new-session-on", word: gui.open_term_on_ask, Icon: IconPlus, rides: true, run: () => onNewSession(row) }]
-      : []),
-    { key: "browse-files", word: gui.browse_files, Icon: IconFiles, on: filesOn, run: onFiles },
-    // 浏览, where this face can open a page at all (`pagesHere`; it used
-    // to ask whether this machine hosts, which a phone never does though
-    // it browses): in place since round 14, so it is a switch at every
-    // width — the same navigation stays available on a narrow head.
-    ...(pagesHere ? [{ key: "borrow-web", word: gui.borrow_web, Icon: IconBrowser, on: webOn, run: onWeb }] : []),
+  const verbs = [
+    {key:'sessions',label:gui.machine_sessions,icon:<IconSessions/>,run:onSessions},
+    {key:'browse-files',label:gui.browse_files,icon:<IconFiles/>,run:onFiles},
+    ...(pagesHere?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
   ];
-  const coded = !!code?.offered;
-  // The switch and its companion stay together in the SDK toolbar.
-  // Individual SDK controls carry selection tint; a CSS glass-sel face
-  // here would paint another material over the toolbar.
-  const item = (measure: boolean, { key, word, Icon, on, run }: Verb) => (
-    <GlassItem
-      key={key}
-      aria-label={word}
-      aria-pressed={on === undefined ? undefined : on}
-      data-verb={measure ? undefined : key}
-      on={on}
-      onClick={run}
-      // The probe's copy is never pointed at.
-      tip={measure ? false : undefined}
-    >
-      <Icon />
-    </GlassItem>
-  );
-  const pair = (measure: boolean) => (
-    <>
-      <GlassCapsule size="head" data-machine-verbs={measure ? undefined : ""}>
-        {verbs.map((v, i) => {
-          if (v.rides) return null;
-          const riders = [];
-          for (let j = i + 1; j < verbs.length && verbs[j].rides; j++) riders.push(verbs[j]);
-          if (riders.length === 0) return item(measure, v);
-          return (
-            <div key={v.key} data-verb-pill={measure ? undefined : v.key} className="flex flex-none items-center">
-              {/* **The ＋ on the left of 会话** (the audit fix plan F3.2;
-                  W02): the capsule stands at the head's right end and
-                  grows leftward, so 会话 — and 文件, 浏览 after it — keep
-                  their x when the ＋ appears; the second press on the
-                  same spot turns 会话 off. */}
-              {riders.map((r) => item(measure, r))}
-              {item(measure, v)}
-            </div>
-          );
-        })}
-      </GlassCapsule>
-      {/* **VS Code is a button of its own** (the owner, 2026-10-02: 「作为一个
-          新的页面，不要和已有的 icon 合并为一个 icon 组」). The capsule's
-          verbs switch what this page shows; VS Code opens a page of its
-          own, so it is a glass circle beside them. Drawn only where there
-          is an editor to open; chosen while its window is up — still a
-          button, not a switch. */}
-      {coded && code && (
-        <div className="flex flex-none items-center">
-          <CodeButton
-            code={code}
-            mark={measure ? undefined : { "data-verb": "code" }}
-            className="flex-none"
-          />
-        </div>
-      )}
-    </>
-  );
-
-  // Keep the same navigation controls while opening sessions or resizing.
-  // Folding changed both the target and the title's available width.
-  const box = useRef<HTMLDivElement>(null);
-  useTravel(
-    "verbs",
-    () => box.current?.querySelector<HTMLElement>("[data-machine-verbs]") ?? null,
-    sessionsOn ? "sessions" : filesOn ? "files" : webOn ? "web" : null,
-  );
-  return <div ref={box} data-machine-head-buttons className="relative flex flex-none items-center gap-in">{pair(false)}</div>;
+  const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':null;
+  const choose=(key:string)=>verbs.find(verb=>verb.key===key)?.run();
+  // The fixed choices, their held lens and every transition belong to one
+  // SDK SegmentedControl. New Session and VS Code are separate actions.
+  return <div data-machine-head-buttons className="relative flex flex-none items-center gap-in">
+    {sessionsOn&&row.hosts&&<GlassCircle size="head" data-verb="new-session-on" aria-label={gui.open_term_on_ask} onClick={()=>onNewSession(row)}><IconPlus/></GlassCircle>}
+    <SegmentedControl label={gui.nav} value={active} onChange={choose} onReselect={choose} appearance="glass"
+      mark={{'data-machine-verbs':true}} options={verbs.map(verb=>({...verb,mark:{'data-verb':verb.key,'data-on':verb.key===active?'true':undefined}}))}/>
+    {code?.offered&&<CodeButton code={code} mark={{'data-verb':'code'}} className="flex-none"/>}
+  </div>;
 }
 
 /** One region of the card, in a box of its own.

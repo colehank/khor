@@ -5,6 +5,7 @@ import path from 'node:path';
 import {chromium,webkit} from 'playwright-core';
 import {checkBrowserSidebar} from '../dev/lab/browser-sidebar-checks.mjs';
 import {checkNavigationSelection} from '../dev/lab/navigation-selection-checks.mjs';
+import {checkDestinationSegments} from '../dev/lab/destination-segments-checks.mjs';
 const origin=process.env.LAB_ORIGIN??'http://127.0.0.1:23918';
 assert(['127.0.0.1','localhost'].includes(new URL(origin).hostname),'Use an isolated loopback frontend Lab');
 const report=process.env.LAB_REPORT??'/Volumes/disk0/Khor/caches/tmp/glisse-hierarchy';await mkdir(report,{recursive:true});
@@ -87,7 +88,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     return{gap:parseFloat(getComputedStyle(nav).columnGap),branchGlass:branch.classList.contains('lg-glass'),branch:box(branch),branchIcon:box(branch.querySelector('[data-workspace-branch-icon] svg')),
      branchTrail:box(branch.querySelector(':scope > svg:last-child')),branchEnd:parseFloat(getComputedStyle(branch).paddingRight),
      back:box(back),backIcon:box(back.querySelector('svg')),upper:box(head.querySelector('[data-glass-capsule]')),search:box(head.querySelector('[data-search-open]')),
-     lower:box(nav.querySelector('[data-glass-capsule]')),items:[...nav.querySelectorAll('[data-workspace-view]')].map(box),icons:[...nav.querySelectorAll('[data-workspace-view] svg')].map(box)};
+     lower:box(nav.querySelector('[data-workspace-destinations]')),items:[...nav.querySelectorAll('[data-workspace-view]')].map(box),icons:[...nav.querySelectorAll('[data-workspace-view] svg')].map(box)};
    });
    assert(header.branchGlass,'The interactive branch picker has one glass surface');
    assert(Math.abs(header.branch.left-header.back.left)<1,'Branch and Back share their left edge: '+JSON.stringify(header));
@@ -99,7 +100,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    assert(header.icons.every(r=>Math.abs(r.width-header.backIcon.width)<1),'Both rows use the same control glyph scale');
    assert(header.branch.right<=header.lower.left-header.gap+1,'Branch and destinations retain a gap');
    await page.screenshot({path:path.join(report,`${engine}-${width}-workspace.png`)});
-   if(width!==390)await checkBrowserSidebar(page,origin);
+   if(width!==390){await checkBrowserSidebar(page,origin);await checkDestinationSegments(page,origin);}
    assert.deepEqual(errors,[]);results.push({engine,width,passed:true});
   }catch(error){results.push({engine,width,passed:false,error:String(error)});await page.screenshot({path:path.join(report,`${engine}-${width}-failed.png`)}).catch(()=>{});}
   finally{await context.close()}

@@ -1,5 +1,7 @@
 # Navigation and scrolling migration
 
+2026-12-06 fixed-destination follow-up: MachineVerbs and WorkspaceNavigation now use complete SDK SegmentedControl groups, including held/drag/selection motion. ContentScope shares their icon slots and glass geometry. Machine overview reactivation remains a business callback; New Session and VS Code stay outside the choices. Khor's legacy selection travel remains only in the closable/reorderable TabStrip, not layered over SDK controls. The existing hierarchy suite includes the real-App destination-motion helper; this iteration ran only that helper in desktop Chromium plus direct types/static repository-boundary checks.
+
 Implemented on work/glisse-navigation from 5818c891a. Standard controls use the installed Glisse 1.0.2 public API.
 
 | Surface | Component and owner |
