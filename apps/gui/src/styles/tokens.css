@@ -3190,25 +3190,27 @@
  * hairline/inset. Refraction, after-press feedback on buttons, control sizes,
  * scrolling and SDK springs retain their owners. No extra DOM or JS renderer.
  * Panels and navigation lenses use ::after: their ::before belongs to SDK
- * frosting, hover lighting or selected-lens tint and must remain intact. */
+ * frosting, hover lighting or selected-lens tint and must remain intact.
+ * SegmentedControl's thumb and held lens retain their SDK selection paint;
+ * a navigation rim would turn the filled segment into a TabBar outline. */
 :root:not([data-lab-glass-edge="enhanced"]) :is(
   :is([data-khor-glisse], [data-session-glass-material]).lg-glass,
   .lg-glass:has(> [data-khor-glisse]),
-  [data-khor-glisse] :is(.lg-tab-bar-glass, .lg-tab-lens, .lg-segmented-thumb,
+  [data-khor-glisse] :is(.lg-tab-bar-glass, .lg-tab-lens,
     .lg-toolbar-group, .lg-menu-surface, .lg-sidebar-panel,
     .lg-sheet-panel, .lg-dialog-card, .lg-modal-card)
-):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"]))) {
+):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"]))) {
   --lg-rim-shine: 0;
   --khor-main-edge: var(--glass-rim);
   box-shadow: var(--glass-in), var(--glass-shadow);
 
-  &:is(.lg-tab-lens, .lg-segmented-thumb, [data-on="true"], [aria-pressed="true"], [data-state="open"]) {
+  &:is(.lg-tab-lens, [data-on="true"], [aria-pressed="true"], [data-state="open"]) {
     --khor-main-edge: var(--glass-sel-rim);
     box-shadow: var(--glass-sel-shadow);
   }
 
-  &:not(:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens, .lg-segmented-thumb))::before,
-  &:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens, .lg-segmented-thumb)::after {
+  &:not(:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens))::before,
+  &:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens)::after {
     content: "";
     position: absolute;
     inset: 0;

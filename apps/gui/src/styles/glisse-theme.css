@@ -134,10 +134,9 @@
 [data-segment-icon]>svg{display:block;width:100%;height:100%}
 /* Fixed page destinations use the SDK's whole segmented controller and lens,
    at the same geometry as adjacent head controls, without a second surface. */
-[data-segmented][data-appearance=glass].lg-segmented{--lg-tab-height:var(--glass-item-h);--lg-tab-inset:var(--glass-pad);--lg-thumb-inset:calc(0 * var(--glass-pad));--lg-field-glass:var(--glass-control-medium-fill);--lg-segment-track:transparent;--lg-segment-thumb:var(--glass-sel);--lg-segment-label:var(--foreground);height:var(--glass-btn);padding:var(--glass-pad);border-radius:calc(var(--glass-btn) / 2);flex:none}
-[data-segmented][data-appearance=glass][data-icon-segments]{--lg-tab-width:var(--glass-item-w);--lg-tab-selected:var(--rail-on-ink)}
+[data-segmented][data-appearance=glass].lg-segmented{--lg-tab-height:var(--glass-item-h);--lg-tab-inset:var(--glass-pad);--lg-field-glass:var(--glass-control-medium-fill);height:var(--glass-btn);padding:var(--glass-pad);border-radius:calc(var(--glass-btn) / 2);flex:none}
+[data-segmented][data-appearance=glass][data-icon-segments]{--lg-tab-width:var(--glass-item-w)}
 [data-segmented][data-icon-segments] [data-segment-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
-[data-segmented][data-icon-segments] :is(.lg-tab,.lg-tab-copy)[data-selected]{color:var(--rail-on-ink)}
 [data-segmented] .lg-tab{cursor:default}
 .composer-icon-action,.lg-button.composer-icon-action{height:var(--composer-item);width:var(--composer-item);min-width:var(--composer-item);padding:0;--lg-control-size:var(--composer-item)}
 .composer-icon-action>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}

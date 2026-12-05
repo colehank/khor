@@ -8,6 +8,19 @@ const sdk=async group=>{
   assert.equal(await group.locator('[data-sel-ghost],[data-sel-arriving]').count(),0,'No legacy selection animation is layered over the SDK');
   const sizes=await group.evaluate(el=>({h:el.getBoundingClientRect().height,want:parseFloat(getComputedStyle(el).getPropertyValue('--glass-btn'))}));
   assert.equal(sizes.h,sizes.want,'Destination control retains the shared head height');
+  const selection=await group.evaluate(el=>{
+    // Compare the actual material to SDK-only markup in the same theme.
+    // Normalize only public geometry, retaining the SDK's own thumb/ink/rim.
+    const reference=el.cloneNode(true),style=getComputedStyle(el);
+    for(const attr of [...reference.attributes])if(attr.name!=='style'&&attr.name!=='data-size')reference.removeAttribute(attr.name);
+    reference.className='lg-segmented';reference.style.position='fixed';reference.style.left='-10000px';
+    for(const name of ['--lg-tab-width','--lg-tab-height','--lg-tab-inset'])reference.style.setProperty(name,style.getPropertyValue(name));
+    if(el.hasAttribute('data-lifted'))reference.setAttribute('data-lifted','');
+    document.body.append(reference);
+    const paint=host=>{const thumb=host.querySelector('.lg-segmented-thumb'),radio=host.querySelector('[role=radio][aria-checked=true]')??host.querySelector('[role=radio]'),s=getComputedStyle(thumb);return{fill:s.backgroundColor,shadow:s.boxShadow,rim:getComputedStyle(thumb,'::after').content,radius:s.borderRadius,ink:getComputedStyle(radio).color};};
+    try{return{actual:paint(el),sdk:paint(reference)};}finally{reference.remove();}
+  });
+  assert.deepEqual(selection.actual,selection.sdk,'Segment selection uses SDK fill/ink/rim, not TabBar styling');
 };
 const hold=async(page,group,from,to)=>{
   const a=await from.boundingBox(),b=await to.boundingBox();
