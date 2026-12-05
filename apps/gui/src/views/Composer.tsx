@@ -294,7 +294,7 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
     trigger={<Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName} disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>}
     contentProps={{'data-chat-mode-list':true}}
     items={visibleChoices.map(choice=>({label:<PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>,disabled:disabled||choice.fixed,
-      checked:choice.id===current,role:'menuitemradio',description:choice.note??undefined,className:'composer-lab-choice',
+      checked:choice.id===current,role:'menuitemradio',description:choice.note??undefined,className:choice.note?'composer-lab-choice':undefined,
       mark:{'data-mode-option':choice.id,'data-full-access':permissionSymbol(choice.id)==='full'||undefined,'data-mode-fixed':choice.fixed||undefined,'data-on':choice.id===current||undefined},
       onSelect:()=>{if(!disabled&&choice.id!==current)onPick(choice.id);}}))}/>;
 }

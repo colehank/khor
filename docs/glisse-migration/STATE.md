@@ -18,6 +18,10 @@ No opened detail now uses the shared EmptyState with destination-specific select
 
 Browser's no-tab and loading branches bypassed Region, so neither consumed the shared folded header. Re-selecting Browser hid the sidebar with no reopen control. Both states now use Region; no-tab shows the shared EmptyState and Show Sidebar action. Existing-page rendering stays unchanged. The actual-App Browser regression is wired into glisse-hierarchy and checks empty/open-page folding, both reopen routes, and retained tab/address content. The previous runtime fails the missing-trigger assertion before the fix.
 
+## Compact single-line menu follow-up (2026-12-06)
+
+The owner's effort-menu screenshot exposed the multiline option class being applied to every choice. In a child page the SDK also provides an empty leading icon slot because Back has an icon; column flow turned that slot into vertical space. The actual desktop effort options measured55.5px against the existing28px menu-item token. Apply the multiline class only when a note is present, hide empty SDK icon slots in multiline rows, and let single-line permissions/settings use the standard SDK row. Section-caption spacing also retains precedence over the base row adapter. Focused Chromium DOM smoke now measures both effort choices at28px; direct types pass. Live25000 is updated; no broad validation was run.
+
 ## Global SDK menus (2026-12-06)
 
 All action dropdowns and context menus now render actual Glisse Menu/ContextMenu. ActionMenu is the common adapter for the former checked/grouped/custom-trigger paths: it retains the original trigger/ref, source-relative bounded expansion, owning native overlay, radio/checkbox metadata, persistent selection and nested pages. SDK owns the surface, rows, highlight travel, pointer/keyboard behavior and morph. The old Radix menu controllers and Glass-only rich menu surfaces are removed from product source. Row and terminal-point actions share SDK ContextMenu; file/font inline form controls remain native children of the one SDK surface. Existing AppMenu ordinary actions and SDK Select/Combobox categories retain their roles.

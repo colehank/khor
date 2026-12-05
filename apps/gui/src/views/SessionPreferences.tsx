@@ -41,7 +41,7 @@ function optionRows({option,disabled,agent,effort=false}:{option:ValueOption;dis
     return [
       ...(value.heading&&value.heading!==option.values[index-1]?.heading?[{label:value.heading,heading:true}]:[]),
       {label:option.category==='mode'?<PermissionLabel mode={value.value} note={note}>{label}</PermissionLabel>:<><span>{label}</span>{note&&<small>{note}</small>}</>,
-        disabled,checked:value.value===option.current,role:'menuitemradio',description:value.note??undefined,className:'composer-lab-choice',
+        disabled,checked:value.value===option.current,role:'menuitemradio',description:value.note??undefined,className:note?'composer-lab-choice':undefined,
         mark:{'data-option-value':value.value,'data-session-choice':option.id},onSelect:()=>{if(!disabled&&value.value!==option.current)option.onPick(value.value);}},
     ];
   });
