@@ -1525,6 +1525,8 @@ export default function App() {
   const dial = !narrow && morePage === "me";
   const strip = (
     <LandingStrip
+      collapsed={folded}
+      onExpand={listPane.expand}
       portalMenu={!folded&&!dial}
       seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
       more={navOrder.slice(NAV_SHOWN).map(seatOf)}

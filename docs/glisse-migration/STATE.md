@@ -4,6 +4,10 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Compact desktop navigation (2026-12-05)
+
+When the existing sidebar owner folds the list, primary navigation retains only the selected destination icon and its badge. Pressing it restores the list and complete navigation. No second open state or mobile navigation change is introduced. The reserved leading region and source glyph position remain stable. The sidebar browser regression covers single-icon folding, keyboard reopening and retained list/search/draft state; local full-App review covers normal and overflow destinations.
+
 ## Held session backdrop (2026-12-05)
 
 The owner's IMG_5850 report requires direct blur without a dim-first phase, full GUI backdrop coverage including the composer and top background, and a clear held source pill. Separate the untinted native blur from the candidate fade/geometry and measure the whole visible session. Clip out the original pill's actual rounded bounds without moving or cloning its DOM; keep the existing arc, pointer capture and cancellation owners. Reduced transparency retains its solid fallback. No refraction, screenshot or background repaint path is added.
