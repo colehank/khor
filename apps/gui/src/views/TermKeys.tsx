@@ -47,7 +47,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import { createPortal } from "react-dom";
 import type { Terminal } from "@xterm/xterm";
 
-import { IconAttach, IconChevronDown, IconChevronRight, IconChevronUp, IconGrip, IconKeyboard, IconKeyRow, IconMore } from "@/components/icons";
+import { IconPlus, IconChevronDown, IconChevronRight, IconChevronUp, IconGrip, IconKeyboard, IconKeyRow, IconMore } from "@/components/icons";
+import {AttachmentPanelTabs} from '@/components/AttachmentPanelTabs';
 import { GlassCircle } from "@/components/Glass";
 import { Switch } from "@/components/settings/Switch";
 import { Button } from "@/components/ui/button";
@@ -163,6 +164,7 @@ export function TermKeys({
   onMods: (m: Mods) => void;
 }) {
   const row = useKeyRow();
+  const panelRaised=useKeyPanel();
   const [keyError, setKeyError] = useState(false);
   const shown = row.filter((s) => s.on).flatMap((s) => keyDefinition(s) ?? []);
   const press = (k: KeyDef, under: Mods) => {
@@ -187,7 +189,7 @@ export function TermKeys({
       // 尾」): 「…」 was pinned at the right end beside the pad.
       className="flex h-key-row flex-none items-center gap-1.5 px-row"
     >
-      <AttachKey onOpen={files.open} onClose={files.close} on={files.opened} />
+      <AttachKey onOpen={files.open} onClose={files.opened?files.close:()=>panelKey(term,'keys')} on={files.opened||panelRaised}/>
       <div data-term-keys-scroll className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch overflow-x-auto">
         {shown.map((k) => (
           <Cap key={k.name} k={k} mods={mods} onPress={(under) => press(k, under)} />
@@ -221,7 +223,7 @@ function AttachKey({onOpen,onClose,on=false}:{onOpen?:()=>void;onClose?:()=>void
       type="button"
       data-term-key="attach"
       data-on={on || undefined}
-      aria-label={gui.key_attach_name}
+      aria-label={on?'关闭输入面板':gui.key_attach_name}
       aria-expanded={on}
       onMouseDown={(e) => e.preventDefault()}
       disabled={on ? !onClose : !onOpen}
@@ -229,7 +231,7 @@ function AttachKey({onOpen,onClose,on=false}:{onOpen?:()=>void;onClose?:()=>void
       className={CAP_BOX}
     >
       <span className={capFace(on, on)}>
-        <IconAttach className="size-5" />
+        <IconPlus className={cn('size-5 transition-transform',on&&'rotate-45')}/>
       </span>
     </button>
   );
@@ -306,8 +308,9 @@ function KeyPanel({
             // foot, as tall as the foot the panel holds (`--kb`,
             // `lib/viewport`), under the shell that ends above it. The
             // home indicator's room is its own, as a keyboard's is.
-            className="fixed inset-x-0 bottom-0 z-40 flex h-[var(--kb)] flex-col border-t bg-background pb-safe-bottom font-sans text-foreground"
+            className="fixed inset-x-0 bottom-0 z-40 flex h-[var(--kb)] flex-col bg-background pb-safe-bottom font-sans text-foreground"
           >
+              {files.open&&<div className="flex flex-none items-center px-row py-in"><AttachmentPanelTabs value="keys" onFiles={files.open} onKeys={()=>{}}/></div>}
               <div data-key-panel-scroll className="flex min-h-0 flex-1 touch-pan-y flex-col gap-base overflow-y-auto overscroll-contain px-row pt-in">
                 {GROUPS.map(({ group, label }) => (
                   <section key={group} data-term-key-group={group} className="flex flex-col gap-in">

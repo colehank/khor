@@ -140,8 +140,9 @@ import { notesFirstTouch } from "@/lib/term-first-touch";
 import { swipeFolds, swipeLowers } from "@/lib/term-swipe";
 import { KHOR_ANSI, terminalTheme, terminalAppearance, onTermTheme } from "@/lib/term-theme";
 import { windowOpacity, onWindowSurface } from "@/lib/window-surface";
-import { keyPanelUp, lowerKeyPanel } from "@/lib/key-panel";
-import { footHeld, holdFoot, keyboardCover, keyboardShown, viewportMoving, waitForKeyboardReturn } from "@/lib/viewport";
+import { keyPanelUp, lowerKeyPanel, keyPanelGone, keyPanelReplaced, openKeyPanel } from "@/lib/key-panel";
+import { keyboardShown, viewportMoving } from "@/lib/viewport";
+import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { softDeletes } from "@/lib/term-soft-delete";
 import { nativeSelects, selectionHolds, selectionUp, type MenuBox, type Picked, type Selects } from "@/lib/term-select";
 import { hideEditMenuAt, offerEditMenu, showEditMenuAt, type EditItem } from "@/lib/edit-menu";
@@ -3012,58 +3013,21 @@ export function TerminalPane({
   }, []);
   useEffect(() => { notifyRecovery(); }, [joining, opening, dropShare, dropNames]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [attachmentOpen,setAttachmentOpen]=useState(false);
   const [attachmentInto,setAttachmentInto]=useState<string|null>(null);
-  const [attachmentBand, setAttachmentBand] = useState(0);
-  const attachmentKeyboard = useRef(false);
-  const releaseAttachmentFoot = useRef<(() => void) | null>(null);
-  const stopKeyboardWait = useRef<(() => void) | null>(null);
-  const releaseFoot = useCallback(() => {
-    stopKeyboardWait.current?.();
-    stopKeyboardWait.current = null;
-    releaseAttachmentFoot.current?.();
-    releaseAttachmentFoot.current = null;
-  }, []);
-  useLayoutEffect(() => {
-    if (!active) {
-      attachmentKeyboard.current = false;
-      setAttachmentOpen(false);
-    }
-    return releaseFoot;
-  }, [active, releaseFoot]);
+  const attachmentPanel=useAttachmentPanel({field:()=>termRef.current?.textarea,viewport:boxRef,scope:id,active,terminal:true});
+  const {open:attachmentOpen,height:attachmentBand,keyboard:attachmentKeyboard}=attachmentPanel;
   const openAttachment = useCallback(() => {
     if (attachmentOpen || dropping.current) return;
-    releaseFoot();
-    const field = termRef.current?.textarea;
-    const covered = coarse ? keyboardCover() : 0;
-    const previousHold = coarse ? footHeld() : null;
-    attachmentKeyboard.current = covered > 0 && !!field;
-    if (covered > 0) {
-      const height = Math.max(covered, previousHold ?? 0);
-      holdFoot(height);
-      releaseAttachmentFoot.current = () => {
-        if (footHeld() === height) holdFoot(previousHold);
-      };
-      if (field) lowerKeyboard(field);
-    }
-    setAttachmentBand(Math.max(covered, previousHold ?? 0));
-    setAttachmentOpen(true);
-  }, [attachmentOpen, coarse, releaseFoot]);
-  const closeAttachment = useCallback(() => {
-    const field = termRef.current?.textarea;
-    if (attachmentKeyboard.current && field?.isConnected) {
-      raiseKeyboard(field);
-      stopKeyboardWait.current = waitForKeyboardReturn(releaseFoot);
-    } else {
-      releaseFoot();
-      if (field?.isConnected) {
-        if (!coarse) field.focus({ preventScroll: true });
-        else if (document.activeElement !== field || field.inputMode !== "none") lowerKeyboard(field);
-      }
-    }
-    attachmentKeyboard.current = false;
-    setAttachmentOpen(false);
-  }, [coarse, releaseFoot]);
+    const resume=keyPanelReplaced();
+    keyPanelGone();
+    attachmentPanel.show(resume);
+  }, [attachmentOpen, attachmentPanel.show]);
+  const closeAttachment=useCallback(()=>attachmentPanel.close(),[attachmentPanel.close]);
+  const attachmentKeys=()=>{
+    const resume=attachmentKeyboard.current,field=termRef.current?.textarea;
+    attachmentPanel.close(false);
+    if(field)openKeyPanel(field,'keys',resume);
+  };
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const changeAttachments = useCallback((next: Attachment[]) => {
@@ -3699,14 +3663,14 @@ export function TerminalPane({
         </KeyRowSeats>
       </>
     )}
-    {active&&<AttachmentPicker viewport={boxRef} terminalOverlay keyboardBand={attachmentBand} open={attachmentOpen}
+    {active&&<AttachmentPicker viewport={boxRef} id={attachmentPanel.id} keyboardManaged terminalOverlay keyboardBand={coarse?attachmentBand:0} open={attachmentOpen}
       onClose={closeAttachment} onSent={closeAttachment}
       onBeforeSend={() => {
         // iOS needs the send press to return the keyboard. The pending
         // transfer stays on the session pill and a failed draft can reopen.
         if (attachmentKeyboard.current) closeAttachment();
       }}
-      road={{machine:machine??null,cwd:doing?.cwd??null,selected:attachments,into:attachmentInto,onInto:setAttachmentInto,
+      road={{machine:machine??null,cwd:doing?.cwd??null,selected:attachments,into:attachmentInto,onInto:setAttachmentInto,onKeys:attachmentKeys,
        add:items=>changeAttachments(addAttachments(attachmentsRef.current,items)),
        replace:(entry,file)=>changeAttachments(attachmentsRef.current.flatMap(item=>item.key===entry.key?deviceAttachments([file],false,gui.machine_here):[item])),
        remove:entry=>changeAttachments(attachmentsRef.current.filter(item=>item.key!==entry.key)),

@@ -15,12 +15,12 @@ export async function checkKhorAttachments(browser,{port,report,engine,width=390
   const input=picker.locator('[data-files-input]');
   const chip=page.locator('[data-composer-attachment-preview]');
   if(!mobile){
-   await picker.locator('[data-files-done]').click();await picker.waitFor({state:'hidden'});
+   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});
    await page.locator('[data-machine-chat]:visible').evaluate(node=>{const data=new DataTransfer();data.items.add(new File(['Retained Khor attachment'],'khor-note.txt',{type:'text/plain'}));node.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));});
   }else{
    await input.setInputFiles({name:'khor-note.txt',mimeType:'text/plain',buffer:Buffer.from('Retained Khor attachment')});
-   await picker.locator('[data-files-selected="khor-note.txt"]').waitFor();
-   await picker.locator('[data-files-done]').click();await picker.waitFor({state:'hidden'});
+   await page.waitForFunction(()=>document.querySelector('[data-composer-attachment-preview]')?.getAttribute('data-composer-attachment-count')==='1');
+   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});
   }
   await chip.waitFor();assert.equal(await picker.count(),0);
   const events=await api('__ai_preview/attachment-events');

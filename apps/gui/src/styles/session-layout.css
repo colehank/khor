@@ -19,8 +19,10 @@
    Keep its semantic range instead of adding a second, window-only track. */
 .lg-scroll-area:has(>[data-global-history])>.lg-scroller{display:none}
 [data-chat-surface]{position:relative}
+:is([data-session-screen],[data-chat-surface]){padding-bottom:var(--attachment-panel-room,0rem)}
 [data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),
 [data-session-screen][data-deck-at="top"]>[data-session-composer]:has([data-chat-box]){position:absolute;inset-inline:0;bottom:0;z-index:10;pointer-events:none}
+[data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),[data-session-screen][data-deck-at="top"]>[data-session-composer]:has([data-chat-box]){bottom:var(--attachment-panel-room,0rem)}
 [data-conversation-composer] [data-chat-box],
 [data-conversation-composer] :is(button,a,input,textarea,[role="dialog"]){pointer-events:auto}
 :is([data-chat-surface],[data-session-screen][data-deck-at="top"]) :is([data-chat-scroll],[data-machine-chat-scroll]){padding-bottom:calc(var(--chat-composer-room,0rem) + var(--gap-pane));scroll-padding-bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}

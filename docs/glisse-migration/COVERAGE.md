@@ -29,7 +29,7 @@ Lab review correction: component coverage is an inventory, not a design target o
 - Closable/unsaved/frozen-width/reordered tabs, tokenized omnibox editing, terminal repeat keys, swipe rows and the held session switcher retain domain gestures. Ordinary SDK controls do not receive duplicate old press transforms.
 - SessionPlaceSheet and MobileContentSheet remain persistent content/native-view positioning and pan owners; SDK modal sheets are used for task panels. Replacing these owners would change mounted content and native viewport lifetimes.
 - The path-shaped switcher fan bond and morphing notice island use arbitrary clip paths. The SDK's rounded-rectangle optical shape does not represent that geometry. Their established gesture/shape rendering is an explicit exception; replacing only its backing would misrepresent its rim.
-- Kept inactive owners must not open native questions or continue costly invisible lens drawing. Root attachment panels release the material after their exit animation; hidden measurement/kept surfaces use the documented refraction switch where geometry must remain mounted.
+- Kept inactive owners must not open native questions or continue costly invisible lens drawing. Attachment keyboard bands use the conversation background with no independent glass layer; the shared keyboard lifetime owns viewport holds, while drafts and transfer services retain selection/delivery. Inline source pages use ScrollArea and the terminal files/keys choice uses SDK SegmentedControl. Hidden measurement/kept glass surfaces use the documented refraction switch where geometry must remain mounted.
 
 ## Acceptance status
 

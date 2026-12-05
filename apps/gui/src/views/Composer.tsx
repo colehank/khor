@@ -153,7 +153,7 @@ export function Tip({ label, children }: { label: string; children: ReactNode })
 }
 
 /** ＋ as a plain glyph button (the menu or the picker hangs off it). */
-export function PlusSeat(props: React.ComponentProps<"button">) {
+export function PlusSeat({expanded=false,...props}: React.ComponentProps<"button">&{expanded?:boolean}) {
   return (
     <Button
       type="button"
@@ -162,7 +162,7 @@ export function PlusSeat(props: React.ComponentProps<"button">) {
       {...props}
       data-glass-hit
       variant="ghost" size="auto" data-composer-action
-      icon={<IconPlus />}
+      icon={<IconPlus className={cn('transition-transform',expanded&&'rotate-45')}/>}
       className={cn("composer-icon-action flex-none text-foreground", props.className)}
     />
   );

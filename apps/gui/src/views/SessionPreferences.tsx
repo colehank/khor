@@ -161,8 +161,9 @@ export function KhorHeader({view,onChanged,disabled,updates=[],session="wide/all
   </Preferences><KhorAgentSettings session={session} view={view} onChanged={onChanged} disabled={disabled} openRequest={configure} hideTrigger/></>;
 }
 /** The composer plus has one job: enter the shared attachment draft. */
-export function SessionAdd({onAttach}:{onAttach?:()=>void}){
-  return onAttach?<PlusSeat data-lab-add aria-label="添加附件" onClick={onAttach}/>:null;
+export function SessionAdd({onAttach,onClose,open=false,controls}:{onAttach?:()=>void;onClose?:()=>void;open?:boolean;controls?:string}){
+  return onAttach||open?<PlusSeat data-lab-add expanded={open} aria-expanded={open} aria-controls={controls} aria-label={open?'关闭附件':'添加附件'}
+    onMouseDown={event=>event.preventDefault()} onClick={()=>open?onClose?.():onAttach?.()}/>:null;
 }
 export function KhorSend({record,onStopped,ready,sending,onSend,blocked=false,session="wide/all"}:{session?:string;record:CommandRecord|null;onStopped:()=>void;ready:boolean;sending:boolean;onSend:()=>void;blocked?:boolean}){
   if(record)return <StopSeat tip={false} onStop={()=>{void khorAgent('stop',record.owner,{run:record.id,session}).then(onStopped);}}/>;

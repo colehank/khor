@@ -48,6 +48,7 @@ import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommands, matchingAgentCommands} from '@/lib/agent-commands';
 import { useHidden } from "@/hooks/use-hidden";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
+import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 
 /** The rows' beat, borrowed: this pane is a face on the same CRDT the
     list reads, and two different clocks would show two conversations. */
@@ -168,17 +169,18 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   }, []);
 
   // The same retained draft and picker as ACP, with a Khor-owned transport.
-  const [into,setInto]=useState<string|null>(null),[attachmentsOpen,setAttachmentsOpen]=useState(false),[dropping,setDropping]=useState(false);
-  useEffect(()=>{setInto(null);setAttachmentsOpen(false);},[id]);
+  const [into,setInto]=useState<string|null>(null),[dropping,setDropping]=useState(false);
+  useEffect(()=>{setInto(null);},[id]);
   const home=machines.find(row=>row.id===agent?.config?.home);
   const attachmentMachine=id==='wide/all'||home?.me?null:home?.name??agent?.config?.home??null;
   const attachments=useKhorFiles(id,into,attachmentMachine);
   const pendingFiles=composerFiles('khor:'+id),pending=attachments.items;
   useUpdateBlocker("attachments",pending.length>0);
   const dropBox=useRef<HTMLDivElement>(null),sendLock=useRef(false);
+  const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id,active});
   const attachmentSources=pending.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,null,landsOn)]:[]);
   const pendingKeyFor=(entry:Attachment)=>pendingFiles.snapshot().find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
-  const attach=()=>{setRefused(null);setAttachmentsOpen(true);};
+  const attach=()=>{setRefused(null);attachmentPanel.show();};
   useEffect(()=>{
     if(!inApp||!active||hidden)return;
     return listenNativeDragDrop(event=>{
@@ -313,7 +315,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <div className="flex-none px-row pt-in pb-in">
       <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
-        <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
+        <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
           replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},
@@ -332,7 +334,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy}/>}
           />}
           lead={<>
-            <SessionAdd onAttach={attach} />
+            <SessionAdd onAttach={attach} open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()}/>
             <ModeSeat current="per-tool" word={gui.chat_access_per_tool} currentNote={gui.chat_access_per_tool_note}/>
           </>}
           trail={

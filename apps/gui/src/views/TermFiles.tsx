@@ -1,14 +1,15 @@
 /** An attachment selection panel with the existing file browser and preview. */
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,useId,type RefObject} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {fetchDevices,nativeFolders,said,termDropForget,termPickFolders,type DeviceRow} from '@/api';
 import {MachineAvatar} from '@/components/Avatar';
-import {IconBack,IconFile,IconFiles,IconMore} from '@/components/icons';
+import {IconBack,IconFile,IconFiles,IconDevices,IconClose} from '@/components/icons';
+import {AttachmentPanelTabs} from '@/components/AttachmentPanelTabs';
+import {ScrollArea} from '@/components/ScrollArea';
 import {ContentSearch} from '@/components/ContentSearch';
 import {ContentDeck,ContentPill,PillFace} from '@/components/ContentDeck';
 import {MachineFace} from '@/components/SessionFace';
 import {Button} from '@/components/ui/button';
-import {ActionMenu} from '@/components/ui/action-menu';
 import {ContentOverlay} from '@/components/ContentOverlay';
 import {GlassCircle} from '@/components/Glass';
 import {gui} from '@/gen/catalog';
@@ -33,6 +34,7 @@ export type FilesRoad = {
   open?: () => void; close?: () => void; opened?: boolean;
   into?: string | null; onInto?: (path: string | null) => void;
   filesOnly?: boolean;
+  onKeys?:()=>void;
   /** Draft pickers already retain the selection; only terminal pickers send it. */
   send?: (entries: Attachment[], into?: string | null) => Promise<boolean>;
   dropFiles: (files: File[]) => void;
@@ -46,6 +48,8 @@ export function machinesFor(devices: DeviceRow[], machine: string | null): Devic
 
 type Place={machine:DeviceRow;path:string;root?:Attachment};
 type PickerProps = {
+ id?:string;
+ keyboardManaged?:boolean;
  open: boolean;
  onClose: () => void;
  road: FilesRoad;
@@ -59,15 +63,15 @@ type PickerProps = {
 export function AttachmentPicker({open,...props}:PickerProps){
  return open?<TermFiles {...props}/>:null;
 }
-export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,keyboardBand=0,onBeforeSend}:Omit<PickerProps,'open'>){
+export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false,terminalOverlay=false,keyboardBand=0,onBeforeSend}:Omit<PickerProps,'open'>){
  const narrow=useNarrow();
- const sourceTitle=useId(),selectedTitle=useId();
  const picker=useRef<HTMLInputElement>(null),folders=useRef<HTMLInputElement>(null),panel=useRef<HTMLDivElement>(null);
  const [devices,setDevices]=useState<DeviceRow[]>([]),[error,setError]=useState<string|null>(null),[picking,setPicking]=useState(false);
  const [at,setAt]=useState<Place|null>(null),[look,setLook]=useState<Attachment|null>(null);
+ const [devicePage,setDevicePage]=useState(false);
  const sending=useRef(false),mounted=useRef(true);
  const restore=useRef<HTMLElement|null>(null),oldHold=useRef<number|null>(null);
- const [height]=useState(()=>keyboardBand || Math.min(keyboardCover()||footHeld()||keyboardHeight(),window.innerHeight*0.6));
+ const [height]=useState(()=>keyboardBand || keyboardCover()||footHeld()||keyboardHeight());
  useLayoutEffect(()=>{
   const sheet=panel.current;if(!sheet)return;
   let watched:HTMLElement|null=null;
@@ -92,7 +96,7 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
   return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('resize',sync);window.removeEventListener('transitionend',sync,true);window.removeEventListener('animationend',sync,true);window.visualViewport?.removeEventListener('resize',sync);};
  },[height,keyboardBand,terminalOverlay,viewport]);
  useLayoutEffect(()=>{
-  if(terminalOverlay)return;
+  if(terminalOverlay||keyboardManaged)return;
   const field=document.activeElement;oldHold.current=footHeld();
   // Move chrome to the keyboard's edge while the terminal retains its grid.
   // The terminal's fit guard covers this hold and every nested content page.
@@ -101,8 +105,8 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
   if(covered&&field instanceof HTMLElement){restore.current=field;lowerKeyboard(field);}
   else if(field instanceof HTMLElement&&field.matches('input,textarea'))field.blur();
   return()=>{holdFoot(oldHold.current);};
- },[height,narrow,terminalOverlay]);
- const finish=(sent=false)=>{if(!terminalOverlay&&restore.current?.isConnected)raiseKeyboard(restore.current);sent?onSent():onClose();};
+ },[height,narrow,terminalOverlay,keyboardManaged]);
+ const finish=(sent=false)=>{if(!keyboardManaged&&!terminalOverlay&&restore.current?.isConnected)raiseKeyboard(restore.current);sent?onSent():onClose();};
  useEffect(()=>{mounted.current=true;let live=true;void fetchDevices().then(rows=>{if(live)setDevices(rows);},e=>{if(live)setError(said(e));});return()=>{live=false;mounted.current=false;};},[]);
  const sources=machinesFor(devices,road.machine).filter(device=>!device.me);
  const own=(entry:Attachment)=>road.selected.some(item=>item.key===entry.key);
@@ -128,80 +132,68 @@ export function TermFiles({road,onClose,onSent,viewport,terminalOverlay=false,ke
   finally{sending.current=false;}
  };
  return <>
- {createPortal(<div ref={panel} data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col gap-row border-t bg-(--canvas-solid) px-base pt-in pb-safe-bottom shadow-(--shadow-float)",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
+ {createPortal(<div ref={panel} id={id} role="region" aria-label="附件" data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px','--band-h':'0px'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col bg-background px-base pt-in pb-safe-bottom",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
   if(!terminalOverlay||event.button!==0||!document.activeElement?.matches('.xterm-helper-textarea'))return;
   if(event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=true]'))event.preventDefault();
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>
-  <div data-files-actions className={cn("flex min-h-touch flex-none items-center",road.send?"justify-between":"justify-end")}>
-   {road.send ? <>
-    <Button data-files-cancel variant="ghost" disabled={road.stopping||(road.busy&&!road.cancel)} onClick={()=>road.busy?road.cancel?.():finish()}>{road.busy&&road.cancel?'取消传输':'取消'}</Button>
-    <Button data-files-send compactTouch variant={road.selected.length?"primary":"default"} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
-   </> : <Button data-files-done compactTouch variant={road.selected.length?"primary":"default"} disabled={road.busy||picking} onClick={()=>finish()}>完成</Button>}
+  <div data-files-actions className="flex min-h-touch min-w-0 flex-none items-center gap-in pb-in">
+   {at||devicePage?<>
+    <Button variant="ghost" size="icon" data-files-panel-back aria-label={gui.back} onClick={()=>{
+      if(at){const path=at.path.replace(/\/$/,'');if(path&&path!=='/')setAt({...at,path:path.slice(0,path.lastIndexOf('/'))||'/'});else setAt(null);}
+      else setDevicePage(false);
+    }} icon={<IconBack/>}/>
+    <span data-files-panel-title className="min-w-0 flex-1 truncate text-headline">{at?`${at.machine.shown} · ${at.path||'/'}`:'设备文件'}</span>
+   </>:<>
+    {road.onKeys?<AttachmentPanelTabs value="files" onFiles={()=>{}} onKeys={road.onKeys}/>:<span className="text-headline">添加附件</span>}
+    <span className="min-w-0 flex-1"/>
+   </>}
+   {road.send?<>
+    {road.busy&&road.cancel&&<Button data-files-cancel variant="ghost" disabled={road.stopping} onClick={road.cancel}>取消传输</Button>}
+    <Button data-files-send variant={road.selected.length?'primary':'default'} disabled={road.busy||picking||!road.selected.length} onClick={()=>void send()}>{road.busy?'正在发送':`发送${road.selected.length?' ('+road.selected.length+')':''}`}</Button>
+   </>:road.selected.length>0&&<span className="flex-none text-caption text-muted-foreground">已选 {road.selected.length}</span>}
+   {(!keyboardManaged||terminalOverlay&&!keyboardBand)&&<Button variant="ghost" size="icon" data-files-done aria-label={gui.close} onClick={()=>finish()} icon={<IconClose/>}/>}
   </div>
-  <div data-attachment-split data-files-body className="flex min-h-0 flex-1 flex-col gap-row overflow-y-auto overscroll-contain pb-in">
-   <section data-files-source className="flex flex-none flex-col gap-in" aria-labelledby={sourceTitle}>
-    <h3 id={sourceTitle} className="text-headline">选择文件</h3>
-    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-row gap-y-in">
-     <span className="text-callout text-muted-foreground">本机</span>
-     <div data-files-local className="flex min-w-0 items-center gap-in">
-      <Button data-files-pick="device" disabled={road.busy} className="gap-in" onClick={()=>picker.current?.click()} icon={<IconFile />}>文件</Button>
-      {!road.filesOnly&&<Button data-files-pick="folder" disabled={road.busy||picking} className="gap-in" onClick={()=>void pickFolders()} icon={<IconFiles />}>目录</Button>}
-     </div>
-     <span className="text-callout text-muted-foreground">其他机器</span>
-     <AttachmentMachines sources={sources} machine={road.machine} busy={road.busy} onPick={device=>setAt({machine:device,path:''})}/>
-    </div>
-   </section>
-   {road.selected.length>0&&<section data-files-selection aria-labelledby={selectedTitle} className="flex flex-none flex-col gap-in">
-    <h3 id={selectedTitle} className="flex items-center gap-in text-headline">已选文件<span className="tabular-nums text-muted-foreground">{road.selected.length}</span></h3>
-    <div data-files-selection-scroll className="min-h-touch max-h-[calc(var(--attachment-panel-height)/2)] overflow-y-auto overscroll-contain rounded-md">
-     <AttachmentList items={road.selected.map(entry=>({...entry,source:entry,detail:entry.shown}))} busy={road.busy} onOpen={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)entry.dir?browse(entry):setLook(entry);}} onRemove={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)toggle(entry);}}/>
-    </div>
-   </section>}
-   <section data-files-destination className="flex flex-none flex-col gap-in" aria-label="发送到">
-    <h3 className="text-headline">发送到</h3>
-    <AttachmentDestination className="border-0" machine={road.machine} into={road.into??null} onInto={road.onInto??(()=>{})} busy={road.busy}/>
-   </section>
+  <div data-attachment-split data-files-body className="flex min-h-0 flex-1 flex-col overflow-hidden">
+   {at?<DirectoryBody embedded place={at} onPath={path=>setAt(previous=>previous?.path===path?previous:previous?{...previous,path}:null)}
+      onClose={()=>setAt(null)} selected={own} inherited={inherited} onToggle={toggle} onOpen={setLook} busy={road.busy} filesOnly={road.filesOnly}/>
+    :devicePage?<ScrollArea data-files-machines className="min-h-0 flex-1" bar={0}>
+      {sources.map(device=><button key={device.id} type="button" data-files-machine={device.name} disabled={road.busy} onClick={()=>setAt({machine:device,path:''})}
+        className="flex min-h-touch w-full items-center gap-row rounded-md px-in py-in text-left text-body hover:bg-fill disabled:opacity-40">
+        <MachineAvatar face={device.face} className="size-avatar flex-none"/><span className="min-w-0 flex-1 truncate">{device.shown}</span>
+        {device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}
+      </button>)}
+      {!sources.length&&<p className="p-row text-callout text-muted-foreground">没有可用的设备</p>}
+    </ScrollArea>:<ScrollArea data-files-source className="min-h-0 flex-1" bar={0}>
+      <div data-files-local className={cn('grid gap-row py-row',road.filesOnly?'grid-cols-2':'grid-cols-3')}>
+        <AttachmentEntry label="本机文件" icon={<IconFile/>} mark="device" disabled={road.busy} onClick={()=>picker.current?.click()}/>
+        {!road.filesOnly&&<AttachmentEntry label="文件夹" icon={<IconFiles/>} mark="folder" disabled={road.busy||picking} onClick={()=>void pickFolders()}/>}
+        <AttachmentEntry label="设备文件" icon={<IconDevices/>} mark="machines" disabled={road.busy} onClick={()=>setDevicePage(true)}/>
+      </div>
+      {road.send&&road.selected.length>0&&<section data-files-selection className="pb-in">
+        <div data-files-selection-scroll className="max-h-[calc(var(--attachment-panel-height)/3)] overflow-y-auto overscroll-contain rounded-md">
+          <AttachmentList items={road.selected.map(entry=>({...entry,source:entry,detail:entry.shown}))} busy={road.busy} onOpen={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)entry.dir?browse(entry):setLook(entry);}} onRemove={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)toggle(entry);}}/>
+        </div>
+      </section>}
+    </ScrollArea>}
   </div>
+  <section data-files-destination className="flex min-h-touch min-w-0 flex-none items-center gap-in border-t" aria-label="发送到">
+   <span className="flex-none text-caption text-muted-foreground">发送到</span>
+   <AttachmentDestination className="min-w-0 flex-1 w-auto border-0" machineLabel machine={road.machine} into={road.into??null} onInto={road.onInto??(()=>{})} busy={road.busy}/>
+  </section>
   <input data-files-input ref={picker} type="file" multiple hidden onChange={e=>{addDevice([...(e.target.files??[])],false);e.target.value='';}}/>
   <input data-files-folder-input ref={folders} type="file" multiple hidden {...{webkitdirectory:''}} onChange={e=>{addDevice([...(e.target.files??[])],true);e.target.value='';}}/>
   {error&&<p role="alert" className="text-caption text-destructive">{error}</p>}
   {road.busy&&<p data-files-transfer role="status" className="text-caption text-muted-foreground">{road.progress===null?'正在发送':`正在发送 · ${Math.round(road.progress*100)}%`}</p>}
  </div>,document.body)}
- <AttachmentDirectory place={at} onClose={()=>setAt(null)} selected={own} inherited={inherited} onToggle={toggle} onOpen={setLook} busy={road.busy} filesOnly={road.filesOnly}/>
  <AttachmentFile entry={look} devices={devices} onClose={()=>setLook(null)}/>
  </>;
 }
-/** Measure complete chip widths; only the suffix that cannot fit goes in More. */
-function AttachmentMachines({sources,machine,busy,onPick}:{sources:DeviceRow[];machine:string|null;busy:boolean;onPick:(device:DeviceRow)=>void}){
- const row=useRef<HTMLDivElement>(null),more=useRef<HTMLButtonElement>(null);
- const [count,setCount]=useState(0);
- useLayoutEffect(()=>{
-  const root=row.current;if(!root)return;
-  let live=true;
-  const measure=()=>{
-   if(!live)return;
-   const widths=[...root.querySelectorAll<HTMLElement>('[data-files-machine-chip]')].map(node=>node.getBoundingClientRect().width);
-   const gap=parseFloat(getComputedStyle(root).columnGap)||0,room=root.clientWidth;
-   if(widths.reduce((a,b)=>a+b,0)+Math.max(0,widths.length-1)*gap<=room){setCount(widths.length);return;}
-   const reserve=(more.current?.getBoundingClientRect().width??0)+gap;
-   let used=0,visible=0;
-   for(const width of widths){const next=used+(visible?gap:0)+width;if(next+reserve>room)break;used=next;visible++;}
-   setCount(visible);
-  };
-  const observer=new ResizeObserver(measure);observer.observe(root);
-  for(const node of root.querySelectorAll<HTMLElement>('button'))observer.observe(node);
-  measure();void document.fonts.ready.then(measure);
-  return()=>{live=false;observer.disconnect();};
- },[sources]);
- const hidden=sources.slice(count);
- return <div ref={row} data-files-machine-row data-files-source-count={sources.length} className="relative flex min-h-touch min-w-0 items-center gap-in overflow-hidden">
-  {!sources.length&&<span className="text-callout text-muted-foreground">暂无其他机器</span>}
-  {sources.map((device,index)=><Button key={device.id} data-glisse-refraction={index>=count?"off":undefined} data-files-machine-chip={device.name} aria-hidden={index>=count||undefined} tabIndex={index>=count?-1:undefined} title={device.shown} disabled={busy} className={cn("w-max max-w-nav-menu min-w-0 flex-none gap-in",index>=count&&'invisible pointer-events-none absolute left-0 top-0')} onClick={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="truncate">{device.shown}</span></Button>)}
-  <ActionMenu label="选择来源机器" trigger={<Button ref={more} data-glisse-refraction={!hidden.length?"off":undefined} data-files-machines data-files-machine-count={hidden.length} aria-label={`更多机器，${hidden.length} 台`} aria-hidden={!hidden.length||undefined} tabIndex={hidden.length?undefined:-1} variant="ghost" disabled={busy||!hidden.length} className={cn("flex-none",!hidden.length&&'invisible pointer-events-none absolute left-0 top-0')} icon={<IconMore/>}/>}
-    contentProps={{'data-files-machines-menu':true,className:'min-w-nav-menu'}}
-    items={hidden.map(device=>({label:<><span className="min-w-0 flex-1 truncate">{device.shown}</span>{device.name===machine?<span className="text-caption text-muted-foreground">{gui.files_session}</span>:device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}</>,icon:<MachineAvatar face={device.face} className="size-kind-mark flex-none"/>,mark:{'data-files-machine':device.name,'data-files-session':device.name===machine||undefined},onSelect:()=>onPick(device)}))}/>
 
- </div>;
+function AttachmentEntry({label,icon,mark,disabled,onClick}:{label:string;icon:React.ReactNode;mark:string;disabled:boolean;onClick:()=>void}){
+ return <button type="button" data-files-pick={mark} disabled={disabled} onClick={onClick}
+   className="flex min-h-[calc(2*var(--touch))] min-w-0 flex-col items-center justify-center gap-in rounded-xl bg-fill px-in text-callout hover:bg-fill-strong disabled:opacity-40">
+   <span className="grid size-[var(--ctl-glyph)] place-items-center [&>svg]:size-full">{icon}</span><span>{label}</span>
+ </button>;
 }
 function localEntry(root:Attachment,path:string,dir:boolean):Attachment{
  const relative=path.replace(/^\//,'');const name=relative.split('/').pop()??root.name;
@@ -215,21 +207,22 @@ function AttachmentDirectory({place,onClose,selected,inherited,onToggle,onOpen,b
   <DirectoryBody key={place.machine.id+' '+(place.root?.key??'')} place={place} onClose={onClose} selected={selected} inherited={inherited} onToggle={onToggle} onOpen={onOpen} busy={busy} filesOnly={filesOnly}/>
  }</ContentOverlay>;
 }
-function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place}){
- const [path,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
- const navigate=(path:string)=>{setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
+function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly,embedded=false,onPath}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place;embedded?:boolean;onPath?:(path:string)=>void}){
+ const [localPath,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
+ const path=embedded?place.path:localPath;
+ const navigate=(path:string)=>{if(embedded)onPath?.(path);else setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
  const entry=(full:string,dir:boolean,size:number|null=null)=>place.root?localEntry(place.root,full,dir):pathAttachment(full,place.machine.me?null:place.machine.name,place.machine.shown,dir,size);
  const listing=useMemo<DirListing|undefined>(()=>place.root?{path,entries:deviceFolderEntries(place.root,path.replace(/^\//,'')).map(row=>({name:row.name,dir:row.dir,size:row.file?.size??0,at_ms:row.file?.lastModified??0,from:null,received_ms:null})),truncated:false}:undefined,[place.root,path]);
  return <div data-files-directory-body className="flex min-h-0 flex-1 flex-col">
   <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={()=>{}} open={null} sourceListing={listing} filter={filter} selection={{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
-  <ContentDeck data-files-directory-deck>
+  {!embedded&&<ContentDeck data-files-directory-deck>
    <GlassCircle aria-label="返回附件" data-files-directory-back onClick={onClose}><IconBack/></GlassCircle>
    <ContentPill bare data-files-search><ContentSearch leading={<PillFace data-files-directory-avatar role="img" aria-label={place.machine.shown} title={place.machine.shown}><MachineFace face={place.machine.face} system={place.machine.vitals?.vitals.system??null} size="tab"/></PillFace>} label="搜索或输入路径" value={query} autoFocus={false} onEditing={()=>{}} onChange={value=>{setQuery(value);const split=value.lastIndexOf('/');if(split>=0){setPath(value.slice(0,split)||'/');setFilter(value.slice(split+1));}else setFilter(value);}} onEnter={()=>{if(query.endsWith('/'))navigate(query);if(document.activeElement instanceof HTMLElement)document.activeElement.blur();}}/></ContentPill>
-  </ContentDeck>
+  </ContentDeck>}
  </div>;
 }
 /** Destination is contextual to the open conversation, not another form. */
-export function AttachmentDestination({machine,into,onInto,busy=false,className,showLabel=false}:{machine:string|null;into:string|null;onInto:(path:string|null)=>void;busy?:boolean;className?:string;showLabel?:boolean}){
+export function AttachmentDestination({machine,into,onInto,busy=false,className,showLabel=false,machineLabel=false}:{machine:string|null;into:string|null;onInto:(path:string|null)=>void;busy?:boolean;className?:string;showLabel?:boolean;machineLabel?:boolean}){
  const [target,setTarget]=useState<DeviceRow|null>(null);
  useEffect(()=>{let live=true;void fetchDevices().then(rows=>{if(live)setTarget(rows.find(row=>machine?row.name===machine:row.me)??null);},()=>{});return()=>{live=false;};},[machine]);
  return <SendInto machine={machine??''} name={target?.name??machine??''} into={into} onInto={onInto} render={({path,pick,reset})=><div data-attachment-destination className={cn("flex w-full min-w-0 flex-none items-center gap-in border-t",className)}>
@@ -238,7 +231,7 @@ export function AttachmentDestination({machine,into,onInto,busy=false,className,
    {showLabel ? <span className="ml-xxs flex min-w-0 flex-1 flex-col">
      <span className="truncate text-caption">发送到 {target?.shown}</span>
      <span data-send-into-path className="truncate text-callout text-popover-foreground">{path}</span>
-   </span> : <><span aria-hidden="true">：</span><span data-send-into-path className="min-w-0 flex-1 truncate">{path}</span></>}
+   </span> : <>{machineLabel&&<span className="max-w-[calc(2*var(--touch))] flex-none truncate">{target?.shown??machine??gui.machine_here}</span>}<span aria-hidden="true">{machineLabel?'·':'：'}</span><span data-send-into-path className="min-w-0 flex-1 truncate">{path}</span></>}
   </div>
   <Button variant="ghost" className="flex-none" data-send-into-change aria-label="更改附件保存位置" disabled={busy} onClick={pick}>更改</Button>
   {reset&&<Button variant="ghost" className="flex-none" data-send-into-reset disabled={busy} onClick={reset}>恢复默认</Button>}

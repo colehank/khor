@@ -52,6 +52,7 @@ import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {ConversationComposer} from "@/components/ConversationComposer";
 import {ScrollArea} from "@/components/ScrollArea";
+import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { sessionMark } from "@/components/BrandIcons";
 import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
@@ -744,7 +745,6 @@ export function ChatView({
   // it must show every already-selected file, not a second empty queue.
   const attachmentSources=files.items.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,machine,home??machine??'会话所在机器')]:[]);
   const pendingKeyFor=(entry:Attachment)=>files.items.find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
-  const [attachmentsOpen,setAttachmentsOpen]=useState(false);
   const sendingDraft=useRef(false);
   /** A terminal block handed to the next conversation (roadmap 2.3), as
       `[name, text]`: it rides as the prompt's own text, there being no
@@ -1464,6 +1464,7 @@ export function ChatView({
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
   const openFile = (abs: string) => chatHome.open(abs, null);
   const dropBox = useRef<HTMLDivElement>(null);
+  const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id});
   const [dropping, setDropping] = useState(false);
   // **In the app a drop is tauri's**, which hands over the real paths
   // (the HTML5 drop never fires with anything useful there; the terminal
@@ -2342,7 +2343,7 @@ export function ChatView({
           {/* Where a file put from here lands on the conversation's
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
-          <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
+          <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
             machine:machine??null,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,
             add:files.addSources,
             remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
@@ -2389,7 +2390,7 @@ export function ChatView({
                   embedded onAnswer={response => withChat(view => view.respond(ask,response))}/>)}
               </> : null}
               lead={<>
-                <SessionAdd onAttach={canAttach&&!awaitingConfirmation&&!files.busy ? () => setAttachmentsOpen(true) : undefined}/>
+                <SessionAdd open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()} onAttach={canAttach&&!awaitingConfirmation&&!files.busy ? attachmentPanel.show : undefined}/>
                 {modeSeat}
               </>}
               trail={

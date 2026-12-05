@@ -206,7 +206,7 @@ export function ComposerAttachments({ items, onRemove, machine, here, onRetry, b
   useFieldDismiss(open === true, () => {
     // The portalled file preview and directory picker temporarily own all clicks.
     if (details.current?.closest('[aria-hidden="true"]')) return [document.body];
-    return [trigger.current, details.current];
+    return [trigger.current, details.current, looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null];
   }, () => setOpen(false));
   const count = items.length + documents.length;
   useLayoutEffect(() => {
