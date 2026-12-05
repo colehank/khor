@@ -7,6 +7,14 @@ const origin=process.env.LAB_ORIGIN??'http://127.0.0.1:23918';
 assert(['127.0.0.1','localhost'].includes(new URL(origin).hostname),'Use an isolated loopback frontend Lab');
 const report=process.env.LAB_REPORT??'/Volumes/disk0/Khor/caches/tmp/glisse-hierarchy';await mkdir(report,{recursive:true});
 const results=[];
+const assertBackdropBase=async page=>{
+ const bases=await page.locator('[data-glisse-backdrop]:visible').evaluateAll(nodes=>nodes.map(el=>{
+  const pen=document.createElement('canvas').getContext('2d');
+  pen.fillStyle=getComputedStyle(el).backgroundColor;pen.fillRect(0,0,1,1);
+  return{color:getComputedStyle(el).backgroundColor,alpha:pen.getImageData(0,0,1,1).data[3]};
+ }));
+ assert(bases.length>0&&bases.every(base=>base.alpha===255),'Marked reading viewports supply their opaque base to the DOM lens: '+JSON.stringify(bases));
+};
 for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
  if(process.env.ENGINE&&process.env.ENGINE!==engine)continue;
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
@@ -16,6 +24,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
   try{
    await page.goto(origin+'/app/?scene=gui&theme=dark&items=3&machines=3');
    await page.locator('[data-chat-input]:visible').waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__' in window),'Only run against frontend Lab');
+   await assertBackdropBase(page);
    const editor=page.locator('[data-chat-input]:visible');await editor.fill('保留草稿与编辑位置');
    for(const selector of ['[data-message-copy]','[data-chat-mode-menu]','[data-lab-dock-settings]','[data-chat-box] [data-glass-hit]','[data-tab-new]']){
     const nodes=page.locator(selector+':visible');for(const node of await nodes.all())assert(await node.evaluate(el=>!el.classList.contains('lg-glass')&&getComputedStyle(el).backdropFilter==='none'),selector+' is a quiet action, not another optical surface');
@@ -61,6 +70,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     await page.screenshot({path:path.join(report,`${engine}-${width}-content.png`)});
    }
    await page.goto(origin+'/app/?scene=workspaces&theme=dark&machines=1');
+   await page.locator('[data-ws-row]:visible').first().waitFor();await assertBackdropBase(page);
    await page.locator('[data-ws-row]:visible').first().click();
    const navigation=page.locator('[data-workspace-navigation][data-seat="workspace"]:visible');await navigation.waitFor();
    await navigation.locator('[data-workspace-view="sessions"]').click();

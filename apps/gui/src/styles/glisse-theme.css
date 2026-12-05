@@ -18,6 +18,10 @@
 .lg-glass.absolute{position:absolute}
 .lg-glass.fixed{position:fixed}
 .lg-glass.sticky{position:sticky}
+/* ScrollArea forwards the backdrop marker to its inner reading viewport.
+   The DOM renderer needs that viewport's actual base, not a transparent copy
+   of content composited over the ancestor's base a second time. */
+.lg-scroll-view[data-glisse-backdrop]{background-color:var(--background)}
 [data-control-icon]{display:inline-grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}
 [data-control-icon]>svg{display:block;width:100%;height:100%}
 .khor-button{position:relative;transition:background-color var(--dur-120) var(--ease-out),color var(--dur-120) var(--ease-out)}

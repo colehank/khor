@@ -254,7 +254,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
         onClickCapture={captureDisclosure}
         // The messages are read and copied (app.css 选字与手).
         data-selectable
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
+        className="min-h-0 flex-1 overflow-y-auto bg-background px-4 py-3 [overflow-anchor:none]"
       >
         {/* The same reading column the agent conversation is set in
             (`ChatView`), and it is here because of 两端对齐的是事实

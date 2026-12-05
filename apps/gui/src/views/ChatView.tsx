@@ -2076,7 +2076,7 @@ export function ChatView({
           }
         }}
         onClickCapture={captureDisclosure}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 py-3 [overflow-anchor:none]"
       >
         {/* **The reading column, and the one place it is set.** The pane
             is as wide as the window lets it be; a line of prose is not.

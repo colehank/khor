@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {webkit} from 'playwright-core';
 import {glisseRoot,patchGlisse,upstreamSource} from './glisse-prefilter.mjs';
+import {safariSource} from './glisse-safari.mjs';
 const gui=fileURLToPath(new URL('..',import.meta.url));
 const out=process.env.KHOR_GLISSE_PREFILTER_OUT||path.join(tmpdir(),'khor-glisse-prefilter');
 mkdirSync(out,{recursive:true});patchGlisse(undefined,true);
@@ -25,7 +26,9 @@ const fixture=`import React from 'react';import{createRoot}from'react-dom/client
 function Fixture(){return <><div data-glisse-backdrop style={{height:950,overflow:'hidden',background:'black',font:'16px/24px system-ui',color:'white'}}>{Array.from({length:40},(_,i)=><div key={i}>玻璃背景细密文字 0123456789 abcdefghijk ABCDEFG</div>)}</div><Glass data-probe style={{position:'fixed',top:30,left:12,width:365,height:119,borderRadius:30,padding:12,boxSizing:'border-box'}}>标题 khor · 会话快照</Glass></>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
 const bundles={};
 for(const mode of ['stock','patched']){
- const plugins=mode==='stock'?[{name:'pinned-upstream-comparison',setup(builder){builder.onLoad({filter:/glisse\/dist\/index\.js$/},args=>({contents:upstreamSource(readFileSync(args.path,'utf8'),'index.js'),loader:'js'}))}}]:[];
+ // Compare sparse/resolved sampling with the SAME face mask, background and
+ // clipping. Otherwise the old transparent rim has less signal by definition.
+ const plugins=mode==='stock'?[{name:'pinned-upstream-comparison',setup(builder){builder.onLoad({filter:/glisse\/dist\/index\.js$/},args=>({contents:safariSource(upstreamSource(readFileSync(args.path,'utf8'),'index.js')),loader:'js'}))}}]:[];
  const result=await build({plugins,stdin:{contents:fixture,resolveDir:gui,loader:'tsx'},bundle:true,write:false,format:'iife',define:{'process.env.NODE_ENV':'"production"'}});
  bundles[mode]=result.outputFiles[0].text;
 }
