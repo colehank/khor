@@ -18,7 +18,7 @@ for(const file of files){
  function visit(node){
   if(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node)){
    const tag=node.tagName.getText(source),imported=imports.get(tag);
-   if(imported?.module==='glisse'||['button','input','select','textarea'].includes(tag)||/^(Button|Input|SearchField|Switch|SwitchRow|Slider|SegmentedControl|Checkbox|RadioGroup|Stepper|Select|Combobox|Progress|Spinner|Glass\w*|AppMenu|TaskOverlay|Dialog\w*|DropdownMenu\w*|PopupButton|MultiPopup|Popover\w*|ContextMenu\w*)$/.test(tag)){
+   if(imported?.module==='glisse'||['button','input','select','textarea'].includes(tag)||/^(Button|Input|SearchField|Switch|SwitchRow|Slider|SegmentedControl|Checkbox|RadioGroup|Stepper|Select|Combobox|Progress|Spinner|Glass\w*|AppMenu|ActionMenu|PointContextMenu|TaskOverlay|Dialog\w*|DropdownMenu\w*|PopupButton|MultiPopup|Popover\w*|ContextMenu\w*)$/.test(tag)){
     const attrs={};
     for(const attr of node.attributes.properties)if(ts.isJsxAttribute(attr)){
      const name=attr.name.getText(source);

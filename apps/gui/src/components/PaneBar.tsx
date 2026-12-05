@@ -12,25 +12,15 @@
 //
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
-import { Fragment, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconFilter, IconPlus, IconSearch } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Omnibox, type OmniAxis } from "@/components/Omnibox";
 import { SearchHint, SideSeat, useSideMenuPortal } from "@/components/SideHead";
-import {
-  AppMenu,
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {AppMenu} from "@/components/ui/dropdown-menu";
+import {ActionMenu,type ActionMenuEntry} from "@/components/ui/action-menu";
 import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
 import { imeKey } from "@/lib/ime";
@@ -252,55 +242,15 @@ export function PaneBar({
   const acts = (
     <>
       {filter && filterLabel && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <GlassItem aria-label={filterLabel} data-pane-filter on={filter.chosen.length > 0}>
-              <IconFilter />
-            </GlassItem>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {arrange && (
-              <>
-                <DropdownMenuLabel>{arrange.label}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={arrange.chosen} onValueChange={arrange.onChoose}>
-                  {arrange.options.map((o) => (
-                    <DropdownMenuRadioItem
-                      key={o.key}
-                      value={o.key}
-                      data-arrange-option={o.key}
-                      // Same reason the word items stay open: choosing
-                      // one is rarely the end of the thought.
-                      onSelect={(e) => e.preventDefault()}
-                    >
-                      {o.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            {filter.options.map((o, i) => (
-              <Fragment key={o.key}>
-                {o.axis && o.axis !== filter.options[i - 1]?.axis && (
-                  <>
-                    {i > 0 && <DropdownMenuSeparator />}
-                    <DropdownMenuLabel data-filter-axis={o.axis}>{o.axis}</DropdownMenuLabel>
-                  </>
-                )}
-                <DropdownMenuCheckboxItem
-                  data-filter-option={o.key}
-                  checked={filter.chosen.includes(o.key)}
-                  onCheckedChange={() => filter.onToggle(o.key)}
-                  // Ticking one is rarely the whole thought; closing the
-                  // menu on the first tick makes the second one a chore.
-                  onSelect={(e) => e.preventDefault()}
-                >
-                  {o.label}
-                </DropdownMenuCheckboxItem>
-              </Fragment>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ActionMenu label={filterLabel} trigger={<GlassItem aria-label={filterLabel} data-pane-filter on={filter.chosen.length>0}><IconFilter/></GlassItem>}
+          items={[
+            ...(arrange?[{label:arrange.label,heading:true},...arrange.options.map(o=>({label:o.label,checked:o.key===arrange.chosen,role:'menuitemradio' as const,mark:{'data-arrange-option':o.key},keepOpen:true,onSelect:()=>arrange.onChoose(o.key)})),'separator' as const]:[]),
+            ...filter.options.flatMap((o,i):ActionMenuEntry[]=>[
+              ...(o.axis&&o.axis!==filter.options[i-1]?.axis?[...(i>0?['separator' as const]:[]),{label:o.axis,heading:true,mark:{'data-filter-axis':o.axis}}]:[]),
+              {label:o.label,checked:filter.chosen.includes(o.key),role:'menuitemcheckbox',mark:{'data-filter-option':o.key},keepOpen:true,onSelect:()=>filter.onToggle(o.key)},
+            ]),
+          ]}/>
+
       )}
 
       {/* **＋ is every act that makes something on this landing, and
@@ -312,14 +262,8 @@ export function PaneBar({
           the narrow face, which has no R0. That put every act twice on
           the wide face; the owner took R0's copy away. */}
       {actions && actions.length > 1 ? (
-        glass&&clippedSeat?<DropdownMenu>
-          <DropdownMenuTrigger asChild><Plus aria-label={gui.new_item} data-pane-new><IconPlus/></Plus></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" data-sidebar-actions>
-            {actions.map((action,index)=><DropdownMenuItem key={action.key} data-new-item={action.key} onSelect={action.onSelect}>
-              {action.label}{index===0&&newKey&&<span className="ms-in text-muted-foreground">{newKey}</span>}
-            </DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>:<AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
+        glass&&clippedSeat?<ActionMenu label={gui.new_item} trigger={<Plus aria-label={gui.new_item} data-pane-new><IconPlus/></Plus>}
+          contentProps={{'data-sidebar-actions':true}} items={actions.map((action,index)=>({label:<>{action.label}{index===0&&newKey&&<span className="ms-in text-muted-foreground">{newKey}</span>}</>,mark:{'data-new-item':action.key},onSelect:action.onSelect}))}/>:<AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
           items={actions.map((a, i) => ({label:<span data-new-item={a.key}>{a.label}{i === 0 && seat === "side" && newKey && <span className="ms-in text-muted-foreground">{newKey}</span>}</span>, onSelect:a.onSelect}))}/>
 
       ) : actions && actions.length > 0 && (

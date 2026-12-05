@@ -17,9 +17,9 @@ Lab review correction: component coverage is an inventory, not a design target o
 | TabBar | App navigation on desktop and mobile, including repeat-click selection behavior. SDK owns the selection lens and springs. |
 | Toolbar / ToolbarTitle | Shared control groups, content toolbars, page/history headers. Rich custom slots keep actual business elements. |
 | ScrollArea | Real list/browser scroll viewports; TanStack observes the actual SDK scroll element. It does not virtualize or replace xterm/CodeMirror. |
-| Menu / ContextMenu | Supported plain action menus and context actions. SDK owns opening, selection and closing. Rich checked/grouped/async actions retain semantic controllers on SDK Glass where the public API cannot express them. |
+| Menu / ContextMenu | All action menus, rich checked/grouped choices, nested pages and row/terminal context actions render actual SDK Menu/ContextMenu. Shared ActionMenu supplies source-preserving portal anchors, checked metadata, keep-open/async selection and pages; the SDK owns material, morph, highlight, keyboard and dismissal. Inline menu form controls remain quiet native controls on that one SDK surface. |
 | Dialog / Modal / Sheet | Questions, form tasks and responsive selection tasks use native SDK top-layer components and motion. Business cancellation, draft discard, nested choices, focus return and keyboard viewport policy remain explicit. |
-| Sidebar | Real controlled SidebarProvider, Sidebar, Header, Content and Inset reuse persisted width/collapse state and the existing portal seat. Settings navigation uses the SDK group/menu/item/button parts. Only menus crossing the clipped sidebar boundary retain their portalled controller. |
+| Sidebar | Real controlled SidebarProvider, Sidebar, Header, Content and Inset reuse persisted width/collapse state and the existing portal seat. Settings navigation uses the SDK group/menu/item/button parts. Menus crossing the clipped sidebar boundary use the same source-sized SDK anchor adapter. |
 
 ## Deliberate native and domain cases
 

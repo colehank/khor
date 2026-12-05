@@ -1,4 +1,4 @@
-// Real SDK native-top-layer behavior, including retained rich Radix pickers.
+// Real SDK native-top-layer behavior and the shared rich-menu adapter.
 // Source-only: no generation, Cargo, product build or dependency writes.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -85,7 +85,7 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.locator('[data-nested-trigger]').focus();
   await page.keyboard.press('ArrowRight');
   await page.locator('[data-nested-content]').waitFor();
-  assert(await page.locator('[data-nested-content]').evaluate(el=>el.classList.contains('lg-glass')&&!!el.closest('dialog[open]')),'nested choices use SDK Glass inside native top layer');
+  assert(await page.locator('[data-nested-content]').evaluate(el=>!!el.closest('.lg-menu-card')?.querySelector('.lg-menu-surface')&&!!el.closest('dialog[open]')),'nested choices stay on the SDK menu inside native top layer');
   await page.keyboard.press('ArrowLeft');
   await page.locator('[data-nested-content]').waitFor({state:'hidden'});
   assert.equal(await checked.count(),1,'submenu back key keeps parent menu and task open');

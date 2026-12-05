@@ -9,10 +9,7 @@ import { GlassItem } from "@/components/Glass";
 import { PreviewZoom } from "@/components/PreviewZoom";
 import { RegionState } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {ActionMenu} from '@/components/ui/action-menu';
 import { Input } from "@/components/ui/input";
 import { OfficeAnnotations, OfficeComments, OfficeThumbnails } from "@/components/office/OfficePanels";
 import { WordReview } from "@/components/office/WordReview";
@@ -326,18 +323,11 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
       <div data-office-toolbar role="toolbar" aria-label={gui.file_actions} className="flex items-center">
         {tools}
         <div className="@lg/reading:hidden">
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <OfficeGlassTool data-office-compact-tools aria-label={gui.file_actions}><IconFilter/></OfficeGlassTool>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (finding) event.preventDefault(); }}>
-              <DropdownMenuItem data-office-compact-find onSelect={() => setFinding(true)}><IconSearch/>{gui.search_file}</DropdownMenuItem>
-              <DropdownMenuSeparator/>
-              {documentTools.map(({key, text, on, toggle}) =>
-                <DropdownMenuCheckboxItem key={key} checked={on} onCheckedChange={toggle}>{text}</DropdownMenuCheckboxItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ActionMenu label={gui.file_actions} trigger={<OfficeGlassTool data-office-compact-tools aria-label={gui.file_actions}><IconFilter/></OfficeGlassTool>}
+            onCloseAutoFocus={event=>{if(finding)event.preventDefault();}}
+            items={[{label:gui.search_file,icon:<IconSearch/>,mark:{'data-office-compact-find':true},onSelect:()=>setFinding(true)},'separator',
+              ...documentTools.map(({text,on,toggle})=>({label:text,checked:on,role:'menuitemcheckbox' as const,onSelect:toggle}))]}/>
+
         </div>
       </div>,
       toolbarSeat,

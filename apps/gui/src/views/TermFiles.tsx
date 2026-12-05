@@ -8,7 +8,7 @@ import {ContentSearch} from '@/components/ContentSearch';
 import {ContentDeck,ContentPill,PillFace} from '@/components/ContentDeck';
 import {MachineFace} from '@/components/SessionFace';
 import {Button} from '@/components/ui/button';
-import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {ActionMenu} from '@/components/ui/action-menu';
 import {ContentOverlay} from '@/components/ContentOverlay';
 import {GlassCircle} from '@/components/Glass';
 import {gui} from '@/gen/catalog';
@@ -197,12 +197,10 @@ function AttachmentMachines({sources,machine,busy,onPick}:{sources:DeviceRow[];m
  return <div ref={row} data-files-machine-row data-files-source-count={sources.length} className="relative flex min-h-touch min-w-0 items-center gap-in overflow-hidden">
   {!sources.length&&<span className="text-callout text-muted-foreground">暂无其他机器</span>}
   {sources.map((device,index)=><Button key={device.id} data-glisse-refraction={index>=count?"off":undefined} data-files-machine-chip={device.name} aria-hidden={index>=count||undefined} tabIndex={index>=count?-1:undefined} title={device.shown} disabled={busy} className={cn("w-max max-w-nav-menu min-w-0 flex-none gap-in",index>=count&&'invisible pointer-events-none absolute left-0 top-0')} onClick={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="truncate">{device.shown}</span></Button>)}
-  <DropdownMenu modal={false}>
-   <DropdownMenuTrigger asChild><Button ref={more} data-glisse-refraction={!hidden.length?"off":undefined} data-files-machines data-files-machine-count={hidden.length} aria-label={`更多机器，${hidden.length} 台`} aria-hidden={!hidden.length||undefined} tabIndex={hidden.length?undefined:-1} variant="ghost" disabled={busy||!hidden.length} className={cn("flex-none",!hidden.length&&'invisible pointer-events-none absolute left-0 top-0')} icon={<IconMore />} /></DropdownMenuTrigger>
-   <DropdownMenuContent data-files-machines-menu align="end" aria-label="选择来源机器" className="min-w-nav-menu max-w-[calc(100vw-2*var(--gap-row))]">
-    {hidden.map(device=><DropdownMenuItem key={device.id} data-files-machine={device.name} data-files-session={device.name===machine||undefined} onSelect={()=>onPick(device)}><MachineAvatar face={device.face} className="size-kind-mark flex-none"/><span className="min-w-0 flex-1 truncate">{device.shown}</span>{device.name===machine?<span className="text-caption text-muted-foreground">{gui.files_session}</span>:device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}</DropdownMenuItem>)}
-   </DropdownMenuContent>
-  </DropdownMenu>
+  <ActionMenu label="选择来源机器" trigger={<Button ref={more} data-glisse-refraction={!hidden.length?"off":undefined} data-files-machines data-files-machine-count={hidden.length} aria-label={`更多机器，${hidden.length} 台`} aria-hidden={!hidden.length||undefined} tabIndex={hidden.length?undefined:-1} variant="ghost" disabled={busy||!hidden.length} className={cn("flex-none",!hidden.length&&'invisible pointer-events-none absolute left-0 top-0')} icon={<IconMore/>}/>}
+    contentProps={{'data-files-machines-menu':true,className:'min-w-nav-menu'}}
+    items={hidden.map(device=>({label:<><span className="min-w-0 flex-1 truncate">{device.shown}</span>{device.name===machine?<span className="text-caption text-muted-foreground">{gui.files_session}</span>:device.hop==='quiet'&&isDown(device.down_ms)&&<span className="text-caption text-muted-foreground">{hopWord('down')}</span>}</>,icon:<MachineAvatar face={device.face} className="size-kind-mark flex-none"/>,mark:{'data-files-machine':device.name,'data-files-session':device.name===machine||undefined},onSelect:()=>onPick(device)}))}/>
+
  </div>;
 }
 function localEntry(root:Attachment,path:string,dir:boolean):Attachment{

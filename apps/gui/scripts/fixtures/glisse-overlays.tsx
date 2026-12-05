@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {DropdownMenuSub as Sub,DropdownMenuSubTrigger as SubTrigger} from '@/components/ui/dropdown-menu';
+import {ActionMenu} from '@/components/ui/action-menu';
 import {createRoot} from 'react-dom/client';
 import 'glisse/styles.css';
 import '@/styles/tokens.css';
@@ -7,7 +7,7 @@ import '@/styles/app.css';
 import '@/styles/glisse-theme.css';
 import '@/styles/session-content.css';
 import {Dialog,DialogContent,DialogTitle,DialogFooter,DialogTrigger,DialogClose,TaskOverlay,TaskActions} from '@/components/ui/dialog';
-import {AppMenu,DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuSubContent,DropdownMenuItem,DropdownMenuCheckboxItem} from '@/components/ui/dropdown-menu';
+import {AppMenu} from '@/components/ui/dropdown-menu';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {Button} from '@/components/ui/button';
 import {useShortcuts} from '@/lib/shortcuts';
@@ -21,11 +21,11 @@ import {SessionPlaceSheet} from '@/views/SessionPlaceSheet';
 import {ContentDeck,ContentPill} from '@/components/ContentDeck';
 import {Omnibox} from '@/components/Omnibox';
 import {TooltipProvider,Tooltip,TooltipTrigger,TooltipContent} from '@/components/ui/tooltip';
-import {AppContextMenu,ContextMenu,ContextMenuTrigger,ContextMenuContent,ContextMenuItem} from '@/components/ui/context-menu';
+import {AppContextMenu} from '@/components/ui/context-menu';
 
 function RootMenuProbe(){
  return <div data-menu-peers className="flex items-center gap-in">
-  <ContextMenu><ContextMenuTrigger asChild><button data-peer-context>Row</button></ContextMenuTrigger><ContextMenuContent data-peer-context-list><ContextMenuItem>Row action</ContextMenuItem></ContextMenuContent></ContextMenu>
+  <AppContextMenu aria-label="Row actions" contentProps={{'data-peer-context-list':true}} items={[{label:'Row action'}]}><button data-peer-context>Row</button></AppContextMenu>
   <AppContextMenu aria-label="SDK context actions" items={[{label:'Context action'}]}><button data-peer-sdk-context>Context</button></AppContextMenu>
   <div className="flex-1"/>
   <AppMenu data-peer-sdk aria-label="Peer actions" items={[{label:'Peer action'}]}/>
@@ -91,7 +91,10 @@ function Fixture(){
    <PopupButton label="Choice" value={value} choices={[{value:'first',label:'First',note:'Rich option'},{value:'second',label:'Second',note:'Another option'}]} onPick={setValue}/>
    <MultiPopupButton mark={{'data-multi-popup':true}} label="Multiple choices" value={multi} choices={[{value:'a',label:'Alpha',group:'Letters',note:'First letter'},{value:'b',label:'Beta',group:'Letters'},{value:'blocked',label:'Blocked',group:'Other',disabled:true}]} onPick={setMulti} actions={[{label:'Open detail action',run:()=>setPopupAction(value=>value+1)}]}/>
    <output data-popup-readout>{JSON.stringify({multi,popupAction})}</output>
-   <DropdownMenu><DropdownMenuTrigger asChild><button data-rich-trigger>Rich menu</button></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuCheckboxItem checked={checked} onCheckedChange={setChecked} onSelect={event=>event.preventDefault()}>Keep selected</DropdownMenuCheckboxItem><Sub><SubTrigger data-nested-trigger>Nested choices</SubTrigger><DropdownMenuSubContent data-nested-content><DropdownMenuItem onSelect={()=>setNested('chosen')}>Nested action</DropdownMenuItem></DropdownMenuSubContent></Sub></DropdownMenuContent></DropdownMenu>
+   <ActionMenu label="Rich menu" trigger={<button data-rich-trigger>Rich menu</button>} items={[
+    {label:'Keep selected',checked,role:'menuitemcheckbox',keepOpen:true,onSelect:()=>setChecked(value=>!value)},
+    {label:'Nested choices',mark:{'data-nested-trigger':true},items:[{label:'Nested action',mark:{'data-nested-content':true},onSelect:()=>setNested('chosen')}]},
+   ]}/>
    <output data-nested-value>{nested}</output>
    <Popover><PopoverTrigger asChild><button data-popover-trigger>Facts</button></PopoverTrigger><PopoverContent><span data-fact>Fact inside modal</span></PopoverContent></Popover>
   </TaskOverlay></Dialog>

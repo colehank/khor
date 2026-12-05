@@ -1,6 +1,7 @@
 import {Button} from "@/components/ui/button";
 import {SearchField} from "@/components/ui/input";
 import {GlassSurface} from "@/components/GlassSurface";
+import {PointContextMenu} from "@/components/ui/context-menu";
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogFooter} from "@/components/ui/dialog";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {linkIntent,canActivateTerminalLink,type LinkIntent} from "@/lib/content-link-intent";
@@ -1394,23 +1395,12 @@ export function TerminalPane({
     setModsShown(m);
   };
 
-  // The block menu goes away on a press anywhere else, Esc, or a scroll.
-  useEffect(() => {
-    if (!blockMenu) return;
-    const away = () => setBlockMenu(null);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") away();
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc, true);
-    const scroller = scrollerRef.current;
-    scroller?.addEventListener("scroll", away, { passive: true });
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc, true);
-      scroller?.removeEventListener("scroll", away);
-    };
-  }, [blockMenu]);
+  // Glisse owns outside press and Escape; terminal scrolling invalidates
+  // a block's point without changing its action model.
+  useEffect(()=>{
+    if(!blockMenu)return;const scroll=scrollerRef.current,away=()=>setBlockMenu(null);
+    scroll?.addEventListener('scroll',away,{passive:true});return()=>scroll?.removeEventListener('scroll',away);
+  },[blockMenu]);
 
   useLayoutEffect(() => {
     const box = boxRef.current;
@@ -3570,35 +3560,10 @@ export function TerminalPane({
           </GlassCircle>
         </div>
       )}
-      {blockMenu && (
-        <GlassSurface
-          data-term-block-menu
-          role="menu"
-          className="absolute z-20 flex min-w-44 flex-col rounded-lg p-1"
-          style={{
-            left: Math.max(8, Math.min(blockMenu.x, (boxRef.current?.clientWidth ?? 0) - 192)),
-            top: Math.max(8, Math.min(blockMenu.y, (boxRef.current?.clientHeight ?? 0) - 48 * blockMenu.acts.length)),
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {blockMenu.acts.map((a) => (
-            <button
-              key={a.name}
-              type="button"
-              role="menuitem"
-              data-term-block-act={a.name}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setBlockMenu(null);
-                a.run();
-              }}
-              className="min-h-touch rounded-md px-3 text-left text-body hover:bg-fill"
-            >
-              {a.label}
-            </button>
-          ))}
-        </GlassSurface>
-      )}
+      {blockMenu&&<PointContextMenu label={gui.rail_more}
+        point={{x:(boxRef.current?.getBoundingClientRect().left??0)+blockMenu.x,y:(boxRef.current?.getBoundingClientRect().top??0)+blockMenu.y}}
+        contentProps={{'data-term-block-menu':true}} onClose={()=>setBlockMenu(null)}
+        items={blockMenu.acts.map(action=>({label:action.label,mark:{'data-term-block-act':action.name},onSelect:action.run}))}/>}
       {/* The way back down, and the only sign that anything arrived
           while the reader was up in history. Two sentences on one
           control: "something came in" and "you are simply not at the

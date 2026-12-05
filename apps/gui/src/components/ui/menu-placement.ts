@@ -48,7 +48,7 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  const shift=direction==='top'?Math.max(0,at.bottom-bottom):Math.max(0,top+safe.top-at.top);
  const inline=held==='center'?at.left+(at.width-desired)/2:(held==='end')!==rtl?at.right-desired:at.left;
  const alignOffset=held==='center'?at.left+at.width/2-button.left-button.width/2:(held==='end')!==rtl?button.right-at.right:at.left-button.left;
- return {scope:source.kind,width:desired,availableWidth,align:held,alignOffset,side:direction,
+ return {anchor:{left:button.left,top:button.top,width:button.width,height:button.height},scope:source.kind,width:desired,availableWidth,align:held,alignOffset,side:direction,
   sideOffset:direction==='top'?button.top-at.bottom+shift:direction==='bottom'?at.top-button.bottom+shift:edge,
   collisionPadding:{...safe,bottom:Math.max(safe.bottom,top+height-bottom)},
   style:{'--menu-available-width':`${availableWidth}px`,'--menu-inline-room':`${Math.max(0,room(held))}px`,
@@ -60,7 +60,7 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
 
 export function useMenuPlacement(trigger:RefObject<HTMLElement|null>,active:boolean,align?:Align,side?:Side,content?:RefObject<HTMLElement|null>){
  const owner=useId(),restoreVersion=useRef(0);
- const [placement,setPlacement]=useState<ReturnType<typeof readMenuPlacement>>({scope:'source',width:280,availableWidth:Infinity,align:align??'end',alignOffset:0,side:side??'bottom',sideOffset:0,
+ const [placement,setPlacement]=useState<ReturnType<typeof readMenuPlacement>>({anchor:{left:0,top:0,width:0,height:0},scope:'source',width:280,availableWidth:Infinity,align:align??'end',alignOffset:0,side:side??'bottom',sideOffset:0,
   collisionPadding:{top:8,left:8,right:8,bottom:8},style:{}});
  const refresh=useCallback(()=>{
   if(!trigger.current)return;

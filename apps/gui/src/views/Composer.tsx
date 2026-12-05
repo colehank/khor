@@ -22,25 +22,12 @@ import {ConversationGlass, useConversationGlass} from '@/components/Conversation
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
+import { IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
 import { arc, ARC0, SPAN } from "@/components/Face";
-import { Switch } from "@/components/settings/Switch";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSubContent,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {ActionMenu,type ActionMenuEntry} from '@/components/ui/action-menu';
 import { gui } from "@/gen/catalog";
 // `82K`, `1.2M`: a token count a person reads at a glance (K / M / B, UX-50).
 import { tokensShort as compact } from "@/lib/tokens";
@@ -303,21 +290,13 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
     return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
   }
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
-  return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
-        disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent side="top" align="start" data-chat-mode-list data-glisse-exception="permission-radio-preview" className="w-(--mode-menu-w)">
-      <DropdownMenuRadioGroup aria-label="执行权限" value={current} onValueChange={id=>{if(!disabled && id!==current)onPick(id);}}>
-        {visibleChoices.map(choice=><DropdownMenuRadioItem key={choice.id} value={choice.id} disabled={disabled || choice.fixed}
-          indicator="check" aria-label={choice.name} aria-description={choice.note ?? undefined} data-mode-option={choice.id} data-full-access={permissionSymbol(choice.id)==='full'||undefined} data-mode-fixed={choice.fixed || undefined}
-          data-on={choice.id===current || undefined} className="composer-lab-choice">
-          <PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>
-        </DropdownMenuRadioItem>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  return <ActionMenu label={accessibleName} side="top" align="start" width="var(--menu-wide)"
+    trigger={<Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName} disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>}
+    contentProps={{'data-chat-mode-list':true}}
+    items={visibleChoices.map(choice=>({label:<PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>,disabled:disabled||choice.fixed,
+      checked:choice.id===current,role:'menuitemradio',description:choice.note??undefined,className:'composer-lab-choice',
+      mark:{'data-mode-option':choice.id,'data-full-access':permissionSymbol(choice.id)==='full'||undefined,'data-mode-fixed':choice.fixed||undefined,'data-on':choice.id===current||undefined},
+      onSelect:()=>{if(!disabled&&choice.id!==current)onPick(choice.id);}}))}/>;
 }
 
 /** One of the agent's own settings, as the ＋ menu draws it. */
@@ -360,82 +339,19 @@ export function AddSeat({
         <PlusSeat data-chat-add onClick={onAttach} />
       </Tip>
     );
-  return (
-    <DropdownMenu>
-      <Tip label={gui.chat_add}>
-        <DropdownMenuTrigger asChild>
-          <PlusSeat data-chat-add />
-        </DropdownMenuTrigger>
-      </Tip>
-      <DropdownMenuContent
-        side="top"
-        align="start"
-        data-chat-add-menu
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        className="min-w-nav-menu"
-      >
-        {onAttach && (
-          <DropdownMenuItem data-chat-attach onSelect={onAttach}>
-            {gui.chat_attach}
-          </DropdownMenuItem>
-        )}
-        {onAttachMachine && (
-          <DropdownMenuItem data-chat-attach-machine onSelect={onAttachMachine.pick}>
-            {onAttachMachine.label}
-          </DropdownMenuItem>
-        )}
-        {(onAttach || onAttachMachine) && options.length > 0 && <DropdownMenuSeparator />}
-        {options.map((o) =>
-          o.kind === "switch" ? (
-            <DropdownMenuItem
-              key={o.id}
-              title={o.note ?? undefined}
-              // The row is the switch's label: pressing anywhere on it
-              // toggles, and the menu stays open on the answer.
-              onSelect={(e) => {
-                e.preventDefault();
-                o.onToggle();
-              }}
-              className="justify-between"
-            >
-              <span>{o.name}</span>
-              <Switch on={o.on} label={o.name} onToggle={o.onToggle} mark={{ "data-chat-option": o.id }} className="-my-3" />
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuSub key={o.id}>
-              <DropdownMenuSubTrigger
-                data-chat-option={o.id}
-                data-value={o.current}
-                title={o.note ?? undefined}
-                className="relative flex min-h-menu-item cursor-default items-center gap-row rounded-menu-item px-row text-body outline-hidden select-none data-[highlighted]:glass-sel data-[state=open]:glass-sel"
-              >
-                <span className="min-w-0 flex-1">{o.name}</span>
-                <span className="text-muted-foreground">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
-                <IconChevronRight className="size-affordance text-muted-foreground" />
-              </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="min-w-nav-menu">
-                  {o.values.map((v, i) => (
-                    <div key={v.value}>
-                      {v.heading && v.heading !== o.values[i - 1]?.heading && (
-                        <DropdownMenuLabel className="px-row text-caption text-muted-foreground">{v.heading}</DropdownMenuLabel>
-                      )}
-                      <DropdownMenuItem
-                        data-option-value={v.value}
-                        title={v.note ?? undefined}
-                        onSelect={() => o.onPick(v.value)}
-                        className={cn(v.value === o.current && "glass-sel")}
-                      >
-                        {v.name}
-                      </DropdownMenuItem>
-                    </div>
-                  ))}
-                </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          ),
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const entries:ActionMenuEntry[]=[
+    ...(onAttach?[{label:gui.chat_attach,mark:{'data-chat-attach':true},onSelect:onAttach}]:[]),
+    ...(onAttachMachine?[{label:onAttachMachine.label,mark:{'data-chat-attach-machine':true},onSelect:onAttachMachine.pick}]:[]),
+    ...((onAttach||onAttachMachine)&&options.length?['separator' as const]:[]),
+    ...options.map((option):ActionMenuEntry=>option.kind==='switch'
+      ?{label:option.name,title:option.note??undefined,checked:option.on,role:'menuitemcheckbox',keepOpen:true,mark:{'data-chat-option':option.id},onSelect:option.onToggle}
+      :{label:<><span className="min-w-0 flex-1">{option.name}</span><span className="text-muted-foreground">{option.values.find(v=>v.value===option.current)?.name??option.current}</span></>,title:option.note??undefined,mark:{'data-chat-option':option.id,'data-value':option.current},
+        items:option.values.flatMap((value,index):ActionMenuEntry[]=>[
+          ...(value.heading&&value.heading!==option.values[index-1]?.heading?[{label:value.heading,heading:true}]:[]),
+          {label:value.name,title:value.note??undefined,checked:value.value===option.current,role:'menuitemradio',mark:{'data-option-value':value.value},onSelect:()=>option.onPick(value.value)},
+        ])}),
+  ];
+  return <ActionMenu trigger={<PlusSeat data-chat-add title={gui.chat_add}/>} label={gui.chat_add} side="top" align="start" contentProps={{'data-chat-add-menu':true}} onCloseAutoFocus={event=>event.preventDefault()} items={entries}/>;
 }
 
 /** Who is answering: the agent's mark and name, the model it runs on,

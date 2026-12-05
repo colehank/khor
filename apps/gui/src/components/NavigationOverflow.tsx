@@ -2,7 +2,7 @@ import type {MenuEntry} from "glisse";
 import {useRef,type ReactElement} from "react";
 import type {NavSeat} from "@/components/FloatNav";
 import {IconGear,IconNetwork} from "@/components/icons";
-import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger} from "@/components/ui/dropdown-menu";
+import {ActionMenu} from "@/components/ui/action-menu";
 import {gui,menu} from "@/gen/catalog";
 
 export function navigationItems({seats,onGo,onMore,onMe}:{seats:NavSeat[];onGo:(key:string)=>void;onMore:()=>void;onMe:()=>void}):MenuEntry[]{
@@ -18,25 +18,9 @@ export function NavigationOverflow({seats,onGo,onMore,onMe,mobile=false,children
   seats:NavSeat[];onGo:(key:string)=>void;onMore:()=>void;onMe:()=>void;mobile?:boolean;children:ReactElement;open?:boolean;onOpenChange?:(open:boolean)=>void;onCloseFocus?:()=>void;
 }) {
   const outside=useRef(false);
-  return <DropdownMenu open={open} onOpenChange={next=>{if(next)outside.current=false;onOpenChange?.(next);}}>
-    <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-    {/* The fifth SDK tab uses a proxy anchor inside the reserved navigation
-        region. Keep this menu above the bar and let its visible owner decide
-        openness; the proxy is intentionally outside that collision region. */}
-    <DropdownMenuContent data-nav-menu align="end" side={mobile ? "top" : "bottom"} hideWhenDetached={!mobile}
-      onInteractOutside={event=>{const tab=(event.target as HTMLElement)?.closest?.('[data-float-nav] [role=tab]');if(mobile&&tab?.querySelector('[data-nav-more]'))event.preventDefault();else outside.current=true;}}
-      className="min-w-nav-menu" onCloseAutoFocus={event=>{if(outside.current){outside.current=false;event.preventDefault();return;}if(onCloseFocus){event.preventDefault();onCloseFocus();}}}>
-      <DropdownMenuItem data-nav-me className="[&_svg]:size-nav-glyph" onSelect={onMe}>
-        <IconNetwork/>{gui.my_khor}
-      </DropdownMenuItem>
-      {seats.map(seat=><DropdownMenuItem key={seat.key} data-more-landing={seat.key}
-        className="[&_svg]:size-nav-glyph" onSelect={()=>onGo(seat.key)}>
-        {seat.glyph}<span className="flex-1">{seat.name}</span>
-        {!!seat.badge && <span className="text-caption tabular-nums text-muted-foreground">{seat.badge}</span>}
-      </DropdownMenuItem>)}
-      <DropdownMenuItem data-nav-more-page className="[&_svg]:size-nav-glyph" onSelect={onMore}>
-        <IconGear/>{menu.settings}
-      </DropdownMenuItem>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  return <ActionMenu trigger={children} label={gui.rail_more} items={navigationItems({seats,onGo,onMore,onMe})}
+    open={open} onOpenChange={next=>{if(next)outside.current=false;onOpenChange?.(next);}}
+    contentProps={{'data-nav-menu':true,className:'min-w-nav-menu'}} align="end" side={mobile?'top':'bottom'}
+    onInteractOutside={event=>{const tab=(event.target as HTMLElement)?.closest?.('[data-float-nav] [role=tab]');if(mobile&&tab?.querySelector('[data-nav-more]'))event.preventDefault();else outside.current=true;}}
+    onCloseAutoFocus={event=>{if(outside.current){outside.current=false;event.preventDefault();return;}if(onCloseFocus){event.preventDefault();onCloseFocus();}}}/>;
 }

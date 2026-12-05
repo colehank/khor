@@ -10,7 +10,7 @@
 .composer-lab-menu{max-width:calc(100vw - 2 * var(--gap-row))}
 .composer-lab-menu-value{min-width:0;max-width:calc(3 * var(--touch));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground)}
 .composer-lab-menu-note{max-width:calc(6 * var(--touch));white-space:normal;line-height:var(--text-caption--line-height)}
-.composer-lab-choice{flex-direction:column;align-items:flex-start;justify-content:center;gap:var(--gap-xxs);padding:var(--gap-in) var(--ctl-lg) var(--gap-in) var(--gap-row)}
+.khor-glisse-menu .lg-menu-item.composer-lab-choice{flex-direction:column;align-items:flex-start;justify-content:center;gap:var(--gap-xxs);padding:var(--gap-in) var(--ctl-lg) var(--gap-in) var(--gap-row)}
 .composer-lab-choice>span:first-child{left:auto;right:var(--gap-row)}
 .composer-lab-choice>span:not(:first-child),.composer-lab-choice>small{max-width:100%;overflow-wrap:anywhere}
 .composer-lab-choice small{font-size:var(--text-caption);line-height:var(--text-caption--line-height);color:var(--muted-foreground)}
@@ -24,4 +24,4 @@
 .permission-glyph>svg{display:block;width:100%;height:100%}
 [data-chat-mode-list]{width:var(--menu-wide)}
 [data-chat-mode-list] [data-full-access],[data-chat-mode-list] [data-full-access] small{color:var(--destructive)}
-[data-chat-mode-list] .composer-lab-choice{padding-block:var(--gap-xxs)}
+[data-chat-mode-list] .lg-menu-item.composer-lab-choice{padding-block:var(--gap-xxs)}
