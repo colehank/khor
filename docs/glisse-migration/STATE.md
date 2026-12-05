@@ -1,6 +1,14 @@
 # State — 2026-12-05
 
-Current implementation: **Safari DOM glass color, clipping and whole-face composition are corrected and in Lab review**, product `605bd603b265a0c463a3bc9d275dac60dc8a3c2f` on `feat/glisse-app`. Shared deck geometry and search-overlay ownership from `4c8ba5d89` remain. Main remains `7ab124171106`. This is a reviewable feature implementation, not a main merge/release or iPhone optical acceptance.
+Current implementation: **Safari glass keeps its live blurred center on the native compositor**, product `d2635d6d827968bc0bb2743d9911f0e64a15514c` on `feat/glisse-app`. Color classification, hidden-action clipping and resolved rim sampling remain corrected; the whole-face workaround in605bd603b is superseded. Shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or a claim of iPhone/Chrome motion parity.
+
+## Safari motion follow-up (2026-12-05)
+
+The user reports jelly-like dragging/scrolling in the whole-face preview. The JavaScript DOM snapshot and native scrolling have different timing; showing that snapshot across the complete center exposes lag across the whole surface. Return the center to the SDK's native backdrop blur and retain the drawn bent rim, while keeping opaque-color classification, overflow clipping and resolved sampling. No new loop, snapshot cache, animation spring or scroll interception. The exact prior ESM/CJS patch upgrades safely.
+
+Actual macOS Safari checks at the prior conversation position and over the generated image do not reproduce the title backing in this native-center candidate. Packaged WebKit DPR1/2/3 verifies a live native blur, transparent drawn center, nonempty refraction and retained hidden-action/foreground protections; it also reproduces the prior whole-face center. Integrated Chromium/WebKit glisse-ui and16 actual-App material/navigation cases pass. The synthetic two-lens scroll probe measures6/13/18ms p95 draw work at DPR1/2/3; it is not native GPU timing or motion acceptance. Native iOS27 and continuous gesture feel still require review.
+
+Private evidence: `glisse-app-assessment/safari-motion-20261205` (optics, Safari regression, UI/material, timing probe, clean immutable builds and public verification). The authenticated entry serves the clean detached product above, retaining default refraction and the original stable Lab.
 
 ## Safari optical correction (2026-12-05)
 
@@ -8,7 +16,7 @@ The real macOS Safari reproduction isolated the DOM snapshot path: opaque RGB en
 
 Direct types, complete unit tests, integrated Chromium/WebKit glisse-ui,8 actual-App hierarchy cases and16 light/dark material/navigation cases pass. The optical gate checks real DPR1/2/3 output, guards/idempotence, live clipping and foreground exclusion. Native macOS26.6 Safari26.6 was checked with dark/light list scrolling, menus and the actual read-only conversation; the reproduced title backing and red hidden-action contamination are no longer visible. The native display is DPR1: iOS27 still needs fresh physical review. Test tabs were closed and zoom restored.
 
-Private evidence: `glisse-app-assessment/safari-20261205` (optics/regression, types/units/UI, hierarchy/material and immutable build/public logs). Preview builds use a clean detached `605bd603b` checkout; the authenticated entry serves that product. The original stable Lab and snapshot workers remain separate. No main merge/release or upstream message was sent.
+Private evidence: `glisse-app-assessment/safari-20261205` (optics/regression, types/units/UI, hierarchy/material and immutable build/public logs). Preview builds use a clean detached `605bd603b` checkout; that checkpoint served that product. The original stable Lab and snapshot workers remain separate. No main merge/release or upstream message was sent.
 
 ## Shared decks and candidate-flow correction (2026-12-05)
 
@@ -102,7 +110,7 @@ User follow-up authorizes applying the balanced material without edge enhancemen
 
 ## Live Lab and handoff
 
-Fixed authenticated Aliyun `/__glisse_entry` now serves immutable product605bd603b through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
+Fixed authenticated Aliyun `/__glisse_entry` now serves immutable productd2635d6d8 through `/glisse/`. Original stable Lab remains5818c891a and read-only snapshot workers are unchanged. Current selector/PID/sites are recorded in private `glisse-app-assessment/progress-serving.json` under `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K`; never put its access token in versioned docs. Previous hashed assets remain available. The authenticated entry continues to support the stable review link; the product source retains refraction with balanced tint and original rim by default.
 
 Lab review route: LAB.md. User reviews the whole App next; address that feedback and native optical/performance limits before any main merge/release. No further permission is needed for already-authorized isolated feature fixes, tests and Lab updates. Main merge/release and upstream messaging have not been performed.
 
