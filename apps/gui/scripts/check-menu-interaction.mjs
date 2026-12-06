@@ -53,7 +53,13 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
      assert(ink.rows.length>0&&!ink.rows.some(row=>row.danger==='false'),'Ordinary actions never acquire a destructive presence attribute');
      const ordinary=ink.rows.filter(row=>row.danger===null);assert(ordinary.length>0&&ordinary.every(row=>row.color===ink.normal),'Ordinary context actions use normal ink');
      assert(ink.rows.filter(row=>row.danger!==null).every(row=>row.color===ink.destructive),'Destructive context actions retain their red ink');
-     await page.keyboard.press('Escape');await context.waitFor({state:'hidden'});
+     const remove=context.locator('.lg-menu-item[data-destructive]:not(:disabled)').first();
+     if(await remove.count()){
+      await page.waitForFunction(el=>el.dataset.phase==='open',await context.elementHandle());
+      await remove.click();const confirm=page.locator('[data-delete-dialog]:visible');await confirm.waitFor();
+      assert(await confirm.evaluate(el=>el.closest('dialog')?.classList.contains('lg-dialog')&&!el.hasAttribute('data-action-sheet')),'Deletion is a shared Glisse Dialog on every viewport');
+      await confirm.locator('[data-delete-keep]').click();await confirm.waitFor({state:'hidden'});assert(await row.isVisible(),'Cancel retains the original row');
+     }else{await page.keyboard.press('Escape');await context.waitFor({state:'hidden'});}
     }
     landings.push(scene);
    }

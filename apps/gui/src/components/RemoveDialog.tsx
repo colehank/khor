@@ -135,7 +135,7 @@ export function RemoveDialog({
         onOpenChange(o);
       }}
     >
-      <DialogContent data-remove-dialog>
+      <DialogContent data-remove-dialog purpose="confirmation">
         <DialogHeader>
           <DialogTitle>{gui.delete_named(name)}</DialogTitle>
         </DialogHeader>
