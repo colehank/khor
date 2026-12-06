@@ -12,7 +12,7 @@ function Control({control,disabled=false,command}:{control:MarkerControl;disable
  return <GlassItem aria-label={control.label} data-annotation-command={command} title={control.label} tip={false} on={control.active||undefined} disabled={disabled||control.disabled} onClick={control.run}><NativeIcon html={control.icon}/></GlassItem>;
 }
 
-/** Five stable zones over the same canvas. Commands delegate to upstream;
+/** Top view/history actions and one bottom tool row over the same canvas. Commands delegate to upstream;
  * Glisse owns the shared materials, menus, focus and press feedback. */
 export function ImageAnnotationControls({controls,busy,ready,cancel,stage}:{controls:MarkerControls|null;busy:boolean;ready:boolean;cancel:()=>void;stage:ReactNode}){
  const root=useRef<HTMLDivElement|null>(null);
@@ -31,21 +31,24 @@ export function ImageAnnotationControls({controls,busy,ready,cancel,stage}:{cont
  return <div ref={root} data-annotation-controls className="annotation-controls">
   <GlassCircle data-annotation-cancel aria-label="取消" tip="取消" disabled={busy} onClick={cancel}><IconClose/></GlassCircle>
   {controls&&<>
-   <GlassCapsule data-annotation-history role="group" aria-label="撤销与重做">
+   <GlassCapsule data-annotation-history role="group" aria-label="撤销、重做与保存">
     <Control command="undo" control={controls.actions.undo} disabled={disabled}/><Control command="redo" control={controls.actions.redo} disabled={disabled}/>
+    <GlassItem data-annotation-save aria-label={controls.actions.save.label} title="保存图片" tip={false} disabled={disabled} onClick={controls.actions.save.run}><NativeIcon html={controls.actions.save.icon}/></GlassItem>
    </GlassCapsule>
+   <GlassCapsule data-annotation-zoom role="group" aria-label="图片缩放">
+    <Control command="out" control={controls.actions.out} disabled={disabled}/><Control command="fit" control={controls.actions.fit} disabled={disabled}/><Control command="in" control={controls.actions.in} disabled={disabled}/>
+   </GlassCapsule>
+  </>}
+  <div data-annotation-bottom>
+   {controls&&
    <div data-annotation-tool-row>
     <GlassCapsule data-annotation-presets role="group" aria-label="常用标注工具"><div className="annotation-tool-scroll">
      <Control command="select" control={controls.actions.select} disabled={disabled}/><Control command="delete" control={controls.actions.delete} disabled={disabled}/>
      {presets.map(tool=><Control key={tool.label} control={tool} disabled={disabled}/>)}
     </div></GlassCapsule>
     <ActionMenu label="更多标注工具" side="top" align="end" trigger={<GlassCircle data-annotation-more aria-label="更多标注工具" disabled={disabled} tip="更多标注工具"><IconMore/></GlassCircle>} items={items} contentProps={{'data-annotation-tool-menu':true}}/>
-   </div>
-   <GlassCircle data-annotation-save aria-label={controls.actions.save.label} tip="保存图片" disabled={disabled} onClick={controls.actions.save.run}><NativeIcon html={controls.actions.save.icon}/></GlassCircle>
-   <GlassCapsule data-annotation-zoom role="group" aria-label="图片缩放">
-    <Control command="out" control={controls.actions.out} disabled={disabled}/><Control command="fit" control={controls.actions.fit} disabled={disabled}/><Control command="in" control={controls.actions.in} disabled={disabled}/>
-   </GlassCapsule>
-  </>}
-  <div data-annotation-finish>{stage}</div>
+   </div>}
+   <div data-annotation-finish>{stage}</div>
+  </div>
  </div>;
 }

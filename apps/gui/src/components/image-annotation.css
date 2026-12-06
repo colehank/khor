@@ -10,7 +10,7 @@
  --annotation-hover:var(--fill);--annotation-selected:var(--fill-strong);--annotation-border:var(--border);
  --annotation-ring:var(--ring);--annotation-accent:var(--brand-strong);--annotation-on-accent:var(--on-brand);
  --annotation-radius:var(--radius-sm);--annotation-menu-radius:var(--menu-r);
- --annotation-dock-floor:calc(2 * var(--glass-btn) + 3 * var(--gap-row) + max(var(--page-inset),env(safe-area-inset-bottom)));
+ --annotation-dock-floor:calc(var(--glass-btn) + 2 * var(--gap-row) + max(var(--page-inset),env(safe-area-inset-bottom)));
  --annotation-properties-bottom:var(--annotation-dock-floor);
 }
 
@@ -52,24 +52,24 @@
 
 .annotation-sdk-icon{display:inline-grid;flex:none;place-items:center}
 .annotation-sdk-icon>svg{display:block;width:100%;height:100%}
-.annotation-controls{position:absolute;inset:0;z-index:1;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-rows:var(--glass-btn) minmax(0,1fr) auto var(--glass-btn);gap:var(--gap-row);padding:max(var(--page-inset),env(safe-area-inset-top)) max(var(--page-inset),env(safe-area-inset-right)) max(var(--page-inset),env(safe-area-inset-bottom)) max(var(--page-inset),env(safe-area-inset-left));pointer-events:none}
+.annotation-controls{position:absolute;inset:0;z-index:1;display:grid;--annotation-triplet:calc(3 * var(--glass-item-w) + 2 * var(--glass-pad));grid-template-columns:minmax(var(--glass-btn),1fr) var(--annotation-triplet) minmax(var(--annotation-triplet),1fr);grid-template-rows:var(--glass-btn) minmax(0,1fr) var(--glass-btn);gap:var(--gap-row);padding:max(var(--page-inset),env(safe-area-inset-top)) max(var(--page-inset),env(safe-area-inset-right)) max(var(--page-inset),env(safe-area-inset-bottom)) max(var(--page-inset),env(safe-area-inset-left));pointer-events:none}
 .annotation-controls>*{pointer-events:auto;min-width:0}
 [data-annotation-cancel]{grid-area:1/1;justify-self:start}
 [data-annotation-history]{grid-area:1/3;justify-self:end}
-[data-annotation-tool-row]{grid-area:3/1/4/-1;display:flex;align-items:center;gap:var(--gap-in);width:100%;min-width:0}
+[data-annotation-bottom]{grid-area:3/1/4/-1;display:flex;align-items:center;justify-content:space-between;gap:var(--gap-row)}
+[data-annotation-tool-row]{display:flex;flex:0 1 auto;align-items:center;gap:var(--gap-in);min-width:0}
 [data-annotation-presets]{max-width:calc(100% - var(--glass-btn) - var(--gap-in));min-width:0}
 .annotation-tool-scroll{display:flex;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
 .annotation-tool-scroll::-webkit-scrollbar{display:none}
-[data-annotation-save]{grid-area:4/1;justify-self:start}
-[data-annotation-zoom]{grid-area:4/2;justify-self:center}
-[data-annotation-finish]{grid-area:4/3;justify-self:end;align-self:center;min-width:max-content}
+[data-annotation-zoom]{grid-area:1/2;justify-self:center}
+[data-annotation-finish]{flex:none;margin-inline-start:auto;min-width:max-content}
 [data-annotation-finish]>.lg-button{white-space:nowrap;min-width:max-content}
-/* Below the standard small container width, give zoom its own line instead
-   of compressing touch targets or colliding with the explicit draft action. */
+/* Narrower top rows can stack zoom below the view/history actions; the
+   bottom stays one line with an internally scrolling preset group. */
 @container annotation (max-width:24rem){
- .annotation-controls{grid-template-rows:var(--glass-btn) minmax(0,1fr) auto var(--glass-btn) var(--glass-btn)}
- [data-annotation-zoom]{grid-area:4/2}
- [data-annotation-save]{grid-area:5/1}
- [data-annotation-finish]{grid-area:5/3}
- .image-annotation-area{--annotation-dock-floor:calc(3 * var(--glass-btn) + 4 * var(--gap-row) + max(var(--page-inset),env(safe-area-inset-bottom)))}
+ .annotation-controls{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:var(--glass-btn) var(--glass-btn) minmax(0,1fr) var(--glass-btn)}
+ [data-annotation-history]{grid-area:1/2}
+ [data-annotation-zoom]{grid-area:2/1/3/-1}
+ [data-annotation-bottom]{grid-area:4/1/5/-1}
+ .image-annotation-inplace [data-annotation-target]{margin-top:calc(2 * (var(--glass-btn) + var(--gap-row)) + max(var(--page-inset),env(safe-area-inset-top)))}
 }

@@ -1,4 +1,4 @@
-# State — 2026-12-06
+# State — 2026-12-07
 
 **Current review, requested2026-12-06:** after the sent-attachment fix, the owner explicitly authorizes Aliyun forwarding again. The same live25000 Lab is available through one authenticated relay; full entry/process metadata stay in the private aliyun-forward/live-receipt.json. Vite, fixed24998 and the snapshot workers retain their loopback listeners. Previous forwards, their reconnect supervisor and Turing remain stopped. See the current Aliyun section and LAB.md; do not restart historical deployments.
 
@@ -8,7 +8,13 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Narrow annotation control zones (2026-12-06 latest)
+## Annotation zoom at the top, one bottom row (2026-12-07 latest)
+
+Owner moves zoom to the top middle and image export to the top right, requesting one bottom row wherever possible. Narrow editing now groups Undo/Redo/Save in the right-hand capsule, with Out/Fit/In between it and Cancel. The bottom tool group shares one line with Add to Draft; only its presets scroll horizontally, leaving More and the draft action reachable. Below the small-container threshold zoom occupies a centred second top row, preserving control sizes and the single bottom line. The SDK canvas reservation shrinks to one bottom row, and standalone-file receiver selection follows the actual one/two top rows. No command, renderer or persistence ownership changes.
+
+Types and focused390/320px actual-App checks pass: top and bottom control containment/non-overlap, Save at top right, zoom above the canvas, a single aligned bottom row with scrolling tools,26 choices in More, draw/delete/undo/redo and keyboard history, zoom/reset, menu Escape, natural-size export without staging, and clean cancellation after export. Snapshots are visually checked. Evidence: private assessment/annotation-dock-top-results.json and annotation-dock-top-* screenshots/exports. The top tracks use the shared control dimensions rather than an SDK decoration's max-content width. Live HMR and the authorized Aliyun relay serve this revision; broad/full/native testing remains deferred.
+
+## Narrow annotation control zones (2026-12-06)
 
 Owner specifies the floating editing controls, including Select/Delete at the lower left. Narrow in-place editors now use a top-left glass Cancel ×, one top-right Undo/Redo capsule, a lower-left group with Select/Delete/Arrow/Rectangle/Text/Freehand plus More, lower-left image export, bottom-centred Out/Fit/In and lower-right green Add to Draft. Tools and final actions occupy two rows; below the small-container threshold zoom takes a separate row and the preset group scrolls internally, keeping More reachable. Standalone workspace images place the necessary receiver selector below the top controls. Canvas space above the dock retains the upstream attribution.
 
