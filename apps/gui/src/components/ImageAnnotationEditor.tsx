@@ -3,23 +3,22 @@ import {AnnotationEditor} from '@markerjs/markerjs-ui';
 import {Renderer,TextMarkerEditor,type MarkerArea} from '@markerjs/markerjs3';
 import {Dialog,TaskOverlay,DialogHeader,DialogTitle,DialogBody,TaskActions,DialogContent,DialogFooter} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
-import {Textarea} from '@/components/ui/textarea';
 import {Select} from '@/components/ui/select';
 import {fetchSessions} from '@/api';
 import {ImageAnnotationSource,useImageAnnotationTarget,annotationTarget,type AnnotationTarget} from '@/components/ImageAnnotationTarget';
-import {saveImageAnnotation,type ImageAnnotation} from '@/lib/image-annotations';
+import {type ImageAnnotation} from '@/lib/image-annotations';
 import {saveResource} from '@/lib/resource-download';
 import {stageImageAnnotation} from '@/lib/annotation-draft';
 import {adaptMarkerEditor,commitMarkerEditor} from '@/lib/marker-editor-ui';
-type SaveIntent='save'|'stage'|'download';
+type SaveIntent='stage'|'download';
 /** The complete upstream UI owns tools, icons and property panels; Khor owns the document and handoff. */
-export default function ImageAnnotationEditor({source,name,existing,onClose,onSaved,onStaged}:{source:string;name:string;existing:ImageAnnotation|null;onClose:()=>void;onSaved:(record:ImageAnnotation)=>void;onStaged:(target:AnnotationTarget)=>void}){
+export default function ImageAnnotationEditor({source,name,existing,onClose,onStaged}:{source:string;name:string;existing:ImageAnnotation|null;onClose:()=>void;onStaged:(target:AnnotationTarget)=>void}){
  const [documentKey]=useState(()=>existing?.key??crypto.randomUUID());
  const home=useImageAnnotationTarget(),draftSource=useContext(ImageAnnotationSource),[target,setTarget]=useState<AnnotationTarget|null>(home),[choices,setChoices]=useState<AnnotationTarget[]>([]);
- const [host,setHost]=useState<HTMLDivElement|null>(null),areaRef=useRef<MarkerArea|null>(null),uiRef=useRef<AnnotationEditor|null>(null),baseline=useRef(''),baselineNote=useRef(existing?.note??'');
- const [note,setNote]=useState(existing?.note??''),[ready,setReady]=useState(false),[dirty,setDirty]=useState(false);
+ const [host,setHost]=useState<HTMLDivElement|null>(null),areaRef=useRef<MarkerArea|null>(null),uiRef=useRef<AnnotationEditor|null>(null),baseline=useRef('');
+ const [ready,setReady]=useState(false),[dirty,setDirty]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[targetsError,setTargetsError]=useState(''),[targetAttempt,setTargetAttempt]=useState(0);
- const alive=useRef(true),lock=useRef(false),download=useRef<AbortController|null>(null),saved=useRef<ImageAnnotation|null>(null);
+ const alive=useRef(true),lock=useRef(false),download=useRef<AbortController|null>(null);
  const actions=useRef<{save:(intent:SaveIntent)=>Promise<void>;close:()=>void}>({save:async()=>{},close:()=>{}});
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;download.current?.abort();};},[]);
  useEffect(()=>{if(home)return;let live=true;setTargetsError('');void fetchSessions('').then(rows=>{if(live)setChoices(rows.filter(row=>row.can_control&&!row.dead&&(row.kind==='gui'||row.kind==='broadcast')).map(annotationTarget));},()=>{if(live)setTargetsError('会话未能读取');});return()=>{live=false;};},[home,targetAttempt]);
@@ -45,8 +44,8 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSa
  // Retained session panes move their DOM host when hidden. Disconnect the SDK
  // before asking that owner to close: its connectedCallback rebuilds on a move.
  const release=()=>{uiRef.current?.remove();uiRef.current=null;areaRef.current=null;};
- const finish=()=>{release();if(saved.current)onSaved(saved.current);onClose();};
- const close=()=>{if(lock.current)return;if(dirty||note!==baselineNote.current)setDiscard(true);else finish();};
+ const finish=()=>{release();onClose();};
+ const close=()=>{if(lock.current)return;if(dirty)setDiscard(true);else finish();};
  const save=async(intent:SaveIntent)=>{
   const area=areaRef.current;if(!area||!ready||lock.current||intent==='stage'&&!target)return;
   lock.current=true;setBusy(true);setError('');
@@ -56,17 +55,15 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSa
    area.switchToSelectMode();
    const state=area.getState(),renderer=new Renderer();renderer.targetImage=area.targetImage;renderer.naturalSize=true;renderer.imageType='image/png';
    const rendered=await renderer.rasterize(state);
-   const record:ImageAnnotation={key:documentKey,source,rendered,state,name,note,updated:Date.now()};
-   await saveImageAnnotation(record,draftSource?.annotation?'document':'source');saved.current=record;baseline.current=JSON.stringify(state);baselineNote.current=note;
-   if(alive.current)setDirty(false);
+   const record:ImageAnnotation={key:documentKey,source,rendered,state,name,note:existing?.note,updated:Date.now()};
    if(intent==='stage'&&target)await stageImageAnnotation(target,record,home?.id===target.id&&home.kind===target.kind?draftSource?.pendingKey:undefined);
    if(intent==='download'){
     const controller=new AbortController();download.current=controller;
-    try{await saveResource(rendered.slice(rendered.indexOf(',')+1),'image/png',controller.signal);}finally{download.current=null;}
+    try{await saveResource(rendered.slice(rendered.indexOf(',')+1),'image/png',controller.signal);baseline.current=JSON.stringify(state);if(alive.current)setDirty(false);}finally{download.current=null;}
    }
    if(!alive.current||intent==='download')return;
    release();
-   onSaved(record);if(intent==='stage'&&target)onStaged(target);onClose();
+   if(target)onStaged(target);onClose();
   }catch(reason){if(alive.current)setError(`标注未能完成：${reason instanceof Error?reason.message:String(reason)}`);}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  };
@@ -78,15 +75,13 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSa
     const typing=event.nativeEvent.composedPath().some(node=>node instanceof Element&&node.matches('input,textarea,select,[contenteditable=true]'))||areaRef.current?.currentMarkerEditor?.is(TextMarkerEditor);
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'&&!typing){event.preventDefault();event.stopPropagation();if(event.shiftKey)areaRef.current?.redo();else areaRef.current?.undo();}
    }}>
-    <div ref={setHost} data-annotation-canvas className="image-annotation-canvas" inert={!ready||busy} aria-busy={!ready||busy}/>
-    <div className="flex flex-none flex-wrap items-center gap-in text-caption text-muted-foreground"><span>双指缩放、平移图片</span></div>
-    <label className="flex flex-none flex-col gap-in text-callout">说明（可选）<Textarea data-annotation-note rows={1} value={note} disabled={busy} onChange={event=>setNote(event.target.value)} placeholder="希望 AI 关注哪些地方"/></label>
     {!home&&<label className="flex flex-none items-center gap-in text-callout">加入会话<Select aria-label="接收标注的会话" value={target?.id??''} onValueChange={id=>setTarget(choices.find(choice=>choice.id===id)??null)} items={[{value:'',label:'选择会话'},...choices.map(choice=>({value:choice.id,label:choice.title}))]} disabled={busy}/></label>}
+    <div ref={setHost} data-annotation-canvas className="image-annotation-canvas" inert={!ready||busy} aria-busy={!ready||busy}/>
     {targetsError&&<p role="status" className="text-caption text-muted-foreground">{targetsError} <button className="underline" onClick={()=>setTargetAttempt(value=>value+1)}>重试</button></p>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
    </DialogBody>
-   <TaskActions busy={busy} cancel={<Button onClick={close}>取消</Button>} primary={<Button data-annotation-stage disabled={!ready||!target} onClick={()=>void save('stage')}>加入草稿</Button>} tools={<><Button disabled={!ready||busy} onClick={()=>void save('save')}>保存标注</Button><span className="self-center text-caption text-muted-foreground">保存在这台设备，保留原图</span></>}/>
+   <TaskActions busy={busy} cancel={<Button onClick={close}>取消</Button>} primary={<Button data-annotation-stage disabled={!ready||!target} onClick={()=>void save('stage')}>加入草稿</Button>}/>
   </TaskOverlay></Dialog>
-  <Dialog open={discard} onOpenChange={setDiscard}><DialogContent><DialogHeader><DialogTitle>放弃这次修改？</DialogTitle></DialogHeader><p>已保存的标注会保留</p><DialogFooter><Button onClick={()=>setDiscard(false)}>继续编辑</Button><Button variant="destructive" onClick={finish}>放弃修改</Button></DialogFooter></DialogContent></Dialog>
+  <Dialog open={discard} onOpenChange={setDiscard}><DialogContent><DialogHeader><DialogTitle>放弃这次修改？</DialogTitle></DialogHeader><p>这次标注还没有加入草稿</p><DialogFooter><Button onClick={()=>setDiscard(false)}>继续编辑</Button><Button variant="destructive" onClick={finish}>放弃修改</Button></DialogFooter></DialogContent></Dialog>
  </>;
 }

@@ -8,6 +8,14 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Minimal annotation task (2026-12-06 latest)
+
+Owner removes the entire extra footer area: gesture instructions, the separate optional message field, standalone local-save action and local-save helper copy. The task now has Cancel and Add to Draft; upstream tools/icons/export stay intact. A standalone workspace's necessary recipient selector moves above the canvas. Message wording belongs to the conversation composer and staging no longer appends or re-injects old annotation notes.
+
+Only Add to Draft persists editable state together with the output attachment. Download exports without creating an attachment, changing a staged image or binding marks to an original. ImagePreview loads documents only through the attachment's owned key; the old working-source index is no longer read or written (the v2 schema and old records remain for compatibility). The legacy note field remains readable but has no message-send side effect. Original images therefore always start a new annotation, and separate local-save/resume controls are removed rather than hidden.
+
+Direct types and focused Chromium checks pass the full26-tool wide flow, export/cancel/reopen from an original, export-only edits leaving an existing draft unchanged, ordinary explicit send,390px independent copies, workspace→Khor staging/replacement, and mobile session content closing. Existing conversation text stays unchanged. The simplified UI is live through HMR25000 and the authorized relay. Evidence: private assessment/annotation-minimal-controls-results.json; broad/native matrices remain deferred.
+
 ## Annotation handoff owns its output (2026-12-06 follow-up)
 
 Owner feedback: staging left the source viewer open and the original kept offering Continue. The sent-file opening report was explicitly withdrawn; do not treat it as an outstanding defect. A focused regression first reproduces the still-visible source dialog. Handoff now closes the preview through its owner (inline resource, task file preview, draft preview or session content pane) and opens the receiving conversation's draft automatically, removing the intermediate View Draft status/link.

@@ -60,8 +60,10 @@
 
 ## Image annotation review (2026-12-06)
 
-Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a writable isolated composer. Open the image, choose 标注, use the upstream tool palette, and either 保存标注, export, or 加入草稿. `scene=workspaces&data=fixture` exercises the shared file renderer; image annotations there choose a conversation before staging. The public authorized entry accepts the same scene/data parameters. Fixture mode is for the writable demonstration; the normal profile continues to use real machine/quota reads and read-only snapshots.
+Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a writable isolated composer. Open the image, choose 标注, use the upstream tool palette, then choose 加入草稿 or the upstream export tool. Message text belongs in the conversation composer. `scene=workspaces&data=fixture` exercises the shared file renderer; image annotations there choose a conversation before staging. The public authorized entry accepts the same scene/data parameters. Fixture mode is for the writable demonstration; the normal profile continues to use real machine/quota reads and read-only snapshots.
 
 `LAB_CHECKS=image-annotation node dev/lab/check-app.mjs` runs the targeted full-tool/document/draft flow. During rapid iteration do not run the broad UI/native matrices unless the owner requests batch acceptance. Annotation documents are local IndexedDB data; attachment drafts keep their existing in-memory lifecycle. A browser refresh can reopen the saved editable image annotation, but does not restore unsent file objects.
 
-标注交接跟进：点击「加入草稿」现在直接关闭原图预览并回到接收会话；原图的入口恢复「标注」，已编辑版本从草稿附件继续打开。同一原图可以生成互不覆盖的标注副本。保存到本机但尚未交接的工作仍可恢复。`LAB_CHECKS=annotation-transfer` 检查这条交接行为。
+标注交接跟进：点击「加入草稿」现在直接关闭原图预览并回到接收会话；原图的入口恢复「标注」，已编辑版本从草稿附件继续打开。同一原图可以生成互不覆盖的标注副本。`LAB_CHECKS=annotation-transfer` 检查这条交接行为。
+
+标注面板已移除整块额外底部控件。原图始终是新的标注起点；加入草稿时自动保存可编辑状态，从附件继续编辑。原版下载工具仅导出图片，不修改已有草稿或聊天文字。

@@ -16,12 +16,13 @@ export function ImagePreview({source,name,kind='image',onStaged}:{source:string;
  const zoom=useRef<((factor:number)=>void)|null>(null),pinch=usePinch(zoom);
  useEffect(()=>{
   if(editing)return;
+  if(!ownedKey){setRecord(null);setOriginal(false);setLoading(false);setError('');return;}
   let generation=0,live=true;
   const refresh=()=>{
    const ticket=++generation;setLoading(true);setRecord(null);setOriginal(false);setError('');
-   void readImageAnnotation(source,ownedKey).then(value=>{if(live&&ticket===generation){setRecord(value);setLoading(false);}},()=>{if(live&&ticket===generation){setError('已保存的标注未能读取');setLoading(false);}});
+   void readImageAnnotation(ownedKey).then(value=>{if(live&&ticket===generation){setRecord(value);setLoading(false);}},()=>{if(live&&ticket===generation){setError('已保存的标注未能读取');setLoading(false);}});
   };
-  refresh();const unwatch=watchImageAnnotation(source,ownedKey,refresh);
+  refresh();const unwatch=watchImageAnnotation(ownedKey,refresh);
   return()=>{live=false;unwatch();};
  },[source,ownedKey,attempt,editing]);
  return <div data-image-preview className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -35,6 +36,6 @@ export function ImagePreview({source,name,kind='image',onStaged}:{source:string;
    <PreviewZoom onZoom={step=>zoom.current?.(step>0?1.25:.8)}/>
   </div>
   {editing&&<Suspense fallback={<div role="status" className="px-row py-in text-caption text-muted-foreground">加载中</div>}><Editor source={record?.source??source} name={record?.name??name} existing={record} onClose={()=>setEditing(false)}
-   onSaved={value=>{setRecord(value);setOriginal(false);setError('');}} onStaged={target=>{setEditing(false);setRecord(null);setOriginal(false);onStaged?.();askOpenSession(target.id);}}/></Suspense>}
+   onStaged={target=>{setEditing(false);setRecord(null);setOriginal(false);onStaged?.();askOpenSession(target.id);}}/></Suspense>}
  </div>;
 }
