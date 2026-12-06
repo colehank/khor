@@ -30,6 +30,8 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').fill('原有草稿');assert.equal(engines.length,0,'Annotation engine stays unloaded while reading');
   const source=await page.locator('[data-chat-image]').first().getAttribute('src');
   await page.locator('[data-chat-media-preview]').first().click();await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
+  assert.equal(await widget(page).getByRole('button',{name:/^(关闭|Close|OK)$/}).count(),0,'Only Khor owns cancel/completion; the inner action is export');
+  assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');
   for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
   evidence.tools=toolNames.length;
   await draw(page);const initial=await state(page);assert.equal(initial.markers.length,1);

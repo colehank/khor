@@ -1,8 +1,16 @@
 /* One editing task owns sizing; the SDK owns pixels, gestures and coordinates. */
 .image-annotation-dialog{display:flex;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;height:min(calc(var(--app-h,100dvh) * .8),calc(4 * var(--chat-box)));}
 .image-annotation-body{display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;}
-.image-annotation-canvas{position:relative;flex:1 1 var(--chat-box);min-height:0;overflow:hidden;background:var(--canvas-solid);}
-.image-annotation-area{display:block;width:100%;height:100%;touch-action:none;}
+.image-annotation-canvas{position:relative;flex:1 1 var(--chat-box);min-height:0;overflow:hidden;}
+/* Resolve aliases before entering the SDK shadow tree: its own --border and
+   --radius-* tokens have different meanings from Khor's. */
+.image-annotation-area{display:block;width:100%;height:100%;touch-action:none;
+ --annotation-font:var(--font-sans);--annotation-ink:var(--foreground);--annotation-secondary:var(--muted-foreground);--annotation-disabled:var(--tertiary);
+ --annotation-background:var(--background);--annotation-popover:var(--popover);--annotation-on-popover:var(--popover-foreground);
+ --annotation-hover:var(--fill);--annotation-selected:var(--fill-strong);--annotation-border:var(--border);
+ --annotation-ring:var(--ring);--annotation-accent:var(--brand-strong);--annotation-on-accent:var(--on-brand);
+ --annotation-radius:var(--radius-sm);--annotation-menu-radius:var(--menu-r);
+}
 
 .image-annotation-dialog > [data-slot="dialog-body"]{flex:1;min-height:0;}
 

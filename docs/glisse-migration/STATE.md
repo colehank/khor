@@ -8,7 +8,15 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Minimal annotation task (2026-12-06 latest)
+## Annotation chrome follows the task (2026-12-06 latest)
+
+Owner asks to remove the duplicate inner close action and distinguish export from draft completion. The upstream OK glyph is replaced with a download icon, retaining its original export controller; the inner close button is removed. Khor's outer Cancel and Add to Draft remain the only task actions.
+
+The pinned UI's open-shadow adapter retains its complete tools/icons and responsive layout, while mapping its chrome to Khor's semantic tokens. Canvas surroundings and both toolbars are transparent over the existing task surface; dropdowns and property fields use readable Khor popover/field backgrounds. Hover, selection, disabled ink, focus, borders, radii and font follow the app without changing image pixels, mark colours, geometry, gestures or package sources. Token aliases resolve at the host before crossing the SDK's conflicting variable names. There is no added glass renderer or animation loop.
+
+Direct product types pass. Focused Chromium checks pass1200px/390px in both themes, including live theme changes, shared transparent task background, readable menu background, disabled ink and no duplicate close action. The existing full26-tool drawing/export/draft/send flow passes at both widths, including narrow native pinch coordinates. Evidence: private assessment/annotation-chrome-results.json and annotation-themed/menu screenshots. Live25000 and its authorized relay update through HMR; no full/native matrix or main merge.
+
+## Minimal annotation task (2026-12-06)
 
 Owner removes the entire extra footer area: gesture instructions, the separate optional message field, standalone local-save action and local-save helper copy. The task now has Cancel and Add to Draft; upstream tools/icons/export stay intact. A standalone workspace's necessary recipient selector moves above the canvas. Message wording belongs to the conversation composer and staging no longer appends or re-injects old annotation notes.
 

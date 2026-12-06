@@ -1,5 +1,6 @@
 /** Thin integration around the upstream UI, with its icons and all tools intact. */
 import type {AnnotationEditor} from '@markerjs/markerjs-ui';
+import editorStyles from './marker-editor-ui.css?inline';
 const labels:Record<string,string>={
  Font:'字体',Stroke:'边线',Fill:'填充',Select:'选择',Delete:'删除标记',OK:'下载图片',Close:'关闭',Undo:'撤销',Redo:'重做','Zoom In':'放大','Zoom Out':'缩小','Zoom Reset':'适合图片','Zoom to Fit':'适合图片',
  'Basic shapes':'基础形状',Rectangle:'矩形','Cover (filled rectangle)':'实心矩形',Highlight:'高亮',Ellipse:'椭圆','Ellipse (filled)':'实心椭圆',
@@ -10,6 +11,15 @@ const labels:Record<string,string>={
 };
 export function adaptMarkerEditor(editor:AnnotationEditor){
  const root=editor.shadowRoot!;
+ // The pinned upstream UI has an open shadow root but no action-icon or
+ // stylesheet slots. Keep its controllers/layout, and adapt only this boundary.
+ const style=document.createElement('style');style.textContent=editorStyles;root.appendChild(style);
+ const download=root.querySelector<HTMLButtonElement>('#toolbarContainer button[aria-label="OK"]');
+ if(download){
+  download.setAttribute('data-annotation-download','');
+  download.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>';
+ }
+ root.querySelector('#toolbarContainer button[aria-label="Close"]')?.remove();
  const translate=()=>{
   for(const node of root.querySelectorAll<HTMLElement>('[title],[aria-label]'))for(const attribute of ['title','aria-label']){
    const value=node.getAttribute(attribute),next=value&&labels[value];if(next)node.setAttribute(attribute,next);
@@ -24,7 +34,7 @@ export function adaptMarkerEditor(editor:AnnotationEditor){
  // Upstream's tool selectors are div[role=button]; supply their native keyboard equivalent.
  const key=(event:Event)=>{const e=event as KeyboardEvent,node=e.target instanceof Element?e.target.closest<HTMLElement>('div[role=button]'):null;if(node&&(e.key==='Enter'||e.key===' ')){e.preventDefault();node.click();}};
  root.addEventListener('keydown',key);
- return()=>{observer.disconnect();appearance.disconnect();root.removeEventListener('keydown',key);};
+ return()=>{observer.disconnect();appearance.disconnect();root.removeEventListener('keydown',key);style.remove();};
 }
 
 /** Upstream property panels apply their inputs on the native details toggle.

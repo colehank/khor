@@ -1,0 +1,23 @@
+/* Only the editor's chrome is themed. SVG marks, colour swatches, original
+   images, gestures, responsive layout and upstream icons keep their owners. */
+:host{font-family:var(--annotation-font)}
+#mainContainer{
+ --color-base-100:var(--annotation-popover);
+ --color-base-200:var(--annotation-hover);
+ --color-base-300:var(--annotation-selected);
+ --color-base-content:var(--annotation-ink);
+ --color-primary:var(--annotation-accent);
+ --color-primary-content:var(--annotation-on-accent);
+ --radius-field:var(--annotation-radius);
+ --radius-box:var(--annotation-menu-radius);
+ font-family:var(--annotation-font);
+}
+#mainContainer,#toolbarContainer,#markerAreaContainer,#toolboxContainer{background:transparent}
+.btn{color:var(--annotation-ink);background:transparent;border-color:transparent;box-shadow:none;text-shadow:none;cursor:default}
+.btn:not(:disabled,.btn-disabled):hover{background:var(--annotation-hover)}
+.btn.btn-active:not(:disabled,.btn-disabled),.btn:not(:disabled,.btn-disabled):active{background:var(--annotation-selected)}
+.btn:is(:disabled,.btn-disabled){color:var(--annotation-disabled)}
+.btn:focus-visible{outline-color:var(--annotation-ring)}
+.dropdown-content{background:var(--annotation-popover);color:var(--annotation-on-popover);border:var(--hair) solid var(--annotation-border);box-shadow:var(--shadow-float)}
+.fieldset-label{color:var(--annotation-secondary)}
+.input,.textarea,.select{background:var(--annotation-background);color:var(--annotation-ink);border-color:var(--annotation-border);box-shadow:none}
