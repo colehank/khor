@@ -352,7 +352,6 @@ export function FilePreview({
   initialFace?: "source" | "preview";
 }) {
   const narrow=useWindowNarrow();
-  const [imageTools,setImageTools]=useState<HTMLDivElement|null>(null);
   const handoff=useFileHandoff(machine,path??"",path!==null);
   const opening = initialFace ?? (path === null ? "source" : defaultFaceOf(path));
   const [face, setFace] = useState(opening);
@@ -408,7 +407,7 @@ export function FilePreview({
               className="flex flex-none flex-col gap-in"
             >
               <DialogTitle>{shownName(path)}</DialogTitle>
-              <TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>} headerTools={kind === 'image' || kind === 'svg' ? <div ref={setImageTools} className="flex items-center"/> : undefined}/>
+              {kind !== 'image'&&kind !== 'svg'&&<TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>}/>}
               <div className="flex min-w-0 text-caption text-muted-foreground">
                 {shown && <span className="flex-none">{shown}&nbsp;·&nbsp;</span>}
                 <PathCut text={path} className="min-w-0 flex-1" />
@@ -458,7 +457,7 @@ export function FilePreview({
                   the file view's, one press away above. */}
               <FileView
                 onAnnotationStaged={onClose}
-                readingToolsSeat={kind === 'image' || kind === 'svg' ? imageTools : undefined}
+                imageViewerActions={kind === 'image' || kind === 'svg' ? {close:onClose} : undefined}
                 imageFit={!narrow && (kind === 'image' || kind === 'svg')}
                 handoff={handoff}
                 key={`${machine} ${path}`}

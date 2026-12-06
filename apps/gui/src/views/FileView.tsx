@@ -1,4 +1,4 @@
-import {ImagePreview} from '@/components/ImagePreview';
+import {ImagePreview,type ImageViewerActions} from '@/components/ImagePreview';
 import {useDraftCount} from "@/hooks/use-draft-count";
 // One file, read (工作区批2). What the middle column of a workspace
 // shows when a file is picked out of the tree.
@@ -322,12 +322,14 @@ function FileBody({
   localFile,
   readingToolsSeat,
   imageFit,
+  imageViewerActions,
   onAnnotationStaged,
 }: {
   localFile?: File;
   onAnnotationStaged?: () => void;
   readingToolsSeat?: HTMLElement | null;
   imageFit?: boolean;
+  imageViewerActions?: ImageViewerActions;
   handoff: FileHandoffControl;
   /** An open-tab owner may retain this across the file view's remount. */
   editorHistory?: EditorHistorySlot;
@@ -1027,7 +1029,7 @@ function FileBody({
       // document it would run them, and khor would owe itself a
       // sanitiser. An image element renders the same drawing and runs
       // nothing — the browser's own rule, not khor's.
-      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind} toolbarSeat={readingToolsSeat} fit={imageFit} onStaged={onAnnotationStaged}/>);
+      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind} toolbarSeat={readingToolsSeat} viewerActions={imageViewerActions} fit={imageFit} onStaged={onAnnotationStaged}/>);
     }
     if (look.kind === "pdf" && pdfAt !== null) {
       const fallback = navigator.pdfViewerEnabled ? <iframe data-pdf-frame src={pdfAt}

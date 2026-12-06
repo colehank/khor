@@ -8,7 +8,19 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Image actions and responsive full-screen reading (2026-12-06 latest)
+## Narrow annotation edits in place (2026-12-06 latest)
+
+Owner corrects the narrow editing presentation: it is a mode of the current full-screen viewer/file page, never a second editing modal. ImagePreview now owns the read/edit action handoff in task-backed viewers; the parent resource/file preview supplies its close and extra document action rather than registering a competing action frame. Inline annotation reuses that frame for Cancel/Add to Draft. Ordinary file pages without a task frame render the same editor with local actions. Wide editing retains its existing independent modal, with all upstream tools/icons unchanged.
+
+The read image stays mounted, inert and invisible beneath the inline editor, preserving its zoom/pan. Cancel restores the existing picture and focuses Annotate again; Escape exits editing through the same cancellation path. Actual edits still use the short discard confirmation, and Continue retains marks. Staging keeps the existing editable-document and conversation handoff. Editor controls reserve the current viewer's bottom action area so native tools and task actions cannot overlap.
+
+The clean-cancel probe additionally reproduced empty editors being treated as dirty because the baseline was read before the SDK finalized target dimensions after areashow. The baseline now settles with the existing one-time ready/layout measurement; no second measurement loop is introduced. Inline focus runs after the canvas leaves inert state.
+
+Direct types pass. Targeted390px touch/mouse checks pass: same viewer owner and dialog count, clean Cancel without a false discard prompt, preserved2x/1.25x reading zoom, focus restoration, genuine-edit discard/continue preserving marks, and Escape returning to the same viewer. Evidence: private assessment/image-inline-edit-results.json and image-inline-return-* screenshots. Layout snapshots show the narrow SDK canvas occupying the existing viewer, with no additional editing dialog or dimming. Full/native matrices remain deferred.
+
+The five focused full-tool/handoff checks also pass the final revision:1200/390px drawing/export/reopen/explicit send, independent390px outputs, wide workspace→Khor handoff/replacement, and narrow session-content closure. The versioned check asserts inline presentation without increasing dialog count, and clean initial cancellation before drawing. Evidence: private assessment/image-inline-handoff-results.json. Live25000 and its authorized relay update through HMR; no main merge or native release.
+
+## Image actions and responsive full-screen reading (2026-12-06)
 
 Owner clarifies that Save/Annotate should be grouped before opening marker.js, and both must be icons. ImagePreview now supplies quiet, named Annotate/Save actions through the existing file reading-tools seat. Wide resource/file previews place them beside the title; workspace and session files use their existing toolbar/deck. The image itself no longer adds a separate labelled annotation bar. Saving exports current image bytes through the shared writer, never stages an attachment; the original/marked comparison remains in the same group. Other media keep their existing storage controls.
 

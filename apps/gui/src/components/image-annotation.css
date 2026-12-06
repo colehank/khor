@@ -20,6 +20,10 @@
 /* A preview modal fits its image; full-page file readers keep their own viewport. */
 .image-preview-surface[data-image-fit]{container-type:inline-size;flex:none}
 .image-preview-surface[data-image-fit]>[data-image-viewport]{flex:none;height:min(calc(100cqw / var(--image-preview-ratio,1)),calc(var(--app-h,100dvh) * .65))}
+.image-annotation-inplace{display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;min-width:0;overflow:hidden;padding-top:env(safe-area-inset-top)}
+.image-annotation-inplace[data-task-chrome]{padding-bottom:calc(var(--glass-btn) + max(var(--page-inset),env(safe-area-inset-bottom)) + var(--gap-in))}
+.image-annotation-inplace>.image-annotation-body{flex:1}
+.image-annotation-inplace .image-annotation-canvas{flex:1;height:auto}
 .image-preview-dialog [data-slot="dialog-header"]:empty{display:none}
 .lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-resource-preview]){--lg-modal-width:calc(1.5 * var(--measure))}
 

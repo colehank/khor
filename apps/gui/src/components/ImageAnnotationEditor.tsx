@@ -12,7 +12,7 @@ import {stageImageAnnotation} from '@/lib/annotation-draft';
 import {adaptMarkerEditor,commitMarkerEditor} from '@/lib/marker-editor-ui';
 type SaveIntent='stage'|'download';
 /** The complete upstream UI owns tools, icons and property panels; Khor owns the document and handoff. */
-export default function ImageAnnotationEditor({source,name,existing,onClose,onStaged}:{source:string;name:string;existing:ImageAnnotation|null;onClose:()=>void;onStaged:(target:AnnotationTarget)=>void}){
+export default function ImageAnnotationEditor({source,name,existing,onClose,onStaged,inline=false,taskChrome=false}:{source:string;name:string;existing:ImageAnnotation|null;onClose:()=>void;onStaged:(target:AnnotationTarget)=>void;inline?:boolean;taskChrome?:boolean}){
  const [documentKey]=useState(()=>existing?.key??crypto.randomUUID());
  const home=useImageAnnotationTarget(),draftSource=useContext(ImageAnnotationSource),[target,setTarget]=useState<AnnotationTarget|null>(home),[choices,setChoices]=useState<AnnotationTarget[]>([]);
  const [host,setHost]=useState<HTMLDivElement|null>(null),areaRef=useRef<MarkerArea|null>(null),uiRef=useRef<AnnotationEditor|null>(null),baseline=useRef('');
@@ -26,18 +26,21 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
  useEffect(()=>{
   if(!host)return;setReady(false);
   const ui=new AnnotationEditor(),img=new Image(),area=ui.markerArea;areaRef.current=area;uiRef.current=ui;
-  ui.className='image-annotation-area';ui.setAttribute('aria-label','图片标注编辑器');
+  ui.className='image-annotation-area';ui.setAttribute('aria-label','图片标注编辑器');ui.tabIndex=-1;
   // The shared native/browser writer owns export and failures; the adapter supplies its download icon.
   ui.settings.renderOnSave=false;ui.settings.autoZoomIn=true;ui.settings.autoZoomOut=true;
   img.src=source;ui.targetImage=img;
   const update=()=>setDirty(JSON.stringify(area.getState())!==baseline.current);
   let measure=0;
   const show=()=>{
-   if(existing)area.restoreState(existing.state,false);baseline.current=JSON.stringify(area.getState());
+   if(existing)area.restoreState(existing.state,false);
    // areashow can fire before the wrapper has attached its two toolbars.
    // Measure their real size once after that layout, rather than guessing it.
    measure=requestAnimationFrame(()=>{
     const chrome=['toolbarContainer','toolboxContainer'].reduce((height,id)=>height+(ui.shadowRoot?.getElementById(id)?.getBoundingClientRect().height??0),0);
+    // Target dimensions are finalized by the wrapper after areashow as well.
+    // That initialization is the baseline, not a user edit.
+    baseline.current=JSON.stringify(area.getState());
     setSurface({ratio:img.naturalWidth/img.naturalHeight||1,chrome});setReady(true);update();
    });
   };
@@ -51,6 +54,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
   const detach=adaptMarkerEditor(ui);
   return()=>{cancelAnimationFrame(measure);detach();host.removeEventListener('pointerdown',ownGesture);host.removeEventListener('touchstart',ownGesture);area.removeEventListener('areashow',show);area.removeEventListener('areastatechange',update);ui.removeEventListener('editorsave',exportImage);img.onerror=null;ui.remove();areaRef.current=null;uiRef.current=null;};
  },[host,source,existing]);
+ useEffect(()=>{if(inline&&ready)uiRef.current?.focus({preventScroll:true});},[inline,ready]);
  // Retained session panes move their DOM host when hidden. Disconnect the SDK
  // before asking that owner to close: its connectedCallback rebuilds on a move.
  const release=()=>{uiRef.current?.remove();uiRef.current=null;areaRef.current=null;};
@@ -78,9 +82,10 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
   finally{lock.current=false;if(alive.current)setBusy(false);}
  };
  actions.current={save};
- return <>
-  <Dialog open onOpenChange={open=>{if(!open)close();}}><TaskOverlay data-image-annotation purpose="preview" presentation="modal" initialHeight="fit" maxHeight="large" className="image-annotation-dialog" style={{'--annotation-ratio':surface.ratio,'--annotation-chrome':`${surface.chrome}px`} as CSSProperties} onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}}>
-   <DialogHeader><DialogTitle>标注 · {name}</DialogTitle></DialogHeader>
+ const cancelButton=<Button disabled={busy} onClick={close}>取消</Button>;
+ const stageButton=<Button data-annotation-stage variant="primary" disabled={!ready||!target} loading={busy} onClick={()=>void save('stage')}>加入草稿</Button>;
+ const content=<>
+   {!inline&&<DialogHeader><DialogTitle>标注 · {name}</DialogTitle></DialogHeader>}
    <DialogBody className="image-annotation-body" onKeyDownCapture={event=>{
     const typing=event.nativeEvent.composedPath().some(node=>node instanceof Element&&node.matches('input,textarea,select,[contenteditable=true]'))||areaRef.current?.currentMarkerEditor?.is(TextMarkerEditor);
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'&&!typing){event.preventDefault();event.stopPropagation();if(event.shiftKey)areaRef.current?.redo();else areaRef.current?.undo();}
@@ -90,8 +95,11 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
     {targetsError&&<p role="status" className="text-caption text-muted-foreground">{targetsError} <button className="underline" onClick={()=>setTargetAttempt(value=>value+1)}>重试</button></p>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
    </DialogBody>
-   <TaskActions busy={busy} cancel={<Button onClick={close}>取消</Button>} primary={<Button data-annotation-stage disabled={!ready||!target} onClick={()=>void save('stage')}>加入草稿</Button>}/>
-  </TaskOverlay></Dialog>
+   {inline&&!taskChrome?<div data-annotation-actions className="flex flex-none items-center justify-end gap-in">{cancelButton}{stageButton}</div>:<TaskActions busy={busy} cancel={cancelButton} primary={stageButton}/>}
+ </>;
+ return <>
+  {inline?<section data-image-annotation data-annotation-inline data-overlay-presentation="inline" data-task-chrome={taskChrome||undefined} role="region" aria-label="图片标注" className="image-annotation-inplace" onKeyDown={event=>{if(!taskChrome&&event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();close();}}}>{content}</section>:
+   <Dialog open onOpenChange={open=>{if(!open)close();}}><TaskOverlay data-image-annotation purpose="preview" presentation="modal" initialHeight="fit" maxHeight="large" className="image-annotation-dialog" style={{'--annotation-ratio':surface.ratio,'--annotation-chrome':`${surface.chrome}px`} as CSSProperties} onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}}>{content}</TaskOverlay></Dialog>}
   <Dialog open={discard} onOpenChange={setDiscard}><DialogContent><DialogHeader><DialogTitle>放弃这次修改？</DialogTitle></DialogHeader><p>这次标注还没有加入草稿</p><DialogFooter><Button onClick={()=>setDiscard(false)}>继续编辑</Button><Button variant="destructive" onClick={finish}>放弃修改</Button></DialogFooter></DialogContent></Dialog>
  </>;
 }

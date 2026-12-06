@@ -41,8 +41,13 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
    const file=path.join(report,`preview-${engine}-${width}-original.png`);await (await pending).saveAs(file);assert.deepEqual(await readFile(file),Buffer.from(source.slice(source.indexOf(',')+1),'base64'),'Preview save preserves the original image bytes');
    assert.equal(await page.locator('[data-composer-attachment-preview]').count(),0,'Saving an original never creates a draft');
   }
+  const openLayers=await page.locator('dialog[open]').count();
   await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
-  assert.equal(await page.locator('[data-image-annotation]').getAttribute('data-overlay-presentation'),'modal','Annotation stays a centered modal at both widths');
+  assert.equal(await page.locator('[data-image-annotation]').getAttribute('data-overlay-presentation'),width<760?'inline':'modal');
+  if(width<760)assert.equal(await page.locator('dialog[open]').count(),openLayers,'Narrow annotation edits in place without adding a modal');
+  await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+  await page.locator('[data-image-annotate]:visible').waitFor();assert.equal(await page.getByRole('button',{name:'放弃修改',exact:true}).count(),0,'Initialization is not an unsaved edit');
+  await page.locator('[data-image-annotate]:visible').click();await ready(page);
   assert.equal(await widget(page).getByRole('button',{name:/^(关闭|Close|OK)$/}).count(),0,'Only Khor owns cancel/completion; the inner action is export');
   assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');
   for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
@@ -64,7 +69,7 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   assert.equal(await page.locator('[data-annotation-note]').count(),0);assert.equal(await page.getByRole('button',{name:'保存标注',exact:true}).count(),0);
   if(width>=1000){
    const pending=page.waitForEvent('download');await widget(page).getByRole('button',{name:'下载图片',exact:true}).click();const download=await pending;await download.saveAs(path.join(report,`annotation-${engine}-${width}-export.png`));assert.equal(await widget(page).count(),1,'Upstream export keeps editing open');
-   await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+   await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
    assert.equal(await page.locator('[data-composer-attachment-preview]').count(),0,'Download does not create an attachment');
    await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,0,'Export does not bind editing state to the original');await draw(page);
   }
@@ -76,11 +81,11 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
    await draw(page,'椭圆');const pending=page.waitForEvent('download');await widget(page).getByRole('button',{name:'下载图片',exact:true}).click();await (await pending).saveAs(path.join(report,`annotation-${engine}-${width}-draft-export.png`));
   }
 
-  await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
+  await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
   if(await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
   if(width>=1000){
    await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,1,'Downloading draft edits never changes the staged attachment');
-   await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();if(await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
+   await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();if(await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
   }
   assert.equal((await api(page,'__ai_preview/says')).length,0,'Saving/staging/export never submits to the AI');
   await page.locator('[data-chat-box] [data-chat-send]').click();await chip.waitFor({state:'hidden'});const sent=await api(page,'__ai_preview/says');assert.equal(sent.length,1);assert.match(sent[0].text,/-标注\.png/);assert(!sent[0].text.includes('-标注-标注'));
@@ -133,7 +138,7 @@ export async function checkAnnotationTransfer(browser,{port,report,engine,width=
    if(!await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
    await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').nth(index).click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);
    const marks=(await state(page)).markers;assert.equal(marks.length,1);assert.equal(marks[0].typeName,type,'Each output retains its own original and editable state');
-   await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
+   await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
   }
   assert.equal(await page.locator('[data-chat-input]:visible').inputValue(),'保留草稿');assert.equal((await api(page,'__ai_preview/says')).length,0);
   await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-${width}.png`)});
