@@ -66,7 +66,9 @@ Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a 
 
 看图／标注浮动控件现在明确恢复全局均衡玻璃，透明全屏任务不再触发面板内控件的减淡／无模糊样式。标注画布延伸到工具栏背后；放大图片可检查底部是否连续。Notes 入口已移除，说明写入图内文字或会话正文。
 
-窄屏编辑的原 marker.js 图标／官网链接现放在「更多」右侧、「加入草稿」左侧，不加玻璃底；左侧工具组恢复统一边距，底部继续保持一行。
+按负责人当前临时决定，窄屏编辑的原 marker.js 图标／官网链接收进「更多」菜单末尾，显示原图标和 marker.js 文字，底栏外不再显示。负责人之后向作者确认署名方式；这不表示已取得署名安排的许可确认。底部工具继续保持一行。
+
+宽屏编辑保留图标形式，放在原工具栏的撤销／重做按钮右侧。
 
 `LAB_CHECKS=image-annotation node dev/lab/check-app.mjs` runs the targeted full-tool/document/draft flow. During rapid iteration do not run the broad UI/native matrices unless the owner requests batch acceptance. Annotation documents are local IndexedDB data; attachment drafts keep their existing in-memory lifecycle. A browser refresh can reopen the saved editable image annotation, but does not restore unsent file objects.
 

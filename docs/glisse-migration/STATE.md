@@ -8,7 +8,19 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Native attribution after More (2026-12-07 latest)
+## Provisional attribution inside More (2026-12-07 latest)
+
+Owner explicitly requests moving the attribution into More now and will confirm the attribution arrangement with marker.js later. This is the requested interim feature/Lab presentation, with author confirmation still pending; do not represent this layout as confirmed licence approval. The bottom row no longer displays a standalone marker icon. The original SDK backlink/icon now appears with a marker.js caption in a separate footer row at the end of the full tool menu.
+
+The existing native-node handoff is retained. A persistent hidden parking seat holds the original node while More is closed; opening the menu seats it in the existing ActionMenu footer portal, and closing returns it to parking before paint. Editor cleanup restores the SDK parent, original link styles and icon-only content. The menu label uses the existing caption/icon tokens and a quiet divider; the SDK's fixed corner-link grid size is temporarily replaced for the single-row footer. No package patch, licence flags, observer or rendering loop is added. The owner will handle author confirmation separately.
+
+Owner additionally specifies the wide placement: the original icon now follows Undo/Redo in the SDK's existing left history group. It remains icon-only and visible there; narrow editing retains the More footer. Both variants use the same temporary native-node handoff and cleanup, with natural layout rather than coordinate tracking.
+
+Types and focused487px desktop plus390/320px touch checks pass: no visible outside icon, one labelled original footer backlink,26 tool entries, small aligned icon/caption, repeated open/close, native external-link click, Escape preserving the editor, clean cancellation/reopen, and draft handoff while the tool menu is open. Native DOM ownership restores after Cancel and handoff; no page errors. Evidence: private assessment/annotation-attribution-menu-results.json and annotation-attribution-menu-* screenshots. Live HMR and the existing authorized relay serve the requested interim presentation; broad/native matrices remain deferred.
+
+The versioned390px full-tool flow passes with the More-footer assertion. The1200px flow passes its new icon-after-Redo alignment assertion,26 tools, drawing/export/reopen/editable draft and explicit Send. Evidence: private assessment/annotation-attribution-menu-handoff.json, annotation-attribution-wide-history.json and annotation-attribution-wide-history.png. No broad matrix or native build is run.
+
+## Native attribution after More (2026-12-07)
 
 Owner approves placing the marker.js attribution to the right of More and before Add to Draft. The narrow tool row now has that dedicated, unglazed attribution seat; its original left-side reservation is removed, restoring the tool group's common left inset. Presets scroll within the remaining width, and all bottom actions stay on one line, including320px. The real upstream icon/backlink is retained, with its URL/hover behaviour intact; no alternate logo or attribution suppression is used.
 

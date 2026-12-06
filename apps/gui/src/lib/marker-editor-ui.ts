@@ -52,16 +52,31 @@ export async function commitMarkerEditor(editor:AnnotationEditor){
 }
 
 /** The pinned markerjs3 3.10.0 exposes no attribution slot. Keep its original
- * backlink/icon intact, temporarily laying that same node into our toolbar.
+ * backlink/icon intact, temporarily laying that same node into our menu seat.
  * Restore its native owner on cleanup, before any retained pane can reconnect.
  * No license flags, package changes, positioning loop or duplicate logo. */
-export function seatMarkerAttribution(editor:AnnotationEditor,seat:HTMLElement){
+export function seatMarkerAttribution(editor:AnnotationEditor,seat:HTMLElement,label?:string){
  const logo=(editor.markerArea as unknown as {_logoUI?:HTMLElement})._logoUI;
  const parent=logo?.parentElement;if(!logo||!parent)return;
  const next=logo.nextSibling,position=logo.style.position;
+ const link=logo.querySelector('a'),linkStyle=link?.style.cssText;
+ const caption=label?document.createElement('span'):null;
+ if(caption&&link){caption.textContent=label??'';link.appendChild(caption);Object.assign(link.style,{display:'inline-flex',width:'auto',height:'auto',padding:'0'});}
  logo.style.position='static';seat.appendChild(logo);
  return()=>{
+  caption?.remove();
+  if(link&&linkStyle!==undefined)link.style.cssText=linkStyle;
   logo.style.position=position;
   if(next?.parentNode===parent)parent.insertBefore(logo,next);else parent.appendChild(logo);
  };
+}
+
+/** Wide editors retain the upstream toolbar; its left group owns history. */
+export function seatWideMarkerAttribution(editor:AnnotationEditor){
+ const group=editor.shadowRoot?.querySelector('#toolboxContainer>div>div:first-child');
+ if(!group)return;
+ const seat=document.createElement('span');seat.setAttribute('data-annotation-attribution-wide','');group.appendChild(seat);
+ const restore=seatMarkerAttribution(editor,seat);
+ if(!restore){seat.remove();return;}
+ return()=>{restore();seat.remove();};
 }

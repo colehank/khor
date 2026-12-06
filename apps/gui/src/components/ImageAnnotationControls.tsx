@@ -14,7 +14,7 @@ function Control({control,disabled=false,command}:{control:MarkerControl;disable
 
 /** Top view/history actions and one bottom tool row over the same canvas. Commands delegate to upstream;
  * Glisse owns the shared materials, menus, focus and press feedback. */
-export function ImageAnnotationControls({controls,busy,ready,cancel,stage,attributionSeat}:{controls:MarkerControls|null;busy:boolean;ready:boolean;cancel:()=>void;stage:ReactNode;attributionSeat:(node:HTMLSpanElement|null)=>void}){
+export function ImageAnnotationControls({controls,busy,ready,cancel,stage,attributionSeat,attributionParking}:{controls:MarkerControls|null;busy:boolean;ready:boolean;cancel:()=>void;stage:ReactNode;attributionSeat:(node:HTMLSpanElement|null)=>void;attributionParking:(node:HTMLSpanElement|null)=>void}){
  const root=useRef<HTMLDivElement|null>(null);
  useEffect(()=>{
   const node=root.current;if(!node)return;const own=(event:Event)=>event.stopPropagation();
@@ -46,10 +46,11 @@ export function ImageAnnotationControls({controls,busy,ready,cancel,stage,attrib
      <Control command="select" control={controls.actions.select} disabled={disabled}/><Control command="delete" control={controls.actions.delete} disabled={disabled}/>
      {presets.map(tool=><Control key={tool.label} control={tool} disabled={disabled}/>)}
     </div></GlassCapsule>
-    <ActionMenu label="更多标注工具" side="top" align="end" trigger={<GlassCircle data-annotation-more aria-label="更多标注工具" disabled={disabled} tip="更多标注工具"><IconMore/></GlassCircle>} items={items} contentProps={{'data-annotation-tool-menu':true}}/>
+    <ActionMenu label="更多标注工具" side="top" align="end" trigger={<GlassCircle data-annotation-more aria-label="更多标注工具" disabled={disabled} tip="更多标注工具"><IconMore/></GlassCircle>} items={items} contentProps={{'data-annotation-tool-menu':true}}
+     footer={<div data-annotation-attribution-footer><span ref={attributionSeat} data-annotation-attribution/></div>}/>
    </div>}
-   <span ref={attributionSeat} data-annotation-attribution/>
    <div data-annotation-finish>{stage}</div>
   </div>
+  <span ref={attributionParking} data-annotation-attribution-parking hidden/>
  </div>;
 }

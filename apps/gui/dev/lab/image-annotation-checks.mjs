@@ -61,10 +61,16 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');
   assert.equal(await widget(page).locator('summary[aria-label="备注"],summary[aria-label="Notes"]').count(),0,'Hidden notes are not an image/AI input');
   if(width<760){
-   const attribution=page.locator('[data-annotation-attribution] a[href^="https://markerjs.com/"]');assert.equal(await attribution.count(),1,'The original attribution remains available in the tool row');
-   assert(await attribution.evaluate(link=>{const r=link.getBoundingClientRect(),more=document.querySelector('[data-annotation-more]').getBoundingClientRect(),draft=document.querySelector('[data-annotation-finish]').getBoundingClientRect();return r.left>=more.right&&r.right<=draft.left&&Math.abs(r.y+r.height/2-more.y-more.height/2)<1;}),'Attribution sits after More, before Add to Draft, on the same line');
+   assert.equal(await page.locator('[data-annotation-bottom] [data-annotation-attribution]').count(),0,'The tool row has no standalone attribution');
+   await page.locator('[data-annotation-more]').click();const toolMenu=page.locator('[data-annotation-tool-menu]');
+   const attribution=toolMenu.locator('[data-annotation-attribution] a[href^="https://markerjs.com/"]');await attribution.waitFor();assert.equal(await attribution.textContent(),'marker.js','The original backlink is labelled in the More footer');
+   await page.waitForFunction(()=>document.querySelector('[data-annotation-tool-menu]')?.getAttribute('data-phase')==='open');
+   await page.keyboard.press('Escape');await toolMenu.waitFor({state:'hidden'});
    assert(await widget(page).evaluate(editor=>Math.abs(editor.markerArea.getBoundingClientRect().bottom-editor.getBoundingClientRect().bottom)<1),'Canvas continues behind the floating bottom controls');
    assert(await page.locator('[data-annotation-controls] [data-glass-capsule]').evaluateAll(nodes=>nodes.every(node=>getComputedStyle(node).backdropFilter===`blur(${getComputedStyle(node).getPropertyValue('--glass-control-medium-blur').trim()})`)),'Floating capsules retain the global glass blur inside a clear modal');
+  }else{
+   const attribution=widget(page).locator('[data-annotation-attribution-wide] a[href^="https://markerjs.com/"]');assert.equal(await attribution.count(),1);
+   assert(await attribution.evaluate(link=>{const redo=link.closest('#toolboxContainer').querySelector('[aria-label="重做"]'),a=link.getBoundingClientRect(),r=redo.getBoundingClientRect();return a.left>=r.right&&Math.abs(a.y+a.height/2-r.y-r.height/2)<1;}),'Wide attribution aligns to the right of Undo/Redo');
   }
   for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
   evidence.tools=toolNames.length;
