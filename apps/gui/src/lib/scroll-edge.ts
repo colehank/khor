@@ -248,6 +248,8 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     if (!head) return;
     const h = `${head.offsetHeight}px`;
     if (parent.style.getPropertyValue("--band-h") !== h) parent.style.setProperty("--band-h", h);
+    const area=b.scroller?.hasAttribute('data-glisse-scroll-edges')?b.scroller.parentElement:null;
+    if(area&&area.style.getPropertyValue('--band-h')!==h)area.style.setProperty('--band-h',h);
   };
   measure();
   const size = new ResizeObserver(() => { measure();stylesDirty=true;stickyTops.clear();b.sync(); });
@@ -259,6 +261,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     size.unobserve(el);
     el.removeAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll');
     if (head) el.style.removeProperty("--band-pad");
+    if(head&&el.hasAttribute('data-glisse-scroll-edges'))el.parentElement?.style.setProperty('--band-h','0px');
     head?.removeAttribute('data-band-sdk');
     if (owner.get(el) === b) owner.delete(el);
   };
@@ -278,6 +281,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
         owner.set(found, b);
       }
       b.scroller = found;
+      measure();
       if (head) parent.toggleAttribute("data-band-over", !!found);
     }
     head?.toggleAttribute('data-band-sdk', !!found?.hasAttribute('data-glisse-scroll-edges'));

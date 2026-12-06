@@ -174,7 +174,7 @@
   [data-content-source-compact]{display:flex}
 }
 @container (max-width:18rem){
-  .content-toolbar-frame>.session-content-location-bar{padding-inline:var(--gap-in);grid-template-columns:minmax(0,1fr);grid-template-areas:"source" "location"}
+  .content-toolbar-frame>.session-content-location-bar{grid-template-columns:minmax(0,1fr);grid-template-areas:"source" "location"}
   .content-toolbar-frame[data-toolbar-actions]>.session-content-location-bar{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"source actions" "location location"}
   .content-toolbar-frame[data-toolbar-close]>.session-content-location-bar{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"source close" "location location"}
   .content-toolbar-frame[data-toolbar-actions][data-toolbar-close]>.session-content-location-bar{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"source actions close" "location location location"}

@@ -12,3 +12,5 @@
 }
 [data-content-reader-overlay]{flex:1;min-height:0;overflow:hidden}
 [data-content-reader-overlay]>[data-slot="dialog-body"]{flex:1;min-height:0;overflow:hidden}
+.file-viewer-toolbar{display:flex;flex:none;align-items:center;gap:var(--gap-in);min-height:var(--pane-head);padding:var(--gap-in) var(--gap-row)}
+.file-viewer-toolbar>.lg-toolbar-slot:has(>[data-file-viewer-title]){flex:1;min-width:0}

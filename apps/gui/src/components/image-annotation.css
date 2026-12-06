@@ -13,8 +13,15 @@
 }
 
 /* A preview modal fits its image; full-page file readers keep their own viewport. */
-.image-preview-surface[data-image-fit]{container-type:inline-size;flex:none}
-.image-preview-surface[data-image-fit]>[data-image-viewport]{flex:none;height:min(calc(100cqw / var(--image-preview-ratio,1)),calc(var(--app-h,100dvh) * .65))}
+.image-preview-surface[data-image-fit]{flex:none}
+.image-preview-surface[data-image-fit][data-image-editing]{container-type:inline-size}
+.image-preview-surface[data-image-fit]>[data-image-viewport]{flex:none}
+.image-preview-surface[data-image-fit]>[data-image-viewport]>img{max-height:calc(var(--app-h,100dvh) * .65)}
+/* Single-image readers fit the picture's intrinsic ratio and natural size.
+   Editing may use the wider SDK tool palette in this same modal owner. */
+.lg-modal-card.lg-dialog-card:has([data-image-fit]):not(:has([data-image-editing])){width:fit-content;min-width:min(calc(var(--measure) / 2),calc(100% - 2 * var(--page-inset)));max-width:min(calc(1.5 * var(--measure)),calc(100% - 2 * var(--page-inset)))}
+.lg-modal-card.lg-dialog-card:has([data-image-fit][data-image-editing]){--lg-modal-width:calc(1.5 * var(--measure))}
+[data-file-page]:has([data-image-editing])>:is([data-file-viewer-toolbar],[data-file-deck]){display:none}
 .image-annotation-inplace{position:relative;display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;min-width:0;overflow:hidden;container:annotation/inline-size}
 .image-annotation-inplace>.image-annotation-body{flex:1}
 .image-annotation-inplace[data-annotation-floating] [data-annotation-target]{margin:calc(var(--glass-btn) + var(--gap-row) + max(var(--page-inset),env(safe-area-inset-top))) var(--page-inset) 0}

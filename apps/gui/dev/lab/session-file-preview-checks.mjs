@@ -37,6 +37,8 @@ export async function checkSessionFilePreviews(browser,{port,report,engine,width
   assert.equal(await page.locator('[data-chat-input]:visible').inputValue(),'保留草稿');
   await plus.click();await page.locator('[data-attachment-picker]:visible').waitFor({state:'hidden'});
   await showDetails();await details.getByRole('button',{name:'预览 four-lines.txt',exact:true}).click();await preview.locator('.cm-content').waitFor();
+  assert.equal(await preview.locator('[data-file-viewer-toolbar]').count(),mobile?0:1,'Desktop readers use a top toolbar');
+  assert.equal(await preview.locator('[data-file-deck]').count(),mobile?1:0,'Only narrow readers retain the bottom deck');
   assert.equal(await preview.locator('.cm-line').count(),4);
   evidence.text=await stable();
   await page.setViewportSize({width,height:650});await page.waitForTimeout(300);evidence.shortWindow=await stable();

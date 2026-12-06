@@ -340,7 +340,9 @@ export function FilePage({
   more = true,
   localFile,
   onAnnotationStaged,
+  imageFit=false,
 }: {
+  imageFit?:boolean;
   more?: boolean;
   localFile?: File;
   onAnnotationStaged?: () => void;
@@ -611,6 +613,7 @@ export function FilePage({
           <RevisionView machine={machine} path={path} rev={rev} compare={compare} face={face} narrow />
         ) : (
         <FileView
+          imageFit={imageFit}
           handoff={handoff}
           readingToolsSeat={previewReadingTools ? readingToolsSeat : null}
           localFile={localFile}

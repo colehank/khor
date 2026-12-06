@@ -10,11 +10,11 @@ import {ContentSheetSurface} from '@/components/ContentSheetSurface';
 import {gui} from '@/gen/catalog';
 import './content-overlay.css';
 
-type Props={open:boolean;title:string;onClose:()=>void;children:ReactNode};
-export function ContentOverlay({open,title,onClose,children,...attributes}:Props){
+type Props={open:boolean;title:string;onClose:()=>void;children:ReactNode;fit?:boolean};
+export function ContentOverlay({open,title,onClose,children,fit=false,...attributes}:Props){
  const narrow=useWindowNarrow();
  if(narrow)return open?<ContentPageSheet {...attributes} title={title} onClose={onClose}>{children}</ContentPageSheet>:null;
-  return <Dialog open={open} onOpenChange={open=>{if(!open)onClose();}}>{open&&<TaskOverlay {...attributes} data-content-reader-overlay layout="content" purpose="preview" initialHeight="large" maxHeight="large" className="flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden" style={{backgroundColor:'var(--canvas-solid)',paddingInline:0,paddingBottom:0,paddingTop:0}} onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}} onCloseAutoFocus={event=>event.preventDefault()}>
+  return <Dialog open={open} onOpenChange={open=>{if(!open)onClose();}}>{open&&<TaskOverlay {...attributes} data-content-reader-overlay={!fit||undefined} data-content-fit={fit||undefined} layout="content" purpose="preview" initialHeight={fit?'fit':'large'} maxHeight="large" className="flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden" style={{backgroundColor:'var(--canvas-solid)',paddingInline:0,paddingBottom:0,paddingTop:0}} onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}} onCloseAutoFocus={event=>event.preventDefault()}>
   <DialogTitle className="sr-only">{title}</DialogTitle>
   {children}
  </TaskOverlay>}</Dialog>;
