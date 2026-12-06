@@ -182,9 +182,9 @@ function sample(index: number): Frame[] {
   ];
 }
 
-export function createLabFixture(terminal = true, options: {origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
+export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
   const ids = defaultIds.map((id,index)=>index===4 ? options.khorSession??id : index===3&&options.dsh?'gui/dsh-review':id);
-  const devices = labDevices(device,options.machines ?? 3);
+  const devices = options.deviceRows?structuredClone(options.deviceRows):labDevices(device,options.machines ?? 3);
   if (options.relayPaths) {
     if (devices[2]) devices[2].relay = "shared-relay.example.org";
     if (devices[4]) Object.assign(devices[4], {hop:"relay", relay:"peer-advertised.example.org", rtt_ms:82});

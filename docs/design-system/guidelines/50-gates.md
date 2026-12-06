@@ -9,6 +9,8 @@
 
 ## 一、什么必须走 token
 
+`node scripts/check-lab-local-reads.mjs` 验证可选本机只读 Lab 数据源的读取白名单、凭据隔离、并发合并、缓存、进程查询范围及错误，不连接真实账号；已纳入 unit 入口。真实数据仅由可信 runtime 开启，普通夹具验收保持隔离。
+
 `node scripts/check-attachment-paths.mjs` 检查 GUI 与 Khor 持久附件路径格式的往返及普通正文保留；已纳入 unit 入口。`LAB_CHECKS=sent-attachments node dev/lab/check-app.mjs` 使用既有 `LAB_BUNDLE`／`LAB_REPORT` 检查真实发送、叠片归属、展开位置、键盘、草稿预览与原文件打开，默认完整 App 检查也运行。开发阶段只针对本次附件链路冒烟。
 
 完整 App Lab 的 `LAB_CHECKS=streaming-disclosures node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE`／`LAB_REPORT`，默认完整检查也运行。它检查 ACP 与 Khor 流式结束时用户选定的工具展开状态、原 DOM、正文锚点及工具内滚动位置保留；用户未操作的过程仍正常归档，完成后主动收起仍有效。开发迭代只运行该 helper 的针对性检查，完整浏览器矩阵留待批次验收。

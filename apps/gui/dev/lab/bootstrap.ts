@@ -6,8 +6,10 @@ import {configureLabBackend} from './backend-context';
 import {FixtureRefusal} from './navigation';
 import {officeFixtures,visualFixtures} from './preview-fixtures';
 import {readPreview} from './preview-state';
+import {isLocalRead,localReadBlocked,localReadOnlyMessage} from './local-read-policy.mjs';
+import type {DeviceRow} from '../../src/gen/bindings/DeviceRow';
 
-type Runtime = {mode: 'frontend'|'full'; scene: Scene; tree: string; revision: string};
+type Runtime = {mode: 'frontend'|'full'; scene: Scene; tree: string; revision: string;realData?:boolean};
 const version = document.querySelector<HTMLMetaElement>('meta[name="khor-lab-version"]')?.content;
 const settings: Runtime = await fetch('/lab/runtime' + (version ? '?version=' + encodeURIComponent(version) : '')).then(r => {
   if (!r.ok) throw new Error('Start this entry with khor-dev lab start');
@@ -17,6 +19,8 @@ const query = new URLSearchParams(location.search);
 const requested = settings.mode === 'frontend' ? query.get('scene') : null;
 if (requested && !(requested in scenes)) throw new Error('Unknown Lab scene');
 const runtime = requested ? {...settings, scene: requested as Scene} : settings;
+const realData=runtime.mode==='frontend'&&runtime.realData===true&&query.get('data')!=='fixture';
+document.documentElement.dataset.labSource=realData?'local-read':'fixture';
 if (!(runtime.scene in scenes)) throw new Error('Unknown Lab scene');
 const native = '__TAURI_INTERNALS__' in window;
 if (runtime.mode === 'full' && !native) throw new Error('Full Lab requires its isolated native host; use the frontend link for browser review');
@@ -44,7 +48,7 @@ const items = Number(query.get('items') ?? 5), machines = Number(query.get('mach
 if (![2,3,5].includes(items) || ![0,1,3,6,60].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6/60');
 const pageSize=query.has('short-pages')?4:128;
 let noticeDriver:{ready:()=>boolean;trigger:(burst:boolean)=>string[]}|undefined;
-const identity = `${query.get('history')??'default'}/${pageSize}/${query.has('handoff')}/${query.has('attachments')}/${runtime.tree}/${runtime.scene}/${runtime.revision}/${items}/${machines}/${query.get('file')??''}/${khorSession??''}`;
+const identity = `${query.get('history')??'default'}/${pageSize}/${query.has('handoff')}/${query.has('attachments')}/${runtime.tree}/${runtime.scene}/${runtime.revision}/${items}/${machines}/${query.get('file')??''}/${khorSession??''}/${realData?'local-read':'fixture'}`;
 if (runtime.mode === 'frontend') {
   if (localStorage.getItem('khor.lab.identity') !== identity) {
     for (const key of Object.keys(localStorage)) if (key.startsWith('khor.')) localStorage.removeItem(key);
@@ -57,7 +61,8 @@ if (runtime.mode === 'frontend') {
     const landing = ['workspace','workspaces'].includes(runtime.scene) ? 'workspaces' : ['devices', 'pairing'].includes(runtime.scene) ? 'devices' : runtime.scene === 'browser' ? 'browser' : runtime.scene === 'quota' ? 'quota' : 'sessions';
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
   }
-  const fixture = createLabFixture(true, {settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
+  const deviceRows=realData?await fetch('/__real_data/devices',{method:'POST',body:'{}'}).then(async response=>{if(!response.ok)throw new Error('Local reads unavailable');return await response.json() as DeviceRow[];}).catch(()=>[]):undefined;
+  const fixture = createLabFixture(true, {deviceRows,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
   // Seed the data boundary before App's first settings read. A later
   // theme write can otherwise lose to the previous page's saved answer.
   if(preview)fixture.request('set_config',{name:'theme',value:preview.theme});
@@ -89,6 +94,8 @@ if (runtime.mode === 'frontend') {
         }
         return Response.json(path);
       }else body=await request.json();
+      if(realData&&isLocalRead(command,body))return original('/__real_data/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:request.signal});
+      if(realData&&(localReadBlocked.includes(command)||(command==='khor_agent'&&body.action!=='read')))return Response.json(localReadOnlyMessage,{status:409});
       if(['chat_poll','chat_wait'].includes(command)&&fixture.request('__ai_preview/poll-state')==='fail')return Response.json('读取暂时中断',{status:503});
       if(command==='app_update_check')await new Promise(resolve=>setTimeout(resolve,900));
       if(command==='history_page'){

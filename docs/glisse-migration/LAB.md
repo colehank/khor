@@ -49,3 +49,11 @@
 产品提交 `d417698fa`。私有入口目录 `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K/aliyun-forward` 保存 `live-gateway.mjs`、`live-relay.py`、`live-receipt.json` 和 `live-public-evidence.json`。本地鉴权代理仅监听25004，SSH control 为 `/Volumes/disk0/Khor/caches/tmp/glisse-live.sock`，远端 relay 为 `/root/khor-glisse-live/relay.py`；PID 与实际源版本以私有 receipt 为准。关闭时只停止这三个 owner，不影响25000、24998和只读快照服务。
 
 公网检查确认无凭据返回401，完整入口可加载真实会话快照和新附件代码；GUI 的 HMR 实际收到更新，已输入草稿保持，浏览器无异常。此入口随功能分支开发实时变化，尚未合并 main。完整跨引擎矩阵和原生手机视觉验收不以这次网络冒烟代替。
+
+## 本机真实机器与额度（2026-12-06）
+
+实时入口已按负责人要求启用本机真实只读数据：`?scene=devices` 查看机器及指标，`?scene=quota` 查看账号额度和用量。机器身份、头像、连接与读数由正式 Khor 的现有读取 API 提供；账号密钥和原生网页凭据只留在本机代理。Aliyun 完整鉴权链接仍以私有 receipt 为准，刷新原链接即可导航查看。
+
+真实数据预览拒绝机器／账号修改，读取失败显示真实不可用状态；不以夹具数值补足。需要继续试完整编辑／发送交互时，在 URL 增加 `data=fixture` 回到原有隔离夹具。常规固定验收未开启 `realData`，数据行为不变。
+
+实时 launcher 从私有 `aliyun-forward/local-data-source.json` 读取现有本机 Khor 网页凭据，通过版本化 `dev/lab/local-read-source.mjs` 的固定读取白名单提供 `/__real_data/*`；该文件不向浏览器暴露。缓存只保留64个短期读取，机器/指标2秒、额度/身份5秒、用量30秒；并发请求共用进行中的读取，额度/用量自身的官方缓存继续有效。Khor 网页端口或凭据变化时更新私有来源并重启实时 launcher，不修改正式 Khor 或旧快照服务。
