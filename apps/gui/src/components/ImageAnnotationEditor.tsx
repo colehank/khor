@@ -79,7 +79,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSa
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'&&!typing){event.preventDefault();event.stopPropagation();if(event.shiftKey)areaRef.current?.redo();else areaRef.current?.undo();}
    }}>
     <div ref={setHost} data-annotation-canvas className="image-annotation-canvas" inert={!ready||busy} aria-busy={!ready||busy}/>
-    <div className="flex flex-none flex-wrap items-center gap-in text-caption text-muted-foreground"><span>双指缩放、平移图片</span><a href="https://markerjs.com/" target="_blank" rel="noreferrer" className="ml-auto underline">marker.js</a></div>
+    <div className="flex flex-none flex-wrap items-center gap-in text-caption text-muted-foreground"><span>双指缩放、平移图片</span></div>
     <label className="flex flex-none flex-col gap-in text-callout">说明（可选）<Textarea data-annotation-note rows={1} value={note} disabled={busy} onChange={event=>setNote(event.target.value)} placeholder="希望 AI 关注哪些地方"/></label>
     {!home&&<label className="flex flex-none items-center gap-in text-callout">加入会话<Select aria-label="接收标注的会话" value={target?.id??''} onValueChange={id=>setTarget(choices.find(choice=>choice.id===id)??null)} items={[{value:'',label:'选择会话'},...choices.map(choice=>({value:choice.id,label:choice.title}))]} disabled={busy}/></label>}
     {targetsError&&<p role="status" className="text-caption text-muted-foreground">{targetsError} <button className="underline" onClick={()=>setTargetAttempt(value=>value+1)}>重试</button></p>}
