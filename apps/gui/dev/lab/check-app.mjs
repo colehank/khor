@@ -13,6 +13,7 @@ import {checkCommandTab} from './child-command-checks.mjs';
 import {checkConversationNavigation} from './conversation-navigation-checks.mjs';
 import {checkStreamingDisclosures} from './streaming-disclosure-checks.mjs';
 import {checkSentAttachments} from './sent-attachment-checks.mjs';
+import {checkImageAnnotations,checkAnnotationFileHandoff} from './image-annotation-checks.mjs';
 import {checkWorkbench} from './workbench-checks.mjs';
 import {checkSessionImport} from './session-import-checks.mjs';
 import {checkGlassSelection} from './glass-selection-checks.mjs';
@@ -618,6 +619,12 @@ try {
       await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
       await browser.close();browser=undefined;
     }
+  } else if (process.env.LAB_CHECKS === 'image-annotation') {
+    browser=await chromium.launch({headless:true});
+    for(const width of [1200,390])results.push(await checkImageAnnotations(browser,{port,report,engine:'chromium',width}));
+    results.push(await checkAnnotationFileHandoff(browser,{port,report,engine:'chromium'}));
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+    await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'sent-attachments') {
     for(const engine of ['chromium',...(process.env.QUALITY_ENGINES?.includes('webkit')?['webkit']:[])]){
       browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});

@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+
+const toolNames=['矩形','实心矩形','高亮','椭圆','实心椭圆','箭头','直线','测量','曲线','文字','标注气泡','标题框','画笔','荧光笔','多边形','笑脸','失望','哭脸','生气','感叹号','问号','对勾','叉号','爱心','赞','踩'];
+const widget=page=>page.locator('mjsui-annotation-editor');
+const state=page=>widget(page).evaluate(editor=>editor.markerArea.getState());
+async function selectTool(page,name){
+ const editor=widget(page),buttons=editor.getByRole('button',{name,exact:true});
+ for(const button of await buttons.all())if(await button.isVisible()){await button.click();return;}
+ for(const menu of await editor.locator('details').all())if(await menu.isVisible()&&await menu.locator(`button[aria-label="${name}"]`).count()){
+  await menu.locator('summary').click();await menu.locator(`button[aria-label="${name}"]`).click();return;
+ }
+ throw Error('Missing tool: '+name);
+}
+async function draw(page,name='箭头'){
+ await selectTool(page,name);
+ const box=await widget(page).evaluate(editor=>{const area=editor.markerArea,r=area.getBoundingClientRect(),width=area.targetWidth*area.zoomLevel,height=area.targetHeight*area.zoomLevel;return{x:r.x+(r.width-width)/2,y:r.y+(r.height-height)/2,width,height};});
+ await page.mouse.move(box.x+box.width*.3,box.y+box.height*.35);await page.mouse.down();await page.mouse.move(box.x+box.width*.7,box.y+box.height*.65,{steps:15});await page.mouse.up();
+ return box;
+}
+async function ready(page){await widget(page).waitFor();await page.waitForFunction(()=>document.querySelector('[data-annotation-canvas]')?.getAttribute('aria-busy')==='false');await page.waitForTimeout(650);}
+const api=(page,command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
+
+/** Actual App: full upstream tools, document persistence, touch coordinates, and explicit-send ownership. */
+export async function checkImageAnnotations(browser,{port,report,engine,width=390}){
+ const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<500,isMobile:width<500}),page=await context.newPage(),errors=[],evidence={width,engine};
+ page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error)));
+ const engines=[];page.on('request',request=>{if(/markerjs(?:-ui|3)\.(?:js|mjs)|@markerjs/.test(request.url()))engines.push(request.url());});
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').waitFor();assert.equal(engines.length,0,'Annotation engine stays unloaded while reading');
+  const source=await page.locator('[data-chat-image]').first().getAttribute('src');
+  await page.locator('[data-chat-media-preview]').first().click();await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
+  for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
+  evidence.tools=toolNames.length;
+  await draw(page);const initial=await state(page);assert.equal(initial.markers.length,1);
+  const arrow=initial.markers[0];assert(Math.abs(arrow.x1-initial.width*.3)<2&&Math.abs(arrow.y1-initial.height*.35)<2&&Math.abs(arrow.x2-initial.width*.7)<2&&Math.abs(arrow.y2-initial.height*.65)<2,'Sheet gestures must not move the drawing coordinates');
+  await widget(page).getByRole('button',{name:'撤销',exact:true}).click();assert.equal((await state(page)).markers.length,0);
+  await widget(page).getByRole('button',{name:'重做',exact:true}).click();assert.equal((await state(page)).markers.length,1);
+  if(engine==='chromium'&&width<500){
+   await selectTool(page,'选择');const area=page.locator('[data-annotation-canvas]'),before=await area.boundingBox(),zoom=await widget(page).evaluate(editor=>editor.markerArea.zoomLevel),cdp=await context.newCDPSession(page);
+   const y=before.y+before.height/2,cx=before.x+before.width/2;
+   const touches=spread=>[{id:1,x:cx-spread,y,radiusX:1,radiusY:1,force:1},{id:2,x:cx+spread,y,radiusX:1,radiusY:1,force:1}];
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:touches(24)});
+   for(const spread of [28,32,38,44,48])await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:touches(spread)});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
+   assert(await widget(page).evaluate(editor=>editor.markerArea.zoomLevel)>zoom,'Native touch pinch zooms the image');assert.deepEqual((await state(page)).markers,initial.markers);
+   const after=await area.boundingBox();assert(Math.abs(after.y-before.y)<2,'Pinching never drags the enclosing sheet');evidence.pinch=true;
+  }
+  const note='关注箭头标记的连接';await page.locator('[data-annotation-note]').fill(note);
+  if(width>=1000){const pending=page.waitForEvent('download');await widget(page).getByRole('button',{name:'下载图片',exact:true}).click();const download=await pending;await download.saveAs(path.join(report,`annotation-${engine}-${width}-export.png`));assert.equal(await widget(page).count(),1,'Upstream export keeps editing open');}
+  await page.getByRole('button',{name:'保存标注',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+  assert.equal(await page.locator('[data-chat-image]').first().getAttribute('src'),source,'Saving never rewrites the original');
+  await page.reload();await page.locator('[data-chat-input]:visible').fill('原有草稿');await page.locator('[data-chat-media-preview]').first().click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,1,'Editable annotation survives reload');
+  await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+  await page.locator('[data-task-action="leading"] button:visible').last().click();
+  const chip=page.locator('[data-composer-attachment-preview]');assert.equal(await chip.getAttribute('data-attachment-count'),'1');assert.equal(await page.locator('[data-chat-input]:visible').inputValue(),'原有草稿\n\n'+note);
+  await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.locator('[data-attachment-file]:visible [data-image-preview]').waitFor();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,1,'Draft preview edits the original marks rather than a flattened PNG');
+  await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
+  if(await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
+  assert.equal((await api(page,'__ai_preview/says')).length,0,'Saving/staging/export never submits to the AI');
+  await page.locator('[data-chat-box] [data-chat-send]').click();await chip.waitFor({state:'hidden'});const sent=await api(page,'__ai_preview/says');assert.equal(sent.length,1);assert.match(sent[0].text,/-标注\.png/);assert(!sent[0].text.includes('-标注-标注'));
+  evidence.submitted=true;await page.screenshot({path:path.join(report,`annotation-${engine}-${width}.png`)});
+ }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-${engine}-${width}-failure.png`)}).catch(()=>{});}
+ finally{await context.close();}
+ return{name:`image-annotation-${engine}-${width}`,evidence,errors,passed:errors.length===0};
+}
+
+/** A workspace image can hand its annotation to a chosen Khor conversation. */
+export async function checkAnnotationFileHandoff(browser,{port,report,engine}){
+ const context=await browser.newContext({viewport:{width:1200,height:900}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error)));
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=workspaces&data=fixture`);await page.getByText('project',{exact:true}).first().waitFor();
+  const devices=await api(page,'devices'),sessions=await api(page,'sessions',{by:''}),target=sessions.find(row=>row.kind==='broadcast'&&row.can_control);assert(target);
+  await page.evaluate(machine=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{machine,path:'/preview/project/media/khor-icon.png',dir:false,line:null}})),devices[0].name);
+  await page.locator('[data-image-preview]:visible').getByRole('button',{name:'标注',exact:true}).click();await ready(page);await draw(page,'椭圆');
+  // Leave a property panel open: the outer Khor save must settle its inputs too.
+  await widget(page).locator('summary[aria-label="边线"]').click();
+  const colors=widget(page).locator('details[open] button[data-color]');let changedColor;
+  for(const color of await colors.all()){const value=await color.getAttribute('data-color');if(value!=='transparent'&&value!==(await state(page)).markers[0].strokeColor){changedColor=value;await color.click();break;}}
+  assert(changedColor);
+
+  await page.getByLabel('接收标注的会话',{exact:true}).selectOption(target.id);await page.locator('[data-annotation-note]').fill('查看圈出的部分');await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'查看草稿',exact:true}).click();const input=page.locator('[data-chat-composer]:visible');await input.waitFor();assert.match(await input.inputValue(),/查看圈出的部分/);
+  const chip=page.locator('[data-composer-attachment-preview]');assert.equal(await chip.getAttribute('data-attachment-count'),'1');await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers[0].typeName,'EllipseFrameMarker');assert.equal((await state(page)).markers[0].strokeColor,changedColor,'Outer save commits property controls');
+  await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});assert.equal(await chip.getAttribute('data-attachment-count'),'1','Editing a draft attachment replaces that attachment');
+  await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-khor.png`)});
+ }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-failure.png`)}).catch(()=>{});}
+ finally{await context.close();}
+ return{name:`image-annotation-${engine}-workspace`,errors,passed:errors.length===0};
+}

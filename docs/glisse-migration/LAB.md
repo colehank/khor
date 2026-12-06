@@ -57,3 +57,9 @@
 真实数据预览拒绝机器／账号修改，读取失败显示真实不可用状态；不以夹具数值补足。需要继续试完整编辑／发送交互时，在 URL 增加 `data=fixture` 回到原有隔离夹具。常规固定验收未开启 `realData`，数据行为不变。
 
 实时 launcher 从私有 `aliyun-forward/local-data-source.json` 读取现有本机 Khor 网页凭据，通过版本化 `dev/lab/local-read-source.mjs` 的固定读取白名单提供 `/__real_data/*`；该文件不向浏览器暴露。缓存只保留64个短期读取，机器/指标2秒、额度/身份5秒、用量30秒；并发请求共用进行中的读取，额度/用量自身的官方缓存继续有效。Khor 网页端口或凭据变化时更新私有来源并重启实时 launcher，不修改正式 Khor 或旧快照服务。
+
+## Image annotation review (2026-12-06)
+
+Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a writable isolated composer. Open the image, choose 标注, use the upstream tool palette, and either 保存标注, export, or 加入草稿. `scene=workspaces&data=fixture` exercises the shared file renderer; image annotations there choose a conversation before staging. The public authorized entry accepts the same scene/data parameters. Fixture mode is for the writable demonstration; the normal profile continues to use real machine/quota reads and read-only snapshots.
+
+`LAB_CHECKS=image-annotation node dev/lab/check-app.mjs` runs the targeted full-tool/document/draft flow. During rapid iteration do not run the broad UI/native matrices unless the owner requests batch acceptance. Annotation documents are local IndexedDB data; attachment drafts keep their existing in-memory lifecycle. A browser refresh can reopen the saved editable image annotation, but does not restore unsent file objects.

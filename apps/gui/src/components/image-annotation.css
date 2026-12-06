@@ -1,0 +1,10 @@
+/* One editing task owns sizing; the SDK owns pixels, gestures and coordinates. */
+.image-annotation-dialog{display:flex;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;height:min(calc(var(--app-h,100dvh) * .8),calc(4 * var(--chat-box)));}
+.image-annotation-body{display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;}
+.image-annotation-canvas{position:relative;flex:1 1 var(--chat-box);min-height:0;overflow:hidden;background:var(--canvas-solid);}
+.image-annotation-area{display:block;width:100%;height:100%;touch-action:none;}
+
+.image-annotation-dialog > [data-slot="dialog-body"]{flex:1;min-height:0;}
+
+/* Use the SDK panel width input; this editing surface needs room for the complete tool palette. */
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-annotation]){--lg-modal-width:calc(1.5 * var(--measure));}

@@ -1,0 +1,37 @@
+/** Thin integration around the upstream UI, with its icons and all tools intact. */
+import type {AnnotationEditor} from '@markerjs/markerjs-ui';
+const labels:Record<string,string>={
+ Font:'字体',Stroke:'边线',Fill:'填充',Select:'选择',Delete:'删除标记',OK:'下载图片',Close:'关闭',Undo:'撤销',Redo:'重做','Zoom In':'放大','Zoom Out':'缩小','Zoom Reset':'适合图片','Zoom to Fit':'适合图片',
+ 'Basic shapes':'基础形状',Rectangle:'矩形','Cover (filled rectangle)':'实心矩形',Highlight:'高亮',Ellipse:'椭圆','Ellipse (filled)':'实心椭圆',
+ Lines:'线条',Arrow:'箭头',Line:'直线',Measure:'测量',Curve:'曲线',Text:'文字',Callout:'标注气泡','Captioned frame':'标题框',
+ 'Advanced shapes':'自由形状',Freehand:'画笔',Highlighter:'荧光笔',Polygon:'多边形',Emojis:'表情','All markers':'所有标记',
+ Smiley:'笑脸','Disappointed face':'失望','Crying face':'哭脸','Angry face':'生气','Exclamation mark':'感叹号','Question mark':'问号','Check mark':'对勾','Cross mark':'叉号',Heart:'爱心','Thumbs up':'赞','Thumbs down':'踩',
+ 'Stroke color':'边线颜色','Fill color':'填充颜色','Stroke width':'线宽','Stroke style':'线型','Font family':'字体','Font size':'字号','Font style':'字形','Text color':'文字颜色',Opacity:'不透明度',Notes:'备注', 'Arrow type':'箭头样式',
+};
+export function adaptMarkerEditor(editor:AnnotationEditor){
+ const root=editor.shadowRoot!;
+ const translate=()=>{
+  for(const node of root.querySelectorAll<HTMLElement>('[title],[aria-label]'))for(const attribute of ['title','aria-label']){
+   const value=node.getAttribute(attribute),next=value&&labels[value];if(next)node.setAttribute(attribute,next);
+  }
+  // Keep undo, redo and fit reachable on touch screens as well.
+  for(const node of root.querySelectorAll<HTMLElement>('[aria-label="重做"],[aria-label="适合图片"]'))node.classList.remove('hidden','@xl:flex');
+  for(const summary of root.querySelectorAll('summary'))if(!summary.hasAttribute('aria-label'))summary.setAttribute('aria-label',`${summary.parentElement?.parentElement?.getAttribute('aria-label')??'标记属性'}选项`);
+ };
+ const observer=new MutationObserver(translate);translate();observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label']});
+ const theme=()=>{const scheme=getComputedStyle(editor).colorScheme;const next=scheme==='dark'||document.documentElement.classList.contains('dark')?'dark':'light';if(editor.theme!==next)editor.theme=next;};
+ const appearance=new MutationObserver(theme);theme();appearance.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']});
+ // Upstream's tool selectors are div[role=button]; supply their native keyboard equivalent.
+ const key=(event:Event)=>{const e=event as KeyboardEvent,node=e.target instanceof Element?e.target.closest<HTMLElement>('div[role=button]'):null;if(node&&(e.key==='Enter'||e.key===' ')){e.preventDefault();node.click();}};
+ root.addEventListener('keydown',key);
+ return()=>{observer.disconnect();appearance.disconnect();root.removeEventListener('keydown',key);};
+}
+
+/** Upstream property panels apply their inputs on the native details toggle.
+ * Settle that event before deselecting or reading pixels, including Khor's outer Save. */
+export async function commitMarkerEditor(editor:AnnotationEditor){
+ const panels=[...editor.shadowRoot!.querySelectorAll<HTMLDetailsElement>('details[open]')];
+ await Promise.all(panels.map(panel=>new Promise<void>(resolve=>{
+  panel.addEventListener('toggle',()=>resolve(),{once:true});panel.open=false;
+ })));
+}

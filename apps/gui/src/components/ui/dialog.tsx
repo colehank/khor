@@ -255,7 +255,7 @@ function TaskActions(props: TaskActionSlots) {
 
 /** Persistent decks opt out explicitly; all tasks share semantic chrome. */
 function TaskOverlay({layout = "task", ...props}: Omit<React.ComponentProps<typeof DialogContent>, "purpose"> & {purpose: TaskPurpose; layout?: "task" | "content"}) {
-  return layout === "content" ? <DialogContent {...props}/> : <TaskFrame {...props}/>;
+  return layout === "content" ? <TaskContext.Provider value={null}><DialogContent {...props}/></TaskContext.Provider> : <TaskFrame {...props}/>;
 }
 function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof DialogContent>, "purpose"> & {purpose: TaskPurpose}) {
   const [title, setTitle] = React.useState<React.ReactNode>(null);

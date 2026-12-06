@@ -1,3 +1,4 @@
+import {ImageAnnotationTarget,annotationTarget} from '@/components/ImageAnnotationTarget';
 import { GlassCircle } from '@/components/Glass';
 import { IconBack } from '@/components/icons';
 import { commitAddress, readCommitAddress } from '@/lib/content-commit';
@@ -5,7 +6,7 @@ import { CommitPage, type CommitPageState } from '@/views/CommitPage';
 import {useDraftState} from '@/hooks/use-draft-count';
 /** Desktop session content. The session's terminal stays in its own pane;
  * these are its files and pages, using the same node tab handles throughout. */
-import { useEffect, useLayoutEffect, useRef, useState, Fragment, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { recentVisit, type DeviceRow, type SessionRow } from "@/api";
 import type { TabFace } from "@/browse/TabStrip";
@@ -259,14 +260,14 @@ export function SessionContentPane({ container, content, session, devices, rows,
 
       const locateFile=()=>{if(!device)return;requestFileLocation(device.name,tab.url);scoped.update(tab.session,{source:'workspace',query:''});scoped.browse(tab.session,{device:device.id,root:directoryOf(tab.url)});};
       const browser=(onBusy?:(busy:boolean)=>void,suspended=false)=><BrowserPane retentionOwner="content" suspended={suspended} onIcon={content.recordPageIcon} onBusy={onBusy} tab={key} device={device?.id||tab.device} machine={device?.name||''} here={!!device?.me} url={tab.url} onOpened={url=>{void recentVisit('page',device?.name||'',url,tab.session).catch(()=>{});}} onWent={url=>quiet(content.follow(tab.id,url))} onTitle={title=>quiet(content.rename(tab.id,title))} onPopped={url=>navigation.document(content.navigate({session:tab.session,key,device:device!.id,address:url,view:'page'}))}/>;
-      return <Fragment key={key}>
+      return <ImageAnnotationTarget key={key} value={row?.can_control&&!row.dead&&(row.kind==='gui'||row.kind==='broadcast')?annotationTarget(row):null}>
         {row&&face&&pickers.current.has(key)&&<ContentPosition session={tab.session} position={contentPickerPosition(key,p)} show={pickerShow} mobile={mobile} navigation={scoped} data-content-picker={tab.session} data-content-picker-handle={key} className={cn('session-content-view',!pickerShow&&'session-content-retained')} aria-hidden={!pickerShow} inert={!pickerShow}><ContentPicker active={pickerShow} onFilesMoved={filesMoved} onFilesGone={filesGone} desktop={!mobile} face={face} content={content} onClose={onClose} row={row} devices={devices} navigation={scoped} onWorkspaceFile={openWorkspaceFile} onOpenCommit={(device,root,commit)=>navigation.document(content.navigate({session:tab.session,key,device:device.id,address:commitAddress({root,id:commit.id}),view:'commit',title:commit.subject}))} onOpen={(device,path,view,line)=>openDocument(tab.session,device,path,view,line)}/></ContentPosition>}
         <ContentPosition session={tab.session} position={JSON.stringify(['document',key,tab.url])} show={show} mobile={mobile} navigation={scoped} data-session-content={tab.id} data-content-handle={key} data-content-visible={show} className={cn('session-content-view',!show&&'session-content-retained')} aria-hidden={!show} inert={!show}>
           {!device ? contentView(tab)!=='workspace'&&<div className="session-content-unknown">{gui.content_machine_gone}</div> : <>
             {contentView(tab)==='file'?(show||visited.current.has(key))&&<FilePage key={draftKey} embedded={!mobile} embeddedToolbar={!mobile?(actions,locationAction)=><ContentFileToolbar locationAction={locationAction} tab={tab} device={device} devices={devices} navigation={scoped} onPoint={(d,path)=>point(tab,d,path)}>{actions}</ContentFileToolbar>:undefined} onLocate={locateFile} machine={device.name} path={tab.url} here={device.me} git draft={drafts[draftKey]} onDraft={draft=>{setDrafts(all=>all[draftKey]===(draft||undefined)?all:{...all,[draftKey]:draft||undefined});}} goLine={content.lines[key]||content.lines[tab.id]} contentDeck={mobile&&face?contentFileDeck({session:tab.session,face,content,navigation:scoped,onClose,title:contentName(tab),devices,tab}):undefined} onBack={()=>scoped.browse(tab.session)} onGone={()=>quiet(content.close(tab.id))} onMoved={(_from,to)=>point(tab,device,to)}/>:contentView(tab)==='commit'?(show||visited.current.has(key))&&<SessionCommitContent key={draftKey} tab={tab} device={device} face={face} content={content} navigation={scoped} onClose={onClose} mobile={mobile} state={commitState()}/>:contentView(tab)==='page'?show&&face&&<MobileContentPage desktop={!mobile} tab={tab} handle={key} device={device} devices={devices} face={face} content={content} navigation={scoped} onClose={onClose} onPoint={(d,url)=>point(tab,d,url)}>{(onBusy,suspended)=>browser(onBusy,suspended)}</MobileContentPage>:null}
           </>}
         </ContentPosition>
-      </Fragment>;
+      </ImageAnnotationTarget>;
     })}
     {session&&state?.scene==='sessions'&&<ContentPosition session={session} position="sessions" show={visible} mobile={mobile} navigation={navigation} data-content-sessions className="session-content-view mobile-content-overview"><ContentSessionOverview faces={sessionFaces} active={session} onFocus={onSelectSession} onCloseSession={onCloseSession} onNew={onNewSession} onClose={onClose} query={state.filter} onQuery={filter=>navigation.update(session,{filter})}/></ContentPosition>}
     {session && <ContentPosition session={session} position="overview" show={visible&&state?.scene==='overview'} mobile={mobile} navigation={navigation} data-content-overview className={cn('session-content-view', !(visible && state?.scene==='overview') && 'session-content-retained')} aria-hidden={state?.scene!=='overview'} inert={state?.scene!=='overview'}><ContentOverview face={face!} onClose={onClose} session={session} row={owner} devices={devices} content={content} navigation={navigation} onPick={pick}/></ContentPosition>}

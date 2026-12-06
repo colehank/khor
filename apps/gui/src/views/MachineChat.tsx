@@ -1,3 +1,4 @@
+import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
@@ -243,7 +244,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const ready = draft.trim()!==""||pending.length>0;
 
   return (
-    <div ref={dropBox} data-chat-surface data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
+    <ImageAnnotationTarget value={{id,kind:'khor',title:sessions.find(row=>row.id===id)?.title??'当前会话'}}><div ref={dropBox} data-chat-surface data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
       onDragOver={event=>{if(!active||!event.dataTransfer.types.includes('Files'))return;event.preventDefault();setDropping(true);}}
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropping(false);}}
       onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);setRefused(null);}catch(error){setRefused(said(error));}}}>
@@ -407,7 +408,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}
-    </div>
+    </div></ImageAnnotationTarget>
   );
 }
 

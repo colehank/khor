@@ -60,3 +60,14 @@ Files khor's interface ships that were made by others, with their licences.
   `@tanstack/virtual-core` 3.19.16.
 - Licence: MIT, Copyright (c) 2021-present Tanner Linsley.
   The app ships the notice in `licenses/tanstack-virtual/LICENSE`.
+
+## marker.js 3
+
+- `@markerjs/markerjs3` 3.10.0 provides the image annotation engine, loaded on demand.
+- Licence: marker.js 3 Linkware License, Copyright (c) 2024 Alan Mendelevich.
+  The notice ships in `licenses/markerjs/LICENSE`.
+- The free edition's in-editor branding is retained, alongside a visible link
+  to [markerjs.com](https://markerjs.com/). No commercial licence is included.
+- The complete toolbars, property panels and icons come from
+  `@markerjs/markerjs-ui` 1.1.0, MIT, Copyright (c) 2025 Alan Mendelevich;
+  see `licenses/markerjs/UI-LICENSE`. These remain scoped to the annotation editor.

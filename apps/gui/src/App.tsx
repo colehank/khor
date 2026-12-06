@@ -785,6 +785,7 @@ export default function App() {
   // it fires only on a press, never during a render.
   openSessionRef.current = (id: string) => {
     setMorePage(null);
+    setLanding("sessions");
     sessionTabs.open(id);
     setScreen("detail");
   };

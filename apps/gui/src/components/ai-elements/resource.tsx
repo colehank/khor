@@ -1,3 +1,4 @@
+import {ImagePreview} from '@/components/ImagePreview';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {downloadableResource,saveResource} from '@/lib/resource-download';
 import type {AcpResource} from '@/lib/acp-view';
@@ -24,8 +25,8 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
   <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="relative grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
    {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
     <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
-  <Dialog open={open} onOpenChange={setOpen}><TaskOverlay purpose="preview" scrollable><DialogHeader><DialogTitle>{name}</DialogTitle></DialogHeader>
-   <DialogBody className="overflow-hidden"><img className="h-full min-h-0 w-full object-contain" alt={name} src={source}/></DialogBody>
+  <Dialog open={open} onOpenChange={setOpen}><TaskOverlay purpose="preview" initialHeight="large" maxHeight="large"><DialogHeader><DialogTitle>{name}</DialogTitle></DialogHeader>
+   <DialogBody className="overflow-hidden"><ImagePreview source={source} name={name} onDone={()=>setOpen(false)}/></DialogBody>
    <TaskActions close={<Button onClick={()=>setOpen(false)}>{gui.close}</Button>} tools={<>{path&&<Button size="sm" onClick={()=>onOpenFile(path)}>在文件视图中打开</Button>}{saveButton}</>}/>
    {saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}
 

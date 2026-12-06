@@ -1,3 +1,4 @@
+import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
@@ -652,6 +653,7 @@ export function ChatView({
   category?: string | null;
 } & ({ still: true; binding: string } | { still?: false; binding?: never })) {
   const still = recorded;
+  const annotationHome=useImageAnnotationTarget();
   const [basePaint, setPaint] = useState<Painting>(BLANK);
   const [history, setHistory] = useState<HistoryReaderState | null>(null);
   const historyView = useRef<ReturnType<typeof historyReader> | null>(null);
@@ -1990,7 +1992,7 @@ export function ChatView({
       onClick={jumpLatest}/>
   );
   return (
-    <LinkHomeProvider value={chatHome}>
+    <ImageAnnotationTarget value={still?annotationHome:{id,kind:'gui',title:'当前会话'}}><LinkHomeProvider value={chatHome}>
     <div
       ref={dropBox}
       data-chat-surface
@@ -2482,6 +2484,6 @@ export function ChatView({
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}
     </div>
-    </LinkHomeProvider>
+    </LinkHomeProvider></ImageAnnotationTarget>
   );
 }

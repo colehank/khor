@@ -1,3 +1,4 @@
+import {ImagePreview} from '@/components/ImagePreview';
 import {useDraftCount} from "@/hooks/use-draft-count";
 // One file, read (工作区批2). What the middle column of a workspace
 // shows when a file is picked out of the tree.
@@ -55,7 +56,7 @@ import type { EditorHistorySlot } from "@/lib/code/history";
 import { useKeptScrollRef } from "@/hooks/use-kept-scroll";
 import {ResourcePreview} from "@/components/ResourcePreview";
 import { OFFICE_PREVIEW_LIMIT, OfficePreview, officeFormat, type OfficeFailure } from "@/components/OfficePreview";
-import { PreviewZoom, PreviewZoomIntroScope } from "@/components/PreviewZoom";
+import { PreviewZoomIntroScope } from "@/components/PreviewZoom";
 import { RegionState } from "@/components/RegionState";
 import { HtmlView } from "@/components/HtmlView";
 import { Notebook, preloadNotebook } from "@/components/Notebook.lazy";
@@ -84,7 +85,6 @@ import {
   useRoad,
   write,
 } from "@/lib/save-road";
-import { usePinch } from "@/hooks/use-pinch";
 import { needsOf } from "@/lib/md/blocks";
 import { prepare } from "@/lib/md/extras";
 import { cn } from "@/lib/utils";
@@ -530,8 +530,6 @@ function FileBody({
   // not a checkout is drawn — **nothing** — and the state it was held
   // in is gone with the row that read it.
   /** A picture zooms under two fingers (`usePinch`). */
-  const imageZoom = useRef<((factor: number) => void) | null>(null);
-  const pinch = usePinch(imageZoom);
   /** Bumped to ask the diff again. **A counter rather than a boolean**:
       two saves in a row have to be two questions, and a flag that was
       already true would answer the second one with the first one's
@@ -1025,18 +1023,7 @@ function FileBody({
       // document it would run them, and khor would owe itself a
       // sanitiser. An image element renders the same drawing and runs
       // nothing — the browser's own rule, not khor's.
-      return previewSurface(
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
-          <img
-            ref={pinch}
-            data-look={look.kind}
-            src={`data:${look.media};base64,${look.data}`}
-            alt=""
-            className="max-h-full max-w-full object-contain data-[image-pan=ready]:cursor-grab data-[image-pan=dragging]:cursor-grabbing"
-          />
-          <PreviewZoom onZoom={step => imageZoom.current?.(step > 0 ? 1.25 : 0.8)}/>
-        </div>
-      );
+      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind}/>);
     }
     if (look.kind === "pdf" && pdfAt !== null) {
       const fallback = navigator.pdfViewerEnabled ? <iframe data-pdf-frame src={pdfAt}

@@ -1,3 +1,4 @@
+import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-input';
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -37,6 +38,7 @@ import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pu
 import {AttachmentDisclosure} from '@/views/AttachmentDisclosure';
 import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
+import {ImageAnnotationSource} from '@/components/ImageAnnotationTarget';
 import {deviceAttachments,pathAttachment,prepareAttachments,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
@@ -64,7 +66,7 @@ import {composerFiles,composerReady} from '@/lib/composer-files';
     for minutes (round CHAT). */
 const INLINE_MAX = 5 * 1024 * 1024;
 /** How large a picture still gets a thumbnail on its chip. */
-const THUMB_MAX = 1024 * 1024;
+const THUMB_MAX = COMPOSER_THUMB_MAX;
 
 const why = (e: unknown) => String((e as { message?: string })?.message ?? e);
 
@@ -92,7 +94,7 @@ export function usePendingFiles(upload: {
     return {key:store.key(),name:source.name,size:source.size,thumb:file?.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null,
       inline:null,path:!source.device&&!source.native&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&!source.native&&source.from===targetMachine};
   }));
-  const addFiles=(files:File[])=>addSources(deviceAttachments(files,false,'这台设备'));
+  const addFiles=(files:File[])=>{addDeviceComposerFiles(store,files);};
   const addLocalPaths=(paths:string[])=>addSources(paths.map(path=>pathAttachment(path,null,'这台设备')));
   const addPaths=(paths:string[])=>store.add(paths.map(path=>({key:store.key(),name:baseName(path),size:null,thumb:null,inline:null,path,error:null,source:pathAttachment(path,targetMachine,targetMachine??'会话所在机器'),reference:true})));
   const replace=(key:string,file:File)=>{
@@ -166,7 +168,7 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
    </ul>
    <div data-attachment-save-location>{items.length>0&&destination?destination:<span className="flex items-center gap-in py-in text-callout"><span className="text-muted-foreground">发送到</span>{items.length?'会话所在机器':'当前对话'}</span>}</div>
   </AttachmentDisclosure>
-  <AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/>
+  <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/></ImageAnnotationSource.Provider>
  </>;
 }
 
