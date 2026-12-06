@@ -49,6 +49,10 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
     if(await row.count()){
      await row.click({button:'right'});const context=page.locator('[data-row-menu]:visible');await context.waitFor();
      assert(await context.locator('[role=menuitem]').first().evaluate(el=>Math.abs(el.getBoundingClientRect().height-parseFloat(getComputedStyle(el).getPropertyValue('--menu-item')))<1),'Row context actions use the same pointer/touch menu scale');
+     const ink=await context.evaluate(el=>{const probe=document.createElement('span');el.append(probe);probe.style.color='var(--lg-foreground)';const normal=getComputedStyle(probe).color;probe.style.color='var(--lg-destructive)';const destructive=getComputedStyle(probe).color;probe.remove();return{normal,destructive,rows:[...el.querySelectorAll('.lg-menu-item[data-menu-item]')].map(row=>({danger:row.getAttribute('data-destructive'),color:getComputedStyle(row).color}))};});
+     assert(ink.rows.length>0&&!ink.rows.some(row=>row.danger==='false'),'Ordinary actions never acquire a destructive presence attribute');
+     const ordinary=ink.rows.filter(row=>row.danger===null);assert(ordinary.length>0&&ordinary.every(row=>row.color===ink.normal),'Ordinary context actions use normal ink');
+     assert(ink.rows.filter(row=>row.danger!==null).every(row=>row.color===ink.destructive),'Destructive context actions retain their red ink');
      await page.keyboard.press('Escape');await context.waitFor({state:'hidden'});
     }
     landings.push(scene);

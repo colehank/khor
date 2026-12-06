@@ -92,7 +92,9 @@ export function RowMenu({items,children}:{items:RowAction[];children:ReactNode})
     ...(action.destructive&&index>0&&!all[index-1].destructive?['separator' as const]:[]),
     ...(action.confirm&&armed===action.key?[{label:action.confirm,heading:true,mark:{'data-menu-confirm':action.key}}]:[]),
     {label:action.label,destructive:action.destructive,keepOpen:true,closeOnResolve:true,
-      mark:{'data-menu-item':action.key,'data-destructive':action.destructive===true,'data-armed':armed===action.key},
+      // The SDK owns destructive presence through the prop above. A custom
+      // data-destructive="false" still matches its destructive CSS selector.
+      mark:{'data-menu-item':action.key,'data-armed':armed===action.key},
       className:cn('min-h-touch',action.failed&&'text-state-failed'),
       onSelect:()=>{
         if(action.confirm&&armed!==action.key){setArmed(action.key);return;}
