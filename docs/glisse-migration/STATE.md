@@ -10,11 +10,13 @@ Current implementation: **unified C native frosting**, on `feat/glisse-app`. The
 
 ## Session header and source disclosure follow-up (2026-12-06)
 
-The owner requests one New action at the top right, retaining avatar/title tap as the content-panel entry. The header now has matching standalone Back/New circles, a plain identity and more room for its title. The header avatar's actual face size includes room for its external state ring: face plus gap/stroke matches the Back circle diameter, with the same vertical center. This is scoped to the GUI header; tab-strip and terminal faces keep their existing geometry.
+The owner requests one New action at the top right, retaining avatar/title tap as the content-panel entry. Subsequent review removes GUI header Back and unifies the title with MachineIdentity: shared `text-title-md font-title` (20px/25px/600 under a finger,17px on pointer devices at default scale). The avatar stays44px including its external state ring under a finger, matching the New circle and its vertical center. This is scoped to the GUI header; tab-strip and terminal faces keep their existing geometry.
 
 The Session content bar restores an upward disclosure beside Files/Browser. Its custom quiet trigger uses the shared ActionMenu/SDK Menu controller inside the existing outer capsule, without another optical surface. Pointer-sized standalone source controls retain a downward disclosure.
 
 Direct types and a focused390px Chromium GUI/Claude flow check painted avatar diameter/alignment, single New, title containment, identity opening, caret containment, both source switches and retained drafts. The existing hierarchy assertion now checks the actual painted avatar rather than its seat; the branch-browsing smoke opens content through the retained identity entry. Full matrices remain deferred during iteration. Private evidence: `session-header-followup.json`, `session-header-{gui,claude}.png` and `session-source-caret-{gui,claude}.png`. HMR25000 remains local-only.
+
+The title/Back follow-up is checked against the actual opened machine's computed font/line-height/weight in a focused390px Chromium flow, then GUI/Claude header layout and identity opening. The hierarchy assertion now compares avatar geometry with New and requires no Back. Existing navigation checks use a shared edge-back helper instead of clicking the removed header action; its actual-App smoke returns to the session list. Changed script syntax and direct types pass. Evidence: `session-title-unified.json` and `session-title-{gui,claude}.png`; broad matrices remain deferred.
 
 ## Session read-only branch browsing and compound path field (2026-12-06)
 

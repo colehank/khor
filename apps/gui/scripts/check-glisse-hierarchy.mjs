@@ -52,10 +52,12 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     await editor.hover();
    }
    if(width===390){
-    const back=page.locator('[data-session-header] [data-glass-circle]:visible').first();assert.equal(Math.round((await back.boundingBox()).height),44,'Session back restores the terminal touch geometry');
     const header=page.locator('[data-session-header]:visible');
+    assert.equal(await header.locator('[data-lab-model-back]').count(),0,'The GUI header has no Back action');
+    const create=header.locator('[data-session-new]'),controlBox=await create.boundingBox();assert.equal(Math.round(controlBox.height),44,'Session New retains the shared touch geometry');
     const avatar=await header.locator('[data-session-avatar] [data-side-face]').evaluate(el=>{const box=el.getBoundingClientRect(),style=getComputedStyle(el),rim=parseFloat(style.getPropertyValue('--halo-gap'))+parseFloat(style.getPropertyValue('--halo-w'));return{diameter:box.width+2*rim,centerY:box.y+box.height/2};});
-    const backBox=await back.boundingBox();assert(Math.abs(avatar.diameter-backBox.width)<1&&Math.abs(avatar.centerY-backBox.y-backBox.height/2)<1,'Avatar and external halo match the Back circle and share its center');
+    assert(Math.abs(avatar.diameter-controlBox.width)<1&&Math.abs(avatar.centerY-controlBox.y-controlBox.height/2)<1,'Avatar and external halo match the header control and share its center');
+    assert.deepEqual(await header.locator('[data-session-header-title]').evaluate(el=>{const style=getComputedStyle(el);return[style.fontSize,style.lineHeight,style.fontWeight];}),['20px','25px','600'],'Session title shares MachineIdentity title typography');
     assert.equal(await header.locator('[data-session-header-actions] > button:not([inert])').count(),1,'The header has only New; the identity opens content');
     assert(await header.locator('[data-session-identity-seat]').evaluate(el=>!el.classList.contains('lg-glass')&&!el.querySelector('[data-session-glass-decoration]')),'Avatar and title have no capsule material');
     assert(await header.evaluate(el=>el.hasAttribute('data-band-sdk')&&getComputedStyle(el,'::before').content==='none'),'The actual transcript ScrollArea owns the header edge');

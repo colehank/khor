@@ -1,6 +1,18 @@
 import {DECK_ACTION_REACH,DECK_HANDOFF} from '../../src/lib/deck-intent.ts';
 import assert from 'node:assert/strict';
 
+/** Conversation headers omit Back; use their existing edge navigation. */
+export async function backFromConversation(page){
+  const back=page.locator('[data-lab-model-back]:not([inert]):visible').first();
+  if(await back.count()){await back.click();return;}
+  await page.locator('[data-session-header]:not([inert],[inert] *):visible').evaluate(async header=>{
+    const host=header.closest('[data-swipe-host]');if(!host)throw new Error('Conversation has no back-gesture owner');
+    const bounds=host.getBoundingClientRect(),start=bounds.left+4,end=bounds.left+bounds.width*.7,y=bounds.top+Math.min(200,bounds.height/2);
+    const send=(type,x)=>{const point=new Touch({identifier:1,target:host,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y});host.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:type==='touchend'?[]:[point],changedTouches:[point]}));};
+    send('touchstart',start);await new Promise(requestAnimationFrame);send('touchmove',end);await new Promise(requestAnimationFrame);send('touchend',end);
+  });
+}
+
 export async function checkMobileNavigation(page,scene,items,capture,operation='browse') {
   const content=scene==='content';
   const reach=DECK_ACTION_REACH.bottom;

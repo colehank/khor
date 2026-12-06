@@ -20,7 +20,7 @@ import {spawn} from 'node:child_process';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {checkMobileNavigation} from './navigation-checks.mjs';
+import {checkMobileNavigation,backFromConversation} from './navigation-checks.mjs';
 import {checkListScroll} from './list-scroll-checks.mjs';
 import {checkAgentSetup} from './agent-setup-checks.mjs';
 import {checkMachinePairing} from './pairing-checks.mjs';
@@ -383,13 +383,13 @@ async function inspect(browser, scene, size, data = {}) {
         await page.screenshot({path:path.join(report,name+'-child-tree.png')});
         await page.locator('[data-child-task-row="fixture-run/fixture-child-0"]').click();
         await checkChildConversation();
-        await page.locator('[data-lab-model-back]:not([inert]):visible').click();
+        await backFromConversation(page);
         await parent.waitFor({state:'visible'});
         assert.equal(await disclosure.getAttribute('aria-expanded'),'false','Returning to the mobile list restores its ordinary collapsed rows');
         await disclosure.click();
         await page.locator('[data-child-tasks="wide/all"] [data-child-task-row]').first().waitFor();
         await checkCommandTab(page,{report,name,mobile:true});
-        await page.locator('[data-lab-model-back]:not([inert]):visible').click();
+        await backFromConversation(page);
         await parent.waitFor({state:'visible'});
         await disclosure.click();
         await page.locator('[data-child-tasks="wide/all"] [data-child-task-row]').first().waitFor();
@@ -398,12 +398,12 @@ async function inspect(browser, scene, size, data = {}) {
         assert.equal((await disclosure.innerText()).trim(),'3 个子会话');
         await parent.locator('[data-side-name]').click();
         await page.locator('[data-machine-chat-scroll]:visible').waitFor();
-        await page.locator('[data-lab-model-back]:not([inert]):visible').click();
+        await backFromConversation(page);
         await parent.waitFor({state:'visible'});
         await parent.locator('[data-side-name]').click();
         await page.locator('[data-machine-chat-scroll]:visible').waitFor();
         assert.equal(await page.locator('[data-child-task-row]').count(),0,'Returning from the mobile list opens the selected conversation before its child tasks');
-        await page.locator('[data-lab-model-back]:not([inert]):visible').click();
+        await backFromConversation(page);
         await parent.waitFor({state:'visible'});
       }
       if (scene==='list' && size.width >= 500 && machines===3) {

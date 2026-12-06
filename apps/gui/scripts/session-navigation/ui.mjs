@@ -26,9 +26,10 @@ try{
   const transcript=page.locator('[data-session-content] [data-band-scroll]:visible');
   const padding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingTop));
   const bottomPadding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingBottom));
-  const pill=header.locator('[data-deck-pill]'),back=header.locator('[data-lab-model-back]:not([inert])');
-  const pillRect=await pill.boundingBox(),backRect=await back.boundingBox();
-  assert(Math.abs(pillRect.height-backRect.height)<=1,'Header capsule and return button share terminal deck geometry');
+  const pill=header.locator('[data-deck-pill]'),create=header.locator('[data-session-new]');
+  const pillRect=await pill.boundingBox(),controlRect=await create.boundingBox();
+  assert.equal(await header.locator('[data-lab-model-back]').count(),0,'Conversation header omits Back');
+  assert(Math.abs(pillRect.height-controlRect.height)<=1,'Header identity and New share the control geometry');
   assert(Math.abs(head.y-content.y)<=1 && padding>=head.height && content.y+content.height>=cap.y+cap.height-1 && bottomPadding>=cap.height,
     'The thread scrolls behind both glass controls while its ends keep their measured clearance');
   assert.equal(await transcript.evaluate(el=>getComputedStyle(el.closest('[data-scroll-viewport]')??el).maskImage),'none','The glass header samples unmasked text behind its capsule');
