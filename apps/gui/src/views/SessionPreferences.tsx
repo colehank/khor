@@ -90,13 +90,13 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
       {label:'模型详情',mark:{'data-session-model-details':true},disclosure:true,keepOpen:true,onSelect:()=>setPage('model-details')},
       ...(danger?['separator' as const,danger]:[]),
     ]:choice?[
-      {label:choice===thought?'推理强度':choice.name,heading:true,className:choice===thought||choice.category==='mode'?'text-body':undefined},
-      ...(choice.note?[{label:choice.note,heading:true,className:'composer-lab-menu-note'}]:[]),
+      {label:choice===thought?'推理强度':choice.name,heading:true},
+      ...(choice.note?[{label:choice.note,note:true,className:'composer-lab-menu-note'}]:[]),
       ...optionRows({option:choice,disabled,effort:choice===thought}),
     ]:page==='model-details'?[
       {label:`模型详情 · ${agent}`,heading:true},
-      {label:<code data-lab-model-id className="composer-lab-model-id">{models?.current??model??'宿主未报告模型'}</code>,heading:true},
-    ]:[{label:'此设置已由智能体移除',heading:true}]),
+      {label:<code data-lab-model-id className="composer-lab-model-id">{models?.current??model??'宿主未报告模型'}</code>,note:true},
+    ]:[{label:'此设置已由智能体移除',note:true}]),
   ];
   const menu=<ActionMenu label={`选择模型：${summary}${effort?' · '+effort:''}`} open={open}
     onOpenChange={value=>{if(value){restore.current=null;setPage(null);}onOpen(value);}}
@@ -109,7 +109,7 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
   return docked?menu:<HeaderSeat>{menu}</HeaderSeat>;
 }
 function fact(name:string,value:ReactNode):ActionMenuItem{
-  return {label:<><span>{name}</span><span>{value}</span></>,heading:true,className:name==='执行权限'?'composer-lab-fact text-body':'composer-lab-fact'};
+  return {label:<><span>{name}</span><span>{value}</span></>,note:true,className:name==='执行权限'?'composer-lab-fact text-body':'composer-lab-fact'};
 }
 
 export function AcpHeader({who,mode,options,protocol,onControl,disabled=false,pending=false,composer=false}:{who:Who;mode:ReactNode;options:AddOption[];protocol?:AgentProtocol|null;onControl?:(operation:string,payload?:Record<string,unknown>)=>unknown;disabled?:boolean;pending?:boolean;composer?:boolean}){
@@ -121,13 +121,13 @@ export function AcpHeader({who,mode,options,protocol,onControl,disabled=false,pe
   return <><Preferences model={who.model} agent={who.name??'智能体'} mode={automatic?<PermissionLabel mode={m.current} compact>{m.word}</PermissionLabel>:undefined} options={[...options,...permissions]} disabled={disabled} open={open} onOpen={setOpen} composer={composer}
     danger={protocol?.capabilities?.sessionCapabilities?.delete!=null?{label:'删除会话记录',destructive:true,disabled,onSelect:()=>{setOpen(false);setDeleting(true);}}:undefined}>
     {[
-      ...(disabled&&options.length>0?[{label:pending?'正在应用设置':'本轮结束后可修改模型设置',heading:true,className:'composer-lab-menu-note'}]:[]),
+      ...(disabled&&options.length>0?[{label:pending?'正在应用设置':'本轮结束后可修改模型设置',note:true,className:'composer-lab-menu-note'}]:[]),
       ...(!composer&&m&&!permissions.length?[fact('执行权限',<PermissionLabel mode={m.current} compact>{m.word}</PermissionLabel>)]:[]),
       ...(who.usage?[fact('上下文',`${Math.round(who.usage.used/who.usage.size*100)}%`)]:[]),
       ...(protocol?.authMethods?.filter(method=>!method.type||method.type==='agent').map(method=>({label:method.name,disabled,onSelect:()=>onControl?.('authenticate',{methodId:method.id})}))??[]),
       ...(protocol?.capabilities?.auth?.logout!=null?[{label:'退出登录',disabled,onSelect:()=>onControl?.('logout')}]:[]),
       ...(protocol?.capabilities?.sessionCapabilities?.close!=null?[{label:'结束会话',disabled,onSelect:()=>onControl?.('close')}]:[]),
-      ...(!options.length&&!m?[{label:'此会话由宿主管理模型与执行权限',heading:true,className:'composer-lab-menu-note'}]:[]),
+      ...(!options.length&&!m?[{label:'此会话由宿主管理模型与执行权限',note:true,className:'composer-lab-menu-note'}]:[]),
     ]}
   </Preferences><Dialog open={deleting} onOpenChange={setDeleting}><DialogContent purpose="confirmation"><DialogTitle>删除会话记录？</DialogTitle><DialogBody>由智能体删除这段会话的记录。删除后无法从这里恢复。</DialogBody><DialogFooter><Button onClick={()=>setDeleting(false)}>取消</Button><Button variant="destructive" onClick={()=>{setDeleting(false);onControl?.('delete');}}>删除记录</Button></DialogFooter></DialogContent></Dialog></>;
 }
@@ -151,12 +151,12 @@ export function KhorHeader({view,onChanged,disabled,updates=[],session="wide/all
   const usage=updates.reduce<{used:number;size:number}|null>((last,encoded)=>{try{const u=JSON.parse(encoded);if(u.sessionUpdate==='compaction_update')return null;return u.sessionUpdate==='usage_update'&&Number.isFinite(u.used)&&u.size>0?u:last;}catch{return last;}},null);
   return <><Preferences composer model={model} agent="khor" options={ui} disabled={saving} open={open} onOpen={setOpen}>
     {[
-      ...(!options.length&&account&&!error?[{label:'读取会话设置…',heading:true}]:[]),'separator',
+      ...(!options.length&&account&&!error?[{label:'读取会话设置…',note:true}]:[]),'separator',
       ...(usage?[fact('上下文',`${Math.round(usage.used/usage.size*100)}% · ${usage.used.toLocaleString()} / ${usage.size.toLocaleString()}`)]:[]),
       {label:gui.agent_model_session,disabled:!view,onSelect:()=>{setOpen(false);setConfigure(n=>n+1);}},
       fact('账户',account?.name??'未配置'),fact('运行于',account?.home_name??'—'),
-      ...(disabled?[{label:'设置从下一轮生效',heading:true,className:'composer-lab-menu-note'}]:[]),
-      ...(error?[{label:error,heading:true,className:'composer-lab-menu-note text-state-failed'}]:[]),
+      ...(disabled?[{label:'设置从下一轮生效',note:true,className:'composer-lab-menu-note'}]:[]),
+      ...(error?[{label:error,note:true,className:'composer-lab-menu-note text-state-failed'}]:[]),
     ]}
   </Preferences><KhorAgentSettings session={session} view={view} onChanged={onChanged} disabled={disabled} openRequest={configure} hideTrigger/></>;
 }

@@ -11,7 +11,7 @@ import {useOverlayPortalContainer} from './overlay-portal';
 export type ActionMenuItem={
   label:ReactNode;icon?:ReactNode;disabled?:boolean;destructive?:boolean;
   checked?:boolean;role?:'menuitemradio'|'menuitemcheckbox';
-  heading?:boolean;className?:string;mark?:Record<string,string|boolean|undefined>;
+  heading?:boolean;note?:boolean;className?:string;mark?:Record<string,string|boolean|undefined>;
   title?:string;description?:string;
   keepOpen?:boolean;closeOnResolve?:boolean;disclosure?:boolean;back?:boolean;
   onSelect?:()=>unknown;
@@ -26,7 +26,7 @@ export function sdkMenuItems(items:ActionMenuEntry[]):SdkEntry[]{
   const icons=items.some(item=>item!=='separator'&&item.icon!=null&&!item.back);
   return items.map(item=>item==='separator'?item:{
     label:<MenuItemLabel item={item} inlineIcon={!icons?item.icon:undefined}/>,
-    icon:icons?item.icon:undefined,disabled:item.disabled||item.heading,destructive:item.destructive,
+    icon:icons?item.icon:undefined,disabled:item.disabled||item.heading||item.note,destructive:item.destructive,
     onSelect:item.onSelect,
   });
 }
@@ -52,10 +52,11 @@ export function decorateMenu(card:HTMLElement,items:ActionMenuEntry[]){
 
 function decorateMenuRow(row:HTMLElement,item:ActionMenuItem){
   row.dataset.menuRow='';row.className=cn('lg-menu-item',item.className);
-  row.setAttribute('role',item.role??'menuitem');
+  row.setAttribute('role',item.heading||item.note?'presentation':item.role??'menuitem');
   if(item.checked!==undefined){row.setAttribute('aria-checked',String(item.checked));row.dataset.state=item.checked?'checked':'unchecked';}
   else {row.removeAttribute('aria-checked');delete row.dataset.state;}
   if(item.heading)row.dataset.menuHeading='';else delete row.dataset.menuHeading;
+  if(item.note)row.dataset.menuDescription='';else delete row.dataset.menuDescription;
   if(item.disabled)row.dataset.disabled='';else delete row.dataset.disabled;
   if(item.title)row.title=item.title;else row.removeAttribute('title');
   if(item.description)row.setAttribute('aria-description',item.description);else row.removeAttribute('aria-description');
@@ -173,7 +174,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const at=source.current?.getBoundingClientRect();
   const capture=(event:React.MouseEvent<HTMLDivElement>)=>{
     const row=(event.target as HTMLElement).closest<HTMLElement>('.lg-menu-item');if(!row||!card.current?.contains(row))return;
-    const item=visibleRef.current[Number(row.dataset.index)];if(!item||item==='separator'||item.disabled||item.heading)return;
+    const item=visibleRef.current[Number(row.dataset.index)];if(!item||item==='separator'||item.disabled||item.heading||item.note)return;
     if(item.items){event.stopPropagation();parentFocus.current.push(Number(row.dataset.index));setPage(old=>[...old,item.items!]);return;}
     if(item.keepOpen){event.stopPropagation();const result=item.onSelect?.();if(item.closeOnResolve&&result instanceof Promise)void result.then(()=>{outside.current=true;retireSdkMenu(card.current);},()=>{});}
   };

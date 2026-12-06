@@ -19,7 +19,7 @@ export const AppContextMenu = React.forwardRef<HTMLDivElement, Props>(function A
     onClickCapture={event=>{
       props.onClickCapture?.(event);if(event.isPropagationStopped())return;
       const row=(event.target as HTMLElement).closest<HTMLElement>('.lg-menu-item');if(!row)return;
-      const item=items[Number(row.dataset.index)];if(!item||item==='separator'||item.disabled||item.heading||!item.keepOpen)return;
+      const item=items[Number(row.dataset.index)];if(!item||item==='separator'||item.disabled||item.heading||item.note||!item.keepOpen)return;
       event.stopPropagation();const result=item.onSelect?.();if(item.closeOnResolve&&result instanceof Promise)void result.then(()=>retireSdkMenu(surface),()=>{});
     }}
     onFocusCapture={event=>{props.onFocusCapture?.(event);const card=(event.target as HTMLElement).closest<HTMLElement>('.lg-context-menu-card');if(card)setSurface(card);}}

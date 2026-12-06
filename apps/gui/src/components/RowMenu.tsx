@@ -90,7 +90,7 @@ export function RowMenu({items,children}:{items:RowAction[];children:ReactNode})
   const [armed,setArmed]=useState<string|null>(null);
   const entries=ordered(items).flatMap((action,index,all):ActionMenuEntry[]=>[
     ...(action.destructive&&index>0&&!all[index-1].destructive?['separator' as const]:[]),
-    ...(action.confirm&&armed===action.key?[{label:action.confirm,heading:true,mark:{'data-menu-confirm':action.key}}]:[]),
+    ...(action.confirm&&armed===action.key?[{label:action.confirm,note:true,mark:{'data-menu-confirm':action.key}}]:[]),
     {label:action.label,destructive:action.destructive,keepOpen:true,closeOnResolve:true,
       // The SDK owns destructive presence through the prop above. A custom
       // data-destructive="false" still matches its destructive CSS selector.
@@ -100,7 +100,7 @@ export function RowMenu({items,children}:{items:RowAction[];children:ReactNode})
         if(action.confirm&&armed!==action.key){setArmed(action.key);return;}
         return Promise.resolve().then(action.run).catch(error=>{setArmed(null);throw error;});
       }},
-    ...(action.note?[{label:action.note,heading:true,className:'text-destructive',mark:{'data-menu-note':action.key}}]:[]),
+    ...(action.note?[{label:action.note,note:true,className:'text-destructive',mark:{'data-menu-note':action.key}}]:[]),
   ]);
   return <AppContextMenu aria-label={gui.rail_more} className="contents" disabled={!items.length} items={entries}
     contentProps={{'data-row-menu':true}} onOpenChange={()=>setArmed(null)}>

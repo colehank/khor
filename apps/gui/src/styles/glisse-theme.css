@@ -52,7 +52,6 @@
 [data-menu-next]>svg{display:block;width:100%;height:100%}
 [data-menu-next]{margin-inline-start:auto}
 .composer-lab-choice [data-menu-check]{position:absolute;inset-inline-end:var(--gap-row);top:50%;transform:translateY(-50%)}
-:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-heading]{opacity:1;min-height:0;color:var(--muted-foreground);font-size:var(--text-caption);padding-block:var(--gap-xxs)}
 .khor-glisse-menu>.lg-button>svg{height:var(--ctl-glyph);width:var(--ctl-glyph)}
 [data-glass-capsule]>.lg-menu{flex:none}
 [data-glass-capsule]>.lg-menu>.lg-button{--lg-control-size:var(--glass-item-h);height:var(--glass-item-h);width:var(--glass-item-w);padding:0;background:transparent;box-shadow:none}
@@ -83,6 +82,17 @@
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{min-height:var(--menu-item);padding:0 var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon{width:var(--icon-mark);height:var(--icon-mark)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon>svg{width:100%;height:100%}
+/* Text rows must not shrink when the SDK's flex column is height-limited.
+   A section labels its following actions; a note stays ordinary explanatory text. */
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item:is([data-menu-heading],[data-menu-description]){flex:none;opacity:1;min-height:0;font-size:var(--text-caption);line-height:var(--text-caption--line-height);white-space:normal;overflow-wrap:anywhere;padding-block:var(--gap-xxs)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-heading]{color:var(--muted-foreground);font-weight:var(--font-weight-label);padding-top:var(--gap-in)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-heading]:first-child{padding-top:var(--gap-xxs)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-description]{font-weight:var(--font-weight-body)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-description]:not(.text-destructive):not(.text-state-failed){color:var(--muted-foreground)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-description].text-destructive{color:var(--destructive)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-description].text-state-failed{color:var(--state-failed)}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item[data-menu-description]>.lg-menu-icon:empty{display:none}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-separator:has(+[data-menu-heading]){display:none}
 /* Sliding a plate between unequal-height rows briefly extends the scroll
    bounds: scrollbars appear, narrow the rows and move the pointer's target.
    Native-style hover changes location immediately; keep only its light fade. */

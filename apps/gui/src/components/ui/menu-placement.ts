@@ -51,7 +51,10 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  else if(direction==='bottom'&&below<wanted&&above>below)direction='top';
  const blockRoom=!content?Math.max(above,below):direction==='top'?above:direction==='bottom'?below:height-safe.top-safe.bottom;
  const shift=direction==='top'?Math.max(0,at.bottom-bottom):Math.max(0,top+safe.top-at.top);
- const inline=held==='center'?at.left+(at.width-desired)/2:(held==='end')!==rtl?at.right-desired:at.left;
+ // Match the card's actual max-width. Computing its origin from the larger
+ // preferred width pushes edge menus outside the viewport after CSS caps them.
+ const visibleWidth=Math.min(desired,availableWidth,room(held));
+ const inline=held==='center'?at.left+(at.width-visibleWidth)/2:(held==='end')!==rtl?at.right-visibleWidth:at.left;
  const alignOffset=held==='center'?at.left+at.width/2-button.left-button.width/2:(held==='end')!==rtl?button.right-at.right:at.left-button.left;
  return {anchor:{left:button.left,top:button.top,width:button.width,height:button.height},scope:source.kind,width:desired,availableWidth,align:held,alignOffset,side:direction,
   sideOffset:direction==='top'?button.top-at.bottom+shift:direction==='bottom'?at.top-button.bottom+shift:edge,

@@ -8,7 +8,15 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Annotation zoom at the top, one bottom row (2026-12-07 latest)
+## Shared menu section typography (2026-12-07 latest)
+
+Owner flags unattractive section titles throughout the App. The actual long annotation menu reproduces12px/18px text in8px-high heading rows: the height-limited SDK flex column shrank headings after the old adapter removed their minimum height. Shared Menu/ContextMenu text rows now opt out of flex shrinking and use caption line-height, normal padding and secondary ink. Section titles use label weight and align with the action text column; their preceding redundant separators are hidden. A separate read-only note entry keeps explanations, model IDs, current facts and errors at ordinary weight, with wrapping and error ink. Session preferences and row-menu confirmations/notes use that contract. Text rows are disabled/presentational, preserving the SDK's selectable actions, focus and dismissal.
+
+The same390px observation exposes the tool menu starting outside the left viewport. Placement previously computed its origin using the preferred width even when CSS had capped its actual width; the shared origin now uses that same capped width. No additional observer/controller, renderer, animation or token is introduced.
+
+Types and focused actual-App checks pass390px tool sections and1200px session settings/model-details subpages: measured text fits, section/note weights and noninteractive semantics, no redundant separator, menu containment and working tool selection/back/Escape. Versioned annotation tool selection now checks both viewport edges and heading text height. Private evidence: assessment/menu-heading-current.png (compressed text), menu-heading-before-placement.json (red viewport assertion), menu-heading-results.json and menu-heading-* screenshots. HMR and the authorized relay serve the change; broad/native matrices remain deferred.
+
+## Annotation zoom at the top, one bottom row (2026-12-07)
 
 Owner moves zoom to the top middle and image export to the top right, requesting one bottom row wherever possible. Narrow editing now groups Undo/Redo/Save in the right-hand capsule, with Out/Fit/In between it and Cancel. The bottom tool group shares one line with Add to Draft; only its presets scroll horizontally, leaving More and the draft action reachable. Below the small-container threshold zoom occupies a centred second top row, preserving control sizes and the single bottom line. The SDK canvas reservation shrinks to one bottom row, and standalone-file receiver selection follows the actual one/two top rows. No command, renderer or persistence ownership changes.
 

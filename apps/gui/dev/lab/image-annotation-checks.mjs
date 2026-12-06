@@ -9,7 +9,11 @@ async function selectTool(page,name){
  if(await page.locator('[data-annotation-controls]').count()){
   const quick=page.locator('[data-annotation-controls]').getByRole('button',{name,exact:true});
   if(await quick.count()){await quick.click();return;}
-  await page.locator('[data-annotation-more]').click();await page.locator(`[data-annotation-tool-menu] [data-annotation-tool="${name}"]`).click();await page.locator('[data-annotation-tool-menu]').waitFor({state:'hidden'});return;
+  await page.locator('[data-annotation-more]').click();
+  const menu=page.locator('[data-annotation-tool-menu]');await menu.waitFor();
+  assert(await menu.evaluate(node=>{const r=node.getBoundingClientRect(),v=visualViewport,left=v?.offsetLeft??0,right=left+(v?.width??innerWidth);return r.left>=left&&r.right<=right;}),'Tool menu fits even when neither side has its preferred width');
+  assert(await menu.locator('[data-menu-heading]').evaluateAll(rows=>rows.every(row=>{const range=document.createRange();range.selectNodeContents(row.querySelector('[data-menu-item-label]'));return row.getBoundingClientRect().height>=range.getBoundingClientRect().height;})),'Section titles have enough height for their text');
+  await page.locator(`[data-annotation-tool-menu] [data-annotation-tool="${name}"]`).click();await menu.waitFor({state:'hidden'});return;
  }
  const editor=widget(page),buttons=editor.getByRole('button',{name,exact:true});
  for(const button of await buttons.all())if(await button.isVisible()){await button.click();return;}
