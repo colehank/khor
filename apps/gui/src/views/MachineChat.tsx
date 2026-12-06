@@ -306,15 +306,12 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           {refused}
         </div>
       )}
-      {/* The rule spans the pane, the controls stand in the column — the
-          same split as the agent conversation's composer, and for the
-          same reason: the line divides two regions, the column is where
-          the writing is. On the narrow face it sits above the deck
-          (`components/SessionBar`, 2026-10-13), like the agent composer. */}
+      {/* Share the transcript's text edges, including when the composer
+          moves into the session deck. Glass extends outside those edges. */}
       <DraftAlternatives draftKey={`khor:${id}`} />
-      <ConversationComposer>
+      <ConversationComposer readingViewport={scroller}>
       <div className="flex-none px-row pt-in pb-in">
-      <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
+      <div data-composer-column className="relative mx-auto flex w-full flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
         <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,

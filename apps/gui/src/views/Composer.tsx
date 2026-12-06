@@ -139,7 +139,7 @@ export function Composer({
 
 /** The text starts at the controls' height and scrolls once it reaches its cap. */
 export const COMPOSER_TEXT =
-  "min-h-composer-item min-w-0 resize-none self-center border-0 bg-transparent px-1 py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
+  "min-h-composer-item min-w-0 resize-none self-center border-0 bg-transparent px-in py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
 
 /** **A glyph-only seat names itself** (W-V7): its word as a tooltip,
     wrapped around whatever trigger it already is. */

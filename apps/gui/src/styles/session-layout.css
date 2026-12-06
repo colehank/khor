@@ -17,10 +17,15 @@
 
 /* The SDK edge belongs to the same native transcript viewport that TanStack
    measures. The title and its controls float over that one reading surface. */
-[data-chat-scroll]{padding-inline:var(--gap-base);overflow-anchor:none}
+:is([data-chat-surface],[data-conversation-composer]){--chat-text-inset:calc(1.5 * var(--spacing) + var(--gap-in))}
+:is([data-chat-scroll],[data-machine-chat-scroll]){padding-inline:calc(var(--gap-row) + var(--chat-text-inset))}
+[data-chat-scroll]{overflow-anchor:none}
 /* Long source-backed conversations already have a global history scrollbar.
    Keep its semantic range instead of adding a second, window-only track. */
 .lg-scroll-area:has(>[data-global-history])>.lg-scroller{display:none}
+/* Text inside the glass shares the transcript's measure. The shell adds its
+   existing padding outside that measure, including at the viewport limit. */
+[data-composer-column]{max-width:calc(var(--measure) + 2 * var(--chat-text-inset))}
 [data-chat-surface]{position:relative}
 :is([data-session-screen],[data-chat-surface]){padding-bottom:var(--attachment-panel-room,0rem)}
 [data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),

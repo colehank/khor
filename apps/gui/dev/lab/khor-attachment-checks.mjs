@@ -1,3 +1,4 @@
+import {assertComposerAlignment} from './composer-alignment-checks.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {checkConversationFolders} from './folder-attachment-checks.mjs';
@@ -10,7 +11,7 @@ export async function checkKhorAttachments(browser,{port,report,engine,width=390
   await page.goto(`http://127.0.0.1:${port}/app/?scene=khor&machines=3`);
   await page.locator('[data-machine-chat-scroll]:visible').waitFor();
   // The shared mobile BarSeat portals the composer outside the body.
-  const composer=page.locator('[data-chat-composer]:visible');await composer.waitFor();
+  const composer=page.locator('[data-chat-composer]:visible');await composer.waitFor();await assertComposerAlignment(page);
   await page.locator('[data-lab-add]:visible').click();await page.locator('[data-attachment-picker]:visible').waitFor();assert.equal(await page.locator('[data-lab-attachments]').count(),0,'Khor plus opens the shared picker directly');
   const picker=page.locator('[data-attachment-picker]:visible');
   const input=picker.locator('[data-files-input]');

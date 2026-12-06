@@ -2213,7 +2213,7 @@ export function ChatView({
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
       <DraftAlternatives draftKey={`gui:${id}`} />
-      <ConversationComposer>{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
+      <ConversationComposer readingViewport={scroller}>{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {/* A recorded past has no channel to speak into: no input, and
@@ -2244,18 +2244,9 @@ export function ChatView({
         </div>
       ) : (
       <div className="flex-none px-row pt-xxs pb-in">
-        {/* The composer stands in the column the conversation is read in.
-            At the pane's full width it would be a control several times
-            wider than the text it writes into, and the eye would have to
-            cross that gap to find what it just said.
-
-            The rule stays on the outer element so the conversation is
-            still divided from the composer by a line across the pane —
-            it separates two regions, and half a line would say the
-            column ends rather than that the reading does. The measure
-            and `text-read` ride together here for the reason they do
-            above. */}
-        <div className="mx-auto w-full max-w-measure text-read">
+        {/* Keep the same reading measure and centre as the transcript, with
+            the glass padding outside its left and right text edges. */}
+        <div data-composer-column className="mx-auto w-full text-read">
         {/* **The conversation's own context, above the box it fills.**
             Placed here and not in the header because it is consulted
             *before typing* — the decision it feeds is "keep going or
@@ -2476,7 +2467,7 @@ export function ChatView({
                 }
               }}
               data-composer-text
-              className={`${COMPOSER_TEXT} flex-none px-in`}
+              className={`${COMPOSER_TEXT} flex-none`}
             />
             </Composer>
           </div>

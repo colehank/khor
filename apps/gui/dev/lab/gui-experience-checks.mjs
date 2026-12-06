@@ -1,3 +1,4 @@
+import {assertComposerAlignment} from './composer-alignment-checks.mjs';
 import {backFromConversation} from './navigation-checks.mjs';
 import {checkCommandTab} from './child-command-checks.mjs';
 import {writeFile} from 'node:fs/promises';
@@ -10,7 +11,7 @@ export async function checkGuiExperience(browser,{port,report,engine}){
  const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
  try{
   await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&items=3&machines=1&short-pages&handoff`);
-  const input=page.locator('[data-chat-input]:visible');await input.waitFor();
+  const input=page.locator('[data-chat-input]:visible');await input.waitFor();await assertComposerAlignment(page);
   const attachments=page.locator('[data-composer-attachment-preview]');
   const details=page.locator('[data-composer-attachment-details][data-expanded]');
   await attachments.waitFor();
