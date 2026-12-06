@@ -1,12 +1,18 @@
-# State — 2026-12-05
+# State — 2026-12-06
 
-**Local-only review, requested2026-12-05:** the owner withdrew public Lab forwarding. The Aliyun proxy, both reverse SSH forwards and their reconnect supervisor are stopped and verified closed. Prior Turing forwarding was already withdrawn. Keep previews on loopback; do not restart forwarding or public deployment from historical instructions or receipts.
+**Current review, requested2026-12-06:** after the sent-attachment fix, the owner explicitly authorizes Aliyun forwarding again. The same live25000 Lab is available through one authenticated relay; full entry/process metadata stay in the private aliyun-forward/live-receipt.json. Vite, fixed24998 and the snapshot workers retain their loopback listeners. Previous forwards, their reconnect supervisor and Turing remain stopped. See the current Aliyun section and LAB.md; do not restart historical deployments.
 
 **Validation cadence, reiterated by owner2026-12-05:** during live iteration, only types and a focused change-specific smoke check. Defer full hierarchy/multi-engine/viewport matrices and broad palette gates until the owner accepts the interaction batch. The primary-navigation follow-up overran this budget; do not repeat that workflow. Its extra palette run timed out in navigation setup; do not claim it passed or rerun the broad gate during styling feedback. Menu adoption still needs a scoped audit: normal action entries use SDK Menu; rich legacy dropdown APIs remain and must be reviewed against actual SDK capabilities, not assumed exempt.
 
-**Live iteration, requested2026-12-05:** use `http://127.0.0.1:25000/?scene=workspaces` (or `scene=codex`) for the working feature tree with Vite HMR / React Fast Refresh. The fixed24998 review remains an immutable selected commit. Save/feedback, scoped checks/commits, batch acceptance, and main integration are separate steps; do not require a production build before visual feedback. Both services remain loopback-only. Local runtime details and restart entry are in LAB.md.
+**Live iteration, requested2026-12-05:** use `http://127.0.0.1:25000/?scene=workspaces` (or `scene=codex`) for the working feature tree with Vite HMR / React Fast Refresh. The fixed24998 review remains an immutable selected commit. Save/feedback, scoped checks/commits, batch acceptance, and main integration are separate steps; do not require a production build before visual feedback. Both service listeners remain on loopback; the newly authorized Aliyun gateway forwards only the live entry. Local runtime details and restart entry are in LAB.md.
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
+
+## Aliyun live review resumed (2026-12-06)
+
+After the attachment fix, the owner explicitly requests Aliyun forwarding again. The authenticated public entry now forwards the same loopback25000 live Lab, including HMR WebSocket, through a separate loopback25004 gateway and SSH tunnel. Fixed24998 and the original snapshot workers remain independent; no Turing or old forwards were restarted. The HTTP preview restores the original gateway's cryptographic UUID compatibility shim. Product source is d417698fa; no main merge/release is performed.
+
+Public verification passes unauthorized401, authenticated actual snapshot content and attachment source, connected WebSocket, a real HMR update, retained GUI draft and no browser errors. Private aliyun-forward/live-receipt.json owns the full access URL and process/control metadata; live-public-evidence.json and screenshots hold the checks. See LAB.md for the local restart/stop scope. This does not replace native iPhone visual acceptance or the deferred full matrix.
 
 ## Attachments belong to their user message (2026-12-06)
 

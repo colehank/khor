@@ -1,6 +1,6 @@
 # Lab 验收路线
 
-当前只在本地验收：`http://127.0.0.1:24998/app/?scene=codex&sample=previous`。`/lab/runtime` 可核对源码版本；原版 Lab 与只读历史服务独立保留。负责人已要求停止公网部署，Aliyun 代理、两条反向转发及自动重连进程已关闭；旧公网链接不再使用，不根据历史流程重启转发。
+当前实时入口为本地 `http://127.0.0.1:25000/?scene=codex`。负责人2026-12-06再次明确授权 Aliyun 转发后，同一实时 Lab 已经由 `101.200.80.77` 的鉴权入口开放；完整访问链接只保存在私有 `aliyun-forward/live-receipt.json`，不写入仓库。固定验收 `http://127.0.0.1:24998/app/?scene=codex&sample=previous` 与只读快照服务独立保留。本次仅恢复这一个实时入口，旧转发和 Turing 不重启。
 
 ## 开发与验收分开（2026-12-05）
 
@@ -9,7 +9,7 @@
 - **迭代检查预算（负责人再次确认，2026-12-05）**：未确认的功能／样式先即时呈现在实时 Lab；每次只做类型检查和本次改动的一处针对性冒烟。不在每轮微调运行全套层级、跨浏览器／多尺寸矩阵或 palette 等综合门，不把它们作为反馈前置。用户确认一批方案后再统一做完整验证；发现的问题记为下一轮工作，不用反复全量测试替代用户验收。
 - **合并与发布**：小步提交到功能分支。用户确认一批交互后，整理提交、检查相对 main 的完整改动并执行所需集成／Quality 检查；按已确认范围合并与发布。开发预览、提交和产品发布是独立步骤。
 
-本机开发服务的可重启入口为 `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K/glisse-app-assessment/live-lab.mjs`，PID／源码路径记在同目录 `live-serving.json`；仅监听 loopback，沿用隔离夹具与只读历史快照，不重新开放公网。固定验收服务及快照工作进程继续独立运行。
+本机开发服务的可重启入口为 `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K/glisse-app-assessment/live-lab.mjs`，PID／源码路径记在同目录 `live-serving.json`；Vite 本身仅监听 loopback，沿用隔离夹具与只读历史快照。Aliyun 的独立鉴权代理通过 SSH loopback 转发到该服务，支持同一来源的 HMR WebSocket；普通 HTTP 预览沿用旧入口的 Web Crypto UUID 兼容补丁。固定验收服务及快照工作进程继续独立运行。
 
 ## 建议顺序
 
@@ -43,3 +43,9 @@
 ## 当前菜单批次（2026-12-06）
 
 实时入口 `http://127.0.0.1:25000/?scene=gui`：先试权限、模型与推理子页、Esc 与草稿，再到 `scene=workspaces` 试筛选、多选、更多、分支和新建。文件操作、Office、来源机器、字体及终端动作使用同一 Glisse 菜单实现。行右键仍保留确认与异步失败信息。只做了类型与局部桌面冒烟，等本批交互确认后再运行完整矩阵与集成检查。
+
+## Aliyun 实时验收恢复（2026-12-06）
+
+产品提交 `d417698fa`。私有入口目录 `/Volumes/disk0/Khor/caches/tmp/selected-session-lab.nZtO1K/aliyun-forward` 保存 `live-gateway.mjs`、`live-relay.py`、`live-receipt.json` 和 `live-public-evidence.json`。本地鉴权代理仅监听25004，SSH control 为 `/Volumes/disk0/Khor/caches/tmp/glisse-live.sock`，远端 relay 为 `/root/khor-glisse-live/relay.py`；PID 与实际源版本以私有 receipt 为准。关闭时只停止这三个 owner，不影响25000、24998和只读快照服务。
+
+公网检查确认无凭据返回401，完整入口可加载真实会话快照和新附件代码；GUI 的 HMR 实际收到更新，已输入草稿保持，浏览器无异常。此入口随功能分支开发实时变化，尚未合并 main。完整跨引擎矩阵和原生手机视觉验收不以这次网络冒烟代替。
