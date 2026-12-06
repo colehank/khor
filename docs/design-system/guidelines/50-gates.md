@@ -9,6 +9,8 @@
 
 ## 一、什么必须走 token
 
+完整 App Lab 的 `LAB_CHECKS=streaming-disclosures node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE`／`LAB_REPORT`，默认完整检查也运行。它检查 ACP 与 Khor 流式结束时用户选定的工具展开状态、原 DOM、正文锚点及工具内滚动位置保留；用户未操作的过程仍正常归档，完成后主动收起仍有效。开发迭代只运行该 helper 的针对性检查，完整浏览器矩阵留待批次验收。
+
 字号、行高、字重、圆角、间距、像素尺寸、动效时长——组件里出现这几类的
 字面量就是在 tokens.css 之外新开了一个出处。写法上:
 

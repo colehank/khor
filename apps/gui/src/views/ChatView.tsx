@@ -1707,13 +1707,21 @@ export function ChatView({
       const first = indices[0];
       const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
       const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
-      // Keep the active reading position when a live turn seals in the background.
-      if (!openedWork.has(key) && !includesEntry(matchedEntry) && includesEntry(readingEntry)) continue;
+      const retainedTools = indices.some(index => {
+        const item = items[index];
+        if (item.who !== 'tool') return false;
+        const activityKey = `${historyEpoch}:${activityRowKeys.get(activity.owner.get(index) ?? index)}`;
+        return openedActivities.has(activityKey) || open.has(item.id);
+      });
+      // Keep the live row and disclosure owners while the reader is inspecting
+      // tools. Moving them into an archive on completion loses local state and
+      // the scroll anchor even if the new archive defaults to expanded.
+      if (!openedWork.has(key) && !includesEntry(matchedEntry) && (retainedTools || includesEntry(readingEntry))) continue;
       groups.set(first, {indices, elapsed: work.elapsed});
       for (const index of indices) owner.set(index, first);
     }
     return {groups, owner};
-  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch]);
+  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
   const timeline = useMemo(() => {
     const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
     for (const [i, records] of recordSlots.entries()) {

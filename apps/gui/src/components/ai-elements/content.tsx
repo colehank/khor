@@ -88,7 +88,16 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [groupsOpen, setGroupsOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [workOpen, setWorkOpen] = useState<boolean>();
-  const work = completed && !busy ? completedTurnProcess(items) : undefined;
+  // Completing a turn must not reparent the tool group the reader opened.
+  // Explicitly opening an already archived process keeps that archive owner.
+  const retainedTools = workOpen === undefined && [...activity.groups].some(([index, group]) => {
+    const first = items[index];
+    return group.kind === 'tools' && first.who === 'tool' && (groupsOpen.has(first.id) || group.indices.some(index => {
+      const item = items[index];
+      return item.who === 'tool' && open.has(item.id);
+    }));
+  });
+  const work = completed && !busy && !retainedTools ? completedTurnProcess(items) : undefined;
   const expandedWork = workOpen ?? open.size > 0;
   const renderItem = (item: AcpItem, index: number) => <AgentContent
     key={item.who === "tool" ? `tool:${item.id}` : `${item.who}:${index}`} item={item}

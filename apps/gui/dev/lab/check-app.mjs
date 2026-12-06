@@ -11,6 +11,7 @@ import {checkSettingsNavigation} from './settings-checks.mjs';
 import {checkGuiExperience,checkWorkspaceSessions} from './gui-experience-checks.mjs';
 import {checkCommandTab} from './child-command-checks.mjs';
 import {checkConversationNavigation} from './conversation-navigation-checks.mjs';
+import {checkStreamingDisclosures} from './streaming-disclosure-checks.mjs';
 import {checkWorkbench} from './workbench-checks.mjs';
 import {checkSessionImport} from './session-import-checks.mjs';
 import {checkGlassSelection} from './glass-selection-checks.mjs';
@@ -616,6 +617,13 @@ try {
       await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
       await browser.close();browser=undefined;
     }
+  } else if (process.env.LAB_CHECKS === 'streaming-disclosures') {
+    for(const engine of ['chromium',...(process.env.QUALITY_ENGINES?.includes('webkit')?['webkit']:[])]){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      results.push(await checkStreamingDisclosures(browser,{port,report,engine}));
+      await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+      await browser.close();browser=undefined;
+    }
   } else if (process.env.LAB_CHECKS === 'conversation-navigation') {
     for(const engine of ['chromium',...(process.env.QUALITY_ENGINES?.includes('webkit')?['webkit']:[])]) {
       browser=await (engine==='webkit'?webkit:chromium).launch({headless:engine!=='webkit'||process.env.QUALITY_HEADLESS!=='0'});
@@ -656,6 +664,7 @@ try {
   results.push(await checkSettingsNavigation(browser,{port,report,engine:'chromium'}));
   results.push(await checkSettingsNavigation(browser,{port,report,engine:'chromium',mobile:true}));
   results.push(await checkGuiExperience(browser,{port,report,engine:'chromium'}));
+  results.push(await checkStreamingDisclosures(browser,{port,report,engine:'chromium'}));
   for(const width of [1280,390])results.push(await checkKhorAttachments(browser,{port,report,engine:'chromium',width}));
   results.push(await checkWorkspaceSessions(browser,{port,report,engine:'chromium'}));
   results.push(await checkWorkspaceSessions(browser,{port,report,engine:'chromium',mobile:true}));
@@ -716,6 +725,7 @@ try {
     results.push(await checkSettingsNavigation(browser,{port,report,engine:'webkit'}));
     results.push(await checkSettingsNavigation(browser,{port,report,engine:'webkit',mobile:true}));
     results.push(await checkGuiExperience(browser,{port,report,engine:'webkit'}));
+    results.push(await checkStreamingDisclosures(browser,{port,report,engine:'webkit'}));
     for(const width of [1280,390])results.push(await checkKhorAttachments(browser,{port,report,engine:'webkit',width}));
     results.push(await checkWorkspaceSessions(browser,{port,report,engine:'webkit'}));
     results.push(await checkWorkspaceSessions(browser,{port,report,engine:'webkit',mobile:true}));
