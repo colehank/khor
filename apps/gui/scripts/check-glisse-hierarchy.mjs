@@ -53,7 +53,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    }
    if(width===390){
     const header=page.locator('[data-session-header]:visible');
-    assert.equal(await header.locator('[data-lab-model-back]').count(),0,'The GUI header has no Back action');
+    assert.equal(await header.locator('[data-lab-model-back][data-glass-circle]').count(),1,'The GUI header has one shared glass Back action');
     const create=header.locator('[data-session-new]'),controlBox=await create.boundingBox();assert.equal(Math.round(controlBox.height),44,'Session New retains the shared touch geometry');
     const avatar=await header.locator('[data-session-avatar] [data-side-face]').evaluate(el=>{const box=el.getBoundingClientRect(),style=getComputedStyle(el),rim=parseFloat(style.getPropertyValue('--halo-gap'))+parseFloat(style.getPropertyValue('--halo-w'));return{diameter:box.width+2*rim,centerY:box.y+box.height/2};});
     assert(Math.abs(avatar.diameter-controlBox.width)<1&&Math.abs(avatar.centerY-controlBox.y-controlBox.height/2)<1,'Avatar and external halo match the header control and share its center');

@@ -1,7 +1,7 @@
 import {DECK_ACTION_REACH,DECK_HANDOFF} from '../../src/lib/deck-intent.ts';
 import assert from 'node:assert/strict';
 
-/** Conversation headers omit Back; use their existing edge navigation. */
+/** Prefer the header Back action; edge navigation supports buttonless frames. */
 export async function backFromConversation(page){
   const back=page.locator('[data-lab-model-back]:not([inert]):visible').first();
   if(await back.count()){await back.click();return;}

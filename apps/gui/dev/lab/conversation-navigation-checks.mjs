@@ -24,7 +24,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
     await frame.locator(khor?'[data-machine-chat-scroll]':'[data-chat-scroll]').waitFor();
     await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
     assert.equal(await frame.locator('[data-session-header]:visible').count(),1,`${name}: every conversation has its conversation header`);
-    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back]').count(),0,'The conversation header omits Back and keeps edge navigation');
+    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back][data-glass-circle]').count(),1,'The conversation header provides the shared Back control alongside edge navigation');
     assert.equal(await frame.locator('[data-session-header] [data-lab-session-settings]').count(),0);
     await frame.locator('[data-chat-box] [data-lab-dock-settings]:visible').waitFor();
     assert.equal(await frame.locator('[data-deck-pill-row]:visible').count(),0,'A conversation must not fall back to the terminal bottom deck');
@@ -44,7 +44,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
       assert(g.header&&g.scroll&&g.capsule&&g.avatar,'The actual thread, header, composer and avatar must be mounted');
       assert(Math.abs(g.header.top-g.scroll.top)<=1 && g.scroll.top+g.padding>=g.header.bottom-1,'The transcript scrolls beneath the header and the first message clears it');
       assert(g.sameTitle&&g.title,'Avatar and title identify the same session');
-      assert(!g.back && g.newSession && g.identity.left<=g.avatar.left && g.avatar.right<=g.title.left && g.title.right<=g.identity.right+1 && g.identity.right<=g.newSession.left,'A left-aligned identity precedes the single New action');
+      assert(g.back && g.newSession && g.back.right<=g.identity.left && g.identity.left<=g.avatar.left && g.avatar.right<=g.title.left && g.title.right<=g.identity.right+1 && g.identity.right<=g.newSession.left,'Back precedes the identity and the single New action');
       assert(g.avatar.top>=g.header.top&&g.avatar.bottom<=g.header.bottom&&Math.abs(g.avatar.top+g.avatar.bottom-g.title.top-g.title.bottom)<2,'Avatar and title are vertically centered');
       assert(g.capsule.bottom<=g.height+1&&g.header.top>=0,'Controls stay inside the visible viewport');
       await page.screenshot({path:path.join(report,`${name}-${phase}.png`)});

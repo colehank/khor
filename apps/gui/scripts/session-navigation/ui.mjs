@@ -28,7 +28,7 @@ try{
   const bottomPadding=await transcript.evaluate(node=>parseFloat(getComputedStyle(node).paddingBottom));
   const pill=header.locator('[data-deck-pill]'),create=header.locator('[data-session-new]');
   const pillRect=await pill.boundingBox(),controlRect=await create.boundingBox();
-  assert.equal(await header.locator('[data-lab-model-back]').count(),0,'Conversation header omits Back');
+  assert.equal(await header.locator('[data-lab-model-back]').count(),1,'Conversation header provides Back');
   assert(Math.abs(pillRect.height-controlRect.height)<=1,'Header identity and New share the control geometry');
   assert(Math.abs(head.y-content.y)<=1 && padding>=head.height && content.y+content.height>=cap.y+cap.height-1 && bottomPadding>=cap.height,
     'The thread scrolls behind both glass controls while its ends keep their measured clearance');
