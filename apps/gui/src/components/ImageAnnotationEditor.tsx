@@ -1,4 +1,4 @@
-import {useContext,useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState,type CSSProperties} from 'react';
 import {AnnotationEditor} from '@markerjs/markerjs-ui';
 import {Renderer,TextMarkerEditor,type MarkerArea} from '@markerjs/markerjs3';
 import {Dialog,TaskOverlay,DialogHeader,DialogTitle,DialogBody,TaskActions,DialogContent,DialogFooter} from '@/components/ui/dialog';
@@ -17,6 +17,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
  const home=useImageAnnotationTarget(),draftSource=useContext(ImageAnnotationSource),[target,setTarget]=useState<AnnotationTarget|null>(home),[choices,setChoices]=useState<AnnotationTarget[]>([]);
  const [host,setHost]=useState<HTMLDivElement|null>(null),areaRef=useRef<MarkerArea|null>(null),uiRef=useRef<AnnotationEditor|null>(null),baseline=useRef('');
  const [ready,setReady]=useState(false),[dirty,setDirty]=useState(false);
+ const [surface,setSurface]=useState({ratio:1,chrome:0});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[targetsError,setTargetsError]=useState(''),[targetAttempt,setTargetAttempt]=useState(0);
  const alive=useRef(true),lock=useRef(false),download=useRef<AbortController|null>(null);
  const actions=useRef<{save:(intent:SaveIntent)=>Promise<void>}>({save:async()=>{}});
@@ -30,7 +31,16 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
   ui.settings.renderOnSave=false;ui.settings.autoZoomIn=true;ui.settings.autoZoomOut=true;
   img.src=source;ui.targetImage=img;
   const update=()=>setDirty(JSON.stringify(area.getState())!==baseline.current);
-  const show=()=>{if(existing)area.restoreState(existing.state,false);baseline.current=JSON.stringify(area.getState());setReady(true);update();};
+  let measure=0;
+  const show=()=>{
+   if(existing)area.restoreState(existing.state,false);baseline.current=JSON.stringify(area.getState());
+   // areashow can fire before the wrapper has attached its two toolbars.
+   // Measure their real size once after that layout, rather than guessing it.
+   measure=requestAnimationFrame(()=>{
+    const chrome=['toolbarContainer','toolboxContainer'].reduce((height,id)=>height+(ui.shadowRoot?.getElementById(id)?.getBoundingClientRect().height??0),0);
+    setSurface({ratio:img.naturalWidth/img.naturalHeight||1,chrome});setReady(true);update();
+   });
+  };
   const exportImage=()=>void actions.current.save('download');
   area.addEventListener('areashow',show);area.addEventListener('areastatechange',update);
   ui.addEventListener('editorsave',exportImage);
@@ -39,7 +49,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
   host.addEventListener('pointerdown',ownGesture);host.addEventListener('touchstart',ownGesture);
   img.onerror=()=>setError('图片未能打开');host.appendChild(ui);
   const detach=adaptMarkerEditor(ui);
-  return()=>{detach();host.removeEventListener('pointerdown',ownGesture);host.removeEventListener('touchstart',ownGesture);area.removeEventListener('areashow',show);area.removeEventListener('areastatechange',update);ui.removeEventListener('editorsave',exportImage);img.onerror=null;ui.remove();areaRef.current=null;uiRef.current=null;};
+  return()=>{cancelAnimationFrame(measure);detach();host.removeEventListener('pointerdown',ownGesture);host.removeEventListener('touchstart',ownGesture);area.removeEventListener('areashow',show);area.removeEventListener('areastatechange',update);ui.removeEventListener('editorsave',exportImage);img.onerror=null;ui.remove();areaRef.current=null;uiRef.current=null;};
  },[host,source,existing]);
  // Retained session panes move their DOM host when hidden. Disconnect the SDK
  // before asking that owner to close: its connectedCallback rebuilds on a move.
@@ -69,7 +79,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
  };
  actions.current={save};
  return <>
-  <Dialog open onOpenChange={open=>{if(!open)close();}}><TaskOverlay data-image-annotation purpose="preview" initialHeight="large" maxHeight="large" className="image-annotation-dialog" onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}}>
+  <Dialog open onOpenChange={open=>{if(!open)close();}}><TaskOverlay data-image-annotation purpose="preview" presentation="modal" initialHeight="fit" maxHeight="large" className="image-annotation-dialog" style={{'--annotation-ratio':surface.ratio,'--annotation-chrome':`${surface.chrome}px`} as CSSProperties} onOpenAutoFocus={event=>{event.preventDefault();(event.target as HTMLElement).focus({preventScroll:true});}}>
    <DialogHeader><DialogTitle>标注 · {name}</DialogTitle></DialogHeader>
    <DialogBody className="image-annotation-body" onKeyDownCapture={event=>{
     const typing=event.nativeEvent.composedPath().some(node=>node instanceof Element&&node.matches('input,textarea,select,[contenteditable=true]'))||areaRef.current?.currentMarkerEditor?.is(TextMarkerEditor);

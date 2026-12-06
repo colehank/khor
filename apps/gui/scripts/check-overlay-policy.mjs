@@ -18,6 +18,12 @@ for(const narrow of [false,true]){
 }
 assert.equal(overlayPolicy({purpose:'actions'},true).presentation,'actions');
 const preview=overlayPolicy({purpose:'preview'},true);assert.equal(preview.initial,'large');assert.equal(preview.maximum,'large');
+for(const narrow of [false,true]){
+ const image=overlayPolicy({purpose:'preview',presentation:'modal',initialHeight:'fit'},narrow);
+ assert.equal(image.presentation,'modal');assert.equal(image.resizable,false);assert.equal(image.expandOnInput,false);
+ const lightbox=overlayPolicy({purpose:'preview',presentation:'fullscreen'},narrow);
+ assert.equal(lightbox.presentation,'fullscreen');assert.equal(lightbox.resizable,false);
+}
 const short=overlayHeights({height:760,top:24},{initial:'fit',maximum:'fit',content:180});
 assert.deepEqual(short,{half:180,full:180});
 const large=overlayHeights({height:760,top:24},{initial:'medium',maximum:'large',content:2000});

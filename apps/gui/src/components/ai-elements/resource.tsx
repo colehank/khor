@@ -6,13 +6,17 @@ import {inlineMediaSource,inlineMediaKind,resourceFilePath} from '@/lib/chat-med
 import {Button} from '@/components/ui/button';
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogBody } from '@/components/ui/dialog';
 import {gui} from '@/gen/catalog';
+import {IconFiles} from '@/components/icons';
+import {useWindowNarrow} from '@/hooks/use-narrow';
 import {useLinkHome} from '@/views/linkHome';
 import {linkIntent} from '@/lib/content-link-intent';
 import {assertPageUrl,openSystemUrl} from '@/lib/client-opener';
 export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
+ const narrow=useWindowNarrow();
  const kind=inlineMediaKind(item);
  const source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
  const [open,setOpen]=useState(false),[failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
+ const [imageTools,setImageTools]=useState<HTMLDivElement|null>(null);
  const saving=useRef<AbortController|null>(null),[busy,setBusy]=useState(false),[saveError,setSaveError]=useState('');
  const save=()=>{if(saving.current||!item.data)return;const owner=new AbortController();saving.current=owner;setBusy(true);setSaveError('');
   void saveResource(item.data,item.mime,owner.signal).catch(error=>{if(!owner.signal.aborted&&!(error instanceof DOMException&&error.name==='AbortError')){setSaveError('附件未能存储，请重试');console.warn('Attachment save failed',String(error).slice(0,512));}}).finally(()=>{if(saving.current===owner){saving.current=null;setBusy(false);}});};
@@ -25,10 +29,9 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
   <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="relative grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
    {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
     <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
-  <Dialog open={open} onOpenChange={setOpen}><TaskOverlay purpose="preview" initialHeight="large" maxHeight="large"><DialogHeader><DialogTitle>{name}</DialogTitle></DialogHeader>
-   <DialogBody className="overflow-hidden"><ImagePreview source={source} name={name} onStaged={()=>setOpen(false)}/></DialogBody>
-   <TaskActions close={<Button onClick={()=>setOpen(false)}>{gui.close}</Button>} tools={<>{path&&<Button size="sm" onClick={()=>onOpenFile(path)}>在文件视图中打开</Button>}{saveButton}</>}/>
-   {saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}
+  <Dialog open={open} onOpenChange={setOpen}><TaskOverlay data-image-resource-preview data-image-lightbox className="image-preview-dialog" purpose="preview" presentation={narrow?'fullscreen':'modal'} initialHeight="fit" maxHeight="large"><DialogHeader><DialogTitle className="min-w-0 truncate">{name}</DialogTitle></DialogHeader>
+   <DialogBody className="image-preview-body overflow-hidden"><ImagePreview source={source} name={name} toolbarSeat={imageTools} fit={!narrow} onStaged={()=>setOpen(false)}/></DialogBody>
+   <TaskActions close={<Button size="icon" onClick={()=>setOpen(false)}>{gui.close}</Button>} headerTools={<><div ref={setImageTools} className="flex items-center"/>{path&&<Button size="icon" variant="ghost" aria-label="在文件视图中打开" title="在文件视图中打开" onClick={()=>onOpenFile(path)}><IconFiles/></Button>}</>}/>
 
   </TaskOverlay></Dialog>
  </>;

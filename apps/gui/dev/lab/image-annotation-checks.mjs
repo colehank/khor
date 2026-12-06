@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {readFile} from 'node:fs/promises';
 
 const toolNames=['矩形','实心矩形','高亮','椭圆','实心椭圆','箭头','直线','测量','曲线','文字','标注气泡','标题框','画笔','荧光笔','多边形','笑脸','失望','哭脸','生气','感叹号','问号','对勾','叉号','爱心','赞','踩'];
 const widget=page=>page.locator('mjsui-annotation-editor');
@@ -29,7 +30,19 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
  try{
   await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').fill('原有草稿');assert.equal(engines.length,0,'Annotation engine stays unloaded while reading');
   const source=await page.locator('[data-chat-image]').first().getAttribute('src');
-  await page.locator('[data-chat-media-preview]').first().click();await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
+  await page.locator('[data-chat-media-preview]').first().click();
+  const preview=page.locator('[data-image-resource-preview]');assert.equal(await preview.getAttribute('data-overlay-presentation'),width<760?'fullscreen':'modal');
+  const previewTools=page.locator('[data-image-preview-tools]:visible');
+  assert(await previewTools.evaluate(node=>!!node.closest('.lg-modal-bar')),'Image actions belong to the viewer frame');
+  if(width<500){const box=await previewTools.boundingBox();assert(box.y>600&&box.x>width/2,'Narrow image actions float at the bottom right');}
+  for(const label of ['标注','保存图片'])assert.equal(await previewTools.getByRole('button',{name:label,exact:true}).textContent(),'','Preview actions are icons with accessible names');
+  if(width>=1000){
+   const pending=page.waitForEvent('download');await previewTools.getByRole('button',{name:'保存图片',exact:true}).click();
+   const file=path.join(report,`preview-${engine}-${width}-original.png`);await (await pending).saveAs(file);assert.deepEqual(await readFile(file),Buffer.from(source.slice(source.indexOf(',')+1),'base64'),'Preview save preserves the original image bytes');
+   assert.equal(await page.locator('[data-composer-attachment-preview]').count(),0,'Saving an original never creates a draft');
+  }
+  await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
+  assert.equal(await page.locator('[data-image-annotation]').getAttribute('data-overlay-presentation'),'modal','Annotation stays a centered modal at both widths');
   assert.equal(await widget(page).getByRole('button',{name:/^(关闭|Close|OK)$/}).count(),0,'Only Khor owns cancel/completion; the inner action is export');
   assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');
   for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
@@ -84,7 +97,7 @@ export async function checkAnnotationFileHandoff(browser,{port,report,engine}){
   await page.goto(`http://127.0.0.1:${port}/?scene=workspaces&data=fixture`);await page.getByText('project',{exact:true}).first().waitFor();
   const devices=await api(page,'devices'),sessions=await api(page,'sessions',{by:''}),target=sessions.find(row=>row.kind==='broadcast'&&row.can_control);assert(target);
   await page.evaluate(machine=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{machine,path:'/preview/project/media/khor-icon.png',dir:false,line:null}})),devices[0].name);
-  await page.locator('[data-image-preview]:visible').getByRole('button',{name:'标注',exact:true}).click();await ready(page);await draw(page,'椭圆');
+  await page.locator('[data-image-annotate]:visible').click();await ready(page);await draw(page,'椭圆');
   // Leave a property panel open: the outer Khor save must settle its inputs too.
   await widget(page).locator('summary[aria-label="边线"]').click();
   const colors=widget(page).locator('details[open] button[data-color]');let changedColor;
@@ -109,12 +122,12 @@ export async function checkAnnotationTransfer(browser,{port,report,engine,width=
   const original=page.locator('[data-chat-media-preview]').first(),source=await original.locator('img').getAttribute('src');
   for(const [index,tool]of ['箭头','椭圆'].entries()){
    await original.click();const preview=page.locator('[data-image-preview]:visible');
-   await preview.getByRole('button',{name:'标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,0,'Original starts a fresh annotation after handoff');
+   await page.locator('[data-image-annotate]:visible').click();await ready(page);assert.equal((await state(page)).markers.length,0,'Original starts a fresh annotation after handoff');
    await draw(page,tool);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
    await page.locator('[data-image-preview]:visible').waitFor({state:'hidden',timeout:2500});assert.equal(await page.locator('dialog[open]').count(),0,'Source preview closes when its annotation enters the draft');
    assert.equal(await page.locator('[data-composer-attachment-preview]').getAttribute('data-attachment-count'),String(index+1));
   }
-  await original.click();const preview=page.locator('[data-image-preview]:visible');await preview.getByRole('button',{name:'标注',exact:true}).waitFor();assert.equal(await preview.getByRole('button',{name:'继续标注',exact:true}).count(),0);assert.equal(await preview.locator('img').getAttribute('src'),source,'Original still displays original bytes');await page.locator('[data-task-action="leading"] button:visible').last().click();
+  await original.click();const preview=page.locator('[data-image-preview]:visible');await page.locator('[data-image-annotate]:visible').waitFor();assert.equal(await page.getByRole('button',{name:'继续标注',exact:true}).count(),0);assert.equal(await preview.locator('img').getAttribute('src'),source,'Original still displays original bytes');await page.locator('[data-task-action="leading"] button:visible').last().click();
   const chip=page.locator('[data-composer-attachment-preview]');
   for(const [index,type]of ['ArrowMarker','EllipseFrameMarker'].entries()){
    if(!await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
@@ -135,7 +148,7 @@ export async function checkAnnotationSourcePane(browser,{port,report,engine}){
  try{
   await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').waitFor();const devices=await api(page,'devices');
   await page.evaluate(machine=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{session:'gui/ai-elements-review',machine,path:'/preview/project/media/khor-icon.png',dir:false,line:null}})),devices[0].name);
-  const source=page.locator('[data-session-content][data-content-visible="true"] [data-image-preview]');await source.getByRole('button',{name:'标注',exact:true}).click();await ready(page);await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await source.waitFor({state:'hidden'});
+  const source=page.locator('[data-session-content][data-content-visible="true"] [data-image-preview]');await page.locator('[data-image-annotate]:visible').click();await ready(page);await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await source.waitFor({state:'hidden'});
   await page.locator('[data-chat-input]:visible').waitFor();assert.equal(await page.locator('[data-composer-attachment-preview]').getAttribute('data-attachment-count'),'1');assert.equal((await api(page,'__ai_preview/says')).length,0);
   await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-session-pane.png`)});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-session-pane-failure.png`)}).catch(()=>{});}

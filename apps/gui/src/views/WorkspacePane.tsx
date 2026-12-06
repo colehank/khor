@@ -85,7 +85,7 @@ import { SessionsList } from "@/views/SessionsList";
 import { FilesPane } from "@/views/FilesPane";
 import { FileTree } from "@/views/FileTree";
 import { heavier, IGNORED } from "@/views/fileRow";
-import { beginEditing, defaultFaceOf, FileView, rendererOf, type Draft } from "@/views/FileView";
+import { beginEditing, defaultFaceOf, FileView, kindOf, rendererOf, type Draft } from "@/views/FileView";
 import { officeFormat } from "@/components/OfficePreview";
 import { DiffView, diffLabel } from "@/views/DiffView";
 import { RevisionView, revisionRenders, shortId } from "@/views/FileHistory";
@@ -325,7 +325,7 @@ export function WorkspacePane({
   const mid = useRef<HTMLDivElement>(null);
   const handoff = useFileHandoff(machine, file ?? "", file !== null, mid);
   const [readingToolsSeat, setReadingToolsSeat] = useState<HTMLDivElement | null>(null);
-  const previewReadingTools = !narrow && file !== null && rev === null && officeFormat(file) !== null;
+  const previewReadingTools = file !== null && rev === null && (kindOf(file) === 'image' || kindOf(file) === 'svg' || !narrow && officeFormat(file) !== null);
   /** Where to put the reader once the face has changed (a source line). */
   const restore = useRef<number | null>(null);
   /** A ✓ waiting on its save before the face goes back to reading. */

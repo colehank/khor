@@ -432,7 +432,8 @@ export function FilePage({
   const controlledFace = faceControl !== undefined;
   const handoff = useFileHandoff(machine,path,!localFile);
   const [readingToolsSeat, setReadingToolsSeat] = useState<HTMLDivElement | null>(null);
-  const previewReadingTools = !!embeddedToolbar && rev === null && officeFormat(path) !== null;
+  const imageTools = kindOf(path) === 'image' || kindOf(path) === 'svg';
+  const previewReadingTools = rev === null && (imageTools || !!embeddedToolbar && officeFormat(path) !== null);
   const verbs = useFileVerbs({
     more,
     machine,

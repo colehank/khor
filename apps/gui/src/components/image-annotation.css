@@ -1,7 +1,7 @@
 /* One editing task owns sizing; the SDK owns pixels, gestures and coordinates. */
-.image-annotation-dialog{display:flex;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;height:min(calc(var(--app-h,100dvh) * .8),calc(4 * var(--chat-box)));}
-.image-annotation-body{display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;}
-.image-annotation-canvas{position:relative;flex:1 1 var(--chat-box);min-height:0;overflow:hidden;}
+.image-annotation-dialog{display:flex;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;}
+.image-annotation-body{display:flex;flex:none;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;container-type:inline-size;}
+.image-annotation-canvas{position:relative;flex:none;min-height:0;overflow:hidden;height:min(calc(100cqw / var(--annotation-ratio,1) + var(--annotation-chrome,0px)),calc(var(--app-h,100dvh) * .8 - var(--ctl-lg) - 2 * var(--gap-pane)));}
 /* Resolve aliases before entering the SDK shadow tree: its own --border and
    --radius-* tokens have different meanings from Khor's. */
 .image-annotation-area{display:block;width:100%;height:100%;touch-action:none;
@@ -16,3 +16,30 @@
 
 /* Use the SDK panel width input; this editing surface needs room for the complete tool palette. */
 .lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-annotation]){--lg-modal-width:calc(1.5 * var(--measure));}
+
+/* A preview modal fits its image; full-page file readers keep their own viewport. */
+.image-preview-surface[data-image-fit]{container-type:inline-size;flex:none}
+.image-preview-surface[data-image-fit]>[data-image-viewport]{flex:none;height:min(calc(100cqw / var(--image-preview-ratio,1)),calc(var(--app-h,100dvh) * .65))}
+.image-preview-dialog [data-slot="dialog-header"]:empty{display:none}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-resource-preview]){--lg-modal-width:calc(1.5 * var(--measure))}
+
+/* Narrow image reading is an edge-to-edge lightbox. The SDK keeps its native
+   top layer/focus lifecycle; its floating card/header give way to the picture. */
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"]){width:100%;height:100%;max-height:100%;border-radius:0;box-shadow:none!important;background:var(--background);--lg-glass:transparent;--lg-blur:0}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])::before,
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])::after{display:none}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])>.lg-modal-scroll{--lg-edge-top-size:0;overflow:hidden}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])>.lg-modal-scroll>.lg-scroll-view{display:flex;flex-direction:column;overflow:hidden}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])>.lg-modal-scroll>.lg-modal-body{display:flex;flex:1;padding:0;overflow:hidden}
+[data-image-lightbox][data-overlay-presentation="fullscreen"],
+[data-image-lightbox][data-overlay-presentation="fullscreen"]>[data-slot="dialog-body"],
+[data-image-lightbox][data-overlay-presentation="fullscreen"]>[data-slot="dialog-body"]>[data-slot="dialog-body"]{flex:1;height:100%;gap:0}
+[data-image-lightbox][data-overlay-presentation="fullscreen"]>[data-slot="dialog-body"]>.image-preview-body{flex:1;min-height:0}
+[data-image-lightbox][data-overlay-presentation="fullscreen"]>[data-slot="dialog-body"]>[data-file-preview-head]{display:none}
+[data-image-lightbox][data-overlay-presentation="fullscreen"]>[data-slot="dialog-body"]>[data-file-preview-body]{border:0}
+[data-image-lightbox][data-overlay-presentation="fullscreen"] [data-image-viewport]{padding:0}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])>.lg-modal-bar{inset:auto max(var(--page-inset),env(safe-area-inset-right)) max(var(--page-inset),env(safe-area-inset-bottom)) auto;display:flex;min-height:0;padding:0;pointer-events:none}
+.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-lightbox][data-overlay-presentation="fullscreen"])>.lg-modal-bar .lg-sheet-title{position:absolute;width:var(--hair);height:var(--hair);overflow:hidden;clip-path:inset(50%)}
+[data-image-lightbox-actions]{pointer-events:auto;gap:var(--gap-xxs);--lg-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur)}
+[data-image-lightbox-actions] [data-icon-only]{height:var(--glass-item-h);width:var(--glass-item-w)}
+[data-image-lightbox-actions] [data-control-icon]{height:var(--ctl-glyph);width:var(--ctl-glyph)}

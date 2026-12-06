@@ -1,5 +1,6 @@
 /** Thin integration around the upstream UI, with its icons and all tools intact. */
 import type {AnnotationEditor} from '@markerjs/markerjs-ui';
+import {IMAGE_DOWNLOAD_PATH} from '@/components/icons';
 import editorStyles from './marker-editor-ui.css?inline';
 const labels:Record<string,string>={
  Font:'字体',Stroke:'边线',Fill:'填充',Select:'选择',Delete:'删除标记',OK:'下载图片',Close:'关闭',Undo:'撤销',Redo:'重做','Zoom In':'放大','Zoom Out':'缩小','Zoom Reset':'适合图片','Zoom to Fit':'适合图片',
@@ -17,7 +18,7 @@ export function adaptMarkerEditor(editor:AnnotationEditor){
  const download=root.querySelector<HTMLButtonElement>('#toolbarContainer button[aria-label="OK"]');
  if(download){
   download.setAttribute('data-annotation-download','');
-  download.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>';
+  download.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IMAGE_DOWNLOAD_PATH}"/></svg>`;
  }
  root.querySelector('#toolbarContainer button[aria-label="Close"]')?.remove();
  const translate=()=>{

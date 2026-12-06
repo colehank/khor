@@ -1,6 +1,7 @@
 import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-input';
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
+import {useWindowNarrow} from '@/hooks/use-narrow';
 import { fileManagerLabel } from "@/lib/file-actions";
 // **Files in an agent conversation** (round CHAT, 2026-10-03, the owner:
 // 「gui 对话得做到像 WeChat 一样：发文件、预览文件、还得显示文件在哪个路径」).
@@ -350,6 +351,8 @@ export function FilePreview({
   /** The face it opens on; left out, the file's own (`defaultFaceOf`). */
   initialFace?: "source" | "preview";
 }) {
+  const narrow=useWindowNarrow();
+  const [imageTools,setImageTools]=useState<HTMLDivElement|null>(null);
   const handoff=useFileHandoff(machine,path??"",path!==null);
   const opening = initialFace ?? (path === null ? "source" : defaultFaceOf(path));
   const [face, setFace] = useState(opening);
@@ -391,9 +394,11 @@ export function FilePreview({
     <Dialog open={path !== null} onOpenChange={(o) => !o && onClose()}>
       <TaskOverlay
         data-file-preview={path ?? undefined}
-        // The phone's sheet (grabber, pulled down to put away); a window
-        // over the scrim elsewhere, closed by a press outside or Esc.
+        // Images use a narrow full-screen viewer or a wide modal. Other
+        // files retain the responsive task's Sheet/Modal presentation.
         purpose="preview"
+        data-image-lightbox={kind === 'image' || kind === 'svg' || undefined}
+        presentation={kind === 'image' || kind === 'svg' ? narrow?'fullscreen':'modal' : undefined}
 
       >
         {path !== null && (
@@ -403,7 +408,7 @@ export function FilePreview({
               className="flex flex-none flex-col gap-in"
             >
               <DialogTitle>{shownName(path)}</DialogTitle>
-              <TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>}/>
+              <TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>} headerTools={kind === 'image' || kind === 'svg' ? <div ref={setImageTools} className="flex items-center"/> : undefined}/>
               <div className="flex min-w-0 text-caption text-muted-foreground">
                 {shown && <span className="flex-none">{shown}&nbsp;·&nbsp;</span>}
                 <PathCut text={path} className="min-w-0 flex-1" />
@@ -453,6 +458,8 @@ export function FilePreview({
                   the file view's, one press away above. */}
               <FileView
                 onAnnotationStaged={onClose}
+                readingToolsSeat={kind === 'image' || kind === 'svg' ? imageTools : undefined}
+                imageFit={!narrow && (kind === 'image' || kind === 'svg')}
                 handoff={handoff}
                 key={`${machine} ${path}`}
                 machine={machine}

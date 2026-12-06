@@ -3,7 +3,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Slot } from "@radix-ui/react-slot";
-import { Dialog as GlassDialog, Modal, Sheet, type SheetSnapPoint } from "glisse";
+import { Dialog as GlassDialog, Glass, Modal, Sheet, type SheetSnapPoint } from "glisse";
 import { overlayPolicy, type OverlayOptions, type TaskPurpose } from "@/lib/overlay-policy";
 import { useWindowNarrow } from "@/hooks/use-narrow";
 import { gui } from "@/gen/catalog";
@@ -81,7 +81,7 @@ type ContentProps = React.ComponentProps<typeof DialogPrimitive.Content> & Omit<
   taskChrome?: TaskChrome;
 };
 function DialogContent({
-  className, children, purpose = "confirmation", initialHeight, maxHeight,
+  className, children, purpose = "confirmation", presentation, initialHeight, maxHeight,
   expandOnInput, dismiss: dismissMode, scrollable = false, onRequestDismiss,
   taskChrome, onOpenAutoFocus, onCloseAutoFocus, onInteractOutside,
   onEscapeKeyDown, onPointerDownOutside, onFocusOutside: _onFocusOutside,
@@ -90,7 +90,7 @@ function DialogContent({
 }: ContentProps) {
   const dialog = useDialog();
   const narrow = useWindowNarrow();
-  const policy = overlayPolicy({purpose, initialHeight, maxHeight, dismiss:dismissMode, expandOnInput}, narrow);
+  const policy = overlayPolicy({purpose, presentation, initialHeight, maxHeight, dismiss:dismissMode, expandOnInput}, narrow);
   const [root, setRoot] = React.useState<HTMLDialogElement | null>(null);
   const [content, setContent] = React.useState<HTMLDivElement | null>(null);
   const contentRef = React.useCallback((node: HTMLDivElement | null) => {
@@ -227,6 +227,8 @@ type TaskActionSlots = {
   back?: TaskButton;
   close?: TaskButton;
   primary?: TaskButton | false | null;
+  /** Quiet document actions beside the title, before the task's close action. */
+  headerTools?: React.ReactNode;
   tools?: React.ReactNode;
   /** Implicit dismissal leaves the task even when Back is a separate step. */
   dismissClosesTask?: boolean;
@@ -245,10 +247,10 @@ const TaskContext = React.createContext<TaskSlots | null>(null);
  * Only the common frame chooses where they are drawn. No label inspection. */
 function TaskActions(props: TaskActionSlots) {
   const slots = React.useContext(TaskContext);
-  const {cancel, back, close, primary, tools, dismissClosesTask, dirty, busy} = props;
+  const {cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy} = props;
   React.useLayoutEffect(() => {
-    slots?.actions({cancel, back, close, primary, tools, dismissClosesTask, dirty, busy});
-  }, [slots, cancel, back, close, primary, tools, dismissClosesTask, dirty, busy]);
+    slots?.actions({cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy});
+  }, [slots, cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy]);
   React.useLayoutEffect(() => () => slots?.actions(null), [slots]);
   return null;
 }
@@ -289,17 +291,20 @@ function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof Dialog
   };
   const dialog = useDialog();
   const leading = source ?? <Button onClick={() => dialog.change(false)}>{gui.close}</Button>;
-  const action = <div className="flex items-center gap-in">
+  const ActionGroup=props.presentation === 'fullscreen' ? Glass : 'div';
+  const action = <ActionGroup {...(props.presentation === 'fullscreen' ? {'data-image-lightbox-actions':'','data-khor-glisse':'control-group'} : {})} className={cn("flex items-center gap-in",props.presentation === 'fullscreen' && 'h-glass-btn rounded-full px-glass-pad')}>
+    {actions?.headerTools && <div data-task-action="tools" className="flex items-center">{actions.headerTools}</div>}
     <div data-task-action="leading" data-task-role={role}>
       {React.cloneElement(leading, {
         type:"button", disabled:actions?.busy || leading.props.disabled,
         variant:role === "close" ? "ghost" : "default",
+        className:cn(leading.props.className,props.presentation === 'fullscreen' && 'khor-glass-item'),
         "aria-label":role === "close" ? gui.close : leading.props["aria-label"],
         children:role === "close" ? <IconClose className="size-icon-mark"/> : role === "back" ? <><IconBack className="size-icon-mark"/>{leading.props.children}</> : leading.props.children,
       })}
     </div>
     {actions?.primary && <div data-task-action="primary">{React.cloneElement(actions.primary, {variant:"primary", compactTouch:true, disabled:actions.busy || actions.primary.props.disabled, "aria-busy":actions.busy || actions.primary.props["aria-busy"]})}</div>}
-  </div>;
+  </ActionGroup>;
   return <>
     <DialogContent {...props} scrollable data-task-frame data-task-leading-role={role} data-task-footer={actions?.tools ? "" : undefined} onRequestDismiss={requestDismiss}
       taskChrome={{title, action, footer:actions?.tools && <div data-task-tools className="flex min-w-0 flex-wrap gap-in">{actions.tools}</div>}}>

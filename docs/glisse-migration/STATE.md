@@ -8,7 +8,23 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Annotation chrome follows the task (2026-12-06 latest)
+## Image actions and responsive full-screen reading (2026-12-06 latest)
+
+Owner clarifies that Save/Annotate should be grouped before opening marker.js, and both must be icons. ImagePreview now supplies quiet, named Annotate/Save actions through the existing file reading-tools seat. Wide resource/file previews place them beside the title; workspace and session files use their existing toolbar/deck. The image itself no longer adds a separate labelled annotation bar. Saving exports current image bytes through the shared writer, never stages an attachment; the original/marked comparison remains in the same group. Other media keep their existing storage controls.
+
+The initial solid-arrow download glyph was rejected during live feedback. The preview save and marker.js export now share the same thin-line SVG path, as explicitly requested.
+
+During live feedback, owner selects immersive full-screen reading on every narrow window, including desktop windows. The existing window breakpoint selects it; there is no device-name branch. The picture fits/centers in the full viewport, with pinch/pan retained. A single shared glass group holds actions at the bottom right; mouse zoom joins that group, avoiding a second overlapping hover toolbar. Wide previews retain a fit-sized modal. The SDK still owns native top-layer/focus lifetime, while the narrow viewing surface has no card, header or Sheet drag handle. Viewport CSS is bounded to its own body so the nested editor retains its independent geometry.
+
+The annotation editor remains a centered modal at every width. Its height includes the actual upstream toolbar heights measured once after layout, with a visible-viewport cap. Other forms, confirmations and responsive sheet defaults retain their existing policy. Marker.js internal tools/actions stay as previously accepted. No package or renderer changes, extra screenshot loop, main merge or native release.
+
+Direct product types and overlay-policy checks pass. Five focused Chromium flows pass:1200/390px full editor and explicit send,390px independent copies, workspace→Khor handoff/replacement, and mobile session-content closure. Preview save is byte-for-byte equal to the original and does not create a draft. Layout snapshots at1200/390px confirm title-side/bottom-right icon actions, a full-window narrow preview with a separate centered editor, and file actions outside the picture in the existing wide toolbar/narrow deck, within viewport bounds. Evidence: private assessment/image-preview-handoff-results.json, image-preview-layout.json, image-file-tools-layout.json and screenshots. Live25000 and its authorized relay update through HMR; full/native matrices remain deferred.
+
+Additional full-screen checks pass390px touch,390px mouse and600px mouse: edge-to-edge viewer, centered picture, bottom-right action bounds, no duplicate zoom group, native two-finger pinch/one-finger pan or mouse zoom, independent nested-editor modal geometry, and clean close with no browser errors. Evidence: private assessment/image-lightbox-results.json and image-lightbox-* screenshots. These are browser checks, not native iPhone acceptance.
+
+Separate cross-breakpoint diagnostic: resizing an already-open conversation from narrow to wide replaces its AgentResource DOM owner (source probe disappears, no native close event), so its local preview closes. This is the existing responsive conversation remount boundary, not an image-viewer dismissal or new presentation policy. Fresh narrow mouse/touch windows select full-screen correctly; retaining transient viewers across that parent remount remains a separate shell-lifecycle follow-up. Do not claim zoom/open-state preservation across that transition. Evidence: private assessment/image-resize-inspect.mjs.
+
+## Annotation chrome follows the task (2026-12-06)
 
 Owner asks to remove the duplicate inner close action and distinguish export from draft completion. The upstream OK glyph is replaced with a download icon, retaining its original export controller; the inner close button is removed. Khor's outer Cancel and Add to Draft remain the only task actions.
 
