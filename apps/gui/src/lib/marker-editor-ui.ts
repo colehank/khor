@@ -50,3 +50,18 @@ export async function commitMarkerEditor(editor:AnnotationEditor){
   panel.addEventListener('toggle',()=>resolve(),{once:true});panel.open=false;
  })));
 }
+
+/** The pinned markerjs3 3.10.0 exposes no attribution slot. Keep its original
+ * backlink/icon intact, temporarily laying that same node into our toolbar.
+ * Restore its native owner on cleanup, before any retained pane can reconnect.
+ * No license flags, package changes, positioning loop or duplicate logo. */
+export function seatMarkerAttribution(editor:AnnotationEditor,seat:HTMLElement){
+ const logo=(editor.markerArea as unknown as {_logoUI?:HTMLElement})._logoUI;
+ const parent=logo?.parentElement;if(!logo||!parent)return;
+ const next=logo.nextSibling,position=logo.style.position;
+ logo.style.position='static';seat.appendChild(logo);
+ return()=>{
+  logo.style.position=position;
+  if(next?.parentNode===parent)parent.insertBefore(logo,next);else parent.appendChild(logo);
+ };
+}

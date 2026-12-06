@@ -8,7 +8,17 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Simplified inline image actions (2026-12-07 latest)
+## Native attribution after More (2026-12-07 latest)
+
+Owner approves placing the marker.js attribution to the right of More and before Add to Draft. The narrow tool row now has that dedicated, unglazed attribution seat; its original left-side reservation is removed, restoring the tool group's common left inset. Presets scroll within the remaining width, and all bottom actions stay on one line, including320px. The real upstream icon/backlink is retained, with its URL/hover behaviour intact; no alternate logo or attribution suppression is used.
+
+Pinned markerjs3 3.10.0 has no public attribution slot. The existing SDK boundary therefore temporarily lays its actual _logoUI node into the seat with static positioning and restores its original parent/position during cleanup. The node remains the SDK's object, not a copied SVG or a package patch. This one-time layout handoff adds no observer, frame loop or license flags. Keep the dependency pin and review this small binding on SDK upgrades.
+
+Types and focused487px desktop plus390/320px touch checks pass: original backlink presence/click, position after More and before the primary action, aligned vertical centres, common left inset, one-row containment, zoom/height changes, clean cancellation/reopen without duplicate logos, restored SDK ownership, and draft handoff without browser errors. Snapshots are inspected. Evidence: private assessment/annotation-attribution-results.json and annotation-attribution-* screenshots. Live HMR and the authorized relay update this revision; broad/native matrices remain deferred.
+
+The existing390px full-tool flow also passes26 choices, native pinch, editable draft reopening and explicit Send, including the versioned attribution-location assertion. Evidence: private assessment/annotation-attribution-handoff.json.
+
+## Simplified inline image actions (2026-12-07)
 
 Owner removes the image viewer's Open in File View action and asks whether the marker.js icon can be removed. Inline AgentResource images now supply only their close callback to ImagePreview; Annotate/Save/Zoom remain in the common viewer, with no file-view bridge button. Other resource/file navigation is unchanged. Direct types and focused390/1200px open/actions/close checks pass.
 

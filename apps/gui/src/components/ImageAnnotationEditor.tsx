@@ -1,4 +1,4 @@
-import {useContext,useEffect,useRef,useState,type CSSProperties,type KeyboardEvent as ReactKeyboardEvent} from 'react';
+import {useContext,useEffect,useLayoutEffect,useRef,useState,type CSSProperties,type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import {AnnotationEditor} from '@markerjs/markerjs-ui';
 import {Renderer,TextMarkerEditor,type MarkerArea} from '@markerjs/markerjs3';
 import {Dialog,TaskOverlay,DialogHeader,DialogTitle,DialogBody,TaskActions,DialogContent,DialogFooter} from '@/components/ui/dialog';
@@ -9,7 +9,7 @@ import {ImageAnnotationSource,useImageAnnotationTarget,annotationTarget,type Ann
 import {type ImageAnnotation} from '@/lib/image-annotations';
 import {saveResource} from '@/lib/resource-download';
 import {stageImageAnnotation} from '@/lib/annotation-draft';
-import {adaptMarkerEditor,commitMarkerEditor} from '@/lib/marker-editor-ui';
+import {adaptMarkerEditor,commitMarkerEditor,seatMarkerAttribution} from '@/lib/marker-editor-ui';
 import type {MarkerControls} from '@/lib/marker-controls';
 import {ImageAnnotationControls} from '@/components/ImageAnnotationControls';
 type SaveIntent='stage'|'download';
@@ -21,6 +21,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
  const [ready,setReady]=useState(false),[dirty,setDirty]=useState(false);
  const [surface,setSurface]=useState({ratio:1,chrome:0});
  const [controls,setControls]=useState<MarkerControls|null>(null);
+ const [attributionSeat,setAttributionSeat]=useState<HTMLSpanElement|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[targetsError,setTargetsError]=useState(''),[targetAttempt,setTargetAttempt]=useState(0);
  const alive=useRef(true),lock=useRef(false),download=useRef<AbortController|null>(null);
  const actions=useRef<{save:(intent:SaveIntent)=>Promise<void>}>({save:async()=>{}});
@@ -58,6 +59,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
   const detach=adaptMarkerEditor(ui,inline?setControls:undefined);
   return()=>{cancelAnimationFrame(measure);detach();host.removeEventListener('pointerdown',ownGesture);host.removeEventListener('touchstart',ownGesture);area.removeEventListener('areashow',show);area.removeEventListener('areastatechange',update);ui.removeEventListener('editorsave',exportImage);img.onerror=null;ui.remove();areaRef.current=null;uiRef.current=null;};
  },[host,source,existing,inline]);
+ useLayoutEffect(()=>{if(inline&&ready&&attributionSeat&&uiRef.current)return seatMarkerAttribution(uiRef.current,attributionSeat);},[inline,ready,attributionSeat]);
  useEffect(()=>{if(inline&&ready)uiRef.current?.focus({preventScroll:true});},[inline,ready]);
  // Retained session panes move their DOM host when hidden. Disconnect the SDK
  // before asking that owner to close: its connectedCallback rebuilds on a move.
@@ -101,7 +103,7 @@ export default function ImageAnnotationEditor({source,name,existing,onClose,onSt
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
    </DialogBody>
    {inline?<>
-    <ImageAnnotationControls controls={controls} busy={busy} ready={ready} cancel={close} stage={stageButton}/>
+    <ImageAnnotationControls controls={controls} busy={busy} ready={ready} cancel={close} stage={stageButton} attributionSeat={setAttributionSeat}/>
     {taskChrome&&<TaskActions customChrome busy={busy} cancel={cancelButton}/>}
    </>:<TaskActions busy={busy} cancel={cancelButton} primary={stageButton}/>}
  </>;

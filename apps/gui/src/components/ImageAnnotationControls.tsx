@@ -14,7 +14,7 @@ function Control({control,disabled=false,command}:{control:MarkerControl;disable
 
 /** Top view/history actions and one bottom tool row over the same canvas. Commands delegate to upstream;
  * Glisse owns the shared materials, menus, focus and press feedback. */
-export function ImageAnnotationControls({controls,busy,ready,cancel,stage}:{controls:MarkerControls|null;busy:boolean;ready:boolean;cancel:()=>void;stage:ReactNode}){
+export function ImageAnnotationControls({controls,busy,ready,cancel,stage,attributionSeat}:{controls:MarkerControls|null;busy:boolean;ready:boolean;cancel:()=>void;stage:ReactNode;attributionSeat:(node:HTMLSpanElement|null)=>void}){
  const root=useRef<HTMLDivElement|null>(null);
  useEffect(()=>{
   const node=root.current;if(!node)return;const own=(event:Event)=>event.stopPropagation();
@@ -48,6 +48,7 @@ export function ImageAnnotationControls({controls,busy,ready,cancel,stage}:{cont
     </div></GlassCapsule>
     <ActionMenu label="更多标注工具" side="top" align="end" trigger={<GlassCircle data-annotation-more aria-label="更多标注工具" disabled={disabled} tip="更多标注工具"><IconMore/></GlassCircle>} items={items} contentProps={{'data-annotation-tool-menu':true}}/>
    </div>}
+   <span ref={attributionSeat} data-annotation-attribution/>
    <div data-annotation-finish>{stage}</div>
   </div>
  </div>;
