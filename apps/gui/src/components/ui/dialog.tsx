@@ -229,6 +229,8 @@ type TaskActionSlots = {
   primary?: TaskButton | false | null;
   /** Quiet document actions beside the title, before the task's close action. */
   headerTools?: React.ReactNode;
+  /** The task draws its own controls, retaining common dismissal/busy routing. */
+  customChrome?: boolean;
   tools?: React.ReactNode;
   /** Implicit dismissal leaves the task even when Back is a separate step. */
   dismissClosesTask?: boolean;
@@ -247,10 +249,10 @@ const TaskContext = React.createContext<TaskSlots | null>(null);
  * Only the common frame chooses where they are drawn. No label inspection. */
 function TaskActions(props: TaskActionSlots) {
   const slots = React.useContext(TaskContext);
-  const {cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy} = props;
+  const {cancel, back, close, primary, headerTools, customChrome, tools, dismissClosesTask, dirty, busy} = props;
   React.useLayoutEffect(() => {
-    slots?.actions({cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy});
-  }, [slots, cancel, back, close, primary, headerTools, tools, dismissClosesTask, dirty, busy]);
+    slots?.actions({cancel, back, close, primary, headerTools, customChrome, tools, dismissClosesTask, dirty, busy});
+  }, [slots, cancel, back, close, primary, headerTools, customChrome, tools, dismissClosesTask, dirty, busy]);
   React.useLayoutEffect(() => () => slots?.actions(null), [slots]);
   return null;
 }
@@ -292,7 +294,7 @@ function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof Dialog
   const dialog = useDialog();
   const leading = source ?? <Button onClick={() => dialog.change(false)}>{gui.close}</Button>;
   const ActionGroup=props.presentation === 'fullscreen' ? Glass : 'div';
-  const action = <ActionGroup {...(props.presentation === 'fullscreen' ? {'data-image-lightbox-actions':'','data-khor-glisse':'control-group'} : {})} className={cn("flex items-center gap-in",props.presentation === 'fullscreen' && 'h-glass-btn rounded-full px-glass-pad')}>
+  const action = actions?.customChrome?<div style={{display:'none'}} data-task-action="leading">{leading}</div>:<ActionGroup {...(props.presentation === 'fullscreen' ? {'data-image-lightbox-actions':'','data-khor-glisse':'control-group'} : {})} className={cn("flex items-center gap-in",props.presentation === 'fullscreen' && 'h-glass-btn rounded-full px-glass-pad')}>
     {actions?.headerTools && <div data-task-action="tools" className="flex items-center">{actions.headerTools}</div>}
     <div data-task-action="leading" data-task-role={role}>
       {React.cloneElement(leading, {

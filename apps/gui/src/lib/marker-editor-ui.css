@@ -21,3 +21,15 @@
 .dropdown-content{background:var(--annotation-popover);color:var(--annotation-on-popover);border:var(--hair) solid var(--annotation-border);box-shadow:var(--shadow-float)}
 .fieldset-label{color:var(--annotation-secondary)}
 .input,.textarea,.select{background:var(--annotation-background);color:var(--annotation-ink);border-color:var(--annotation-border);box-shadow:none}
+
+/* The narrow scene presents the same commands through Khor's glass dock.
+   Native property editors remain here, with their existing apply/toggle flow. */
+:host([data-annotation-floating]) #mainContainer{display:block;position:relative}
+:host([data-annotation-floating]) #toolbarContainer{display:none}
+:host([data-annotation-floating]) #markerAreaContainer{position:absolute;inset:0 0 var(--annotation-dock-floor) 0}
+:host([data-annotation-floating]) #toolboxContainer{position:absolute;inset-inline:var(--gap-base);bottom:var(--annotation-properties-bottom);z-index:2;pointer-events:none}
+:host([data-annotation-floating]) #toolboxContainer>div{justify-content:center;padding:0}
+:host([data-annotation-floating]) #toolboxContainer>div>div:first-child,
+:host([data-annotation-floating]) #toolboxContainer>div>div:last-child{display:none}
+:host([data-annotation-floating]) #toolboxContainer>div>div:nth-child(2){pointer-events:auto;padding:var(--gap-xxs);background:var(--annotation-popover);border-radius:var(--annotation-menu-radius);box-shadow:var(--shadow-float)}
+:host([data-annotation-floating]) #toolboxContainer>div>div:nth-child(2):not(:has(>details:not(.hidden))){display:none}

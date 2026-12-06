@@ -2,6 +2,7 @@
 import type {AnnotationEditor} from '@markerjs/markerjs-ui';
 import {IMAGE_DOWNLOAD_PATH} from '@/components/icons';
 import editorStyles from './marker-editor-ui.css?inline';
+import {watchMarkerControls,type MarkerControls} from './marker-controls';
 const labels:Record<string,string>={
  Font:'字体',Stroke:'边线',Fill:'填充',Select:'选择',Delete:'删除标记',OK:'下载图片',Close:'关闭',Undo:'撤销',Redo:'重做','Zoom In':'放大','Zoom Out':'缩小','Zoom Reset':'适合图片','Zoom to Fit':'适合图片',
  'Basic shapes':'基础形状',Rectangle:'矩形','Cover (filled rectangle)':'实心矩形',Highlight:'高亮',Ellipse:'椭圆','Ellipse (filled)':'实心椭圆',
@@ -10,7 +11,7 @@ const labels:Record<string,string>={
  Smiley:'笑脸','Disappointed face':'失望','Crying face':'哭脸','Angry face':'生气','Exclamation mark':'感叹号','Question mark':'问号','Check mark':'对勾','Cross mark':'叉号',Heart:'爱心','Thumbs up':'赞','Thumbs down':'踩',
  'Stroke color':'边线颜色','Fill color':'填充颜色','Stroke width':'线宽','Stroke style':'线型','Font family':'字体','Font size':'字号','Font style':'字形','Text color':'文字颜色',Opacity:'不透明度',Notes:'备注', 'Arrow type':'箭头样式',
 };
-export function adaptMarkerEditor(editor:AnnotationEditor){
+export function adaptMarkerEditor(editor:AnnotationEditor,onControls?:(value:MarkerControls)=>void){
  const root=editor.shadowRoot!;
  // The pinned upstream UI has an open shadow root but no action-icon or
  // stylesheet slots. Keep its controllers/layout, and adapt only this boundary.
@@ -30,12 +31,13 @@ export function adaptMarkerEditor(editor:AnnotationEditor){
   for(const summary of root.querySelectorAll('summary'))if(!summary.hasAttribute('aria-label'))summary.setAttribute('aria-label',`${summary.parentElement?.parentElement?.getAttribute('aria-label')??'标记属性'}选项`);
  };
  const observer=new MutationObserver(translate);translate();observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label']});
+ const stopControls=onControls?watchMarkerControls(editor,label=>labels[label]??label,onControls):undefined;
  const theme=()=>{const scheme=getComputedStyle(editor).colorScheme;const next=scheme==='dark'||document.documentElement.classList.contains('dark')?'dark':'light';if(editor.theme!==next)editor.theme=next;};
  const appearance=new MutationObserver(theme);theme();appearance.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']});
  // Upstream's tool selectors are div[role=button]; supply their native keyboard equivalent.
  const key=(event:Event)=>{const e=event as KeyboardEvent,node=e.target instanceof Element?e.target.closest<HTMLElement>('div[role=button]'):null;if(node&&(e.key==='Enter'||e.key===' ')){e.preventDefault();node.click();}};
  root.addEventListener('keydown',key);
- return()=>{observer.disconnect();appearance.disconnect();root.removeEventListener('keydown',key);style.remove();};
+ return()=>{stopControls?.();observer.disconnect();appearance.disconnect();root.removeEventListener('keydown',key);style.remove();};
 }
 
 /** Upstream property panels apply their inputs on the native details toggle.

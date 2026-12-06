@@ -6,6 +6,11 @@ const toolNames=['矩形','实心矩形','高亮','椭圆','实心椭圆','箭�
 const widget=page=>page.locator('mjsui-annotation-editor');
 const state=page=>widget(page).evaluate(editor=>editor.markerArea.getState());
 async function selectTool(page,name){
+ if(await page.locator('[data-annotation-controls]').count()){
+  const quick=page.locator('[data-annotation-controls]').getByRole('button',{name,exact:true});
+  if(await quick.count()){await quick.click();return;}
+  await page.locator('[data-annotation-more]').click();await page.locator(`[data-annotation-tool-menu] [data-annotation-tool="${name}"]`).click();await page.locator('[data-annotation-tool-menu]').waitFor({state:'hidden'});return;
+ }
  const editor=widget(page),buttons=editor.getByRole('button',{name,exact:true});
  for(const button of await buttons.all())if(await button.isVisible()){await button.click();return;}
  for(const menu of await editor.locator('details').all())if(await menu.isVisible()&&await menu.locator(`button[aria-label="${name}"]`).count()){
@@ -54,8 +59,8 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   evidence.tools=toolNames.length;
   await draw(page);const initial=await state(page);assert.equal(initial.markers.length,1);
   const arrow=initial.markers[0];assert(Math.abs(arrow.x1-initial.width*.3)<2&&Math.abs(arrow.y1-initial.height*.35)<2&&Math.abs(arrow.x2-initial.width*.7)<2&&Math.abs(arrow.y2-initial.height*.65)<2,'Sheet gestures must not move the drawing coordinates');
-  await widget(page).getByRole('button',{name:'撤销',exact:true}).click();assert.equal((await state(page)).markers.length,0);
-  await widget(page).getByRole('button',{name:'重做',exact:true}).click();assert.equal((await state(page)).markers.length,1);
+  await page.getByRole('button',{name:'撤销',exact:true}).click();assert.equal((await state(page)).markers.length,0);
+  await page.getByRole('button',{name:'重做',exact:true}).click();assert.equal((await state(page)).markers.length,1);
   if(engine==='chromium'&&width<500){
    await selectTool(page,'选择');const area=page.locator('[data-annotation-canvas]'),before=await area.boundingBox(),zoom=await widget(page).evaluate(editor=>editor.markerArea.zoomLevel),cdp=await context.newCDPSession(page);
    const y=before.y+before.height/2,cx=before.x+before.width/2;
