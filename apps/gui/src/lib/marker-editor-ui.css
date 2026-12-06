@@ -26,7 +26,7 @@
    Native property editors remain here, with their existing apply/toggle flow. */
 :host([data-annotation-floating]) #mainContainer{display:block;position:relative}
 :host([data-annotation-floating]) #toolbarContainer{display:none}
-:host([data-annotation-floating]) #markerAreaContainer{position:absolute;inset:0 0 var(--annotation-dock-floor) 0}
+:host([data-annotation-floating]) #markerAreaContainer{position:absolute;inset:0}
 :host([data-annotation-floating]) #toolboxContainer{position:absolute;inset-inline:var(--gap-base);bottom:var(--annotation-properties-bottom);z-index:2;pointer-events:none}
 :host([data-annotation-floating]) #toolboxContainer>div{justify-content:center;padding:0}
 :host([data-annotation-floating]) #toolboxContainer>div>div:first-child,

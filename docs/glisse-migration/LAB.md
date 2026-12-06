@@ -64,6 +64,8 @@ Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a 
 
 窄屏标注原位使用浮动操作：左上取消，顶部中间缩放，右上撤销／重做／保存；底部一行放左侧选择／删除及常用工具、更多和右侧加入草稿。「更多」保留完整26种标记，属性面板仍由原编辑器提供。空间不足时常用组内部横滚，顶部缩放可移到顶部第二行；宽屏仍使用原版工具栏。
 
+看图／标注浮动控件现在明确恢复全局均衡玻璃，透明全屏任务不再触发面板内控件的减淡／无模糊样式。标注画布延伸到工具栏背后；放大图片可检查底部是否连续。Notes 入口已移除，说明写入图内文字或会话正文。
+
 `LAB_CHECKS=image-annotation node dev/lab/check-app.mjs` runs the targeted full-tool/document/draft flow. During rapid iteration do not run the broad UI/native matrices unless the owner requests batch acceptance. Annotation documents are local IndexedDB data; attachment drafts keep their existing in-memory lifecycle. A browser refresh can reopen the saved editable image annotation, but does not restore unsent file objects.
 
 标注交接跟进：点击「加入草稿」现在直接关闭原图预览并回到接收会话；原图的入口恢复「标注」，已编辑版本从草稿附件继续打开。同一原图可以生成互不覆盖的标注副本。`LAB_CHECKS=annotation-transfer` 检查这条交接行为。

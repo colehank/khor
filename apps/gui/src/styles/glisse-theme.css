@@ -36,6 +36,16 @@
 .lg-button[data-khor-button][data-variant=filled]{color:var(--on-brand)}
 .lg-button[data-glass-circle]{--lg-control-size:var(--glass-btn);--lg-field-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur);height:var(--glass-btn);width:var(--glass-btn);padding:0;flex:none}
 .lg-button[data-glass-circle][data-size-context=head]{height:var(--head-ctl);width:var(--head-ctl)}
+/* A fullscreen image task has a clear card, so these controls stand over the
+   image itself. Glisse's generic glass-in-glass treatment would remove frost
+   merely because that native modal card still owns an SDK glass class. */
+[data-image-floating-controls]{--lg-glass:var(--glass-control-medium-fill);--lg-within:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur)}
+/* Leave reduced transparency / contrast presentation to the SDK. */
+@media not (prefers-reduced-transparency:reduce){
+ @media not (prefers-contrast:more){
+  :is([data-image-floating-controls].lg-glass,[data-image-floating-controls] [data-glass-capsule].lg-glass,[data-image-floating-controls] [data-glass-circle].lg-glass)[data-within]{-webkit-backdrop-filter:blur(var(--glass-control-medium-blur));backdrop-filter:blur(var(--glass-control-medium-blur))}
+ }
+}
 .lg-button[data-khor-button],.lg-button[data-glass-circle],.khor-glisse-menu>.lg-button,[data-landing-strip] .lg-tab,[data-float-nav] .lg-tab{cursor:default}
 [data-glass-circle]>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
 .khor-glass-item{height:var(--glass-item-h);width:var(--glass-item-w);padding:0;color:var(--foreground)}

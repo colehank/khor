@@ -59,6 +59,11 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   await page.locator('[data-image-annotate]:visible').click();await ready(page);
   assert.equal(await widget(page).getByRole('button',{name:/^(关闭|Close|OK)$/}).count(),0,'Only Khor owns cancel/completion; the inner action is export');
   assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');
+  assert.equal(await widget(page).locator('summary[aria-label="备注"],summary[aria-label="Notes"]').count(),0,'Hidden notes are not an image/AI input');
+  if(width<760){
+   assert(await widget(page).evaluate(editor=>Math.abs(editor.markerArea.getBoundingClientRect().bottom-editor.getBoundingClientRect().bottom)<1),'Canvas continues behind the floating bottom controls');
+   assert(await page.locator('[data-annotation-controls] [data-glass-capsule]').evaluateAll(nodes=>nodes.every(node=>getComputedStyle(node).backdropFilter===`blur(${getComputedStyle(node).getPropertyValue('--glass-control-medium-blur').trim()})`)),'Floating capsules retain the global glass blur inside a clear modal');
+  }
   for(const name of toolNames)assert(await widget(page).locator(`button[aria-label="${name}"]`).count()>0,'Full upstream palette includes '+name);
   evidence.tools=toolNames.length;
   await draw(page);const initial=await state(page);assert.equal(initial.markers.length,1);

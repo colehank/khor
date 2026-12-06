@@ -3192,14 +3192,16 @@
  * Panels and navigation lenses use ::after: their ::before belongs to SDK
  * frosting, hover lighting or selected-lens tint and must remain intact.
  * SegmentedControl's thumb and held lens retain their SDK selection paint;
- * a navigation rim would turn the filled segment into a TabBar outline. */
+ * a navigation rim would turn the filled segment into a TabBar outline.
+ * Image controls above a clear fullscreen card are standalone floaters, so
+ * their circles keep this same rim even when the SDK marks them within. */
 :root:not([data-lab-glass-edge="enhanced"]) :is(
   :is([data-khor-glisse], [data-session-glass-material]).lg-glass,
   .lg-glass:has(> [data-khor-glisse]),
   [data-khor-glisse] :is(.lg-tab-bar-glass, .lg-tab-lens,
     .lg-toolbar-group, .lg-menu-surface, .lg-sidebar-panel,
     .lg-sheet-panel, .lg-dialog-card, .lg-modal-card)
-):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"]))) {
+):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"], [data-image-floating-controls] [data-glass-circle]))) {
   --lg-rim-shine: 0;
   --khor-main-edge: var(--glass-rim);
   box-shadow: var(--glass-in), var(--glass-shadow);

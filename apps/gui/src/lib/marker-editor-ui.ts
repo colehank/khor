@@ -22,6 +22,8 @@ export function adaptMarkerEditor(editor:AnnotationEditor,onControls?:(value:Mar
   download.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IMAGE_DOWNLOAD_PATH}"/></svg>`;
  }
  root.querySelector('#toolbarContainer button[aria-label="Close"]')?.remove();
+ // Hidden per-marker metadata is not part of Khor's image/AI handoff.
+ root.querySelector('#toolboxContainer summary[aria-label="Notes"]')?.closest('details')?.remove();
  const translate=()=>{
   for(const node of root.querySelectorAll<HTMLElement>('[title],[aria-label]'))for(const attribute of ['title','aria-label']){
    const value=node.getAttribute(attribute),next=value&&labels[value];if(next)node.setAttribute(attribute,next);

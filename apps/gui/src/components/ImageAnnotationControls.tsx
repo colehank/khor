@@ -28,7 +28,7 @@ export function ImageAnnotationControls({controls,busy,ready,cancel,stage}:{cont
  }
  const presets=['箭头','矩形','文字','画笔'].flatMap(label=>controls?.tools.find(tool=>tool.label===label)??[]);
  const disabled=busy||!ready;
- return <div ref={root} data-annotation-controls className="annotation-controls">
+ return <div ref={root} data-annotation-controls data-image-floating-controls className="annotation-controls">
   <GlassCircle data-annotation-cancel aria-label="取消" tip="取消" disabled={busy} onClick={cancel}><IconClose/></GlassCircle>
   {controls&&<>
    <GlassCapsule data-annotation-history role="group" aria-label="撤销、重做与保存">

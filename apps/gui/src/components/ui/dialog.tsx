@@ -294,7 +294,7 @@ function TaskFrame({children, ...props}: Omit<React.ComponentProps<typeof Dialog
   const dialog = useDialog();
   const leading = source ?? <Button onClick={() => dialog.change(false)}>{gui.close}</Button>;
   const ActionGroup=props.presentation === 'fullscreen' ? Glass : 'div';
-  const action = actions?.customChrome?<div style={{display:'none'}} data-task-action="leading">{leading}</div>:<ActionGroup {...(props.presentation === 'fullscreen' ? {'data-image-lightbox-actions':'','data-khor-glisse':'control-group'} : {})} className={cn("flex items-center gap-in",props.presentation === 'fullscreen' && 'h-glass-btn rounded-full px-glass-pad')}>
+  const action = actions?.customChrome?<div style={{display:'none'}} data-task-action="leading">{leading}</div>:<ActionGroup {...(props.presentation === 'fullscreen' ? {'data-image-lightbox-actions':'','data-image-floating-controls':'','data-khor-glisse':'control-group'} : {})} className={cn("flex items-center gap-in",props.presentation === 'fullscreen' && 'h-glass-btn rounded-full px-glass-pad')}>
     {actions?.headerTools && <div data-task-action="tools" className="flex items-center">{actions.headerTools}</div>}
     <div data-task-action="leading" data-task-role={role}>
       {React.cloneElement(leading, {
