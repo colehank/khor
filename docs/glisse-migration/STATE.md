@@ -8,6 +8,12 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Terminal deck action material correction (2026-12-06)
+
+The owner identifies a second glass circle on the terminal pill's refresh action. TerminalPane now uses the existing quiet GlassItem when its lead control is inside a session deck, retaining GlassCircle only for the standalone wide toolbar. The same seat's upload-cancel state follows that rule. Both keep the original handlers, labels, tooltip and full glass-button hit geometry; the pill remains the sole optical backing.
+
+Direct types and a focused390px Chromium terminal check verify one outer pill, no reload glass surface,44px target/alignment, preserved terminal focus and an actual reattach on click. Existing dock acceptance now checks the material ownership; its full matrix remains deferred. Private evidence: `terminal-quiet-reload.json` and `terminal-quiet-reload.png`. HMR25000 remains current and local-only.
+
 ## Context-menu destructive ink correction (2026-12-06)
 
 Owner review found all row context actions red on secondary click and long press. RowMenu passed the correct destructive prop but also decorated every row with `data-destructive="false"` or `"true"`. Pinned Glisse1.0.2 uses an attribute-presence CSS selector, so the false string painted ordinary actions red too. Remove that redundant mark and let the SDK own destructive presence through its existing prop. No SDK patch or palette override is introduced; deletion remains destructive.

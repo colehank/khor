@@ -1301,6 +1301,9 @@ export function TerminalPane({
   const [stallSince, setStallSince] = useState(0);
   const rejoining = stall !== null;
   const inBar = useInBar();
+  // The deck already owns the glass; wide standalone verbs keep their surface.
+  const LeadControl = inBar ? GlassItem : GlassCircle;
+  const leadControlStyle = inBar ? {width:'var(--glass-btn)',height:'var(--glass-btn)'} : undefined;
   // **The drops that did not get there** (NOTICE-BRIEF): each stays on
   // the session's pill until 重试 or 取消, its failure in parts
   // (`failedNotice`). ⚠️ 墓碑: `dropWhy`, the backend's whole sentence in
@@ -3608,14 +3611,15 @@ export function TerminalPane({
         2026-10-07 12:50), as a page's reload is its stop while it loads. */}
     {active && dropNames !== null && (
     <BarSeat at="lead">
-      <GlassCircle
+      <LeadControl
         data-term-drop-stop
+        style={leadControlStyle}
         aria-label={gui.term_drop_stop}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => dropCancel.current()}
       >
         <IconClose />
-      </GlassCircle>
+      </LeadControl>
     </BarSeat>
     )}
     {/* **The pill's room is the notice's** (NOTICE-BRIEF): while
@@ -3623,15 +3627,16 @@ export function TerminalPane({
         立即重试 / 重试 are in the grown view — no reload beside it. */}
     {active && dropNames === null && !(inBar && (missed.length > 0 || rejoining)) && (
     <BarSeat at="lead">
-      <GlassCircle
+      <LeadControl
         data-term-reload
+        style={leadControlStyle}
         data-joining={joining || undefined}
         aria-label={gui.term_reload}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void reopenRef.current?.()}
       >
         <IconReload className={cn(joining && "animate-spin motion-reduce:animate-none")} />
-      </GlassCircle>
+      </LeadControl>
     </BarSeat>
     )}
     {/* **The join runs the pill's line** (UX-31): the slot under the pill
