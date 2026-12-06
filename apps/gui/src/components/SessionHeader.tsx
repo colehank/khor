@@ -20,7 +20,7 @@ export function SessionHeader({barRef,children,hidden,faces,active,onFocus,onOpe
       onTitle={onOpenContent} onOverview={onOverview} onNew={onNew}
       renderFace={face=><>
         <PillFace data-session-avatar aria-hidden="true"><TabAvatar f={face} bare="size-tab-face" seat="tab"/></PillFace>
-        <span data-session-header-title className="min-w-0 truncate text-title-md font-title">{face.label}</span>
+        <span data-session-header-title className="min-w-0 truncate text-headline font-title">{face.label}</span>
       </>}/>}
     </div>
     {children}
