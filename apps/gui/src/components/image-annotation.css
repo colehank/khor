@@ -1,7 +1,6 @@
 /* One editing task owns sizing; the SDK owns pixels, gestures and coordinates. */
-.image-annotation-dialog{display:flex;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;}
 .image-annotation-body{display:flex;flex:none;flex-direction:column;gap:var(--gap-in);min-height:0;overflow:hidden;container-type:inline-size;}
-.image-annotation-canvas{position:relative;flex:none;min-height:0;overflow:hidden;height:min(calc(100cqw / var(--annotation-ratio,1) + var(--annotation-chrome,0px)),calc(var(--app-h,100dvh) * .8 - var(--ctl-lg) - 2 * var(--gap-pane)));}
+.image-annotation-canvas{position:relative;flex:1;min-height:0;overflow:hidden;}
 /* Resolve aliases before entering the SDK shadow tree: its own --border and
    --radius-* tokens have different meanings from Khor's. */
 .image-annotation-area{display:block;width:100%;height:100%;touch-action:none;
@@ -13,18 +12,14 @@
  --annotation-properties-bottom:calc(var(--glass-btn) + 2 * var(--gap-row) + max(var(--page-inset),env(safe-area-inset-bottom)));
 }
 
-.image-annotation-dialog > [data-slot="dialog-body"]{flex:1;min-height:0;}
-
-/* Use the SDK panel width input; this editing surface needs room for the complete tool palette. */
-.lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-annotation]){--lg-modal-width:calc(1.5 * var(--measure));}
-
 /* A preview modal fits its image; full-page file readers keep their own viewport. */
 .image-preview-surface[data-image-fit]{container-type:inline-size;flex:none}
 .image-preview-surface[data-image-fit]>[data-image-viewport]{flex:none;height:min(calc(100cqw / var(--image-preview-ratio,1)),calc(var(--app-h,100dvh) * .65))}
 .image-annotation-inplace{position:relative;display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;min-width:0;overflow:hidden;container:annotation/inline-size}
 .image-annotation-inplace>.image-annotation-body{flex:1}
-.image-annotation-inplace [data-annotation-target]{margin:calc(var(--glass-btn) + var(--gap-row) + max(var(--page-inset),env(safe-area-inset-top))) var(--page-inset) 0}
-.image-annotation-inplace .image-annotation-canvas{flex:1;height:auto}
+.image-annotation-inplace[data-annotation-floating] [data-annotation-target]{margin:calc(var(--glass-btn) + var(--gap-row) + max(var(--page-inset),env(safe-area-inset-top))) var(--page-inset) 0}
+/* A fitted reader keeps the same modal owner while its editor includes the SDK toolbars. */
+.image-preview-surface[data-image-fit] .image-annotation-canvas{flex:none;height:min(calc(100cqw / var(--annotation-ratio,1) + var(--annotation-chrome,0px)),calc(var(--app-h,100dvh) * .8 - var(--ctl-lg) - 2 * var(--gap-pane)))}
 .image-preview-dialog [data-slot="dialog-header"]:empty{display:none}
 .lg-modal-card:has(> .lg-modal-scroll > .lg-modal-body > [data-image-resource-preview]){--lg-modal-width:calc(1.5 * var(--measure))}
 
@@ -83,5 +78,5 @@
  [data-annotation-bottom]{grid-area:4/1/5/-1}
  [data-annotation-bottom]{gap:var(--gap-in)}
  [data-annotation-tool-row]{--annotation-tool-gap:var(--gap-xxs)}
- .image-annotation-inplace [data-annotation-target]{margin-top:calc(2 * (var(--glass-btn) + var(--gap-row)) + max(var(--page-inset),env(safe-area-inset-top)))}
+ .image-annotation-inplace[data-annotation-floating] [data-annotation-target]{margin-top:calc(2 * (var(--glass-btn) + var(--gap-row)) + max(var(--page-inset),env(safe-area-inset-top)))}
 }

@@ -8,7 +8,15 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Provisional attribution inside More (2026-12-07 latest)
+## In-place annotation at every width (2026-12-07 latest)
+
+Owner identifies that wide annotation still opens another modal above the original image. Both widths now switch the shared ImagePreview into an in-place editor under the same viewer/file-page owner. The read image stays mounted, hidden and inert, retaining its pan/zoom for cancellation; preview actions yield to edit actions. The wide SDK palette/history remains intact, including attribution after Undo/Redo, while narrow editing keeps the floating controls and More footer. Window width determines tool layout, never an extra editor dialog.
+
+The independent wide editor Modal path is removed. The existing fitted reader includes the measured SDK toolbar heights while editing; full-page file readers use their available content area and provide local Cancel/Add to Draft when no task frame owns actions. Dirty cancellation retains its confirmation dialog. Draft handoff, explicit-send ownership and release-before-close SDK cleanup remain unchanged.
+
+Direct types and focused Chromium1200/390 checks pass: same native dialog owner/count, hidden/inert reading surface, usable canvas, action replacement and clean Cancel/focus return. The existing full-tool/document flow passes both widths, plus workspace and session-source handoff. A scoped Cancel/Escape/dirty-continue check preserves reading zoom at1.25× desktop and2× touch without page errors. Evidence: private assessment/image-preview-layout.json, image-inline-handoff-results.json and image-inplace-all-widths-results.json; the wide edit screenshot is inspected. Live HMR and the authorized relay follow this feature tree. Full/native matrices remain deferred.
+
+## Provisional attribution inside More (2026-12-07)
 
 Owner explicitly requests moving the attribution into More now and will confirm the attribution arrangement with marker.js later. This is the requested interim feature/Lab presentation, with author confirmation still pending; do not represent this layout as confirmed licence approval. The bottom row no longer displays a standalone marker icon. The original SDK backlink/icon now appears with a marker.js caption in a separate footer row at the end of the full tool menu.
 

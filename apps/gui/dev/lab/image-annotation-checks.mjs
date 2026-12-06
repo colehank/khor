@@ -51,11 +51,19 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
    assert.equal(await page.locator('[data-composer-attachment-preview]').count(),0,'Saving an original never creates a draft');
   }
   const openLayers=await page.locator('dialog[open]').count();
+  const viewerOwner=await preview.evaluateHandle(node=>node.closest('dialog'));
   await page.getByRole('button',{name:'标注',exact:true}).click();await ready(page);
-  assert.equal(await page.locator('[data-image-annotation]').getAttribute('data-overlay-presentation'),width<760?'inline':'modal');
-  if(width<760)assert.equal(await page.locator('dialog[open]').count(),openLayers,'Narrow annotation edits in place without adding a modal');
+  const editor=page.locator('[data-image-annotation]');
+  assert.equal(await editor.getAttribute('data-overlay-presentation'),'inline');
+  assert.equal(await page.locator('dialog[open]').count(),openLayers,'All widths edit in the existing viewer without adding a modal');
+  assert(await editor.evaluate((node,owner)=>node.closest('dialog')===owner,viewerOwner),'Editing retains the original viewer owner');
+  assert(await page.locator('[data-image-viewport]').evaluate(node=>node.inert&&getComputedStyle(node).visibility==='hidden'),'The reading surface is hidden and cannot receive input during editing');
+  const canvas=await page.locator('[data-annotation-canvas]').boundingBox();assert(canvas.width>width/2&&canvas.height>200,'The editor has usable canvas space inside the existing viewer');
+  assert.equal(await page.locator('[data-image-preview-tools]:visible').count(),0,'Preview tools give way to editing tools');
   await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
   await page.locator('[data-image-annotate]:visible').waitFor();assert.equal(await page.getByRole('button',{name:'放弃修改',exact:true}).count(),0,'Initialization is not an unsaved edit');
+  assert(await page.locator('[data-image-viewport]').isVisible(),'Cancel returns to the original preview');
+  assert(await page.locator('[data-image-annotate]:visible').evaluate(node=>node===document.activeElement),'Cancel restores focus to the annotation entry');
   await page.locator('[data-image-annotate]:visible').click();await ready(page);
   assert.equal(await widget(page).getByRole('button',{name:/^(关闭|Close|OK)$/}).count(),0,'Only Khor owns cancel/completion; the inner action is export');
   assert.equal(await widget(page).locator('[data-annotation-download]').getAttribute('aria-label'),'下载图片');

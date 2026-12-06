@@ -62,6 +62,8 @@
 
 Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a writable isolated composer. Open the image, choose 标注, use the upstream tool palette, then choose 加入草稿 or the upstream export tool. Message text belongs in the conversation composer. `scene=workspaces&data=fixture` exercises the shared file renderer; image annotations there choose a conversation before staging. The public authorized entry accepts the same scene/data parameters. Fixture mode is for the writable demonstration; the normal profile continues to use real machine/quota reads and read-only snapshots.
 
+宽窄屏均在当前查看器／文件页内切换编辑，不再叠加编辑弹窗或在背后留下可见原图。先缩放／平移再标注，取消后应回到同一预览位置；真正有修改才确认放弃。宽屏的原预览 Modal 会为工具栏调整高度，全页文件编辑仍在自己的内容区；加入草稿继续关闭源预览并交接会话。
+
 窄屏标注原位使用浮动操作：左上取消，顶部中间缩放，右上撤销／重做／保存；底部一行放左侧选择／删除及常用工具、更多和右侧加入草稿。「更多」保留完整26种标记，属性面板仍由原编辑器提供。空间不足时常用组内部横滚，顶部缩放可移到顶部第二行；宽屏仍使用原版工具栏。
 
 看图／标注浮动控件现在明确恢复全局均衡玻璃，透明全屏任务不再触发面板内控件的减淡／无模糊样式。标注画布延伸到工具栏背后；放大图片可检查底部是否连续。Notes 入口已移除，说明写入图内文字或会话正文。
