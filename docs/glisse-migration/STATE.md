@@ -8,7 +8,13 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Annotation glass and continuous canvas, Notes removed (2026-12-07 latest)
+## Simplified inline image actions (2026-12-07 latest)
+
+Owner removes the image viewer's Open in File View action and asks whether the marker.js icon can be removed. Inline AgentResource images now supply only their close callback to ImagePreview; Annotate/Save/Zoom remain in the common viewer, with no file-view bridge button. Other resource/file navigation is unchanged. Direct types and focused390/1200px open/actions/close checks pass.
+
+The SDK branding remains. The shipped Linkware licence requires the runtime backlink or equivalent prominent public attribution; an alternative commercial licence removes that clause. No commercial key has been supplied and no substitute public attribution was selected. This is a licensing-dependent answer to the icon question, not a package/branding patch. The current licence wording is also published at https://markerjs.com/license/linkware.
+
+## Annotation glass and continuous canvas, Notes removed (2026-12-07)
 
 Owner removes Notes and flags transparent-looking image controls plus the separate dark footer after zooming. The actual fullscreen editor reproduces two causes: Glisse marks these floaters data-within because the clear native Modal card still has an SDK glass class, suppressing backdrop blur and using the faint within tint; capsule blur also inherits0 from that clear card. The previous drawing reservation additionally ends the SDK canvas80px before the view bottom.
 
