@@ -43,6 +43,7 @@ import {ImageAnnotationSource} from '@/components/ImageAnnotationTarget';
 import {deviceAttachments,pathAttachment,prepareAttachments,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
+import {IconPlus} from '@/components/icons';
 import { PathCut } from "@/components/PathCut";
 import { PathField } from "@/components/PathField";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -54,6 +55,7 @@ import { cn } from "@/lib/utils";
 import { sizeWord } from "@/views/FilesPane";
 import { defaultFaceOf, FileView, kindOf } from "@/views/FileView";
 import { useShowFile } from "@/views/linkHome";
+import '@/components/content-overlay.css';
 
 /** One file going along with the line being written. */
 export type Pending = import('@/lib/composer-files').PendingFile;
@@ -148,9 +150,9 @@ export function usePendingFiles(upload: {
 }
 
 /** Keep the writing surface compact while the draft owns its files. */
-export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=false,documents=[],onRemoveDocument,destination}:{
+export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=false,documents=[],onRemoveDocument,destination,onAdd}:{
  items:Pending[];onRemove:(key:string)=>void;machine:string;here:boolean;onRetry?:(key:string)=>void;busy?:boolean;
- documents?:[string,string][];onRemoveDocument?:(index:number)=>void;destination?:ReactNode;
+ documents?:[string,string][];onRemoveDocument?:(index:number)=>void;destination?:ReactNode;onAdd?:()=>void;
 }){
  const [looking,setLooking]=useState<string|Attachment|null>(null);
  const count=items.length+documents.length;
@@ -160,15 +162,18 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
  const chosenEntry=typeof looking==='object'?looking:chosen?.source??(chosen?.path?pathAttachment(chosen.path,here?null:machine,machine):null);
  return <>
   <AttachmentDisclosure kind="composer" count={count} covers={covers} failed={items.some(item=>item.error)}
-   regions={()=>[looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null]}>
+   regions={()=>[looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null]}>{close=><>
    <ul data-composer-attachment-list data-attachment-disclosure-list aria-label="已选附件">
     {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:item.reference?`${item.source?.shown??machine} · 引用原文件`:item.source?.shown}}
      disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)} onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
     {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`} item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
      onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:'text/plain'})],false,gui.machine_here)[0])} onRemove={()=>onRemoveDocument?.(index)}/>)}
+    {onAdd&&<li data-attachment-row><button type="button" data-attachment-add disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{close();onAdd();}} className="flex w-full items-center gap-row rounded-md px-in py-in text-left text-body">
+     <span data-attachment-art className="grid place-items-center"><IconPlus className="size-icon-mark"/></span><span>继续添加</span>
+    </button></li>}
    </ul>
    <div data-attachment-save-location>{items.length>0&&destination?destination:<span className="flex items-center gap-in py-in text-callout"><span className="text-muted-foreground">发送到</span>{items.length?'会话所在机器':'当前对话'}</span>}</div>
-  </AttachmentDisclosure>
+  </>}</AttachmentDisclosure>
   <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/></ImageAnnotationSource.Provider>
  </>;
 }
@@ -393,6 +398,7 @@ export function FilePreview({
     <Dialog open={path !== null} onOpenChange={(o) => !o && onClose()}>
       <TaskOverlay
         data-file-preview={path ?? undefined}
+        data-content-reader-overlay={kind !== 'image' && kind !== 'svg' || undefined}
         // Images use a narrow full-screen viewer or a wide modal. Other
         // files retain the responsive task's Sheet/Modal presentation.
         purpose="preview"

@@ -2348,6 +2348,7 @@ export function ChatView({
             <Composer stacked
               floating={returnToBottom}
               attachmentPreview={<ComposerAttachments key={id} items={files.items} documents={docs}
+                onAdd={canAttach&&!awaitingConfirmation&&!files.busy ? attachmentPanel.show : undefined}
                 onRemoveDocument={index=>setDocs(now=>now.filter((_, i)=>i!==index))}
                 onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}}
                 onRetry={key=>{files.retry(key);setControlError(null);}}

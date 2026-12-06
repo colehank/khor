@@ -50,7 +50,7 @@ function moveAttachmentCovers(button: HTMLElement, details: HTMLElement, opening
 /** One attachment pile and disclosure for drafts and sent messages. */
 export function AttachmentDisclosure({kind,count,covers,failed=false,regions,children}:{
  kind:'composer'|'message';count:number;covers:AttachmentCoverData[];failed?:boolean;
- regions?:()=>Array<HTMLElement|null>;children:ReactNode;
+ regions?:()=>Array<HTMLElement|null>;children:ReactNode|((close:()=>void)=>ReactNode);
 }){
  const [open,setOpen]=useState<boolean|null>(null),[retained,setRetained]=useState(false);
  const composer=kind==='composer';
@@ -103,7 +103,7 @@ export function AttachmentDisclosure({kind,count,covers,failed=false,regions,chi
    data-composer-attachment-details={composer||undefined} data-message-attachment-details={!composer||undefined}
    data-expanded={open||undefined} className="absolute z-10 rounded-xl text-popover-foreground" inert={!open}
    onKeyDown={event=>{if(event.key!=='Escape'||event.defaultPrevented||!event.currentTarget.contains(event.target as Node))return;event.stopPropagation();setOpen(false);trigger.current?.focus({preventScroll:true});}}>
-   {open!==null&&children}
+   {open!==null&&(typeof children==='function'?children(()=>setOpen(false)):children)}
   </GlassSurface>;
  return <>
   <button ref={trigger} type="button" data-attachment-preview data-composer-attachment-preview={composer||undefined}

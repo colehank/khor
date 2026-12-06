@@ -8,7 +8,19 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## In-place annotation at every width (2026-12-07 latest)
+## Session reader bounds, Office workers, and Continue adding (2026-12-07 latest)
+
+Owner reports continuously shrinking scroll thumbs for short text files in draft/session previews and no Office previews. Both are reproduced. A four-line draft grows from4361px to10192px within2s: the migrated Modal body supplies only intrinsic content sizing, so CodeMirror scrollPastEnd feeds its padding back into the next height measurement. ContentOverlay and non-image FilePreview now opt into the same bounded reader viewport; the nested file page owns scrolling and the outer SDK body does not. Content-sized forms and the image-fitting discussion remain separate.
+
+Office has a distinct Lab-only loading failure: URL-loaded render workers resolve through the shared dependency symlink into khor-history-deferred-layout and are denied403 by Vite. The development allowlist now includes only the real @silurus/ooxml dist directory alongside the normal workspace root. No worker/package patch, unrestricted filesystem serving or product file-conversion fallback is introduced. Real docx/pptx/xlsx fixtures render again in the live source preview.
+
+GUI and Khor draft disclosures now append Continue adding after the file list. The disclosure closes first, then invokes the same callback as the composer plus; existing files/text/destination remain. Mouse-down keeps the writing focus, matching the plus. Sent attachments retain their read-only disclosure.
+
+Focused1200/390px Chromium checks pass: fixed four-line scroll metrics across repeated samples, shorter windows and reopening; Continue adding transfers into the original picker without losing the draft; all three Office formats become ready with visible canvases and no worker errors. Evidence: private assessment/session-file-preview-results.json and session-file-preview-chromium-* screenshots. The Word screenshot is inspected. The targeted runner is LAB_CHECKS=session-file-preview; no full/native build is performed. Media viewer unification and single-image frame proportions are under discussion, not silently changed by this repair.
+
+Direct types and diff checks pass. The existing sent-attachment flow at1200px also passes GUI and Khor: Continue adding preserves both files, explicit fixture Send retains source ownership, and the sent file's scroll height stays stable. Evidence: private assessment/session-sent-preview-results.json. Writable checks now explicitly select data=fixture and assert the profile so the live read-only data mode cannot be mistaken for a writable test environment.
+
+## In-place annotation at every width (2026-12-07)
 
 Owner identifies that wide annotation still opens another modal above the original image. Both widths now switch the shared ImagePreview into an in-place editor under the same viewer/file-page owner. The read image stays mounted, hidden and inert, retaining its pan/zoom for cancellation; preview actions yield to edit actions. The wide SDK palette/history remains intact, including attribution after Undo/Redo, while narrow editing keeps the floating controls and More footer. Window width determines tool layout, never an extra editor dialog.
 

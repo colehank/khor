@@ -1,6 +1,6 @@
 import path from "node:path";
-import { readFileSync, readdirSync } from "node:fs";
-import { defineConfig, mergeConfig, type Plugin } from "vite";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { defineConfig, mergeConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -115,7 +115,13 @@ export const sharedConfig = defineConfig({
     "@": path.resolve(import.meta.dirname, "src"),
     "@office-parser": path.resolve(import.meta.dirname, "node_modules/@silurus/ooxml/dist"),
   } },
-  server: { port: 1430, strictPort: true },
+  server: { port: 1430, strictPort: true, fs: {allow: [
+    searchForWorkspaceRoot(import.meta.dirname),
+    // Source-only worktrees can share dependencies through symlinks. Vite
+    // resolves the Office modules but their URL-loaded workers need the
+    // same package's real dist directory in the development allowlist.
+    realpathSync(path.resolve(import.meta.dirname, "node_modules/@silurus/ooxml/dist")),
+  ]} },
   // Browser gates exercise the app. Experimental lab entry points may
   // reference retired APIs and must not restart that app mid-gesture.
   optimizeDeps: {

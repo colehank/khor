@@ -1,6 +1,7 @@
 import {checkSessionAttention} from './session-attention-checks.mjs';
 import {checkKhorAttachments} from './khor-attachment-checks.mjs';
 import {checkAttachmentDraft} from './attachment-draft-checks.mjs';
+import {checkSessionFilePreviews} from './session-file-preview-checks.mjs';
 import {checkResourceFiles} from './resource-checks.mjs';
 import {checkOfficePreviews} from './office-preview-checks.mjs';
 import {checkLongHistory} from './history-checks.mjs';
@@ -630,6 +631,11 @@ try {
     browser=await chromium.launch({headless:true});
     for(const width of [1200,390])results.push(await checkImageAnnotations(browser,{port,report,engine:'chromium',width}));
     results.push(await checkAnnotationFileHandoff(browser,{port,report,engine:'chromium'}));
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+    await browser.close();browser=undefined;
+  } else if (process.env.LAB_CHECKS === 'session-file-preview') {
+    browser=await chromium.launch({headless:true});
+    for(const width of [1200,390])results.push(await checkSessionFilePreviews(browser,{port,report,engine:'chromium',width}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'sent-attachments') {

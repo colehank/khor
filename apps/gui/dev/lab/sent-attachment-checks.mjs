@@ -10,7 +10,8 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
   const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
   const chip=page.locator('[data-composer-attachment-preview]'),picker=page.locator('[data-attachment-picker]:visible');
   try{
-   await page.goto(`http://127.0.0.1:${port}/app/?scene=${scene}&machines=3`);
+   await page.goto(`http://127.0.0.1:${port}/app/?scene=${scene}&machines=3&data=fixture`);
+   assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture','Writable checks always use the isolated fixture');
    const input=page.locator(scene==='gui'?'[data-chat-input]:visible':'[data-chat-composer]:visible');await input.waitFor();
    const words=scene==='gui'?'检查这两个附件':'';await input.fill(words);await page.locator('[data-lab-add]:visible').click();await picker.waitFor();
    await picker.locator('[data-files-input]').setInputFiles([
@@ -21,6 +22,9 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
    assert.equal(await chip.getAttribute('data-attachment-count'),'2');await chip.click();
    const draft=page.locator('[data-composer-attachment-details][data-expanded]');await draft.waitFor();
    assert.equal(await draft.locator('[data-attachment-remove]').count(),2,'Draft mutation actions are retained');
+   await draft.locator('[data-attachment-add]').click();await picker.waitFor();await draft.waitFor({state:'hidden'});
+   assert.equal(await chip.getAttribute('data-attachment-count'),'2','Continue adding retains both GUI and Khor drafts');
+   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});await chip.click();await draft.waitFor();
    await draft.locator('[data-files-selected="first-note.txt"] [data-files-open]').click();
    const preview=page.locator('[data-attachment-file]:visible');await preview.locator('.cm-content').waitFor();assert.match(await preview.innerText(),/Original attachment content/);
    await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});await draft.waitFor();
@@ -47,6 +51,9 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
    const file=details.locator('[data-chat-file]').first(),source=await file.getAttribute('data-chat-file');assert.match(source,/first-note.txt$/);
    await file.click();
    const opened=page.locator(scene==='gui'?'[data-content-visible="true"] .cm-content':'[data-file-preview] .cm-content').first();await opened.waitFor();assert.match(await opened.innerText(),/Original attachment content/,'Sent files still open through their original source controller');
+   const heights=[];
+   for(let i=0;i<4;i++){await page.waitForTimeout(200);heights.push(await opened.evaluate(node=>node.closest('.cm-scroller').scrollHeight));}
+   assert(Math.max(...heights)-Math.min(...heights)<=1,'Opening sent text retains a stable reading viewport');
    cases.push({scene,source,before:before.y,after:after.y,layout,opened:true});
   }catch(error){errors.push({scene,error:String(error.stack??error)});await page.screenshot({path:path.join(report,`sent-attachments-${engine}-${width}-${scene}-failure.png`)}).catch(()=>{});}
   finally{await context.close();}

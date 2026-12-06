@@ -60,6 +60,8 @@
 
 ## Image annotation review (2026-12-06)
 
+会话文件阅读跟进（2026-12-07）：草稿展开列表末尾的「继续添加」应进入输入框 ＋ 的同一面板，原有文件、文字与发送位置保留。打开四行文本，停留并缩小窗口，右侧滚动条不得持续变短；关闭再打开仍稳定。上传或从文件页打开 docx／pptx／xlsx，应实际绘制页面。实时开发服务已补齐共享 Office 依赖的 worker 资源访问。`LAB_CHECKS=session-file-preview` 是这组问题的针对性检查，不替代本批最终的完整验证。
+
 Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a writable isolated composer. Open the image, choose 标注, use the upstream tool palette, then choose 加入草稿 or the upstream export tool. Message text belongs in the conversation composer. `scene=workspaces&data=fixture` exercises the shared file renderer; image annotations there choose a conversation before staging. The public authorized entry accepts the same scene/data parameters. Fixture mode is for the writable demonstration; the normal profile continues to use real machine/quota reads and read-only snapshots.
 
 宽窄屏均在当前查看器／文件页内切换编辑，不再叠加编辑弹窗或在背后留下可见原图。先缩放／平移再标注，取消后应回到同一预览位置；真正有修改才确认放弃。宽屏的原预览 Modal 会为工具栏调整高度，全页文件编辑仍在自己的内容区；加入草稿继续关闭源预览并交接会话。
