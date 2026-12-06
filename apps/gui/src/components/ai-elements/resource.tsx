@@ -26,7 +26,7 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
    {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
     <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
   <Dialog open={open} onOpenChange={setOpen}><TaskOverlay purpose="preview" initialHeight="large" maxHeight="large"><DialogHeader><DialogTitle>{name}</DialogTitle></DialogHeader>
-   <DialogBody className="overflow-hidden"><ImagePreview source={source} name={name} onDone={()=>setOpen(false)}/></DialogBody>
+   <DialogBody className="overflow-hidden"><ImagePreview source={source} name={name} onStaged={()=>setOpen(false)}/></DialogBody>
    <TaskActions close={<Button onClick={()=>setOpen(false)}>{gui.close}</Button>} tools={<>{path&&<Button size="sm" onClick={()=>onOpenFile(path)}>在文件视图中打开</Button>}{saveButton}</>}/>
    {saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}
 

@@ -339,9 +339,11 @@ export function FilePage({
   editorHistory,
   more = true,
   localFile,
+  onAnnotationStaged,
 }: {
   more?: boolean;
   localFile?: File;
+  onAnnotationStaged?: () => void;
   /** Owned by the open file/tab, not by its temporary source view. */
   editorHistory?: EditorHistorySlot;
   /** A retained host owns both the current face and changes to it. */
@@ -611,6 +613,7 @@ export function FilePage({
           handoff={handoff}
           readingToolsSeat={previewReadingTools ? readingToolsSeat : null}
           localFile={localFile}
+          onAnnotationStaged={onAnnotationStaged}
           editorHistory={editorHistory ?? localHistory.current}
           key={`${machine} ${path}`}
           machine={machine}

@@ -321,8 +321,10 @@ function FileBody({
   editorHistory,
   localFile,
   readingToolsSeat,
+  onAnnotationStaged,
 }: {
   localFile?: File;
+  onAnnotationStaged?: () => void;
   readingToolsSeat?: HTMLElement | null;
   handoff: FileHandoffControl;
   /** An open-tab owner may retain this across the file view's remount. */
@@ -1023,7 +1025,7 @@ function FileBody({
       // document it would run them, and khor would owe itself a
       // sanitiser. An image element renders the same drawing and runs
       // nothing — the browser's own rule, not khor's.
-      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind}/>);
+      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind} onStaged={onAnnotationStaged}/>);
     }
     if (look.kind === "pdf" && pdfAt !== null) {
       const fallback = navigator.pdfViewerEnabled ? <iframe data-pdf-frame src={pdfAt}

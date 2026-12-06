@@ -998,3 +998,5 @@ The local expansion gate also hit-tests every New row against adjacent header co
 ### 图片标注的定向验收（2026-12-06）
 
 `LAB_CHECKS=image-annotation node dev/lab/check-app.mjs`：真实 App 的宽/窄图片标注、官方26种工具入口、属性提交、撤销/重做、双指缩放、导出、保存后重开、原图保持、会话草稿和显式发送，以及工作区到 Khor 会话的交接。它是开发迭代的定向检查，不要求每次运行完整 UI/原生矩阵。
+
+`LAB_CHECKS=annotation-transfer node dev/lab/check-app.mjs` 定向检查加入草稿后的预览关闭、自动回到接收会话、原图的干净入口、独立标注副本和会话文件底栏收起。

@@ -24,7 +24,7 @@ const api=(page,command,body={})=>page.evaluate(async({command,body})=>(await fe
 /** Actual App: full upstream tools, document persistence, touch coordinates, and explicit-send ownership. */
 export async function checkImageAnnotations(browser,{port,report,engine,width=390}){
  const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<500,isMobile:width<500}),page=await context.newPage(),errors=[],evidence={width,engine};
- page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error)));
+ page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const engines=[];page.on('request',request=>{if(/markerjs(?:-ui|3)\.(?:js|mjs)|@markerjs/.test(request.url()))engines.push(request.url());});
  try{
   await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').waitFor();assert.equal(engines.length,0,'Annotation engine stays unloaded while reading');
@@ -52,7 +52,7 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
   assert.equal(await page.locator('[data-chat-image]').first().getAttribute('src'),source,'Saving never rewrites the original');
   await page.reload();await page.locator('[data-chat-input]:visible').fill('原有草稿');await page.locator('[data-chat-media-preview]').first().click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,1,'Editable annotation survives reload');
   await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
-  await page.locator('[data-task-action="leading"] button:visible').last().click();
+  await page.locator('[data-image-preview]:visible').waitFor({state:'hidden'});
   const chip=page.locator('[data-composer-attachment-preview]');assert.equal(await chip.getAttribute('data-attachment-count'),'1');assert.equal(await page.locator('[data-chat-input]:visible').inputValue(),'原有草稿\n\n'+note);
   await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.locator('[data-attachment-file]:visible [data-image-preview]').waitFor();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,1,'Draft preview edits the original marks rather than a flattened PNG');
   await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
@@ -67,7 +67,7 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
 
 /** A workspace image can hand its annotation to a chosen Khor conversation. */
 export async function checkAnnotationFileHandoff(browser,{port,report,engine}){
- const context=await browser.newContext({viewport:{width:1200,height:900}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error)));
+ const context=await browser.newContext({viewport:{width:1200,height:900}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  try{
   await page.goto(`http://127.0.0.1:${port}/?scene=workspaces&data=fixture`);await page.getByText('project',{exact:true}).first().waitFor();
   const devices=await api(page,'devices'),sessions=await api(page,'sessions',{by:''}),target=sessions.find(row=>row.kind==='broadcast'&&row.can_control);assert(target);
@@ -80,11 +80,53 @@ export async function checkAnnotationFileHandoff(browser,{port,report,engine}){
   assert(changedColor);
 
   await page.getByLabel('接收标注的会话',{exact:true}).selectOption(target.id);await page.locator('[data-annotation-note]').fill('查看圈出的部分');await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'查看草稿',exact:true}).click();const input=page.locator('[data-chat-composer]:visible');await input.waitFor();assert.match(await input.inputValue(),/查看圈出的部分/);
+  const input=page.locator('[data-chat-composer]:visible');await input.waitFor();assert.match(await input.inputValue(),/查看圈出的部分/);
   const chip=page.locator('[data-composer-attachment-preview]');assert.equal(await chip.getAttribute('data-attachment-count'),'1');await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers[0].typeName,'EllipseFrameMarker');assert.equal((await state(page)).markers[0].strokeColor,changedColor,'Outer save commits property controls');
   await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});assert.equal(await chip.getAttribute('data-attachment-count'),'1','Editing a draft attachment replaces that attachment');
   await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-khor.png`)});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-failure.png`)}).catch(()=>{});}
  finally{await context.close();}
  return{name:`image-annotation-${engine}-workspace`,errors,passed:errors.length===0};
+}
+
+/** Handoff closes the source viewer; only each output attachment owns its editable marks. */
+export async function checkAnnotationTransfer(browser,{port,report,engine,width=390}){
+ const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<500,isMobile:width<500}),page=await context.newPage(),errors=[];page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').fill('保留草稿');
+  const original=page.locator('[data-chat-media-preview]').first(),source=await original.locator('img').getAttribute('src');
+  for(const [index,tool]of ['箭头','椭圆'].entries()){
+   await original.click();const preview=page.locator('[data-image-preview]:visible');
+   await preview.getByRole('button',{name:'标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers.length,0,'Original starts a fresh annotation after handoff');
+   await draw(page,tool);await page.locator('[data-annotation-note]').fill(`标注 ${index+1}`);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+   await page.locator('[data-image-preview]:visible').waitFor({state:'hidden',timeout:2500});assert.equal(await page.locator('dialog[open]').count(),0,'Source preview closes when its annotation enters the draft');
+   assert.equal(await page.locator('[data-composer-attachment-preview]').getAttribute('data-attachment-count'),String(index+1));
+  }
+  await original.click();const preview=page.locator('[data-image-preview]:visible');await preview.getByRole('button',{name:'标注',exact:true}).waitFor();assert.equal(await preview.getByRole('button',{name:'继续标注',exact:true}).count(),0);assert.equal(await preview.locator('img').getAttribute('src'),source,'Original still displays original bytes');await page.locator('[data-task-action="leading"] button:visible').last().click();
+  const chip=page.locator('[data-composer-attachment-preview]');
+  for(const [index,type]of ['ArrowMarker','EllipseFrameMarker'].entries()){
+   if(!await page.locator('[data-composer-attachment-details][data-expanded]').count())await chip.click();
+   await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').nth(index).click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);
+   const marks=(await state(page)).markers;assert.equal(marks.length,1);assert.equal(marks[0].typeName,type,'Each output retains its own original and editable state');
+   await page.locator('dialog[open]').last().getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await page.locator('[data-attachment-file]:visible [data-file-back]').click();
+  }
+  assert.equal(await page.locator('[data-chat-input]:visible').inputValue(),'保留草稿\n\n标注 1\n\n标注 2');assert.equal((await api(page,'__ai_preview/says')).length,0);
+  await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-${width}.png`)});
+ }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-${width}-failure.png`)}).catch(()=>{});}
+ finally{await context.close();}
+ return{name:`annotation-transfer-${engine}-${width}`,errors,passed:errors.length===0};
+}
+
+/** The session content pane is a different owner from an inline image dialog. */
+export async function checkAnnotationSourcePane(browser,{port,report,engine}){
+ const context=await browser.newContext({viewport:{width:390,height:900},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=gui&data=fixture`);await page.locator('[data-chat-input]:visible').waitFor();const devices=await api(page,'devices');
+  await page.evaluate(machine=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{session:'gui/ai-elements-review',machine,path:'/preview/project/media/khor-icon.png',dir:false,line:null}})),devices[0].name);
+  const source=page.locator('[data-session-content][data-content-visible="true"] [data-image-preview]');await source.getByRole('button',{name:'标注',exact:true}).click();await ready(page);await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});await source.waitFor({state:'hidden'});
+  await page.locator('[data-chat-input]:visible').waitFor();assert.equal(await page.locator('[data-composer-attachment-preview]').getAttribute('data-attachment-count'),'1');assert.equal((await api(page,'__ai_preview/says')).length,0);
+  await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-session-pane.png`)});
+ }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-transfer-${engine}-session-pane-failure.png`)}).catch(()=>{});}
+ finally{await context.close();}
+ return{name:`annotation-transfer-${engine}-session-pane`,errors,passed:errors.length===0};
 }

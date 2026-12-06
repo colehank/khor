@@ -452,6 +452,7 @@ export function FilePreview({
               {/* The workspace's own view of a file, read only: editing is
                   the file view's, one press away above. */}
               <FileView
+                onAnnotationStaged={onClose}
                 handoff={handoff}
                 key={`${machine} ${path}`}
                 machine={machine}
