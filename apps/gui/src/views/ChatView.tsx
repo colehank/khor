@@ -13,7 +13,6 @@ import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {ReadFreshness} from '@/lib/read-freshness';
 import {useConfirmedSetting} from '@/hooks/use-confirmed-setting';
-import {MessageActions} from '@/components/MessageActions';
 import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
 import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
@@ -37,10 +36,8 @@ import {
   type Miss,
 } from "@/api";
 import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
-import { Bubble, BubbleContent } from "@/components/ui/ai/bubble";
 import { IconSearch } from "@/components/icons";
 import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
-import { Markdown } from "@/components/Markdown";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -54,7 +51,8 @@ import {ConversationComposer} from "@/components/ConversationComposer";
 import {ScrollArea} from "@/components/ScrollArea";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { sessionMark } from "@/components/BrandIcons";
-import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
+import {UserChatMessage} from "@/views/UserChatMessage";
+import { ComposerAttachments, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
@@ -1878,33 +1876,9 @@ export function ChatView({
       raw:patch.raw===undefined?original.raw:patch.raw,
       where:patch.where?.length?patch.where:original.where}:original;
     const content = item.who === "user" ? (
-      // **The files a line carried are cards under it** (round CHAT
-      // item 2), not the `@<path>` lines the agent was told them
-      // in (`lib/paths`).
-      (() => {
-        const { words, paths } = splitAttachments(fullText ?? item.text);
-        return (
-          <div role="article" aria-label="你" key={item.displayKey ?? item.historyKey ?? index} className="flex flex-col items-end gap-in py-row">
-            {words && <MessageActions text={words} atMs={item.atMs} align="end"><div className="flex justify-end">
-              <Bubble align="end" variant="muted"><BubbleContent data-said className="text-read"
-                ref={index === turnItem ? setTurnBubble : undefined}
-                data-turn-flash={index === turnItem && turnArrival?.phase === "flash" ? "" : undefined}>
-                <Markdown text={words} />
-                {index === turnItem && turnArrival?.phase === "flash" && <span data-turn-flash-layer aria-hidden="true"/>}
-              </BubbleContent></Bubble>
-            </div></MessageActions>}
-            {paths.map((p, j) => (
-              <FileCard
-                key={`${j} ${p}`}
-                machine={home ?? ""}
-                shown={home ?? ""}
-                path={p}
-                onOpen={() => openFile(p)}
-              />
-            ))}
-          </div>
-        );
-      })()
+      <UserChatMessage key={item.displayKey??item.historyKey??index} text={fullText??item.text} machine={home??""} shown={home??""}
+        atMs={item.atMs} onOpenFile={openFile} contentRef={index===turnItem?setTurnBubble:undefined}
+        flash={index===turnItem&&turnArrival?.phase==='flash'}/>
     ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
       item.who==='tool'&&item.deferred&&sourceBinding?<HistoricalTool key={item.displayKey??item.historyKey??item.id} active={inTurn} id={id} binding={sourceBinding} tool={item}
         references={item.historyRecords?toolReferences(item):[]} open={open.has(item.id)} onOpenChange={shown=>setOpen(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={openFile} exporter={historyExport}/>:
@@ -2156,7 +2130,7 @@ export function ChatView({
           </div>
         )}
         <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
-          if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference}
+          if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
             onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
             exporter={historyExport} onOpenFile={openFile} existingTools={originalToolIds}

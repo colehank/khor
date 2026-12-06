@@ -6,9 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceField } from "@/components/ui/choice-field";
 import { PiAccountDialog, PiModelField } from "@/views/PiAccount";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogDescription, DialogBody } from "@/components/ui/dialog";
-import { MessageActions } from "@/components/MessageActions";
-import { Markdown } from "@/components/Markdown";
-import { Bubble, BubbleContent } from "@/components/ui/ai/bubble";
+import {UserChatMessage} from "@/views/UserChatMessage";
 import { AgentConfirmation } from "@/components/ai-elements/agent";
 import { AgentTranscript } from "@/components/ai-elements/content";
 import { FilePreview } from "@/views/chat-files";
@@ -85,11 +83,7 @@ export function KhorAgentResult({ record: c, latestReply, session="wide/all" }: 
     c.owner_name && gui.console_owner(c.owner_name),
   ].filter(Boolean).join(" · ");
   return <article data-khor-agent-turn={c.id} data-khor-agent-status={c.status} aria-busy={busy} className="min-w-0 space-y-row text-read">
-    <MessageActions text={c.line} atMs={c.started_at_ms} align="end">
-      <div className="flex justify-end">
-        <Bubble align="end" variant="muted"><BubbleContent data-khor-agent-prompt className="text-read"><Markdown text={c.line} /></BubbleContent></Bubble>
-      </div>
-    </MessageActions>
+    <UserChatMessage text={c.line} machine={c.owner} shown={c.owner_name??''} atMs={c.started_at_ms} onOpenFile={setFile}/>
     {outcome && <div className="flex justify-end text-caption"><StatusWord word={outcome} /></div>}
     <AgentTranscript latestReply={latestReply} updates={c.agent?.updates ?? []} busy={busy} fallback={c.stdout} completed={c.status === "done" && !c.agent?.updates_truncated}
       startedAt={c.started_at_ms} completedAt={c.ended_at_ms} onOpenFile={setFile} />

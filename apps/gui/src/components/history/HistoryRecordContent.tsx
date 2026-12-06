@@ -13,14 +13,14 @@ import type {HistoryExportControl} from '@/hooks/use-history-export';
 import {emptyHistoryRecords,historyRecordFailure,presentHistoryRecord} from '@/lib/history-record-presentation';
 import {SessionStatusLine} from '@/components/ai-elements/SessionStatusLine';
 import {AgentContent} from '@/components/ai-elements/content';
-import {Markdown} from '@/components/Markdown';
+import {UserChatMessage} from '@/views/UserChatMessage';
 import {Button} from '@/components/ui/button';
 import {gui} from '@/gen/catalog';
 
 /** The source, decoded media and in-flight work belong to this visible
  * record, not a second transcript cache. Offscreen records release all three. */
-export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,owner,existingTools,onTools,requested,onTurnMount,emptyRecords,measuredHeight}:{
- id:string;binding:string;reference:HistoryRecordRef;exporter:HistoryExportControl;onOpenFile:(path:string)=>void;
+export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,machine,shown,owner,existingTools,onTools,requested,onTurnMount,emptyRecords,measuredHeight}:{
+ id:string;binding:string;machine:string;shown:string;reference:HistoryRecordRef;exporter:HistoryExportControl;onOpenFile:(path:string)=>void;
  emptyRecords:ReturnType<typeof emptyHistoryRecords>;measuredHeight:number;
  onTurnMount?:(element:HTMLDivElement|null)=>void;
  requested:boolean;owner:string;existingTools:ReadonlySet<string>;onTools:(owner:string,reference:HistoryRecordRef,items:AcpItem[],full:boolean)=>void;
@@ -74,7 +74,7 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,o
  const displayed=items?.filter(item=>item.who!=='tool'||!existingTools.has(item.id)&&(!item.sourceTool||!represented.has(toolPositionKey(item.sourceTool.summary.group.position))));
  const content=!!displayed?.length || !!error;
  const activity=groupAgentActivity(displayed??[]);
- const render=(item:HistoryItem)=>item.who==='tool'?<HistoricalTool key={item.historyKey} id={id} binding={binding} tool={item} references={item.sourceRecords??[reference]} open={expanded.has(item.id)} onOpenChange={shown=>setExpanded(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={onOpenFile} exporter={exporter}/>:item.who==='sys'?<SessionStatusLine key={item.historyKey} text={item.text} severity={item.severity}/>:item.who==='user'?<div key={item.historyKey} role="article" aria-label="你" className="py-row"><Markdown text={item.text}/></div>:<AgentContent key={item.historyKey} item={item} streaming={false} active={false} onOpenFile={onOpenFile} open={false} onOpenChange={()=>{}}/>;
+ const render=(item:HistoryItem)=>item.who==='tool'?<HistoricalTool key={item.historyKey} id={id} binding={binding} tool={item} references={item.sourceRecords??[reference]} open={expanded.has(item.id)} onOpenChange={shown=>setExpanded(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={onOpenFile} exporter={exporter}/>:item.who==='sys'?<SessionStatusLine key={item.historyKey} text={item.text} severity={item.severity}/>:item.who==='user'?<UserChatMessage key={item.historyKey} text={item.text} machine={machine} shown={shown} atMs={item.atMs} onOpenFile={onOpenFile}/>:<AgentContent key={item.historyKey} item={item} streaming={false} active={false} onOpenFile={onOpenFile} open={false} onOpenChange={()=>{}}/>;
 
  // An unresolved record can be bookkeeping with no public output. Only
  // reserve a height that this actual record has already occupied.

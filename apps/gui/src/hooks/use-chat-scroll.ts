@@ -243,7 +243,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   };
   const captureDisclosure = (event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
-    const button = event.target.closest('[data-slot="trace-collapsible-trigger"], [data-diff-expand], [data-chat-older-tools]');
+    const button = event.target.closest('[data-slot="trace-collapsible-trigger"], [data-diff-expand], [data-chat-older-tools], [data-message-attachment-preview]');
     const el = scroller.current;
     if (!button || !el) return;
     const node = button.matches("[data-diff-expand]")

@@ -524,12 +524,12 @@ input[type="search"]::-webkit-search-decoration {
 [data-attachment-chip-face]:nth-child(3) {
   transform: translateX(calc(-1 * var(--gap-in))) rotate(-16deg);
 }
-[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-chip-face] { opacity: 0; }
+[data-attachment-preview][aria-expanded="true"] [data-attachment-chip-face] { opacity: 0; }
 [data-attachment-toggle-label] { transition: transform var(--dur-240) var(--ease-move); }
-[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-toggle-label] {
+[data-attachment-preview][aria-expanded="true"] [data-attachment-toggle-label] {
   transform: translateX(calc(-1 * var(--composer-item) - var(--gap-in)));
 }
-[data-composer-attachment-details] {
+[data-attachment-details] {
   position: absolute;
   inset-inline-start: 0;
   inset-inline-end: var(--gap-row);
@@ -542,19 +542,19 @@ input[type="search"]::-webkit-search-decoration {
   pointer-events: none;
   transition: opacity var(--dur-180) var(--ease-out), visibility 0s var(--dur-240);
 }
-[data-chat-box]:has(> [data-scroll-to-bottom]) > [data-composer-attachment-details] {
+[data-chat-box]:has(> [data-scroll-to-bottom]) > [data-attachment-details] {
   inset-inline-end: calc(var(--glass-btn) + var(--gap-in));
 }
-[data-composer-attachment-details][data-expanded] {
+[data-attachment-details][data-expanded] {
   pointer-events: auto;
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
 }
-[data-composer-attachment-list] {
+[data-attachment-disclosure-list] {
   min-height: 0;
   min-width: 0;
-  max-height: min(calc(5 * var(--touch)), calc(var(--app-h, 100dvh) / 3));
+  max-height: min(calc(5 * var(--touch)), calc(var(--app-h, 100dvh) / 3), var(--attachment-available-height, 100dvh));
   padding: var(--gap-xxs);
   overflow-x: hidden;
   overflow-y: auto;
@@ -562,6 +562,10 @@ input[type="search"]::-webkit-search-decoration {
   touch-action: pan-y;
   scrollbar-width: thin;
 }
+/* The pile belongs to its bubble; Floating UI keeps its portalled list
+   clear of the fixed header/composer without moving the reading anchor. */
+[data-message-attachment-host] {position:relative;overflow:visible;padding-top:var(--glass-btn)}
+[data-message-attachment-details] {position:fixed;inset:auto;z-index:50;max-width:none}
 [data-attachment-row] {
   padding-inline-end: var(--gap-xxs);
   border-radius: var(--radius-md);
@@ -594,17 +598,17 @@ input[type="search"]::-webkit-search-decoration {
   border-top: var(--hair) solid var(--border);
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  [data-composer-attachment-details]:not([data-khor-glisse]) { background: var(--popover); }
+  [data-attachment-details]:not([data-khor-glisse]) { background: var(--popover); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  [data-composer-attachment-details]:not([data-khor-glisse]) {
+  [data-attachment-details]:not([data-khor-glisse]) {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-composer-attachment-details], [data-attachment-toggle-label] { transition: none; }
+  [data-attachment-details], [data-attachment-toggle-label] { transition: none; }
 }
 
 /* **A selected row: a grey block, not the brand** (2026-09-27, the

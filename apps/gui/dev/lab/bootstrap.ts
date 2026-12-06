@@ -98,6 +98,14 @@ if (runtime.mode === 'frontend') {
       }
       const text = (command === 'read_text' || command === 'stat_text') && uploadedText.get(String(body.path));
       const answer = text || await fixture.request(command,body);
+      // Delivery moves a staged upload to its conversation home. Preserve the
+      // original bytes there too, so a sent attachment can actually be opened.
+      const delivered=command==='chat_put_paths'?{from:body.paths,to:answer}
+        :command==='khor_agent'&&body.action==='put_paths'?{from:(body.payload as {paths?:unknown})?.paths,to:(answer as {data?:unknown})?.data}:null;
+      if(delivered&&Array.isArray(delivered.from)&&Array.isArray(delivered.to)){
+        const targets=delivered.to;
+        delivered.from.forEach((source,index)=>{const target=targets[index],file=uploadedText.get(String(source));if(file&&typeof target==='string')uploadedText.set(target,file);});
+      }
       // Polling fixtures must yield so production loops cannot starve rendering.
       if (['chat_wait', 'term_wait', 'term_stream', 'dirs_wait'].includes(command)) await new Promise(r => setTimeout(r, 120));
       return Response.json(answer);

@@ -1,3 +1,4 @@
+import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {hasTranscriptReply} from '@/lib/acp-view';
@@ -226,7 +227,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       for(const item of chosen)if(!item.source&&item.path)pendingFiles.patch(item.key,{source:pathAttachment(item.path,null,landsOn),reference:false});
       const prepared=await attachments.prepare(),paths=prepared.flatMap(item=>item.path?[item.path]:[]);
       // A label arriving later cannot change a retried prompt or its receipt.
-      const agentInput=paths.length===0?text:[text,`Attached files on ${JSON.stringify(home?.shown??'会话所在机器')}:`,...paths.map(path=>JSON.stringify(path))].filter(Boolean).join('\n');
+      const agentInput=withNamedAttachments(text,paths,home?.shown??'会话所在机器');
       const identity=JSON.stringify([text,paths,agent?.config?.home??null]);
       if(agentPrompt&&khorPendingRuns.get(id)?.identity!==identity)khorPendingRuns.set(id,{identity,input:agentInput,token:crypto.randomUUID()});
       const issued=khorPendingRuns.get(id);
