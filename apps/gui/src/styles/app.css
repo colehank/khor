@@ -631,9 +631,6 @@ input[type="search"]::-webkit-search-decoration {
    face mounted inside a wide one — the session's 附栏. So a narrow rule
    is keyed `[data-narrow] …` and a wide-only one `…:not([data-narrow] *)`;
    never `:root[data-narrow]`, which would see only the window. */
-[data-side-row][data-selected="true"]:not([data-narrow] *) {
-  background-color: var(--fill-strong);
-}
 [data-side-row][data-selected="true"]:not([data-narrow] *) > :not([data-side-open]),
 [data-side-row][data-selected="true"]:not([data-narrow] *) [data-side-open] [data-side-text] {
   --muted-foreground: var(--foreground);
@@ -644,16 +641,6 @@ input[type="search"]::-webkit-search-decoration {
 }
 [data-side-row][data-selected="true"]:not([data-narrow] *) [data-status-word] {
   color: var(--status-selected-ink);
-}
-/* **The hairlines touching a selected or pressed row are not drawn**
-   (UX-24, the owner 2026-10-05, UITableView's rule): its own foot and the
-   foot of the row above it. The grey block then stands between rows, not
-   between two lines that run past it. */
-[data-side-row][data-selected="true"]:not([data-narrow] *) [data-side-text],
-[data-side-row]:not([data-narrow] *):has(+ [data-side-row][data-selected="true"]) [data-side-text],
-[data-side-row]:active [data-side-text],
-[data-side-row]:has(+ [data-side-row]:active) [data-side-text] {
-  border-bottom-color: transparent;
 }
 
 /* **A picked row in a floating list is a chosen row, and wears one ink
@@ -2466,7 +2453,7 @@ aside[data-side] {
 
 /* Tree separators share both gutters with the row's rounded highlight. */
 [data-files-list] [data-tree-entry][data-file] {
-  background-image: linear-gradient(var(--border), var(--border));
+  background-image: linear-gradient(var(--list-row-line), var(--list-row-line));
   background-size: calc(100% - 2 * var(--gap-in)) var(--hair);
   background-position: center bottom;
   background-repeat: no-repeat;

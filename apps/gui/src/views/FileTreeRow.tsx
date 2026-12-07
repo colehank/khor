@@ -2,9 +2,10 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconChevronRight } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import '@/components/list-row.css';
 
 export const fileTreeButtonClass = "flex min-w-0 flex-1 items-center gap-2 self-stretch text-left";
-export const fileTreeSelectedClass = "font-title text-foreground";
+export const fileTreeSelectedClass = "text-foreground";
 
 export function fileTreeIndent(depth: number) {
   // Start the first level on the page's left line.
@@ -26,17 +27,16 @@ export function FileTreeRow({ depth, name, directory, open, highlight, mark, cla
     <div
       {...props}
       data-tree-entry
+      data-list-row
+      data-list-row-inset
+      data-selected={!!highlight}
       data-tree-directory={directory}
       data-file={isDirectory ? undefined : name}
       data-depth={depth}
       data-open={open}
       style={fileTreeIndent(depth)}
       className={cn(
-        "group relative flex min-h-[var(--tree-row)] items-center gap-2 pr-3 text-callout",
-        isDirectory
-          ? "hover:bg-muted/50"
-          : "isolate before:absolute before:inset-y-0 before:inset-x-in before:-z-10 before:rounded-md before:content-['']",
-        !isDirectory && (highlight ? "before:bg-fill-strong" : "hover:before:bg-fill"),
+        "group relative flex min-h-[var(--tree-row)] items-center gap-2 pr-3 text-callout [--list-row-inset:var(--gap-in)]",
         name.startsWith(".") && "text-muted-foreground",
         className,
       )}

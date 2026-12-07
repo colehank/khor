@@ -7,6 +7,10 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const environment={platform:'desktop',theme:'dark',material:'frost',opacity:60,background:'dark',keyboard:0,safeTop:0,safeBottom:0};
  const go=scene=>page.goto(`http://127.0.0.1:${port}/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+ const surface=locator=>locator.evaluate(row=>{
+  const layer=getComputedStyle(row,row.hasAttribute('data-list-row-inset')?'::before':null);
+  return {fill:layer.backgroundColor,radius:layer.borderRadius,line:getComputedStyle(row).getPropertyValue('--list-row-line').trim()};
+ });
  const measure=async()=>page.locator('[data-side-workspace]:visible').evaluate(root=>{
   const host=root.closest('[data-desktop-picker]'),rect=selector=>host.querySelector(selector).getBoundingClientRect();
   const nav=rect('[data-workspace-navigation]'),row=rect('[data-tree-entry]'),branch=rect('[data-workspace-branch-picker]'),scope=rect('[data-content-toolbar-source]'),dest=rect('[data-workspace-destinations]'),actions=rect('[data-content-toolbar-actions]');
@@ -14,6 +18,11 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
  });
  try{
   await go('gui');await page.locator('[data-chat-input]:visible').waitFor();
+  await page.mouse.move(1390,890);
+  const reference=page.locator('[data-side-row][data-selected="true"]:visible');
+  evidence.selected=await surface(reference);
+  const hoverReference=page.locator('[data-side-row]:not([data-selected="true"]):visible').first();
+  await hoverReference.hover();evidence.hover=await surface(hoverReference);await page.mouse.move(1390,890);
   const row=await page.evaluate(async()=>(await(await fetch('/api/sessions',{method:'POST',body:JSON.stringify({by:''})})).json()).find(row=>row.id==='gui/ai-elements-review'));
   await page.evaluate(row=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{session:row.id,machine:row.home,path:row.place,dir:true,line:null}})),row);
   const side=page.locator('[data-side-workspace]:visible');await side.locator('[data-tree-entry]').first().waitFor();await page.waitForTimeout(250);
@@ -37,6 +46,16 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   });
   assert.equal(evidence.main.head,'rgba(0, 0, 0, 0)');assert.equal(evidence.main.list,evidence.main.head,'Title and tree reveal the same continuous sidebar material');
   assert(Math.abs(evidence.main.gap)<=1&&Math.abs(evidence.main.padding-evidence.main.depth)<=1,'The main tree receives exactly its own measured branch depth');
+  const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');
+  const weight=()=>selected.locator('button').evaluate(button=>getComputedStyle(button).fontWeight);
+  const ordinaryWeight=await weight();await selected.locator('[data-file-path]').click();
+  assert.deepEqual(await surface(selected),evidence.selected,'File selection uses the session list surface and hides its separator');
+  assert.equal(await weight(),ordinaryWeight,'Selecting a file does not change its type weight');
+  assert.equal((await surface(above)).line,'transparent','The measured row above a selection loses its touching separator');
+  await above.hover();assert.equal((await surface(above)).fill,evidence.hover.fill);assert.equal((await surface(above)).radius,evidence.hover.radius);
+  const directory=tree.locator('[data-tree-entry][data-tree-directory]').first();await directory.hover();
+  assert.equal((await surface(directory)).fill,evidence.hover.fill);assert.equal((await surface(directory)).radius,evidence.hover.radius);
+  await page.mouse.move(1390,890);
   await page.screenshot({path:path.join(report,'workspace-chrome-main.png')});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,'workspace-chrome-failure.png')}).catch(()=>{});}
  finally{await context.close();}
