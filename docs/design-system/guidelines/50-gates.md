@@ -1012,4 +1012,4 @@ The local expansion gate also hit-tests every New row against adjacent header co
 `LAB_CHECKS=settings-layout node dev/lab/check-app.mjs`（沿用 LAB_BUNDLE / LAB_REPORT）定向检查设置宽窄屏、浅深色、原位快捷键子页、保存／舍弃／返回、Toolbar、目录文案及本机存储。`LAB_CHECKS=file-insets node dev/lab/check-app.mjs` 定向检查三种真实 Office 在会话顶部工具栏下共用底边，两者也已纳入完整 App Lab。迭代时可直接调用相应 helper 对实时 Lab 验证，不要求构建或跑完整矩阵。
 
 
-2026-12-08 后续：既有 `settings-layout` 入口改为验证可见的三组 SDK Toolbar 分类、唯一选中与图标墨、键盘、稳定 DOM、分类恢复／退出、快捷键未保存切换确认、搜索 Escape 和320宽横滚。旧设置内容／菜单 helper 同步使用顶部导航；迭代只调用实时 Lab 的定向 helper，不因导航布局变化运行完整矩阵。
+2026-12-08 最新：既有 `settings-layout` 验证设置复用主侧栏、更多高亮、根页无多余返回、窄屏层级、快捷键保存／舍弃、分类切换确认及搜索 Escape；`destination-segments` helper 同时验证品牌选中墨和 SDK 原有镜片。迭代仍只调用定向 helper，不运行完整矩阵。

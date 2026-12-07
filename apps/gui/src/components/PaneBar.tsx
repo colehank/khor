@@ -12,7 +12,9 @@
 //
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import {HeaderTitle,HeaderTypeAvatar,type HeaderKind} from '@/components/HeaderIdentity';
+import {useNarrow} from '@/hooks/use-narrow';
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconFilter, IconPlus, IconSearch } from "@/components/icons";
@@ -72,12 +74,16 @@ export function PaneBar({
   seat,
   band: bandProp,
   title,
+  titleKind,
+  titleAvatar,
   inline = false,
 }: {
   /** The landing's name, said as the list page's title where the bar
       is seated (the redesign; it used to ride only the pane's
       aria-label). */
   title?: string;
+  titleKind?: HeaderKind;
+  titleAvatar?: ReactNode;
   /** Keep the side toolbar in a compound heading already seated by its owner. */
   inline?: boolean;
   /** Names the search box and stands in as its placeholder. */
@@ -176,6 +182,7 @@ export function PaneBar({
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
   const glass = seat === "side";
+  const narrow=useNarrow();
   const clippedSeat = useSideMenuPortal();
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
@@ -314,8 +321,8 @@ export function PaneBar({
       ) : (
         <>
           {title ? (
-            <h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">
-              {title}
+            <h1 data-list-title className={cn("min-w-0 flex-1",narrow?"flex items-center gap-row":"truncate text-title-lg")}>
+              {narrow?<>{titleAvatar??(titleKind&&<HeaderTypeAvatar kind={titleKind}/>)}<HeaderTitle>{title}</HeaderTitle></>:title}
             </h1>
           ) : (
             <span className="flex-1" />

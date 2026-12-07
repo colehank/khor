@@ -65,6 +65,7 @@ import { CloseDraftDialog } from "@/components/CloseDraftDialog";
 import { DirPicker } from "@/components/DirPicker";
 import { FloatNav, type NavSeat } from "@/components/FloatNav";
 import {SettingsShell} from "@/views/more/SettingsShell";
+import {MoreNavigation} from '@/views/more/MoreNavigation';
 import {isMorePage,lastMorePage,rememberMorePage} from "@/lib/more-navigation";
 import { LandingStrip } from "@/components/LandingStrip";
 import { ListPane } from "@/components/ListPane";
@@ -783,6 +784,7 @@ export default function App() {
   );
   const settingsOpen=morePage!==null&&morePage!=="me";
   const settingsBack=useRef<(()=>void)|null>(null);
+  const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
   // exists (`sessionTabs` is declared far above, `setMorePage` right here).
   // The listener's effect was registered before this assignment on purpose:
@@ -1508,6 +1510,7 @@ export default function App() {
     setSettingsAnchor(pane === "terminal" ? "terminal" : null);
     setSwitchingTabs(false);
     setScreen("detail");
+    listPane.expand();
   };
   useEffect(()=>{
     if (settingsAnchor !== "terminal" || morePage !== "session" || narrow && screen !== "detail") return;
@@ -1520,6 +1523,7 @@ export default function App() {
     setMorePage(morePage === "me" || morePage === "terminal" ? lastMorePage() : morePage ?? lastMorePage());
     setScreen("detail");
     setSwitchingTabs(false);
+    listPane.expand();
   };
   const openMyKhor = () => {
     setMorePage("me");
@@ -2107,6 +2111,7 @@ export default function App() {
       <PaneBar
         seat="side"
         title={paneName}
+        titleKind={landing}
         // Files and browser search machines, because machines are what
         // they list — so they borrow the machine pane's label rather
         // than growing one that names a thing the box cannot find.
@@ -3293,7 +3298,7 @@ export default function App() {
 
   const settingsView = settingsOpen && morePage ? <SettingsShell page={morePage}
     onPage={page=>{setMorePage(page);setScreen("detail");}}
-    onExit={leaveMorePage} backRef={settingsBack} caption={stale ? gui.backend_unreachable : undefined}>
+    onExit={leaveMorePage} onNavigationChange={open=>{if(narrow)setScreen(open?'list':'detail');}} backRef={settingsBack} navigateRef={settingsNavigate} caption={stale ? gui.backend_unreachable : undefined}>
     {morePageEl}
   </SettingsShell> : morePageEl;
 
@@ -3552,7 +3557,7 @@ export default function App() {
     morePage !== null || quotas || browses
       ? screen !== "detail"
       : !(switchingTabs && openTabs.length > 0) && !(screen === "detail" && detail);
-  const navShown = !switchingTabs && !settingsOpen && onLanding;
+  const navShown = !switchingTabs && onLanding;
 
   return (
     <SettingsProvider value={settings.rows}>
@@ -3703,7 +3708,8 @@ export default function App() {
         </div>
       ) : (
         <div className="flex h-dvh flex-col">
-          <AppSidebar pane={listPane} hidden={dial || settingsOpen} listRef={seats.setList}
+          <AppSidebar pane={listPane} hidden={dial} listRef={seats.setList}
+            list={settingsOpen&&morePage?<MoreNavigation page={morePage} narrow={false} onPage={next=>settingsNavigate.current?.(next)}/>:undefined}
             header={
             <div className="flex flex-none flex-col">
               {(

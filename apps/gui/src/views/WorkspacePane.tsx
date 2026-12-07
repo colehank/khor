@@ -41,6 +41,7 @@ import { IconBack, IconBranch, IconHistory, IconMore, IconEye } from "@/componen
 import { GlassCapsule, GlassCircle } from "@/components/Glass";
 import { GlassSurface } from "@/components/GlassSurface";
 import { DeeperHeads, NarrowHead, SideSeat } from "@/components/SideHead";
+import {HeaderTypeAvatar} from '@/components/HeaderIdentity';
 import { ListPane } from "@/components/ListPane";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { ScrollArea } from "@/components/ScrollArea";
@@ -1316,6 +1317,7 @@ export function WorkspacePane({
     <div data-ws-side-head className="flex min-w-0 items-center gap-in">
       {!narrow && <GlassCircle aria-label={gui.back} data-ws-list-back onClick={onBack}><IconBack /></GlassCircle>}
       <PaneBar inline seat="side" title={root === "" ? machine : basename(root)}
+        titleAvatar={<HeaderTypeAvatar kind={repository?'branch':'workspaces'} face={machineFace}/>}
         searchLabel={sidebarView === "sessions" ? gui.search_sessions : historyOpen ? gui.git_history_search_page : browsingFiles ? undefined : gui.tree_search}
         query={sidebarView === "sessions" ? query : historyOpen ? historyQuery : hunt}
         onQuery={sidebarView === "sessions" ? setQuery : historyOpen ? setHistoryQuery : setHunt}

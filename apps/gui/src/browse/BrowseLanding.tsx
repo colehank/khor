@@ -732,6 +732,7 @@ export function BrowseLanding({
     <PaneBar
       seat="side"
       title={gui.browser_tab}
+      titleKind="browser"
       // ⌘T: a new page is a new tab (`lib/shortcuts`).
       newIsTab
       searchLabel={kind.words.search}

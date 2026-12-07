@@ -26,20 +26,16 @@
 /* The SDK sidebar supplies one continuous material for its header and
    lists. Nested readers must not paint an opaque rectangle over it. */
 [data-app-sidebar] .lg-scroll-view[data-glisse-backdrop]{background-color:transparent}
-/* Settings categories are actual SDK Toolbar groups. Only the active glyph
-   takes brand ink; the SDK supplies its press/selection on the shared glass. */
-[data-settings-category]{display:flex;align-items:center;gap:var(--gap-xxs);font-size:var(--text-body);line-height:var(--text-body--line-height);white-space:nowrap}
-[data-settings-category]>svg{flex:none;width:var(--settings-nav-icon);height:var(--settings-nav-icon);color:var(--muted-foreground)}
-[data-settings-navigation] [aria-pressed=true] [data-settings-category]>svg{color:var(--rail-on-ink)}
+/* Navigation stays in the SDK Sidebar; the active pane has its own Toolbar. */
+[data-settings-navigation] [data-more-open]{font-size:var(--text-body);line-height:var(--text-body--line-height)}
+[data-settings-navigation] [data-more-glyph]{flex:none;color:var(--muted-foreground)}
+[data-settings-navigation] [data-more-glyph]>svg{width:var(--settings-nav-icon);height:var(--settings-nav-icon)}
+[data-settings-navigation] [data-on=true] [data-more-glyph]{color:var(--rail-on-ink)}
+[data-settings-navigation] [data-more-open]>svg:last-child{margin-inline-start:auto;color:var(--tertiary)}
 [data-settings-shell] .lg-toolbar-group{--lg-field-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur);height:var(--glass-btn);border-radius:calc(var(--glass-btn)/2);padding:0 var(--glass-pad);gap:var(--gap-xxs)}
-[data-settings-navigation] .lg-toolbar-item{height:var(--glass-item-h);border-radius:var(--radius-full)}
-[data-settings-navigation] .lg-toolbar-item:only-child{height:var(--glass-btn);margin-inline:calc(-1 * var(--glass-pad))}
-[data-settings-navigation]{--lg-selection:var(--fill-strong)}
 [data-settings-head-seat]:not(:empty)+[data-settings-head-fallback]{display:none}
 [data-settings-head-seat]>.lg-toolbar,[data-settings-head-fallback]>.lg-toolbar{height:100%}
 :root[data-traffic][data-narrow] [data-settings-window-head]{padding-inline-start:var(--wide-lead-start)}
-[data-narrow] [data-settings-category]{flex-direction:column;gap:0;font-size:var(--text-caption);line-height:1}
-[data-narrow] [data-settings-navigation] .lg-toolbar-item{padding-inline:var(--gap-xxs)}
 [data-settings-toolbar]>.lg-toolbar-slot:has(>.lg-toolbar-title){min-width:0;flex:1}
 [data-settings-toolbar] .lg-toolbar-title{min-width:0}
 [data-settings-toolbar] .lg-toolbar-spacer{flex:0}
@@ -193,6 +189,11 @@
 [data-float-nav].lg-tab-bar{--lg-tab-height:calc(var(--nav-h) - 2 * var(--glass-pad));--lg-tab-inset:var(--glass-pad)}
 [data-float-nav] .lg-tab{font-size:var(--text-caption)}
 [data-float-nav] .lg-tab-icon svg{height:var(--nav-glyph);width:var(--nav-glyph)}
+/* Both glass and form segments share TabBar's selected ink. The SDK still
+   clips the lensed label copies while dragging; resting ink follows its state. */
+.lg-segmented{--lg-tab-selected:var(--rail-on-ink)}
+.lg-segmented:not([data-lensing]) .lg-tab[data-selected]{color:var(--lg-tab-selected)}
+[data-segmented] .lg-radio:has(input:checked:not(:disabled)) [data-segment]{color:var(--rail-on-ink)}
 [data-segmented] [data-segment]{display:flex;align-items:center;justify-content:center;gap:var(--gap-xxs)}
 [data-segmented] [data-segment]>svg{height:var(--icon-mark);width:var(--icon-mark);flex:none}
 [data-segment-icon]{display:grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}

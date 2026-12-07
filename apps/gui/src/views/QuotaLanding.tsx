@@ -56,6 +56,7 @@ import { PaneBar, type FilterOption } from "@/components/PaneBar";
 import { PageAvatar, PageSubtitle, Region } from "@/components/Region";
 import { FlushInk } from "@/hooks/use-flush-ink";
 import { NarrowHead } from "@/components/SideHead";
+import {HeaderTitle} from '@/components/HeaderIdentity';
 import { SeatPick } from "@/components/SeatTitle";
 import { useKept } from "@/lib/kept";
 import { type ListAxis, listAxes, listOptions, sieve } from "@/lib/list-filter";
@@ -1514,6 +1515,7 @@ export function QuotaLanding({
     <PaneBar
       seat="side"
       title={gui.accounts_tab}
+      titleKind="quota"
       searchLabel={gui.search_quota}
       query={query}
       onQuery={onQuery}
@@ -1886,7 +1888,7 @@ export function QuotaLanding({
                   is this bar, as wide R0 does — with the reading's
                   caption at its right end. */}
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="min-w-0 truncate text-title-md font-title">{current.name}</span>
+                <HeaderTitle>{current.name}</HeaderTitle>
                 <span data-region-caption className="min-w-0 truncate text-callout text-muted-foreground tabular-nums">
                   {caption}
                 </span>

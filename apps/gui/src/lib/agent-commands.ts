@@ -4,7 +4,7 @@ export function agentCommands(value: unknown): AgentCommand[] {
   if (!Array.isArray(value)) return [];
   const names = new Set<string>();
   return value.flatMap(command => {
-    if (!command || typeof command.name !== 'string' || !/^[^\s/]+$/.test(command.name) || names.has(command.name)) return [];
+    if (!command || (command.type!==undefined&&command.type!=='command') || typeof command.name !== 'string' || !/^[^\s/]+$/.test(command.name) || names.has(command.name)) return [];
     names.add(command.name);
     return [{name: command.name, description: typeof command.description === 'string' ? command.description : '',
       ...(typeof command.input?.hint === 'string' ? {input: {hint: command.input.hint}} : {})}];

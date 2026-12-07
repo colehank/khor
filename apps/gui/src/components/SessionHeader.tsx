@@ -7,6 +7,7 @@ import {band} from '@/lib/scroll-edge';
 import {IconBack,IconCompose} from '@/components/icons';
 import type {SessionHeaderProps} from '@/components/SessionBar';
 import {gui} from '@/gen/catalog';
+import {HeaderTitle} from '@/components/HeaderIdentity';
 import '@/styles/session-layout.css';
 import '@/styles/conversation-glass.css';
 
@@ -21,7 +22,7 @@ export function SessionHeader({barRef,onBack,children,hidden,faces,active,onFocu
       onTitle={onOpenContent} onOverview={onOverview} onNew={onNew}
       renderFace={face=><>
         <PillFace data-session-avatar aria-hidden="true"><TabAvatar f={face} bare="size-tab-face" seat="tab"/></PillFace>
-        <span data-session-header-title className="min-w-0 truncate text-headline font-title">{face.label}</span>
+        <HeaderTitle data-session-header-title>{face.label}</HeaderTitle>
       </>}/>}
     </div>
     {children}

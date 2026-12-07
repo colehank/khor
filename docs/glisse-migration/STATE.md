@@ -8,7 +8,17 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
-## Visible settings category Toolbar (2026-12-08 latest)
+## Main settings sidebar, compact headers and selection ink (2026-12-08 latest)
+
+Owner rejects the separate settings sidebar and two root Back controls. Settings now keep the real main AppSidebar, primary navigation and highlighted More; the original eight grouped categories sit below Settings. The right page owns its title and real actions. Only nested pages retain Back. Narrow settings keep the category/detail hierarchy and main navigation on the root. Existing unsaved-key editing and field-first Escape ownership remain.
+
+Narrow list/page type identities use the shared HeaderTitle headline role and FaceMark head geometry, matching machine/session typography and existing UI scale. All SDK SegmentedControl instances, including direct SDK usage, use TabBar brand ink for resting selection and moving lens labels; SDK surfaces, drag/springs and keyboard controller remain. Disabled-item RadioGroup fallback maps only its checked enabled item.
+
+Focused real Lab settings390/1280 light/dark checks pass; five narrow title surfaces measure17px/22px and no document overflow. Destination segment checks pass actual machine/workspace click, hold/drag and keyboard paths, comparing SDK material and checking brand ink after CSS color transitions. Types and final checks are recorded with this change; native Safari/full acceptance remains deferred. Current source serves by HMR at25000, existing Aliyun relay retained, main unchanged.
+
+ACP review confirms `/` discovery and structured elicitation already connected. Commands now reject unknown typed entries, and the textarea has combobox autocomplete semantics. Runtime model/permission controls no longer lock for the whole turn; only offline/read-only/pending changes disable them, and confirmed receipts still own values. Steering, background child-session routing and queue lifecycle are not implemented by this UI increment; see ACP-INTERACTION-REVIEW.md for exact protocol/adapter gaps and source links.
+
+## Top category Toolbar trial (2026-12-08 superseded by owner)
 
 Owner confirms replacing the category sidebar with a visible top Glisse Toolbar after ffeb3f3f6 only wrapped the page heading. Settings now have a single full-width destination on both faces. Three real ToolbarItem arrays render shared SDK glass for session/workspace/appearance, connection/security/store/doctor and about. The SDK owns group press, selected backgrounds, focus and arrow/Home/End traversal. Every category has an icon and visible name; only the selected icon uses brand ink. The body retains its reading measure and existing controls. On narrow windows names sit under icons; only the category strip scrolls horizontally when necessary. A bounded ResizeObserver keeps the active category visible after viewport or type-scale changes, without a second scroll controller or renderer.
 

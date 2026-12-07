@@ -1550,7 +1550,7 @@ export function ChatView({
   /** The mode: a menu where the agent offers modes; the word alone where
       it only reports one that is not the ordinary one; nothing else. */
   const configMode = addOptions.find((o): o is Extract<AddOption,{kind:'values'}> => o.kind==='values' && o.category==='mode');
-  const settingsLocked = inTurn || awaitingConfirmation || settingRequest.pending;
+  const settingsLocked = gone || still || settingRequest.pending;
   const legacyModes=settings?.modes;
   const modeId=configMode?.current ?? legacyModes?.currentModeId ?? mode;
   const provider=agentPresentation((category || protocol?.agentInfo?.name || facts?.name || '').replace(/^@agentclientprotocol\//,'')).name;
@@ -2373,6 +2373,9 @@ export function ChatView({
               data-chat-input
                 readOnly={files.busy}
               aria-label="消息"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
               aria-controls={menu.length?commandMenuId:undefined}
               aria-expanded={menu.length>0}
               aria-activedescendant={menu.length?`${commandMenuId}-${Math.min(pick,menu.length-1)}`:undefined}

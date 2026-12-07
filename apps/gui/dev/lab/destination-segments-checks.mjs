@@ -10,17 +10,25 @@ const sdk=async group=>{
   assert.equal(sizes.h,sizes.want,'Destination control retains the shared head height');
   const selection=await group.evaluate(el=>{
     // Compare the actual material to SDK-only markup in the same theme.
-    // Normalize only public geometry, retaining the SDK's own thumb/ink/rim.
+    // Normalize public geometry; selected ink is the app's brand contract.
     const reference=el.cloneNode(true),style=getComputedStyle(el);
     for(const attr of [...reference.attributes])if(attr.name!=='style'&&attr.name!=='data-size')reference.removeAttribute(attr.name);
     reference.className='lg-segmented';reference.style.position='fixed';reference.style.left='-10000px';
     for(const name of ['--lg-tab-width','--lg-tab-height','--lg-tab-inset'])reference.style.setProperty(name,style.getPropertyValue(name));
     if(el.hasAttribute('data-lifted'))reference.setAttribute('data-lifted','');
     document.body.append(reference);
-    const paint=host=>{const thumb=host.querySelector('.lg-segmented-thumb'),radio=host.querySelector('[role=radio][aria-checked=true]')??host.querySelector('[role=radio]'),s=getComputedStyle(thumb);return{fill:s.backgroundColor,shadow:s.boxShadow,rim:getComputedStyle(thumb,'::after').content,radius:s.borderRadius,ink:getComputedStyle(radio).color};};
+    const paint=host=>{const thumb=host.querySelector('.lg-segmented-thumb'),s=getComputedStyle(thumb);return{fill:s.backgroundColor,shadow:s.boxShadow,rim:getComputedStyle(thumb,'::after').content,radius:s.borderRadius};};
     try{return{actual:paint(el),sdk:paint(reference)};}finally{reference.remove();}
   });
-  assert.deepEqual(selection.actual,selection.sdk,'Segment selection uses SDK fill/ink/rim, not TabBar styling');
+  assert.deepEqual(selection.actual,selection.sdk,'Segment selection retains the SDK fill and rim');
+  await group.evaluate(async el=>{const selected=el.querySelector('[role=radio][aria-checked=true]');getComputedStyle(selected).color;await Promise.all(selected.getAnimations().map(animation=>animation.finished.catch(()=>{})));});
+  const ink=await group.evaluate(el=>{
+    const probe=document.createElement('span');probe.style.color='var(--rail-on-ink)';el.append(probe);
+    const brand=getComputedStyle(probe).color;probe.remove();
+    const selected=el.hasAttribute('data-lensing')?el.querySelector('.lg-tab-lensed'):el.querySelector('[role=radio][aria-checked=true]');
+    return{brand,actual:getComputedStyle(selected).color};
+  });
+  assert.equal(ink.actual,ink.brand,'Resting selection and the SDK moving lens use the same brand highlight as TabBar');
 };
 const hold=async(page,group,from,to)=>{
   const a=await from.boundingBox(),b=await to.boundingBox();
@@ -33,7 +41,9 @@ const hold=async(page,group,from,to)=>{
 
 /** One desktop App flow, reusable by the batch hierarchy matrix. */
 export async function checkDestinationSegments(page,origin){
-  await page.goto(origin+'/?scene=devices&theme=dark');
+  const environment={platform:'desktop',theme:'dark',material:'frost',opacity:60,background:'dark',keyboard:0,safeTop:0,safeBottom:0};
+  const go=scene=>page.goto(origin+'/?scene='+scene+'&data=fixture&environment='+encodeURIComponent(JSON.stringify(environment)));
+  await go('devices');
   await page.locator('[data-side-open]'+live).first().click();
   const group=page.locator('[data-machine-verbs]'+live);await group.waitFor();await sdk(group);
   const original=await group.elementHandle(),before=await group.boundingBox();
@@ -55,7 +65,7 @@ export async function checkDestinationSegments(page,origin){
   const machines=page.locator('[data-side-open]'+live);
   if(await machines.count()>1){await machines.nth(1).click();await page.waitForFunction(()=>document.querySelector('[data-machine-verbs] button[data-verb=metrics][aria-checked=true]'));}
 
-  await page.goto(origin+'/?scene=workspaces&theme=dark');await page.locator('[data-ws-row]'+live).first().click();
+  await go('workspaces');await page.locator('[data-ws-row]'+live).first().click();
   const destinations=page.locator('[data-workspace-destinations]'+live);await destinations.waitFor();await sdk(destinations);
   assert.equal(await destinations.locator('button[role=radio]').count(),3,'Git Files, History and Sessions are three choices');
   const active=key=>destinations.locator(`[data-workspace-view=${key}]`);

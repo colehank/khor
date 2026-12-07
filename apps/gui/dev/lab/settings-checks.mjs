@@ -33,23 +33,23 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await page.locator('[data-more-list]:visible').count(),0,'Browser has its own list outside More');
     await open();
     // A swipe underlay is visible behind the current detail but inert.
-    const more=page.locator('[data-settings-navigation]:visible');
-    const inventory=()=>more.locator('[data-more-open]:not([inert] *)').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-more-open')));
+    const more=page.locator('[data-swipe-host] [data-more-list]:visible,[data-side] [data-more-list]:visible');
+    const inventory=()=>more.locator('[data-more-open]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-more-open')));
     const navigation=page.locator('[data-settings-navigation]:visible');
     await navigation.waitFor();
-    assert.equal(await navigation.locator('.lg-toolbar-item[aria-pressed="true"]:not([inert] *)').count(),1,'Settings restore one selected category on both faces');
+    if(mobile)assert.equal(await navigation.locator('[data-on="true"]').count(),1,'The phone navigation remembers the current category');
     if(mobile)await page.screenshot({path:path.join(report,`settings-navigation-${engine}-mobile.png`),animations:'disabled'});
-    assert.equal(await navigation.locator('[data-more-open]:not([inert] *)').count(),8,'More has the exact grouped destinations without a separate Terminal or Notifications entry');
+    assert.equal(await navigation.locator('[data-more-open]').count(),8,'More has the exact grouped destinations without a separate Terminal or Notifications entry');
     assert.equal(await more.locator('[data-more-open="me"]').count(),0,'My Khor belongs only to the overflow chooser');
     const original=await inventory();
     assert.deepEqual(original,['session','workspace','appearance','connection','security','store','doctor','about']);
-    const info=page.locator('[data-more-glyph="about"]:not([inert] *) svg');
+    const info=page.locator('[data-more-glyph="about"] svg');
     assert.equal(await info.locator('[stroke-dasharray]').count(),0,'About uses information rather than the Settings gear');
     assert.ok((await info.locator('circle').count())>=2,'The information glyph has its ring and dot');
     assert.equal(await more.locator('[data-more-landing]').count(),0,'Hidden landings are not More utilities');
     assert.equal(await page.locator('[data-nav-menu]').count(),0,'Choosing More dismisses the navigation chooser');
     if(!mobile)await page.locator('[data-more-page="session"]:visible').waitFor();
-    await navigation.locator('[data-more-open="workspace"]:not([inert] *)').click();
+    await navigation.locator('[data-more-open="workspace"]').click();
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
     const picker=page.locator('[data-more-page="workspace"] [data-popup-trigger]').first();
     await picker.waitFor();
@@ -57,15 +57,29 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.ok(chosen,'The Lab exposes real configurable Khor choices');
     await pickPopup(picker,chosen);
     await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,chosen);
-    if(!mobile)assert.equal(await navigation.locator('[data-more-open="workspace"]:not([inert] *)').getAttribute('data-on'),'true');
-    assert.equal(await page.locator('[data-more-list]').count(),0,'The category Toolbar replaces the settings sidebar');
-    assert.equal(await page.locator('[data-settings-navigation] > .lg-toolbar-group').count(),3,'Categories are genuine SDK button groups');
-    await back();
+    if(!mobile)assert.equal(await navigation.locator('[data-more-open="workspace"]').getAttribute('data-on'),'true');
+    if(mobile) {
+      await back();
+      await navigation.waitFor();
+      await page.locator('[data-nav-item="devices"]:visible').click();
+    } else {
+      assert.equal(await page.locator('[data-more-close]:visible').count(),0,'More has no redundant close button');
+      assert.equal(await page.locator('[data-main] [data-page-title]').count(),0,'The selected sidebar row identifies the page without an empty title');
+      assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Settings own their Toolbar without a duplicate Region head');
+      assert.equal(await page.locator('[data-main] [data-settings-toolbar].lg-toolbar:visible').count(),1,'The selected settings category has one SDK Toolbar');
+      await page.locator('[data-landing="devices"]:visible').click();
+    }
     await page.waitForFunction(()=>!document.querySelector('[data-more-page="workspace"]')?.getClientRects().length);
     await open();
+    if(mobile) {
+      await navigation.waitFor();
+      assert.equal(await navigation.locator('[data-on="true"]').count(),1,'A narrow navigation list remembers the current category');
+      await navigation.locator('[data-more-open="workspace"]').click();
+    }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
     const pick=async key=>{
-      await more.locator(`[data-more-open="${key}"]:not([inert] *)`).click();
+      if(mobile&&!await more.isVisible()){await back();await more.waitFor();}
+      await more.locator(`[data-more-open="${key}"]`).click();
       await page.locator(`[data-more-page="${key}"]:visible`).waitFor();
       if(!mobile)assert.deepEqual(await inventory(),original,'Every More page keeps the same navigation');
     };
@@ -92,7 +106,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const preview=await page.locator('[data-terminal-appearance-preview] [data-term-theme-preview]').boundingBox();
     assert.ok(preview.height>40,'The actual terminal preview retains its rendered height in the scroll body');
     assert.equal(await page.locator('[data-terminal-appearance-preview] .xterm-helper-textarea').evaluate(el=>getComputedStyle(el).opacity),'0','The preview owns its renderer stylesheet even before any terminal tab is opened');
-    if(!mobile)assert.equal(await more.locator('[data-more-open="session"]:not([inert] *)').getAttribute('data-on'),'true');
+    if(!mobile)assert.equal(await more.locator('[data-more-open="session"]').getAttribute('aria-current'),'page');
     await page.screenshot({path:path.join(report,`settings-terminal-${engine}-${mobile?'mobile':'desktop'}.png`)});
     assert.equal(await page.locator('[data-terminal-settings] > h2').count(),0,'Only Terminal appearance and Terminal features identify the groups');
     const peerHeadings=await page.locator('[data-session-general] > h2,[data-more-section="terminal-appearance"] > h2,[data-more-section="terminal-functions"] > h2').evaluateAll(headings=>headings.map(node=>{
@@ -244,8 +258,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.locator('[data-more-back]:visible').click();await page.locator('[data-key-row-settings]').waitFor({state:'detached'});
 
     for(const key of ['doctor','store'])await pick(key);
-    await back();
-    await page.locator('[data-landing="devices"]:visible,[data-nav-item="devices"]:visible').first().click();
+    if(mobile)await back();
+    await page.locator('[data-landing="devices"]:visible').click();
     await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
     await page.locator('[data-nav-me]:visible').click();
     await page.locator('[data-nav-menu]').waitFor({state:'detached'});
@@ -268,8 +282,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
       // Mobile cold start intentionally restores the landing, not a pushed page.
       await open();
       await navigation.waitFor();
-      assert.equal(await navigation.locator('.lg-toolbar-item[aria-pressed="true"]:not([inert] *)').count(),1,'The category is restored on a phone');
-      await navigation.locator('[data-more-open="workspace"]:not([inert] *)').click();
+      assert.equal(await navigation.locator('[data-on="true"]').count(),1,'A narrow navigation list remembers the current category');
+      await navigation.locator('[data-more-open="workspace"]').click();
     }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
     assert.equal(await page.locator('[data-more-page="workspace"] [data-popup-trigger]').first().getAttribute('value'),chosen,'Lab settings survive reopening and reload');
@@ -339,13 +353,13 @@ export async function checkSettingsMenus(browser,{port,report,width,engine}){
   await page.locator('[data-rail-more][aria-haspopup=menu]:not([aria-hidden=true]):not([inert]):visible,[data-rail-more]>button:not([aria-hidden=true]):not([inert]):visible,[data-float-nav] [role=tab]:has([data-nav-more])').first().click();
   await page.locator('[data-nav-more-page]:visible').click();
   const navigation=page.locator('[data-settings-navigation]:visible');await navigation.waitFor();
-  const colours=await navigation.locator('[data-more-open]:not([inert] *)').evaluateAll(rows=>{
+  const colours=await navigation.locator('[data-more-open]').evaluateAll(rows=>{
    const probe=document.createElement('span');document.body.append(probe);
    const ink=value=>{probe.style.color=value;return getComputedStyle(probe).color;};
    const brand=ink('var(--rail-on-ink)'),neutral=ink('var(--muted-foreground)');probe.remove();
-   return rows.map(row=>({colour:getComputedStyle(row.querySelector('svg')).color,expected:row.dataset.on==='true'?brand:neutral}));
+   return rows.map(row=>({colour:getComputedStyle(row.querySelector('svg')).color,expected:row.hasAttribute('data-active')?brand:neutral}));
   });assert(colours.every(row=>row.colour===row.expected),'Only selected settings glyphs use brand ink');
-  await navigation.locator('[data-more-open="workspace"]:not([inert] *)').click();
+  await navigation.locator('[data-more-open="workspace"]').click();
   const row=page.locator('[data-more-page="workspace"] [data-setting-row-name="files-click"]:visible'),trigger=row.locator('[data-setting-select="files-click"]:not([inert]):not([aria-hidden=true])');
   await trigger.scrollIntoViewIfNeeded();assert.equal(await trigger.evaluate(el=>el.tagName),'BUTTON','Simple settings use Glisse Menu rather than a native select');
   assert.equal(await trigger.locator('[data-setting-trail] svg').count(),2,'Settings share the font picker chevron pair');
@@ -365,7 +379,8 @@ export async function checkSettingsMenus(browser,{port,report,width,engine}){
   await trigger.click();await menu.waitFor();const other=menu.locator('[role=menuitemradio]:not([aria-checked=true]):not(:disabled)').first(),value=await other.getAttribute('data-popup-option');assert(value);
   await other.click();await menu.waitFor({state:'hidden'});await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,value);
   await trigger.click();await menu.waitFor();assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),value,'Changed setting reopens checked');await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
-  await navigation.locator('[data-more-open="session"]:not([inert] *)').click();await page.locator('[data-more-page="session"]:visible').waitFor();
+  if(mobile)await page.locator('[data-more-back]:visible').click();
+  await navigation.locator('[data-more-open="session"]').click();await page.locator('[data-more-page="session"]:visible').waitFor();
   for(const key of ['finished-notify','term-history','term-cursor']){
    const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:not([inert]):not([aria-hidden=true]):visible`);await control.scrollIntoViewIfNeeded();
    assert.equal(await control.evaluate(el=>el.tagName),'BUTTON',key+' shares the same settings Menu');
