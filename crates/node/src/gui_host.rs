@@ -55,7 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::v1::{
-    SessionConfigOption, SessionConfigOptionValue, SessionModeId, SessionUpdate,
+    SessionConfigOption, SessionConfigOptionValue, SessionUpdate,
 };
 use khor_catalog::msg;
 use khor_core::{SessionId, State};
@@ -1721,29 +1721,8 @@ match event {
                         // The agent moving its own settings: the note
                         // went through whole above, and this is the
                         // copy the next face to attach will be told.
-                        let moved = match &n.update {
-                            SessionUpdate::CurrentModeUpdate(u) => match settings.modes.as_mut() {
-                                Some(m) => {
-                                    m.current_mode_id = u.current_mode_id.clone();
-                                    true
-                                }
-                                None => false,
-                            },
-                            SessionUpdate::ConfigOptionUpdate(u) => {
-                                settings.options = u.config_options.clone();
-                                true
-                            }
-                            // The model, learned after opening (claude's
-                            // shim says it off the first turn's init).
-                            SessionUpdate::SessionInfoUpdate(u) => match khor_acp::model_in(u.meta.as_ref()) {
-                                Some(m) if settings.model.as_deref() != Some(m.as_str()) => {
-                                    settings.model = Some(m);
-                                    true
-                                }
-                                _ => false,
-                            },
-                            _ => false,
-                        };
+                        let moved = matches!(&n.update, SessionUpdate::CurrentModeUpdate(_) | SessionUpdate::ConfigOptionUpdate(_) | SessionUpdate::SessionInfoUpdate(_))
+                            && serde_json::to_value(&n.update).is_ok_and(|update| settings.observe(&update));
                         if moved {
                             fanout.send(&GuiNote::Settings(settings_json(&settings)));
                         }
@@ -2072,13 +2051,11 @@ match event {
                             // `current_mode_update`, if it sends one,
                             // lands on the same field and changes
                             // nothing.
-                            if let Some(m) = settings.modes.as_mut() {
-                                m.current_mode_id = SessionModeId::new(mode);
-                            }
+                            settings.observe(&serde_json::json!({"sessionUpdate":"current_mode_update","currentModeId":mode}));
                             fanout.send(&GuiNote::Settings(settings_json(&settings)));
                         }
                         Ok(Setting::Options { list }) => {
-                            settings.options = list;
+                            settings.observe(&serde_json::json!({"sessionUpdate":"config_option_update","configOptions":list}));
                             fanout.send(&GuiNote::Settings(settings_json(&settings)));
                         }
                         // The agent said no; the screen keeps what it

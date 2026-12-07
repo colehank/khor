@@ -78,6 +78,7 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo, ErrorCode};
 use tokio::sync::oneshot;
+mod configuration;
 mod event_store;
 use event_store::EventFence;
 pub use event_store::{EventPrefix, EventReceiver};
@@ -1212,7 +1213,8 @@ async fn open_one(
         )
         .await?;
         let opened: agent_client_protocol::schema::v1::NewSessionResponse =
-            serde_json::from_value(fork).map_err(|error| Refusal::Wont(error.to_string()))?;
+            serde_json::from_value(fork.clone())
+                .map_err(|error| Refusal::Wont(error.to_string()))?;
         if opened.session_id.to_string() == *source || opened.session_id.0.is_empty() {
             return Err(Refusal::Wont(
                 "The agent returned the original identity for a branch".into(),
@@ -1221,11 +1223,7 @@ async fn open_one(
         return Ok((
             opened.session_id,
             facts,
-            Settings {
-                model: model_in(opened.meta.as_ref()),
-                modes: opened.modes,
-                options: opened.config_options.unwrap_or_default(),
-            },
+            Settings::from_response(&fork)?,
             OpenedBy::New,
         ));
     }
@@ -1243,19 +1241,17 @@ async fn open_one(
                 let mut request = ResumeSessionRequest::new(sid.clone(), cwd.clone());
                 request.mcp_servers = environment.mcp_servers;
                 request.additional_directories = environment.additional_directories;
-                let loaded = connection
-                    .send_request(request)
-                    .block_task()
-                    .await
-                    .map_err(refusal)?;
+                let response = session_catalog::raw_request(
+                    connection,
+                    "session/resume",
+                    serde_json::to_value(request)
+                        .map_err(|error| Refusal::Wont(error.to_string()))?,
+                )
+                .await?;
                 return Ok((
                     sid,
                     Facts { ..facts },
-                    Settings {
-                        model: model_in(loaded.meta.as_ref()),
-                        modes: loaded.modes,
-                        options: loaded.config_options.unwrap_or_default(),
-                    },
+                    Settings::from_response(&response)?,
                     OpenedBy::Resume,
                 ));
             }
@@ -1267,37 +1263,30 @@ async fn open_one(
             let mut request = LoadSessionRequest::new(sid.clone(), cwd);
             request.mcp_servers = environment.mcp_servers;
             request.additional_directories = environment.additional_directories;
-            let loaded = connection
-                .send_request(request)
-                .block_task()
-                .await
-                .map_err(refusal)?;
-            (
-                sid,
-                Settings {
-                    model: model_in(loaded.meta.as_ref()),
-                    modes: loaded.modes,
-                    options: loaded.config_options.unwrap_or_default(),
-                },
-                OpenedBy::Load,
+            let response = session_catalog::raw_request(
+                connection,
+                "session/load",
+                serde_json::to_value(request).map_err(|error| Refusal::Wont(error.to_string()))?,
             )
+            .await?;
+            (sid, Settings::from_response(&response)?, OpenedBy::Load)
         }
         None => {
             let mut request = NewSessionRequest::new(cwd);
             request.mcp_servers = environment.mcp_servers;
             request.additional_directories = environment.additional_directories;
-            let opened = connection
-                .send_request(request)
-                .block_task()
-                .await
-                .map_err(refusal)?;
+            let response = session_catalog::raw_request(
+                connection,
+                "session/new",
+                serde_json::to_value(request).map_err(|error| Refusal::Wont(error.to_string()))?,
+            )
+            .await?;
+            let opened: agent_client_protocol::schema::v1::NewSessionResponse =
+                serde_json::from_value(response.clone())
+                    .map_err(|error| Refusal::Wont(error.to_string()))?;
             (
                 opened.session_id,
-                Settings {
-                    model: model_in(opened.meta.as_ref()),
-                    modes: opened.modes,
-                    options: opened.config_options.unwrap_or_default(),
-                },
+                Settings::from_response(&response)?,
                 OpenedBy::New,
             )
         }

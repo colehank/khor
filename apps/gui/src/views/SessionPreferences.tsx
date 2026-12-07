@@ -11,7 +11,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogTitle,DialogBody,DialogFooter} from '@/components/ui/dialog';
 import {PlusSeat,SendSeat,StopSeat,ModeSeat,PermissionLabel,type AddOption,type Who} from '@/views/Composer';
 import {piJob} from '@/lib/pi-accounts';
-import type {AgentProtocol,SessionConfigOption} from '@/lib/acp-session';
+import type {AgentProtocol,SessionConfigOption,ConfigurationSource} from '@/lib/acp-session';
 import {khorAgent,type KhorAgentView} from '@/api';
 import type {CommandRecord} from '@/gen/bindings/CommandRecord';
 import '@/styles/session-preferences.css';
@@ -44,19 +44,21 @@ function preferenceValues(model:string|null,options:AddOption[]){
 }
 
 /** Read permission controls as facts; observation never inherits write handlers. */
-export function AcpReadonlyPermission({mode}:{mode:ReactNode}){
+export function AcpReadonlyPermission({mode,source}:{mode:ReactNode;source?:ConfigurationSource}){
   const reported=isValidElement(mode)?mode.props as ComponentProps<typeof ModeSeat>:null;
   return <span data-session-readonly-permission data-known={!!reported} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
-    title={reported?.currentNote??(reported?undefined:'当前连接未提供权限信息')}>
+    title={reported?[reported.currentNote,source==='recorded'?'来自会话记录':source==='acp'?'ACP 上报':undefined].filter(Boolean).join(' · '):'当前连接未提供权限信息'}>
     {reported?<PermissionLabel mode={reported.current} compact>{reported.word}</PermissionLabel>:'权限未知'}
+    {reported&&source==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}
   </span>;
 }
 
-export function AcpReadonlyModel({model,options}:{model:string|null;options:AddOption[]}){
+export function AcpReadonlyModel({model,options,source,effortSource}:{model:string|null;options:AddOption[];source?:ConfigurationSource;effortSource?:ConfigurationSource}){
   const {models,summary,effort}=preferenceValues(model,options),known=!!(models?.current||model);
+  const recordedGroup=known&&source==='recorded'&&(!effort||effortSource==='recorded');
   return <span data-session-readonly-model data-known={known} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
     title={known?models?.current??model??undefined:'当前连接未提供模型信息'}>
-    <span className="lab-model-summary"><span>{known?summary:'模型未知'}</span>{effort&&<span data-lab-effort>{effort}</span>}</span>
+    <span className="lab-model-summary"><span>{known?summary:'模型未知'}{!recordedGroup&&known&&source==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}</span>{effort&&<span data-lab-effort>{effort}{!recordedGroup&&effortSource==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}</span>}{recordedGroup&&<small data-configuration-source="recorded" className="shrink-0 whitespace-nowrap text-caption">记录</small>}</span>
   </span>;
 }
 

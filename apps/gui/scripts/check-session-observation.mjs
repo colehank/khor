@@ -64,9 +64,14 @@ const deferred = () => {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function fixture(row = {}) {
   const values = [], dependencies = [], cleanups = [], effects = [], requests = [], calls = [];
-  let stateIndex = 0, effectIndex = 0, updates = 0;
+  let stateIndex = 0, effectIndex = 0, updates = 0, serial=0, follows=0;
+  const timers=new Map();
   let currentRow = {id: 'tui/session', home: 'local', content_locator: 'locator:local', word: 'idle', category: 'custom-acp-agent', ...row};
   const bindings = {
+    document:{hidden:false},
+    setTimeout:run=>{const key=++serial;timers.set(key,run);return key;},
+    clearTimeout:key=>timers.delete(key),
+    followObservation:async()=>{follows++;return {kind:'observed',changed:false};},
     useRef:initial=>({current:initial}),
     useState(initial) {
       const index = stateIndex++;
@@ -94,7 +99,9 @@ function fixture(row = {}) {
   };
   const component = Function(...Object.keys(bindings), compiled + '\nreturn ObservedSession;')(...Object.values(bindings));
   return {
-    requests, calls, updates: () => updates,
+    requests, calls, updates: () => updates, follows:()=>follows,
+    async tick(){const next=timers.entries().next().value;if(next){timers.delete(next[0]);await next[1]();}},
+    timers:()=>timers.size,
     updateRow: next => { currentRow = {...currentRow, ...next}; },
     render() {
       stateIndex = 0; effectIndex = 0;
@@ -272,6 +279,21 @@ const cases = [
   ['leaving during probe rejects late state without starting live control', async () => {
     const f = fixture(); f.render(); f.dispose(); const updates = f.updates();
     f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: true}); await flush(); assert.equal(f.updates(), updates);
+  }],
+  ['metadata-only updates reach the same bound reader without another writer',async()=>{
+    const f=fixture({kind:'observe',can_control:false});f.render();
+    f.requests[0].resolve({kind:'available',binding:'same',following:true,read_refresh:true,configuration:{settings:{model:'first'},sources:{model:'acp'}}});await flush();
+    assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'first');
+    const tick=f.tick();await flush();assert.equal(f.follows(),1);assert.equal(f.requests.length,2);
+    f.requests[1].resolve({kind:'available',binding:'same',following:true,read_refresh:true,configuration:{settings:{model:'second'},sources:{model:'acp'}}});await tick;
+    const reader=findReader(f.render());assert.equal(reader.props.binding,'same');assert.equal(reader.props.reportedConfiguration.settings.model,'second');f.dispose();
+  }],
+  ['recorded configuration refreshes without sending an ACP follow operation',async()=>{
+    const f=fixture({can_control:false});f.render();
+    f.requests[0].resolve({kind:'available',binding:'native',following:true,configuration:{settings:{model:'recorded'},sources:{model:'recorded'}}});await flush();f.render();
+    const tick=f.tick();await flush();assert.equal(f.follows(),0);assert.equal(f.requests.length,2);
+    f.requests[1].reject(Error('temporary metadata error'));await tick;
+    assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'recorded','last good configuration survives a failed refresh');f.dispose();
   }],
   ['query failure is visible and remains retryable', async () => {
     const f = fixture(); f.render(); f.requests[0].reject(new Error('home unavailable')); await flush();

@@ -10,6 +10,8 @@ use std::{
 #[path = "session_content/reference.rs"]
 mod reference;
 pub use reference::{ContentLocator, ContentReference, ReadBinding};
+mod configuration;
+pub use configuration::read_bound_configuration;
 #[path = "session_content/remote.rs"]
 pub mod remote;
 #[path = "session_content/requests.rs"]

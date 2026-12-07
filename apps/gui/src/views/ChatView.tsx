@@ -8,7 +8,7 @@ import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import {pathAttachment,type Attachment} from "@/lib/term-attachments";
-import {agentPresentation} from '@/lib/acp-session';
+import {agentPresentation,sessionConfiguration} from '@/lib/acp-session';
 import {AttachmentPicker,AttachmentDestination} from "@/views/TermFiles";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
@@ -638,9 +638,11 @@ export function ChatView({
   home = null,
   onReading,
   readOnlyDetail,
+  reportedConfiguration,
 }: {
   id: string;
   readOnlyDetail?: ReactNode;
+  reportedConfiguration?: unknown;
   onReading?: SessionReading;
   watch?: boolean;
   /** Ended live hosts do not attach. Stored content uses the read-only branch. */
@@ -722,7 +724,9 @@ export function ChatView({
   const [mode, setMode] = useState<string | null>(null);
   /** What the session can be set to, as the host last told it —
       `null` until a `settings` frame, which most agents never send. */
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [controlSettings, setSettings] = useState<Settings | null>(null);
+  const configuration=useMemo(()=>sessionConfiguration(reportedConfiguration),[reportedConfiguration]);
+  const settings=still?settingsIn({kind:'settings',settings:configuration?.settings}):controlSettings;
   const measuredModel=useRef<string|null>(null);
   const [protocol,setProtocol]=useState<AgentProtocol|null>(null);
   const [interactions,setInteractions]=useState<{ask:number;request:InteractionRequest}[]>([]);
@@ -2219,8 +2223,8 @@ export function ChatView({
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {still || gone ? (
         <ConversationState title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
-          lead={<AcpReadonlyPermission mode={modeSeat}/>}
-          preferences={<AcpReadonlyModel model={who.model} options={addOptions}/>}
+          lead={<AcpReadonlyPermission mode={modeSeat} source={still?configuration?.sources.mode:undefined}/>}
+          preferences={<AcpReadonlyModel model={who.model} options={addOptions} source={still?configuration?.sources.model:undefined} effortSource={still?configuration?.sources.thought_level:undefined}/>}
           detail={readOnlyDetail} actions={<>
             {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)} icon={<IconSearch />} />}
           </>} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>

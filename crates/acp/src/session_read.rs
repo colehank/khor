@@ -31,6 +31,9 @@ pub struct ReadSession {
     /// None means the adapter supplied a full replay without cursor support.
     pub cursor: Option<String>,
     pub replace: bool,
+    /// Optional configuration in an adapter's read response, kept separate
+    /// from transcript cursors so a metadata-only change never duplicates history.
+    pub configuration: Option<Value>,
 }
 
 /// An unpublished replay is spooled to an anonymous temporary file. Large
@@ -316,6 +319,28 @@ async fn read_connected(
         .transpose()?;
     // Older adapters return {} for a full replay, even after a cursor request.
     let replace = replacing || next.is_none();
+    let mut configuration = serde_json::Map::new();
+    for key in ["configOptions", "modes", "models"] {
+        if let Some(value) = answer.get(key) {
+            configuration.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(value) = answer.get("_meta").and_then(|meta| meta.get(MODEL_META)) {
+        configuration.insert("_meta".into(), json!({"modelId":value}));
+    }
+    let configuration = (!configuration.is_empty()).then_some(Value::Object(configuration));
+    if let Some(value) = &configuration {
+        if serde_json::to_vec(value)
+            .map_err(|e| Refusal::Wont(e.to_string()))?
+            .len()
+            > 32 * 1024
+        {
+            return Err(Refusal::Wont(
+                "Read configuration exceeds its byte budget".into(),
+            ));
+        }
+        Settings::from_response(value)?;
+    }
     let mut stage = stage
         .lock()
         .map_err(|_| Refusal::Wont("Read buffer poisoned".into()))?;
@@ -330,6 +355,7 @@ async fn read_connected(
         updates,
         cursor: next,
         replace,
+        configuration,
     })
 }
 

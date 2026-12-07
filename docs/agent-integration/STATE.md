@@ -47,10 +47,27 @@ Focused evidence stays in caches/tmp/agent-integration-20261207: app TypeScript,
 Validation limits: the broader check-ai-elements runner still fails while waiting for a flat tool row; current source-backed activity is grouped. Its exploratory disclosure adjustment exposed another old preview assertion and was reverted rather than counted as passing. The Playwright WebKit executable is absent, so this round does not claim WebKit/Safari automation. Native release validation remains separate.
 
 
-## Readonly configuration display correction
+## Earlier readonly configuration display correction (superseded below)
 
 The previous readonly-composer change removed the old configuration entry without replacing its visible facts. Restored non-interactive model/effort and permission summaries inside the same composer row, reusing the normal preference labels. When a mounted live view retains settings during a disconnection, those values remain visible. A new observation mount still needs its own configuration metadata. Absent values explicitly say unknown; read access never implies a permission mode or a model default.
 
 This is a presentation correction, not completed metadata hydration: watched `_session/read` histories and the two private native snapshots do not currently populate ChatView's configuration state. Extracting session-qualified native configuration or optional adapter metadata remains needed before those exact sources can show real values. Do not call an unknown value an ACP capability limit, and do not substitute machine defaults.
 
 App TypeScript and the focused Chromium history-tool checks pass at1100/390px, including unknown model/permission summaries inside the readonly box. Known-value component verification covers model, effort and permission facts without setting controls; the recovery actions retain their existing owner. No backend build or provider mutation.
+
+
+## Session configuration hydration (2026-12-07)
+
+The owner selected ACP-first configuration with explicitly sourced native-record fallback. This supersedes the earlier presentation-only limitation above. All new/load/resume/fork opening paths now retain raw ACP configuration before the pinned SDK can discard legacy model fields. Shared Settings normalization prefers categorized configOptions, then legacy models, then modelId metadata; subsequent updates and confirmed setting responses pass through the same owner. No machine default is substituted.
+
+Read-only responses may carry configuration separately from history; qualified config updates are retained with the published observation receipt. Native transcript facts fill only missing model/mode/effort fields and are marked “记录” in the normal readonly composer. The native reader matches provider/native identity, ignores sidechains/foreign identities/synthetic models and reads at most16MiB on demand. A32-entry file-version cache parses complete appended records, checks a prefix anchor and resets on replacement/truncation. This work adds no discovery-time transcript scan.
+
+The official pinned Codex2.13.0 and Claude0.115.0 _session/read extensions do not currently report the root session configuration. Optional future ACP response fields are supported; current missing fields use the approved recorded fallback. Recorded values describe the source record, not an assertion about the external host’s present controls. Unknown values remain unknown. Watched metadata refreshes independently of new body chunks, retains the same reading binding and preserves the last good result on failure. Frozen snapshots do not acquire a follow timer.
+
+The private Lab helper adds an exact-binding session_configuration read. Both frozen histories remain outside Git, and the frontend obtains their facts from the helper rather than fixture constants. Original session writers are never resumed, prompted or taken over during validation.
+
+Validation: final hosted run47788749950 passes64 focused protocol/backend/core tests, including12 opening/adoption wire scenarios inside the configuration fixture and5 native cache/identity tests. Source snapshot052364412258a21fec4831d5e7581badc19bc373 includes the notification-only settings filter, avoiding extra serialization of ordinary text/image updates. Generated SessionContent came from the hosted generator; direct app TypeScript,21 observation callback checks,38 recovery-relationship checks, mixed-provenance readonly components and lazy tool media at desktop/touch widths pass.
+
+Private helper build47787101631 is pinned to818011f4ea4d765b2f04167d9943a33a8c2d3aca; artifact16045123476 and the executable SHA256 were verified before replacing only the private snapshot readers. The later source pin adds the owned-host notification filter and formatting/docs; the helper’s configuration reader is the validated implementation. Actual frozen-source probes return model/mode for both snapshots and explicit effort for Codex. Warm requests take about0.3–0.4ms on this machine; cold figures include reader startup and are not a general performance benchmark.
+
+Live25000 now uses the verified helper plus HMR frontend. Both snapshots pass actual App model/permission/provenance, readonly, paging and tool-detail checks at1200/390px, with no page errors or failed private history responses. The existing authenticated Aliyun entry still returns200. Source-mark layout also covers320px; mixed sources retain per-field attribution, while a model/effort pair from the same recorded source shares one compact mark. No full native release matrix or WebKit automation is claimed. No main integration or release is authorized.

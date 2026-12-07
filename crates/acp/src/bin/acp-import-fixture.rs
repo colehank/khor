@@ -32,6 +32,12 @@ fn main() {
                 if mode != "no-fork" {
                     caps["sessionCapabilities"]["fork"] = json!({});
                 }
+                if mode == "config-load" {
+                    caps["sessionCapabilities"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("resume");
+                }
                 let mut hello = json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}});
                 if mode.starts_with("read-") && mode != "read-unsupported" {
                     hello["_meta"] = json!({"sessionRead":{"supported":true}});
@@ -73,7 +79,9 @@ fn main() {
                     std::io::stdout().flush().unwrap();
                     continue;
                 }
-                if mode == "read-legacy" {
+                if mode == "read-settings" {
+                    json!({"cursorId":"next-read","_meta":{"modelId":"read-model"},"modes":{"currentModeId":"ask","availableModes":[]}})
+                } else if mode == "read-legacy" {
                     json!({})
                 } else {
                     json!({"cursorId":"next-read"})
@@ -89,6 +97,14 @@ fn main() {
                     json!({"sessions":[{"sessionId":"original-a","cwd":directory,"title":"same title"},{"sessionId":"original-b","cwd":directory,"title":"same title"}]})
                 }
             }
+            "session/new" | "session/load" | "session/resume" => configuration(
+                mode,
+                if method == "session/new" {
+                    json!("owned-session")
+                } else {
+                    request["params"]["sessionId"].clone()
+                },
+            ),
             "session/fork" => {
                 if mode == "no-fork" {
                     panic!("An unadvertised fork must never be sent");
@@ -98,7 +114,7 @@ fn main() {
                 } else {
                     json!("independent-branch")
                 };
-                json!({"sessionId":id})
+                configuration(mode, id)
             }
             "session/prompt" => json!({"stopReason":"end_turn"}),
             "session/cancel" => continue,
@@ -110,4 +126,19 @@ fn main() {
         );
         std::io::stdout().flush().unwrap();
     }
+}
+
+fn configuration(mode: &str, id: Value) -> Value {
+    let mut value = json!({"sessionId":id});
+    if mode == "config-options" {
+        value["configOptions"] = json!([
+            {"id":"selected-provider-model","name":"Model","category":"model","type":"select","currentValue":"provider-model","options":[{"value":"provider-model","name":"Provider model"}]},
+            {"id":"mode","name":"Permissions","category":"mode","type":"select","currentValue":"ask","options":[{"value":"ask","name":"Ask"}]}
+        ]);
+    } else if mode == "config-meta" {
+        value["_meta"] = json!({"modelId":"metadata-model"});
+    } else if mode.starts_with("config-") {
+        value["models"] = json!({"currentModelId":"legacy-model"});
+    }
+    value
 }

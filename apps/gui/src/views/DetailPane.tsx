@@ -49,7 +49,8 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
-  const readBinding=content?.kind==='available'&&content.read_refresh&&!row.can_control?content.binding:null;
+  const readBinding=content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
+  const readRefresh=content?.kind==='available'&&!!content.read_refresh;
   useEffect(()=>{
     if(!readBinding||!locator)return;
     let stopped=false,asking=false;
@@ -59,19 +60,19 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
       if(document.hidden){timer=setTimeout(tick,4000);return;}
       asking=true;
       try{
-        const reply=await followObservation(row.id,readBinding);
+        if(readRefresh)await followObservation(row.id,readBinding);
         if(stopped)return;
-        if(reply.kind==='observed'&&reply.changed){
-          const next=await fetchSessionContent(row.id,locator);
-          if(!stopped)setAnswer(was=>was?.key===queryKey&&was.content.kind==='available'&&next.kind==='available'&&was.content.binding===next.binding?was:{key:queryKey,content:next});
-        }
+        // Configuration may change without a transcript chunk. The source's
+        // bounded metadata cache makes unchanged refreshes a stat-only read.
+        const next=await fetchSessionContent(row.id,locator);
+        if(!stopped)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
         if(!stopped)setFault(null);
       }catch(error){if(!stopped)setFault({key:queryKey,message:String(error)});}
       finally{asking=false;if(!stopped)timer=setTimeout(tick,1600);}
     };
     timer=setTimeout(tick,800);
     return()=>{stopped=true;if(timer)clearTimeout(timer);};
-  },[row.id,locator,queryKey,readBinding]);
+  },[row.id,locator,queryKey,readBinding,readRefresh]);
   const detail=(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
     {row.kind==='observe'&&<p>{gui.session_observation_note}</p>}
     {content?.kind==='available'&&content.capture&&<p data-history-capture>{gui.history_capture_scope}</p>}
@@ -79,7 +80,7 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
   </>:undefined;
   if (content?.kind === 'available') {
     return <ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} readOnlyDetail={detail}/>;
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,

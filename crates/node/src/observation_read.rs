@@ -20,6 +20,8 @@ struct Receipt {
     bytes: u64,
     #[serde(default)]
     digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    configuration: Option<serde_json::Value>,
 }
 
 const RECEIPT_BYTES: u64 = 64 * 1024;
@@ -170,13 +172,32 @@ impl Node {
                 .and_then(|receipt| receipt.digest.clone())
                 .unwrap_or_default()
         };
+        let mut settings = if read.replace {
+            khor_acp::Settings::default()
+        } else {
+            previous
+                .as_ref()
+                .and_then(|r| r.configuration.as_ref())
+                .and_then(|value| khor_acp::Settings::from_snapshot(value).ok())
+                .unwrap_or_default()
+        };
+        let mut has_settings =
+            !read.replace && previous.as_ref().is_some_and(|r| r.configuration.is_some());
         for note in read.updates.iter()? {
             let note = note?;
+            has_settings |= settings.observe(&note["update"]);
             let mut hash = blake3::Hasher::new();
             hash.update(digest.as_bytes());
             hash.update(&serde_json::to_vec(&note).map_err(|e| e.to_string())?);
             digest = hash.finalize().to_hex().to_string();
         }
+        if let Some(configuration) = &read.configuration {
+            settings
+                .merge_response(configuration)
+                .map_err(|e| e.said().to_owned())?;
+            has_settings = true;
+        }
+        let configuration = has_settings.then(|| settings.snapshot());
         if let Some(previous) = previous.as_ref().filter(|previous| {
             previous.digest.as_deref() == Some(digest.as_str())
                 && (read.replace || read.updates.is_empty())
@@ -184,6 +205,7 @@ impl Node {
             // A legacy full replay or cursor reset with unchanged history does
             // not create another generation or reset the user's open details.
             let receipt = Receipt {
+                configuration: configuration.clone(),
                 spec,
                 cursor: read.cursor,
                 generation: previous.generation.clone(),
@@ -191,7 +213,7 @@ impl Node {
                 digest: Some(digest),
             };
             save_receipt(&directory.join("read.json"), &receipt)?;
-            return Ok(false);
+            return Ok(configuration != previous.configuration);
         }
         let replace = read.replace || previous.is_none();
         let mut writer = journal::Journal::observe(&root, identity.clone(), replace)?;
@@ -206,6 +228,7 @@ impl Node {
         let source = journal::Source::find(&root, identity)?
             .ok_or_else(|| "Observation did not publish its history".to_owned())?;
         let receipt = Receipt {
+            configuration,
             spec,
             cursor: read.cursor,
             digest: Some(digest),
@@ -219,6 +242,39 @@ impl Node {
         save_receipt(&directory.join("read.json"), &receipt)?;
         Ok(true)
     }
+}
+
+/// Configuration is bound to the successfully published observation generation.
+/// Native fallback is available only for a known provider launch, never a label.
+pub(crate) fn configuration(
+    root: &Path,
+    identity: &journal::Identity,
+    generation: Option<&str>,
+) -> Option<(
+    Option<serde_json::Value>,
+    Option<crate::session_content::Provider>,
+)> {
+    use crate::session_content::Provider;
+    let receipt = read_receipt(&identity.directory(&cache_root(root)).join("read.json")).ok()??;
+    if receipt.generation.as_deref() != generation {
+        return None;
+    }
+    let spec = &receipt.spec;
+    let provider =
+        if spec
+            .args
+            .iter()
+            .any(|arg| arg == "_codexagent" || arg.starts_with("@agentclientprotocol/codex-acp@"))
+        {
+            Some(Provider::Codex)
+        } else if spec.args.iter().any(|arg| {
+            arg == "_cagent" || arg.starts_with("@agentclientprotocol/claude-agent-acp@")
+        }) {
+            Some(Provider::Claude)
+        } else {
+            None
+        };
+    Some((receipt.configuration, provider))
 }
 
 // Short-lived readers are shared by nodes/windows, never by execution hosts.

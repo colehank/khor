@@ -1138,6 +1138,9 @@ pub enum SessionContent {
         binding: String,
         following: bool,
         capture: Option<ContentCapture>,
+        #[ts(optional, type = "unknown")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        configuration: Option<serde_json::Value>,
         #[ts(optional)]
         #[serde(skip_serializing_if = "Option::is_none")]
         read_refresh: Option<bool>,
@@ -1208,7 +1211,9 @@ pub async fn session_content(
             binding,
             following,
             capture,
+            configuration,
         }) => Ok(SessionContent::Available {
+            configuration,
             read_refresh: binding.refreshes_observation().then_some(true),
             binding: binding.encode()?,
             following,

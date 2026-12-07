@@ -27,6 +27,10 @@ async fn read(
         .as_str()
         .filter(|value| *value != "snapshot-tail");
     Ok(match operation {
+        "session_configuration" => {
+            khor_node::session_content::read_bound_configuration(root, node.device(), binding)?
+                .unwrap_or(Value::Null)
+        }
         "history_begin" => json!(node.content_begin(binding).await?),
         "history_cancel" => {
             node.content_cancel(binding, key).await?;

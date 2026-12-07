@@ -22,6 +22,24 @@ fn requests(root: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 #[tokio::test]
+async fn optional_read_configuration_does_not_open_or_adopt_the_source() {
+    let (root, command) = fixture("read-settings");
+    let read = read_session(&command, "original", None, None)
+        .await
+        .unwrap();
+    let settings = khor_acp::Settings::from_response(read.configuration.as_ref().unwrap()).unwrap();
+    assert_eq!(settings.model.as_deref(), Some("read-model"));
+    assert_eq!(settings.modes.unwrap().current_mode_id.to_string(), "ask");
+    assert_eq!(
+        requests(&root)
+            .iter()
+            .filter_map(|row| row["method"].as_str())
+            .collect::<Vec<_>>(),
+        ["initialize", "_session/read"]
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+#[tokio::test]
 async fn observing_never_opens_resumes_prompts_or_grants_execution() {
     let (root, command) = fixture("read-full");
     let mut read = read_session(&command, "original", None, None)

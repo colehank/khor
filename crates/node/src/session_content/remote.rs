@@ -171,6 +171,8 @@ pub enum Resolution {
         binding: ReadBinding,
         following: bool,
         capture: Option<Capture>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        configuration: Option<serde_json::Value>,
     },
     Unavailable(Unavailable),
 }
@@ -356,9 +358,17 @@ impl Reply {
     pub fn validate(&self) -> Result<(), String> {
         let limit = match self {
             Self::Resolved(Resolution::Available {
-                binding, capture, ..
+                binding,
+                capture,
+                configuration,
+                ..
             }) => {
                 binding.validate()?;
+                if configuration.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |bytes| bytes.len() > 32 * 1024)
+                }) {
+                    return Err("session configuration exceeds its byte budget".into());
+                }
                 if capture
                     .as_ref()
                     .is_some_and(|capture| capture.opening.len() > 64)
@@ -689,6 +699,12 @@ fn resolve_here(node: &crate::Node, locator: &ContentLocator) -> Result<Resoluti
             .with_journal_generation(source.journal_generation())?
             .with_observation_cache(matches!(source, super::ContentSource::Observed(_)))?;
             Ok(Resolution::Available {
+                configuration: super::configuration::read(
+                    node.root(),
+                    node.device(),
+                    &source,
+                    &binding.source_id(),
+                ),
                 binding,
                 following,
                 capture: capture.map(|capture| Capture {
