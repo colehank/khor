@@ -11,6 +11,10 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   const layer=getComputedStyle(row,row.hasAttribute('data-list-row-inset')?'::before':null);
   return {fill:layer.backgroundColor,radius:layer.borderRadius,line:getComputedStyle(row).getPropertyValue('--list-row-line').trim()};
  });
+ const frame=host=>{
+  const rim=getComputedStyle(host,'::after'),body=host.querySelector(':scope > [data-side-list-seat]'),header=host.querySelector('[data-app-sidebar-header]');
+  return {content:rim.content,z:Number(rim.zIndex),headerZ:Number(getComputedStyle(header).zIndex),pointer:rim.pointerEvents,radius:getComputedStyle(body).borderRadius,hostRadius:getComputedStyle(host).borderRadius,overflow:getComputedStyle(body).overflow};
+ };
  const measure=async()=>page.locator('[data-side-workspace]:visible').evaluate(root=>{
   const host=root.closest('[data-desktop-picker]'),rect=selector=>host.querySelector(selector).getBoundingClientRect();
   const nav=rect('[data-workspace-navigation]'),row=rect('[data-tree-entry]'),branch=rect('[data-workspace-branch-picker]'),scope=rect('[data-content-toolbar-source]'),dest=rect('[data-workspace-destinations]'),actions=rect('[data-content-toolbar-actions]');
@@ -50,7 +54,9 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   assert.equal(evidence.materials.length,2);
   evidence.materialHost=await page.locator('[data-app-sidebar]:visible').evaluate(host=>({blur:getComputedStyle(host).backdropFilter,backing:!!host.querySelector(':scope > [data-app-sidebar-material]')}));
   assert(evidence.materialHost.blur==='none'&&evidence.materialHost.backing,'Sidebar material is a backing layer, not a backdrop root enclosing the controls');
-
+  evidence.frame=await page.locator('[data-app-sidebar]:visible').evaluate(frame);
+  assert(evidence.frame.content!=='none'&&evidence.frame.z>evidence.frame.headerZ&&evidence.frame.pointer==='none','A stable foreground rim stays above scrolling content and header');
+  assert(evidence.frame.radius===evidence.frame.hostRadius&&evidence.frame.overflow==='hidden','Sidebar content clips to the same rounded frame');
   assert(evidence.materials.every(material=>material.glass===material.balanced&&material.blur.includes(`blur(${material.depth})`)),'Standalone workspace capsules retain balanced glass inside Sidebar');
 
   const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');
@@ -75,6 +81,7 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
     return {padding:parseFloat(getComputedStyle(element).paddingTop),depth:head.offsetHeight,reach:element.getBoundingClientRect().top-head.getBoundingClientRect().top,scroll:element.scrollTop,legacy:element.hasAttribute('data-sticky-surface'),sdk:head.hasAttribute('data-band-sdk'),height:element.clientHeight};
    });
    assert.equal(state.padding,state.depth,view+' shares the complete measured header');assert(Math.abs(state.reach)<=1&&!state.legacy&&state.sdk,view+' has one SDK scroll edge');
+   assert.deepEqual(await sidebar.evaluate(frame),evidence.frame,view+' retains the foreground perimeter and rounded reading clip after scrolling');
    evidence.readers.push({view,...state});
    if(view==='history')await page.screenshot({path:path.join(report,'workspace-chrome-history-scrolled.png')});
   }
