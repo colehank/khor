@@ -124,3 +124,10 @@ Existing global check limitations were compared against HEAD: check-px reports14
 GUI and Khor conversation pickers now align to their actual composer column instead of the entire session viewport. A separate optional alignment ref controls horizontal bounds, while the original viewport continues to own terminal height/keyboard placement. The common picker observes both bounds and does not add a second horizontal inset when aligned to the input. Header, local file/folder entries, other-device list and destination row share the same left/right edges.
 
 The actual Claude Lab check first fails at1200px with composer width764 versus picker width852. After correction, Claude and Khor at1200/900/390px have identical composer/picker/content/destination edges; desktop live resizing from1200 to900 also follows the input. The existing attachment-draft Lab helper now checks the GUI input box as its width owner. Direct app TypeScript and diff checks pass. Evidence: private attachment-alignment-results.json and screenshots under caches/tmp/agent-integration-20261207. Frontend HMR, no backend build, source-session mutation or main merge.
+
+
+## Shared attachment canvas (2026-12-07)
+
+Equal color tokens were insufficient: the GUI picker repainted an opaque rectangle over the composer's lower shadow, producing a visible flat seam. GUI pickers now leave the shared conversation canvas unpainted. Terminal overlays retain their existing covering surface. The existing attachment-draft helper asserts the transparent GUI background.
+
+Actual light/dark Lab checks pass with no page errors and unchanged aligned geometry. Before correction, three light-theme samples at the picker top were244/244/239 while the unobstructed canvas/shadow was234/234/230. After correction, all three samples match the unobstructed underlay in both themes. Direct TypeScript and diff checks pass. Evidence stays in private attachment-canvas-before.json, attachment-canvas-results.json and screenshots under caches/tmp/agent-integration-20261207. Live HMR only; no backend or main changes.
