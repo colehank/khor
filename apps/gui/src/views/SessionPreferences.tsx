@@ -35,6 +35,31 @@ export function HeaderSeat({children}:{children:ReactNode}){
 type ValueOption = Extract<AddOption, {kind:'values'}>;
 const effortLabels: Record<string,string> = {off:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'超高',standard:'标准',deep:'深入',default:'默认',auto:'自动'};
 
+function preferenceValues(model:string|null,options:AddOption[]){
+  const selects=options.filter((option):option is ValueOption=>option.kind==='values');
+  const models=selects.find(o=>o.category==='model')??selects.find(o=>!o.category&&o.id==='model');
+  const thought=selects.find(o=>o.category==='thought_level')??selects.find(o=>!o.category&&['thought_level','reasoning_effort'].includes(o.id));
+  const effort=thought&&(effortLabels[thought.current]??thought.values.find(v=>v.value===thought.current)?.name??thought.current);
+  return {selects,models,thought,effort,summary:shortModel(models?.values.find(v=>v.value===models.current)?.name??model??models?.current??null)};
+}
+
+/** Read permission controls as facts; observation never inherits write handlers. */
+export function AcpReadonlyPermission({mode}:{mode:ReactNode}){
+  const reported=isValidElement(mode)?mode.props as ComponentProps<typeof ModeSeat>:null;
+  return <span data-session-readonly-permission data-known={!!reported} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
+    title={reported?.currentNote??(reported?undefined:'当前连接未提供权限信息')}>
+    {reported?<PermissionLabel mode={reported.current} compact>{reported.word}</PermissionLabel>:'权限未知'}
+  </span>;
+}
+
+export function AcpReadonlyModel({model,options}:{model:string|null;options:AddOption[]}){
+  const {models,summary,effort}=preferenceValues(model,options),known=!!(models?.current||model);
+  return <span data-session-readonly-model data-known={known} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
+    title={known?models?.current??model??undefined:'当前连接未提供模型信息'}>
+    <span className="lab-model-summary"><span>{known?summary:'模型未知'}</span>{effort&&<span data-lab-effort>{effort}</span>}</span>
+  </span>;
+}
+
 function optionRows({option,disabled,agent,effort=false}:{option:ValueOption;disabled:boolean;agent?:string;effort?:boolean}):ActionMenuEntry[]{
   return option.values.flatMap((value,index):ActionMenuEntry[]=>{
     const label=effort?effortLabels[value.value]??value.name:value.name,note=value.note||agent;
@@ -50,10 +75,7 @@ function optionRows({option,disabled,agent,effort=false}:{option:ValueOption;dis
 function Preferences({model,agent,mode,options,disabled=false,children,danger,open,onOpen,composer=false}:{model:string|null;agent:string;mode?:ReactNode;options:AddOption[];disabled?:boolean;children:ActionMenuEntry[];danger?:ActionMenuItem;open:boolean;onOpen:(open:boolean)=>void;composer?:boolean}){
   const conversation=useComposeNavigation(),inBar=useInBar();
   const docked=composer || conversation,modelBar=inBar && !docked;
-  const selects=options.filter((option): option is ValueOption => option.kind==='values');
-  const models=selects.find(o=>o.category==='model') ?? selects.find(o=>!o.category && o.id==='model');
-  const thought=selects.find(o=>o.category==='thought_level') ?? selects.find(o=>!o.category && ['thought_level','reasoning_effort'].includes(o.id));
-  const effort=thought && (effortLabels[thought.current] ?? thought.values.find(v=>v.value===thought.current)?.name ?? thought.current);
+  const {selects,models,thought,effort,summary}=preferenceValues(model,options);
   const otherOptions=options.filter(o=>o!==models && o!==thought);
   const [page,setPage]=useState<string|null>(null),panel=useRef<HTMLDivElement>(null);
   const restore=useRef<string|null>(null);
@@ -73,7 +95,6 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
     });
     return()=>cancelAnimationFrame(frame);
   },[page,open]);
-  const summary=shortModel(models?.values.find(v=>v.value===models.current)?.name ?? model);
   const entries:ActionMenuEntry[]=[
     ...(page?[{label:'返回',icon:<IconBack/>,back:true,mark:{'data-session-menu-back':true},keepOpen:true,onSelect:back},'separator' as const]:[]),
     ...(page===null?[

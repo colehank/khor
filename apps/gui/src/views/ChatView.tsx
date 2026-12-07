@@ -21,7 +21,7 @@ import { listenNativeDragDrop } from "@/lib/native-events";
 import { awaitChatDraftReceipt, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
 import {sessionDrafts, syncSessionDrafts, useSessionDraft} from '@/hooks/use-session-draft';
 import {useUpdateBlocker} from '@/lib/update-readiness';
-import {unifiedSession,AcpHeader,SessionAdd} from "@/views/SessionPreferences";
+import {unifiedSession,AcpHeader,SessionAdd,AcpReadonlyPermission,AcpReadonlyModel} from "@/views/SessionPreferences";
 import {AgentInteraction,type InteractionRequest} from "@/components/AgentInteraction";
 import {chatAttachment} from "@/api";
 import {configOptions,configValueName,type AgentProtocol} from "@/lib/acp-session";
@@ -2219,6 +2219,8 @@ export function ChatView({
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {still || gone ? (
         <ConversationState title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
+          lead={<AcpReadonlyPermission mode={modeSeat}/>}
+          preferences={<AcpReadonlyModel model={who.model} options={addOptions}/>}
           detail={readOnlyDetail} actions={<>
             {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)} icon={<IconSearch />} />}
           </>} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>

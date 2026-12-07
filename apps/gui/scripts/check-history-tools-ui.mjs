@@ -74,6 +74,9 @@ try{
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?mode='+mode);
     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
     const group=page.locator('[data-chat-older-tools]').first();await group.waitFor();
+    const readonly=page.locator('[data-chat-box]');
+    assert.equal(await readonly.locator('[data-session-readonly-model][data-known="false"]').textContent(),'模型未知','Missing observation metadata is explicit');
+    assert.equal(await readonly.locator('[data-session-readonly-permission][data-known="false"]').textContent(),'权限未知','Permission is not inferred from read-only access');
     if(mode==='legacy'){await page.waitForTimeout(500);assert(!/\d/.test(await group.textContent()),'Old peers omit unknown counts');results.push({name,width,mode});continue;}
     const expected=mode==='large'?260:9;
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});

@@ -45,3 +45,12 @@ The authoritative [ACP v1 tool-call contract](https://agentclientprotocol.com/pr
 Focused evidence stays in caches/tmp/agent-integration-20261207: app TypeScript, 19 observation callback checks, 38 recovery-relationship checks, Chromium tool-media disclosure/cache verification at1100/390px, four actual App watch/import checks, two real-component connection-retry/status checks at1200/390px, and actual Codex/Claude snapshot reading/tool details at1200/390px. Final ACL default-media checks see three unique main-flow images, zero promoted tool images and a94px stacked readonly surface in both widths. The narrow snapshot rerun follows a corrected stacked layout. Original sessions were neither prompted nor taken over. Live25000 uses HMR; no backend rebuild, main integration or release.
 
 Validation limits: the broader check-ai-elements runner still fails while waiting for a flat tool row; current source-backed activity is grouped. Its exploratory disclosure adjustment exposed another old preview assertion and was reverted rather than counted as passing. The Playwright WebKit executable is absent, so this round does not claim WebKit/Safari automation. Native release validation remains separate.
+
+
+## Readonly configuration display correction
+
+The previous readonly-composer change removed the old configuration entry without replacing its visible facts. Restored non-interactive model/effort and permission summaries inside the same composer row, reusing the normal preference labels. When a mounted live view retains settings during a disconnection, those values remain visible. A new observation mount still needs its own configuration metadata. Absent values explicitly say unknown; read access never implies a permission mode or a model default.
+
+This is a presentation correction, not completed metadata hydration: watched `_session/read` histories and the two private native snapshots do not currently populate ChatView's configuration state. Extracting session-qualified native configuration or optional adapter metadata remains needed before those exact sources can show real values. Do not call an unknown value an ACP capability limit, and do not substitute machine defaults.
+
+App TypeScript and the focused Chromium history-tool checks pass at1100/390px, including unknown model/permission summaries inside the readonly box. Known-value component verification covers model, effort and permission facts without setting controls; the recovery actions retain their existing owner. No backend build or provider mutation.
