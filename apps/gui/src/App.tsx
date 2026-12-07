@@ -146,6 +146,7 @@ import { holding, type ShowFile } from "@/views/linkHome";
 import { PAGES } from "@/views/PagesKind";
 import { DevicesList, useDeviceFilter } from "@/views/DevicesList";
 import { WorkspacePane } from "@/views/WorkspacePane";
+import {HeaderTitle} from '@/components/HeaderIdentity';
 import { SideWorkspace } from "@/views/SideWorkspace";
 import { WorkspacesList, useWorkspaceFilter } from "@/views/WorkspacesList";
 import { WorkspaceMemories, workspaceIdentity } from "@/views/workspace/workspace-memory";
@@ -2243,7 +2244,7 @@ export default function App() {
       **Said once** — the board under it does not say it again. */
   const pageTitle =
     landing === "devices" && openDevice
-      ? openDevice.shown
+      ? <HeaderTitle>{openDevice.shown}</HeaderTitle>
       : // Nothing picked: the head is empty (the redesign). The
           // landing's name and count are the left block's head now, and
           // saying them again over the content is the name said twice.

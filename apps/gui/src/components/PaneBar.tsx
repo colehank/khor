@@ -13,8 +13,7 @@
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
 import { useState, type CSSProperties, type ReactNode } from "react";
-import {HeaderTitle} from '@/components/HeaderIdentity';
-import {useNarrow} from '@/hooks/use-narrow';
+import {HeaderIdentity} from '@/components/HeaderIdentity';
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconFilter, IconPlus, IconSearch } from "@/components/icons";
@@ -75,6 +74,7 @@ export function PaneBar({
   band: bandProp,
   title,
   titleAvatar,
+  titleSubtitle,
   inline = false,
 }: {
   /** The landing's name, said as the list page's title where the bar
@@ -83,6 +83,8 @@ export function PaneBar({
   title?: string;
   /** Explicit identity for an opened detail, never a landing-list title. */
   titleAvatar?: ReactNode;
+  /** Optional context under that detail's title, inside its existing head. */
+  titleSubtitle?: ReactNode;
   /** Keep the side toolbar in a compound heading already seated by its owner. */
   inline?: boolean;
   /** Names the search box and stands in as its placeholder. */
@@ -181,7 +183,6 @@ export function PaneBar({
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
   const glass = seat === "side";
-  const narrow=useNarrow();
   const clippedSeat = useSideMenuPortal();
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
@@ -320,8 +321,8 @@ export function PaneBar({
       ) : (
         <>
           {title ? (
-            <h1 data-list-title className={cn("min-w-0 flex-1",narrow&&titleAvatar?"flex items-center gap-row":"truncate text-title-lg")}>
-              {narrow&&titleAvatar?<>{titleAvatar}<HeaderTitle>{title}</HeaderTitle></>:title}
+            <h1 data-list-title className={cn("min-w-0 flex-1",titleAvatar?"flex items-center gap-row":"truncate text-title-lg")}>
+              {titleAvatar?<HeaderIdentity avatar={titleAvatar} title={title}>{titleSubtitle}</HeaderIdentity>:title}
             </h1>
           ) : (
             <span className="flex-1" />

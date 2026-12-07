@@ -52,7 +52,7 @@ import { WINDOW_DRAG } from "@/components/shell";
 import { RowMenu, type RowAction } from "@/components/RowMenu";
 import {AppMenu} from "@/components/ui/dropdown-menu";
 import { stalestTab, useTabsLimit } from "@/browse/tab-limit";
-import { type TabFace } from "@/browse/TabStrip";
+import { MidName, type TabFace } from "@/browse/TabStrip";
 import { fileKind } from "@/components/SessionFace";
 import type { GitCommitSummary } from "@/gen/bindings/GitCommitSummary";
 import type { Avatar } from "@/gen/bindings/Avatar";
@@ -1318,6 +1318,15 @@ export function WorkspacePane({
       {!narrow && <GlassCircle aria-label={gui.back} data-ws-list-back onClick={onBack}><IconBack /></GlassCircle>}
       <PaneBar inline seat="side" title={root === "" ? machine : basename(root)}
         titleAvatar={<HeaderTypeAvatar kind={repository?'branch':'workspaces'} face={machineFace}/>}
+        titleSubtitle={root !== "" && <span data-ws-head-caption title={`${machine} · ${root}`} className="flex max-h-(--text-callout--line-height) min-w-0 flex-wrap items-center overflow-hidden text-callout text-muted-foreground">
+          <span data-ws-head-machine className="min-w-0 max-w-full flex-none truncate">{machine}</span>
+          {/* A path with no useful room wraps out of the one visible line,
+              leaving the machine intact instead of clipping both values. */}
+          <span className="flex min-w-0 grow basis-1/3 items-center">
+            <span aria-hidden className="flex-none whitespace-pre">{" · "}</span>
+            <span data-ws-head-path className="min-w-0 flex-1"><MidName text={root} even/></span>
+          </span>
+        </span>}
         searchLabel={sidebarView === "sessions" ? gui.search_sessions : historyOpen ? gui.git_history_search_page : browsingFiles ? undefined : gui.tree_search}
         query={sidebarView === "sessions" ? query : historyOpen ? historyQuery : hunt}
         onQuery={sidebarView === "sessions" ? setQuery : historyOpen ? setHistoryQuery : setHunt}
