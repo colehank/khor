@@ -1307,6 +1307,8 @@ HIG修订的`glisse-hierarchy`门在隔离的真实前端App检查：辅助操�
 
 ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责滚动边缘。Khor 标题测量保留高度与布局连接，不再给这些视口补第二层 mask、标题模糊或顶部内边距；非 SDK 文档保持原所有者。桌面 SidebarHeader 与内容为兄弟节点，标题控制器连接到 SDK Header 本体。`sticky-fade` 的 SDK 单一所有者检查先红；`glisse-scroll-area` 在完整前端 Lab 检查 Chromium／WebKit、宽窄及浅深主题的实际 bar、无额外染色带、单份内边距和搜索取消后的阅读位置。自动化不替代 iPhone 的原生合成及滑动验收。
 
+设置卡片只为正文子项添加行内边距、定位及分隔线，不覆盖原生 dialog 的浮层几何。`LAB_CHECKS=settings-scroll` 的预热检查在 bba9a738d 的430px实际 App 先红：未打开的 SDK Sheet/Dialog 被改为 relative，配色与字体之间出现16/166px空白；修复后真实预热保持 fixed、零行内边距与无行分隔，打开／关闭编辑器不移动原行及阅读位置。
+
 
 ### 菜单保留入口与安全取消（2026-12-07，负责人确认）
 

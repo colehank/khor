@@ -2146,7 +2146,9 @@ aside[data-side] {
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-[data-settings-card] > :not([data-setting-row], [data-nav-order], [data-settings-subgroup]) {
+/* SDK dialogs rehearse while closed. They keep their fixed floating-layer
+   geometry; card padding and row separators belong only to card content. */
+[data-settings-card] > :not(dialog, [data-setting-row], [data-nav-order], [data-settings-subgroup]) {
   padding: var(--gap-in) var(--gap-row);
 }
 /* 外观's navigation rows are rows of the card: inset like its rows, and
@@ -2180,12 +2182,12 @@ aside[data-side] {
    Every such act became a row's own trailing button (`ActionRow`), and
    the rule and the two `button` exceptions beside it had no user left
    (every 「…」 page walked: no card has a button for a child). */
-[data-settings-card] > * + * {
+[data-settings-card] > * + :not(dialog) {
   position: relative;
 }
 /* A row's hairline runs from its words to where its controls end
    (W-V10), not past them to the card's edge. */
-[data-settings-card] > * + *::before {
+[data-settings-card] > * + :not(dialog)::before {
   content: "";
   position: absolute;
   top: 0;

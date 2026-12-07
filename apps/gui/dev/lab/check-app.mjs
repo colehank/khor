@@ -11,7 +11,7 @@ import {checkWorkspaceBranches} from './workspace-branch-checks.mjs';
 import {checkWorkspaceGitTools} from './workspace-git-tools-checks.mjs';
 import {checkSettingsNavigation,checkSettingsMenus} from './settings-checks.mjs';
 import {checkSettingsLayout} from './settings-layout-checks.mjs';
-import {checkSettingsScroll} from './settings-scroll-checks.mjs';
+import {checkSettingsScroll,checkSettingsCardWarmup} from './settings-scroll-checks.mjs';
 import {checkTerminalPreview} from './terminal-preview-checks.mjs';
 import {checkFileInsets} from './file-inset-checks.mjs';
 import {checkGuiExperience,checkWorkspaceSessions} from './gui-experience-checks.mjs';
@@ -652,7 +652,10 @@ try {
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'settings-scroll') {
     browser=await chromium.launch({headless:true});
-    for(const width of [1280,390])results.push(await checkSettingsScroll(browser,{port,report,engine:'chromium',width}));
+    for(const width of [1280,390]){
+      results.push(await checkSettingsScroll(browser,{port,report,engine:'chromium',width}));
+      results.push(await checkSettingsCardWarmup(browser,{port,report,engine:'chromium',width}));
+    }
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'settings-layout') {
