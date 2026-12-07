@@ -3205,7 +3205,7 @@
   [data-khor-glisse] :is(.lg-tab-bar-glass, .lg-tab-lens,
     .lg-toolbar-group, .lg-menu-surface, .lg-sidebar-panel,
     .lg-sheet-panel, .lg-dialog-card, .lg-modal-card)
-):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"], [data-glass-circle], [data-workspace-branch-picker]))) {
+):not([data-app-sidebar-material-host]):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"], [data-glass-circle], [data-workspace-branch-picker]))) {
   --lg-rim-shine: 0;
   --khor-main-edge: var(--glass-rim);
   box-shadow: var(--glass-in), var(--glass-shadow);

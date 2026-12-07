@@ -1336,3 +1336,10 @@ ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责
 ### 嵌套容器里的独立玻璃（2026-12-08）
 
 `within` 只让共享面内部的动作降为轻量，不改变独立胶囊、圆钮与玻璃分段／导航底面的均衡材质。完整材质面仍读取同一填充、6px模糊和饱和度；分段选中镜片、普通内部按钮不叠模糊。减少透明度／增强对比度保留 SDK 接管，Sequoia 原生透明导航不增加页面模糊。`LAB_CHECKS=workspace-chrome` 在216a3257c先红：branch及切换栏都是`blur:none`、嵌套墨为白色9%，与GUI材质不同；修复后逐一核对实际计算值与完整标题边界。宽窄屏、浅深色与辅助显示模式的真实材质仍列入Lab目视验收。
+
+
+### 玻璃按实际绘制验证（2026-12-08）
+
+相同 token 和计算样式不证明同样的模糊结果。父侧栏的 backdrop-filter 会形成取样边界；因此 AppSidebar 采用与 GUI 输入框一致的独立 Glass 背景层，前景容器不带滤镜，边缘只画一次。参考 [Filter Effects 2 的 Backdrop Root](https://www.w3.org/TR/filter-effects-2/#backdrop-root) 和 [MDN 的嵌套背景滤镜说明](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/backdrop-filter)。原生透明导航沿旧能力路径，不添加背景层。
+
+`workspace-chrome` 在64dc6c0f4先红：父侧栏仍是16px backdrop blur且没有独立背景层；修复后确认父层none、单一背景层、独立胶囊6px及原滚动几何。Lab 使用相同视口、文字和位置比较实际截图，并以去除父滤镜的隔离对照检查胶囊区域；不能再仅凭计算样式宣称视觉一致。浅深主题与辅助显示模式分别复核。

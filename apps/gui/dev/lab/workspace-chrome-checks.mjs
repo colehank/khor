@@ -48,6 +48,9 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   assert(Math.abs(evidence.main.gap)<=1&&Math.abs(evidence.main.padding-evidence.main.depth)<=1&&Math.abs(evidence.main.reach)<=1,'One ScrollArea reaches behind the complete sidebar header without moving the first row');
   evidence.materials=await page.locator('[data-app-sidebar] :is([data-workspace-branch-picker], [data-workspace-destinations]>.lg-tab-bar-glass)').evaluateAll(nodes=>nodes.filter(node=>!node.closest('[inert]')).map(node=>{const s=getComputedStyle(node);return{glass:s.getPropertyValue('--lg-glass').trim(),balanced:s.getPropertyValue('--glass-control-medium-fill').trim(),blur:s.backdropFilter,depth:s.getPropertyValue('--glass-control-medium-blur').trim()};}));
   assert.equal(evidence.materials.length,2);
+  evidence.materialHost=await page.locator('[data-app-sidebar]:visible').evaluate(host=>({blur:getComputedStyle(host).backdropFilter,backing:!!host.querySelector(':scope > [data-app-sidebar-material]')}));
+  assert(evidence.materialHost.blur==='none'&&evidence.materialHost.backing,'Sidebar material is a backing layer, not a backdrop root enclosing the controls');
+
   assert(evidence.materials.every(material=>material.glass===material.balanced&&material.blur.includes(`blur(${material.depth})`)),'Standalone workspace capsules retain balanced glass inside Sidebar');
 
   const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');

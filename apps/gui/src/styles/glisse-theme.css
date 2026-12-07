@@ -59,6 +59,7 @@
     [data-glass-capsule].lg-glass,
     [data-glass-circle].lg-glass,
     [data-workspace-branch-picker].lg-glass,
+    [data-app-sidebar-material].lg-glass,
     [data-session-glass-material].lg-glass,
     [data-segmented][data-appearance=glass]>.lg-tab-bar-glass,
     :is([data-landing-strip],[data-float-nav])>.lg-tab-bar-glass

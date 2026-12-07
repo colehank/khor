@@ -1,5 +1,5 @@
 import {useState,type CSSProperties,type ReactNode,type Ref} from 'react';
-import {Sidebar,SidebarContent,SidebarHeader,SidebarInset,SidebarProvider} from 'glisse';
+import {Glass,Sidebar,SidebarContent,SidebarHeader,SidebarInset,SidebarProvider} from 'glisse';
 import {useNativeNavigationChrome} from '@/components/NavigationGlass';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {gui} from '@/gen/catalog';
@@ -19,11 +19,16 @@ export function AppSidebar({pane,hidden=false,header,listRef,list,children}:{
     open={open} onOpenChange={pane.show} shortcut={false} breakpoint={0}
     style={{height:'100%',minHeight:0,'--lg-sidebar-width':`${pane.width}px`,'--lg-sidebar-glass':'var(--glass-control-medium-fill)'} as CSSProperties}>
     <Sidebar data-app-sidebar data-side data-side-block data-search-glass data-khor-glisse="app-sidebar" aria-label={gui.nav}
+      data-app-sidebar-material-host={!native||undefined}
       inert={!open} aria-hidden={!open||undefined}
       data-glisse-refraction={!open||native?'off':undefined}
       // Sequoia's native window already owns this material. Keep the SDK
       // layout/controller mounted while preserving that capability path.
-      style={{'--list-w':`${pane.width}px`,...(native?{backdropFilter:'none',WebkitBackdropFilter:'none','--lg-sidebar-glass':'transparent'}:{})} as CSSProperties}>
+      style={{'--list-w':`${pane.width}px`,...(native?{backdropFilter:'none',WebkitBackdropFilter:'none','--lg-sidebar-glass':'transparent'}:{backgroundColor:'transparent',backgroundImage:'none',boxShadow:'none',backdropFilter:'none',WebkitBackdropFilter:'none',isolation:'isolate'})} as CSSProperties & Record<`--${string}`,string>}>
+      {/* Like the GUI composer, frost lives behind the content rather than
+          on its ancestor. An ancestor backdrop root cuts off child glass. */}
+      {!native&&<Glass data-app-sidebar-material data-khor-glisse="sidebar-material" aria-hidden="true"
+        style={{position:'absolute',inset:0,borderRadius:'inherit',zIndex:-1,pointerEvents:'none'}}/>}
       <SidebarHeader ref={band} data-band data-wide-band data-app-sidebar-header style={{padding:0,gap:0}}>{header}<div ref={setHeadExtension} data-app-sidebar-extension className="contents"/></SidebarHeader>
       <SidebarContent ref={listRef} data-side-list-seat style={{padding:0,gap:0,overflow:'visible',flexDirection:'row'}}>{list}</SidebarContent>
     </Sidebar>
