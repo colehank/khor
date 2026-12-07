@@ -636,6 +636,18 @@
   --git-untracked: #0a6c6c;
   --git-stash: #7a4aa9;
 
+  /* Settings category ink, not action or runtime state. Matched in OKLCH
+     (L .51 light / .78 dark); retained over neutral hover/selection.
+     Scoped to the existing leading glyphs, never labels or chevrons. */
+  --settings-icon-session: #2b66ae;
+  --settings-icon-workspace: #007482;
+  --settings-icon-appearance: #7252a5;
+  --settings-icon-connection: var(--settings-icon-session);
+  --settings-icon-security: #367646;
+  --settings-icon-store: #99500f;
+  --settings-icon-doctor: #167763;
+  --settings-icon-about: var(--muted-foreground);
+
   /* ── the overview ruler (2026-09-16) ───────────────────────────
    *
    * 「取消 git 文件上方的状态栏……然后,右侧滑动条后方,就是全文件带颜色
@@ -2214,6 +2226,15 @@
   --git-remote: #87bafd;
   --git-untracked: #4fcdcd;
   --git-stash: #cba1fa;
+
+  --settings-icon-session: #7dbaff;
+  --settings-icon-workspace: #6cc7d7;
+  --settings-icon-appearance: #c4a4fe;
+  --settings-icon-connection: var(--settings-icon-session);
+  --settings-icon-security: #88ca95;
+  --settings-icon-store: #f2a26a;
+  --settings-icon-doctor: #75cbb4;
+  --settings-icon-about: var(--muted-foreground);
 
   --strain: #d59ab8;
 
