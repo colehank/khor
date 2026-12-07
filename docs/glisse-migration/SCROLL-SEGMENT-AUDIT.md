@@ -34,6 +34,8 @@
 
 移除 SideWorkspace、手机工作区、网页最近访问与新建页宿主上的多余外层滚动；机器会话列表的横向内边距迁回原生视口。原有 ListPane/FileTree/FilesPane、ChatView、工作区历史/快照及 Sidebar 的 SDK 读区保留。
 
+会话浏览器内只用于包裹 NewTabPage 的旧 mobile-content-places 层已删除，SDK 读区直接填充来源切换宿主。来源切换、保持文件树挂载状态及地址编辑页的布局宿主仍有职责，继续保留，不承担重复滚动。
+
 ## 保留的原生/领域滚动
 
 | 使用点 | 保留依据 |
