@@ -17,10 +17,10 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
   <Bubble align="end" variant="muted" className="w-full max-w-[min(80%,var(--container-sm))]"><BubbleContent className="w-full p-0">{content}</BubbleContent></Bubble>
  </div>:<div data-chat-resource-author={item.author??'agent'}>{content}</div>;
 }
-function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
+export function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
  const kind=inlineMediaKind(item);
  const source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
- const [open,setOpen]=useState(false),[failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
+ const [open,setOpen]=useState(false),[failed,setFailed]=useState(false);
  const saving=useRef<AbortController|null>(null),[busy,setBusy]=useState(false),[saveError,setSaveError]=useState('');
  const save=()=>{if(saving.current||!item.data)return;const owner=new AbortController();saving.current=owner;setBusy(true);setSaveError('');
   void saveResource(item.data,item.mime,owner.signal).catch(error=>{if(!owner.signal.aborted&&!(error instanceof DOMException&&error.name==='AbortError')){setSaveError('附件未能存储，请重试');console.warn('Attachment save failed',String(error).slice(0,512));}}).finally(()=>{if(saving.current===owner){saving.current=null;setBusy(false);}});};
@@ -30,9 +30,7 @@ function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:st
  if(source&&kind==='audio'&&!failed)return <div><audio data-chat-audio controls preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
  if(source&&kind==='video'&&!failed)return <div className="max-w-sm"><video data-chat-video className="aspect-video w-full rounded-md bg-fill" controls playsInline preload="none" aria-label={name} src={source} onError={()=>setFailed(true)}/>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}</div>;
  if(source&&kind==='image')return <>
-  <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="relative grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
-   {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
-    <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
+  <MessageImage source={source} name={name} onOpen={()=>setOpen(true)}/>
   <ResourcePreview item={item} open={open} onOpenChange={setOpen} onOpenFile={onOpenFile}/>
  </>;
  return <div data-chat-resource className="rounded-md bg-fill px-row py-in text-callout">
@@ -55,4 +53,16 @@ export function ResourcePreview({item,open,onOpenChange,onOpenFile}:{item:AcpRes
    {image?<ImagePreview source={source!} name={name} fit={!narrow} onStaged={()=>onOpenChange(false)} viewerActions={{close:()=>onOpenChange(false)}}/>:<ResourceContent item={item} onOpenFile={onOpenFile}/>}
   </DialogBody>
  </TaskOverlay></Dialog>;
+}
+
+
+/** Embedded resources and machine files share one inline image presentation. */
+export function MessageImage({source,name,onOpen,path}:{source:string;name:string;onOpen:()=>void;path?:string}){
+ const [failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
+ useEffect(()=>setFailed(false),[source]);
+ return <button type="button" data-chat-media-preview data-chat-file={path} aria-label={`查看图片：${name}`} disabled={failed}
+  className="relative grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={onOpen}>
+  {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
+   <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}
+ </button>;
 }

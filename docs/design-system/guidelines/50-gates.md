@@ -1002,4 +1002,4 @@ The local expansion gate also hit-tests every New row against adjacent header co
 `LAB_CHECKS=annotation-transfer node dev/lab/check-app.mjs` 定向检查加入草稿后的预览关闭、自动回到接收会话、原图的干净入口、独立标注副本和会话文件底栏收起。
 
 
-`MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui` 使用正式UserChatMessage、AgentTranscript、附件入口和资源查看器，隔离API夹具，在1200／390宽度验证单个资源和路径直接预览、多个及混合附件先展开、ACP文字与图片共用消息、关闭与页面错误。现有unit中的 `node scripts/check-message-authors.mjs` 同时验证消息ID、完整源记录及不跨消息／缺失片段合并。开发只运行相关检查；不替代原生文件选择器、Safari和完整发布矩阵。
+`MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui` 使用正式UserChatMessage、AgentTranscript、附件入口和资源查看器，隔离API夹具，在1200／390宽度验证含正文的单个资源和路径点击直接预览、多个及混合附件先展开、无正文的单个附件直接显示内容、目录未列出的已知图片通过文件元数据回退读取、ACP文字与图片共用消息、关闭与页面错误。现有unit中的 `node scripts/check-message-authors.mjs` 同时验证消息ID、完整源记录及不跨消息／缺失片段合并。开发只运行相关检查；不替代原生文件选择器、Safari和完整发布矩阵。

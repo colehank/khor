@@ -1,7 +1,7 @@
 import type {AcpResource} from '@/lib/acp-view';
 import {attachmentName} from '@/lib/message-attachments';
 import {inlineMediaKind,inlineMediaSource} from '@/lib/chat-media';
-import {ResourcePreview} from '@/components/ai-elements/resource';
+import {MessageImage,ResourcePreview} from '@/components/ai-elements/resource';
 import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-input';
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
@@ -39,7 +39,7 @@ import { fileManagerLabel } from "@/lib/file-actions";
 // on (Finder on the Mac, the system's share sheet on a phone).
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal, termDropForget } from "@/api";
+import { fetchDevices, fetchFileText, fetchFileStat, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal, termDropForget } from "@/api";
 import {AttachmentDisclosure} from '@/views/AttachmentDisclosure';
 import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
@@ -526,11 +526,13 @@ function factsOf(machine: string, path: string, stamp: string): Promise<Facts | 
   const p = fetchLs(machine, dir).then(
     async (l): Promise<Facts> => {
       const row = l.entries.find((e) => e.name === name && !e.dir);
-      if (!row) return { size: null, thumb: null };
-      if (kindOf(path) !== "image" || row.size > THUMB_MAX) return { size: row.size, thumb: null };
+      // A known file can be absent from a truncated or not-yet-refreshed listing.
+      const size = row?.size ?? await fetchFileStat(machine,path).then(stat=>stat.total,()=>null);
+      if (size===null||!Number.isFinite(size)||size<0) return { size: null, thumb: null };
+      if (kindOf(path) !== "image" || size > THUMB_MAX) return { size, thumb: null };
       const look = await fetchPreview(machine, path).catch(() => null);
       const thumb = look && look.data !== "" && !look.cut ? `data:${look.media};base64,${look.data}` : null;
-      return { size: row.size, thumb };
+      return { size, thumb };
     },
     () => {
       forgetFact(key);
@@ -581,6 +583,7 @@ export function FileCard({
   stamp = "",
   onOpen,
   embedded = false,
+  message = false,
 }: {
   /** The API's spelling of the machine the file is on. */
   machine: string;
@@ -595,9 +598,12 @@ export function FileCard({
   onOpen: () => void;
   /** The containing draft row owns the width and single background. */
   embedded?: boolean;
+  /** A standalone sent image is its content rather than a compact file row. */
+  message?: boolean;
 }) {
   const { size, thumb } = useFacts(machine, path, stamp);
   const name = shownName(path);
+  if(message&&thumb&&kindOf(path)==='image')return <MessageImage source={thumb} name={name} path={path} onOpen={onOpen}/>;
   const first = [note, size === null ? null : sizeWord(size)].filter(Boolean).join(" · ");
   return (
     <button

@@ -1323,4 +1323,4 @@ ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责
 
 ### 消息级附件（2026-12-07）
 
-同一用户消息的结构化媒体附着在该消息的附件入口。仅有一个附件时直接预览，多个附件时展开列表。不同消息ID、不同源记录、缺失的原始片段或中间的智能体回复不能被邻接关系合并。门：unit已有的 `node scripts/check-message-authors.mjs` 与 `MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui`，覆盖ACP资源ID、完整源记录、边界与单个／多个／混合附件。真实ACL快照的“文字与图片分成两个用户消息”检查先红后绿；宽窄屏复核原图身份、直接预览与关闭。
+含正文的用户消息，其结构化媒体附着在该消息的附件入口，单个点击直接预览，多个点击展开列表。无正文且只有一个附件的消息直接显示内容：图片／支持的媒体内联，普通文件用完整文件卡片。不同消息ID、不同源记录、缺失的原始片段或中间的智能体回复不能被邻接关系合并。门：unit已有的 `node scripts/check-message-authors.mjs` 与 `MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui`，覆盖ACP资源ID、完整源记录、边界与单个／多个／混合附件。真实ACL快照的“文字与图片分成两个用户消息”检查先红后绿；宽窄屏复核原图身份、直接预览与关闭。
