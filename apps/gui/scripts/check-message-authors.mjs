@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {publicToolMedia} from '../src/lib/chat-media.ts';
 import {applyAcpUpdate,agentReplies,groupAgentActivity} from '../src/lib/acp-view.ts';
 const image={type:'image',mimeType:'image/png',data:'aW1hZ2U=',annotations:{audience:['assistant']}};
 const items=[];
@@ -18,3 +19,5 @@ const replies=agentReplies([reply,items[0],next],true);
 assert.equal(replies.latest,reply,'An image-only user message closes the previous reply');
 assert(!replies.process.has(reply),'A previous answer is not folded into the next process');
 console.log('Message author checks passed: user, agent, tool, audience, echo and image-only turn boundaries');
+
+assert.equal(publicToolMedia({media:[{who:'resource',kind:'image',name:'result',audience:['user']},{who:'resource',kind:'image',name:'internal',audience:['assistant']},{who:'resource',kind:'image',name:'legacy-result'}]}).length,2,'Public and legacy result images remain visible while assistant-only previews stay internal');

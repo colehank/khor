@@ -3,7 +3,7 @@ import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
-import {HistoricalToolGroup} from '@/components/history/HistoricalToolGroup';
+import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -1697,6 +1697,7 @@ export function ChatView({
   }, [paint.projection, paint.past, awaitingReply]);
   const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
   const completeToolWindow=toolIndexUnavailable&&!!history?.loaded&&!history.window.older&&history.window.latest&&sourceReferences.length===0;
+  const existingMedia=useMemo(()=>items.flatMap(item=>item.who==='resource'?[item]:[]),[items]);
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -1992,7 +1993,7 @@ export function ChatView({
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
   const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
-    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement={still || gone ? "viewport" : "composer"}
+    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement="composer"
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
   );
@@ -2151,7 +2152,7 @@ export function ChatView({
               const item = items[index];
               return item.who === "tool" && open.has(item.id);
             }));
-            return <CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
+            return <><CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
               if (matched && !next) setMatchedEntry(null);
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
@@ -2163,7 +2164,9 @@ export function ChatView({
                 onGroupOpenChange={(toolId, next) =>
                   setOpenedActivities(previous => new Map(previous).set(JSON.stringify([key, toolId]), next))}
                 matchedIndex={matchedIndex} onClearMatch={() => setMatchedEntry(null)} />
-            </CompletedTurnActivity>;
+            </CompletedTurnActivity>
+              {sourceBinding&&<HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={work.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>}
+            </>;
           }
           const group = activity.groups.get(i);
           if (!group || (group.kind === "permissions" && group.indices.length === 1))
@@ -2180,6 +2183,7 @@ export function ChatView({
             <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
               open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
               onOpenFile={openFile} openTools={open} exporter={historyExport}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
+            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
           </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
@@ -2209,7 +2213,6 @@ export function ChatView({
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
         history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
       </div>
-      {(still || gone) && returnToBottom}
       </div>
       {/* **On the narrow face the footer is the session bar's second
           row** (`components/SessionBar`, 2026-10-02: 「where a terminal
@@ -2221,7 +2224,7 @@ export function ChatView({
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
       {still || gone ? (
-        <ConversationState title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
+        <ConversationState floating={returnToBottom} title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
           lead={<AcpReadonlyPermission mode={modeSeat} source={still?configuration?.sources.mode:undefined}/>}
           preferences={<AcpReadonlyModel model={who.model} options={addOptions} source={still?configuration?.sources.model:undefined} effortSource={still?configuration?.sources.thought_level:undefined}/>}
           detail={readOnlyDetail} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>

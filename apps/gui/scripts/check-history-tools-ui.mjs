@@ -82,24 +82,29 @@ try{
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
     assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
     if(['results','acp-results','media-revisit'].includes(mode)){
-     await page.waitForTimeout(350);
-     assert.equal(await page.locator('[data-chat-image],video').count(),0,'Tool media stays inside a closed tool, including generated images');
-     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'No image payload is fetched before disclosure');
+     await page.locator('[data-chat-result-media] [data-chat-image]').first().waitFor();
+     assert.equal(await page.locator('[data-chat-result-media] [data-chat-image]').count(),1,'Public image results remain visible outside the closed process');
+     assert.equal(await page.locator('[data-tool-body]:visible').count(),0,'Publishing a result does not expand the tool details');
+     assert(await page.evaluate(()=>window.__toolsWire.recordIds.every(id=>id===2||id===3)),'Only public result bodies are hydrated before disclosure');
     }
     if(mode==='offset'){
      await page.waitForTimeout(500);
-     const scroll=page.locator('[data-chat-scroll]'),button=page.locator('[data-chat-bottom]');
+     const scroll=page.locator('[data-chat-scroll]'),button=page.locator('[data-chat-bottom]:not([inert])');
      const gap=async fraction=>{await scroll.evaluate((el,fraction)=>{const target=el.scrollHeight-el.clientHeight*(1+fraction);el.dispatchEvent(new WheelEvent('wheel',{deltaY:target-el.scrollTop,bubbles:true}));el.scrollTop=target;el.dispatchEvent(new Event('scroll'))},fraction);await page.waitForTimeout(100)};
      await gap(.15);assert.equal(await button.count(),0,'A small upward scroll does not show the return control');
      await gap(.8);await button.waitFor({state:'visible'});
      await gap(.35);assert.equal(await button.count(),1,'The return control stays stable while moving back');
      await gap(.1);assert.equal(await button.count(),0,'The return control hides near the bottom');
-     await gap(.8);await button.click();await page.waitForFunction(()=>{const el=document.querySelector('[data-chat-scroll]');return el.scrollHeight-el.clientHeight-el.scrollTop<=1});
+     await gap(.8);
+     assert(await button.evaluate(el=>{const r=el.getBoundingClientRect(),box=el.closest('[data-chat-box]')?.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!box&&r.bottom<=box.top&&!!hit&&(el===hit||el.contains(hit));}),'Readonly return control shares the composer anchor and remains clickable above its glass');
+     await button.click();await page.waitForFunction(()=>{const el=document.querySelector('[data-chat-scroll]');return el.scrollHeight-el.clientHeight-el.scrollTop<=1});
     }
-    assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Collapsed groups read metadata only');
+    if(['results','acp-results','media-revisit'].includes(mode))assert(await page.evaluate(()=>window.__toolsWire.recordIds.every(id=>id===2||id===3)),'Other collapsed tool details remain metadata-only');
+    else assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Collapsed groups without public outputs read metadata only');
     if(mode==='growing'){await page.waitForFunction(()=>window.__toolsWire.pages>=3);assert.equal(await group.locator('[data-chat-activity-count]').textContent(),'9','Source growth preserves complete counts');assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Growing pure tool records remain metadata-only');}
     const firstName=['rich','results'].includes(mode)?'已读取 README.md · 完成':['acp','acp-results','media-revisit'].includes(mode)?'读取 README.md · 完成':'Tool 0 · 完成';if(mode==='offset'){await page.waitForTimeout(500);assert((await page.locator('[data-chat-scroll]').evaluate(el=>el.scrollTop))>1000,'The directory mounts inside an already scrolled chat');}const groupTop=await group.evaluate(el=>el.getBoundingClientRect().top);await group.click();await page.getByRole('button',{name:firstName,exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Expanding a directory does not hydrate bodies');if(mode==='offset'){await page.waitForTimeout(500);assert(Math.abs(await group.evaluate(el=>el.getBoundingClientRect().top)-groupTop)<2,'Mounting a nested directory preserves the reading position');}
+    if(['results','acp-results','media-revisit'].includes(mode))assert(await page.evaluate(()=>window.__toolsWire.recordIds.every(id=>id===2||id===3)),'Expanding a directory does not hydrate other bodies');
+    else assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'Expanding a directory does not hydrate bodies');if(mode==='offset'){await page.waitForTimeout(500);assert(Math.abs(await group.evaluate(el=>el.getBoundingClientRect().top)-groupTop)<2,'Mounting a nested directory preserves the reading position');}
     const first=page.getByRole('button',{name:firstName,exact:true});await first.click();
     if(mode==='failure'){await page.getByRole('button',{name:'重试',exact:true}).waitFor();await page.waitForTimeout(400);await page.getByRole('button',{name:'重试',exact:true}).click();}
     if(mode==='cancel'){await page.waitForFunction(()=>!!window.__toolsWire.releaseDetail);await first.click();await page.evaluate(()=>window.__toolsWire.releaseDetail());await page.waitForTimeout(200);assert.equal(await page.getByText('Result body 0',{exact:true}).count(),0,'Collapsed tool rejects late delivery');await first.click();}
@@ -121,7 +126,9 @@ try{
      assert.equal(await page.locator('[data-tool-id="call-2"] [data-chat-image]').count(),0,'Closing a tool releases its image surface');
      await imageTool.click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
      assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'An explicit image revisit uses the bounded detail cache');
-     assert.equal(await page.locator('[data-chat-image]').count(),1,'A tool image has one presentation owner');
+     const published=['results','acp-results','media-revisit'].includes(mode)?1:0;
+     assert.equal(await page.locator('[data-chat-result-media] [data-chat-image]').count(),published,'Each public result is published once outside tool details');
+     assert.equal(await page.locator('[data-chat-image]').count(),published+1,'An explicitly opened tool may also show its own source image');
     }
     results.push({name,width,mode,lazy:true,stableCount:expected});await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
    }catch(error){writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}

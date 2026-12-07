@@ -1,4 +1,5 @@
 import {AgentResource} from './resource';
+import {publicToolMedia} from '@/lib/chat-media';
 import {gui} from '@/gen/catalog';
 import {MessageActions} from '@/components/MessageActions';
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -112,17 +113,18 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
         return next;
       });
     }} />;
+  const renderResults=(rows:readonly AcpItem[])=>rows.flatMap(item=>item.who==='tool'?publicToolMedia(item):[]).filter(media=>!items.some(item=>item.who==='resource'&&(media.uri&&media.uri===item.uri||media.data&&media.data===item.data))).map((media,index)=><AgentResource key={index} item={media} onOpenFile={onOpenFile}/>);
   return <>
     <AgentPlan entries={plan} />
     {items.map((item, index) => {
       if (work && index >= work.first && index < work.final) {
         if (index !== work.first) return null;
-        return <CompletedTurnActivity key="completed-work" elapsed={turnElapsed(startedAt,completedAt)} open={expandedWork} onOpenChange={setWorkOpen}>
+        return <Fragment key="completed-work"><CompletedTurnActivity elapsed={turnElapsed(startedAt,completedAt)} open={expandedWork} onOpenChange={setWorkOpen}>
           <CompletedTurnProcessItems items={items.slice(work.first, work.final)} openTools={open}
             renderItem={offset => renderItem(items[work.first + offset], work.first + offset)}
             groupOpen={toolId => groupsOpen.get(toolId)}
             onGroupOpenChange={(toolId, next) => setGroupsOpen(previous => new Map(previous).set(toolId, next))} />
-        </CompletedTurnActivity>;
+        </CompletedTurnActivity>{renderResults(items.slice(work.first,work.final))}</Fragment>;
       }
       if (item.who !== "tool") return renderItem(item, index);
       if (activity.owner.get(index) !== index) return null;
@@ -139,6 +141,7 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
           onOpenChange={next => setGroupsOpen(previous => new Map(previous).set(item.id, next))}>
           {(single || expanded) && group.indices.map(index => renderItem(items[index], index))}
         </AgentActivityDisclosure>
+        {renderResults(group.indices.map(index=>items[index]))}
       </div>;
     })}
     {!items.some(item => item.who === "agent" && item.text.trim()) && fallback && <AgentMessage text={fallback} compact={busy} atMs={completedAt} latestReply={latestReply} />}

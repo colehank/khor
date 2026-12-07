@@ -1,4 +1,4 @@
-import type {AcpResource} from './acp-view';
+import type {AcpResource,AcpTool} from './acp-view';
 const images=new Set(['image/png','image/jpeg','image/webp','image/gif','image/avif']);
 const video=new Set(['video/mp4','video/webm','video/ogg']);
 const audio=new Set(['audio/mpeg','audio/mp3','audio/wav','audio/ogg','audio/mp4','audio/webm']);
@@ -17,4 +17,9 @@ export function resourceFilePath(uri?:string):string|null{
  if(!uri)return null;
  if(uri.startsWith('/'))return uri;
  try{const url=new URL(uri);return url.protocol==='file:'&&(!url.hostname||url.hostname==='localhost')?decodeURIComponent(url.pathname):null;}catch{return null;}
+}
+
+/** Public results stay beside the answer; assistant-only previews stay in the tool. */
+export function publicToolMedia(tool:AcpTool){
+ return (tool.media??[]).filter(item=>!item.audience||item.audience.includes('user'));
 }

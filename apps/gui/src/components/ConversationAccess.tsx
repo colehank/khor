@@ -40,11 +40,11 @@ export function ConversationAccessNotice(){
 
 /** A non-editable composer keeps status and available actions in the same
  * glass and reading column as the writable face, without raising a keyboard. */
-export function ConversationState({title,detail,actions,retry,lead,preferences}:{title:string;detail?:ReactNode;actions?:ReactNode;retry?:ReactNode;lead?:ReactNode;preferences?:ReactNode}){
+export function ConversationState({title,detail,actions,retry,lead,preferences,floating}:{title:string;detail?:ReactNode;actions?:ReactNode;retry?:ReactNode;lead?:ReactNode;preferences?:ReactNode;floating?:ReactNode}){
   const access=useContext(Access);
   return <div className="flex-none px-row pt-xxs pb-in" data-conversation-state={access?.state??'readonly'}>
     <div data-composer-column className="mx-auto w-full text-read">
-      <Composer stacked lead={lead} trail={<div className="flex min-w-0 flex-wrap items-center justify-end gap-in">{preferences}<AccessActions access={access}/>{!access?.actions.length&&retry}{actions}</div>}>
+      <Composer stacked floating={floating} lead={lead} trail={<div className="flex min-w-0 flex-wrap items-center justify-end gap-in">{preferences}<AccessActions access={access}/>{!access?.actions.length&&retry}{actions}</div>}>
         <div className="min-w-0 flex-1 px-in py-in" role="status" aria-live="polite" aria-atomic="true" aria-busy={access?.busy||undefined}>
           <p data-chat-readonly className="text-callout text-muted-foreground">{access?.message??title}</p>
           {detail&&<div data-readonly-note className="mt-xxs text-caption text-muted-foreground">{detail}</div>}
