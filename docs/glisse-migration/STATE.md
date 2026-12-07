@@ -1,4 +1,4 @@
-# State — 2026-12-07
+# State — 2026-12-08
 
 **Current review, requested2026-12-06:** after the sent-attachment fix, the owner explicitly authorizes Aliyun forwarding again. The same live25000 Lab is available through one authenticated relay; full entry/process metadata stay in the private aliyun-forward/live-receipt.json. Vite, fixed24998 and the snapshot workers retain their loopback listeners. Previous forwards, their reconnect supervisor and Turing remain stopped. See the current Aliyun section and LAB.md; do not restart historical deployments.
 
@@ -7,6 +7,14 @@
 **Live iteration, requested2026-12-05:** use `http://127.0.0.1:25000/?scene=workspaces` (or `scene=codex`) for the working feature tree with Vite HMR / React Fast Refresh. The fixed24998 review remains an immutable selected commit. Save/feedback, scoped checks/commits, batch acceptance, and main integration are separate steps; do not require a production build before visual feedback. Both service listeners remain on loopback; the newly authorized Aliyun gateway forwards only the live entry. Local runtime details and restart entry are in LAB.md.
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
+
+## Nested standalone glass material (2026-12-08 latest)
+
+Owner flags the lowest workspace capsules as clearer than GUI and asks where ScrollArea separates header/content. The boundary is the bottom of the complete branch/navigation row, including its layout inset; the full measured header remains148px in the default desktop fixture. Audit of actual material nodes finds the missing unification: SDK within turns off capsule backdrop blur, and the segmented background resolves to its white9% nested material, while GUI's backing remains balanced dark42% with6px blur/saturation1.5. Token names alone had therefore not guaranteed equal rendered material.
+
+The shared adapter now preserves balanced fill and frosting on explicit independent capsule/circle, branch, GUI backing and glass segmented/navigation material nodes even inside SDK glass containers. Ordinary inner actions and the selected segment lens are not assigned another blur. The same independent circles/branch controls retain the original main rim rather than falling through the nested-button exclusion. Reduced transparency/increased contrast continue to the SDK; the existing native Sequoia transparent-navigation capability path is excluded from the new browser frosting. No DOM, JS renderer, observer or scroll-boundary change is introduced.
+
+The existing workspace-chrome check first fails on216a3257c with both capsules using within ink and blur:none, then passes balanced fill/blur6 plus all three workspace readers and embedded-session geometry. Focused Chromium light/dark checks inspect six standalone surfaces and three inner actions, with no inner-action blur; emulated reduced-transparency and increased-contrast modes retain the SDK no-blur path. Actual GUI backing/material comparison is captured, dark scrolling screenshot inspected,265 token comparisons and whitespace/syntax checks pass. CSS-only production change; native/full matrices deferred. Evidence: private assessment/glass-material-audit/before.json, result.json, checks.json and light/dark screenshots, plus workspace-scroll-edge/material-red.json and material-results.json. Live HMR serves the change.
 
 ## Settings menu and selection finalisation (2026-12-07 latest)
 

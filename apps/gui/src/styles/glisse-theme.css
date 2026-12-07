@@ -47,10 +47,26 @@
    image itself. Glisse's generic glass-in-glass treatment would remove frost
    merely because that native modal card still owns an SDK glass class. */
 [data-image-floating-controls]{--lg-glass:var(--glass-control-medium-fill);--lg-within:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur)}
-/* Leave reduced transparency / contrast presentation to the SDK. */
+/* Independent floating controls remain balanced glass even inside a glass
+   Sidebar or clear Modal. SDK `within` is for actions sharing a surface;
+   it must not remove the material of another complete capsule. Keep this
+   on the material node, so segment lenses and ordinary inner buttons retain
+   their own lightweight states. Leave accessibility presentation to the SDK. */
 @media not (prefers-reduced-transparency:reduce){
  @media not (prefers-contrast:more){
-  :is([data-image-floating-controls].lg-glass,[data-image-floating-controls] [data-glass-capsule].lg-glass,[data-image-floating-controls] [data-glass-circle].lg-glass)[data-within]{-webkit-backdrop-filter:blur(var(--glass-control-medium-blur));backdrop-filter:blur(var(--glass-control-medium-blur))}
+  :is([data-image-floating-controls].lg-glass,[data-image-floating-controls] :is([data-glass-capsule],[data-glass-circle]).lg-glass)[data-within],
+  :root:not([data-window-transparent][data-window-native-chrome]) :is(
+    [data-glass-capsule].lg-glass,
+    [data-glass-circle].lg-glass,
+    [data-workspace-branch-picker].lg-glass,
+    [data-session-glass-material].lg-glass,
+    [data-segmented][data-appearance=glass]>.lg-tab-bar-glass,
+    :is([data-landing-strip],[data-float-nav])>.lg-tab-bar-glass
+  )[data-within]{
+    --lg-glass:var(--glass-control-medium-fill);
+    -webkit-backdrop-filter:var(--glass-blur);
+    backdrop-filter:var(--glass-blur);
+  }
  }
 }
 .lg-button[data-khor-button],.lg-button[data-glass-circle],.khor-glisse-menu>.lg-button,[data-landing-strip] .lg-tab,[data-float-nav] .lg-tab{cursor:default}
