@@ -67,6 +67,7 @@ function fixture(row = {}) {
   let stateIndex = 0, effectIndex = 0, updates = 0;
   let currentRow = {id: 'tui/session', home: 'local', content_locator: 'locator:local', word: 'idle', category: 'custom-acp-agent', ...row};
   const bindings = {
+    useRef:initial=>({current:initial}),
     useState(initial) {
       const index = stateIndex++;
       if (!(index in values)) values[index] = initial;
@@ -88,7 +89,7 @@ function fixture(row = {}) {
       Fragment: Symbol('fragment'),
       createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     },
-    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button',
+    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button', ConversationComposer:'composer', ConversationState:'composer-state',
     gui: new Proxy({}, { get: (_, name) => name }),
   };
   const component = Function(...Object.keys(bindings), compiled + '\nreturn ObservedSession;')(...Object.values(bindings));
@@ -114,7 +115,7 @@ function findElement(node, predicate) {
     return null;
   }
   if (predicate(node)) return node;
-  return findElement(node.children, predicate);
+  return findElement(node.children, predicate)??findElement(node.props?.actions,predicate)??findElement(node.props?.retry,predicate);
 }
 const findReader = node => findElement(node, child => child.type === 'real-chat-view');
 const findButton = node => findElement(node, child => child.type === 'button');
@@ -148,11 +149,13 @@ const cases = [
     f.requests[0].resolve({kind: 'available', binding: 'binding:local',following:true,capture:{opening:'resume',gaps:2}});
     await flush();
     const tree=f.render();
-    const header = findElement(tree, child => child.props?.['data-history-capture']);
     const reader = findReader(tree);
-    assert(findElement(tree, child => child.props?.['data-readonly-note']), 'observed history explains its read-only state');
+    const detail=reader.props.readOnlyDetail;
+    const header = findElement(detail, child => child.props?.['data-history-capture']);
+    assert(findElement(detail, child => child.children?.includes('session_observation_note')), 'observation explanation is passed into the composer');
+    assert.equal(findElement(tree, child => child.props?.['data-history-capture']),null,'capture metadata does not consume a transcript header');
     assert.equal(header.props['data-history-capture'],true);
-    assert.equal(header.children[0].children[0],'history_capture_scope');
+    assert.equal(header.children[0],'history_capture_scope');
     assert.equal(header.children.length,1,'the header does not freeze a once-queried interval count as a current total');
     assert.equal(reader.type,'real-chat-view');
     assert.equal(reader.props.still,true);

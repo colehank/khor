@@ -6,22 +6,26 @@ import { gui } from '@/gen/catalog';
 import { useSessionRecovery, type RecoveryOpened } from '@/hooks/use-session-recovery';
 import { offerNotice } from '@/lib/pill-notices';
 import { recoveryRelationship, shouldContinueOnEntry } from '@/lib/recovery-relationship';
+import {useOfferConversationAccess} from '@/components/ConversationAccess';
 
-export function RecoveryActions({ row, onOpened }: { row: SessionRow; onOpened: (opened: RecoveryOpened) => void }) {
+export function RecoveryActions({ row, onOpened, inComposer=false }: { row: SessionRow; onOpened: (opened: RecoveryOpened) => void; inComposer?:boolean }) {
   const home = row.execution_home;
-  if (!home || !/^[0-9a-f]{64}$/.test(home)) return <UnknownHome row={row}/>;
-  return <RecoverySurface key={JSON.stringify([home, row.id])} row={row} home={home} onOpened={onOpened}/>;
+  if (!home || !/^[0-9a-f]{64}$/.test(home)) return <UnknownHome row={row} inComposer={inComposer}/>;
+  return <RecoverySurface key={JSON.stringify([home, row.id])} row={row} home={home} onOpened={onOpened} inComposer={inComposer}/>;
 }
 
-function UnknownHome({ row }: { row: SessionRow }) {
+function UnknownHome({ row, inComposer }: { row: SessionRow; inComposer:boolean }) {
+  const offer=useOfferConversationAccess();
   useEffect(() => {
     if (row.kind !== 'gui' && row.kind !== 'shell') return;
+    if(inComposer&&offer)return offer({state:'unconfirmed',message:gui.recovery_pill_unconfirmed,actions:[]});
     return offerNotice(row.id, { id:'relationship', kind:'unconfirmed', layout:'compact', short:[{name:row.title},' · ',gui.recovery_pill_unconfirmed], whole:gui.recovery_pill_unconfirmed, at:Date.now(), acts:[] });
-  }, [row.id, row.kind, row.title]);
+  }, [row.id, row.kind, row.title, inComposer, offer]);
   return null;
 }
 
-function RecoverySurface({ row, home, onOpened }: { row: SessionRow; home: string; onOpened: (opened: RecoveryOpened) => void }) {
+function RecoverySurface({ row, home, onOpened, inComposer }: { row: SessionRow; home: string; onOpened: (opened: RecoveryOpened) => void; inComposer:boolean }) {
+  const offer=useOfferConversationAccess();
   const recovery = useSessionRecovery({ id:row.id, home,
     revision:JSON.stringify([row.word, row.can_control, row.attachable, row.dead, row.ended]), onOpened });
   const [picker, setPicker] = useState<DeviceRow | null>(null);
@@ -75,12 +79,14 @@ function RecoverySurface({ row, home, onOpened }: { row: SessionRow; home: strin
   useEffect(() => {
     if (presentation.state === 'quiet') return;
     const working = ['connecting','continuing','opening'].includes(presentation.state);
+    if(inComposer&&offer)return offer({state:presentation.state,message:whole,busy:working,
+      actions:presentation.action?[{key:'retry',label:actionWord,run:()=>run.current()}]:[]});
     return offerNotice(row.id, {
       id:'relationship', kind:working ? 'rejoin' : presentation.state === 'ended' ? 'ended' : 'unconfirmed', layout:'compact',
       short:[{name:row.title},' · ',whole], whole, at:Date.now(),
       acts:presentation.action ? [{key:'retry', word:actionWord, run:() => run.current()}] : [],
     });
-  }, [row.id, row.title, presentation.state, presentation.action, whole, actionWord]);
+  }, [row.id, row.title, presentation.state, presentation.action, whole, actionWord, inComposer, offer]);
 
   return picker && <DirPicker open fixed machine={picker.name} onOpenChange={open => { if (!open) setPicker(null); }} onPick={async pick => {
     if (pick.machine !== picker.name || picker.id !== home) throw new Error(gui.recovery_no_home);

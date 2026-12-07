@@ -1,12 +1,12 @@
 // Production ChatView; seven of nine calls remain outside the loaded window.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,rmSync,mkdirSync,readFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,rmSync,mkdirSync,readFileSync,readdirSync,statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';import {join} from 'node:path';
 import {createServer} from 'vite';import {chromium,webkit} from 'playwright-core';
 const gui=fileURLToPath(new URL('..',import.meta.url)),out=process.env.HISTORY_TOOLS_EVIDENCE;
 assert(out,'Provide a private evidence directory');mkdirSync(out,{recursive:true});
-const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>item.isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
+const files=directory=>readdirSync(directory,{withFileTypes:true}).flatMap(item=>statSync(join(directory,item.name)).isDirectory()?files(join(directory,item.name)):[join(directory,item.name)]);
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
 const before=fingerprint();writeFileSync(join(out,'source-before.json'),JSON.stringify(before,null,2));
 const fixture=mkdtempSync(join(gui,'.history-tools-check-')),port=24918;
@@ -79,25 +79,9 @@ try{
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
     assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
     if(['results','acp-results','media-revisit'].includes(mode)){
-     const image=page.locator('[data-chat-result-media] [data-chat-image]');
-     if(mode==='media-revisit'){
-      await page.waitForFunction(()=>window.__toolsWire.recordIds.includes(2));
-      await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new WheelEvent('wheel',{deltaY:-500,bubbles:true}))});await page.waitForTimeout(300);
-      await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}))});
-     }
-     await image.waitFor();await image.scrollIntoViewIfNeeded();
-     await page.waitForFunction(()=>[...document.querySelectorAll('[data-chat-result-media] img')].some(img=>img.complete&&img.naturalWidth>0));
-     if(mode==='media-revisit'){
-      const reads=await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length);assert.equal(reads,1,'A viewport exit during a held media read preserves its source work');
-      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});await page.waitForTimeout(100);
-      await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'))});
-      await image.waitFor();assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'Foreground revisits reuse decoded media');
-     }
-     const frame=await image.evaluate(img=>img.getBoundingClientRect());assert(Math.abs(frame.width/frame.height-4/3)<.01,'Decoded media keeps its reserved 4:3 frame');
-     assert.equal(await group.getAttribute('aria-expanded'),'false','The process stays folded while its public results are visible');
-     assert.equal(await page.getByRole('button',{name:'Tool 0 · 完成',exact:true}).count(),0);
-     assert((await page.evaluate(()=>window.__toolsWire.recordIds)).every(id=>id===2||id===3),'Only visible media bodies are read');
-     assert.equal(errors.length,0,JSON.stringify(errors));results.push({name,width,mode,defaultVisibleMedia:true});continue;
+     await page.waitForTimeout(350);
+     assert.equal(await page.locator('[data-chat-image],video').count(),0,'Tool media stays inside a closed tool, including generated images');
+     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0,'No image payload is fetched before disclosure');
     }
     if(mode==='offset'){
      await page.waitForTimeout(500);
@@ -128,6 +112,13 @@ try{
      assert((await page.locator('[data-tool-id="call-2"] [data-chat-image]').getAttribute('src')).startsWith('data:image/png;base64,'));
      await page.getByRole('button',{name:['rich','results'].includes(mode)?'Tool 3 · 完成':'播放视频 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-3"] video').waitFor();
      assert.equal(await page.locator('[data-tool-id="call-3"] video').getAttribute('preload'),'none');
+     const imageTool=page.locator('[data-tool-id="call-2"] [data-tool-toggle]');
+     const reads=await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length);
+     await imageTool.click();await page.waitForTimeout(450);
+     assert.equal(await page.locator('[data-tool-id="call-2"] [data-chat-image]').count(),0,'Closing a tool releases its image surface');
+     await imageTool.click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
+     assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'An explicit image revisit uses the bounded detail cache');
+     assert.equal(await page.locator('[data-chat-image]').count(),1,'A tool image has one presentation owner');
     }
     results.push({name,width,mode,lazy:true,stableCount:expected});await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
    }catch(error){writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}

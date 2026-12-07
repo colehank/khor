@@ -3,7 +3,7 @@ import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
-import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
+import {HistoricalToolGroup} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -49,6 +49,7 @@ import { useNarrow } from "@/hooks/use-narrow";
 import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {ConversationComposer} from "@/components/ConversationComposer";
+import {ConversationState,ConversationAccessNotice} from '@/components/ConversationAccess';
 import {ScrollArea} from "@/components/ScrollArea";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { sessionMark } from "@/components/BrandIcons";
@@ -636,8 +637,10 @@ export function ChatView({
   machine = null,
   home = null,
   onReading,
+  readOnlyDetail,
 }: {
   id: string;
+  readOnlyDetail?: ReactNode;
   onReading?: SessionReading;
   watch?: boolean;
   /** Ended live hosts do not attach. Stored content uses the read-only branch. */
@@ -1691,7 +1694,6 @@ export function ChatView({
   }, [paint.projection, paint.past, awaitingReply]);
   const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
   const completeToolWindow=toolIndexUnavailable&&!!history?.loaded&&!history.window.older&&history.window.latest&&sourceReferences.length===0;
-  const existingMedia=useMemo(()=>items.flatMap(item=>item.who==='resource'?[item]:[]),[items]);
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -2146,7 +2148,7 @@ export function ChatView({
               const item = items[index];
               return item.who === "tool" && open.has(item.id);
             }));
-            return <><CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
+            return <CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
               if (matched && !next) setMatchedEntry(null);
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
@@ -2158,9 +2160,7 @@ export function ChatView({
                 onGroupOpenChange={(toolId, next) =>
                   setOpenedActivities(previous => new Map(previous).set(JSON.stringify([key, toolId]), next))}
                 matchedIndex={matchedIndex} onClearMatch={() => setMatchedEntry(null)} />
-            </CompletedTurnActivity>
-              {sourceBinding&&<HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={work.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>}
-            </>;
+            </CompletedTurnActivity>;
           }
           const group = activity.groups.get(i);
           if (!group || (group.kind === "permissions" && group.indices.length === 1))
@@ -2177,7 +2177,6 @@ export function ChatView({
             <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
               open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
               onOpenFile={openFile} openTools={open} exporter={historyExport}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
-            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
           </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
@@ -2215,35 +2214,14 @@ export function ChatView({
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
       <DraftAlternatives draftKey={`gui:${id}`} />
-      <ConversationComposer readingViewport={scroller}>{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
+      <ConversationComposer readingViewport={scroller}>
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
-      {/* A recorded past has no channel to speak into: no input, and
-          the only thing its footer can say is that the record is
-          missing. */}
-      {still ? (
-        // The read-only face says so where the input would be — without
-        // this line, "no input" reads as a bug, not as the 接管 ruling
-        // (a live TUI is the one mouth).
-        //
-        // **The 接管 offer used to stand here and no longer does.** It
-        // changes what the session *is*, and the acts that do that now
-        // live together on the row's own menu (`SessionsList`, 转成对话)
-        // rather than one of them growing a button inside the pane that
-        // merely looks at it.
-        <div className="flex-none px-row pt-xxs pb-in">
-          <div className="flex items-center gap-2 px-2 py-1.5 text-callout">
-            <span data-chat-readonly className="min-w-0 flex-1 text-muted-foreground">
-              {ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly}
-            </span>
+      {still || gone ? (
+        <ConversationState title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
+          detail={readOnlyDetail} actions={<>
             {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)} icon={<IconSearch />} />}
-            {gone && openWhy && !ended && (
-              <Button data-chat-retry size="sm" onClick={() => setAttempt((n) => n + 1)}>
-                {gui.region_retry}
-              </Button>
-            )}
-          </div>
-        </div>
+          </>} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>
       ) : (
       <div className="flex-none px-row pt-xxs pb-in">
         {/* Keep the same reading measure and centre as the transcript, with
@@ -2278,33 +2256,6 @@ export function ChatView({
             share is the dial in the capsule's who seat now (`WhoSeat`),
             and the cost is gone from the composer (the owner: 「右边不写
             美元」). */}
-        {gone ? (
-          // Never opened is not the same as over: the node's sentence
-          // (a machine that cannot be reached, say) and 重试 — only a
-          // conversation that really ended reads 对话已结束.
-          openWhy ? (
-            <div className="flex items-center gap-2 px-2 py-1.5 text-callout">
-              <span data-chat-unopened className="min-w-0 flex-1 text-muted-foreground">
-                {openWhy}
-              </span>
-              <Button data-chat-retry size="sm" onClick={() => setAttempt((n) => n + 1)}>
-                {gui.region_retry}
-              </Button>
-            </div>
-          ) : (
-            <div className="px-2 py-1.5 text-callout text-muted-foreground">{gui.chat_over}</div>
-          )
-        ) : (
-          // While a turn runs the send is refused and the way out sits
-          // next to it: a turn that never ends used to leave 关闭 the
-          // session as the only exit, which throws the conversation
-          // away to get rid of one stuck line (found live — an agent's
-          // request to its own API never came back, and the row read
-          // 忙碌 for as long as anyone waited).
-          //
-          // Bottom-aligned, not centred: the box is the only thing in
-          // this row that changes height, and centring would walk the
-          // two buttons up the screen line by line as somebody typed.
           <>
           {/* **What is going to be sent, before it is sent.** A paste
               that vanished into state with nothing on screen is a
@@ -2355,9 +2306,9 @@ export function ChatView({
                 busy={files.busy} machine={home ?? machine ?? ""} here={machine === null}
                 destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy}/>}
               />}
-              attachments={sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
+              attachments={<><ConversationAccessNotice/>{sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
                   {gui.chat_sending((sending[0] / 1e6).toFixed(1), (sending[1] / 1e6).toFixed(1))}
-                </div>}
+                </div>}</>}
               confirmation={awaitingConfirmation ? <>
                 {pendingAsks.map(item => item.who === "ask" && <AgentConfirmation key={`${id}:${item.ask}`}
                   title={item.title} options={item.options} answer={null} canAnswer embedded
@@ -2475,7 +2426,6 @@ export function ChatView({
             </Composer>
           </div>
           </>
-        )}
         </div>
       </div>
       )}

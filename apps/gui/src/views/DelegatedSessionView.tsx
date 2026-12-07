@@ -13,7 +13,8 @@ import { Markdown } from "@/components/Markdown";
 import { ScrollToBottom } from "@/components/ScrollToBottom";
 import { StatusWord } from "@/components/StatusWord";
 import { Button } from "@/components/ui/button";
-import { BarSeat } from "@/components/SessionBar";
+import {ConversationComposer} from "@/components/ConversationComposer";
+import {ConversationState} from "@/components/ConversationAccess";
 import { gui } from "@/gen/catalog";
 import { hasTranscriptReply, type AcpResource } from "@/lib/acp-view";
 
@@ -96,7 +97,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
     return { latestReply, lastPrompt };
   }, [readout]);
   const openFile = (path: string) => askOpenPath(row.home,path,false,null,row.id);
-  return <section ref={root} data-child-session data-child-session-readonly data-child-session-ref={row.id} className="relative flex min-h-0 flex-1 flex-col">
+  return <section ref={root} data-chat-surface data-child-session data-child-session-readonly data-child-session-ref={row.id} className="relative flex min-h-0 flex-1 flex-col">
     <div data-scroll-viewport className="flex min-h-0 flex-1 flex-col">
     <div ref={scroller} data-chat-scroll data-glisse-backdrop="" onScroll={onScroll} onClickCapture={captureDisclosure} className="min-h-0 flex-1 overflow-y-auto bg-background px-4 py-3 [overflow-anchor:none]">
       <div ref={column} data-chat-column data-selectable className="mx-auto w-full max-w-measure space-y-1 break-words text-read">
@@ -129,9 +130,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
     </div>
     </div>
     {showReturn&&<ScrollToBottom material="conversation" fresh={fresh} onClick={toBottom}/>}
-    <BarSeat at="above"><div className="flex min-h-touch flex-none items-center gap-in px-row py-in text-caption text-muted-foreground">
-      <span data-chat-readonly className="min-w-0 flex-1">{gui.chat_readonly}</span><StatusWord word={row.word}/>
-      {onParent&&<Button size="sm" variant="ghost" data-child-session-parent onClick={onParent}>{gui.child_session_parent}</Button>}
-    </div></BarSeat>
+    <ConversationComposer readingViewport={scroller}><ConversationState title={gui.chat_readonly} detail={<StatusWord word={row.word}/>}
+      actions={onParent&&<Button size="sm" variant="ghost" data-child-session-parent onClick={onParent}>{gui.child_session_parent}</Button>}/></ConversationComposer>
   </section>;
 }
