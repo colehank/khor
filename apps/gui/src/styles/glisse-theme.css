@@ -26,19 +26,9 @@
 /* The SDK sidebar supplies one continuous material for its header and
    lists. Nested readers must not paint an opaque rectangle over it. */
 [data-app-sidebar] .lg-scroll-view[data-glisse-backdrop]{background-color:transparent}
-/* Category colour belongs only to Settings' leading glyph. Keep the SDK's
-   neutral selection surface and its state handling; no tint leaks to text,
-   disclosure chevrons or the App's primary navigation. */
-[data-settings-navigation] [data-more-open=session]{--settings-category-icon:var(--settings-icon-session)}
-[data-settings-navigation] [data-more-open=workspace]{--settings-category-icon:var(--settings-icon-workspace)}
-[data-settings-navigation] [data-more-open=appearance]{--settings-category-icon:var(--settings-icon-appearance)}
-[data-settings-navigation] [data-more-open=connection]{--settings-category-icon:var(--settings-icon-connection)}
-[data-settings-navigation] [data-more-open=security]{--settings-category-icon:var(--settings-icon-security)}
-[data-settings-navigation] [data-more-open=store]{--settings-category-icon:var(--settings-icon-store)}
-[data-settings-navigation] [data-more-open=doctor]{--settings-category-icon:var(--settings-icon-doctor)}
-[data-settings-navigation] [data-more-open=about]{--settings-category-icon:var(--settings-icon-about)}
+/* Settings use neutral resting ink and brand ink only for the selected glyph. */
 [data-settings-navigation] [data-more-open]{font-size:var(--text-body);line-height:var(--text-body--line-height)}
-[data-settings-navigation] [data-more-open]>svg:first-child{--lg-sidebar-icon:var(--settings-category-icon);--lg-sidebar-selection-foreground:var(--settings-category-icon);width:var(--settings-nav-icon);height:var(--settings-nav-icon)}
+[data-settings-navigation] [data-more-open]>svg:first-child{--lg-sidebar-icon:var(--muted-foreground);--lg-sidebar-selection-foreground:var(--rail-on-ink);width:var(--settings-nav-icon);height:var(--settings-nav-icon)}
 [data-settings-navigation] [data-more-open]>svg:last-child{--lg-sidebar-icon:var(--tertiary);--lg-sidebar-selection-foreground:var(--tertiary)}
 [data-khor-glisse="files-scroll"][data-drop-target="true"]{background-color:var(--fill)}
 [data-control-icon]{display:inline-grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}

@@ -93,7 +93,7 @@ export function TerminalThemeSection() {
   return <>
     <div ref={sectionRef} data-setting-row="popup" data-setting-row-name="term-theme" className="flex items-center gap-row px-row py-in">
       <span className="min-w-0 flex-1 text-body">{gui.term_theme_title}</span>
-      <PopupButton label={gui.term_theme_title} value={making?"custom":choice.selected} choices={names}
+      <PopupButton look="settings" label={gui.term_theme_title} value={making?"custom":choice.selected} choices={names}
         onPick={selected=>{
           setNotice(null);setError(null);
           if(selected==="custom"){setMaking(true);return;}
@@ -137,7 +137,7 @@ export function TerminalReadabilityRow() {
   return <>
     <div data-setting-row="popup" data-setting-row-name="term-contrast" className="flex items-center gap-row px-row py-in">
       <span className="min-w-0 flex-1 text-body">{gui.term_theme_readability}</span>
-      <PopupButton label={gui.term_theme_readability} value={String(choice.contrast??DEFAULT_CONTRAST)} choices={[
+      <PopupButton look="settings" label={gui.term_theme_readability} value={String(choice.contrast??DEFAULT_CONTRAST)} choices={[
         {value:"1",label:config.off},{value:"3",label:gui.term_theme_protect_light},
         {value:"4.5",label:gui.term_theme_protect_standard},{value:"7",label:gui.term_theme_protect_strong},
       ]} onPick={value=>setError(!setTermTheme({...choice,contrast:Number(value)}))}

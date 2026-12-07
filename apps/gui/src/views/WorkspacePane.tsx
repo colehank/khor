@@ -1455,6 +1455,7 @@ export function WorkspacePane({
             // buttons now — R0's right end, and on narrow the first
             // row's (`NarrowHead`), which every screen has.
             head={workspaceMetadata}
+            headInSidebar
           >
             {/* **Two trees, one ruling apart** (工作区批⑦). A project
                 gets `FileTree`: rooted, expandable, with no way above

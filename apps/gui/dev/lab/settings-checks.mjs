@@ -349,20 +349,28 @@ export async function checkSettingsMenus(browser,{port,report,width,engine}){
   await page.goto(`http://127.0.0.1:${port}/?scene=devices&data=fixture&machines=3`);
   await page.locator('[data-rail-more][aria-haspopup=menu]:not([aria-hidden=true]):not([inert]):visible,[data-rail-more]>button:not([aria-hidden=true]):not([inert]):visible,[data-float-nav] [role=tab]:has([data-nav-more])').first().click();
   await page.locator('[data-nav-more-page]:visible').click();
-  const navigation=page.locator('[data-settings-navigation]:visible');await navigation.locator('[data-more-open="workspace"]').click();
-  const row=page.locator('[data-more-page="workspace"] [data-setting-row-name="files-click"]:visible'),trigger=row.locator('[data-setting-select="files-click"]');
+  const navigation=page.locator('[data-settings-navigation]:visible');await navigation.waitFor();
+  const colours=await navigation.locator('[data-more-open]').evaluateAll(rows=>{
+   const probe=document.createElement('span');document.body.append(probe);
+   const ink=value=>{probe.style.color=value;return getComputedStyle(probe).color;};
+   const brand=ink('var(--rail-on-ink)'),neutral=ink('var(--muted-foreground)');probe.remove();
+   return rows.map(row=>({colour:getComputedStyle(row.querySelector('svg')).color,expected:row.hasAttribute('data-active')?brand:neutral}));
+  });assert(colours.every(row=>row.colour===row.expected),'Only selected settings glyphs use brand ink');
+  await navigation.locator('[data-more-open="workspace"]').click();
+  const row=page.locator('[data-more-page="workspace"] [data-setting-row-name="files-click"]:visible'),trigger=row.locator('[data-setting-select="files-click"]:not([inert]):not([aria-hidden=true])');
   await trigger.scrollIntoViewIfNeeded();assert.equal(await trigger.evaluate(el=>el.tagName),'BUTTON','Simple settings use Glisse Menu rather than a native select');
-  const description=await row.innerText(),at=await trigger.boundingBox(),saved=await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values'));
+  assert.equal(await trigger.locator('[data-setting-trail] svg').count(),2,'Settings share the font picker chevron pair');
+  const description=await row.locator(':scope > div').first().innerText(),at=await trigger.boundingBox(),saved=await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values'));
   await trigger.click();const menu=page.locator('[data-popup-menu]:visible');await menu.waitFor();
-  assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation==='selection'),'Settings use the SDK in-place presentation');
+  assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation!=='selection'),'Settings menus stay adjacent to their entries');
   await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
-  assert.equal(await trigger.evaluate(el=>getComputedStyle(el).opacity),'0','Only the value entry is hidden during its replacement');
+  assert.equal(await trigger.evaluate(el=>getComputedStyle(el).opacity),'1','The value entry stays visible while its menu opens');
   const current=menu.locator('[role=menuitemradio][aria-checked=true]');assert.equal(await current.count(),1);
-  const box=await menu.boundingBox();assert(box.y<=at.y+1&&box.y+box.height>=at.y+at.height-1,'Only the value entry is replaced in place');
+  const box=await menu.boundingBox();assert(box.y>=at.y+at.height-1||box.y+box.height<=at.y+1,'Settings menu never covers its value entry');
   assert(box.x>=-1&&box.x+box.width<=width+1,'Settings menu fits the visible width');
   await page.screenshot({path:path.join(report,name+'.png')});
   await current.click();await menu.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values')),saved,'Current value cancels without resaving');
-  assert.equal(await row.innerText(),description,'Setting name and description stay intact');
+  assert.equal(await row.locator(':scope > div').first().innerText(),description,'Setting name and description stay intact');
   await trigger.focus();await page.keyboard.press('ArrowDown');await menu.waitFor();await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert(await trigger.evaluate(el=>el===document.activeElement),'Escape restores the settings value entry');
   await trigger.click();await menu.waitFor();const other=menu.locator('[role=menuitemradio]:not([aria-checked=true]):not(:disabled)').first(),value=await other.getAttribute('data-popup-option');assert(value);
@@ -371,10 +379,10 @@ export async function checkSettingsMenus(browser,{port,report,width,engine}){
   if(mobile)await page.locator('[data-side-l0] [data-more-back]:visible').click();
   await navigation.locator('[data-more-open="session"]').click();await page.locator('[data-more-page="session"]:visible').waitFor();
   for(const key of ['finished-notify','term-history','term-cursor']){
-   const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:visible`);await control.scrollIntoViewIfNeeded();
+   const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:not([inert]):not([aria-hidden=true]):visible`);await control.scrollIntoViewIfNeeded();
    assert.equal(await control.evaluate(el=>el.tagName),'BUTTON',key+' shares the same settings Menu');
    const previous=await control.getAttribute('value');await control.click();await menu.waitFor();
-   assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation==='selection'),key+' uses native in-place expansion');
+   assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation!=='selection'),key+' uses the shared adjacent settings menu');
    assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),previous,key+' marks its actual current value');
    await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});assert.equal(await control.getAttribute('value'),previous,'Cancel keeps '+key);
   }

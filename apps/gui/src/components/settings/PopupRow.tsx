@@ -44,6 +44,7 @@ export function PopupRow({
         </span>
       )}
       <PopupButton
+        look="settings"
         value={value}
         choices={choices}
         onPick={onPick}

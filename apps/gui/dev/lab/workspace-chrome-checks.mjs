@@ -41,11 +41,11 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   await go('workspaces');await page.locator('[data-ws-row]:visible').first().click();
   const tree=page.locator('[data-ws-tree]');await tree.locator('[data-tree-entry]').first().waitFor();
   evidence.main=await tree.evaluate(root=>{
-   const head=root.querySelector('[data-ws-sidebar-heading]'),list=root.querySelector('[data-files-list]'),row=root.querySelector('[data-tree-entry]');
-   return {head:getComputedStyle(head).backgroundColor,list:getComputedStyle(list).backgroundColor,gap:row.getBoundingClientRect().top-head.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(list).paddingTop),depth:head.offsetHeight};
+   const shell=root.closest('[data-app-sidebar]'),head=shell.querySelector('[data-ws-sidebar-heading]'),header=shell.querySelector('[data-app-sidebar-header]'),list=root.querySelector('[data-files-list]'),row=root.querySelector('[data-tree-entry]');
+   return {head:getComputedStyle(head).backgroundColor,list:getComputedStyle(list).backgroundColor,gap:row.getBoundingClientRect().top-head.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(list).paddingTop),depth:head.getBoundingClientRect().bottom-header.getBoundingClientRect().top,reach:list.getBoundingClientRect().top-header.getBoundingClientRect().top};
   });
   assert.equal(evidence.main.head,'rgba(0, 0, 0, 0)');assert.equal(evidence.main.list,evidence.main.head,'Title and tree reveal the same continuous sidebar material');
-  assert(Math.abs(evidence.main.gap)<=1&&Math.abs(evidence.main.padding-evidence.main.depth)<=1,'The main tree receives exactly its own measured branch depth');
+  assert(Math.abs(evidence.main.gap)<=1&&Math.abs(evidence.main.padding-evidence.main.depth)<=1&&Math.abs(evidence.main.reach)<=1,'One ScrollArea reaches behind the complete sidebar header without moving the first row');
   const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');
   const weight=()=>selected.locator('button').evaluate(button=>getComputedStyle(button).fontWeight);
   const ordinaryWeight=await weight();await selected.locator('[data-file-path]').click();
@@ -57,6 +57,21 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   assert.equal((await surface(directory)).fill,evidence.hover.fill);assert.equal((await surface(directory)).radius,evidence.hover.radius);
   await page.mouse.move(1390,890);
   await page.screenshot({path:path.join(report,'workspace-chrome-main.png')});
+  await page.setViewportSize({width:1400,height:420});
+  const sidebar=page.locator('[data-app-sidebar]:visible');evidence.readers=[];
+  for(const view of ['history','sessions','files']){
+   await sidebar.locator(`[data-workspace-view="${view}"]`).click();
+   const reading=tree.locator(view==='sessions'?'[data-ws-sessions-list]':'[data-files-list]');await reading.waitFor();
+   await reading.evaluate(async element=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));element.scrollTop=Math.min(80,element.scrollHeight-element.clientHeight);});
+   const state=await reading.evaluate(element=>{
+    const root=element.closest('[data-app-sidebar]'),head=root.querySelector('[data-app-sidebar-header]'),area=element.parentElement;
+    return {padding:parseFloat(getComputedStyle(element).paddingTop),depth:head.offsetHeight,reach:element.getBoundingClientRect().top-head.getBoundingClientRect().top,scroll:element.scrollTop,legacy:element.hasAttribute('data-sticky-surface'),sdk:head.hasAttribute('data-band-sdk'),height:element.clientHeight};
+   });
+   assert.equal(state.padding,state.depth,view+' shares the complete measured header');assert(Math.abs(state.reach)<=1&&!state.legacy&&state.sdk,view+' has one SDK scroll edge');
+   evidence.readers.push({view,...state});
+   if(view==='history')await page.screenshot({path:path.join(report,'workspace-chrome-history-scrolled.png')});
+  }
+
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,'workspace-chrome-failure.png')}).catch(()=>{});}
  finally{await context.close();}
  return {name:`workspace-chrome-${engine}`,evidence,errors,passed:errors.length===0};

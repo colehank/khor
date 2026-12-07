@@ -36,6 +36,7 @@ import { gui } from "@/gen/catalog";
 import { PULL_HOLD, usePullRefresh, type PullState } from "@/hooks/use-pull-refresh";
 
 import { SideListSeat, useSideMenuPortal } from "@/components/SideHead";
+import {SidebarHeadExtension} from '@/components/SidebarHeadExtension';
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,7 @@ export function ListPane({
   seam,
   mountSeamFirst = false,
   head,
+  headInSidebar = false,
   scroll = true,
   seat,
   ground,
@@ -89,6 +91,8 @@ export function ListPane({
   mountSeamFirst?: boolean;
   /** The top row — a `PaneBar`, or a head a landing built itself. */
   head?: ReactNode;
+  /** Include this sub-navigation in the desktop sidebar's measured header. */
+  headInSidebar?: boolean;
   /**
    * Whether the shell is the scroller. False where the body is not one
    * list: the file tree holds its own scroller under a sticky head of
@@ -219,7 +223,7 @@ export function ListPane({
       >
         {onRefresh &&
           (host ? above && createPortal(<PullSpinner {...pull} at={above} />, document.body) : <PullSpinner {...pull} />)}
-        {head}
+        {headInSidebar&&onSide&&!narrow?<SidebarHeadExtension>{head}</SidebarHeadExtension>:head}
         {scroll ? (
           // **Named so the shell's scroll rule has something to point
           // at** — `app.css` keys the containment off the overflow
