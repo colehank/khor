@@ -2824,6 +2824,8 @@
   --lh-headline: calc(18px * var(--ui-scale));
   --fs-body: calc(13px * var(--ui-scale));
   --lh-body: calc(18px * var(--ui-scale));
+  /* Settings category glyphs follow the same interface scale as labels. */
+  --settings-nav-icon: calc(18px * var(--ui-scale));
   --fs-callout: calc(12px * var(--ui-scale));
   --lh-callout: calc(16px * var(--ui-scale));
   --fs-caption: calc(11px * var(--ui-scale));
@@ -2864,6 +2866,7 @@
     --lh-headline: calc(22px * var(--ui-scale));
     --fs-body: calc(17px * var(--ui-scale));
     --lh-body: calc(22px * var(--ui-scale));
+    --settings-nav-icon: calc(22px * var(--ui-scale));
     --fs-callout: calc(14px * var(--ui-scale));
     --lh-callout: calc(19px * var(--ui-scale));
     --fs-caption: calc(12px * var(--ui-scale));

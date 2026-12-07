@@ -8,6 +8,12 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Settings category size (2026-12-07 latest)
+
+Owner approves pointer-specific Settings sizing: body labels13/mouse and17/coarse, leading glyphs18/mouse and22/coarse. The new settings-nav-icon token shares the existing ui-scale with body text; the adapter explicitly uses body typography and replaces only the SDK's fixed leading SVG dimensions. Narrow mouse windows retain the mouse size. Category ink, row selection and global navigation icons are unchanged.
+
+Live HMR reflects the change. Focused Chromium1280/mouse and390/touch checks confirm all eight row labels/glyphs at scale1 and1.25, navigation and no horizontal overflow/page errors;390/mouse confirms width-independent sizing. The default touch screenshot is visually inspected. All281 documented tokens match CSS and whitespace checks pass. CSS-only batch; full/native matrices deferred. Private evidence: assessment/settings-icon-size/results.json and screenshots.
+
 ## Settings category icon preview (2026-12-07 latest)
 
 Owner requests a coloured Settings preview after reviewing HIG sidebar guidance and SF Symbols. Existing Khor glyphs remain: session/connection blue, workspace cyan, appearance violet, security green, storage orange, diagnostics teal and About neutral. Dedicated light/dark settings-icon tokens are scoped to the leading SVG through Glisse's public sidebar ink variables. Neutral row text/disclosure arrows and grey selected surfaces are retained; primary navigation, menu headings, runtime states and Git colours are unchanged. No new asset family, renderer, observer or animation is introduced.
