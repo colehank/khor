@@ -27,6 +27,7 @@ pub mod answers;
 pub mod backup;
 pub(crate) mod beside;
 pub mod cagent;
+mod cagent_exec_title;
 pub mod carry;
 pub mod chat;
 #[cfg(unix)]

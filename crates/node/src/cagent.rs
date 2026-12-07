@@ -1234,6 +1234,15 @@ fn titled(name: &str, input: &serde_json::Value) -> String {
     if let Some(d) = s("description") {
         return d.to_owned();
     }
+    if matches!(name, "exec" | "functions.exec") {
+        if let Some(title) = input
+            .as_str()
+            .or_else(|| s("code"))
+            .and_then(crate::cagent_exec_title::summarize)
+        {
+            return title;
+        }
+    }
     let detail = match name {
         "Read" | "Edit" | "Write" | "NotebookEdit" => s("file_path").map(tail_of),
         "Grep" | "Glob" => s("pattern").map(str::to_owned),
@@ -1293,6 +1302,8 @@ fn kind_of(name: &str) -> ToolKind {
         "Bash"
         | "BashOutput"
         | "KillShell"
+        | "exec"
+        | "functions.exec"
         | "exec_command"
         | "functions.exec_command"
         | "write_stdin"

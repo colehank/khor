@@ -1092,6 +1092,30 @@ fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn native_exec_envelopes_keep_the_literal_command_in_the_tool_title() {
+        let record = serde_json::json!({"type":"response_item","payload":{
+            "type":"custom_tool_call","name":"exec","call_id":"exec-call",
+            "input":r#"const r=await tools.exec_command({cmd:"git status --short"});"#
+        }})
+        .to_string();
+        let mut said = utterances_of(&record);
+        let update =
+            serde_json::to_value(crate::cagent::replayed(said.pop().unwrap()).unwrap()).unwrap();
+        assert_eq!(update["title"], "git status --short");
+        assert_eq!(
+            update["name"], "exec",
+            "the source tool identity is retained"
+        );
+        assert_eq!(update["kind"], "execute");
+        assert!(
+            update["rawInput"]
+                .as_str()
+                .unwrap()
+                .contains("tools.exec_command")
+        );
+    }
+
+    #[test]
     fn native_image_and_tool_output_use_the_shared_replay_semantics() {
         let image = serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
             {"type":"input_image","image_url":"data:image/png;base64,aW1hZ2U="}

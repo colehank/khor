@@ -13,7 +13,7 @@ import {assertPageUrl,openSystemUrl} from '@/lib/client-opener';
 export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
  const content=<ResourceContent item={item} onOpenFile={onOpenFile}/>;
  return item.author==='user'?<div role="article" aria-label="你" data-chat-user-message data-chat-resource-author="user" className="flex flex-col items-end py-row">
-  <Bubble align="end" variant="muted" className="w-full"><BubbleContent className="w-full p-0">{content}</BubbleContent></Bubble>
+  <Bubble align="end" variant="muted" className="w-full max-w-[min(80%,var(--container-sm))]"><BubbleContent className="w-full p-0">{content}</BubbleContent></Bubble>
  </div>:<div data-chat-resource-author={item.author??'agent'}>{content}</div>;
 }
 function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
