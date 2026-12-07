@@ -1515,7 +1515,6 @@ export function QuotaLanding({
     <PaneBar
       seat="side"
       title={gui.accounts_tab}
-      titleKind="quota"
       searchLabel={gui.search_quota}
       query={query}
       onQuery={onQuery}

@@ -45,7 +45,7 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
   useLayoutEffect(()=>{navigateRef.current=next=>{if(next!==page||narrow&&categories)request(()=>{onPage(next);setCategories(false);});};return()=>{navigateRef.current=null;};},[navigateRef,page,onPage,request,narrow,categories]);
   return <SettingsChrome.Provider value={chrome}>
     <section data-settings-shell aria-label={menu.settings} className="flex h-full min-h-0 min-w-0 flex-col bg-background">
-      {narrow&&categories?<><SettingsToolbar title={menu.settings}/><MoreNavigation page={page} narrow onPage={next=>{onPage(next);setCategories(false);}}/></>:<>
+      {narrow&&categories?<><SettingsToolbar title={menu.settings} detail={false}/><MoreNavigation page={page} narrow onPage={next=>{onPage(next);setCategories(false);}}/></>:<>
       <header data-settings-window-head {...WINDOW_DRAG} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">
         <div className="flex min-h-pane-head min-w-0 items-center">
           <div ref={setSeat} data-settings-head-seat className="min-w-0 flex-1 self-stretch empty:hidden"/>

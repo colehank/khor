@@ -71,14 +71,14 @@ export const moreName = (page: MorePage): string =>
 const PageName = createContext<string | null>(null);
 
 /** The same SDK toolbar labels categories and nested settings on both faces. */
-export function SettingsToolbar({title,subtitle,onBack,actions,kind='settings'}: {
-  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;kind?:HeaderKind;
+export function SettingsToolbar({title,subtitle,onBack,actions,kind='settings',detail=true}: {
+  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;kind?:HeaderKind;detail?:boolean;
 }) {
   const narrow=useNarrow();
   return <Toolbar data-settings-toolbar aria-label={title} className="min-w-0 flex-1 gap-row self-stretch"
     items={[
       ...(onBack ? [<GlassCircle key="back" aria-label={gui.back} data-more-back onClick={onBack}><IconBack/></GlassCircle>] : []),
-      <ToolbarTitle key="title" title={narrow?<h1 className="flex min-w-0 items-center gap-row"><HeaderTypeAvatar kind={kind}/><HeaderTitle>{title}</HeaderTitle></h1>:<h1 className="min-w-0 truncate text-title-sm font-title">{title}</h1>} subtitle={subtitle}/>,
+      <ToolbarTitle key="title" title={narrow&&detail?<h1 className="flex min-w-0 items-center gap-row"><HeaderTypeAvatar kind={kind}/><HeaderTitle>{title}</HeaderTitle></h1>:<h1 className={cn("min-w-0 truncate font-title",narrow?"text-title-lg":"text-title-sm")}>{title}</h1>} subtitle={subtitle}/>,
       "spacer",
       ...(actions ? [<div key="actions" data-page-actions className="flex flex-none items-center gap-in">{actions}</div>] : []),
     ]}/>;

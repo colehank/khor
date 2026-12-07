@@ -13,7 +13,7 @@
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
 import { useState, type CSSProperties, type ReactNode } from "react";
-import {HeaderTitle,HeaderTypeAvatar,type HeaderKind} from '@/components/HeaderIdentity';
+import {HeaderTitle} from '@/components/HeaderIdentity';
 import {useNarrow} from '@/hooks/use-narrow';
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
@@ -74,7 +74,6 @@ export function PaneBar({
   seat,
   band: bandProp,
   title,
-  titleKind,
   titleAvatar,
   inline = false,
 }: {
@@ -82,7 +81,7 @@ export function PaneBar({
       is seated (the redesign; it used to ride only the pane's
       aria-label). */
   title?: string;
-  titleKind?: HeaderKind;
+  /** Explicit identity for an opened detail, never a landing-list title. */
   titleAvatar?: ReactNode;
   /** Keep the side toolbar in a compound heading already seated by its owner. */
   inline?: boolean;
@@ -321,8 +320,8 @@ export function PaneBar({
       ) : (
         <>
           {title ? (
-            <h1 data-list-title className={cn("min-w-0 flex-1",narrow?"flex items-center gap-row":"truncate text-title-lg")}>
-              {narrow?<>{titleAvatar??(titleKind&&<HeaderTypeAvatar kind={titleKind}/>)}<HeaderTitle>{title}</HeaderTitle></>:title}
+            <h1 data-list-title className={cn("min-w-0 flex-1",narrow&&titleAvatar?"flex items-center gap-row":"truncate text-title-lg")}>
+              {narrow&&titleAvatar?<>{titleAvatar}<HeaderTitle>{title}</HeaderTitle></>:title}
             </h1>
           ) : (
             <span className="flex-1" />

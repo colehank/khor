@@ -2111,7 +2111,6 @@ export default function App() {
       <PaneBar
         seat="side"
         title={paneName}
-        titleKind={landing}
         // Files and browser search machines, because machines are what
         // they list — so they borrow the machine pane's label rather
         // than growing one that names a thing the box cannot find.
