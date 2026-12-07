@@ -30,7 +30,7 @@ export const GlassCircle = forwardRef<HTMLButtonElement, GlassButtonProps & Size
  * One SDK surface owns the material; its children are ordinary group actions.
  * Toolbar custom slots don't create a shared material, so they aren't a group. */
 export function GlassCapsule({ className, size, children, ...props }: ComponentProps<"div"> & Size) {
-  return <Glass data-khor-glisse="control-group" data-glass-capsule data-menu-expansion="capsule" data-size-context={size}
+  return <Glass data-khor-glisse="control-group" data-glass-capsule data-size-context={size}
     className={cn("khor-glisse-control inline-flex flex-none items-center rounded-full px-glass-pad",size==='head'?"h-head-ctl":"h-glass-btn",className)} {...props}>{children}</Glass>;
 }
 

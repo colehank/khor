@@ -1,4 +1,4 @@
-// Actual frontend App: all menu faces share source overlap and viewport rules.
+// Actual frontend App: menu entries stay visible beside their panels.
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -10,12 +10,12 @@ const results=[];let sdkCases=0;
 for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
  if(process.env.ENGINE&&process.env.ENGINE!==engine)continue;
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
- try{for(const width of [390,760,1280]){
+ try{for(const width of (process.env.WIDTHS??'390,760,1280').split(',').map(Number)){
   const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   const geometry=async(trigger,menu)=>{
    await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
-   const a=await trigger.evaluate(el=>{const button=el.matches('[data-slot=app-menu]')?el.querySelector(':scope > button'):el,source=button.closest('[data-menu-expanded]')??button;const r=source.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};}),b=await menu.boundingBox();assert(a&&b);
-   assert(b.x<=a.x+1&&b.x+b.width>=a.x+a.width-1&&b.y<=a.y+1&&b.y+b.height>=a.y+a.height-1,'Menu fully covers its source: '+JSON.stringify({a,b}));
+   const a=await trigger.evaluate(el=>{const button=el.matches('[data-slot=app-menu]')?el.querySelector(':scope > button'):el,source=button;const r=source.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};}),b=await menu.boundingBox();assert(a&&b);
+   assert(b.y>=a.y+a.height-1||b.y+b.height<=a.y+1,'Menu stays beside its entry: '+JSON.stringify({a,b}));
    const edge=width===390?20:8,left=Math.min(edge,a.x),right=Math.min(edge,width-a.x-a.width);
    assert(b.x>=left-1&&b.x+b.width<=width-right+1,'Menu stays inside horizontal safe edges: '+JSON.stringify(b));
    const foot=await page.evaluate(()=>window.visualViewport?window.visualViewport.offsetTop+window.visualViewport.height:innerHeight);
@@ -23,13 +23,13 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    return {a,b};
   };
   try{
-   await page.goto(origin+'/app/?scene=workspaces&machines=1');await page.locator('[data-ws-row]:visible').first().waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
+   await page.goto(origin+'/?data=fixture&scene=workspaces&machines=1');await page.locator('[data-ws-row]:visible').first().waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    await page.locator('[data-ws-row]:visible').first().click();
    const branch=page.locator('[data-workspace-branch-picker]:not([aria-hidden=true]):not([inert]):visible');await branch.waitFor();
    const header=await page.locator('[data-workspace-navigation]:visible').boundingBox();await branch.click();
    const list=page.locator('[data-popup-menu]:visible');await list.waitFor();await geometry(branch,list);
    assert((await branch.boundingBox()).width>=143,'Short branch values retain a useful resting width');
-   assert((await list.boundingBox()).width>=279,'Branch choices have room beyond the trigger width');
+   assert((await list.boundingBox()).width>=(await branch.boundingBox()).width-1,'Branch choices have at least the entry width');
    assert(Math.abs((await page.locator('[data-workspace-navigation]:visible').boundingBox()).y-header.y)<1,'Opening leaves the header in place');
    await page.screenshot({path:path.join(report,`${engine}-${width}-branch.png`)});await page.keyboard.press('Escape');await list.waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.querySelector('[data-workspace-branch-picker]')===document.activeElement);
@@ -40,7 +40,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
     await geometry(root,menu);sdkCases++;await page.keyboard.press('Escape');await menu.waitForElementState('hidden');
     await page.waitForFunction(el=>el.querySelector(':scope > button')===document.activeElement,root);
    }
-   await page.goto(origin+'/app/?scene=gui&machines=1');const input=page.locator('[data-chat-input]:visible');await input.fill('菜单打开保留草稿');
+   await page.goto(origin+'/?data=fixture&scene=gui&machines=1');const input=page.locator('[data-chat-input]:visible');await input.fill('菜单打开保留草稿');
    const scroll=page.locator('[data-chat-scroll]:visible'),position=await scroll.evaluate(el=>el.scrollTop);
    for(const [triggerSelector,panelSelector,name]of [['[data-chat-mode-menu]','[data-chat-mode-list]','permission'],['[data-lab-dock-settings]','[data-lab-preferences]','model']]){
     const trigger=page.locator(triggerSelector+':visible');await trigger.click();const panel=page.locator(panelSelector+':visible');await panel.waitFor();await geometry(trigger,panel);

@@ -26,7 +26,7 @@ function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,
   for(const choice of choices){const last=runs.at(-1);if(last&&last.group===choice.group)last.items.push(choice);else runs.push({group:choice.group,items:[choice]});}
   const body=(choice:PopupChoice)=><>{choice.preview&&<span aria-hidden className="grid size-5 flex-none place-items-center">{choice.preview}</span>}<span className="min-w-0 flex-1"><span className="block break-words">{choice.label}</span>{choice.note&&<span className="block break-words text-callout text-muted-foreground">{choice.note}</span>}</span></>;
   return <div data-popup-button={look} className={cn("relative flex min-w-0 items-center",look==="field"?"w-full":"flex-none",className)}>
-    <ActionMenu label={label} align={look==='glass'?'start':'end'} onOpenChange={onOpenChange}
+    <ActionMenu label={label} align={look==='field'?'start':undefined} onOpenChange={onOpenChange}
       trigger={<Button ref={trigger} type="button" value={values[0]??''} disabled={disabled} aria-label={`${label}: ${current}`} title={selected[0]?.note}
         data-popup-trigger data-popup-owner={id} {...mark} variant={look==='glass'?'glass':'default'} size={look==='glass'?'auto':coarse?'lg':'md'}
         icon={leading??(!multiple?selected[0]?.preview:undefined)} className={cn('min-w-0',look==='field'&&'w-full')}>

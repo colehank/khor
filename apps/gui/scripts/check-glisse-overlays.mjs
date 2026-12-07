@@ -35,12 +35,12 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   const peerCard=page.locator('[data-peer-sdk] > .lg-menu-card[data-phase=open]');await peerCard.waitFor();
   await page.locator('[data-peer-sdk-context]').click({button:'right',position:{x:8,y:8}});
   const peerContext=page.locator('.lg-context-menu-card[data-phase=open]');await peerContext.waitFor();
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-peer-sdk] > .lg-menu-card')).visibility==='hidden');
+  await page.waitForFunction(()=>{const card=document.querySelector('[data-peer-sdk] > .lg-menu-card');return !card||getComputedStyle(card).visibility==='hidden';});
   assert(await peerContext.evaluate(el=>!!el.closest('dialog[open]')),'SDK context menu keeps the native top-layer owner');
   await page.keyboard.press('Escape');await peerContext.waitFor({state:'hidden'});
   await peer.click();await peerCard.waitFor();
   await page.locator('[data-peer-context]').click({button:'right',position:{x:8,y:8}});await page.locator('[data-peer-context-list]').waitFor();
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-peer-sdk] > .lg-menu-card')).visibility==='hidden');
+  await page.waitForFunction(()=>{const card=document.querySelector('[data-peer-sdk] > .lg-menu-card');return !card||getComputedStyle(card).visibility==='hidden';});
   assert(await page.locator('[data-peer-context-list]').evaluate(el=>!!el.closest('dialog[open]')),'rich context menu shares the native portal seat');
   await page.keyboard.press('Escape');await page.locator('[data-peer-context-list]').waitFor({state:'hidden'});
   const taskSearch=page.getByRole('searchbox',{name:'Task search',exact:true});await taskSearch.click();
@@ -138,21 +138,27 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   await page.locator('[data-cancel]').click();
   await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
   const seatCapsule=await page.locator('[data-seat-bar]:visible').elementHandle();
-  const seatBox=await seatCapsule.evaluate(el=>el.getBoundingClientRect().toJSON());
+  const seatEntry=page.locator('[data-seat-more] button').first(),seatBox=await seatEntry.boundingBox();
   await page.locator('[data-seat-more] button').first().click();
-  await page.waitForFunction(el=>el.hasAttribute('data-menu-expanded'),seatCapsule);
+  await page.locator('[data-seat-more] [role=menu]').waitFor();
   const seatMenu=await page.locator('[data-seat-more] [role=menu]').boundingBox();
-  assert(seatMenu.x<=seatBox.left+1&&seatMenu.y<=seatBox.top+1&&seatMenu.x+seatMenu.width>=seatBox.right-1&&seatMenu.y+seatMenu.height>=seatBox.bottom-1,'SDK menu takes over the complete side-control capsule');
-  assert.equal(await seatCapsule.evaluate(el=>getComputedStyle(el).visibility),'hidden');
+  assert(seatMenu.y>=seatBox.y+seatBox.height-1||seatMenu.y+seatMenu.height<=seatBox.y+1,'SDK menu stays beside the side-control entry');
+  assert.equal(await seatCapsule.evaluate(el=>getComputedStyle(el).visibility),'visible');
   await page.locator('[data-seat-more-item="machine"]').click();
   await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-menu-destinations]').textContent).seat==='machine');
   await page.locator('[data-seat-more] [role="menu"]').waitFor({state:'hidden'});
   assert(await page.getByRole('textbox',{name:'Retained underlying draft',exact:true}).evaluate(el=>el===document.activeElement),'SDK close restores before destination callback and does not steal the destination focus afterwards');
-  await page.locator('[data-content-scope] button').first().click();
+  await page.locator('button[data-content-scope]').first().click();
+  const scopeMenu=page.locator('[data-sdk-menu-anchor]>.lg-menu-card[data-phase=open]');await scopeMenu.waitFor();
+  assert(await scopeMenu.evaluate(el=>el.parentElement?.dataset.glisseComponent==='menu'),'Content source uses the shared real SDK menu');
   await page.locator('[data-content-source="browser"]').click();
   await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-menu-destinations]').textContent).source==='browser');
-  await page.locator('[data-remaining-menus] [data-content-scope] [role="menu"]').waitFor({state:'hidden'});
-  assert.equal(await page.locator('[data-remaining-menus] [data-glisse-component="menu"]').count(),2,'plain content/side navigation actions use real SDK menus');
+  await scopeMenu.waitFor({state:'hidden'});
+  if(process.argv.includes('--menus')){
+   assert.deepEqual(errors,[],'no runtime exceptions');
+   await page.screenshot({path:path.join(reports,`${engine}-menus.png`)});
+   console.log('PASS scoped native-dialog Menu/ContextMenu switching, choices, cancellation, entry visibility and destination focus');
+  }else{
   await page.setViewportSize({width:390,height:844});
   await page.locator('[data-open-selection]').click();
   await page.locator('dialog.lg-sheet[open]').waitFor();
@@ -258,5 +264,6 @@ if(process.argv.includes('--serve')){console.log(`Overlay fixture: http://127.0.
   assert.deepEqual(errors,[],'no runtime exceptions');
   console.log(engine,'desktop and touch');
   console.log('PASS Glisse Modal/Dialog/Sheet, dirty nested confirmation, form submit, rich candidate/checkbox/popover portals, focus restore, SDK Menu, allowed/blocked backdrops, mobile keyboard viewport and SDK sheet drag dismissal');
+  }
  }finally{await browser?.close();await server.close();}
 }

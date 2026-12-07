@@ -2,7 +2,7 @@ import * as React from 'react';
 import {Menu,type MenuProps} from 'glisse';
 import {cn} from '@/lib/utils';
 import {assignRef,useMenuPlacement} from './menu-placement';
-import {retireSdkMenu,useMenuOwner} from './menu-owner';
+import {retireSdkMenu,useMenuDismiss,useMenuOwner} from './menu-owner';
 
 /** Standard action trigger, backed by the same SDK Menu as ActionMenu. */
 export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppMenu({className,...props}, ref) {
@@ -10,6 +10,7 @@ export const AppMenu = React.forwardRef<HTMLDivElement, MenuProps>(function AppM
   const trigger=React.useMemo(()=>({current:source}),[source]);
   const cardRef=React.useRef<HTMLElement|null>(null);
   const {placement,refresh}=useMenuPlacement(trigger,active&&!retired,props.align,undefined,cardRef);
+  useMenuDismiss(active&&!retired,trigger,cardRef,()=>cardRef.current?.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'})));
   const claim=useMenuOwner(active&&!retired,root,()=>{setRetired(true);retireSdkMenu(root.current?.querySelector<HTMLElement>(':scope > .lg-menu-card')??null);});
   React.useLayoutEffect(()=>{if(!active)setRetired(false);},[active]);
   React.useEffect(()=>{

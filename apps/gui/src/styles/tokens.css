@@ -1080,7 +1080,8 @@
   --row-action-w: 74px;
   /* The composer's menus and its who panel. */
   --mode-menu-w: 232px;
-  /* Menus share anchors/bounds, while content chooses a regular/wide face. */
+  /* Natural menu widths are capped by the regular/wide content tier.
+     A choice field can retain its own width within viewport bounds. */
   --menu-width: 280px;
   --menu-wide: 320px;
   --menu-edge: var(--gap-in);

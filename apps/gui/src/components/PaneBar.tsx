@@ -320,7 +320,7 @@ export function PaneBar({
           ) : (
             <span className="flex-1" />
           )}
-          <div data-menu-expansion="group" data-pane-actions className="relative flex flex-none items-center gap-in">
+          <div data-pane-actions className="relative flex flex-none items-center gap-in">
           {hasActs && <GlassCapsule>{acts}</GlassCapsule>}
           {searchLabel && <GlassCircle
             aria-label={gui.search_open}

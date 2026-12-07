@@ -5,7 +5,7 @@ import {IconBack,IconCheck,IconChevronRight} from '@/components/icons';
 import {gui} from '@/gen/catalog';
 import {cn} from '@/lib/utils';
 import {assignRef,useMenuPlacement} from './menu-placement';
-import {retireSdkMenu,useMenuOwner} from './menu-owner';
+import {retireSdkMenu,useMenuDismiss,useMenuOwner} from './menu-owner';
 import {useOverlayPortalContainer} from './overlay-portal';
 
 export type ActionMenuItem={
@@ -83,7 +83,7 @@ type Props={
 /** Keep the real business trigger (and its ref) in its original group. A
  * source-sized SDK anchor lives in the owning overlay layer, so Sidebar
  * clipping and quiet composer buttons can share the actual SDK Menu. */
-export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,align='end',side,width,contentProps,contentRef,onCloseAutoFocus,onInteractOutside,footer}:Props){
+export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,align,side,width,contentProps,contentRef,onCloseAutoFocus,onInteractOutside,footer}:Props){
   const [local,setLocal]=useState(false),open=controlled??local,[present,setPresent]=useState(open);
   const source=useRef<HTMLElement|null>(null),card=useRef<HTMLDivElement|null>(null),host=useRef<HTMLDivElement|null>(null);
   const [element,setElement]=useState<HTMLDivElement|null>(null),[surface,setSurface]=useState<HTMLDivElement|null>(null),[page,setPage]=useState<ActionMenuEntry[][]>([]);
@@ -98,6 +98,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,back:true,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;
   const visibleRef=useRef(visible);visibleRef.current=visible;
   useMenuOwner(open,source,()=>{retireSdkMenu(card.current);change(false);});
+  useMenuDismiss(open,source,card,()=>{outside.current=true;card.current?.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));change(false);},onInteractOutside);
   useLayoutEffect(()=>{
     if(open){
       closed.current=false;outside.current=false;setPresent(true);refresh();
@@ -111,7 +112,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     if(closed.current)return;closed.current=true;change(false);
     const event=new Event('closeAutoFocus',{cancelable:true});latest.current.onCloseAutoFocus?.(event);
     if(!event.defaultPrevented&&!outside.current)requestAnimationFrame(()=>{
-      if(!latest.current.open&&!source.current?.closest('[data-menu-expanded]')&&!outside.current)source.current?.focus({preventScroll:true});
+      if(!latest.current.open&&!outside.current)source.current?.focus({preventScroll:true});
     });
   },[change]);
   const bind=useCallback((node:HTMLDivElement|null)=>{host.current=node;setElement(node);},[]);
@@ -137,13 +138,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     const watch=new MutationObserver(sync);watch.observe(element,{childList:true,subtree:true,attributes:true,attributeFilter:['data-phase']});
     sync();
     if(latest.current.open&&!opened.current&&!starting.current){starting.current=true;button.click();}
-    const away=(event:PointerEvent)=>{
-      if(source.current?.contains(event.target as Node)||card.current?.contains(event.target as Node))return;
-      const request=new Event('interactOutside',{cancelable:true});Object.defineProperty(request,'target',{value:event.target});
-      latest.current.onInteractOutside?.(request);if(request.defaultPrevented)event.stopImmediatePropagation();else outside.current=true;
-    };
-    document.addEventListener('pointerdown',away,true);
-    return()=>{watch.disconnect();document.removeEventListener('pointerdown',away,true);assignRef(contentRef,null);};
+    return()=>{watch.disconnect();assignRef(contentRef,null);};
   },[element,contentRef,contentProps,done,refresh]);
   useLayoutEffect(()=>{if(card.current)decorateMenu(card.current,visible);},[visible]);
   useLayoutEffect(()=>{

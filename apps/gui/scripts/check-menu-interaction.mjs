@@ -10,10 +10,10 @@ const results=[];
 for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
  if(process.env.ENGINE&&process.env.ENGINE!==engine)continue;
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
- try{for(const width of [390,760,1280]){
+ try{for(const width of (process.env.WIDTHS??'390,760,1280').split(',').map(Number)){
   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[],failures=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   try{
-   await page.goto(origin+'/app/?scene=workspaces&machines=3&theme=dark');await page.locator('[data-ws-row]:visible').first().click();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
+   await page.goto(origin+'/?data=fixture&scene=workspaces&machines=3&theme=dark');await page.locator('[data-ws-row]:visible').first().click();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    const branch=page.locator('[data-workspace-branch-picker]:not([aria-hidden=true]):not([inert]):visible');await branch.waitFor();
    const root=await page.locator('[data-slot=app-menu]:visible').first().elementHandle(),button=await root.$(':scope > button');await button.click();
    const card=await root.waitForSelector('.lg-menu-card[data-phase=open]',{state:'visible'});
@@ -37,7 +37,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.waitForFunction(el=>el.contains(document.activeElement),reopened);await page.keyboard.press('Escape');await reopened.waitForElementState('hidden');
    const landings=[];
    for(const scene of ['devices','list','quota']){
-    await page.goto(origin+'/app/?scene='+scene+'&machines=3&theme=dark');
+    await page.goto(origin+'/?data=fixture&scene='+scene+'&machines=3&theme=dark');
     const header=page.locator('[data-pane-bar]:visible').first();await header.waitFor();
     const filter=header.locator('[data-pane-filter]');assert(await filter.count(),scene+' exposes its actual header filter');
     await filter.click();const menu=page.locator('[data-slot=dropdown-menu-content]:visible');await menu.waitFor();
@@ -45,6 +45,15 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
     assert((await menu.boundingBox()).width<=await header.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--menu-wide')))+1,scene+' menu stays local');
     await page.screenshot({path:path.join(report,`${engine}-${width}-${scene}.png`)});
     await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+    if(width===390){
+     const tabs=page.locator('[data-float-nav] [role=tab]');
+     await tabs.filter({has:page.locator('[data-nav-more]')}).click();
+     const overflow=page.locator('[data-nav-menu]:visible');await overflow.waitFor();
+     const destination=tabs.filter({hasNot:page.locator('[data-nav-more]')}).first();
+     await destination.click();await overflow.waitFor({state:'hidden'});
+     assert.equal(await destination.getAttribute('aria-selected'),'true','An explicit navigation destination switches with one tap');
+     await page.goto(origin+'/?data=fixture&scene='+scene+'&machines=3&theme=dark');
+    }
     const row=page.locator('[data-row-menu-trigger]:visible').first();
     if(await row.count()){
      await row.click({button:'right'});const context=page.locator('[data-row-menu]:visible');await context.waitFor();
@@ -53,6 +62,10 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
      assert(ink.rows.length>0&&!ink.rows.some(row=>row.danger==='false'),'Ordinary actions never acquire a destructive presence attribute');
      const ordinary=ink.rows.filter(row=>row.danger===null);assert(ordinary.length>0&&ordinary.every(row=>row.color===ink.normal),'Ordinary context actions use normal ink');
      assert(ink.rows.filter(row=>row.danger!==null).every(row=>row.color===ink.destructive),'Destructive context actions retain their red ink');
+     await page.evaluate(()=>{window.__menuOutsideClicks=0;document.addEventListener('click',()=>window.__menuOutsideClicks++,{once:true});});
+     await page.mouse.click(2,2);await context.waitFor({state:'hidden'});
+     assert.equal(await page.evaluate(()=>window.__menuOutsideClicks),0,'Context-menu cancellation does not click the page');
+     await row.click({button:'right'});await context.waitFor();
      const remove=context.locator('.lg-menu-item[data-destructive]:not(:disabled)').first();
      if(await remove.count()){
       await page.waitForFunction(el=>el.dataset.phase==='open',await context.elementHandle());

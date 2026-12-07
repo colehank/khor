@@ -72,17 +72,15 @@
 [data-glass-capsule]>.lg-menu>.lg-button:hover{background:var(--fill)}
 /* One source-relative menu language across SDK actions and rich choices.
    The original controllers retain focus, dismissal and collision semantics. */
-.anchored-menu{width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
-[data-menu-source-open]{opacity:0}
-[data-menu-expanded]{visibility:hidden}
-[data-menu-expanded] .lg-menu-card:is([data-phase=open],[data-phase=leaving]){visibility:visible}
+.anchored-menu{width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
+[data-menu-source-open=true]{background-color:var(--fill)}
 /* A backdrop-filter creates a stacking context. Lift the active local group
    with its SDK menu so later toolbar glass cannot cover the menu's rows. */
-[data-menu-expanded],.khor-glisse-menu:not([data-menu-retired]):has(>.lg-menu-card:is([data-phase=open],[data-phase=leaving])),.lg-glass:has(>.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
+.khor-glisse-menu:not([data-menu-retired]):has(>.lg-menu-card:is([data-phase=open],[data-phase=leaving])),.lg-glass:has(>.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-band]:has(.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
-.khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto;width:max(var(--menu-width),var(--menu-source-width,var(--menu-width)));min-height:var(--menu-source-height,var(--glass-btn));max-width:min(var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto;width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:min(var(--menu-width),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
 .khor-glisse-menu[data-menu-side=top]>.lg-menu-card{top:auto;bottom:var(--menu-sdk-up,0)}
 .khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
 /* Menus use the existing denser semantic tint: content underneath must not be
@@ -111,7 +109,7 @@
    Native-style hover changes location immediately; keep only its light fade. */
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-plate{border-radius:calc(var(--menu-r) - var(--menu-inset));transition:opacity var(--dur-120) var(--ease-out)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-separator{margin:var(--gap-xxs) var(--gap-row)}
-.lg-menu-card[data-menu-superseded][data-phase],[data-menu-expanded] .lg-menu-card[data-menu-superseded],.anchored-menu[data-menu-superseded]{visibility:hidden;pointer-events:none}
+.lg-menu-card[data-menu-superseded][data-phase],.anchored-menu[data-menu-superseded]{visibility:hidden;pointer-events:none}
 /* The pinned SDK paints inline trigger opacity through its exit spring. A
    replaced menu already left the foreground, so its source is available now. */
 .khor-glisse-menu[data-menu-retired]>.lg-button{opacity:1!important}
@@ -127,8 +125,8 @@
 .lg-menu-card>.lg-menu-surface{inset:0!important;width:auto!important;height:auto!important;transform:none!important;border-radius:inherit!important;opacity:1!important;--lg-landed:1!important}
 .lg-menu-card>.lg-menu-content{transform:none!important;filter:none!important;clip-path:none!important;opacity:1!important}
 .lg-menu-card>.lg-menu-glyph{display:none}
-.khor-glisse-menu:has(>.lg-menu-card[data-phase=open])>.lg-button{opacity:0!important}
-.khor-glisse-menu:has(>.lg-menu-card[data-phase=leaving])>.lg-button{opacity:1!important}
+.khor-glisse-menu:not([data-sdk-menu-anchor]):has(>.lg-menu-card[data-phase=open])>.lg-button{opacity:1!important;background-color:var(--fill)}
+.khor-glisse-menu:not([data-sdk-menu-anchor])>.lg-button{opacity:1!important}
 /* The SDK's reduced-motion presentation remains in control. Only extend its
    fade to ordinary motion; do not introduce a separate reduced-mode policy. */
 @media(prefers-reduced-motion:no-preference){
