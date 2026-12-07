@@ -27,10 +27,11 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.evaluate(token=>window.__importRetry.settleImportIntent('test-home','test-agent','full-native','fork',token),retry);
     const next=await page.evaluate(()=>window.__importRetry.claimImportIntent('test-home','test-agent','full-native','fork'));assert.notEqual(next,retry,'A confirmed result permits a later independent action');
   }
-  await page.goto(`http://127.0.0.1:${port}/app/?scene=list&machines=3&environment=${encodeURIComponent(environment)}`);
+  await page.goto(`http://127.0.0.1:${port}/app/?scene=list&machines=3&data=fixture&environment=${encodeURIComponent(environment)}`);
+  assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
   await open();
   const dialog=page.locator('[data-import-dialog]'),read=await calls();
-  assert(read.length>=2&&read.every(call=>call.action.kind==='read'),'Opening reads each source without starting providers');
+  assert(read.length>=2&&read.every(call=>['read','inventory','refresh'].includes(call.action.kind)),'Opening reads each source without starting providers');
   for(const agent of ['claude-acp','codex-acp','dsh','generic-acp'])assert(await dialog.locator(`[data-import-agent="${agent}"]`).count()>0,agent+' uses the same dialog');
   assert(await dialog.locator('[data-import-agent="dsh"]').first().isDisabled());
   assert.match(await dialog.locator('[data-import-agent="dsh"]').first().innerText(),/归档/);
@@ -46,18 +47,43 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   await page.screenshot({path:path.join(report,name+'-same-title.png')});
   const layout=await dialog.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,viewport:innerWidth}));
   assert(layout.scroll<=layout.width+1&&layout.left>=-1&&layout.right<=layout.viewport+1,'The actual import overlay fits the screen');
-  await same.first().click();await dialog.waitFor({state:'detached'});
+  await same.first().locator('..').locator('[data-import-control]').click();await dialog.waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>localStorage.getItem('khor.sessions.tabs')),tabsBefore,'Import registers history without opening or replacing a conversation tab');
   await page.locator('[data-row^="observe/lab-import-"]').first().waitFor();
   await open();
   assert.equal(await dialog.locator('[data-import-row]').evaluateAll((rows,key)=>rows.filter(row=>row.dataset.importRow===key).length,JSON.stringify(identity)),0,'Already managed history leaves the import catalog');
   await dialog.locator('[data-import-field]').fill('其他宿主运行中的任务');
-  await dialog.locator('[data-import-intent="fork"]').first().click();await dialog.waitFor({state:'detached'});
+  await dialog.locator('[data-import-control]').first().click();await dialog.waitFor({state:'detached'});
   await page.locator('[data-chat-scroll]:visible').filter({hasText:'独立分支'}).waitFor();
   assert.match(await page.locator('[data-chat-scroll]:visible').innerText(),/独立分支/);
   const applied=(await calls()).filter(call=>call.action.kind==='apply');assert.equal(applied.length,2);assert.deepEqual(applied.map(call=>call.action.intent),['import','fork']);
   assert.notEqual(applied[0].action.token,applied[1].action.token);
   await page.screenshot({path:path.join(report,name+'-branch.png')});
+ }catch(error){errors.push(String(error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
+ finally{await context.close();}
+ return {name,errors};
+}
+
+/** Watching is a connection role: same conversation chrome, no composer and
+ * no execution-changing request, even while the source reports a live writer. */
+export async function checkSessionWatch(browser,{port,report,engine,width,theme}){
+ const name=`session-watch-${engine}-${width}-${theme}`,context=await browser.newContext({viewport:{width,height:900},isMobile:width<500,hasTouch:width<500}),page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(String(error)));
+ try{
+  const environment=JSON.stringify({platform:width<500?'ios':'desktop',theme,material:'frost',opacity:20,keyboard:0,safeTop:0,safeBottom:0,background:theme});
+  await page.goto(`http://127.0.0.1:${port}/app/?scene=list&machines=3&data=fixture&environment=${encodeURIComponent(environment)}`);
+  assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
+  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();
+  const row=page.locator('[data-import-row][data-import-agent="codex-acp"]').first();await row.waitFor();
+  assert.equal(await row.getAttribute('data-import-intent'),'observe');await row.click();
+  await page.locator('[data-chat-scroll]:visible').filter({hasText:'正在观看其他宿主中的原会话'}).waitFor();
+  if(width<500)assert.equal(await page.locator('[data-session-header]:visible').count(),1,'Readonly GUI uses the ordinary conversation header');
+  assert.equal(await page.locator('[data-chat-input]:visible,[data-chat-send]:visible').count(),0);
+  await page.waitForFunction(async()=>{const calls=await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json();return calls.some(call=>call.action.kind==='follow');});
+  const calls=await page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
+  assert.equal(calls.filter(call=>call.action.kind==='observe').length,1);assert.equal(calls.filter(call=>call.action.kind==='apply').length,0);
+  const tabs=await page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));assert(tabs.active.startsWith('observe/lab-watch-'));
+  await page.screenshot({path:path.join(report,name+'.png')});
  }catch(error){errors.push(String(error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
  finally{await context.close();}
  return {name,errors};

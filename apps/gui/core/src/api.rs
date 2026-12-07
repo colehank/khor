@@ -1318,6 +1318,8 @@ pub fn answer(
                 &arg("token")?,
                 serde_json::from_value(args.get("shell").cloned().unwrap_or_default())
                     .map_err(|error| error.to_string())?,
+                serde_json::from_value(args.get("argv").cloned().unwrap_or_default())
+                    .map_err(|e| e.to_string())?,
             ))?,
         ),
         "open_on" => to_json(&rt.block_on(crate::open_term_on(
@@ -1383,6 +1385,11 @@ pub fn answer(
                     .map_err(|error| error.to_string())?,
             ))?,
         ),
+        "follow_observation" => to_json(&rt.block_on(crate::import::follow_observation(
+            root,
+            &arg("id")?,
+            &arg("binding")?,
+        ))?),
         "import_candidates" => to_json(&crate::import::import_candidates(root)?),
         "import_sessions" => {
             let ids: Vec<String> = args

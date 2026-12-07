@@ -3005,10 +3005,11 @@ pub async fn open_shell(
     size: Option<(u16, u16)>,
     token: &str,
     shell: Option<khor_node::shell_start::WindowsShell>,
+    argv: Option<Vec<String>>,
 ) -> Result<String, String> {
     let size = size.unwrap_or((80, 24));
     let start = khor_node::shell_start::ShellStart {
-        argv: None,
+        argv,
         shell,
         token: token.into(),
         title: title.into(),

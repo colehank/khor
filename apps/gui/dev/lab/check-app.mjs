@@ -17,7 +17,8 @@ import {checkStreamingDisclosures} from './streaming-disclosure-checks.mjs';
 import {checkSentAttachments} from './sent-attachment-checks.mjs';
 import {checkImageAnnotations,checkAnnotationFileHandoff,checkAnnotationTransfer,checkAnnotationSourcePane} from './image-annotation-checks.mjs';
 import {checkWorkbench} from './workbench-checks.mjs';
-import {checkSessionImport} from './session-import-checks.mjs';
+import {checkSessionImport,checkSessionWatch} from './session-import-checks.mjs';
+import {checkAgentInventory} from './agent-inventory-checks.mjs';
 import {checkGlassSelection} from './glass-selection-checks.mjs';
 import {checkLiquidGlass} from './glisse-checks.mjs';
 import {chromium, webkit} from 'playwright-core';
@@ -559,11 +560,12 @@ try {
       }
       await browser.close();browser=undefined;
     }
-  } else if (process.env.LAB_CHECKS === 'session-import') {
+  } else if (['session-import','agent-watch','agent-inventory'].includes(process.env.LAB_CHECKS)) {
     for(const engine of ['chromium','webkit']){
       browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
       for(const theme of ['light','dark'])for(const width of [1280,412,390,320]){
-        results.push(await checkSessionImport(browser,{port,report,engine,width,theme}));
+        const check=process.env.LAB_CHECKS==='agent-watch'?checkSessionWatch:process.env.LAB_CHECKS==='agent-inventory'?checkAgentInventory:checkSessionImport;
+        results.push(await check(browser,{port,report,engine,width,theme}));
         await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
       }
       await browser.close();browser=undefined;

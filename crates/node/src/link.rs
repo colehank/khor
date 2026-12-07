@@ -6963,7 +6963,9 @@ impl Node {
     ) -> Result<khor_core::session_import::SessionImportReply, String> {
         let actual = match &value {
             khor_core::session_import::SessionImportReply::Catalog { value } => &value.home,
-            khor_core::session_import::SessionImportReply::Imported { home, .. } => home,
+            khor_core::session_import::SessionImportReply::Imported { home, .. }
+            | khor_core::session_import::SessionImportReply::Observed { home, .. }
+            | khor_core::session_import::SessionImportReply::Inventory { home, .. } => home,
         };
         if *actual != home.hex() {
             return Err("Import reply names another source home".into());

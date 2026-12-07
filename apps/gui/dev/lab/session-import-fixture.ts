@@ -5,11 +5,11 @@ import type {SessionImportReply} from '../../src/gen/bindings/SessionImportReply
 
 /** Closed protocol data only. DSH does not claim archive/fork capabilities. */
 export function sessionImportFixture(homes:readonly string[]){
-  const managed=new Map<string,{home:string;id:string;agent:string;title:string;intent:ImportIntent}>();
+  const managed=new Map<string,{home:string;id:string;agent:string;title:string;intent:ImportIntent|'observe'}>();
   const calls:{home:string;action:SessionImportAction}[]=[];
   const receipts=new Map<string,{fingerprint:string;value:SessionImportReply}>();
   const catalogs=new Map<string,ImportCatalog>(homes.map(home=>[home,{home,at_ms:Date.now(),
-    agents:['claude-acp','codex-acp','dsh','generic-acp'].map(agent=>({agent,at_ms:Date.now(),status:'sessions',reason:null,load:agent!=='dsh',resume:true,fork:agent==='codex-acp',archive:agent!=='dsh'})),
+    agents:['claude-acp','codex-acp','dsh','generic-acp'].map(agent=>({agent,at_ms:Date.now(),status:'sessions',reason:null,load:agent!=='dsh',resume:true,fork:agent==='codex-acp',archive:agent!=='dsh',read:agent==='claude-acp'||agent==='codex-acp'})),
     rows:[
       {agent:'claude-acp',native_id:'original-a',title:'项目讨论',cwd:'/preview/project',updated_at:'2026-11-17T08:00:00Z',intent:'import',reason:null},
       {agent:'claude-acp',native_id:'original-b',title:'项目讨论',cwd:'/preview/other',updated_at:'2026-11-17T07:00:00Z',intent:'import',reason:null},
@@ -25,6 +25,21 @@ export function sessionImportFixture(homes:readonly string[]){
     request(home:string,action:SessionImportAction):SessionImportReply{
       calls.push(structuredClone({home,action}));
       const value=catalogs.get(home);if(!value)throw new Error('Unknown import source');
+      if(action.kind==='inventory')return {kind:'inventory',home,value:{runner:'npx',agents:['claude','codex'].map(id=>({id,name:id,program:'/preview/bin/'+id,config:'/preview/config/'+id,road:'registry-acp',said:id,capabilities:['run','terminal','acp'],registry:id+'-acp'}))}};
+      if(action.kind==='follow'){
+        if(![...managed.values()].some(row=>row.id===action.id&&row.home===home&&row.intent==='observe'))throw new Error('No watching connection');
+        return {kind:'observed',home,id:action.id,changed:false};
+      }
+      if(action.kind==='observe'){
+        const row=value.rows.find(row=>row.agent===action.agent&&row.native_id===action.native_id);
+        if(!row||!value.agents.some(agent=>agent.agent===row.agent&&agent.read))throw new Error('Read-only history is unavailable');
+        const key=JSON.stringify([home,row.agent,row.native_id]);
+        const previous=managed.get(key);
+        if(previous&&previous.intent!=='observe')throw new Error('This session is already controlled');
+        const id=previous?.id??'observe/lab-watch-'+managed.size;
+        managed.set(key,{home,id,agent:row.agent,title:row.title,intent:'observe'});
+        return {kind:'observed',home,id,changed:!previous};
+      }
       if(action.kind==='read')return {kind:'catalog',value:structuredClone(value)};
       if(action.kind==='refresh'){
         if(!value.agents.some(agent=>agent.agent===action.agent))throw new Error('Unknown import agent');
@@ -35,8 +50,9 @@ export function sessionImportFixture(homes:readonly string[]){
       if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Token belongs to another import');return structuredClone(previous.value);}
       const row=value.rows.find(row=>row.agent===action.agent&&row.native_id===action.native_id);
       if(!row||row.intent!==action.intent)throw new Error('Session is no longer importable');
-      const id=(action.intent==='fork'?'gui':'observe')+'/lab-import-'+managed.size;
-      managed.set(fingerprint,{home,id,agent:row.agent,intent:action.intent,title:row.title+(action.intent==='fork'?' · 分支':'')});
+      const sourceKey=JSON.stringify([home,row.agent,row.native_id]);
+      const id=(action.intent==='import'?managed.get(sourceKey)?.id:undefined)??(action.intent==='fork'?'gui':'observe')+'/lab-import-'+managed.size;
+      managed.set(action.intent==='fork'?fingerprint:sourceKey,{home,id,agent:row.agent,intent:action.intent,title:row.title+(action.intent==='fork'?' · 分支':'')});
       if(action.intent==='import')value.rows=value.rows.filter(candidate=>candidate!==row);
       const result:SessionImportReply={kind:'imported',home,id,intent:action.intent as ImportIntent};
       receipts.set(action.token,{fingerprint,value:result});return result;

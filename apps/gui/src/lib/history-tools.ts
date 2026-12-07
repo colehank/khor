@@ -9,7 +9,7 @@ import type {historyApi} from './history-api';
 export const toolPosition=(ref:HistoryRecordRef):ToolPosition=>({start:ref.start,end:ref.end,item:ref.item??0});
 export const toolPositionKey=(ref:ToolPosition)=>`${ref.start}:${ref.end}:${ref.item}`;
 export function summaryTool(sourceTool:HistoryTool):AcpTool&{who:'tool'}{
- const s=sourceTool.summary;return {who:'tool',id:s.id,title:s.title,kind:s.kind,status:s.status,presentation:s.presentation,name:s.presentation?.name,raw:null,out:null,diff:null,where:s.presentation?.locations??[],deferred:s.detail,sourceTool};
+ const s=sourceTool.summary;return {who:'tool',id:s.id,title:s.title,kind:s.kind,status:s.status,presentation:s.presentation,name:s.presentation?.name,raw:null,out:null,diff:null,where:s.presentation?.locations??[],locationLines:s.presentation?.location_lines,deferred:s.detail,sourceTool};
 }
 export function historicalToolGroup(tools:readonly {sourceTool?:HistoryTool}[],contiguous=false){
  const known=tools.flatMap(tool=>tool.sourceTool?[tool.sourceTool]:[]);if(!known.length)return;
@@ -23,6 +23,7 @@ export function mergeHistoryTool(previous:AcpTool,next:AcpTool):AcpTool{
  const change=next.toolChange;
  return {...previous,...(next.presentation?{presentation:next.presentation}:{}),raw:next.raw??previous.raw,
   where:change?.locations?next.where:previous.where,
+  locationLines:change?.locations?next.locationLines:previous.locationLines,
   out:change?.content||change?.output?next.out:previous.out,
   diff:change?.clear?null:next.diff??previous.diff,
   diffs:change?.clear?[]:next.diffs?.length?next.diffs:previous.diffs,

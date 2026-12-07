@@ -21,6 +21,23 @@ pub async fn session_import(
         .await
 }
 
+/// The opaque read binding supplies source authority; a human-facing machine
+/// label or a frontend-provided launch command is never an execution route.
+pub async fn follow_observation(
+    root: &Path,
+    id: &str,
+    binding: &str,
+) -> Result<SessionImportReply, String> {
+    let session = khor_node::SessionId(id.into());
+    let binding = khor_node::session_content::ReadBinding::decode(binding, &session)?;
+    Node::open(root.to_path_buf())?
+        .session_import_on(
+            &binding.home().hex(),
+            SessionImportAction::Follow { id: id.into() },
+        )
+        .await
+}
+
 /// One candidate, as the import panel draws it.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct CandidateRow {

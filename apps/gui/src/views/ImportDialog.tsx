@@ -64,6 +64,15 @@ export function ImportDialog({open,onOpenChange,onImported}:{
       .finally(()=>{if(epoch===generation.current)setReading(false);});
     return()=>{generation.current++;};
   },[open]);
+  useEffect(()=>{
+    if(!open)return;
+    const updated=(event:Event)=>{
+      const value=(event as CustomEvent<ImportCatalog>).detail;
+      if(value?.home)setCatalogs(was=>was[value.home]?{...was,[value.home]:value}:was);
+    };
+    window.addEventListener('agent-catalog:updated',updated);
+    return()=>window.removeEventListener('agent-catalog:updated',updated);
+  },[open]);
   useEffect(()=>setActive(0),[query,picked]);
 
   const scoped=devices.filter(machine=>importMachineInScope(machine.id,picked,machine));
@@ -80,7 +89,19 @@ export function ImportDialog({open,onOpenChange,onImported}:{
     }catch(error){if(epoch===generation.current)setError(why(error));}
     finally{if(epoch===generation.current){pending.current=false;setBusy(null);}}
   };
-  const choose=async(home:string,row:ImportRow)=>{
+  const readable=(home:string,row:ImportRow)=>catalogs[home]?.agents.some(agent=>agent.agent===row.agent&&agent.read)===true;
+  const observe=async(home:string,row:ImportRow)=>{
+    if(pending.current)return;
+    pending.current=true;const epoch=generation.current;setBusy(rowKey(home,row));setError(null);
+    try{
+      const reply=await sessionImport(home,{kind:'observe',agent:row.agent,native_id:row.native_id});
+      if(reply.kind!=='observed'||reply.home!==home)throw new Error(gui.import_source_changed);
+      if(epoch===generation.current){onOpenChange(false);onImported([reply.id],true);}
+    }catch(error){if(epoch===generation.current)setError(why(error));}
+    finally{if(epoch===generation.current){pending.current=false;setBusy(null);}}
+  };
+  const choose=async(home:string,row:ImportRow,control=false)=>{
+    if(readable(home,row)&&!control)return observe(home,row);
     if(pending.current||!row.intent)return;
     pending.current=true;const epoch=generation.current,key=rowKey(home,row),intent=row.intent;
     const deliveryKey=JSON.stringify([key,intent]);
@@ -116,13 +137,20 @@ export function ImportDialog({open,onOpenChange,onImported}:{
             rows.length===0?<ImportCalm sentence={query?gui.no_matches:gui.import_empty} mark={{'data-import-empty':''}}/>:
             rows.map(({machine,row},index)=>{
               const Glyph=sessionMark('observe',row.agent);
-              return <ImportResult key={rowKey(machine.id,row)} data-import-row={rowKey(machine.id,row)}
-                data-import-agent={row.agent} data-import-intent={row.intent??'unavailable'}
+              const canRead=readable(machine.id,row);
+              return <div key={rowKey(machine.id,row)} className="flex min-w-0 items-center gap-in">
+                <ImportResult className="flex-1" data-import-row={rowKey(machine.id,row)}
+                data-import-agent={row.agent} data-import-intent={canRead?'observe':row.intent??'unavailable'}
                 glyph={<Glyph className="size-5"/>} title={row.title||basename(row.cwd)||agentPresentation(row.agent).name}
-                command={row.intent==='fork'?gui.import_fork:row.intent==='import'?gui.import_sessions:undefined}
-                detailTitle={row.cwd} detail={<>{machine.shown} · {agentPresentation(row.agent).name} · {row.cwd}</>} note={row.intent?undefined:unavailable(row.reason)}
-                active={query!==''&&index===active} busy={busy===rowKey(machine.id,row)} disabled={!row.intent||busy!==null}
-                onClick={()=>void choose(machine.id,row)}/>;
+                command={canRead?gui.session_watch:row.intent==='fork'?gui.import_fork:row.intent==='import'?gui.import_sessions:undefined}
+                detailTitle={row.cwd} detail={<>{machine.shown} · {agentPresentation(row.agent).name} · {row.cwd}</>} note={row.intent||canRead?undefined:unavailable(row.reason)}
+                active={query!==''&&index===active} busy={busy===rowKey(machine.id,row)} disabled={(!row.intent&&!canRead)||busy!==null}
+                onClick={()=>void choose(machine.id,row)}/>
+                {canRead&&row.intent&&<Button size="sm" variant="ghost" disabled={busy!==null}
+                  data-import-control={rowKey(machine.id,row)} onClick={()=>void choose(machine.id,row,true)}>
+                  {row.intent==='fork'?gui.import_fork:gui.session_continue}
+                </Button>}
+              </div>;
             })}
         </div>
         {scoped.map(machine=><section key={machine.id} data-import-source={machine.id} className="flex min-w-0 flex-col gap-xxs border-t pt-row">
@@ -130,7 +158,7 @@ export function ImportDialog({open,onOpenChange,onImported}:{
           {failures[machine.id]&&<span className="text-callout text-destructive">{failures[machine.id]}</span>}
           {(catalogs[machine.id]?.agents??[]).map(agent=><div key={agent.agent} data-agent-seen={agent.agent} data-said={agent.status} className="flex min-w-0 items-center gap-row">
             <span className="min-w-0 flex-1 truncate text-body">{agentPresentation(agent.agent).name}
-              <span className="ml-row text-caption text-muted-foreground">{agent.status==='unasked'?gui.new_session_seen_unasked:agent.status==='cannot'?gui.new_session_seen_cannot:agent.at_ms?ago(agent.at_ms):''}</span>
+              <span className="ml-row text-caption text-muted-foreground">{agent.status==='failed'?agent.reason:agent.status==='unasked'?gui.new_session_seen_unasked:agent.status==='cannot'?gui.new_session_seen_cannot:agent.at_ms?ago(agent.at_ms):''}</span>
             </span>
             <Button size="sm" variant="ghost" data-agent-ask={agent.agent} disabled={busy!==null} aria-busy={busy===JSON.stringify([machine.id,agent.agent])||undefined} onClick={()=>void refresh(machine.id,agent.agent)}>{busy===JSON.stringify([machine.id,agent.agent])?gui.new_session_seen_asking:gui.new_session_seen_ask}</Button>
           </div>)}

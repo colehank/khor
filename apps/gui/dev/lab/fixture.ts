@@ -519,18 +519,19 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   return {
     dispose() { for(const url of resourcePreviews.values())URL.revokeObjectURL(url);resourcePreviews.clear();for (const timer of timers) clearTimeout(timer); timers.clear(); },
     request(path: string, body: Record<string, any> = {}): unknown {
+      if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
-        if(reply.kind==='imported'&&!snapshotReaders.has(reply.id)){
+        if((reply.kind==='imported'||reply.kind==='observed')&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
-          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
+          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.kind==='observed'?'正在观看其他宿主中的原会话。':reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
           snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
         return reply;
       }
       if(snapshotReaders.has(String(body.id))){
         const id=String(body.id);
-        if(path==='session_content')return {kind:'available',binding:'import-fixture:'+id,following:false,capture:null};
+        if(path==='session_content'){const observing=imports.rows().some(row=>row.id===id&&row.intent==='observe');return {kind:'available',binding:'import-fixture:'+id,following:observing,read_refresh:observing||undefined,capture:null};}
         if(path==='chat_say'){importFrames.get(id)?.push(update('user_message_chunk',text(String(body.text))),update('agent_message_chunk',text('此回复只属于新分支。')));return null;}
         const projected=snapshotReaders.get(id)!.answer(path,body);
         if(projected){try{return structuredClone(projected.value);}finally{projected.finish?.();}}
@@ -697,7 +698,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
-            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
             const visible = notices.snapshot(devices.length ? rows : []);
             for (const row of visible) {
               Object.assign(row, sessionOverrides.get(row.id) ?? {});

@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } 
 
 import { programOf, shortDir } from "@/components/DoingLine";
 import type { Doing } from "@/gen/bindings/Doing";
-import { fetchSessionContent, type SessionRow } from "@/api";
+import { fetchSessionContent, followObservation, type SessionRow } from "@/api";
 import type { SessionContent } from "@/gen/bindings/SessionContent";
 import { StatusWord } from "@/components/StatusWord";
 import { SessionFace } from "@/components/SessionFace";
@@ -46,6 +46,29 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
+  const readBinding=content?.kind==='available'&&content.read_refresh&&!row.can_control?content.binding:null;
+  useEffect(()=>{
+    if(!readBinding||!locator)return;
+    let stopped=false,asking=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const tick=async()=>{
+      if(stopped||asking)return;
+      if(document.hidden){timer=setTimeout(tick,4000);return;}
+      asking=true;
+      try{
+        const reply=await followObservation(row.id,readBinding);
+        if(stopped)return;
+        if(reply.kind==='observed'&&reply.changed){
+          const next=await fetchSessionContent(row.id,locator);
+          if(!stopped)setAnswer(was=>was?.key===queryKey&&was.content.kind==='available'&&next.kind==='available'&&was.content.binding===next.binding?was:{key:queryKey,content:next});
+        }
+        if(!stopped)setFault(null);
+      }catch(error){if(!stopped)setFault({key:queryKey,message:String(error)});}
+      finally{asking=false;if(!stopped)timer=setTimeout(tick,1600);}
+    };
+    timer=setTimeout(tick,800);
+    return()=>{stopped=true;if(timer)clearTimeout(timer);};
+  },[row.id,locator,queryKey,readBinding]);
   // **Who holds this record, and where the way forward is.** The row already
   // says 只读记录; on its own that reads like khor refusing. One line says the
   // vendor holds it and the row's menu is how to carry on there (T0-4).
@@ -57,7 +80,7 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
   if (content?.kind === 'available') {
     const history=<ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
       home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} />;
-    if (!content.capture) return <>{readonlyNote}{history}</>;
+    if (!content.capture) return <>{readonlyNote}{failure&&<p role="status" className="px-row text-caption text-muted-foreground">{gui.session_follow_failed}</p>}{history}</>;
     return <>
       <div data-history-capture className="px-row py-in text-caption text-muted-foreground" role="status">
         <p>{gui.history_capture_scope}</p>

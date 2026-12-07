@@ -1138,6 +1138,9 @@ pub enum SessionContent {
         binding: String,
         following: bool,
         capture: Option<ContentCapture>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        read_refresh: Option<bool>,
     },
     Unavailable {
         reason: ContentUnavailable,
@@ -1206,6 +1209,7 @@ pub async fn session_content(
             following,
             capture,
         }) => Ok(SessionContent::Available {
+            read_refresh: binding.refreshes_observation().then_some(true),
             binding: binding.encode()?,
             following,
             capture: capture.map(|capture| ContentCapture {

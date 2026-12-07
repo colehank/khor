@@ -1,3 +1,4 @@
+import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AppSidebar} from '@/components/AppSidebar';
 import {Button} from '@/components/ui/button';
@@ -359,6 +360,7 @@ export default function App() {
    * fetched is drawn.
    */
   const lock = useLock();
+  useAgentDiscovery(!lock.locked&&windowFocused);
   // The two seats of the left block (docs/SHELL.md 第十三轮): where a
   // landing's head and its list column go. Made here, above every early
   // return, because they are a hook and the block is drawn below.

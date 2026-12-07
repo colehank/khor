@@ -1076,6 +1076,24 @@ async fn history_cancel(id: String, binding: String, request_key: String) -> Res
     khor_gui_core::chat::history_cancel(&Node::root_from_env(), &id, &binding, &request_key).await
 }
 #[tauri::command]
+async fn history_activity(
+    id: String,
+    binding: String,
+    cursor: String,
+    query: khor_node::session_content::turn_directory::activity::ActivityQuery,
+    request_key: String,
+) -> Result<khor_gui_core::chat::HistoryActivity, String> {
+    khor_gui_core::chat::history_activity(
+        &Node::root_from_env(),
+        &id,
+        &binding,
+        &cursor,
+        query,
+        &request_key,
+    )
+    .await
+}
+#[tauri::command]
 async fn history_turns(
     id: String,
     binding: String,
@@ -4016,6 +4034,7 @@ async fn open_shell(
     rows: Option<u16>,
     token: String,
     shell: Option<khor_node::shell_start::WindowsShell>,
+    argv: Option<Vec<String>>,
 ) -> Result<String, String> {
     khor_gui_core::open_shell(
         &Node::root_from_env(),
@@ -4026,6 +4045,7 @@ async fn open_shell(
         cols.zip(rows),
         &token,
         shell,
+        argv,
     )
     .await
 }
@@ -4429,6 +4449,14 @@ async fn session_import(
     action: khor_gui_core::import::SessionImportAction,
 ) -> Result<khor_gui_core::import::SessionImportReply, String> {
     khor_gui_core::import::session_import(&Node::root_from_env(), &home, action).await
+}
+
+#[tauri::command]
+async fn follow_observation(
+    id: String,
+    binding: String,
+) -> Result<khor_gui_core::import::SessionImportReply, String> {
+    khor_gui_core::import::follow_observation(&Node::root_from_env(), &id, &binding).await
 }
 
 #[tauri::command]
@@ -6205,6 +6233,7 @@ pub fn run() {
             history_cancel,
             history_page,
             history_seek,
+            history_activity,
             history_turns,
             history_record,
             history_projection,
@@ -6305,6 +6334,7 @@ pub fn run() {
             window_close,
             import_candidates,
             session_import,
+            follow_observation,
             import_sessions,
             takeover,
             takeover_term,

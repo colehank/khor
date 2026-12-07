@@ -1,6 +1,6 @@
 export type WindowsShell = 'powershell' | 'cmd';
 
-export type SessionLaunch = {kind: 'shell'; command: string; preset?: string; shell?: WindowsShell} | {kind: 'agent'; agent: string} | {kind: 'khor'};
+export type SessionLaunch = {kind: 'shell'; command: string; preset?: string; shell?: WindowsShell; argv?:string[]} | {kind: 'agent'; agent: string} | {kind: 'khor'};
 
 const WINDOWS_SHELLS = [
   {shell: 'powershell', label: 'PowerShell', terms: 'pwsh powershell.exe'},
@@ -31,6 +31,7 @@ export const KHOR_OWN_AGENT = 'pi';
 /** Roads that can back a Khor-owned conversation: the agent answers over
     ACP. `terminal` is the floor — it can be typed into, not spoken to. */
 const SPEAKS_ACP = ['builtin', 'native-acp', 'registry-acp'];
+export const supportsConversation = (road: string | null) => road !== null && SPEAKS_ACP.includes(road);
 
 /**
  * The launch a wizard should open on, given what this machine has.
@@ -48,7 +49,8 @@ const SPEAKS_ACP = ['builtin', 'native-acp', 'registry-acp'];
  *    independent review caught elsewhere;
  * 2. **a builtin road** — khor's own shims need no npm and no
  *    registration;
- * 3. **the first program this machine actually has**, as a terminal.
+ * 3. **the first supported native/registry ACP road**;
+ * 4. **the first installed program**, as a terminal, when no ACP road exists.
  *
  * **Step 3 is the one that matters on Windows, and it used to be the
  * shipped default instead.** The roster could not see Codex at all when
@@ -68,18 +70,19 @@ const SPEAKS_ACP = ['builtin', 'native-acp', 'registry-acp'];
  */
 export function preferredLaunch(
   terminal: boolean,
-  agents: readonly {id: string; road: string | null}[],
+  agents: readonly {id: string; road: string | null; program?:string|null}[],
 ): SessionLaunch {
-  if (terminal) return {kind: 'shell', command: agents[0]?.id ?? ''};
-  const speaks = agents.filter(a => a.road !== null && SPEAKS_ACP.includes(a.road));
+  const term:SessionLaunch={kind:'shell',command:agents[0]?.id??'',...(agents[0]?.program?{argv:[agents[0].program]}:{})};
+  if (terminal)return term;
+  const speaks = agents.filter(a => supportsConversation(a.road));
   const own = speaks.find(a => a.id === KHOR_OWN_AGENT)?.id;
   const builtin = speaks.find(a => a.road === 'builtin')?.id;
-  const agent = own ?? builtin;
+  const agent = own ?? builtin ?? speaks[0]?.id;
   if (agent) return {kind: 'agent', agent};
   // Nothing on this machine answers over ACP. A terminal is the one form
   // that is guaranteed to start, and naming an agent that is not installed
   // is how the wizard came to open on a dead choice (see above).
-  return {kind: 'shell', command: agents[0]?.id ?? ''};
+  return term;
 }
 type MachineChoices = {dir?: string; launch?: SessionLaunch; recent: string[]};
 export type NewSessionChoices = {machine: string; machines: Record<string, MachineChoices>};
@@ -95,14 +98,16 @@ function launch(value: unknown): SessionLaunch | undefined {
   if (value.kind === 'khor') return {kind: 'khor'};
   if (value.kind === 'agent' && text(value.agent, 256) && value.agent) return {kind: 'agent', agent: value.agent};
   if (value.kind === 'shell' && text(value.command, 16384) && (value.preset === undefined || text(value.preset, 256)) &&
-      (value.shell === undefined || isWindowsShell(value.shell)))
-    return {kind: 'shell', command: value.command, ...(value.preset ? {preset: value.preset} : {}), ...(value.shell ? {shell: value.shell} : {})};
+      (value.shell === undefined || isWindowsShell(value.shell)) &&
+      (value.argv===undefined||Array.isArray(value.argv)&&value.argv.length>0&&value.argv.length<=256&&value.argv.every(arg=>text(arg,16384))&&JSON.stringify(value.argv).length<=16384))
+    return {kind: 'shell', command: value.command, ...(value.preset ? {preset: value.preset} : {}), ...(value.shell ? {shell: value.shell} : {}),...(value.argv?{argv:value.argv as string[]}:{})};
 }
 export function launchId(value: SessionLaunch): string {
   if (value.kind === 'agent') return `agent:${value.agent}`;
   if (value.kind === 'khor') return 'khor';
   if (value.preset) return `custom:${value.preset}`;
   if (value.shell) return `shell:${value.shell}`;
+  if(value.argv)return `term:${value.command}`;
   return ['claude', 'codex'].includes(value.command) ? `term:${value.command}` : 'shell';
 }
 export function readNewSessionChoices(storage: StoragePort | null = browserStorage()): NewSessionChoices {

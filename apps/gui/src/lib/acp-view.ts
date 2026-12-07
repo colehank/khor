@@ -9,6 +9,7 @@ export type AcpTool = {
   toolChange?:{content:boolean;output:boolean;locations:boolean;clear:boolean};
   name?:string;
   id: string; title: string; kind: string; status: string; raw: unknown;
+  locationLines?:Partial<Record<string,number>>;
   where: string[]; diff: AcpDiff | null; out: string | null;
   diffs?: AcpDiff[]; patches?: AcpPatch[]; media?:AcpResource[];
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
@@ -134,6 +135,9 @@ function details(u: AcpUpdate) {
     out: texts.length ? texts.join("\n") : patches.length ? null : rawText };
 }
 
+function locationLines(locations:AcpUpdate['locations']):Record<string,number>{
+ return Object.fromEntries((locations??[]).flatMap(p=>p.path&&typeof p.line==='number'&&Number.isInteger(p.line)&&p.line>0&&p.line<=0xffffffff?[[p.path,p.line]]:[]));
+}
 export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], u: AcpUpdate, paintUser = true): boolean {
   if(u.sessionUpdate==='plan'&&Array.isArray(u.entries)){
     const plan:AcpPlan={who:'plan',entries:u.entries.filter(entry=>typeof entry.content==='string').map(entry=>({content:entry.content!,status:entry.status??'pending'}))};
@@ -206,6 +210,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   }
   if (u.sessionUpdate === "tool_call" && !repeated) {
     out.push({ who: "tool", id: u.toolCallId,...(u.name?{name:u.name}:{}), title: u.title ?? "", kind: u.kind ?? "other", status: u.status ?? "pending", raw: u.rawInput ?? null,
+      locationLines:locationLines(u.locations),
       where: (u.locations ?? []).flatMap((l) => l.path ? [l.path] : []), diff: data.diffs[0] ?? null, ...data });
     return true;
   }
@@ -215,6 +220,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     const replacesContent = "content" in u;
     const clearsContent = replacesContent && (u.content == null || (Array.isArray(u.content) && u.content.length === 0));
     out[i] = { ...at,...(u.name?{name:u.name}:{}),...(data.presentation?{presentation:data.presentation}:{}), title: u.title ?? at.title, kind: u.kind ?? at.kind, status: u.status ?? at.status, raw: u.rawInput ?? at.raw,
+      locationLines:u.locations?locationLines(u.locations):at.locationLines,
       where: u.locations ? u.locations.flatMap((l) => l.path ? [l.path] : []) : at.where,
       // A reported edit remains a transcript artifact when Claude replaces
       // its content with a textual execution receipt. Explicit clears remove it.

@@ -262,7 +262,7 @@ impl JournalReservation {
     /// fully constructed Journal takes it; callers keep this reservation until
     /// the actual provider cleanup or durable Unknown has been established.
     pub(crate) fn open_journal(&mut self, opening: Opening) -> Result<Journal, String> {
-        Journal::from_reservation(self, opening)
+        Journal::from_reservation(self, opening, true)
     }
 }
 
@@ -299,9 +299,24 @@ impl Journal {
     pub fn open(root: &Path, identity: Identity, opening: Opening) -> Result<Self, String> {
         JournalReservation::take(root, identity)?.into_journal(opening)
     }
+    /// A rebuildable observation cache has its own root and reservation. It is
+    /// never an execution Journal and must not claim a missing turn or a gap.
+    pub(crate) fn observe(root: &Path, identity: Identity, replace: bool) -> Result<Self, String> {
+        let mut reservation = JournalReservation::take(root, identity)?;
+        Self::from_reservation(
+            &mut reservation,
+            if replace {
+                Opening::Load
+            } else {
+                Opening::Resume
+            },
+            false,
+        )
+    }
     fn from_reservation(
         reservation: &mut JournalReservation,
         opening: Opening,
+        execution: bool,
     ) -> Result<Self, String> {
         if reservation.lock.is_none() {
             return Err("journal reservation has already handed off its File".into());
@@ -341,7 +356,11 @@ impl Journal {
                         version: VERSION,
                         identity,
                         opening,
-                        gaps: manifest.gaps.saturating_add(1),
+                        gaps: if execution {
+                            manifest.gaps.saturating_add(1)
+                        } else {
+                            0
+                        },
                         active_turn: None,
                         generation: Some(next_generation),
                     },
@@ -356,7 +375,9 @@ impl Journal {
                     interrupted_turn: interrupted.as_deref(),
                     incomplete_record: false,
                 };
-                next.append(&gap)?;
+                if execution {
+                    next.append(&gap)?;
+                }
                 next
             } else {
                 let file = private_options()
@@ -398,7 +419,7 @@ impl Journal {
                 _lock: None,
             }
         };
-        if !journal.pending {
+        if !journal.pending && execution {
             let incomplete_record = journal.finish_partial_record()?;
             let interrupted = journal.manifest.active_turn.take();
             let gap: Record<'_, ()> = Record::Gap {

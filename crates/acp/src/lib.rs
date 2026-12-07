@@ -91,6 +91,8 @@ pub use interaction::validate_elicitation;
 pub use management::{manage, manage_on, Management};
 pub mod session_catalog;
 pub use session_catalog::{session_catalog, CatalogCapabilities, CatalogSession, SessionCatalog};
+pub mod session_read;
+pub use session_read::{read_session, ReadCapabilities, ReadSession, Reader};
 
 /// What the handshake said about the agent on the other end.
 ///

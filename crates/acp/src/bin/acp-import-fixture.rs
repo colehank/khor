@@ -32,7 +32,52 @@ fn main() {
                 if mode != "no-fork" {
                     caps["sessionCapabilities"]["fork"] = json!({});
                 }
-                json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}})
+                let mut hello = json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}});
+                if mode.starts_with("read-") && mode != "read-unsupported" {
+                    hello["_meta"] = json!({"sessionRead":{"supported":true}});
+                }
+                hello
+            }
+            "_session/read" => {
+                if mode == "read-unsupported" {
+                    panic!("An unadvertised read must never be sent");
+                }
+                let session = request["params"]["sessionId"].as_str().unwrap();
+                let cursor = request["params"]["replayFrom"]["type"] == "cursor";
+                if mode == "read-large" {
+                    let text = "x".repeat(16 * 1024);
+                    for _ in 0..5000 {
+                        println!(
+                            "{}",
+                            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+                        );
+                    }
+                }
+                // This prefix must disappear if an invalid cursor retries or
+                // the source refuses the read after emitting some updates.
+                println!(
+                    "{}",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId": if mode == "read-foreign" { "foreign" } else {session},
+                        "update":{"sessionUpdate":"tool_call","toolCallId":if cursor {"suffix"}else{"base"},"kind":"read","title":"Reading configuration","rawInput":{"path":"config.json"},"_meta":{"provider":{"action":"read"}}}
+                    }})
+                );
+                if mode == "read-error" || mode == "read-invalid" && cursor {
+                    println!(
+                        "{}",
+                        json!({"jsonrpc":"2.0","id":request["id"],"error":{
+                            "code":if mode=="read-invalid" {-32602}else{-32603},"message":"fixture refusal",
+                            "data":{"reason":if mode=="read-invalid" {"invalid_cursor"}else{"history_read_failed"}}
+                        }})
+                    );
+                    std::io::stdout().flush().unwrap();
+                    continue;
+                }
+                if mode == "read-legacy" {
+                    json!({})
+                } else {
+                    json!({"cursorId":"next-read"})
+                }
             }
             "session/list" => {
                 if request["params"]["cursor"].is_null() {

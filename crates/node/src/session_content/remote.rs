@@ -514,7 +514,10 @@ pub(crate) fn execute_here(
                     &source_id,
                     file,
                     parser,
-                    matches!(source, super::ContentSource::Journal(_)),
+                    matches!(
+                        source,
+                        super::ContentSource::Journal(_) | super::ContentSource::Observed(_)
+                    ),
                     &snapshot,
                     &query,
                     &stopped,
@@ -540,7 +543,10 @@ pub(crate) fn execute_here(
                     &source_id,
                     file,
                     parser,
-                    matches!(source, super::ContentSource::Journal(_)),
+                    matches!(
+                        source,
+                        super::ContentSource::Journal(_) | super::ContentSource::Observed(_)
+                    ),
                     &snapshot,
                     &stopped,
                 )?;
@@ -553,7 +559,12 @@ pub(crate) fn execute_here(
                 reply.validate()?;
                 return Ok(reply);
             }
-            if messages && matches!(source, super::ContentSource::Journal(_)) {
+            if messages
+                && matches!(
+                    source,
+                    super::ContentSource::Journal(_) | super::ContentSource::Observed(_)
+                )
+            {
                 if let Some(read) = crate::adaptor::transcript_page::messages::prepare(
                     root,
                     &mut file,
@@ -675,7 +686,8 @@ fn resolve_here(node: &crate::Node, locator: &ContentLocator) -> Result<Resoluti
                     native_id: native_id.into(),
                 },
             )?
-            .with_journal_generation(source.journal_generation())?;
+            .with_journal_generation(source.journal_generation())?
+            .with_observation_cache(matches!(source, super::ContentSource::Observed(_)))?;
             Ok(Resolution::Available {
                 binding,
                 following,

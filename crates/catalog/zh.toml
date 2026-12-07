@@ -2974,12 +2974,15 @@ git-history-newer = "较新"
 git-history-older = "更早"
 agent_list_unknown_home = "来源机器未知，需重新查询"
 session_state_unknown = "未提供运行状态"
-session_observation = "只读记录"
+session_observation = "观看连接"
 # **What can be done with an imported record, said once.** The row already
 # shows 只读记录; this line says who holds it and where the way forward is,
 # because "read-only" alone reads like khor is refusing (the owner,
 # 2026-11-18: 「当前只有只读对话，为什么？」).
-session_observation_note = "这段记录由厂商自己的工具持有，khor 只读。要在它自己的工具里接着做，用这一行的菜单。"
+session_observation_note = "当前以观看方式连接此会话；接管后可在 khor 中继续交互。"
+session_watch = "观看"
+session_continue = "继续原会话"
+session_follow_failed = "观看更新暂时中断，保留已读取的内容并自动重试。"
 content_ambiguous_source = "有多个会话记录匹配此身份，无法确定内容来源"
 content_loading = "正在读取会话内容来源"
 content_no_source = "没有可读取的会话记录"

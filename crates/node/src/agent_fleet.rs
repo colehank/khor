@@ -136,7 +136,7 @@ const KNOWN: &[Known] = &[
         program_dirs: &[],
         versioned_dirs: &[],
         config_dirs: &[".dsh"],
-        native_acp: None,
+        native_acp: Some(&["--profile", "acp"]),
         registry: None,
         builtin: None,
         resume: Some("dsh tui --resume <session>"),
@@ -283,7 +283,9 @@ pub struct Fleet {
 pub fn fleet() -> Fleet {
     let home = real_home();
     let path = crate::Node::user_path();
-    fleet_at(home.as_deref(), path)
+    let mut result = fleet_at(home.as_deref(), path);
+    extend_detected(&mut result.agents, path);
+    result
 }
 
 /// Where this machine's program for `id` is, by the roster's own rules.
@@ -297,10 +299,11 @@ pub fn fleet() -> Fleet {
 pub fn program(id: &str) -> Option<String> {
     let home = real_home();
     let path = crate::Node::user_path();
-    KNOWN
-        .iter()
-        .find(|known| known.id == id)
-        .and_then(|known| locate_program(known, home.as_deref(), path))
+    if let Some(known) = KNOWN.iter().find(|known| known.id == id) {
+        return locate_program(known, home.as_deref(), path);
+    }
+    let (_, _, command, _) = EXTRA.iter().find(|(_, agent, _, _)| *agent == id)?;
+    crate::find_program(command, path)
 }
 
 /// [`fleet`] against a stated home and `PATH`, so it is testable without
@@ -310,12 +313,132 @@ pub(crate) fn fleet_at(home: Option<&Path>, path: &str) -> Fleet {
         .iter()
         .find(|(program, _)| crate::find_program(program, path).is_some())
         .map(|(_, said)| *said);
-    let agents = KNOWN
+    let agents: Vec<_> = KNOWN
         .iter()
         .map(|known| row_of(known, home, path, runner))
         .collect();
     Fleet { runner, agents }
 }
+
+/// Launch metadata only. Native ACP flags stay in the existing profiles;
+/// registry adapters supply protocol semantics, never a per-agent GUI branch.
+pub fn acp_spec(id: &str) -> Option<crate::AgentSpec> {
+    let path = crate::Node::user_path();
+    if let Some(known) = KNOWN.iter().find(|known| known.id == id) {
+        if let Some(args) = known.native_acp {
+            let command = locate_program(known, real_home().as_deref(), path)?;
+            return Some(crate::AgentSpec {
+                command,
+                args: args.iter().map(|s| s.to_string()).collect(),
+            });
+        }
+        return registry_spec(known.registry?, path);
+    }
+    let (_, _, _, registry) = EXTRA.iter().find(|(_, agent, _, _)| *agent == id)?;
+    registry_spec(registry.as_ref().copied()?, path)
+}
+fn registry_spec(id: &str, path: &str) -> Option<crate::AgentSpec> {
+    let argv = crate::agent_registry::Known::find(id)?.argv?;
+    crate::find_program(argv.first()?, path)?;
+    crate::AgentSpec::from_argv(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+}
+
+// A connector's storage identity need not be its executable or registry ID.
+// These are command aliases, not parsers or guessed runtime capabilities.
+const EXTRA: &[(&str, &str, &str, Option<&str>)] = &[
+    ("amp", "amp", "amp", Some("amp")),
+    ("antigravity", "antigravity", "agy", None),
+    ("cline", "cline", "cline", Some("cline")),
+    ("codebuff", "codebuff", "codebuff", None),
+    ("cursor", "cursor", "cursor-agent", Some("cursor")),
+    ("devin", "devin", "devin", Some("devin")),
+    ("factory", "factory-droid", "droid", Some("factory-droid")),
+    ("goose", "goose", "goose", Some("goose")),
+    ("grok", "grok-build", "grok", Some("grok-build")),
+    ("hermes", "hermes", "hermes", Some("hermes")),
+    ("kimi", "kimi", "kimi", Some("kimi")),
+    ("kiro", "kiro", "kiro-cli", Some("kiro")),
+    ("omp", "omp", "omp", None),
+    ("openclaw", "openclaw", "openclaw", None),
+    ("openhands", "openhands", "openhands", None),
+    ("prime_agent", "prime-agent", "prime", None),
+    ("shelley", "shelley", "shelley", None),
+    ("vibe", "vibe", "vibe", Some("mistral-vibe")),
+];
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn extend_detected(rows: &mut Vec<FleetRow>, path: &str) {
+    use franken_agent_detection::{AgentDetectOptions, detect_installed_agents};
+    let Ok(report) = detect_installed_agents(&AgentDetectOptions {
+        include_undetected: true,
+        ..Default::default()
+    }) else {
+        return;
+    };
+    for entry in report.installed_agents {
+        let canonical = match entry.slug.as_str() {
+            "copilot_cli" => "copilot",
+            "pi_agent" => "pi",
+            s => s,
+        };
+        if let Some(row) = rows.iter_mut().find(|row| row.id == canonical) {
+            if entry.detected {
+                row.config = entry
+                    .root_paths
+                    .iter()
+                    .find(|p| Path::new(p).is_dir())
+                    .cloned();
+            }
+            continue;
+        }
+        let profile = EXTRA.iter().find(|(slug, _, _, _)| *slug == entry.slug);
+        let (id, command, registry) = profile
+            .map(|(_, id, command, registry)| (*id, Some(*command), *registry))
+            .unwrap_or((entry.slug.as_str(), None, None));
+        let program = command.and_then(|command| crate::find_program(command, path));
+        if !entry.detected && program.is_none() {
+            continue;
+        }
+        let spec = registry.and_then(|id| registry_spec(id, path));
+        let launch = program.as_ref().map(|_| Launch {
+            road: if spec.is_some() {
+                "registry-acp"
+            } else {
+                "terminal"
+            },
+            said: registry
+                .filter(|_| spec.is_some())
+                .unwrap_or(command.unwrap_or(id))
+                .into(),
+        });
+        let mut capabilities = Vec::new();
+        if program.is_some() {
+            capabilities.extend(["run", "terminal"]);
+        }
+        if spec.is_some() && program.is_some() {
+            capabilities.extend(["acp", "needs-runner"]);
+        }
+        let name = registry
+            .and_then(crate::agent_registry::Known::find)
+            .map(|known| known.name)
+            .unwrap_or(id);
+        rows.push(FleetRow {
+            id: id.into(),
+            name: name.into(),
+            program,
+            config: entry
+                .root_paths
+                .iter()
+                .find(|p| Path::new(p).is_dir())
+                .cloned(),
+            launch,
+            capabilities,
+            registry,
+        });
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn extend_detected(_: &mut Vec<FleetRow>, _: &str) {}
 
 fn row_of(
     known: &Known,
@@ -331,13 +454,7 @@ fn row_of(
     let mut capabilities: Vec<&'static str> = Vec::new();
     let mut launch = None;
     if program.is_some() {
-        if let Some(shim) = known.builtin {
-            launch = Some(Launch {
-                road: "builtin",
-                said: format!("khor {shim}"),
-            });
-            capabilities.push("acp");
-        } else if let Some(args) = known.native_acp {
+        if let Some(args) = known.native_acp {
             launch = Some(Launch {
                 road: "native-acp",
                 said: format!("{} {}", known.command, join(args)),
@@ -349,6 +466,12 @@ fn row_of(
             launch = Some(Launch {
                 road: "registry-acp",
                 said: format!("{registry} ({})", runner.unwrap_or("")),
+            });
+            capabilities.push("acp");
+        } else if let Some(shim) = known.builtin {
+            launch = Some(Launch {
+                road: "builtin",
+                said: format!("khor {shim}"),
             });
             capabilities.push("acp");
         } else {
@@ -717,5 +840,33 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+/// Owned transport projection shared by local and remote installation pickers.
+pub fn inventory() -> khor_core::session_import::AgentFleet {
+    let fleet = fleet();
+    khor_core::session_import::AgentFleet {
+        runner: fleet.runner.map(str::to_owned),
+        agents: fleet
+            .agents
+            .into_iter()
+            .map(|row| {
+                let (road, said) = row
+                    .launch
+                    .map(|launch| (Some(launch.road.to_owned()), Some(launch.said)))
+                    .unwrap_or_default();
+                khor_core::session_import::FleetAgent {
+                    id: row.id,
+                    name: row.name,
+                    program: row.program,
+                    config: row.config,
+                    road,
+                    said,
+                    capabilities: row.capabilities.into_iter().map(str::to_owned).collect(),
+                    registry: row.registry.map(str::to_owned),
+                }
+            })
+            .collect(),
     }
 }

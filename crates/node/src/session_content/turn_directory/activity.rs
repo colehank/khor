@@ -143,6 +143,9 @@ pub struct ToolPresentation {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locations: Option<Vec<String>>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_lines: Option<std::collections::BTreeMap<String, u32>>,
     pub action: String,
     pub subject: Option<String>,
 }
@@ -154,6 +157,12 @@ impl ToolPresentation {
         ) && self.name.as_ref().is_none_or(|s| s.chars().count() <= 240)
             && self.locations.as_ref().is_none_or(|rows| {
                 rows.len() <= 16 && rows.iter().all(|s| s.chars().count() <= 1024)
+            })
+            && self.location_lines.as_ref().is_none_or(|lines| {
+                lines.len() <= 16
+                    && lines
+                        .iter()
+                        .all(|(path, line)| path.chars().count() <= 1024 && *line > 0)
             })
             && self
                 .subject
@@ -170,6 +179,20 @@ fn presentation(body: &serde_json::Value) -> Option<ToolPresentation> {
         .flatten()
         .take(16)
         .filter_map(|p| p["path"].as_str().map(|s| s.chars().take(1024).collect()))
+        .collect();
+    let location_lines: std::collections::BTreeMap<String, u32> = body["locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(16)
+        .filter_map(|p| {
+            Some((
+                p["path"].as_str()?.chars().take(1024).collect(),
+                u32::try_from(p["line"].as_u64()?)
+                    .ok()
+                    .filter(|line| *line > 0)?,
+            ))
+        })
         .collect();
     let vendor = (|| -> Option<(&str, Option<&str>)> {
         Some(match raw["type"].as_str()? {
@@ -207,6 +230,7 @@ fn presentation(body: &serde_json::Value) -> Option<ToolPresentation> {
     };
     Some(ToolPresentation {
         name,
+        location_lines: (!location_lines.is_empty()).then_some(location_lines),
         locations: (!locations.is_empty()).then_some(locations),
         action: action.into(),
         subject: subject.map(|s| s.chars().take(1024).collect()),
@@ -223,6 +247,7 @@ fn merge_presentation(
     }
     if body["locations"].is_array() {
         merged.locations = next.as_ref().and_then(|p| p.locations.clone());
+        merged.location_lines = next.as_ref().and_then(|p| p.location_lines.clone());
     }
     if matches!(
         body["rawOutput"]["type"].as_str(),
@@ -1344,6 +1369,13 @@ mod tests {
         let fact = read.calls[0].presentation.as_ref().unwrap();
         assert_eq!(fact.name.as_deref(), Some("read_file"));
         assert_eq!(
+            fact.location_lines
+                .as_ref()
+                .unwrap()
+                .get("/work/config.json"),
+            Some(&12)
+        );
+        assert_eq!(
             fact.locations.as_ref().unwrap(),
             &vec!["/work/config.json".to_string()]
         );
@@ -1366,6 +1398,10 @@ mod tests {
         );
         let fact = refreshed.calls[0].presentation.as_ref().unwrap();
         assert_eq!(fact.name.as_deref(), Some("read_file"));
+        assert!(
+            fact.location_lines.is_none(),
+            "Location lines clear with their locations"
+        );
         assert!(
             fact.locations.is_none(),
             "Explicit clears survive an unrelated status patch"

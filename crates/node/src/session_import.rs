@@ -46,6 +46,20 @@ fn snapshot_path(root: &Path, agent: &str) -> PathBuf {
     root.join(".khor/import-catalog")
         .join(format!("{}.json", blake3::hash(agent.as_bytes()).to_hex()))
 }
+#[derive(Serialize, Deserialize)]
+struct Failure {
+    spec: AgentSpec,
+    at_ms: i64,
+    reason: String,
+}
+fn read_failure(root: &Path, agent: &str, spec: &AgentSpec) -> Option<Failure> {
+    let bytes = std::fs::read(snapshot_path(root, agent).with_extension("failed.json")).ok()?;
+    if bytes.len() > 16 * 1024 {
+        return None;
+    }
+    let failure: Failure = serde_json::from_slice(&bytes).ok()?;
+    (failure.spec == *spec).then_some(failure)
+}
 fn read_snapshot(root: &Path, agent: &str, spec: &AgentSpec) -> Result<Option<Snapshot>, String> {
     let path = snapshot_path(root, agent);
     let bytes = match std::fs::read(path) {
@@ -88,6 +102,26 @@ fn intent(
 }
 
 impl Node {
+    pub(crate) fn observation_candidate(
+        &self,
+        agent: &str,
+        native: &str,
+    ) -> Result<(AgentSpec, khor_acp::CatalogSession), String> {
+        let spec = self.agent_or_refuse(agent)?;
+        let snapshot = read_snapshot(self.root(), agent, &spec)?.ok_or_else(|| {
+            "Refresh this agent's session list before opening its history".to_owned()
+        })?;
+        if !snapshot.catalog.capabilities.read {
+            return Err("This agent does not advertise read-only session history".into());
+        }
+        let row = snapshot
+            .catalog
+            .sessions
+            .into_iter()
+            .find(|row| row.id == native)
+            .ok_or_else(|| "The source session is no longer in this catalog".to_owned())?;
+        Ok((spec, row))
+    }
     fn import_identity(
         &self,
         agent: &str,
@@ -115,10 +149,17 @@ impl Node {
                 .as_ref()
                 .filter(|reference| reference.home == self.device())
             {
-                out.insert(
-                    (reference.agent.clone(), reference.native_id.clone()),
-                    row.id.clone(),
-                );
+                let viewing = reference.namespace == ObservationNamespace::Acp
+                    && crate::session_content::Observation::read(self.root(), &row.id)?
+                        .is_some_and(|record| {
+                            record.import_spec.is_some() && !record.adopt_on_open
+                        });
+                if !viewing {
+                    out.insert(
+                        (reference.agent.clone(), reference.native_id.clone()),
+                        row.id.clone(),
+                    );
+                }
             }
             if let Some(directory) = self.live.dir_of(&row.id) {
                 if let Some(identity) = crate::session_content::journal::bound_identity(&directory)?
@@ -165,14 +206,20 @@ impl Node {
             std::collections::HashMap::new();
         for (agent, spec) in &agents {
             let snapshot = read_snapshot(self.root(), agent, spec)?;
+            let failure = read_failure(self.root(), agent, spec);
             let caps = snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.catalog.capabilities.clone())
                 .unwrap_or_default();
             out.agents.push(ImportAgent {
                 agent: agent.clone(),
-                at_ms: snapshot.as_ref().map(|s| s.at_ms),
-                status: if snapshot.is_none() {
+                at_ms: failure
+                    .as_ref()
+                    .map(|f| f.at_ms)
+                    .or_else(|| snapshot.as_ref().map(|s| s.at_ms)),
+                status: if failure.is_some() {
+                    "failed"
+                } else if snapshot.is_none() {
                     "unasked"
                 } else if !caps.list {
                     "cannot"
@@ -180,18 +227,20 @@ impl Node {
                     "sessions"
                 }
                 .into(),
-                reason: None,
+                reason: failure.as_ref().map(|f| f.reason.clone()),
                 load: caps.load,
                 resume: caps.resume,
                 fork: caps.fork,
                 archive: caps.archive,
+                read: caps.read,
             });
             let Some(snapshot) = snapshot else {
                 continue;
             };
             let aliases = agent_aliases(agent, spec, &agents);
             let signature = serde_json::to_string(spec).map_err(|error| error.to_string())?;
-            let fresh = now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
+            let fresh =
+                failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             for row in snapshot.catalog.sessions {
                 if row.archived == Some(true)
                     || aliases
@@ -237,6 +286,32 @@ impl Node {
     }
 
     pub(crate) async fn refresh_import_here(&self, agent: &str) -> Result<(), String> {
+        self.refuse_unless_hosting()?;
+        let spec = self.agent_or_refuse(agent)?;
+        let result = self.refresh_import_snapshot(agent).await;
+        let path = snapshot_path(self.root(), agent).with_extension("failed.json");
+        match &result {
+            Ok(()) => {
+                let _ = std::fs::remove_file(path);
+            }
+            Err(reason) => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                let failure = Failure {
+                    spec,
+                    at_ms: crate::live::now_ms(),
+                    reason: reason.chars().take(2048).collect(),
+                };
+                crate::live::write_whole(
+                    &path,
+                    &serde_json::to_vec(&failure).map_err(|e| e.to_string())?,
+                )?;
+            }
+        }
+        result
+    }
+    async fn refresh_import_snapshot(&self, agent: &str) -> Result<(), String> {
         self.refuse_unless_hosting()?;
         // Serialize this provider's small atomic snapshot publication across
         // processes. This gate is separate from the execution reservation.
@@ -309,6 +384,14 @@ impl Node {
             return Err("Import request exceeds its metadata budget".into());
         }
         match action {
+            SessionImportAction::Inventory => Ok(SessionImportReply::Inventory {
+                home: self.device_str().into(),
+                value: crate::agent_fleet::inventory(),
+            }),
+            SessionImportAction::Observe { agent, native_id } => {
+                self.observe_acp_session(&agent, &native_id).await
+            }
+            SessionImportAction::Follow { id } => self.follow_acp_observation(&SessionId(id)).await,
             SessionImportAction::Read => Ok(SessionImportReply::Catalog {
                 value: self.import_catalog_here()?,
             }),
@@ -357,6 +440,11 @@ impl Node {
                         .map_err(|_| "Previous import result is uncertain; check the session list before retrying".to_owned())
                         .and_then(|bytes|serde_json::from_slice(&bytes).map_err(|error|error.to_string()));
                 }
+                let _admission = (requested == ImportIntent::Import)
+                    .then(|| {
+                        crate::observation_read::admission_lock(self.root(), &agent, &native_id)
+                    })
+                    .transpose()?;
                 if requested == ImportIntent::Import {
                     let spec = self.agent_or_refuse(&agent)?;
                     let aliases = agent_aliases(&agent, &spec, &self.agents()?);

@@ -952,7 +952,12 @@ export const agentsKnown = () => call<KnownAgent[]>("agents_known");
     it stays on the list, which is the only place "install this" can be
     said. No store is opened and nothing is started, so this answers on a
     machine whose store refuses. */
-export const agentFleet = () => call<AgentFleet>("agent_fleet");
+export const agentFleet = async (home?:string):Promise<AgentFleet> => {
+  if(!home)return call<AgentFleet>("agent_fleet");
+  const reply=await sessionImport(home,{kind:'inventory'});
+  if(reply.kind!=='inventory'||reply.home!==home)throw new Error('Agent inventory source changed');
+  return reply.value;
+};
 export type { AgentFleet, FleetAgent };
 /** **The conversations DSH already has on this machine**, newest first
     (`khor agents dsh`). Header lines only: id, the directory each was
@@ -1058,6 +1063,7 @@ import type { SessionImportAction } from "./gen/bindings/SessionImportAction";
 import type { SessionImportReply } from "./gen/bindings/SessionImportReply";
 export type { SessionImportReply } from "./gen/bindings/SessionImportReply";
 export const sessionImport = (home:string,action:SessionImportAction) => call<SessionImportReply>("session_import",{home,action});
+export const followObservation = (id:string,binding:string) => call<SessionImportReply>("follow_observation",{id,binding});
 /** Brings these onto the list, in order; answers their session ids.
     Stops at the first refusal and says it. */
 export const importSessions = (ids: string[]) => call<string[]>("import_sessions", { ids });
@@ -1094,8 +1100,8 @@ export type { LaunchPreset } from './gen/bindings/LaunchPreset';
 export const launchPresets = () => call<LaunchPreset[]>('launch_presets');
 export const saveLaunchPreset = (preset: LaunchPreset) => call<LaunchPreset[]>('launch_preset_save', { preset });
 export const deleteLaunchPreset = (id: string) => call<LaunchPreset[]>('launch_preset_delete', { id });
-export const openShell = (machine: string, cwd: string, command: string, title: string, token: string, shell?: WindowsShell) =>
-  call<string>('open_shell', { machine, cwd, command, title, token, shell, ...termSizeHint() });
+export const openShell = (machine: string, cwd: string, command: string, title: string, token: string, shell?: WindowsShell, argv?:readonly string[]) =>
+  call<string>('open_shell', { machine, cwd, command, title, token, shell, argv, ...termSizeHint() });
 
 /** 接管 (批C): end the session's terminal side; the conversation continues here. */
 export const takeover = (id: string) => call<null>("takeover", { id });

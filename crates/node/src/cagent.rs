@@ -1241,6 +1241,12 @@ fn titled(name: &str, input: &serde_json::Value) -> String {
         "WebFetch" | "WebSearch" => s("url").or_else(|| s("query")).map(str::to_owned),
         "Skill" => s("skill").map(str::to_owned),
         "Bash" | "BashOutput" => s("command").map(str::to_owned),
+        // Exact native Codex names, retained for historical JSONL fallback.
+        // New sessions get the upstream adapter's human-readable ACP title.
+        "exec_command" | "functions.exec_command" => {
+            s("cmd").or_else(|| s("command")).map(str::to_owned)
+        }
+        "write_stdin" | "functions.write_stdin" => s("chars").map(str::to_owned),
         _ => None,
     };
     match detail {
@@ -1284,7 +1290,13 @@ fn kind_of(name: &str) -> ToolKind {
     match name {
         "Read" | "NotebookRead" => ToolKind::Read,
         "Write" | "Edit" | "NotebookEdit" => ToolKind::Edit,
-        "Bash" | "BashOutput" | "KillShell" => ToolKind::Execute,
+        "Bash"
+        | "BashOutput"
+        | "KillShell"
+        | "exec_command"
+        | "functions.exec_command"
+        | "write_stdin"
+        | "functions.write_stdin" => ToolKind::Execute,
         "Glob" | "Grep" | "ToolSearch" | "WebSearch" => ToolKind::Search,
         "WebFetch" => ToolKind::Fetch,
         "Task" => ToolKind::Think,

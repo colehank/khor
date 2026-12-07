@@ -51,7 +51,7 @@ function toolPresentation(tool: AgentToolData) {
   const done=tool.status==='completed';
   const labels:Record<string,string>={read:done?gui.chat_tool_read_done:gui.chat_tool_read,listFiles:gui.chat_tool_list_files,search:done?gui.chat_tool_search_done:gui.search_open,edit:done?gui.chat_tool_edit_done:gui.chat_tool_edit,imageView:gui.chat_tool_image_view,imageGeneration:gui.chat_tool_image_generation};
   const actionLabel=action&&labels[action.type];
-  const title = actionLabel ? [actionLabel, action?.subject].filter(Boolean).join(" ") : tool.title;
+  const title = actionLabel ? [actionLabel, action?.subject].filter(Boolean).join(" ") : tool.title||tool.name||gui.history_tool_calls;
   const Icon = kind === "fetch" ? IconBrowser : toolIcons[kind] ?? WrenchIcon;
   return { kind, title, Icon, hint:[title,tool.name??fact?.name].filter(Boolean).join(' · ') };
 }
@@ -80,7 +80,7 @@ export function AgentTool({ tool, active = true, open, onOpenChange, onOpenFile,
         <TraceCollapsibleTrigger data-tool-toggle title={title} aria-label={`${title} · ${live?"进行中":failed?"失败":tool.status==="completed"?"完成":"已停止"}`}>{line}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           {children??<div data-tool-body className="flex min-w-0 flex-col gap-row">
-            {!diffs.length&&!patches.length&&tool.where.length>0&&<div className="flex min-w-0 flex-col gap-in">{tool.where.map(path=><button key={path} className="w-fit max-w-full break-all text-left text-caption underline underline-offset-2" onClick={()=>onOpenFile(path)}>{path}</button>)}</div>}
+            {!diffs.length&&!patches.length&&tool.where.length>0&&<div className="flex min-w-0 flex-col gap-in">{tool.where.map(path=><button key={path} className="w-fit max-w-full break-all text-left text-caption underline underline-offset-2" onClick={()=>onOpenFile(path)}>{path}{(tool.locationLines??tool.presentation?.location_lines)?.[path] ? `:${(tool.locationLines??tool.presentation?.location_lines)![path]}` : ''}</button>)}</div>}
             {diffs.map((diff, i) => <Suspense key={`${diff.path}:${i}`} fallback={<div data-diff-loading className="h-16 rounded-md bg-muted" aria-hidden />}><AgentDiff diff={diff} wrote={tool.kind === "edit" && tool.status === "completed" && diff.path.startsWith("/") ? diff.path : wrote ?? null} onOpenFile={onOpenFile} /></Suspense>)}
             {patches.map((patch, i) => <Suspense key={`${patch.path}:${i}`} fallback={<div data-diff-loading className="h-16 rounded-md bg-muted" aria-hidden />}><AgentPatch path={patch.path} text={patch.text} onOpenFile={tool.status === "completed" && patch.path.startsWith("/") ? onOpenFile : undefined} /></Suspense>)}
             {diffs.length === 0 && patches.length === 0 && tool.raw !== null && <CodeBlock size="sm">

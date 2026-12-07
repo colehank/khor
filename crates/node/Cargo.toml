@@ -107,6 +107,7 @@ harness = false
 # License: MIT, and `urlencoding`'s (its one new neighbour) is MIT too —
 # checked before use, not after.
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+franken-agent-detection = { version = "=0.4.1", default-features = false }
 trash = { version = "5.2.9", default-features = false, features = ["coinit_apartmentthreaded"] }
 # The far side of a pushed directory tree (round NET-4, `crate::watch`):
 # FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on Windows,
