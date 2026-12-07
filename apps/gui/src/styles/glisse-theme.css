@@ -39,6 +39,9 @@
 [data-settings-toolbar]>.lg-toolbar-slot:has(>.lg-toolbar-title){min-width:0;flex:1}
 [data-settings-toolbar] .lg-toolbar-title{min-width:0}
 [data-settings-toolbar] .lg-toolbar-spacer{flex:0}
+/* ScrollArea's class/style belong to its outer area. Keep settings insets on
+   the native viewport; its measured bar alone owns the top reservation. */
+[data-settings-scroll]{padding-inline:var(--page-inset);padding-bottom:var(--gap-in)}
 [data-khor-glisse="files-scroll"][data-drop-target="true"]{background-color:var(--fill)}
 [data-control-icon]{display:inline-grid;place-items:center;flex:none;width:var(--icon-mark);height:var(--icon-mark)}
 [data-control-icon]>svg{display:block;width:100%;height:100%}

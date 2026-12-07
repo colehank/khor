@@ -7,6 +7,7 @@ import type {MorePage} from '@/lib/more-navigation';
 import {menu} from '@/gen/catalog';
 import {WINDOW_DRAG} from '@/components/shell';
 import {useNarrow} from '@/hooks/use-narrow';
+import {band} from '@/lib/scroll-edge';
 
 /** The main app Sidebar owns categories. This shell owns nested back and
  * unsaved edits for category changes in that same navigation. */
@@ -52,7 +53,7 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
         <SideSeat><h1 data-settings-categories-head data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat>
         <MoreNavigation page={page} narrow onPage={next=>{onPage(next);setCategories(false);}}/>
       </>:<>
-      <header data-settings-window-head {...WINDOW_DRAG} style={{display:headerVisible||caption?undefined:'none'}} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">
+      <header ref={band} data-band data-band-reach={narrow||undefined} data-settings-window-head {...WINDOW_DRAG} style={{display:headerVisible||caption?undefined:'none'}} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">
         <div className="flex min-h-pane-head min-w-0 items-center">
           <div ref={setSeat} data-settings-head-seat className="min-w-0 flex-1 self-stretch empty:hidden"/>
           <div data-settings-head-fallback className="min-w-0 flex-1 self-stretch"><SettingsToolbar title={menu.settings} onBack={narrow?exit:undefined}/></div>

@@ -9,6 +9,8 @@ import {SettingsChrome,type SettingsLeave} from "./settings-chrome";
 import { MidName } from "@/browse/TabStrip";
 import { IconBack, IconChevronRight } from "@/components/icons";
 import { NarrowHead } from "@/components/SideHead";
+import {ScrollArea} from '@/components/ScrollArea';
+import {band} from '@/lib/scroll-edge';
 import {useNarrow} from '@/hooks/use-narrow';
 import { GlassCircle } from "@/components/Glass";
 import { cn } from "@/lib/utils";
@@ -97,7 +99,7 @@ export function SettingsHead({title,subtitle,onClose,nested=false,actions,before
   return <NarrowHead>
     {seated => seated
       ? <SettingsToolbar title={title} onBack={onClose} actions={actions} path={path}/>
-      : <header data-settings-head className="mx-auto flex min-h-pane-head w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none items-center px-(--page-inset)">
+      : <header ref={band} data-band data-band-reach={narrow||undefined} data-settings-head className="mx-auto flex min-h-pane-head w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none items-center px-(--page-inset)">
           <SettingsToolbar title={title} subtitle={subtitle} onBack={nested ? onClose : undefined} actions={actions} path={path}/>
         </header>}
   </NarrowHead>;
@@ -160,11 +162,11 @@ export function MoreFrame({
         className="flex h-full min-h-0 flex-col bg-background"
       >
         <SettingsHead title={navigationPath.join(' / ')} path={navigationPath} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
-        <div ref={scrollArea} data-settings-scroll data-nav-clear className="min-h-0 flex-1 overflow-y-auto px-(--page-inset) py-in">
-          <div className="mx-auto flex w-full max-w-measure flex-col gap-group">
+        <ScrollArea ref={scrollArea} data-settings-scroll data-nav-clear bar="var(--band-h, 0px)" className="min-h-0 flex-1">
+          <div className="mx-auto flex w-full max-w-measure flex-col gap-group pt-in">
             {children}
           </div>
-        </div>
+        </ScrollArea>
       </section>
     </PageName.Provider>
   );
