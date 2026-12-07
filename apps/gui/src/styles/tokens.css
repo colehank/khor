@@ -1833,12 +1833,15 @@
   --badge-stroke: 1.4px;
   --badge-text: 10px;
   /* The rest of the size family the design system names
-   * (docs/design-system/tokens.json `size`): a switch (32×18, 第十七轮
-   * draws it), the day's band under a tab (4), a dialog's width (380),
+   * (docs/design-system/tokens.json `size`): a compact pointer switch
+   * (about48×20, the complete SDK26px drawing scaled together), the day's
+   * band under a tab (4), a dialog's width (380),
    * and the one breakpoint (760 — `hooks/use-narrow.ts` holds the same
    * number for `matchMedia`, which cannot read a custom property). */
-  --switch-w: 32px;
-  --switch-h: 18px;
+  --switch-w: 48px;
+  --switch-h: 20px;
+  --switch-seat-h: 26px;
+  --switch-scale: calc(20 / 26);
   --day-strip: 4px;
   --dialog-w: 380px;
   --narrow: 760px;
@@ -3033,6 +3036,9 @@
 @media (pointer: coarse) {
   :root {
     --slider-knob: 28px;
+    --switch-w: 62px;
+    --switch-h: 26px;
+    --switch-scale: 1;
     --glass-btn: 44px;
     --ctl-glyph: 26px;
     --nav-h: 64px;

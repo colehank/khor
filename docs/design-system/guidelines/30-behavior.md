@@ -1343,3 +1343,8 @@ ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责
 相同 token 和计算样式不证明同样的模糊结果。父侧栏的 backdrop-filter 会形成取样边界；因此 AppSidebar 采用与 GUI 输入框一致的独立 Glass 背景层，前景容器不带滤镜，边缘只画一次。参考 [Filter Effects 2 的 Backdrop Root](https://www.w3.org/TR/filter-effects-2/#backdrop-root) 和 [MDN 的嵌套背景滤镜说明](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/backdrop-filter)。原生透明导航沿旧能力路径，不添加背景层。
 
 `workspace-chrome` 在64dc6c0f4先红：父侧栏仍是16px backdrop blur且没有独立背景层；修复后确认父层none、单一背景层、独立胶囊6px及原滚动几何。Lab 使用相同视口、文字和位置比较实际截图，并以去除父滤镜的隔离对照检查胶囊区域；不能再仅凭计算样式宣称视觉一致。浅深主题与辅助显示模式分别复核。
+
+
+### 桌面开关的可见尺寸（2026-12-08）
+
+鼠标开关约48×20，触屏保留SDK约62×26；26高布局槽不变，点击热区高至少44。整幅SDK控件一起缩放，保留SDK滑块行程、弹簧、原生禁用与键盘语义，不用只改宽高或缩放比破坏其坐标。`check-glisse-controls` 量鼠标／触屏可见尺寸；实际Lab定向检查点击、Space、两向拖动、轨道外热区与禁用。旧版先因桌面仍26高变红，截图做目视对照。

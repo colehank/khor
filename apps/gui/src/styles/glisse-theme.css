@@ -37,6 +37,11 @@
 .khor-button:active:not(:disabled){background-color:var(--fill-strong)}
 .khor-button:disabled{color:var(--tertiary)}
 .khor-button[aria-pressed=true]{color:var(--foreground);background-color:var(--fill-strong)}
+/* Scale the complete SDK drawing so its fixed thumb travel and drag logic
+   stay together. Keep the original row seat and a full independent hit area.
+   Only the real direct child scales; SDK rehearsal copies must not scale twice. */
+[data-switch-control]>.lg-switch{scale:var(--switch-scale);cursor:default}
+[data-switch-control]>.lg-switch::before{inset-block:calc((100% - var(--touch) / var(--switch-scale)) / 2)}
 .lg-button[data-khor-button]{--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);font-weight:var(--font-weight-body)}
 .lg-button[data-khor-button][data-control-size=sm]{--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
 .lg-button[data-khor-button][data-control-size=lg]{--lg-control-size:var(--ctl-lg)}

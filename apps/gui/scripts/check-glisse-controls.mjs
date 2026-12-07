@@ -76,6 +76,9 @@ try{
   assert.equal(await page.evaluate(()=>fixture.counts.composition),1,"composition event remains native");
   await page.locator(".lg-input").filter({has:page.getByRole("searchbox",{name:"Search"})}).getByRole("button").click();
   assert.equal(await page.evaluate(()=>fixture.read().search),"","public value API supports SDK clearing");
+  const switchBox=await page.getByRole("switch",{name:"Switch",exact:true}).boundingBox();
+  assert(Math.abs(switchBox.height-(mobile?26:20))<0.1,"Switch appearance follows pointer size");
+  assert(Math.abs(switchBox.width-(mobile?62:48))<0.5,"SDK thumb and track scale together");
   await page.getByRole("switch",{name:"Switch",exact:true}).click();
   assert.equal(await page.evaluate(()=>fixture.read().on),true);
   assert.equal(await page.evaluate(()=>fixture.counts.switch),1);

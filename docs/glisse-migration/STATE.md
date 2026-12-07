@@ -8,6 +8,12 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Compact desktop switches (2026-12-08 latest)
+
+Owner compares Apple's small desktop switch against Khor's default SDK62×26 and asks to reduce it. The shared Khor Switch now reserves the original26px row seat but scales the complete SDK drawing to about48×20 for fine pointers; coarse pointers retain about62×26. The SDK itself is unchanged: track, thumb, springs, fixed travel and its existing transformed-coordinate gesture handling stay together. Scaling is only on the wrapper's direct switch, avoiding a second scale on SDK rehearsal copies. The transparent native-button target is compensated to remain44px high. The actual settings row remains44px in both pointer checks.
+
+A focused actual App Lab check first fails on e54420005 at desktop height26, then passes desktop47.752×20 and touch62.078×26. Space, both drag directions, a pointer hit below the visible track and disabled behaviour pass with no page errors. Desktop/touch screenshots are inspected; direct types,267 documented token comparisons and syntax/whitespace pass. The existing SDK controls check now asserts these pointer-specific dimensions; its broad/full run remains deferred. Evidence: private assessment/switch-size/red.json, results.json and desktop/touch screenshots. Live HMR serves the change.
+
 ## Actual sidebar glass compositing (2026-12-08 latest)
 
 Owner correctly reports that64dc6c0f4 is still visually clearer than GUI despite matching child computed styles. A same-view screenshot comparison isolates the remaining cause: removing the parent Sidebar's16px backdrop blur immediately makes the unchanged6px child capsule blur the text; changing header stacking does not. The SDK Sidebar's ancestor Backdrop Root was changing the actual child backdrop, so the prior computed-style-only conclusion was incomplete.
