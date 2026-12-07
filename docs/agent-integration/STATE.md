@@ -23,3 +23,12 @@ Validation evidence lives at `/Volumes/disk0/Khor/caches/tmp/agent-integration-2
 Implementation and focused validation are complete on the feature branch. Generated artifacts, frontend types, focused UI verification, formatting and source review are complete. The graph was consulted first but is stale at902104a11103; changed/new-source review supplied the missing coverage. The live frontend is HMR; the newly compiled Rust backend has not been installed into the local running app.
 
 Explicit limits: list/read/control depend on each adapter's advertised capabilities. Generic external TTY attachment requires an actual attachable host. Standard ACP subagent routing is deliberately not advertised yet; Khor's existing delegated-child display remains. Source compaction that changes a full replay creates a new generation and can reset reading state. Old exact bindings retain their generations; observation-cache generation garbage collection is deferred rather than invalidating open readers. No main integration, signing or production release.
+
+
+## Private native snapshot acceptance
+
+The owner additionally requested two real terminal-session snapshots in the existing Lab. Immutable JSONL prefixes and their SHA256 receipts remain outside Git at `caches/tmp/agent-integration-20261207/real-snapshots` under Khor. The original writers continue untouched. Personal transcript payloads were not sent to the build service.
+
+`apps/gui/core/src/bin/lab_history.rs` exposes only the shared history read operations, including the current activity API, over stdio. It requires sealed input and an isolated store, preserves the full native identity, and uses the existing native parsers, paging, projections and deferred tool reads. Hosted macOS ARM64 build47768977908 is pinned to source snapshota34113103b73a7b74c2e7c4094ee1ba827ea1488. The archive digest was verified before use. The normal artifact CDN stalled locally; verified artifact transport47771581301 used an isolated builder artifact branch instead.
+
+Two snapshots (about582MB Codex and1.29GB Claude) pass actual wide/narrow page, tool activity, tool-body and readonly checks. The temporary staging endpoint was used before updating live25000. This is a private Lab data addition; the product daemon, main branch, immutable24998 and existing older snapshot readers are preserved.
