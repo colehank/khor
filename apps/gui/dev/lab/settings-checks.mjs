@@ -339,3 +339,45 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     throw error;
   } finally {await context.close();}
 }
+
+// Focused iteration: production settings use the shared SDK in-place Menu.
+export async function checkSettingsMenus(browser,{port,report,width,engine}){
+ const mobile=width<500,context=await browser.newContext({viewport:{width,height:900},isMobile:mobile,hasTouch:mobile}),page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ const name=`settings-menus-${engine}-${width}`;
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=devices&data=fixture&machines=3`);
+  await page.locator('[data-rail-more][aria-haspopup=menu]:not([aria-hidden=true]):not([inert]):visible,[data-rail-more]>button:not([aria-hidden=true]):not([inert]):visible,[data-float-nav] [role=tab]:has([data-nav-more])').first().click();
+  await page.locator('[data-nav-more-page]:visible').click();
+  const navigation=page.locator('[data-settings-navigation]:visible');await navigation.locator('[data-more-open="workspace"]').click();
+  const row=page.locator('[data-more-page="workspace"] [data-setting-row-name="files-click"]:visible'),trigger=row.locator('[data-setting-select="files-click"]');
+  await trigger.scrollIntoViewIfNeeded();assert.equal(await trigger.evaluate(el=>el.tagName),'BUTTON','Simple settings use Glisse Menu rather than a native select');
+  const description=await row.innerText(),at=await trigger.boundingBox(),saved=await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values'));
+  await trigger.click();const menu=page.locator('[data-popup-menu]:visible');await menu.waitFor();
+  assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation==='selection'),'Settings use the SDK in-place presentation');
+  await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+  assert.equal(await trigger.evaluate(el=>getComputedStyle(el).opacity),'0','Only the value entry is hidden during its replacement');
+  const current=menu.locator('[role=menuitemradio][aria-checked=true]');assert.equal(await current.count(),1);
+  const box=await menu.boundingBox();assert(box.y<=at.y+1&&box.y+box.height>=at.y+at.height-1,'Only the value entry is replaced in place');
+  assert(box.x>=-1&&box.x+box.width<=width+1,'Settings menu fits the visible width');
+  await page.screenshot({path:path.join(report,name+'.png')});
+  await current.click();await menu.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values')),saved,'Current value cancels without resaving');
+  assert.equal(await row.innerText(),description,'Setting name and description stay intact');
+  await trigger.focus();await page.keyboard.press('ArrowDown');await menu.waitFor();await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  assert(await trigger.evaluate(el=>el===document.activeElement),'Escape restores the settings value entry');
+  await trigger.click();await menu.waitFor();const other=menu.locator('[role=menuitemradio]:not([aria-checked=true]):not(:disabled)').first(),value=await other.getAttribute('data-popup-option');assert(value);
+  await other.click();await menu.waitFor({state:'hidden'});await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,value);
+  await trigger.click();await menu.waitFor();assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),value,'Changed setting reopens checked');await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  if(mobile)await page.locator('[data-side-l0] [data-more-back]:visible').click();
+  await navigation.locator('[data-more-open="session"]').click();await page.locator('[data-more-page="session"]:visible').waitFor();
+  for(const key of ['finished-notify','term-history','term-cursor']){
+   const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:visible`);await control.scrollIntoViewIfNeeded();
+   assert.equal(await control.evaluate(el=>el.tagName),'BUTTON',key+' shares the same settings Menu');
+   const previous=await control.getAttribute('value');await control.click();await menu.waitFor();
+   assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation==='selection'),key+' uses native in-place expansion');
+   assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),previous,key+' marks its actual current value');
+   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});assert.equal(await control.getAttribute('value'),previous,'Cancel keeps '+key);
+  }
+  assert.deepEqual(errors,[]);return{name,width,errors};
+ }finally{await context.close();}
+}

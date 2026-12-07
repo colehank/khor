@@ -4,7 +4,6 @@ import {IconChevronDown} from "@/components/icons";
 import {ActionMenu,type ActionMenuEntry} from "@/components/ui/action-menu";
 import {cn} from "@/lib/utils";
 import {Button} from "@/components/ui/button";
-import {Select} from "@/components/ui/select";
 import {useCoarse} from "@/hooks/use-coarse";
 
 export type PopupChoice={
@@ -45,23 +44,6 @@ function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,
   </div>;
 }
 export function PopupButton({value,onPick,...props}:Props&{value:string;onPick:(value:string)=>void}) {
-  // The SDK's native choice controller covers ordinary text choices. Rich
-  // labels and grouping use the shared SDK Menu adapter; text choices use Select.
-  const coarse=useCoarse();
-  const {choices,label,disabled,look="plain",actions,leading,mark,className,placeholder,onOpenChange}=props;
-  const native=look!=="glass"&&!leading&&!actions?.length&&!onOpenChange&&choices.every(choice=>!choice.preview&&!choice.note&&!choice.short&&!choice.group&&!choice.groupNote&&!choice.mark);
-  if(native){
-    const current=choices.find(choice=>choice.value===value)?.label??placeholder??value;
-    const items=choices.map(({value,label,disabled})=>({value,label,disabled}));
-    // Unknown/empty persisted values remain visible instead of silently
-    // displaying the first valid option before the user chooses one.
-    if(!choices.some(choice=>choice.value===value))items.unshift({value,label:current,disabled:true});
-    return <div data-popup-button={look} className={cn("relative flex min-w-0 items-center",look==="field"?"w-full":"flex-none",className)}>
-      <Select data-popup-trigger data-popup-select {...mark} aria-label={`${label}: ${current}`}
-        value={value} disabled={disabled} items={items} onValueChange={onPick} size={coarse?"lg":"md"}
-        className={cn("min-w-0",look==="field"&&"w-full")}/>
-    </div>;
-  }
   return <ChoicePopup {...props} values={[value]} onPick={onPick}/>;
 }
 export function MultiPopupButton({value,onPick,...props}:Props&{value:string[];onPick:(value:string[])=>void}) {

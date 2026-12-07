@@ -1,5 +1,6 @@
 // Source-only integration checks for native Glisse facades and rich choices.
 import assert from "node:assert/strict";
+import {pickPopup} from "./popup-helpers.mjs";
 import {mkdirSync,writeFileSync,readFileSync} from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -83,9 +84,9 @@ try {
   assert.equal(await config.getAttribute("data-value"),"off");
   await config.getByRole("button",{name:"Increase"}).click();await page.waitForFunction(()=>configFixture.rows[0].value==="1");assert.equal(await config.getAttribute("data-value"),"1");
   await config.getByRole("button",{name:"Decrease"}).click();await page.waitForFunction(()=>configFixture.rows[0].value==="off");assert.equal(await config.getByRole("button",{name:"Decrease"}).getAttribute("aria-disabled"),"true");
-  const theme=page.locator('[data-setting-select="theme"]');assert.equal(await theme.evaluate(el=>el.tagName),"SELECT","actual ConfigSections text choice uses SDK Select");assert.equal(await theme.locator('..').getAttribute('data-size'),mobile?"lg":"md");
-  await theme.selectOption("light");await page.waitForFunction(()=>configFixture.rows.find(row=>row.name==="theme").value==="light");
-  const unknown=page.getByRole("combobox",{name:"Unknown: retired",exact:true});assert.equal(await unknown.inputValue(),"retired");assert.equal(await unknown.locator('option:checked').textContent(),"retired","unknown persisted choice remains visible");
+  const theme=page.locator('[data-setting-select="theme"]');assert.equal(await theme.evaluate(el=>el.tagName),"BUTTON","actual ConfigSections text choice uses SDK Menu");assert.equal(await theme.getAttribute("data-control-size"),mobile?"lg":"md");
+  await pickPopup(theme,"light");await page.waitForFunction(()=>configFixture.rows.find(row=>row.name==="theme").value==="light");
+  const unknown=page.getByRole("button",{name:"Unknown: retired",exact:true});assert.equal(await unknown.getAttribute("value"),"retired");assert.equal(await unknown.innerText(),"retired","unknown persisted choice remains visible");
   const scope=page.locator("[data-content-scope-segmented]");assert(await scope.evaluate(el=>el.classList.contains("lg-segmented")));
   await scope.getByRole("radio").nth(0).focus();await scope.getByRole("radio").nth(0).press("ArrowRight");assert.equal(await page.evaluate(()=>fixture.read().scope),"browser");assert.equal(await scope.getByRole("radio").nth(1).getAttribute("aria-checked"),"true");
   const entity=page.getByRole("combobox",{name:"Entity",exact:true});await entity.fill("second");await entity.press("Enter");

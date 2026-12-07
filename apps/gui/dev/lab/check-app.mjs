@@ -9,7 +9,7 @@ import {checkLongHistory} from './history-checks.mjs';
 import {checkWorkspaceBack} from './workspace-back-checks.mjs';
 import {checkWorkspaceBranches} from './workspace-branch-checks.mjs';
 import {checkWorkspaceGitTools} from './workspace-git-tools-checks.mjs';
-import {checkSettingsNavigation} from './settings-checks.mjs';
+import {checkSettingsNavigation,checkSettingsMenus} from './settings-checks.mjs';
 import {checkGuiExperience,checkWorkspaceSessions} from './gui-experience-checks.mjs';
 import {checkCommandTab} from './child-command-checks.mjs';
 import {checkConversationNavigation} from './conversation-navigation-checks.mjs';
@@ -634,6 +634,11 @@ try {
     browser=await chromium.launch({headless:true});
     for(const width of [1200,390])results.push(await checkImageAnnotations(browser,{port,report,engine:'chromium',width}));
     results.push(await checkAnnotationWorkspaceExport(browser,{port,report,engine:'chromium'}));
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+    await browser.close();browser=undefined;
+  } else if (process.env.LAB_CHECKS === 'settings-menus') {
+    browser=await chromium.launch({headless:true});
+    for(const width of [1280,390])results.push(await checkSettingsMenus(browser,{port,report,engine:'chromium',width}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'workspace-chrome') {
