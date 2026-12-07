@@ -9,14 +9,15 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
  const go=scene=>page.goto(`http://127.0.0.1:${port}/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
  const measure=async()=>page.locator('[data-side-workspace]:visible').evaluate(root=>{
   const host=root.closest('[data-desktop-picker]'),rect=selector=>host.querySelector(selector).getBoundingClientRect();
-  const nav=rect('[data-workspace-navigation]'),row=rect('[data-tree-entry]'),branch=rect('[data-workspace-branch-picker]'),scope=rect('[data-content-toolbar-source]'),dest=rect('[data-workspace-destinations]'),close=rect('[data-content-close]');
-  return {gap:row.top-nav.bottom,left:branch.left-scope.left,right:dest.right-close.right,padding:parseFloat(getComputedStyle(root.querySelector('[data-files-list]')).paddingTop)};
+  const nav=rect('[data-workspace-navigation]'),row=rect('[data-tree-entry]'),branch=rect('[data-workspace-branch-picker]'),scope=rect('[data-content-toolbar-source]'),dest=rect('[data-workspace-destinations]'),actions=rect('[data-content-toolbar-actions]');
+  return {gap:row.top-nav.bottom,left:branch.left-scope.left,right:dest.right-actions.right,padding:parseFloat(getComputedStyle(root.querySelector('[data-files-list]')).paddingTop)};
  });
  try{
   await go('gui');await page.locator('[data-chat-input]:visible').waitFor();
   const row=await page.evaluate(async()=>(await(await fetch('/api/sessions',{method:'POST',body:JSON.stringify({by:''})})).json()).find(row=>row.id==='gui/ai-elements-review'));
   await page.evaluate(row=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{session:row.id,machine:row.home,path:row.place,dir:true,line:null}})),row);
   const side=page.locator('[data-side-workspace]:visible');await side.locator('[data-tree-entry]').first().waitFor();await page.waitForTimeout(250);
+  assert.equal(await page.locator('[data-content-toolbar]:visible [data-content-close]').count(),0,'Content closing belongs to the tab strip, not the location toolbar');
   evidence.session=await measure();assert(evidence.session.gap>=-1&&evidence.session.gap<=1,'The tree begins directly under its branch row');
   assert(Math.abs(evidence.session.left)<=1&&Math.abs(evidence.session.right)<=1,'Both navigation edges align with the location toolbar');
   assert.equal(evidence.session.padding,0,'An in-flow tree cannot inherit the outer toolbar depth');

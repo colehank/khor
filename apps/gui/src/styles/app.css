@@ -2457,10 +2457,18 @@ aside[data-side] {
 
 /* **A listing's hairline starts at its names** (V17), the text column,
    as every list's does: 16 of inset, the 20 kind box and its 8. */
-[data-files-list] :is(div:has(> [data-dir]), div:has(> button > [data-dir]), [data-file], [data-files-here-row]) {
+[data-files-list] :is(div:has(> [data-dir]), div:has(> button > [data-dir]), [data-file], [data-files-here-row]):not([data-tree-entry]) {
   background-image: linear-gradient(var(--border), var(--border));
   background-size: calc(100% - var(--files-hair-start)) var(--hair);
   background-position: right bottom;
+  background-repeat: no-repeat;
+}
+
+/* Tree separators share both gutters with the row's rounded highlight. */
+[data-files-list] [data-tree-entry][data-file] {
+  background-image: linear-gradient(var(--border), var(--border));
+  background-size: calc(100% - 2 * var(--gap-in)) var(--hair);
+  background-position: center bottom;
   background-repeat: no-repeat;
 }
 

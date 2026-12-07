@@ -19,7 +19,7 @@ import {gui} from '@/gen/catalog';
 import type {ContentTab} from '@/hooks/use-session-content';
 import {ContentDocumentBand,type DeckOwner} from '@/views/MobileSessionContent';
 
-export function MobileContentPage({tab,handle,device,devices,face,content,navigation,onClose,onPoint,children,desktop=false}: DeckOwner & {
+export function MobileContentPage({tab,handle,device,devices,face,content,navigation,onPoint,children,desktop=false}: DeckOwner & {
   desktop?:boolean;
   tab:ContentTab;handle:string;device:DeviceRow;devices:DeviceRow[];
   onPoint:(device:DeviceRow,path:string)=>void;children:(onBusy:(busy:boolean)=>void,suspended?:boolean)=>ReactNode;
@@ -37,7 +37,6 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
   const progress=(busy||share!==undefined)?<PillProgress share={share??null}/>:null;
   const [listSeat,setListSeat]=useState<HTMLDivElement|null>(null);
   const browse=(source:'workspace'|'browser')=>{navigation.update(tab.session,{source});navigation.browse(tab.session);};
-  const close=()=>{if(!navigation.closePicker(tab.session))onClose();};
   const revisit=(id:string,url:string)=>{const d=devices.find(d=>d.id===id);if(d)go(d,url);else navigation.edit(handle,{editing:true,address:url,exitPrompt:(field.exitPrompt??0)+1});};
   const forget=async(id:string,path:string)=>{try{await forgetRecentByDevice('page',id,path);places.reload();}catch(e){setError(said(e));}};
   return <div ref={surface} className="mobile-content-page">
@@ -45,7 +44,7 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
     {editing&&<div data-content-page-landing className="mobile-content-places"><NewTabPage kind={PAGES} places={places} devices={devices} narrow={!desktop} onOpen={revisit} onForget={p=>void forget(p.device,p.place)}/></div>}
     {(error||failed)&&<p role="alert" className="session-content-error" title={failed?.detail}>{error||failed?.reason}{failed&&<button type="button" className="text-brand-strong" onClick={()=>void pageStep(handle,failed.pass?'pass':'retry').catch(()=>{})}>{failed.pass?gui.page_pass:gui.region_retry}</button>}</p>}
     <div ref={setListSeat} className="mobile-content-page-list"/>
-    {desktop?<ContentToolbar kind="page" source="browser" onSource={browse} onBack={()=>navigation.returnToPicker(tab.session)} onClose={close} pinned={tab.pinned} progress={progress}>
+    {desktop?<ContentToolbar kind="page" source="browser" onSource={browse} onBack={()=>navigation.returnToPicker(tab.session)} progress={progress}>
       <PageHistory tab={handle} steps={steps}/>
       <PageField inPill suggestAddresses={false} steps={false} tab={handle} machine={device} devices={devices} at={draft} onDraft={setDraft} first={device.id} autoFocus={editing} onEditingChange={setEditing} onLeave={()=>setEditing(false)} onMachine={d=>onPoint(d,draft)} onGo={(url,d)=>go(d,url)}/>
       <PageReload tab={handle} busy={busy}/>

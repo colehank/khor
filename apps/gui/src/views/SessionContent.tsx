@@ -134,9 +134,8 @@ function SessionCommitContent({tab,device,face,content,navigation,onClose,mobile
     navigation.update(tab.session,{source});
   };
   const back=()=>browse('workspace');
-  const close=()=>{if(!navigation.closePicker(tab.session))onClose();};
   return <>
-    {!mobile&&<ContentToolbar kind="commit" source="workspace" onSource={browse} onBack={back} onClose={close} pinned={tab.pinned}>
+    {!mobile&&<ContentToolbar kind="commit" source="workspace" onSource={browse} onBack={back}>
       <button data-content-commit-location className="content-location-rest" title={revision.root} onClick={back}><span className="content-location-face"><TabAvatar f={{id:device.id,label:device.shown,path:revision.root,face:device.face}} bare="size-tab-face" seat="tab"/></span><span>{revision.root||'~/'}</span></button>
     </ContentToolbar>}
     <CommitPage machine={device.name} root={revision.root} commit={{id:revision.id}} title={tab.title} state={state} presentation="tab" onBack={back}/>

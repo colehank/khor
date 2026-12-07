@@ -35,7 +35,7 @@ export function FileTreeRow({ depth, name, directory, open, highlight, mark, cla
         "group relative flex min-h-[var(--tree-row)] items-center gap-2 pr-3 text-callout",
         isDirectory
           ? "hover:bg-muted/50"
-          : "isolate before:absolute before:inset-y-0 before:inset-x-2 before:-z-10 before:rounded-md before:content-['']",
+          : "isolate before:absolute before:inset-y-0 before:inset-x-in before:-z-10 before:rounded-md before:content-['']",
         !isDirectory && (highlight ? "before:bg-fill-strong" : "hover:before:bg-fill"),
         name.startsWith(".") && "text-muted-foreground",
         className,
