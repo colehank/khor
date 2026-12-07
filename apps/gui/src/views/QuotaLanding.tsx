@@ -57,6 +57,7 @@ import { PageAvatar, PageSubtitle, Region } from "@/components/Region";
 import { FlushInk } from "@/hooks/use-flush-ink";
 import { NarrowHead } from "@/components/SideHead";
 import {HeaderTitle} from '@/components/HeaderIdentity';
+import {FaceMark} from '@/components/FaceMark';
 import { SeatPick } from "@/components/SeatTitle";
 import { useKept } from "@/lib/kept";
 import { type ListAxis, listAxes, listOptions, sieve } from "@/lib/list-filter";
@@ -459,6 +460,14 @@ type Row = {
    */
   age_ms: number | null;
 };
+
+/** The same account identity in its list row and opened detail header. */
+function accountIdentity(row:Row,devices:readonly DeviceRow[]){
+  return {
+    face:{machine:devices.find(device=>device.id===row.account?.reading.home)?.face??null},
+    mark:providerKind(row.provider),
+  };
+}
 
 /**
  * Credits as a share of something, or `null` when it is not one.
@@ -1399,8 +1408,7 @@ export function QuotaLanding({
       // **The base is the machine the account lives on, the mark the
       // provider** (UX-32, the owner 2026-10-06): the one assembly every
       // row wears. A home this face has no row for draws the blank.
-      face: { machine: devices.find((d) => d.id === r.account?.reading.home)?.face ?? null },
-      mark: providerKind(r.provider),
+      ...accountIdentity(r,devices),
       // **The title is somebody's own word** (「标题是用户可以自己起的」):
       // it renames the session row's way — double-click, type, Enter.
       title: (
@@ -1866,7 +1874,7 @@ export function QuotaLanding({
             {(seated) => (
             <header
               data-detail-header
-              className={seated ? "flex min-w-0 flex-1 items-center gap-2 self-stretch" : "flex min-h-ctl-lg flex-none items-center gap-2 border-b px-3"}
+              className={seated ? "flex min-w-0 flex-1 items-center gap-row self-stretch" : "flex min-h-ctl-lg flex-none items-center gap-row border-b px-3"}
             >
               {/* **The only exit from this screen**, so it carries the
                   finger floor outright — the rule `DetailPane`'s back
@@ -1874,10 +1882,9 @@ export function QuotaLanding({
               <GlassCircle size="head" aria-label={gui.back} data-back onClick={onBack}>
                 <IconBack />
               </GlassCircle>
-              {/* The head the machine page has (the redesign): the
-                  vendor's mark at the head's size, the name over the
-                  reading's caption. */}
-              {VendorMark && <VendorMark className="block size-head-ctl flex-none" />}
+              {/* Reuse this account's list identity: its home machine's
+                  face and provider mark, following the avatar setting. */}
+              <span data-quota-head-avatar className="flex flex-none"><FaceMark {...accountIdentity(current,devices)} size="head"/></span>
               {/* **The name, said once, here** — the narrow face's R0.
                   ⚠️ Rewritten 2026-09-27: this bar used to hold the way
                   back and nothing else, because the card's first line
