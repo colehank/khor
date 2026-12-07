@@ -65,7 +65,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     } else {
       assert.equal(await page.locator('[data-more-close]:visible').count(),0,'More has no redundant close button');
       assert.equal(await page.locator('[data-main] [data-page-title]').count(),0,'The selected sidebar row identifies the page without an empty title');
-      assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Headerless More does not reserve an empty toolbar');
+      assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Settings own their Toolbar without a duplicate Region head');
+      assert.equal(await page.locator('[data-main] [data-settings-toolbar].lg-toolbar:visible').count(),1,'The selected settings category has one SDK Toolbar');
       await page.locator('[data-landing="devices"]:visible').click();
     }
     await page.waitForFunction(()=>!document.querySelector('[data-more-page="workspace"]')?.getClientRects().length);
@@ -237,8 +238,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
 
     // The actual application entry shares the editor used by the terminal panel.
     await page.locator('[data-setting-row-name="term-key-row"]').click();
-    const keyEditor=page.locator('[data-key-row-editor]');await keyEditor.waitFor();await keyEditor.locator('[data-key-row-add]').click();
-    assert.equal(await keyEditor.locator('[data-key-entry-save]').isDisabled(),true);
+    const keyEditor=page.locator('[data-more-page="session"]');await keyEditor.waitFor();await keyEditor.locator('[data-key-row-add]').click();
+    assert.equal(await page.locator('[data-key-entry-save]:visible').isDisabled(),true);
     assert.equal(await keyEditor.locator('[data-key-entry-name]').evaluate(el=>document.activeElement===el),false);
     await pickPopup(keyEditor.locator('[data-setting-select="key-entry-base"]'),'KeyC');
     await keyEditor.locator('[data-setting-row-name="key-entry-ctrl"] [role="switch"]').click();
@@ -252,7 +253,9 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.screenshot({path:path.join(report,`settings-key-step-menu-${engine}-${mobile?'mobile':'desktop'}.png`),animations:'disabled'});
     await page.keyboard.press('Escape');await page.locator('[data-key-step-up]').waitFor({state:'detached'});
 
-    await keyEditor.locator('[data-key-entry-cancel-visible]').click();await keyEditor.locator('[data-key-row-done]').click();await keyEditor.waitFor({state:'detached'});
+    await page.locator('[data-more-back]:visible').click();
+    await page.locator('[data-task-discard]:visible').getByRole('button',{name:'不保存',exact:true}).click();
+    await page.locator('[data-more-back]:visible').click();await page.locator('[data-key-row-settings]').waitFor({state:'detached'});
 
     for(const key of ['doctor','store'])await pick(key);
     if(mobile)await back();

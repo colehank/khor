@@ -4,9 +4,8 @@
  * 管理上传文件，以及对话session接收文件的存储默认位置」): one machine's
  * received files and where they land.
  *
- * - **Any machine, this one first** (the owner: 「存储 can switch to
- *   another machine」): a popup of the machines beside the find box,
- *   drawn only when there is more than one (progressive disclosure).
+ * - **This machine only** (2026-12-08): received files and their local destination.
+ *   Other devices remain in the machine/workspace browser.
  * - **Where its files land**: the setting on that machine's row
  *   (`receive_dir`), changed through the directory picker (选择目录) or
  *   taken back to the default; under it, where the machine itself
@@ -38,17 +37,14 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { fetchLs, setReceiveDir, type DeviceRow } from "@/api";
 import { DirPicker } from "@/components/DirPicker";
-import { GlassCircle } from "@/components/Glass";
-import { IconBack } from "@/components/icons";
 import { PullSpinner } from "@/components/ListPane";
 import { PathCut } from "@/components/PathCut";
 import { RemoveDialog } from "@/components/RemoveDialog";
 import { fileKind } from "@/components/SessionFace";
 import { SideFind } from "@/components/SideFind";
-import { NarrowHead } from "@/components/SideHead";
+import { SettingsHead } from "@/views/more/MorePage";
 import { SideList, type SideRow } from "@/components/SideList";
 import { Button } from "@/components/ui/button";
-import { PopupButton } from "@/components/ui/popup-button";
 import type { DirRow } from "@/gen/bindings/DirRow";
 import { gui } from "@/gen/catalog";
 import { useHidden } from "@/hooks/use-hidden";
@@ -89,11 +85,12 @@ export function StorePage({
   onChanged?: () => void;
 }) {
   const here = devices.find((d) => d.me) ?? null;
-  const [machine, setMachine] = useState<string>(spot?.machine ?? here?.name ?? "");
-  const row = devices.find((d) => d.name === machine) ?? here;
-  const name = row?.name ?? machine;
-  const isHere = row?.me ?? true;
-  const [file, setFile] = useState<string | null>(spot?.file ?? null);
+  // Storage settings describe this installation. Other devices are browsed
+  // through their machine/workspace, never selected implicitly from old state.
+  const row = here;
+  const name = here?.name ?? "";
+  const isHere = true;
+  const [file, setFile] = useState<string | null>(spot?.machine === here?.name ? spot?.file ?? null : null);
   useEffect(() => {
     onSpot?.({ machine: name, file });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -279,7 +276,6 @@ export function StorePage({
   const note = pending
     ? gui.store_place_pending(row?.shown ?? name)
     : (row?.receive_why ?? (setting === null ? gui.store_place_default : null));
-  const machines = devices;
 
   return (
     <div
@@ -297,25 +293,6 @@ export function StorePage({
         label={gui.store_search}
         query={query}
         onQuery={setQuery}
-        plus={
-          machines.length > 1 ? (
-            <PopupButton
-              label={gui.devices_tab}
-              value={name}
-              mark={{ "data-store-machine-pick": "" }}
-              choices={[...machines.filter((d) => d.me), ...machines.filter((d) => !d.me)].map((d) => ({
-                value: d.name,
-                label: d.shown,
-                mark: { "data-store-machine-choice": d.name },
-              }))}
-              onPick={(m) => {
-                setMachine(m);
-                setQuery("");
-                setRefused(null);
-              }}
-            />
-          ) : undefined
-        }
       />
       <div ref={setScroller} data-nav-clear className="min-h-0 flex-1 overflow-y-auto">
         <div data-store-place data-store-pending={pending || undefined} className="flex flex-col gap-xxs border-b px-(--page-inset) py-in">
@@ -399,20 +376,7 @@ export function StoreScreen({
   const [reading, setReading] = useState(false);
   return (
     <section data-more-page="store" aria-label={gui.settings_store} className="flex h-full min-h-0 flex-col bg-background">
-      {!reading && (
-        <NarrowHead>
-          {(seated) =>
-            seated ? (
-              <header data-more-head className="flex min-w-0 flex-1 items-center gap-in self-stretch">
-                <GlassCircle aria-label={gui.back} data-more-back onClick={onClose}>
-                  <IconBack />
-                </GlassCircle>
-                <h1 className="min-w-0 flex-1 truncate pr-glass-btn text-center text-title-sm font-title">{gui.settings_store}</h1>
-              </header>
-            ) : null
-          }
-        </NarrowHead>
-      )}
+      {!reading && <SettingsHead title={gui.settings_store} onClose={onClose}/>}
       <StorePage devices={devices} onSpot={(s) => setReading(s.file !== null)} onChanged={onChanged} onReveal={onReveal} />
     </section>
   );

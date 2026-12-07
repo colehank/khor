@@ -52,7 +52,7 @@ import {AttachmentPanelTabs} from '@/components/AttachmentPanelTabs';
 import { GlassCircle } from "@/components/Glass";
 import { Switch } from "@/components/settings/Switch";
 import { Button } from "@/components/ui/button";
-import { Dialog, TaskOverlay, TaskActions, DialogTitle, DialogBody } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, TaskOverlay, TaskActions, DialogTitle, DialogBody } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { gui } from "@/gen/catalog";
 import { afterKey, GROUPS, KEYS, keyDefinition, pressLatch, resetKeyRow, setKeyRow, useKeyRow, useKeyRowState, type KeyDef, type Mods } from "@/lib/term-keys";
@@ -73,6 +73,7 @@ import { cn } from "@/lib/utils";
 import { CursorKey } from "@/views/CursorPad";
 import type { FilesRoad } from "@/views/TermFiles";
 import { KeyRowEntryEditor } from "@/views/KeyRowEntryEditor";
+import {MoreFrame} from "@/views/more/MorePage";
 
 /** A cap's two looks: its box is the finger's floor, the cap drawn inside
     it (`p-xxs` round a `radius-xs` cap, the key cap's corner); held, it
@@ -429,11 +430,35 @@ function KeyActionFailure({ open, onOpenChange }: { open: boolean; onOpenChange:
 }
 
 /** Settings and the keyboard panel share one device-local row editor. */
-export function KeyRowEditor({open,onOpenChange}: {open:boolean;onOpenChange:(open:boolean)=>void}) {
+export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:boolean;onOpenChange:(open:boolean)=>void;presentation?:"dialog"|"settings"}) {
   const coarse=useCoarse(),wake=useTermWake(),keysHw=useTermKeysHw(),haptic=useTermJoyHaptic();
   const [editing,setEditing]=useState<CustomKeyEntry|null>(),[canSave,setCanSave]=useState(false),[dirty,setDirty]=useState(false);
   const formId=useId();
+  const [discarding,setDiscarding]=useState(false);
   const edit=(entry:CustomKeyEntry|null|undefined)=>{setCanSave(false);setDirty(false);setEditing(entry);};
+  const body = <div data-key-row-editor-body className="flex min-w-0 flex-col gap-row">
+        <KeyRowList editing={editing} setEditing={edit} formId={formId} onReady={setCanSave} onDirty={setDirty}/>
+        {editing===undefined&&coarse&&<div data-key-row-preferences className="flex flex-col rounded-lg bg-grouped">
+          <PopupRow name="term-wake" label={gui.term_wake} value={wake} choices={WAKES.map(w=>({value:w,label:{auto:gui.automatic,screen:gui.term_wake_screen,button:gui.term_wake_button}[w]}))} onPick={w=>setTermWake(w as Wake)}/>
+          <SwitchRow name="term-keys-hw" label={gui.term_keys_hw} on={keysHw} onToggle={()=>setTermKeysHw(!keysHw)}/>
+          <SwitchRow name="term-joy-haptic" label={gui.term_joy_haptic} on={haptic} onToggle={()=>setTermJoyHaptic(!haptic)}/>
+        </div>}
+      </div>;
+  if(presentation==="settings") {
+    const back=()=>editing===undefined ? onOpenChange(false) : dirty ? setDiscarding(true) : edit(undefined);
+    return <>
+      <MoreFrame page="session" detailTitle={editing===undefined?gui.term_key_row:editing?gui.key_row_edit:gui.key_row_add}
+        onClose={back} actions={editing!==undefined ? <Button type="submit" form={formId} variant="primary" data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button> : undefined}>
+        <div data-key-row-editor data-key-row-settings>{body}</div>
+      </MoreFrame>
+      <Dialog open={discarding} onOpenChange={setDiscarding}>
+        <DialogContent data-task-discard><DialogTitle>{gui.watch_unsaved}</DialogTitle><DialogFooter>
+          <Button onClick={()=>setDiscarding(false)}>{gui.tab_close_keep}</Button>
+          <Button variant="destructive" onClick={()=>{setDiscarding(false);edit(undefined);}}>{gui.tab_close_drop}</Button>
+        </DialogFooter></DialogContent>
+      </Dialog>
+    </>;
+  }
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <TaskOverlay purpose="edit" initialHeight="large" maxHeight="large" scrollable data-key-row-editor className="w-[min(56rem,calc(100%-2rem))]"
       onOpenAutoFocus={event=>{event.preventDefault();requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-key-row-done]')?.focus({preventScroll:true}));}}>
@@ -441,14 +466,7 @@ export function KeyRowEditor({open,onOpenChange}: {open:boolean;onOpenChange:(op
       {editing===undefined ? <TaskActions close={<Button data-key-row-done onClick={()=>onOpenChange(false)}>{gui.close}</Button>}/> :
         <TaskActions dirty={dirty} back={<Button data-key-entry-cancel-visible onClick={()=>edit(undefined)}>{gui.back}</Button>}
           primary={<Button type="submit" form={formId} data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button>}/>}
-      <DialogBody className="flex min-w-0 flex-col gap-row">
-        <KeyRowList editing={editing} setEditing={edit} formId={formId} onReady={setCanSave} onDirty={setDirty}/>
-        {editing===undefined&&coarse&&<div data-key-row-preferences className="flex flex-col rounded-lg bg-grouped">
-          <PopupRow name="term-wake" label={gui.term_wake} value={wake} choices={WAKES.map(w=>({value:w,label:{auto:gui.automatic,screen:gui.term_wake_screen,button:gui.term_wake_button}[w]}))} onPick={w=>setTermWake(w as Wake)}/>
-          <SwitchRow name="term-keys-hw" label={gui.term_keys_hw} on={keysHw} onToggle={()=>setTermKeysHw(!keysHw)}/>
-          <SwitchRow name="term-joy-haptic" label={gui.term_joy_haptic} on={haptic} onToggle={()=>setTermJoyHaptic(!haptic)}/>
-        </div>}
-      </DialogBody>
+      <DialogBody>{body}</DialogBody>
     </TaskOverlay>
   </Dialog>;
 }

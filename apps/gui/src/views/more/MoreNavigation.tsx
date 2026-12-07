@@ -6,7 +6,7 @@ import type {MorePage} from "@/lib/more-navigation";
 import {walkList} from "@/lib/shortcuts";
 import {cn} from "@/lib/utils";
 import {menu} from "@/gen/catalog";
-import {moreName} from "./MorePage";
+import {moreName,SettingsToolbar} from "./MorePage";
 
 type NavigationPage = Exclude<MorePage,"me"|"terminal">;
 const glyphs:Record<NavigationPage,ComponentType<{className?:string;'data-more-glyph'?:string}>> = {
@@ -25,22 +25,22 @@ export function MoreNavigation({page,narrow,onPage}: {
   const tabStop = selected ?? groups[0][0];
   const row = (key:NavigationPage) => {
     const Glyph = glyphs[key];
-    return <SidebarMenuItem key={key}><SidebarMenuButton data-khor-glisse="sidebar-menu" data-setting-row="nav" data-more-open={key}
+    return <SidebarMenuItem key={key} data-setting-row="nav"><SidebarMenuButton data-khor-glisse="sidebar-menu" data-setting-row="nav" data-more-open={key}
       data-on={selected === key}
       isActive={selected===key} size={narrow?'lg':'default'} tabIndex={tabStop === key ? 0 : -1}
       onClick={()=>onPage(key)}
     >
       <Glyph data-more-glyph={key}/>
-      <span>{moreName(key)}</span>
+      <span className="min-w-0 flex-1 truncate">{moreName(key)}</span>
       {narrow && <IconChevronRight className="text-tertiary"/>}
     </SidebarMenuButton></SidebarMenuItem>;
   };
-  return <SidebarContent data-more-list role="navigation" aria-label={menu.settings} data-khor-glisse="sidebar-content"
+  return <SidebarContent data-more-list data-more-narrow={narrow || undefined} role="navigation" aria-label={menu.settings} data-khor-glisse="sidebar-content"
     onKeyDown={narrow?event=>walkList(event,"[data-more-open]"):undefined}
     className={cn(narrow && "pb-[var(--nav-room)]")}>
-    {narrow ? <NarrowHead>{()=><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1>}</NarrowHead>
+    {narrow ? <NarrowHead>{()=><SettingsToolbar title={menu.settings}/>}</NarrowHead>
       : <SideSeat><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat>}
-    <div data-settings-navigation className="flex min-w-0 flex-col gap-group pb-pane">
+    <div data-settings-navigation data-settings-narrow={narrow || undefined} className={cn("flex min-w-0 flex-col gap-group pb-pane",narrow && "mx-auto w-full max-w-measure px-(--page-inset)")}>
       {groups.map((items,index)=><SidebarGroup key={index} data-more-group={index}>
         <SidebarGroupContent><SidebarMenu data-more-card data-settings-card={narrow ? "" : undefined}>{items.map(row)}</SidebarMenu></SidebarGroupContent>
       </SidebarGroup>)}

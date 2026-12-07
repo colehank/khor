@@ -2743,7 +2743,7 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
    the status bar at the top — nothing else is there — and the deck at the
    bottom. Padding on the scroller itself, so the text still passes under
    the deck while it moves and the last line can rest clear of it. */
-[data-file-page] :is([data-file-scroll], [data-file-preview]) {
+[data-file-bottom-deck] :is([data-file-scroll], [data-file-preview]) {
   padding-bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 /* A session location toolbar or mobile sheet already clears the top edge.
@@ -2755,13 +2755,13 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* The file's one floating notice (a refused save, a merge, the gutter
    gone quiet while the buffer differs) stands over the deck, not on it:
    the deck holds ✓, which is what the notice is about (UX-14). */
-[data-file-page] [data-file-notice] {
+[data-file-bottom-deck] [data-file-notice] {
   bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 /* A revision compared with the file (round UX-4, git 历史) is the diff
    view, whose two halves scroll on their own: the view as a whole clears
    the status bar and the deck instead. */
-[data-file-page] [data-diff-tab] {
+[data-file-bottom-deck] [data-diff-tab] {
   padding-bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 [data-file-page="standalone"] [data-diff-tab] {

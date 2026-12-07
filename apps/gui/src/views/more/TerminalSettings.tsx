@@ -15,7 +15,6 @@ import {setTermPredict,useTermPredict} from "@/lib/term-predict-setting";
 import {setTermOptionMeta,useTermOptionMeta} from "@/lib/term-option-meta";
 import {TERM_MAX,TERM_MIN,setTypeSize,useTypeSize} from "@/lib/type-size";
 import {clonePalette,onTermTheme} from "@/lib/term-theme";
-import {KeyRowEditor} from "@/views/TermKeys";
 import {MoreSection} from "./MorePage";
 import {TerminalFontRow} from "./TerminalFontRow";
 import {TerminalReadabilityRow,TerminalThemeSection} from "./TerminalThemeSection";
@@ -72,11 +71,10 @@ function CursorColorRow() {
 }
 
 /** Appearance and behaviour remain separate; both configure the live terminal. */
-export function TerminalSection() {
+export function TerminalSection({onEditKeys}: {onEditKeys:()=>void}) {
   const coarse=useCoarse();
   const cursor=useTermCursor(),history=useTermHistory(),bell=useTermBell();
   const lines=useTermBlockLines(),predict=useTermPredict(),optionMeta=useTermOptionMeta();
-  const [editingKeys,setEditingKeys]=useState(false);
   const apple=/Mac|iPhone|iPad|iPod/.test(navigator.platform);
   return <>
     <MoreSection name="terminal-appearance" label={gui.term_appearance}>
@@ -96,7 +94,7 @@ export function TerminalSection() {
       <div data-terminal-appearance-preview className="px-row pb-row pt-in"><TerminalThemePreview/></div>
     </MoreSection>
     <MoreSection name="terminal-functions" label={gui.term_functions}>
-      <button type="button" data-setting-row="nav" data-setting-row-name="term-key-row" onClick={()=>setEditingKeys(true)} className={`${ROW} w-full text-start`}>
+      <button type="button" data-setting-row="nav" data-setting-row-name="term-key-row" onClick={onEditKeys} className={`${ROW} w-full text-start`}>
         <span className="min-w-0 flex-1 text-body">{gui.term_key_row}</span><IconChevronRight className="size-affordance flex-none text-tertiary"/>
       </button>
       <PopupRow name="term-history" label={gui.term_history} value={String(history)} choices={HISTORY_CHOICES.map(n=>({value:String(n),label:n.toLocaleString()}))}
@@ -104,6 +102,5 @@ export function TerminalSection() {
       <SwitchRow name="term-predict" label={gui.term_predict} on={predict} onToggle={()=>setTermPredict(!predict)}/>
       {!coarse&&apple&&<SwitchRow name="term-option-meta" label={gui.term_option_meta} on={optionMeta} onToggle={()=>setTermOptionMeta(!optionMeta)}/>}
     </MoreSection>
-    <KeyRowEditor open={editingKeys} onOpenChange={setEditingKeys}/>
   </>;
 }

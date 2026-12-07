@@ -1007,3 +1007,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 
 `MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui` 使用正式UserChatMessage、AgentTranscript、附件入口和资源查看器，隔离API夹具，在1200／390宽度验证含正文的单个资源和路径点击直接预览、多个及混合附件先展开、无正文的单个附件直接显示内容、目录未列出的已知图片通过文件元数据回退读取、ACP文字与图片共用消息、关闭与页面错误。现有unit中的 `node scripts/check-message-authors.mjs` 同时验证消息ID、完整源记录及不跨消息／缺失片段合并。开发只运行相关检查；不替代原生文件选择器、Safari和完整发布矩阵。
+
+
+`LAB_CHECKS=settings-layout node dev/lab/check-app.mjs`（沿用 LAB_BUNDLE / LAB_REPORT）定向检查设置宽窄屏、浅深色、原位快捷键子页、保存／舍弃／返回、Toolbar、目录文案及本机存储。`LAB_CHECKS=file-insets node dev/lab/check-app.mjs` 定向检查三种真实 Office 在会话顶部工具栏下共用底边，两者也已纳入完整 App Lab。迭代时可直接调用相应 helper 对实时 Lab 验证，不要求构建或跑完整矩阵。

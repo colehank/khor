@@ -4461,7 +4461,7 @@ face-shuffle = "随机配色"
 # ——而那正是人最需要知道「这一份 khor 是哪一版、住在哪」的时刻。
 settings-store = "存储"
 settings-about = "关于"
-store-path = "存储位置"
+store-path = "Khor 数据目录"
 store-size = "占用"
 # 打开 store 所在的目录,走各平台自己的开启器(mac 上就是访达)。
 # **不叫「在访达中显示」**:同一个按钮在 Linux 上开的是别的东西,

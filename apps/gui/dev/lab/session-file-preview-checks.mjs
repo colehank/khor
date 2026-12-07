@@ -22,7 +22,7 @@ export async function checkSessionFilePreviews(browser,{port,report,engine,width
    }));
   }
   assert(samples.every(sample=>sample.height>100&&sample.ownerScroll<=sample.ownerHeight+1),'The reader owns a bounded viewport, without a second outer scrollbar');
-  assert(Math.max(...samples.map(sample=>sample.scroll))-Math.min(...samples.map(sample=>sample.scroll))<=1,'Four text lines cannot keep lengthening the scrollbar');
+  assert(Math.max(...samples.map(sample=>sample.scroll))-Math.min(...samples.map(sample=>sample.scroll))<=1,`Four text lines cannot keep lengthening the scrollbar: ${JSON.stringify(samples)}`);
   return samples.at(-1);
  };
  try{

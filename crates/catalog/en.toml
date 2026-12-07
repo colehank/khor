@@ -2727,7 +2727,7 @@ face-shuffle = "Another colour set"
 # still answer on a machine whose store won't open.
 settings-store = "Storage"
 settings-about = "About"
-store-path = "Store location"
+store-path = "Khor data folder"
 store-size = "Size on disk"
 # Not "Show in Finder": the same button opens something else on Linux,
 # and a button shouldn't misname what it does on half the machines.
