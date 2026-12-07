@@ -55,6 +55,8 @@ type PickerProps = {
  road: FilesRoad;
  onSent: () => void;
  viewport?: RefObject<HTMLElement | null>;
+ /** GUI panels follow the visible input column; terminal height keeps its viewport owner. */
+ alignTo?: RefObject<HTMLElement | null>;
  terminalOverlay?: boolean;
  keyboardBand?: number;
  onBeforeSend?: () => void;
@@ -63,7 +65,7 @@ type PickerProps = {
 export function AttachmentPicker({open,...props}:PickerProps){
  return open?<TermFiles {...props}/>:null;
 }
-export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false,terminalOverlay=false,keyboardBand=0,onBeforeSend}:Omit<PickerProps,'open'>){
+export function TermFiles({road,onClose,onSent,viewport,alignTo,id,keyboardManaged=false,terminalOverlay=false,keyboardBand=0,onBeforeSend}:Omit<PickerProps,'open'>){
  const narrow=useNarrow();
  const picker=useRef<HTMLInputElement>(null),folders=useRef<HTMLInputElement>(null),panel=useRef<HTMLDivElement>(null);
  const [devices,setDevices]=useState<DeviceRow[]>([]),[error,setError]=useState<string|null>(null),[picking,setPicking]=useState(false);
@@ -73,11 +75,15 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
  const [height]=useState(()=>keyboardBand || keyboardCover()||footHeld()||keyboardHeight());
  useLayoutEffect(()=>{
   const sheet=panel.current;if(!sheet)return;
-  let watched:HTMLElement|null=null;
+  let watched:HTMLElement[]=[];
   const sync=()=>{
    const host=viewport?.current??null;
-   if(host!==watched){if(watched)observer.unobserve(watched);if(host)observer.observe(host);watched=host;}
-   const rect=host?.getBoundingClientRect(),left=Math.max(0,rect?.left??0),right=Math.min(window.innerWidth,rect?.right??window.innerWidth);
+   const anchor=alignTo?.current??null,targets=[...new Set([host,anchor].filter((node):node is HTMLElement=>!!node))];
+   for(const node of watched)if(!targets.includes(node))observer.unobserve(node);
+   for(const node of targets)if(!watched.includes(node))observer.observe(node);
+   watched=targets;
+   const rect=host?.getBoundingClientRect(),bounds=anchor?.getClientRects().length?anchor.getBoundingClientRect():rect;
+   const left=Math.max(0,bounds?.left??0),right=Math.min(window.innerWidth,bounds?.right??window.innerWidth);
    const width=right-left;
    sheet.style.left=(width>0?left:0)+'px';sheet.style.width=(width>0?width:window.innerWidth)+'px';
    // With no reserved keyboard space, cover part of the terminal while
@@ -93,7 +99,7 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
   const frame=requestAnimationFrame(sync);
   window.addEventListener('resize',sync);window.addEventListener('transitionend',sync,true);window.addEventListener('animationend',sync,true);window.visualViewport?.addEventListener('resize',sync);
   return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('resize',sync);window.removeEventListener('transitionend',sync,true);window.removeEventListener('animationend',sync,true);window.visualViewport?.removeEventListener('resize',sync);};
- },[height,keyboardBand,terminalOverlay,viewport]);
+ },[height,keyboardBand,terminalOverlay,viewport,alignTo]);
  useLayoutEffect(()=>{
   if(terminalOverlay||keyboardManaged)return;
   const field=document.activeElement;oldHold.current=footHeld();
@@ -131,7 +137,7 @@ export function TermFiles({road,onClose,onSent,viewport,id,keyboardManaged=false
   finally{sending.current=false;}
  };
  return <>
- {createPortal(<div ref={panel} id={id} role="region" aria-label="附件" data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px','--band-h':'0px'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col bg-background px-base pt-in pb-safe-bottom",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
+ {createPortal(<div ref={panel} id={id} role="region" aria-label="附件" data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px','--band-h':'0px'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col bg-background pt-in pb-safe-bottom",alignTo?"px-0":"px-base",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
   if(!terminalOverlay||event.button!==0||!document.activeElement?.matches('.xterm-helper-textarea'))return;
   if(event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=true]'))event.preventDefault();
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>

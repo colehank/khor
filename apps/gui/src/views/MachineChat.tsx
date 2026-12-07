@@ -178,7 +178,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const attachments=useKhorFiles(id,into,attachmentMachine);
   const pendingFiles=composerFiles('khor:'+id),pending=attachments.items;
   useUpdateBlocker("attachments",pending.length>0);
-  const dropBox=useRef<HTMLDivElement>(null),sendLock=useRef(false);
+  const dropBox=useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null),sendLock=useRef(false);
   const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id,active});
   const attachmentSources=pending.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,null,landsOn)]:[]);
   const pendingKeyFor=(entry:Attachment)=>pendingFiles.snapshot().find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
@@ -312,9 +312,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <DraftAlternatives draftKey={`khor:${id}`} />
       <ConversationComposer readingViewport={scroller}>
       <div className="flex-none px-row pt-in pb-in">
-      <div data-composer-column className="relative mx-auto flex w-full flex-col text-read">
+      <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
-        <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
+        <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
           replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},

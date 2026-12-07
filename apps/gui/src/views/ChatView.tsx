@@ -1470,7 +1470,7 @@ export function ChatView({
     };
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
   const openFile = (abs: string) => chatHome.open(abs, null);
-  const dropBox = useRef<HTMLDivElement>(null);
+  const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
   const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id});
   const [dropping, setDropping] = useState(false);
   // **In the app a drop is tauri's**, which hands over the real paths
@@ -2236,7 +2236,7 @@ export function ChatView({
       <div className="flex-none px-row pt-xxs pb-in">
         {/* Keep the same reading measure and centre as the transcript, with
             the glass padding outside its left and right text edges. */}
-        <div data-composer-column className="mx-auto w-full text-read">
+        <div ref={composerColumn} data-composer-column className="mx-auto w-full text-read">
         {/* **The conversation's own context, above the box it fills.**
             Placed here and not in the header because it is consulted
             *before typing* — the decision it feeds is "keep going or
@@ -2279,7 +2279,7 @@ export function ChatView({
           {/* Where a file put from here lands on the conversation's
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
-          <AttachmentPicker viewport={dropBox} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
+          <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
             machine:machine??null,cwd:null,into,onInto:setInto,selected:attachmentSources,
             add:files.addSources,
             remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
