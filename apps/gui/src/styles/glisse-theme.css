@@ -196,6 +196,14 @@
    clips the lensed label copies while dragging; resting ink follows its state. */
 .lg-segmented{--lg-tab-selected:var(--rail-on-ink)}
 .lg-segmented:not([data-lensing]) .lg-tab[data-selected]{color:var(--lg-tab-selected)}
+/* A stretched or constrained track still has equal cells. The SDK measures
+   that same available width for movement; labels and both lens copies must
+   use it too, rather than retaining the SDK's preferred intrinsic width. */
+.lg-segmented>.lg-tab-labels:not(.lg-tab-lensed){flex:1;min-width:0}
+.lg-segmented :is(.lg-tab,.lg-tab-copy){flex:1 1 var(--lg-tab-width);min-width:0}
+.lg-segmented>.lg-tab-lensed{inset-inline:var(--lg-tab-inset)}
+.lg-segmented>:is(.lg-tab-lens,.lg-tab-tint,.lg-segmented-thumb){width:calc((100% - 2 * var(--lg-tab-inset)) / var(--lg-tabs) - 2 * var(--lg-thumb-inset))}
+.lg-segmented .lg-tab-row{width:calc((100% + 2 * var(--lg-thumb-inset)) * var(--lg-tabs))}
 [data-segmented] .lg-radio:has(input:checked:not(:disabled)) [data-segment]{color:var(--rail-on-ink)}
 [data-segmented] [data-segment]{display:flex;align-items:center;justify-content:center;gap:var(--gap-xxs)}
 [data-segmented] [data-segment]>svg{height:var(--icon-mark);width:var(--icon-mark);flex:none}

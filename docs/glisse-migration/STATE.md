@@ -1,5 +1,12 @@
 # State — 2026-12-08
 
+## 全局分段与阅读区检查（2026-12-08 最新）
+
+负责人报告键盘分组的选中片偏移，并要求全局检查分段及ScrollArea遗漏。统一SDK标签/复制层/选择片的实际等分宽度；真实键盘页320/430px由约42px偏移降至0.04px以内。新增72组生产控件几何组合检查。普通正文/列表补齐27处共享ScrollArea，保留真实视口引用、虚拟行和阅读记忆；去除附栏宿主多余滚动。所有原生滚动保留依据及点位见[全局检查清单](SCROLL-SEGMENT-AUDIT.md)。
+
+直接类型检查通过。定向Chromium检查覆盖14个宽窄/短窗口真实阅读场景、工作区分支/树/历史切换、Office与短文本边界，以及设置滚动/弹窗预热/终端预览稳定性。证据汇总为私有settings-toolbar/global-ui-audit-final.json，实时Lab已更新。main、原生构建、完整多引擎验证保持批次验收流程。
+
+
 **Current review, requested2026-12-06:** after the sent-attachment fix, the owner explicitly authorizes Aliyun forwarding again. The same live25000 Lab is available through one authenticated relay; full entry/process metadata stay in the private aliyun-forward/live-receipt.json. Vite, fixed24998 and the snapshot workers retain their loopback listeners. Previous forwards, their reconnect supervisor and Turing remain stopped. See the current Aliyun section and LAB.md; do not restart historical deployments.
 
 **Validation cadence, reiterated by owner2026-12-05:** during live iteration, only types and a focused change-specific smoke check. Defer full hierarchy/multi-engine/viewport matrices and broad palette gates until the owner accepts the interaction batch. The primary-navigation follow-up overran this budget; do not repeat that workflow. Its extra palette run timed out in navigation setup; do not claim it passed or rerun the broad gate during styling feedback. Menu adoption still needs a scoped audit: normal action entries use SDK Menu; rich legacy dropdown APIs remain and must be reviewed against actual SDK capabilities, not assumed exempt.

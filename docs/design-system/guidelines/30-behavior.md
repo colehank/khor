@@ -1309,6 +1309,8 @@ ListPane 将真实标题高度交给 ScrollArea 的 `bar`，由 SDK 单独负责
 
 设置卡片只为正文子项添加行内边距、定位及分隔线，不覆盖原生 dialog 的浮层几何。`LAB_CHECKS=settings-scroll` 的预热检查在 bba9a738d 的430px实际 App 先红：未打开的 SDK Sheet/Dialog 被改为 relative，配色与字体之间出现16/166px空白；修复后真实预热保持 fixed、零行内边距与无行分隔，打开／关闭编辑器不移动原行及阅读位置。
 
+分段控件的实际选项、光学副本及选择片使用同一可用分格。`control-geometry` 覆盖2/3/4项文字／图标、自然／填充／受限宽、字号缩放、宽窄屏；e6a68d989 的真实键盘页在430/320px末项分别偏移40.5/-42px，修正后小于0.04px。`reader-unification` 验证普通页面的SDK视口、窗口边界、无额外祖先滚动、原生滚动输入，保留清单与完整扫描范围记录在 `docs/glisse-migration/SCROLL-SEGMENT-AUDIT.md`。
+
 
 ### 菜单保留入口与安全取消（2026-12-07，负责人确认）
 

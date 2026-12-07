@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import type { DeviceRow, SessionRow } from "@/api";
 import { MachineAvatar } from "@/components/Avatar";
 import { gui } from "@/gen/catalog";
@@ -59,8 +60,8 @@ export function MeshNow({
     // canvas read as a failure to load, measured before this: ~230 of
     // content pinned to the top of an 860-tall canvas. (Numbers carry
     // no unit: check-px reads lines, comments included.)
-    <div data-mesh-now className="flex h-full min-h-0 flex-col items-center overflow-y-auto p-6">
-      <div className="my-auto flex w-full max-w-md flex-col gap-pane">
+    <ScrollArea data-mesh-now viewportClassName="flex h-full min-h-0 flex-col items-center px-6 pb-6" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+      <div className="my-auto flex w-full max-w-md flex-col gap-pane pt-6">
         <section data-now-waiting>
           {/* ⚠️ 墓碑 (2026-09-28 UI 审计): this heading row also held
               「新会话…」 at its right end — the same act R0 carries over
@@ -164,7 +165,7 @@ export function MeshNow({
           </div>
         </section>
       </div>
-    </div>
+    </ScrollArea>
   );
 }
 

@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {useComposeLayout} from '@/hooks/use-compose-layout';
 import {useComposeNavigation} from '@/components/SessionBar';
 import {GlassSurface} from "@/components/GlassSurface";
@@ -124,8 +125,8 @@ export function Composer({
           {attachments}
           {children}
         </div>
-        {confirmation && <div data-chat-turn-progress="confirmation"
-          className="max-h-[min(40dvh,var(--chat-box))] overflow-y-auto overscroll-contain px-in">{confirmation}</div>}
+        {confirmation && <ScrollArea data-chat-turn-progress="confirmation"
+          viewportClassName="overscroll-contain px-in" className="min-h-0 max-h-[min(40dvh,var(--chat-box))]">{confirmation}</ScrollArea>}
         <div data-composer-actions className="flex min-w-0 items-center gap-xxs">
           {lead}
           <span className="min-w-0 flex-1"/>

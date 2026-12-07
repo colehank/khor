@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { useLayoutEffect, useRef, useState } from 'react';
 import { gui, speaking } from '@/gen/catalog';
@@ -118,7 +119,7 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
         <Button size="sm" disabled={!query || !!busy} onClick={begin}>{gui.search_open}</Button>
         <Button size="sm" variant="ghost" onClick={() => { clear(); onClose(); }}>{gui.close}</Button>
       </div>} />
-    <div className="min-h-0 flex-1 overflow-y-auto text-caption">
+    <ScrollArea viewportClassName="min-h-0 flex-1 text-caption" className="h-full min-h-0 min-w-0 flex-1">
       <div className="space-y-in">
       <p className="text-muted-foreground">{gui.history_find_scope}</p>
       {state?.busy && <p role="status">{gui.history_searching}</p>}
@@ -140,11 +141,11 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
       {(notice || exporter.notice) && <p role="status">{exporter.notice ?? notice}</p>}
       {excerpt && <section data-history-find-context className="space-y-in">
         <p className="text-muted-foreground">{gui.history_match_excerpt}</p>
-        <pre data-selectable className="overflow-auto whitespace-pre-wrap break-all">{excerpt.answer.text.slice(0, excerpt.hit.from - excerpt.answer.from)}<mark className="bg-brand-wash text-brand-ink">{excerpt.answer.text.slice(excerpt.hit.from - excerpt.answer.from, excerpt.hit.to - excerpt.answer.from)}</mark>{excerpt.answer.text.slice(excerpt.hit.to - excerpt.answer.from)}</pre>
+        <pre data-selectable className="whitespace-pre-wrap break-all">{excerpt.answer.text.slice(0, excerpt.hit.from - excerpt.answer.from)}<mark className="bg-brand-wash text-brand-ink">{excerpt.answer.text.slice(excerpt.hit.from - excerpt.answer.from, excerpt.hit.to - excerpt.answer.from)}</mark>{excerpt.answer.text.slice(excerpt.hit.to - excerpt.answer.from)}</pre>
         <Button size="sm" disabled={!!busy} onClick={() => void copy(excerpt.hit)}>{gui.history_copy}</Button>
       </section>}
       </div>
       <ScrollToTop />
-    </div>
+    </ScrollArea>
   </div>;
 }

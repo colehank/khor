@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {AcpAgentSetup,EMPTY_ENVIRONMENT,type SessionEnvironment} from "@/views/AcpAgentSetup";
 import {agentPresentation,conversationAgents,conversationRecents} from '@/lib/acp-session';
 import {managePi} from "@/lib/pi-accounts";
@@ -361,7 +362,7 @@ export function NewSessionPage({
     }).catch(why).finally(() => setAttaching(null));
   };
   return <>
-  <div data-new-session-page className="h-full min-h-0 overflow-y-auto"><div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
+  <ScrollArea data-new-session-page viewportClassName="h-full min-h-0 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"><div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
    <FormGrid data-new-session-form>
     <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(d=>d.sponsor===null)} value={channel || machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending} /></div>
     <FormLabel>{gui.new_session_dir}</FormLabel><div className="flex min-w-0 flex-col gap-in"><PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} disabled={opening || !target} onValueChange={value => {setPaths(was => ({
@@ -397,7 +398,7 @@ export function NewSessionPage({
    {devices.length > 0 && (!target || !target.hosts || launchesLoaded && !launchReady) && <p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target ? gui.new_session_machine_missing : !target.hosts ? gui.new_session_host_required : gui.new_session_launch_missing}</p>}
    {error && <p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
    <div className="flex justify-end gap-in"><Button data-new-tab-cancel onMouseDown={e => e.preventDefault()} onClick={cancel}>{gui.delete_keep}</Button><Button variant="primary" data-new-session-create disabled={opening || pending || !target?.hosts || !launchReady || !contextReady || !dir.trim()} aria-busy={opening || undefined} onMouseDown={e => e.preventDefault()} onClick={create}>{gui.create}</Button></div>
-  </div></div>
+  </div></ScrollArea>
   <Dialog open={!!edit} onOpenChange={on => {
       if (!on && !saving) setEdit(null);
     }}><TaskOverlay purpose="edit" scrollable><DialogTitle>{presets.some(p => p.id === edit?.id) ? gui.launch_edit_title : gui.launch_add_title}</DialogTitle><DialogBody><FormGrid>

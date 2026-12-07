@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // A workspace retains each commit's presentation data; standalone pages
 // keep their own navigation. Neither mode retains hidden editor views.
 import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from "react";
@@ -113,10 +114,10 @@ export function CommitPage({
         <span className="min-w-0 flex-1" />
         <span className="flex-none font-mono text-callout text-tertiary">{commit.id.slice(0, 7)}</span>
       </div>}
-      <div
+      <ScrollArea
         ref={attachScroller}
         data-commit-scroll
-        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-in"
+        viewportClassName="min-h-0 min-w-0 flex-1 pb-in" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"
       >
         <header data-sticky-body data-selectable className="flex flex-col gap-1 px-row py-in">
           <h1 data-commit-title className="text-title-sm text-foreground">
@@ -160,7 +161,7 @@ export function CommitPage({
             )}
           </>
         )}
-      </div>
+      </ScrollArea>
       {narrow && presentation === "page" && <HistoryDeck title={commit.id.slice(0, 7)} subtitle={subject} onBack={onBack} commit/>}
     </div>
   );

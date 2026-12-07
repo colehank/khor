@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 /**
  * **存储** (STORE-BRIEF phase 1, the owner 2026-10-07: 「工作区不显示"放进
  * 来的"，这些上传的文件，统一到更多里，有个存储吧，这里可以查看上传文件，
@@ -294,7 +295,7 @@ export function StorePage({
         query={query}
         onQuery={setQuery}
       />
-      <div ref={setScroller} data-nav-clear className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea ref={setScroller} data-nav-clear viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1">
         <div data-store-place data-store-pending={pending || undefined} className="flex flex-col gap-xxs border-b px-(--page-inset) py-in">
           <div className="flex min-w-0 items-center gap-row">
             <div className="flex min-w-0 flex-1 flex-col">
@@ -347,7 +348,7 @@ export function StorePage({
             mark={{ "data-list": "store" }}
           />
         )}
-      </div>
+      </ScrollArea>
       <DirPicker open={picking} onOpenChange={setPicking} machine={name} fixed onPick={(p) => writeSetting(p.path)} />
       <RemoveDialog {...remove.dialog} />
     </div>

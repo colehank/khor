@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // The keys a soft keyboard lacks, and the switch for the keyboard itself
 // (2026-10-02, iOS 第三步 A; the row made editable 2026-10-03).
 //
@@ -313,7 +314,7 @@ function KeyPanel({
             className="fixed inset-x-0 bottom-0 z-40 flex h-[var(--kb)] flex-col bg-background pb-safe-bottom font-sans text-foreground"
           >
               {files.open&&<div className="flex flex-none items-center px-row py-in"><AttachmentPanelTabs value="keys" onFiles={files.open} onKeys={()=>{}}/></div>}
-              <div data-key-panel-scroll className="flex min-h-0 flex-1 touch-pan-y flex-col gap-base overflow-y-auto overscroll-contain px-row pt-in">
+              <ScrollArea data-key-panel-scroll viewportClassName="flex min-h-0 flex-1 touch-pan-y flex-col gap-base overscroll-contain px-row pt-in" className="h-full min-h-0 min-w-0 flex-1">
                 {GROUPS.map(({ group, label }) => (
                   <section key={group} data-term-key-group={group} className="flex flex-col gap-in">
                     <h3 className="text-group text-muted-foreground">{label}</h3>
@@ -367,7 +368,7 @@ function KeyPanel({
                   </div>
                 </section>
                 <KeyboardMatters onEdit={() => { keyPanelGone(); setEditing(true); }} />
-              </div>
+              </ScrollArea>
           </div>,
           document.body,
         )}

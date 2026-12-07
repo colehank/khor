@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // **A machine's commands, searched** (roadmap 2.6): every session's
 // finished commands on the terminal's machine (`khor_node::commands::
 // search_history`, read where they ran), by words, by the directory the
@@ -65,7 +66,7 @@ function Unmarked({ onClose }: { onClose: () => void }) {
         onClose();
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
+      <ScrollArea viewportClassName="flex min-h-0 flex-1 flex-col justify-end " className="h-full min-h-0 min-w-0 flex-1">
         <div className="flex flex-col gap-in p-4">
           <span className="text-body">{gui.term_tmux_marks}</span>
           <span className="text-callout text-muted-foreground">{gui.term_tmux_marks_note}</span>
@@ -73,7 +74,7 @@ function Unmarked({ onClose }: { onClose: () => void }) {
             {TMUX_ZSHRC}
           </code>
         </div>
-      </div>
+      </ScrollArea>
       <div className="flex flex-none items-center justify-end gap-in border-t border-border p-2">
         <Button
           autoFocus

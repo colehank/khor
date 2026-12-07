@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // 工作区落地页的总览 (2026-09-28). What the board shows on the workspaces
 // landing when no workspace is open — it was a blank slab, the one
 // landing with no overview (10-layout 「每个落地页有一个总览」).
@@ -96,8 +97,8 @@ export function WorkspacesNow({
     // MeshNow's shape: one column centred in the board, `my-auto` so a
     // short one sits in the middle and a long one keeps its head
     // reachable.
-    <div data-ws-now className="flex h-full min-h-0 flex-col items-center overflow-y-auto p-pane">
-      <section data-ws-now-list={recent ? "opened" : "changed"} className="my-auto flex w-full max-w-md flex-col">
+    <ScrollArea data-ws-now viewportClassName="flex h-full min-h-0 flex-col items-center px-pane pb-pane" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+      <section data-ws-now-list={recent ? "opened" : "changed"} className="my-auto flex w-full max-w-md flex-col pt-pane">
         <h2 className="mb-in px-in text-caption font-label text-muted-foreground">
           {recent ? gui.ws_empty_recent : gui.ws_now_changed}
         </h2>
@@ -141,6 +142,6 @@ export function WorkspacesNow({
           );
         })}
       </section>
-    </div>
+    </ScrollArea>
   );
 }

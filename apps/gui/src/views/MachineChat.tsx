@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -249,7 +250,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropping(false);}}
       onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);setRefused(null);}catch(error){setRefused(said(error));}}}>
       <div data-scroll-viewport className="relative flex min-h-0 flex-1 flex-col">
-      <div
+      <ScrollArea
         ref={scroller}
         // The deck folds while the messages are read (UX-13, `lib/deck-fold`).
         data-machine-chat-scroll
@@ -258,7 +259,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
         onClickCapture={captureDisclosure}
         // The messages are read and copied (app.css 选字与手).
         data-selectable
-        className="min-h-0 flex-1 overflow-y-auto bg-background px-4 py-3 [overflow-anchor:none]"
+        viewportClassName="min-h-0 flex-1 bg-background px-4 pb-3 [overflow-anchor:none]" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"
       >
         {/* The same reading column the agent conversation is set in
             (`ChatView`), and it is here because of 两端对齐的是事实
@@ -268,7 +269,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             face's controls — this one has its own.
 
             The measure is an em, so it and `text-read` ride together. */}
-        <div ref={column} data-chat-column className="mx-auto w-full max-w-measure space-y-2 text-read">
+        <div ref={column} data-chat-column className="mx-auto w-full max-w-measure space-y-2 pt-3 text-read">
         {log && log.broken > 0 && (
           <div data-chat-broken className="text-center text-caption text-muted-foreground">
             {cli.broken_blocks(log.broken)}
@@ -298,7 +299,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           />
         ))}
         </div>
-      </div>
+      </ScrollArea>
       </div>
       {/* The node's refusal, where the act was started (the pin's rule):
           a target not reachable names the machine, and nothing was sent. */}

@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {SegmentedControl as GlassSegments} from "glisse";
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm, PiAccountDialog } from "@/views/PiAccount";
@@ -1903,10 +1904,10 @@ export function QuotaLanding({
             )}
             </NarrowHead>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="min-h-0 flex-1">
               {detail}
               {subDetail}
-            </div>
+            </ScrollArea>
           </div>
         ) : (
           <ListPane mark="data-quota-pane" name={gui.accounts_tab} pane={null} narrow seat="side" head={bare ? null : bar}>
@@ -1944,11 +1945,12 @@ export function QuotaLanding({
             title={current?.name ?? gui.accounts_tab}
             caption={staleSay}
             capped
-            className="overflow-y-auto"
           >
+            <ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="h-full min-h-0">
             {subtitle}
             {detail}
             {subDetail}
+            </ScrollArea>
           </Region>
         </div>
       )}

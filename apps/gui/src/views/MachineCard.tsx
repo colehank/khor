@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -303,9 +304,9 @@ function Body({
   const answered = load !== null || lost !== null;
   const never = !row.vitals && !answered;
   return (
-        <div data-nav-clear className="min-h-0 flex-1 overflow-y-auto py-4">
+        <ScrollArea data-nav-clear viewportClassName="min-h-0 flex-1 pb-4" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
           {/* The pane's width, capped and centred (`DetailFrame`, UX-22). */}
-          <DetailFrame className="flex flex-col gap-row">
+          <DetailFrame className="flex flex-col gap-row pt-4">
             <Strip row={row} rows={rows} sayModel={sayModel} />
             {!!row.sponsor && row.sponsor === rows.find((r) => r.me)?.name && onPromote && (
               <div className="flex justify-end">
@@ -344,7 +345,7 @@ function Body({
               `QuotaRings` itself went on 2026-09-06 when the band became
               a row. */}
           </DetailFrame>
-        </div>
+        </ScrollArea>
   );
 }
 
@@ -1515,11 +1516,10 @@ function Drawers({
             reading these rows belong to — and four rows fit here without
             scrolling at all, which is what makes 「just fits」 and 「just
             does not」 different on screen. */}
-        <div
+        <ScrollArea
           ref={scroll}
           data-drawer-scroll
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
-          style={{ scrollSnapType: "y proximity" }}
+          viewportClassName="flex min-h-0 flex-1 flex-col overscroll-contain [scroll-snap-type:y_proximity]" className="h-full min-h-0 min-w-0 flex-1"
         >
         {/* **One pitch in every drawer, and the rows sit in the middle**
             (2026-09-28, the owner: CPU's bars read comfortably, the
@@ -1644,7 +1644,7 @@ function Drawers({
             list nothing reads). */}
         <WatchList row={row} watched={watched} open={open === "disk"} />
         </div>
-        </div>
+        </ScrollArea>
       </div>
       {/* **Nothing under the drawer.** A sentence used to sit here
           saying that the rows above do not add up to the ring

@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {Glass as LiquidGlass} from 'glisse';
 import {ContentSheetSurface} from '@/components/ContentSheetSurface';
 import { readCommitAddress } from '@/lib/content-commit';
@@ -153,17 +154,17 @@ export function ContentOverview({session,row,devices,content,navigation,onPick,f
   const tabs=entries.map(entry=>entry.tab),tabFaces=entries.map(entry=>entry.face);
   const current=content.allTabs.find(t=>t.session===session&&content.handle(t)===(state.recent||state.key));
   return <div className="mobile-content-overview">
-    <div className="mobile-content-overview-list">
+    <ScrollArea className="mobile-content-overview-list" viewportClassName="px-row">
       {!tabs.length&&<p className="mobile-content-empty">{q?gui.content_no_match:gui.content_empty}</p>}
       <TabSheetRows faces={tabFaces} active={current?.id||''} onFocus={id=>{const tab=tabs.find(t=>t.id===id);if(tab)onPick(tab);}} onClose={id=>quiet(content.close(id))} canClose={f=>!tabs.find(t=>t.id===f.id)?.pinned} rowData={f=>({'data-content-overview-tab':f.id})} onNew={()=>navigation.add(session)} newLabel={gui.content_new}/>
-    </div>
+    </ScrollArea>
     <MobileContentDeck bare={searching} session={session} face={face} content={content} navigation={navigation} onClose={onClose} editing={searching} onEditEnd={()=>{(document.activeElement as HTMLElement|null)?.blur();setSearching(false);}}>{searching?<ContentSearch label={gui.content_tabs_search} value={state.filter} onChange={filter=>navigation.update(session,{filter})} onEditing={setSearching}/>:<button data-content-overview-search className="content-search-prompt" onClick={()=>setSearching(true)}><IconSearch/>{state.filter||gui.content_tabs_search}</button>}</MobileContentDeck>
   </div>;
 }
 export function ContentSessionOverview({faces,active,onFocus,onCloseSession,onNew,onClose,query,onQuery}: {faces:TabFace[];active:string;onFocus:(id:string)=>void;onCloseSession:(id:string)=>void;onNew:()=>void;onClose:()=>void;query:string;onQuery:(q:string)=>void}) {
   const [editing,setEditing]=useState(false);
   const q=query.trim().toLocaleLowerCase(),shown=faces.filter(f=>(f.title||f.label).toLocaleLowerCase().includes(q));
-  return <div className="mobile-content-overview"><div className="mobile-content-overview-list"><TabSheetRows faces={shown} active={active} onFocus={onFocus} onClose={onCloseSession} onNew={onNew} newLabel={gui.new_session}/>{!shown.length&&<p className="mobile-content-empty">{gui.content_no_match}</p>}</div><ContentDeck data-content-editing={editing||undefined}><ContentPill bare={editing}>{editing?<ContentSearch label={gui.search_sessions} value={query} onChange={onQuery} onEditing={setEditing}/>:<button data-session-overview-search className="content-search-prompt" onClick={()=>setEditing(true)}><IconSearch/>{query||gui.search_sessions}</button>}</ContentPill>{editing?<GlassCircle aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>:<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</ContentDeck></div>;
+  return <div className="mobile-content-overview"><ScrollArea className="mobile-content-overview-list" viewportClassName="px-row"><TabSheetRows faces={shown} active={active} onFocus={onFocus} onClose={onCloseSession} onNew={onNew} newLabel={gui.new_session}/>{!shown.length&&<p className="mobile-content-empty">{gui.content_no_match}</p>}</ScrollArea><ContentDeck data-content-editing={editing||undefined}><ContentPill bare={editing}>{editing?<ContentSearch label={gui.search_sessions} value={query} onChange={onQuery} onEditing={setEditing}/>:<button data-session-overview-search className="content-search-prompt" onClick={()=>setEditing(true)}><IconSearch/>{query||gui.search_sessions}</button>}</ContentPill>{editing?<GlassCircle aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>:<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</ContentDeck></div>;
 }
 /** In-place sheet shared by content and session overviews. Its deck is
  * inside the current page; the retained terminal never changes geometry. */

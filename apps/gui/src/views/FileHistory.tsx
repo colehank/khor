@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { ScrollToTop } from "@/components/ScrollToTop";
 // **One file's git 历史** (round UX-4, the file page's 「…」): the commits
@@ -252,15 +253,15 @@ export function RevisionView({
   return (
     <div data-file-rev={rev.id} className="flex min-h-0 flex-1 flex-col">
       {renders === "md" && preview ? (
-        <div data-file-preview="md" {...groundAttr(ground)} className="min-h-0 flex-1 overflow-auto">
+        <ScrollArea data-file-preview="md" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
           <Markdown text={shown.text} className="prose-khor px-6 py-4" machine={machine} path={path} />
-        </div>
+        </ScrollArea>
       ) : renders === "ipynb" && preview && !shown.cut ? (
         // A notebook's past version reads as the notebook does now: its
         // preview by default (`defaultFaceOf`).
-        <div data-file-preview="ipynb" {...groundAttr(ground)} className="min-h-0 flex-1 overflow-auto">
+        <ScrollArea data-file-preview="ipynb" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
           <Notebook text={shown.text} machine={machine} path={path} />
-        </div>
+        </ScrollArea>
       ) : (
         // The revision in the file's own editor, read-only: numbers,
         // folding, ⌘F and the code's colours, the same as the file now.

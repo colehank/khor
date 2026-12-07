@@ -171,9 +171,9 @@ export function TermFiles({road,onClose,onSent,viewport,alignTo,id,keyboardManag
        {!sources.length&&<p className="py-in text-callout text-muted-foreground">没有可用的设备</p>}
       </section>
       {road.send&&road.selected.length>0&&<section data-files-selection className="pb-in">
-        <div data-files-selection-scroll className="max-h-[calc(var(--attachment-panel-height)/3)] overflow-y-auto overscroll-contain rounded-md">
+        <ScrollArea data-files-selection-scroll viewportClassName="overscroll-contain rounded-md" className="min-h-0 max-h-[calc(var(--attachment-panel-height)/3)]">
           <AttachmentList items={road.selected.map(entry=>({...entry,source:entry,detail:entry.shown}))} busy={road.busy} onOpen={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)entry.dir?browse(entry):setLook(entry);}} onRemove={key=>{const entry=road.selected.find(item=>item.key===key);if(entry)toggle(entry);}}/>
-        </div>
+        </ScrollArea>
       </section>}
     </ScrollArea>
   </div>

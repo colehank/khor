@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { useEffect, useRef, useState } from "react";
 
@@ -74,7 +75,7 @@ export function DshTranscriptDialog({
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
-      <div className="max-h-[60vh] overflow-y-auto px-row py-in" data-dsh-transcript>
+      <ScrollArea viewportClassName="px-row py-in" className="min-h-0 max-h-[60vh]" data-dsh-transcript>
         {error !== null ? (
           <RegionState state="error" message={error} />
         ) : lines === null ? (
@@ -87,7 +88,7 @@ export function DshTranscriptDialog({
             </div>
           )}</VirtualRows>
         )}
-      </div>
+      </ScrollArea>
       <TaskActions
         busy={false}
         dirty={false}

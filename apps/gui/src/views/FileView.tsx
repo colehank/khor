@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {ImagePreview,type ImageViewerActions} from '@/components/ImagePreview';
 import {useDraftCount} from "@/hooks/use-draft-count";
 // One file, read (工作区批2). What the middle column of a workspace
@@ -1048,7 +1049,7 @@ function FileBody({
               {gui.doc_empty}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto">
+            <ScrollArea viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
               {/* Safe because the node escaped it: every raw HTML event
                   in the source became text before this string existed
                   (`khor_node::preview::html`, asserted by its own
@@ -1059,7 +1060,7 @@ function FileBody({
                 className="prose-khor px-6 py-4"
                 dangerouslySetInnerHTML={{ __html: look.html }}
               />
-            </div>
+            </ScrollArea>
           )}
           {/* Older backends can return a PDF's extracted text. Identify
               that fallback under the document. */}
@@ -1186,11 +1187,11 @@ function FileBody({
           exactly as it was — and typing into a preview is not possible,
           because there is nothing there to focus. */}
       {(face ?? defaultFaceOf(path)) === "preview" && renders !== null ? (
-        <div
+        <ScrollArea
           ref={previewScroll}
           data-file-preview={renders}
           {...groundAttr(ground.ground)}
-          className={cn("min-h-0 flex-1 overflow-auto", renders === "html" && "flex flex-col")}
+          viewportClassName={cn("min-h-0 flex-1 ", renders === "html" && "flex flex-col")} className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"
         >
           {renders === "md" ? (
             <Markdown text={body} className="prose-khor px-6 py-4" lines machine={machine} path={path} />
@@ -1203,7 +1204,7 @@ function FileBody({
           ) : (
             <Table text={body} sep={path.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
           )}
-        </div>
+        </ScrollArea>
       ) : (
         // **The file in CodeMirror** (CM-BRIEF, cm-a): numbers, folding,
         // the change gutter and its peek, the overview ruler over the

@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // A tab that has not been pointed anywhere: the places this person
 // already goes, across every machine at once.
 //
@@ -95,8 +96,8 @@ export function NewTabPage({
   if (rows.length === 0) return <div data-no-places className="h-full" />;
 
   return (
-    <div data-new-tab className="@container/recent min-h-0 min-w-0 overflow-x-hidden overflow-y-auto p-2">
-      {rows.map((place, i) => {
+    <ScrollArea data-new-tab viewportClassName="@container/recent min-h-0 min-w-0 px-2 pb-2" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+      <div className="pt-2">{rows.map((place, i) => {
         const first = i === 0;
         const leaf = kind.leafOf(place.place);
         const face = devices.find((d) => d.id === place.device)?.face ?? null;
@@ -171,6 +172,6 @@ export function NewTabPage({
           </div>
         );
       })}
-    </div>
+    </div></ScrollArea>
   );
 }
