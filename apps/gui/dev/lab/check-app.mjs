@@ -15,7 +15,7 @@ import {checkCommandTab} from './child-command-checks.mjs';
 import {checkConversationNavigation} from './conversation-navigation-checks.mjs';
 import {checkStreamingDisclosures} from './streaming-disclosure-checks.mjs';
 import {checkSentAttachments} from './sent-attachment-checks.mjs';
-import {checkImageAnnotations,checkAnnotationFileHandoff,checkAnnotationTransfer,checkAnnotationSourcePane} from './image-annotation-checks.mjs';
+import {checkImageAnnotations,checkAnnotationWorkspaceExport,checkAnnotationTransfer,checkAnnotationSourcePane} from './image-annotation-checks.mjs';
 import {checkWorkbench} from './workbench-checks.mjs';
 import {checkSessionImport,checkSessionWatch} from './session-import-checks.mjs';
 import {checkAgentInventory} from './agent-inventory-checks.mjs';
@@ -626,14 +626,14 @@ try {
   } else if (process.env.LAB_CHECKS === 'annotation-transfer') {
     browser=await chromium.launch({headless:true});
     for(const width of [1200,390])results.push(await checkAnnotationTransfer(browser,{port,report,engine:'chromium',width}));
-    results.push(await checkAnnotationFileHandoff(browser,{port,report,engine:'chromium'}));
+    results.push(await checkAnnotationWorkspaceExport(browser,{port,report,engine:'chromium'}));
     results.push(await checkAnnotationSourcePane(browser,{port,report,engine:'chromium'}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'image-annotation') {
     browser=await chromium.launch({headless:true});
     for(const width of [1200,390])results.push(await checkImageAnnotations(browser,{port,report,engine:'chromium',width}));
-    results.push(await checkAnnotationFileHandoff(browser,{port,report,engine:'chromium'}));
+    results.push(await checkAnnotationWorkspaceExport(browser,{port,report,engine:'chromium'}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
   } else if (process.env.LAB_CHECKS === 'workspace-chrome') {

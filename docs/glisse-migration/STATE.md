@@ -8,6 +8,12 @@
 
 Current implementation: **unified C native frosting**, on `feat/glisse-app`. The browser composites live mixed content behind every App glass surface; the root policy disables DOM/media drawing and SVG refraction, including portal menus and old Lab URL overrides. Balanced tint/6px blur, original main rims and SDK motion remain. Published Glisse1.0.2 is used without install/build shader modifications. The earlier optical patches survive only as isolated historical comparisons. ListPane still delegates its scroll edge to Glisse ScrollArea; shared decks/search ownership remain. Main remains `7ab124171106`. This is a feature/Lab revision, not a main release or native iPhone acceptance.
 
+## Annotation destination cleanup (2026-12-07 latest)
+
+Owner removes the standalone image editor's Join Conversation selector. The shared editor now uses only its existing conversation context: conversation previews retain Add to Draft, while standalone workspace previews edit and save the image without loading sessions or displaying an unowned draft action. The obsolete receiver-fetch/error state and selector spacing are removed. Dirty cancellation in a standalone editor describes an unsaved image rather than an unsubmitted draft. This supersedes the historical workspace-to-selected-conversation flow below; the existing annotation Lab checks now cover workspace export instead.
+
+Direct types and focused Chromium1200/390 checks pass: standalone selector/draft action absent, image export still works and leaves editing open, current-session images still enter that session’s draft while preserving its text. No page errors. Evidence: private assessment/annotation-destination-results.json and workspace editor screenshots; narrow screenshot inspected. Live HMR serves the change; broad/native matrices remain deferred.
+
 ## Desktop viewer and workspace geometry (2026-12-07 latest)
 
 Owner flags the narrow file deck in desktop previews, a large blank interval below the session workspace branch row, misaligned navigation edges and a separate opaque tree background. Desktop AttachmentFile now uses FilePage's existing embedded-toolbar slot for Back, filename and document actions; its narrow page retains the original deck. Image fit propagates through that same FilePage/FileView path. Single-image modals fit their natural dimensions/aspect ratio within the viewport, with a minimum width for actions; the existing editor expands inside the same owner and hides the reading toolbar/deck while editing.

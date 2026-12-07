@@ -125,28 +125,27 @@ export async function checkImageAnnotations(browser,{port,report,engine,width=39
  return{name:`image-annotation-${engine}-${width}`,evidence,errors,passed:errors.length===0};
 }
 
-/** A workspace image can hand its annotation to a chosen Khor conversation. */
-export async function checkAnnotationFileHandoff(browser,{port,report,engine}){
- const context=await browser.newContext({viewport:{width:1200,height:900}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
+/** Standalone workspace editing saves an image without choosing or creating a conversation draft. */
+export async function checkAnnotationWorkspaceExport(browser,{port,report,engine,width=1200}){
+ const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  try{
   await page.goto(`http://127.0.0.1:${port}/?scene=workspaces&data=fixture`);await page.getByText('project',{exact:true}).first().waitFor();
-  const devices=await api(page,'devices'),sessions=await api(page,'sessions',{by:''}),target=sessions.find(row=>row.kind==='broadcast'&&row.can_control);assert(target);
+  const devices=await api(page,'devices');
   await page.evaluate(machine=>window.dispatchEvent(new CustomEvent('khor:open-path',{detail:{machine,path:'/preview/project/media/khor-icon.png',dir:false,line:null}})),devices[0].name);
   await page.locator('[data-image-annotate]:visible').click();await ready(page);await draw(page,'椭圆');
-  // Leave a property panel open: the outer Khor save must settle its inputs too.
-  await widget(page).locator('summary[aria-label="边线"]').click();
-  const colors=widget(page).locator('details[open] button[data-color]');let changedColor;
-  for(const color of await colors.all()){const value=await color.getAttribute('data-color');if(value!=='transparent'&&value!==(await state(page)).markers[0].strokeColor){changedColor=value;await color.click();break;}}
-  assert(changedColor);
-
-  await page.getByLabel('接收标注的会话',{exact:true}).selectOption(target.id);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
-  const input=page.locator('[data-chat-composer]:visible');await input.waitFor();assert.equal(await input.inputValue(),'','Staging never injects separate message text');
-  const chip=page.locator('[data-composer-attachment-preview]');assert.equal(await chip.getAttribute('data-attachment-count'),'1');await chip.click();await page.locator('[data-composer-attachment-details][data-expanded] [data-files-open]').click();await page.getByRole('button',{name:'继续标注',exact:true}).click();await ready(page);assert.equal((await state(page)).markers[0].typeName,'EllipseFrameMarker');assert.equal((await state(page)).markers[0].strokeColor,changedColor,'Outer save commits property controls');
-  await draw(page);await page.locator('[data-annotation-stage]').click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});assert.equal(await chip.getAttribute('data-attachment-count'),'1','Editing a draft attachment replaces that attachment');
-  await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-khor.png`)});
- }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-failure.png`)}).catch(()=>{});}
+  assert.equal(await page.locator('[data-annotation-target]').count(),0,'Standalone images do not choose a receiving session');
+  assert.equal(await page.locator('[data-annotation-stage]').count(),0,'Only a conversation-owned preview can stage to its draft');
+  const pending=page.waitForEvent('download');
+  if(width<760)await page.locator('[data-annotation-save]').click();
+  else await widget(page).getByRole('button',{name:'下载图片',exact:true}).click();
+  const output=path.join(report,`annotation-${engine}-workspace-${width}.png`);await (await pending).saveAs(output);assert((await readFile(output)).length>0);
+  assert.equal(await page.locator('[data-image-annotation]').count(),1,'Saving keeps the editor open');
+  assert.equal(await page.locator('[data-composer-attachment-preview]').count(),0,'Standalone export creates no draft');
+  await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-${width}-editor.png`)});
+  await page.getByRole('button',{name:'取消',exact:true}).click();await page.locator('[data-image-annotation]').waitFor({state:'hidden'});
+ }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`annotation-${engine}-workspace-${width}-failure.png`)}).catch(()=>{});}
  finally{await context.close();}
- return{name:`image-annotation-${engine}-workspace`,errors,passed:errors.length===0};
+ return{name:`image-annotation-${engine}-workspace-${width}`,errors,passed:errors.length===0};
 }
 
 /** Handoff closes the source viewer; only each output attachment owns its editable marks. */

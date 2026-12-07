@@ -49,7 +49,7 @@ export function ImageAnnotationControls({controls,busy,ready,cancel,stage,attrib
     <ActionMenu label="更多标注工具" side="top" align="end" trigger={<GlassCircle data-annotation-more aria-label="更多标注工具" disabled={disabled} tip="更多标注工具"><IconMore/></GlassCircle>} items={items} contentProps={{'data-annotation-tool-menu':true}}
      footer={<div data-annotation-attribution-footer><span ref={attributionSeat} data-annotation-attribution/></div>}/>
    </div>}
-   <div data-annotation-finish>{stage}</div>
+   {stage&&<div data-annotation-finish>{stage}</div>}
   </div>
   <span ref={attributionParking} data-annotation-attribution-parking hidden/>
  </div>;

@@ -24,7 +24,6 @@
 [data-file-page]:has([data-image-editing])>:is([data-file-viewer-toolbar],[data-file-deck]){display:none}
 .image-annotation-inplace{position:relative;display:flex;flex:1;flex-direction:column;gap:var(--gap-in);min-height:0;min-width:0;overflow:hidden;container:annotation/inline-size}
 .image-annotation-inplace>.image-annotation-body{flex:1}
-.image-annotation-inplace[data-annotation-floating] [data-annotation-target]{margin:calc(var(--glass-btn) + var(--gap-row) + max(var(--page-inset),env(safe-area-inset-top))) var(--page-inset) 0}
 /* A fitted reader keeps the same modal owner while its editor includes the SDK toolbars. */
 .image-preview-surface[data-image-fit] .image-annotation-canvas{flex:none;height:min(calc(100cqw / var(--annotation-ratio,1) + var(--annotation-chrome,0px)),calc(var(--app-h,100dvh) * .8 - var(--ctl-lg) - 2 * var(--gap-pane)))}
 .image-preview-dialog [data-slot="dialog-header"]:empty{display:none}
@@ -85,5 +84,4 @@
  [data-annotation-bottom]{grid-area:4/1/5/-1}
  [data-annotation-bottom]{gap:var(--gap-in)}
  [data-annotation-tool-row]{--annotation-tool-gap:var(--gap-xxs)}
- .image-annotation-inplace[data-annotation-floating] [data-annotation-target]{margin-top:calc(2 * (var(--glass-btn) + var(--gap-row)) + max(var(--page-inset),env(safe-area-inset-top)))}
 }
