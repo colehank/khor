@@ -2,6 +2,7 @@ import {useCallback,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type 
 import {SettingsChrome,type SettingsLeave} from './settings-chrome';
 import {MoreNavigation} from './MoreNavigation';
 import {SettingsToolbar} from './MorePage';
+import {SideSeat} from '@/components/SideHead';
 import type {MorePage} from '@/lib/more-navigation';
 import {menu} from '@/gen/catalog';
 import {WINDOW_DRAG} from '@/components/shell';
@@ -46,9 +47,7 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
   return <SettingsChrome.Provider value={chrome}>
     <section data-settings-shell aria-label={menu.settings} className="flex h-full min-h-0 min-w-0 flex-col bg-background">
       {narrow&&categories?<>
-        <header data-settings-categories-head {...WINDOW_DRAG} className="flex min-h-glass-btn flex-none items-center px-page">
-          <SettingsToolbar title={menu.settings} detail={false}/>
-        </header>
+        <SideSeat><h1 data-settings-categories-head data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat>
         <MoreNavigation page={page} narrow onPage={next=>{onPage(next);setCategories(false);}}/>
       </>:<>
       <header data-settings-window-head {...WINDOW_DRAG} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">

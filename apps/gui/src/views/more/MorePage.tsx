@@ -10,7 +10,6 @@ import { MidName } from "@/browse/TabStrip";
 import { IconBack, IconChevronRight } from "@/components/icons";
 import { NarrowHead } from "@/components/SideHead";
 import {useNarrow} from '@/hooks/use-narrow';
-import {HeaderTitle,HeaderTypeAvatar,type HeaderKind} from '@/components/HeaderIdentity';
 import { GlassCircle } from "@/components/Glass";
 import { cn } from "@/lib/utils";
 import {SectionHeading} from "@/components/settings/SectionHeading";
@@ -71,28 +70,27 @@ export const moreName = (page: MorePage): string =>
 const PageName = createContext<string | null>(null);
 
 /** The same SDK toolbar labels categories and nested settings on both faces. */
-export function SettingsToolbar({title,subtitle,onBack,actions,kind='settings',detail=true}: {
-  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;kind?:HeaderKind;detail?:boolean;
+export function SettingsToolbar({title,subtitle,onBack,actions}: {
+  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;
 }) {
-  const narrow=useNarrow();
   return <Toolbar data-settings-toolbar aria-label={title} className="min-w-0 flex-1 gap-row self-stretch"
     items={[
       ...(onBack ? [<GlassCircle key="back" aria-label={gui.back} data-more-back onClick={onBack}><IconBack/></GlassCircle>] : []),
-      <ToolbarTitle key="title" title={narrow&&detail?<h1 className="flex min-w-0 items-center gap-row"><HeaderTypeAvatar kind={kind}/><HeaderTitle>{title}</HeaderTitle></h1>:<h1 className={cn("min-w-0 truncate font-title",narrow?"text-title-lg":"text-title-sm")}>{title}</h1>} subtitle={subtitle}/>,
+      <ToolbarTitle key="title" title={<h1 className="min-w-0 truncate text-title-sm font-title">{title}</h1>} subtitle={subtitle}/>,
       "spacer",
       ...(actions ? [<div key="actions" data-page-actions className="flex flex-none items-center gap-in">{actions}</div>] : []),
     ]}/>;
 }
 
 /** Keep the same responsive head owner for reading and browsing settings. */
-export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave,kind}: {
-  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;kind?:HeaderKind;
+export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave}: {
+  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;
 }) {
   const chrome=useContext(SettingsChrome);
   const narrow=useNarrow();
   const back=nested ? onClose : narrow ? chrome?.exit ?? onClose : undefined;
   useLayoutEffect(()=>chrome?.register(back??chrome.exit,beforeLeave),[chrome,back,beforeLeave]);
-  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions} kind={kind}/>,chrome.seat) : null;
+  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions}/>,chrome.seat) : null;
   return <NarrowHead>
     {seated => seated
       ? <SettingsToolbar title={title} onBack={onClose} actions={actions}/>
@@ -154,8 +152,7 @@ export function MoreFrame({
         // window's grey, like System Settings.
         className="flex h-full min-h-0 flex-col bg-background"
       >
-        <SettingsHead title={title} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}
-          kind={page==='session'||page==='terminal'?'sessions':page==='workspace'?'workspaces':page==='me'?'settings':page}/>
+        <SettingsHead title={title} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
         <div ref={scrollArea} data-settings-scroll data-nav-clear className="min-h-0 flex-1 overflow-y-auto px-(--page-inset) py-pane">
           <div className="mx-auto flex w-full max-w-measure flex-col gap-group">
             {children}
