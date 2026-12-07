@@ -26,13 +26,20 @@
 /* The SDK sidebar supplies one continuous material for its header and
    lists. Nested readers must not paint an opaque rectangle over it. */
 [data-app-sidebar] .lg-scroll-view[data-glisse-backdrop]{background-color:transparent}
-/* Settings use neutral resting ink and brand ink only for the selected glyph. */
-[data-settings-navigation] [data-more-open]{font-size:var(--text-body);line-height:var(--text-body--line-height)}
-[data-settings-navigation] [data-more-open]>svg:first-child{--lg-sidebar-icon:var(--muted-foreground);--lg-sidebar-selection-foreground:var(--rail-on-ink);width:var(--settings-nav-icon);height:var(--settings-nav-icon)}
-[data-settings-navigation] [data-more-open]>svg:last-child{--lg-sidebar-icon:var(--tertiary);--lg-sidebar-selection-foreground:var(--tertiary)}
-/* Grouped settings have one page inset, independent of SDK sidebar padding. */
-[data-settings-narrow]>.lg-sidebar-group{padding-inline:0}
-[data-more-list][data-more-narrow]{padding-inline:0}
+/* Settings categories are actual SDK Toolbar groups. Only the active glyph
+   takes brand ink; the SDK supplies its press/selection on the shared glass. */
+[data-settings-category]{display:flex;align-items:center;gap:var(--gap-xxs);font-size:var(--text-body);line-height:var(--text-body--line-height);white-space:nowrap}
+[data-settings-category]>svg{flex:none;width:var(--settings-nav-icon);height:var(--settings-nav-icon);color:var(--muted-foreground)}
+[data-settings-navigation] [aria-pressed=true] [data-settings-category]>svg{color:var(--rail-on-ink)}
+[data-settings-shell] .lg-toolbar-group{--lg-field-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur);height:var(--glass-btn);border-radius:calc(var(--glass-btn)/2);padding:0 var(--glass-pad);gap:var(--gap-xxs)}
+[data-settings-navigation] .lg-toolbar-item{height:var(--glass-item-h);border-radius:var(--radius-full)}
+[data-settings-navigation] .lg-toolbar-item:only-child{height:var(--glass-btn);margin-inline:calc(-1 * var(--glass-pad))}
+[data-settings-navigation]{--lg-selection:var(--fill-strong)}
+[data-settings-head-seat]:not(:empty)+[data-settings-head-fallback]{display:none}
+[data-settings-head-seat]>.lg-toolbar,[data-settings-head-fallback]>.lg-toolbar{height:100%}
+:root[data-traffic][data-narrow] [data-settings-window-head]{padding-inline-start:var(--wide-lead-start)}
+[data-narrow] [data-settings-category]{flex-direction:column;gap:0;font-size:var(--text-caption);line-height:1}
+[data-narrow] [data-settings-navigation] .lg-toolbar-item{padding-inline:var(--gap-xxs)}
 [data-settings-toolbar]>.lg-toolbar-slot:has(>.lg-toolbar-title){min-width:0;flex:1}
 [data-settings-toolbar] .lg-toolbar-title{min-width:0}
 [data-settings-toolbar] .lg-toolbar-spacer{flex:0}

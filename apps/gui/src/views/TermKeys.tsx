@@ -435,6 +435,7 @@ export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:bo
   const [editing,setEditing]=useState<CustomKeyEntry|null>(),[canSave,setCanSave]=useState(false),[dirty,setDirty]=useState(false);
   const formId=useId();
   const [discarding,setDiscarding]=useState(false);
+  const pendingLeave=useRef<(()=>void)|null>(null);
   const edit=(entry:CustomKeyEntry|null|undefined)=>{setCanSave(false);setDirty(false);setEditing(entry);};
   const body = <div data-key-row-editor-body className="flex min-w-0 flex-col gap-row">
         <KeyRowList editing={editing} setEditing={edit} formId={formId} onReady={setCanSave} onDirty={setDirty}/>
@@ -445,16 +446,17 @@ export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:bo
         </div>}
       </div>;
   if(presentation==="settings") {
-    const back=()=>editing===undefined ? onOpenChange(false) : dirty ? setDiscarding(true) : edit(undefined);
+    const leave=(proceed:()=>void)=>{if(dirty){pendingLeave.current=proceed;setDiscarding(true);}else proceed();};
+    const back=()=>editing===undefined ? onOpenChange(false) : leave(()=>edit(undefined));
     return <>
       <MoreFrame page="session" detailTitle={editing===undefined?gui.term_key_row:editing?gui.key_row_edit:gui.key_row_add}
-        onClose={back} actions={editing!==undefined ? <Button type="submit" form={formId} variant="primary" data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button> : undefined}>
+        onClose={back} beforeLeave={leave} actions={editing!==undefined ? <Button type="submit" form={formId} variant="primary" data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button> : undefined}>
         <div data-key-row-editor data-key-row-settings>{body}</div>
       </MoreFrame>
       <Dialog open={discarding} onOpenChange={setDiscarding}>
         <DialogContent data-task-discard><DialogTitle>{gui.watch_unsaved}</DialogTitle><DialogFooter>
-          <Button onClick={()=>setDiscarding(false)}>{gui.tab_close_keep}</Button>
-          <Button variant="destructive" onClick={()=>{setDiscarding(false);edit(undefined);}}>{gui.tab_close_drop}</Button>
+          <Button onClick={()=>{pendingLeave.current=null;setDiscarding(false);}}>{gui.tab_close_keep}</Button>
+          <Button variant="destructive" onClick={()=>{const proceed=pendingLeave.current;pendingLeave.current=null;setDiscarding(false);proceed?.();}}>{gui.tab_close_drop}</Button>
         </DialogFooter></DialogContent>
       </Dialog>
     </>;

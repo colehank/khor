@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 
 import { fetchAbout, launchOn, type About } from "@/api";
 import { ActionRow } from "@/components/settings/ActionRow";
+import { PathCut } from "@/components/PathCut";
 import { gui } from "@/gen/catalog";
 import { useHereHosts } from "@/lib/here";
 import { formatBytes } from "@/lib/format-bytes";
@@ -84,11 +85,7 @@ export function AboutPage({ onClose }: { onClose: () => void }) {
               <ActionRow
                 name="store-open"
                 label={gui.store_path}
-                value={
-                  <span data-more-fact="store-path">
-                    <SlashBreaks text={about.root} />
-                  </span>
-                }
+                hint={<PathCut data-more-fact="store-path" text={about.root}/>}
                 actionLabel={gui.store_open}
                 mark={{ "data-store-open": "" }}
                 onPress={() => {

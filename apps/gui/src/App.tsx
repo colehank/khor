@@ -64,7 +64,7 @@ import {
 import { CloseDraftDialog } from "@/components/CloseDraftDialog";
 import { DirPicker } from "@/components/DirPicker";
 import { FloatNav, type NavSeat } from "@/components/FloatNav";
-import {MoreNavigation} from "@/views/more/MoreNavigation";
+import {SettingsShell} from "@/views/more/SettingsShell";
 import {isMorePage,lastMorePage,rememberMorePage} from "@/lib/more-navigation";
 import { LandingStrip } from "@/components/LandingStrip";
 import { ListPane } from "@/components/ListPane";
@@ -781,6 +781,8 @@ export default function App() {
   const [morePage, setMorePage] = useState<MorePage | null>(() =>
     isMorePage(place.more) ? place.more === "terminal" ? "session" : place.more : null,
   );
+  const settingsOpen=morePage!==null&&morePage!=="me";
+  const settingsBack=useRef<(()=>void)|null>(null);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
   // exists (`sessionTabs` is declared far above, `setMorePage` right here).
   // The listener's effect was registered before this assignment on purpose:
@@ -1505,8 +1507,7 @@ export default function App() {
     setMorePage(explicit ? pane === "terminal" ? "session" : pane : lastSettingsPage());
     setSettingsAnchor(pane === "terminal" ? "terminal" : null);
     setSwitchingTabs(false);
-    setScreen(narrow && !explicit ? "list" : "detail");
-    listPane.expand();
+    setScreen("detail");
   };
   useEffect(()=>{
     if (settingsAnchor !== "terminal" || morePage !== "session" || narrow && screen !== "detail") return;
@@ -1517,9 +1518,8 @@ export default function App() {
   const moreSettings = () => enterSettings();
   const enterMore = () => {
     setMorePage(morePage === "me" || morePage === "terminal" ? lastMorePage() : morePage ?? lastMorePage());
-    setScreen(narrow ? "list" : "detail");
+    setScreen("detail");
     setSwitchingTabs(false);
-    listPane.expand();
   };
   const openMyKhor = () => {
     setMorePage("me");
@@ -3137,16 +3137,11 @@ export default function App() {
     </SessionScreen>
   );
 
-  /** Every More detail returns to the same More list on mobile; desktop
-      closes the destination over the landing retained underneath. */
+  /** The settings destination returns to the retained app landing on either face. */
   const leaveMorePage = () => {
     if (morePage === "terminal") {
       setMorePage("session");
       setScreen("detail");
-      return;
-    }
-    if (narrow && morePage !== null && morePage !== "me") {
-      setScreen("list");
       return;
     }
     setMorePage(null);
@@ -3161,7 +3156,7 @@ export default function App() {
       : screen !== "detail"
         ? null
         : morePage
-          ? leaveMorePage
+          ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
           : landing === "devices" && fileBack
             ? fileBack.go
             : () => setScreen("list");
@@ -3173,7 +3168,7 @@ export default function App() {
   // open sheet or menu closes first (its own Escape runs before this, in
   // the bubble phase, and it is still in the document when this asks).
   const backKey = useRef(swipeBack);
-  backKey.current = swipeBack;
+  backKey.current = settingsOpen ? null : swipeBack;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
@@ -3296,11 +3291,11 @@ export default function App() {
       />
     );
 
-  const moreList = (
-    <MoreNavigation page={morePage} narrow={narrow}
-      onPage={page=>{setMorePage(page);setScreen("detail");}}
-    />
-  );
+  const settingsView = settingsOpen && morePage ? <SettingsShell page={morePage}
+    onPage={page=>{setMorePage(page);setScreen("detail");}}
+    onExit={leaveMorePage} backRef={settingsBack} caption={stale ? gui.backend_unreachable : undefined}>
+    {morePageEl}
+  </SettingsShell> : morePageEl;
 
   /**
    * The two browsing landings, which are neither half of the
@@ -3483,14 +3478,15 @@ export default function App() {
    *
    * - A landing's page uncovers the landing's list (额度's and the
    *   browser's are their own landings drawn on their list screen).
-   * - Every More page uncovers the same grouped More list.
+   * - Settings keep nested back navigation in their shared shell and draw no
+   *   duplicate underlay; leaving restores the retained app landing.
    * - The tab switcher uncovers its page's own chrome — the session bar,
    *   without its terminal: a live terminal is never drawn twice.
    * - A file uncovers nothing here: its listing is the machine page's
    *   own, under the file (`MachineFiles`), and only the file moves.
    */
   const under: ReactNode =
-    !narrow || swipeBack === null || swipesFile
+    !narrow || swipeBack === null || swipesFile || settingsOpen
       ? null
       : switchingTabs
         ? (
@@ -3506,9 +3502,7 @@ export default function App() {
               {null}
             </SessionScreen>
           )
-        : morePage !== null && morePage !== "me"
-          ? moreList
-          : quotas
+        : quotas
             ? (
                 <QuotaLanding
                   narrow
@@ -3558,7 +3552,7 @@ export default function App() {
     morePage !== null || quotas || browses
       ? screen !== "detail"
       : !(switchingTabs && openTabs.length > 0) && !(screen === "detail" && detail);
-  const navShown = !switchingTabs && onLanding;
+  const navShown = !switchingTabs && !settingsOpen && onLanding;
 
   return (
     <SettingsProvider value={settings.rows}>
@@ -3607,7 +3601,7 @@ export default function App() {
             </div>
           )}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          {!fullScreen && sideHead}
+          {!fullScreen && !settingsOpen && sideHead}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the
@@ -3622,7 +3616,7 @@ export default function App() {
               remount a live terminal) every time the list is clicked.
               `data-screen` is what app.css keys the direction off. */}
           <div
-            key={morePage ? `more:${screen === "detail" ? morePage : "list"}` : screen}
+            key={settingsOpen ? "settings" : morePage ? `more:${screen === "detail" ? morePage : "list"}` : screen}
             data-screen={morePage ? "more" : screen}
             // ⚠️ 墓碑 (UX-30): `ref={setDetailBox}` — the day's axis was this
             // screen's; it is the pill sheet's now (`SessionPlaceSheet`).
@@ -3659,9 +3653,7 @@ export default function App() {
               }
             >
             {morePage
-              ? screen === "detail"
-                ? morePageEl
-                : moreList
+              ? settingsView
               : quotas
                 ? (
                     // 额度 is an inbox now, so it takes the inbox
@@ -3711,8 +3703,7 @@ export default function App() {
         </div>
       ) : (
         <div className="flex h-dvh flex-col">
-          <AppSidebar pane={listPane} hidden={dial} listRef={seats.setList}
-            list={morePage !== null && !dial ? moreList : undefined}
+          <AppSidebar pane={listPane} hidden={dial || settingsOpen} listRef={seats.setList}
             header={
             <div className="flex flex-none flex-col">
               {(
@@ -3741,15 +3732,8 @@ export default function App() {
               content has a seam of its own inside, so a broken page
               keeps its R0 and the list beside it. */}
           <Fault name="page" reset={seamAt}>
-          {dial ? morePageEl : morePage ? (
-            <Region
-              kind="detail" headerless
-              caption={stale ? gui.backend_unreachable : undefined}
-            >
-              <Fault name="more" reset={seamAt}>
-                {morePageEl}
-              </Fault>
-            </Region>
+          {morePage ? (
+            <Fault name="more" reset={seamAt}>{settingsView}</Fault>
           ) : quotas ? (
             <QuotaLanding
               narrow={false}

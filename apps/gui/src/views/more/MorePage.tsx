@@ -1,8 +1,10 @@
-// More is one main-app destination with stable navigation. Its page bodies
-// share the existing Region on desktop and list/detail navigation on mobile.
-import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+// Settings is one main-app destination. Its page bodies share the persistent
+// category Toolbar and header seat on both desktop and mobile.
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {Toolbar,ToolbarTitle} from "glisse";
+import {createPortal} from "react-dom";
+import {SettingsChrome,type SettingsLeave} from "./settings-chrome";
 
 import { MidName } from "@/browse/TabStrip";
 import { IconBack, IconChevronRight } from "@/components/icons";
@@ -80,9 +82,13 @@ export function SettingsToolbar({title,subtitle,onBack,actions}: {
 }
 
 /** Keep the same responsive head owner for reading and browsing settings. */
-export function SettingsHead({title,subtitle,onClose,nested=false,actions}: {
-  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;
+export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave}: {
+  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;
 }) {
+  const chrome=useContext(SettingsChrome);
+  const back=nested ? onClose : chrome?.exit ?? onClose;
+  useLayoutEffect(()=>chrome?.register(back,beforeLeave),[chrome,back,beforeLeave]);
+  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions}/>,chrome.seat) : null;
   return <NarrowHead>
     {seated => seated
       ? <SettingsToolbar title={title} onBack={onClose} actions={actions}/>
@@ -100,6 +106,7 @@ export function MoreFrame({
   actions,
   subtitle,
   detailTitle,
+  beforeLeave,
   children,
 }: {
   page: MorePage;
@@ -113,6 +120,7 @@ export function MoreFrame({
   subtitle?: ReactNode;
   /** Name of a detail shown within the selected settings category. */
   detailTitle?: string;
+  beforeLeave?: SettingsLeave;
   // ⚠️ 墓碑 (2026-09-28): `bleed` stood here — the body filling the frame
   // instead of a reading column, for the one page that was a picture
   // (网络, 「网络就搞成地图」). 网络 is rows now and the map lives on the
@@ -125,17 +133,7 @@ export function MoreFrame({
 }) {
   const title = detailTitle ?? moreName(page);
   const scrollArea = useRef<HTMLDivElement>(null);
-  const goBack = useEffectEvent(onClose);
   const nested = detailTitle !== undefined;
-  useEffect(() => {
-    if (!nested) return;
-    const escape = (event:KeyboardEvent) => {
-      if(event.key!=="Escape" || event.defaultPrevented || document.querySelector('dialog[open],[role="menu"],[role="listbox"]'))return;
-      event.preventDefault();event.stopImmediatePropagation();goBack();
-    };
-    window.addEventListener('keydown',escape,true);
-    return () => window.removeEventListener('keydown',escape,true);
-  },[nested]);
   useLayoutEffect(() => {
     if (scrollArea.current) scrollArea.current.scrollTop = 0;
   }, [detailTitle]);
@@ -152,7 +150,7 @@ export function MoreFrame({
         // window's grey, like System Settings.
         className="flex h-full min-h-0 flex-col bg-background"
       >
-        <SettingsHead title={title} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions}/>
+        <SettingsHead title={title} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
         <div ref={scrollArea} data-settings-scroll data-nav-clear className="min-h-0 flex-1 overflow-y-auto px-(--page-inset) py-pane">
           <div className="mx-auto flex w-full max-w-measure flex-col gap-group">
             {children}
