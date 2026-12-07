@@ -291,7 +291,7 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
     return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",!quiet&&permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
   }
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
-  return <ActionMenu label={accessibleName} side="top" align="start" width="var(--menu-wide)"
+  return <ActionMenu label={accessibleName} presentation="selection" side="top" align="start" width="var(--menu-wide)"
     trigger={<Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName} disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>}
     contentProps={{'data-chat-mode-list':true}}
     items={visibleChoices.map(choice=>({label:<PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>,disabled:disabled||choice.fixed,

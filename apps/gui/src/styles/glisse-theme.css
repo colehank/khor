@@ -74,14 +74,18 @@
    The original controllers retain focus, dismissal and collision semantics. */
 .anchored-menu{width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:var(--menu-available-width,calc(100vw - 2 * var(--menu-edge)));transform-origin:var(--radix-dropdown-menu-content-transform-origin)}
 [data-menu-source-open=true]{background-color:var(--fill)}
+[data-menu-source-covered=true]{opacity:0}
 /* A backdrop-filter creates a stacking context. Lift the active local group
    with its SDK menu so later toolbar glass cannot cover the menu's rows. */
 .khor-glisse-menu:not([data-menu-retired]):has(>.lg-menu-card:is([data-phase=open],[data-phase=leaving])),.lg-glass:has(>.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-band]:has(.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
-.khor-glisse-menu>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto;width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:min(var(--menu-width),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
-.khor-glisse-menu[data-menu-side=top]>.lg-menu-card{top:auto;bottom:var(--menu-sdk-up,0)}
+.khor-glisse-menu>.lg-menu-card{width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:min(var(--menu-width),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+/* A current-value selector keeps the SDK's native in-place top/bottom and
+   held edge. Only action menus opt into the adjacent offsets. */
+.khor-glisse-menu:not([data-menu-presentation=selection])>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto}
+.khor-glisse-menu:not([data-menu-presentation=selection])[data-menu-side=top]>.lg-menu-card{top:auto;bottom:var(--menu-sdk-up,0)}
 .khor-glisse-menu>.lg-menu-card>.lg-menu-content{max-height:var(--menu-available-height,60dvh);overflow-y:auto;overscroll-behavior:contain}
 /* Menus use the existing denser semantic tint: content underneath must not be
    confused with a menu label. Floating control glass keeps its balanced tint. */

@@ -73,6 +73,7 @@ type Props={
   trigger:ReactElement;items:ActionMenuEntry[];label:string;
   open?:boolean;onOpenChange?:(open:boolean)=>void;
   align?:'start'|'end';side?:'top'|'bottom';width?:string;
+  presentation?:'adjacent'|'selection';
   contentProps?:HTMLAttributes<HTMLDivElement>&Record<`data-${string}`,unknown>;
   contentRef?:React.Ref<HTMLDivElement>;
   onCloseAutoFocus?:(event:Event)=>void;
@@ -83,7 +84,7 @@ type Props={
 /** Keep the real business trigger (and its ref) in its original group. A
  * source-sized SDK anchor lives in the owning overlay layer, so Sidebar
  * clipping and quiet composer buttons can share the actual SDK Menu. */
-export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,align,side,width,contentProps,contentRef,onCloseAutoFocus,onInteractOutside,footer}:Props){
+export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,align,side,width,presentation='adjacent',contentProps,contentRef,onCloseAutoFocus,onInteractOutside,footer}:Props){
   const [local,setLocal]=useState(false),open=controlled??local,[present,setPresent]=useState(open);
   const source=useRef<HTMLElement|null>(null),card=useRef<HTMLDivElement|null>(null),host=useRef<HTMLDivElement|null>(null);
   const [element,setElement]=useState<HTMLDivElement|null>(null),[surface,setSurface]=useState<HTMLDivElement|null>(null),[page,setPage]=useState<ActionMenuEntry[][]>([]);
@@ -93,6 +94,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
   const container=useOverlayPortalContainer();
   const measured=useMemo(()=>({current:surface}),[surface]);
+  const selection=presentation==='selection'&&!page.length&&!footer&&items.some(item=>item!=='separator'&&item.checked&&item.role==='menuitemradio'&&!item.disabled)&&!items.some(item=>item!=='separator'&&(item.items||item.keepOpen));
   const {placement,refresh}=useMenuPlacement(source,open,align,side,measured);
   const back=()=>{restoreFocus.current=parentFocus.current.pop()??null;setPage(old=>old.slice(0,-1));};
   const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,back:true,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;
@@ -161,7 +163,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const attach=useCallback((node:HTMLElement|null)=>{source.current=node;assignRef(original.ref,node);},[original.ref]);
   const sourceTrigger=cloneElement(trigger as ReactElement<TriggerProps>,{
     ref:attach,'aria-haspopup':'menu','aria-expanded':open,
-    ...{'data-menu-source-open':open||undefined},
+    ...{'data-menu-source-open':open||undefined,'data-menu-source-covered':open&&selection||undefined},
     onPointerDown:event=>{original.onPointerDown?.(event);pointerOpen.current=latest.current.open;},
     onClick:event=>{original.onClick?.(event);if(!event.defaultPrevented&&!original.disabled){change(!(pointerOpen.current??latest.current.open));pointerOpen.current=null;}},
     onKeyDown:event=>{original.onKeyDown?.(event);if(!event.defaultPrevented&&(event.key==='ArrowDown'||event.key==='ArrowUp')){event.preventDefault();change(true);}},
@@ -176,6 +178,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   return <>{sourceTrigger}{present&&at&&createPortal(<Menu ref={bind} aria-label={label}
     data-khor-glisse data-glisse-component="menu" data-sdk-menu-anchor
     data-menu-side={placement.side}
+    data-menu-presentation={selection?'selection':undefined}
     className="khor-glisse-menu" align={placement.align==='start'?'start':'end'}
     style={{position:'fixed',left:at.left,top:at.top,width:at.width,height:at.height,...placement.style,...(width?{'--menu-width':width}:{}),direction:source.current?getComputedStyle(source.current).direction:undefined} as CSSProperties}
     icon={original.icon??null}
