@@ -15,7 +15,7 @@ export type AcpTool = {
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
-export type AcpResource = {who:"resource";author?:"user"|"agent"|"thought";kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
+export type AcpResource = {who:"resource";author?:"user"|"agent"|"thought";messageId?:string;kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
 export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
 
@@ -185,7 +185,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     if(!text){
       const c=!Array.isArray(u.content)?u.content:null;
       if(!c||c.type==='text')return false;
-      out.push(contentResource(c,who));
+      out.push({...contentResource(c,who),...(typeof u.messageId==='string'?{messageId:u.messageId}:{})});
       if(c.resource?.text)out.push({who,text:c.resource.text});
       return true;
     }

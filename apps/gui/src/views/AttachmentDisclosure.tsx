@@ -48,12 +48,12 @@ function moveAttachmentCovers(button: HTMLElement, details: HTMLElement, opening
 }
 
 /** One attachment pile and disclosure for drafts and sent messages. */
-export function AttachmentDisclosure({kind,count,covers,failed=false,regions,children}:{
- kind:'composer'|'message';count:number;covers:AttachmentCoverData[];failed?:boolean;
+export function AttachmentDisclosure({kind,count,covers,failed=false,regions,children,onSingleOpen}:{
+ kind:'composer'|'message';count:number;covers:AttachmentCoverData[];failed?:boolean;onSingleOpen?:()=>void;
  regions?:()=>Array<HTMLElement|null>;children:ReactNode|((close:()=>void)=>ReactNode);
 }){
  const [open,setOpen]=useState<boolean|null>(null),[retained,setRetained]=useState(false);
- const composer=kind==='composer';
+ const composer=kind==='composer',direct=count===1&&onSingleOpen!==undefined;
  const trigger=useRef<HTMLButtonElement>(null),details=useRef<HTMLDivElement>(null),id=useId();
  const focusDetails=useRef(false);
  useMenuOwner(open===true,trigger,()=>setOpen(false));
@@ -96,7 +96,7 @@ export function AttachmentDisclosure({kind,count,covers,failed=false,regions,chi
   return()=>{live=false;stop();};
  },[composer,open]);
  useLayoutEffect(()=>{if(open!==null&&(composer||!open)&&trigger.current&&details.current)moveAttachmentCovers(trigger.current,details.current,open);},[composer,open]);
- useEffect(()=>{if(count===0)setOpen(null);},[count]);
+ useEffect(()=>{if(count===0||direct)setOpen(null);},[count,direct]);
  if(!count)return null;
  const name=covers[0]?.name??'附件',label=count===1?`附件：${name}`:`${count} 个附件`;
  const disclosure=<GlassSurface bare={!open&&!retained} ref={details} id={id} role="region" aria-label="附件详情" data-attachment-details
@@ -109,9 +109,9 @@ export function AttachmentDisclosure({kind,count,covers,failed=false,regions,chi
   <button ref={trigger} type="button" data-attachment-preview data-composer-attachment-preview={composer||undefined}
    data-composer-attachment-count={composer?count:undefined} data-message-attachment-preview={!composer||undefined}
    data-attachment-count={count} data-attachment-failed={failed||undefined} aria-label={failed?`${label}，发送失败`:label}
-   aria-controls={id} aria-expanded={open===true}
+   aria-controls={direct?undefined:id} aria-expanded={direct?undefined:open===true}
    onMouseDown={event=>{const field=document.activeElement;if(field?.matches('[data-composer-text]')&&field.closest('[data-chat-box]')===event.currentTarget.closest('[data-chat-box]'))event.preventDefault();}}
-   onClick={event=>{focusDetails.current=!composer&&event.detail===0;setOpen(current=>!current);}}
+   onClick={event=>{if(count===1&&onSingleOpen){onSingleOpen();return;}focusDetails.current=!composer&&event.detail===0;setOpen(current=>!current);}}
    onKeyDown={event=>{if(event.key==='Escape'&&open){event.stopPropagation();setOpen(false);}}}
    className="absolute -top-in left-row z-20 flex h-glass-btn max-w-[min(70%,20ch)] items-center gap-in rounded-md text-callout focus-visible:outline-2 focus-visible:outline-ring">
    <span aria-hidden="true" data-attachment-chip data-stacked={count>1||undefined}>{covers.map(({key,...item})=><AttachmentCover key={key} {...item} stacked/>)}</span>

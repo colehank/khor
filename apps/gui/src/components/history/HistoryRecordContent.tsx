@@ -1,3 +1,4 @@
+import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {useHistoryForeground} from '@/hooks/use-history-foreground';
 import {HistoricalTool} from './HistoricalTool';
 import {HistoricalToolGroup} from './HistoricalToolGroup';
@@ -72,9 +73,10 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,m
  if(empty)return null;
  const represented=new Set(items?.flatMap(item=>item.who==='tool'&&existingTools.has(item.id)&&item.sourceTool?[toolPositionKey(item.sourceTool.summary.group.position)]:[])??[]);
  const displayed=items?.filter(item=>item.who!=='tool'||!existingTools.has(item.id)&&(!item.sourceTool||!represented.has(toolPositionKey(item.sourceTool.summary.group.position))));
+ const attachments=messageAttachments(displayed??[],reference.item===null);
  const content=!!displayed?.length || !!error;
  const activity=groupAgentActivity(displayed??[]);
- const render=(item:HistoryItem)=>item.who==='tool'?<HistoricalTool key={item.historyKey} id={id} binding={binding} tool={item} references={item.sourceRecords??[reference]} open={expanded.has(item.id)} onOpenChange={shown=>setExpanded(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={onOpenFile} exporter={exporter}/>:item.who==='sys'?<SessionStatusLine key={item.historyKey} text={item.text} severity={item.severity}/>:item.who==='user'?<UserChatMessage key={item.historyKey} text={item.text} machine={machine} shown={shown} atMs={item.atMs} onOpenFile={onOpenFile}/>:<AgentContent key={item.historyKey} item={item} streaming={false} active={false} onOpenFile={onOpenFile} open={false} onOpenChange={()=>{}}/>;
+ const render=(item:HistoryItem,index:number)=>attachments.groups.has(index)?<UserChatMessage key={item.historyKey} text={messageAttachmentText(displayed!,attachments.groups.get(index)!)} resources={attachments.groups.get(index)!.resources} machine={machine} shown={shown} atMs={item.atMs} onOpenFile={onOpenFile}/>:item.who==='tool'?<HistoricalTool key={item.historyKey} id={id} binding={binding} tool={item} references={item.sourceRecords??[reference]} open={expanded.has(item.id)} onOpenChange={shown=>setExpanded(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={onOpenFile} exporter={exporter}/>:item.who==='sys'?<SessionStatusLine key={item.historyKey} text={item.text} severity={item.severity}/>:item.who==='user'?<UserChatMessage key={item.historyKey} text={item.text} machine={machine} shown={shown} atMs={item.atMs} onOpenFile={onOpenFile}/>:<AgentContent key={item.historyKey} item={item} streaming={false} active={false} onOpenFile={onOpenFile} open={false} onOpenChange={()=>{}}/>;
 
  // An unresolved record can be bookkeeping with no public output. Only
  // reserve a height that this actual record has already occupied.
@@ -86,9 +88,10 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,m
     : error!=='partial' && exporter.available && <Button size="sm" variant="ghost" disabled={exporter.busy} onClick={()=>exporter.run(reference)}>{gui.history_export}</Button>}
   </p>}
   {displayed?.map((item,index)=>{
-   if(item.who!=='tool')return render(item);
+   const owner=attachments.owner.get(index);if(owner!==undefined&&owner!==index)return null;
+   if(item.who!=='tool')return render(item,index);
    const group=activity.groups.get(index);if(!group)return null;
-   return <HistoricalToolGroup key={item.historyKey} id={id} binding={binding} tools={group.indices.flatMap(i=>{const tool=displayed[i];return tool.who==='tool'?[tool]:[]})} open={groupOpen.has(index)} onOpenChange={shown=>setGroupOpen(previous=>{const next=new Set(previous);if(shown)next.add(index);else next.delete(index);return next})} onOpenFile={onOpenFile} openTools={expanded} exporter={exporter}>{group.indices.map(i=>render(displayed[i]))}</HistoricalToolGroup>;
+   return <HistoricalToolGroup key={item.historyKey} id={id} binding={binding} tools={group.indices.flatMap(i=>{const tool=displayed[i];return tool.who==='tool'?[tool]:[]})} open={groupOpen.has(index)} onOpenChange={shown=>setGroupOpen(previous=>{const next=new Set(previous);if(shown)next.add(index);else next.delete(index);return next})} onOpenFile={onOpenFile} openTools={expanded} exporter={exporter}>{group.indices.map(i=>render(displayed[i],i))}</HistoricalToolGroup>;
   })}
  </div>;
 }

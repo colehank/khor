@@ -1,3 +1,4 @@
+import {attachmentName} from '@/lib/message-attachments';
 import {Bubble,BubbleContent} from '@/components/ui/ai/bubble';
 import {ImagePreview} from '@/components/ImagePreview';
 import {useEffect,useMemo,useRef,useState} from 'react';
@@ -17,7 +18,6 @@ export function AgentResource({item,onOpenFile}:{item:AcpResource;onOpenFile:(pa
  </div>:<div data-chat-resource-author={item.author??'agent'}>{content}</div>;
 }
 function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:string)=>void}){
- const narrow=useWindowNarrow();
  const kind=inlineMediaKind(item);
  const source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
  const [open,setOpen]=useState(false),[failed,setFailed]=useState(false),[decodedSource,setDecodedSource]=useState<string|null>(null);
@@ -33,10 +33,7 @@ function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:st
   <button type="button" data-chat-media-preview aria-label={`查看图片：${name}`} disabled={failed} className="relative grid aspect-[4/3] w-full max-w-sm place-items-center overflow-hidden rounded-md bg-fill" onClick={()=>setOpen(true)}>
    {failed?<span role="status" className="text-caption text-muted-foreground">附件无法打开</span>:
     <img data-chat-image loading="lazy" className={`absolute inset-0 h-full w-full rounded-md object-contain transition-opacity duration-150 motion-reduce:transition-none ${decodedSource===source?'opacity-100':'opacity-0'}`} alt={name} src={source} onLoad={()=>setDecodedSource(source)} onError={()=>setFailed(true)}/>}</button>
-  <Dialog open={open} onOpenChange={setOpen}><TaskOverlay data-image-resource-preview data-image-lightbox className="image-preview-dialog" purpose="preview" presentation={narrow?'fullscreen':'modal'} initialHeight="fit" maxHeight="large"><DialogHeader><DialogTitle className="min-w-0 truncate">{name}</DialogTitle></DialogHeader>
-   <DialogBody className="image-preview-body overflow-hidden"><ImagePreview source={source} name={name} fit={!narrow} onStaged={()=>setOpen(false)} viewerActions={{close:()=>setOpen(false)}}/></DialogBody>
-
-  </TaskOverlay></Dialog>
+  <ResourcePreview item={item} open={open} onOpenChange={setOpen} onOpenFile={onOpenFile}/>
  </>;
  return <div data-chat-resource className="rounded-md bg-fill px-row py-in text-callout">
   <span>{name}</span>{saveButton}{saveError&&<p role="alert" className="text-caption text-destructive">{saveError}</p>}{failed&&<p role="status" className="text-caption text-muted-foreground">附件无法打开</p>}
@@ -44,4 +41,18 @@ function ResourceContent({item,onOpenFile}:{item:AcpResource;onOpenFile:(path:st
     const url=item.uri!;assertPageUrl(url);if(linkIntent(event)==='system')void openSystemUrl(url).catch(()=>setFailed(true));else if(home?.openPage)home.openPage(url);else void openSystemUrl(url).catch(()=>setFailed(true));
   }}>打开链接</Button>:<p className="text-caption text-muted-foreground">{item.data?'此媒体暂无法预览':'源内容不可用'}</p>}
  </div>;
+}
+
+
+/** Sent ACP/native attachments use the same viewer as standalone media. */
+export function ResourcePreview({item,open,onOpenChange,onOpenFile}:{item:AcpResource;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void}){
+ const narrow=useWindowNarrow(),kind=inlineMediaKind(item),source=useMemo(()=>inlineMediaSource(item),[item.kind,item.mime,item.data]);
+ const name=attachmentName(item),image=kind==='image'&&!!source;
+ return <Dialog open={open} onOpenChange={onOpenChange}><TaskOverlay data-image-resource-preview={image||undefined} data-image-lightbox={image||undefined}
+  className={image?'image-preview-dialog':undefined} purpose="preview" presentation={image?(narrow?'fullscreen':'modal'):undefined} initialHeight="fit" maxHeight="large">
+  <DialogHeader><DialogTitle className="min-w-0 truncate">{name}</DialogTitle></DialogHeader>
+  <DialogBody className={image?'image-preview-body overflow-hidden':undefined}>
+   {image?<ImagePreview source={source!} name={name} fit={!narrow} onStaged={()=>onOpenChange(false)} viewerActions={{close:()=>onOpenChange(false)}}/>:<ResourceContent item={item} onOpenFile={onOpenFile}/>}
+  </DialogBody>
+ </TaskOverlay></Dialog>;
 }

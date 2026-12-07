@@ -1,3 +1,7 @@
+import type {AcpResource} from '@/lib/acp-view';
+import {attachmentName} from '@/lib/message-attachments';
+import {inlineMediaKind,inlineMediaSource} from '@/lib/chat-media';
+import {ResourcePreview} from '@/components/ai-elements/resource';
 import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-input';
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
@@ -179,13 +183,27 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
 }
 
 /** Sent files keep the same disclosure without draft mutation controls. */
-export function SentAttachments({paths,machine,shown,onOpen}:{paths:string[];machine:string;shown:string;onOpen:(path:string)=>void}){
- return <AttachmentDisclosure kind="message" count={paths.length} covers={paths.slice(0,3).map((path,index)=>({key:`${index}:${path}`,name:shownName(path)}))}
-  regions={()=>[document.querySelector<HTMLElement>('[data-file-preview]')]}>
-  <ul data-message-attachment-list data-attachment-disclosure-list aria-label="已发送附件">
-   {paths.map((path,index)=><li key={`${index}:${path}`} data-attachment-row><FileCard embedded machine={machine} shown={shown} path={path} onOpen={()=>onOpen(path)}/></li>)}
-  </ul>
- </AttachmentDisclosure>;
+export function SentAttachments({paths,machine,shown,onOpen,resources=[]}:{paths:string[];resources?:readonly AcpResource[];machine:string;shown:string;onOpen:(path:string)=>void}){
+ const [looking,setLooking]=useState<number|null>(null),[previewOpen,setPreviewOpen]=useState(false);
+ const openResource=(index:number)=>{setLooking(index);setPreviewOpen(true)};
+ const covers=[...paths.map((path,index)=>({key:`path:${index}`,name:shownName(path)})),
+  ...resources.map((item,index)=>({key:`resource:${index}`,name:attachmentName(item),thumb:inlineMediaKind(item)==='image'?inlineMediaSource(item):null}))];
+ const openSingle=()=>paths.length?onOpen(paths[0]):openResource(0);
+ return <>
+  <AttachmentDisclosure kind="message" count={covers.length} covers={covers.slice(0,3)} onSingleOpen={openSingle}
+   regions={()=>[document.querySelector<HTMLElement>('[data-file-preview],[data-image-resource-preview]')]}>
+   <ul data-message-attachment-list data-attachment-disclosure-list aria-label="已发送附件">
+    {paths.map((path,index)=><li key={`path:${index}`} data-attachment-row><FileCard embedded machine={machine} shown={shown} path={path} onOpen={()=>onOpen(path)}/></li>)}
+    {resources.map((item,index)=><li key={`resource:${index}`} data-attachment-row>
+     <button type="button" data-message-resource={index} onClick={()=>openResource(index)} className="flex w-full min-w-0 items-center gap-row rounded-md px-in py-in text-left">
+      <AttachmentCover name={attachmentName(item)} thumb={inlineMediaKind(item)==='image'?inlineMediaSource(item):null}/>
+      <span className="min-w-0 truncate text-body font-label">{attachmentName(item)}</span>
+     </button>
+    </li>)}
+   </ul>
+  </AttachmentDisclosure>
+  {looking!==null&&resources[looking]&&<ResourcePreview item={resources[looking]} open={previewOpen} onOpenChange={setPreviewOpen} onOpenFile={onOpen}/>}
+ </>;
 }
 
 /**

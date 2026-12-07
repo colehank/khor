@@ -1000,3 +1000,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 `LAB_CHECKS=image-annotation node dev/lab/check-app.mjs`：真实 App 的宽屏预览 Modal／窄屏全屏看图、标题旁／右下角的图标操作、预览保存的原始字节、宽屏编辑 Modal／窄屏不增加弹层的原位编辑、未修改时直接取消、官方26种工具入口、单一取消/完成动作与独立下载、属性提交、撤销/重做、双指缩放、导出、草稿附件重开、原图保持、会话草稿和显式发送，以及工作区到 Khor 会话的交接。它是开发迭代的定向检查，不要求每次运行完整 UI/原生矩阵。
 
 `LAB_CHECKS=annotation-transfer node dev/lab/check-app.mjs` 定向检查加入草稿后的预览关闭、自动回到接收会话、原图的干净入口、独立标注副本和会话文件底栏收起。
+
+
+`MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui` 使用正式UserChatMessage、AgentTranscript、附件入口和资源查看器，隔离API夹具，在1200／390宽度验证单个资源和路径直接预览、多个及混合附件先展开、ACP文字与图片共用消息、关闭与页面错误。现有unit中的 `node scripts/check-message-authors.mjs` 同时验证消息ID、完整源记录及不跨消息／缺失片段合并。开发只运行相关检查；不替代原生文件选择器、Safari和完整发布矩阵。

@@ -1,3 +1,4 @@
+import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
@@ -1675,6 +1676,7 @@ export function ChatView({
     const ref=toolReferences(item).at(-1),sourceTool=(ref&&toolIndex.get(toolPositionKey(toolPosition(ref))))??patched.sourceTool;
     return sourceTool?{...patched,sourceTool,title:sourceTool.summary.title,kind:sourceTool.summary.kind,status:sourceTool.summary.status}:patched;
   }),[rawItems,toolIndex,recordTools.patches]);
+  const attachments=useMemo(()=>messageAttachments(items),[items]);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
   const previousActivityRows=useRef<{epoch:number;rows:HistoryIdentity[]}>({epoch:historyEpoch,rows:[]});
   const activityRows=useMemo(()=>retainHistoryIdentity(
@@ -1733,7 +1735,7 @@ export function ChatView({
     for (const [i, records] of recordSlots.entries()) {
       for (const reference of records) rows.push({ i, key: `${historyEpoch}:record:${recordToolKey(reference)}`, reference });
       if (i === items.length) break;
-      const first = completed.owner.get(i) ?? activity.owner.get(i);
+      const first = completed.owner.get(i) ?? activity.owner.get(i) ?? attachments.owner.get(i);
       if (first !== undefined && first !== i) continue;
       const item = items[i];
       const key = !completed.groups.has(i)&&activityRowKeys.has(i)?activityRowKeys.get(i)!
@@ -1741,11 +1743,11 @@ export function ChatView({
       rows.push({ i, key: `${historyEpoch}:${key}` });
     }
     return rows;
-  }, [items, activity, activityRowKeys, completed, recordSlots, historyEpoch, paint.past.length]);
+  }, [items, activity, activityRowKeys, completed, attachments, recordSlots, historyEpoch, paint.past.length]);
   const readingRows = useMemo(() => timeline.map(row => row.reference
     ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
   const rowFacts=useMemo(()=>timeline.map(row=>{
-    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??[row.i];
+    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i];
     const records=row.reference?[row.reference]:indices.flatMap(index=>{
       const item=items[index];return [...(item?.historyRecords?.flatMap(part=>part.record?[part.record]:[])??[]),
         ...(item?.message?[{start:item.message.from,end:item.message.range.block_end}]:[])];
@@ -1753,14 +1755,14 @@ export function ChatView({
     return {'data-history-row':'','data-history-entry':row.reference?`${row.reference.start}:${row.reference.item??0}`:items[row.i]?.historyEntries?.[0],
       'data-history-start':records.length?Math.min(...records.map(record=>record.start)):undefined,
       'data-history-end':records.length?Math.max(...records.map(record=>record.end)):undefined};
-  }),[timeline,completed,activity,items]);
+  }),[timeline,completed,activity,attachments,items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
-    ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
+    ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? attachments.owner.get(searchItem) ?? searchItem)) : -1;
   const turnItem = turnArrival ? items.findIndex(item => item.historyEntries?.includes(turnArrival.location.entry)) : -1;
   const turnIndex = turnArrival ? timeline.findIndex(row => row.reference
     ? turnItem < 0 && turnUsesRecord(turnArrival.location.entry, row.reference)
-    : row.i === turnItem) : -1;
+    : row.i === (attachments.owner.get(turnItem)??turnItem)) : -1;
   const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
   const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
     retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
@@ -1883,10 +1885,12 @@ export function ChatView({
       kind:patch.kind&&patch.kind!=='other'?patch.kind:original.kind,
       raw:patch.raw===undefined?original.raw:patch.raw,
       where:patch.where?.length?patch.where:original.where}:original;
-    const content = item.who === "user" ? (
-      <UserChatMessage key={item.displayKey??item.historyKey??index} text={fullText??item.text} machine={home??""} shown={home??""}
-        atMs={item.atMs} onOpenFile={openFile} contentRef={index===turnItem?setTurnBubble:undefined}
-        flash={index===turnItem&&turnArrival?.phase==='flash'}/>
+    const attached=attachments.groups.get(index);
+    const userTurn=index===turnItem||!!attached?.indices.includes(turnItem);
+    const content = item.who === "user" || attached ? (
+      <UserChatMessage key={item.displayKey??item.historyKey??index} text={attached?messageAttachmentText(items,attached,fullText===undefined?undefined:{index,text:fullText}):item.who==='user'?fullText??item.text:''} resources={attached?.resources} machine={home??""} shown={home??""}
+        atMs={item.atMs} onOpenFile={openFile} contentRef={userTurn?setTurnBubble:undefined}
+        flash={userTurn&&turnArrival?.phase==='flash'}/>
     ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
       item.who==='tool'&&item.deferred&&sourceBinding?<HistoricalTool key={item.displayKey??item.historyKey??item.id} active={inTurn} id={id} binding={sourceBinding} tool={item}
         references={item.historyRecords?toolReferences(item):[]} open={open.has(item.id)} onOpenChange={shown=>setOpen(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={openFile} exporter={historyExport}/>:

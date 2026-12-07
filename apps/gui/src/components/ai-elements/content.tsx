@@ -1,3 +1,5 @@
+import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
+import {UserChatMessage} from '@/views/UserChatMessage';
 import {AgentResource} from './resource';
 import {publicToolMedia} from '@/lib/chat-media';
 import {gui} from '@/gen/catalog';
@@ -21,6 +23,7 @@ export function AgentContent({ item, streaming, process = false, active = true, 
   item: AcpItem; streaming: boolean; process?: boolean; active?: boolean; latestReply?: boolean; open: boolean; atMs?: number | null;
   onOpenChange: (open: boolean) => void; onOpenFile: (path: string) => void;
 }) {
+  if(item.who==='user'||item.who==='resource'&&item.author==='user')return <UserChatMessage text={item.who==='user'?item.text:''} resources={item.who==='resource'?[item]:[]} machine="" shown="" atMs={atMs} onOpenFile={onOpenFile}/>;
   if(item.who==='plan')return <AgentPlan entries={item.entries}/>;
   if (item.who === 'compaction') {
     const labels = new Map([
@@ -84,6 +87,7 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
   latestReply?: boolean; separateReply?: boolean; onOpenFile: (path: string) => void;
 }) {
   const { items, plan } = useMemo(() => projectAcp(updates), [updates]);
+  const attachments=useMemo(()=>messageAttachments(items),[items]);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
   const {process, latest} = useMemo(() => agentReplies(items, busy || separateReply), [items, busy, separateReply]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -100,7 +104,7 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
   });
   const work = completed && !busy && !retainedTools ? completedTurnProcess(items) : undefined;
   const expandedWork = workOpen ?? open.size > 0;
-  const renderItem = (item: AcpItem, index: number) => <AgentContent
+  const renderItem = (item: AcpItem, index: number) => attachments.groups.has(index)?<UserChatMessage key={`user:${index}`} text={messageAttachmentText(items,attachments.groups.get(index)!)} resources={attachments.groups.get(index)!.resources} machine="" shown="" onOpenFile={onOpenFile}/>:<AgentContent
     key={item.who === "tool" ? `tool:${item.id}` : `${item.who}:${index}`} item={item}
     streaming={busy && index === items.length - 1} process={process.has(item)} active={busy}
     atMs={item === latest ? completedAt : undefined} latestReply={latestReply && item === latest}
@@ -117,6 +121,7 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
   return <>
     <AgentPlan entries={plan} />
     {items.map((item, index) => {
+      const owner=attachments.owner.get(index);if(owner!==undefined&&owner!==index)return null;
       if (work && index >= work.first && index < work.final) {
         if (index !== work.first) return null;
         return <Fragment key="completed-work"><CompletedTurnActivity elapsed={turnElapsed(startedAt,completedAt)} open={expandedWork} onOpenChange={setWorkOpen}>

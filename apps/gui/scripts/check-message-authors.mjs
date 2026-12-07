@@ -1,3 +1,4 @@
+import {messageAttachments,messageAttachmentText} from '../src/lib/message-attachments.ts';
 import assert from 'node:assert/strict';
 import {publicToolMedia} from '../src/lib/chat-media.ts';
 import {applyAcpUpdate,agentReplies,groupAgentActivity} from '../src/lib/acp-view.ts';
@@ -21,3 +22,25 @@ assert(!replies.process.has(reply),'A previous answer is not folded into the nex
 console.log('Message author checks passed: user, agent, tool, audience, echo and image-only turn boundaries');
 
 assert.equal(publicToolMedia({media:[{who:'resource',kind:'image',name:'result',audience:['user']},{who:'resource',kind:'image',name:'internal',audience:['assistant']},{who:'resource',kind:'image',name:'legacy-result'}]}).length,2,'Public and legacy result images remain visible while assistant-only previews stay internal');
+
+const message=[];
+applyAcpUpdate(message,{sessionUpdate:'user_message_chunk',messageId:'prompt-a',content:{type:'text',text:'Look at this image'}});
+applyAcpUpdate(message,{sessionUpdate:'user_message_chunk',messageId:'prompt-a',content:image});
+assert.equal(message[1].messageId,'prompt-a','Image chunks retain their explicit message identity');
+const grouped=messageAttachments(message);
+assert.deepEqual(grouped.groups.get(0).indices,[0,1]);
+assert.equal(messageAttachmentText(message,grouped.groups.get(0)),'Look at this image');
+assert.equal(grouped.groups.get(0).resources[0].data,image.data);
+const record={start:100,end:200,missing_start:false,missing_end:false};
+const recorded=message.map(({messageId,...item})=>({...item,historyRecords:[{record}]}));
+assert.deepEqual(messageAttachments(recorded).groups.get(0).indices,[0,1],'One complete native source record identifies message parts');
+const separate=message.map((item,index)=>({...item,messageId:'prompt-'+index}));
+assert.deepEqual([...messageAttachments(separate,true).groups.keys()],[1],'Different explicit message IDs remain separate even inside a record');
+const unqualified=message.map(({messageId,...item})=>item);
+assert.deepEqual([...messageAttachments(unqualified).groups.keys()],[1],'Adjacent user content without source identity is not guessed');
+assert.deepEqual(messageAttachments(unqualified,true).groups.get(0).indices,[0,1],'A verified hydrated record groups its text and image');
+assert.deepEqual([...messageAttachments(recorded.map(item=>({...item,historyRecords:[{record:{...record,missing_start:true}}]}))).groups.keys()],[1],'Partial raw slices do not invent message ownership');
+const boundary=[message[0],{...message[1],messageId:undefined},{...message[0],messageId:'prompt-b'}];
+assert.deepEqual(messageAttachments(boundary,true).groups.get(0).indices,[0,1],'An unlabelled attachment cannot bridge different prompts');
+assert.equal(messageAttachments([message[0],{who:'agent',text:'reply'},message[1]],true).owner.get(2),2,'An agent response stops the user message group');
+console.log('Message attachment checks passed: ACP identity, native record scope, boundaries, missing identity and retained resource bytes');
