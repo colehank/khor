@@ -3165,6 +3165,15 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 
 /* The tab itself follows the mouse; only neighbouring slots travel. */
 [data-tab-dragging=true]{position:relative;z-index:5;cursor:grabbing;will-change:transform}
+/* Reorder only paints transforms while a grip owns the pointer. The
+   existing rows/stores retain layout and persistence; neighbours animate
+   into each vacated slot without a permanent rendering loop. */
+[data-list-reorder-item]{transition:box-shadow var(--dur-120) var(--ease-out),scale var(--dur-120) var(--ease-out)}
+[data-list-reorder-item][data-reorder-active=true],[data-tab-dragging=true]{
+ position:relative;z-index:5;cursor:grabbing;will-change:transform;
+ background:var(--popover);box-shadow:var(--shadow-float);border-radius:var(--radius-md);scale:1.015;
+}
+@media(prefers-reduced-motion:reduce){[data-list-reorder-item]{transition:none}[data-list-reorder-item][data-reorder-active=true],[data-tab-dragging=true]{scale:1}}
 [data-tab-reordering=true],[data-tab-reordering=true] *{cursor:grabbing!important;user-select:none!important}
 
 /* A transparent window retains one quiet edge independently of its tint.

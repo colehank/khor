@@ -37,7 +37,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const inventory=()=>more.locator('[data-more-open]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-more-open')));
     const navigation=page.locator('[data-settings-navigation]:visible');
     await navigation.waitFor();
-    if(mobile)assert.equal(await navigation.locator('[data-on="true"]').count(),1,'The phone navigation remembers the current category');
+    if(mobile)assert.equal(await navigation.locator('[data-on="true"]').count(),0,'The phone root has neutral category entries');
     if(mobile)await page.screenshot({path:path.join(report,`settings-navigation-${engine}-mobile.png`),animations:'disabled'});
     assert.equal(await navigation.locator('[data-more-open]').count(),8,'More has the exact grouped destinations without a separate Terminal or Notifications entry');
     assert.equal(await more.locator('[data-more-open="me"]').count(),0,'My Khor belongs only to the overflow chooser');
@@ -66,14 +66,14 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
       assert.equal(await page.locator('[data-more-close]:visible').count(),0,'More has no redundant close button');
       assert.equal(await page.locator('[data-main] [data-page-title]').count(),0,'The selected sidebar row identifies the page without an empty title');
       assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Settings own their Toolbar without a duplicate Region head');
-      assert.equal(await page.locator('[data-main] [data-settings-toolbar].lg-toolbar:visible').count(),1,'The selected settings category has one SDK Toolbar');
+      assert.equal(await page.locator('[data-main] [data-settings-window-head]:visible').count(),0,'The desktop category does not repeat the Sidebar title');
       await page.locator('[data-landing="devices"]:visible').click();
     }
     await page.waitForFunction(()=>!document.querySelector('[data-more-page="workspace"]')?.getClientRects().length);
     await open();
     if(mobile) {
       await navigation.waitFor();
-      assert.equal(await navigation.locator('[data-on="true"]').count(),1,'A narrow navigation list remembers the current category');
+      assert.equal(await navigation.locator('[data-on="true"]').count(),0,'A narrow navigation list navigates without preselection');
       await navigation.locator('[data-more-open="workspace"]').click();
     }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
@@ -181,14 +181,16 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await termAuto.getAttribute('aria-checked'),'true');
     assert.equal(await page.locator('[data-term-size-number]').count(),0,'System terminal size has no custom input or slider');
     await termAuto.click();
-    await page.locator('[data-term-size-number]').fill('18');
-    await page.locator('[data-term-size-number]').blur();
+    const sizeSlider=page.locator('[data-setting-row-name="term-size"]').getByRole('slider');
+    await sizeSlider.focus();await sizeSlider.press('Home');for(let step=0;step<8;step++)await sizeSlider.press('ArrowRight');
+    assert.equal(await page.locator('[data-term-size-number]').count(),0,'One slider and one readout replace the number box');
+    assert.equal(await page.locator('[data-term-size-value]').innerText(),'18');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-setting-row-name="term-size"]').scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(report,`settings-terminal-size-${engine}-${mobile?'mobile':'desktop'}.png`)});
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-number]').count(),0);
+    await termAuto.click();assert.equal(await page.locator('[data-term-size-value]').count(),0);
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===14);
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-number]').inputValue(),'18','System mode retains custom terminal points');
+    await termAuto.click();assert.equal(await page.locator('[data-term-size-value]').innerText(),'18','System mode retains custom terminal points');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-term-cursor-color]').fill('#aabbcc');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.theme.cursor==='#aabbcc');
@@ -238,7 +240,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
 
     // The actual application entry shares the editor used by the terminal panel.
     await page.locator('[data-setting-row-name="term-key-row"]').click();
-    const keyEditor=page.locator('[data-more-page="session"]');await keyEditor.waitFor();await keyEditor.locator('[data-key-row-add]').click();
+    const keyEditor=page.locator('[data-more-page="session"]');await keyEditor.waitFor();await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').click();
     assert.equal(await page.locator('[data-key-entry-save]:visible').isDisabled(),true);
     assert.equal(await keyEditor.locator('[data-key-entry-name]').evaluate(el=>document.activeElement===el),false);
     await pickPopup(keyEditor.locator('[data-setting-select="key-entry-base"]'),'KeyC');
@@ -282,7 +284,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
       // Mobile cold start intentionally restores the landing, not a pushed page.
       await open();
       await navigation.waitFor();
-      assert.equal(await navigation.locator('[data-on="true"]').count(),1,'A narrow navigation list remembers the current category');
+      assert.equal(await navigation.locator('[data-on="true"]').count(),0,'A narrow navigation list navigates without preselection');
       await navigation.locator('[data-more-open="workspace"]').click();
     }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();

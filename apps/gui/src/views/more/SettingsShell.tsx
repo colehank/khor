@@ -17,13 +17,15 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
   navigateRef:RefObject<((page:MorePage)=>void)|null>;
 }) {
   const [seat,setSeat]=useState<HTMLDivElement|null>(null);
+  const [headerVisible,setHeaderVisible]=useState(true);
   const narrow=useNarrow(),[categories,setCategories]=useState(true);
   useLayoutEffect(()=>onNavigationChange(narrow&&categories),[narrow,categories,onNavigationChange]);
   const guard=useRef<SettingsLeave|undefined>(undefined),exitOwner=useRef(onExit);
   exitOwner.current=onExit;
   const request=useCallback((proceed:()=>void)=>guard.current ? guard.current(proceed) : proceed(),[]);
   const exit=useCallback(()=>request(()=>{if(narrow)setCategories(true);else exitOwner.current();}),[request,narrow]);
-  const register=useCallback((back:()=>void,beforeLeave?:SettingsLeave)=>{
+  const register=useCallback((back:()=>void,beforeLeave?:SettingsLeave,showHeader=true)=>{
+    setHeaderVisible(showHeader);
     backRef.current=back;guard.current=beforeLeave;
     return ()=>{
       if(backRef.current===back)backRef.current=exit;
@@ -50,7 +52,7 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
         <SideSeat><h1 data-settings-categories-head data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat>
         <MoreNavigation page={page} narrow onPage={next=>{onPage(next);setCategories(false);}}/>
       </>:<>
-      <header data-settings-window-head {...WINDOW_DRAG} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">
+      <header data-settings-window-head {...WINDOW_DRAG} style={{display:headerVisible||caption?undefined:'none'}} className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none flex-col px-(--page-inset)">
         <div className="flex min-h-pane-head min-w-0 items-center">
           <div ref={setSeat} data-settings-head-seat className="min-w-0 flex-1 self-stretch empty:hidden"/>
           <div data-settings-head-fallback className="min-w-0 flex-1 self-stretch"><SettingsToolbar title={menu.settings} onBack={narrow?exit:undefined}/></div>

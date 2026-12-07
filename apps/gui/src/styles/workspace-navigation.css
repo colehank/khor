@@ -28,7 +28,7 @@
 
 /* Three destinations share the span of the head's two actions and Search.
    Keep the span in every view so selecting Sessions never shifts the pill. */
-[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-workspace-destinations] {
+[data-workspace-navigation][data-seat="workspace"][data-repository][data-with-sessions] > [data-workspace-destinations] {
   --lg-tab-width: calc((2 * var(--glass-item-w) + var(--gap-in) + var(--glass-btn)) / 3);
   width: calc(2 * var(--glass-item-w) + 2 * var(--glass-pad) + var(--gap-in) + var(--glass-btn));
 }

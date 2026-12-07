@@ -70,32 +70,35 @@ export const moreName = (page: MorePage): string =>
 const PageName = createContext<string | null>(null);
 
 /** The same SDK toolbar labels categories and nested settings on both faces. */
-export function SettingsToolbar({title,subtitle,onBack,actions}: {
-  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;
+export function SettingsToolbar({title,subtitle,onBack,actions,hideTitle=false,path}: {
+  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;hideTitle?:boolean;path?:string[];
 }) {
   return <Toolbar data-settings-toolbar aria-label={title} className="min-w-0 flex-1 gap-row self-stretch"
     items={[
       ...(onBack ? [<GlassCircle key="back" aria-label={gui.back} data-more-back onClick={onBack}><IconBack/></GlassCircle>] : []),
-      <ToolbarTitle key="title" title={<h1 className="min-w-0 truncate text-title-sm font-title">{title}</h1>} subtitle={subtitle}/>,
+      <ToolbarTitle key="title" title={hideTitle?null:<h1 title={title} className="flex min-w-0 items-center gap-xxs text-title-sm font-title">
+        {path&&path.length>1?<><span data-settings-title-ancestors className="min-w-0 truncate font-body text-muted-foreground">{path.slice(0,-1).join(' / ')}</span><span className="flex-none text-muted-foreground">/</span><span data-settings-title-current className="min-w-0 max-w-full flex-none truncate">{path.at(-1)}</span></>:<span className="min-w-0 truncate">{title}</span>}
+      </h1>} subtitle={subtitle}/>,
       "spacer",
       ...(actions ? [<div key="actions" data-page-actions className="flex flex-none items-center gap-in">{actions}</div>] : []),
     ]}/>;
 }
 
 /** Keep the same responsive head owner for reading and browsing settings. */
-export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave}: {
-  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;
+export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave,path}: {
+  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;path?:string[];
 }) {
   const chrome=useContext(SettingsChrome);
   const narrow=useNarrow();
   const back=nested ? onClose : narrow ? chrome?.exit ?? onClose : undefined;
-  useLayoutEffect(()=>chrome?.register(back??chrome.exit,beforeLeave),[chrome,back,beforeLeave]);
-  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions}/>,chrome.seat) : null;
+  const showHeader=narrow||nested||!!actions||!!subtitle;
+  useLayoutEffect(()=>chrome?.register(back??chrome.exit,beforeLeave,showHeader),[chrome,back,beforeLeave,showHeader]);
+  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions} hideTitle={!narrow&&!nested} path={path}/>,chrome.seat) : null;
   return <NarrowHead>
     {seated => seated
-      ? <SettingsToolbar title={title} onBack={onClose} actions={actions}/>
+      ? <SettingsToolbar title={title} onBack={onClose} actions={actions} path={path}/>
       : <header data-settings-head className="mx-auto flex min-h-pane-head w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none items-center px-(--page-inset)">
-          <SettingsToolbar title={title} subtitle={subtitle} onBack={nested ? onClose : undefined} actions={actions}/>
+          <SettingsToolbar title={title} subtitle={subtitle} onBack={nested ? onClose : undefined} actions={actions} path={path}/>
         </header>}
   </NarrowHead>;
 }
@@ -108,6 +111,7 @@ export function MoreFrame({
   actions,
   subtitle,
   detailTitle,
+  ancestorTitles=[],
   beforeLeave,
   children,
 }: {
@@ -122,6 +126,8 @@ export function MoreFrame({
   subtitle?: ReactNode;
   /** Name of a detail shown within the selected settings category. */
   detailTitle?: string;
+  /** Intermediate settings pages between the category and this editor. */
+  ancestorTitles?:string[];
   beforeLeave?: SettingsLeave;
   // ⚠️ 墓碑 (2026-09-28): `bleed` stood here — the body filling the frame
   // instead of a reading column, for the one page that was a picture
@@ -136,6 +142,7 @@ export function MoreFrame({
   const title = detailTitle ?? moreName(page);
   const scrollArea = useRef<HTMLDivElement>(null);
   const nested = detailTitle !== undefined;
+  const navigationPath=nested?[moreName(page),...ancestorTitles,title]:[title];
   useLayoutEffect(() => {
     if (scrollArea.current) scrollArea.current.scrollTop = 0;
   }, [detailTitle]);
@@ -152,8 +159,8 @@ export function MoreFrame({
         // window's grey, like System Settings.
         className="flex h-full min-h-0 flex-col bg-background"
       >
-        <SettingsHead title={title} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
-        <div ref={scrollArea} data-settings-scroll data-nav-clear className="min-h-0 flex-1 overflow-y-auto px-(--page-inset) py-pane">
+        <SettingsHead title={navigationPath.join(' / ')} path={navigationPath} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
+        <div ref={scrollArea} data-settings-scroll data-nav-clear className="min-h-0 flex-1 overflow-y-auto px-(--page-inset) py-in">
           <div className="mx-auto flex w-full max-w-measure flex-col gap-group">
             {children}
           </div>

@@ -19,7 +19,7 @@ const groups=[['session','workspace','appearance'],['connection','security','sto
 /** Categories belong to the Sidebar; the active page owns its Toolbar. */
 export function MoreNavigation({page,narrow,onPage}:{page:MorePage;narrow:boolean;onPage:(page:MorePage)=>void}){
  const selected=narrow?null:page==='terminal'?'session':page;
- const content=<div data-settings-navigation data-settings-narrow={narrow||undefined} className={cn("flex min-w-0 flex-col gap-group",narrow&&"mx-auto w-full max-w-[calc(var(--measure)+2*var(--page-inset))] px-page pt-group pb-[var(--nav-room)]")}>
+ const content=<div data-settings-navigation data-settings-narrow={narrow||undefined} className={cn("flex min-w-0 flex-col gap-group",narrow&&"mx-auto w-full max-w-[calc(var(--measure)+2*var(--page-inset))] px-page pt-in pb-[var(--nav-room)]")}>
   {groups.map((items,index)=><SidebarGroup key={index} data-more-group={index} className={narrow?"p-0":undefined}>
    <SidebarGroupContent><SidebarMenu data-more-card data-settings-card={narrow?"":undefined} className={narrow?"gap-0":undefined}>{items.map(key=>{
     const Glyph=glyphs[key];

@@ -11,7 +11,7 @@ export function WorkspaceNavigation({branch,repo,view,onView,withSessions=false,
   branch:string;repo:boolean;view:WorkspaceSidebarView;onView:(view:WorkspaceSidebarView)=>void;withSessions?:boolean;seat?:'workspace'|'session';
 }) {
   if(!repo&&!withSessions)return null;
-  return <div data-workspace-navigation data-seat={seat} data-view={view} data-with-sessions={withSessions || undefined} className="min-h-12 pb-1.5">
+  return <div data-workspace-navigation data-seat={seat} data-view={view} data-repository={repo||undefined} data-with-sessions={withSessions || undefined} className="min-h-12 pb-1.5">
     {!branchPicker&&<span data-workspace-branch-icon aria-hidden>{repo&&<IconBranch/>}</span>}
     <div data-workspace-branch>{branchPicker ?? <span title={branch}>{branch}</span>}</div>
     <SegmentedControl<WorkspaceSidebarView> label={gui.workspaces_tab} value={view} onChange={onView} appearance="glass"

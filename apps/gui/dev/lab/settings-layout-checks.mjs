@@ -26,10 +26,10 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   assert.equal(await navigation.locator('[data-more-group]').count(),3,'Categories retain their three Sidebar groups');
   assert.equal(await navigation.locator('[data-more-open]').count(),8);
   if(!mobile){assert.equal(await navigation.locator('xpath=ancestor::*[@data-app-sidebar]').count(),1,'Settings retain the main app Sidebar');assert.equal(await page.locator('[data-settings-window-head] [data-more-back]:visible').count(),0,'Root settings pages have no redundant back control');assert.equal(await page.locator('[data-rail-more]').getAttribute('data-on'),'true','More remains highlighted');}
-  assert.equal(await navigation.locator('[data-on=true]').count(),1,'The current category remains selected');
+  assert.equal(await navigation.locator('[data-on=true]').count(),mobile?0:1,'Only the desktop Sidebar selects a category; narrow entries navigate');
   evidence.navigation=await navigation.evaluate(root=>({items:root.querySelectorAll('[data-more-open]').length,groups:root.querySelectorAll('[data-more-group]').length}));
   await pick('workspace');
-  assert(await page.locator('[data-settings-toolbar].lg-toolbar:visible').count()>0,'The active page owns a genuine SDK Toolbar');
+  assert.equal(await page.locator('[data-settings-window-head]:visible').count(),mobile?1:0,'Only the narrow category needs its own navigation head');
   await showCategories();
   const workspace=page.locator('[data-more-open="workspace"]:visible');await workspace.focus();await page.keyboard.press('ArrowDown');
   assert(await page.locator('[data-more-open="appearance"]:visible').evaluate(node=>node===document.activeElement),'SDK Sidebar owns directional navigation');
@@ -40,18 +40,18 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   if(mobile)await pick('appearance');else await page.locator('[data-more-page="appearance"]').waitFor();
   await pick('session');
   const section=page.locator('[data-more-page="session"]:visible');
-  assert(await page.locator('[data-settings-toolbar].lg-toolbar:visible').count()>0,'Settings use the actual SDK Toolbar');
+  assert.equal(await page.locator('[data-settings-window-head]:visible').count(),mobile?1:0,'Desktop category roots omit a redundant title row');
   await section.locator('[data-setting-row-name="term-key-row"]').click();
   const keys=page.locator('[data-key-row-settings]:visible');await keys.waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0,'Settings editing stays in the same content pane');
-  await keys.locator('[data-key-row-add]').click();await keys.locator('[data-key-entry-editor]').waitFor();
+  await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').click();await keys.locator('[data-key-entry-editor]').waitFor();
   evidence.editor=await keys.evaluate(node=>{const owner=node.closest('[data-more-page]'),body=owner.querySelector('[data-settings-scroll]'),form=node.querySelector('form');return {pane:owner.clientWidth,body:body.clientWidth,scroll:body.scrollWidth,column:node.clientWidth,form:form.getBoundingClientRect().width};});
   assert(evidence.editor.scroll<=evidence.editor.body+1&&Math.abs(evidence.editor.form-evidence.editor.column)<=1,'Key editor fills the shared reading column without horizontal overflow');
   await keys.locator('[data-skbtn="{Enter}"]').click();
   await keys.locator('[data-key-entry-name]').fill('Lab shortcut');
   await page.screenshot({path:path.join(report,name+'-editor.png')});
   const save=page.locator('[data-key-entry-save]:visible');await save.waitFor();assert(await save.isEnabled());await save.click();
-  await keys.locator('[data-key-row-add]').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);
+  await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);
   await keys.locator('[data-key-row-edit]').filter({hasText:'Lab shortcut'}).click();
   await keys.locator('[data-key-entry-name]').fill('Unsaved shortcut');
   if(mobile)await back();else await navigation.locator('[data-more-open="workspace"]:not([inert] *)').click();
@@ -62,7 +62,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   const discard=page.locator('[data-task-discard]:visible');await discard.waitFor();
   await discard.getByRole('button',{name:'不保存',exact:true}).click();await discard.waitFor({state:'hidden'});
   await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
-  await keys.locator('[data-key-row-add]').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);assert(!/Unsaved shortcut/.test(await keys.innerText()));
+  await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);assert(!/Unsaved shortcut/.test(await keys.innerText()));
   await page.screenshot({path:path.join(report,name+'-keys.png')});
   if(!mobile){
    await keys.locator('[data-key-row-edit]').filter({hasText:'Lab shortcut'}).click();
@@ -71,7 +71,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
    await discard.waitFor();await discard.getByRole('button',{name:'不保存',exact:true}).click();
    await page.locator('[data-more-page="workspace"]').waitFor();
    await pick('session');await page.locator('[data-setting-row-name="term-key-row"]').click();
-   await keys.locator('[data-key-row-add]').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);
+   await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').waitFor();assert.match(await keys.innerText(),/Lab shortcut/);
   }
   await page.keyboard.press('Escape');await page.locator('[data-setting-row-name="term-key-row"]').waitFor();
   await pick('about');

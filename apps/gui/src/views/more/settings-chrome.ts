@@ -5,5 +5,5 @@ export type SettingsLeave = (proceed:()=>void)=>void;
 export const SettingsChrome = createContext<{
   seat:HTMLElement|null;
   exit:()=>void;
-  register:(back:()=>void,beforeLeave?:SettingsLeave)=>()=>void;
+  register:(back:()=>void,beforeLeave?:SettingsLeave,showHeader?:boolean)=>()=>void;
 }|null>(null);

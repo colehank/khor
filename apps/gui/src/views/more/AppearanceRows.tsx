@@ -1,5 +1,6 @@
 // Device-local appearance, navigation order and general session notification choices.
-import {useRef,useState,type KeyboardEvent,type PointerEvent,type ReactNode} from "react";
+import {type ReactNode} from "react";
+import {useListReorder} from "@/hooks/use-list-reorder";
 import {IconBrowser,IconDevices,IconFiles,IconGrip,IconQuota,IconSessions} from "@/components/icons";
 import {Slider} from "@/components/settings/Slider";
 import {PopupRow} from "@/components/settings/PopupRow";
@@ -86,56 +87,12 @@ const navName = (key: NavKey): string =>
  * 底部导航: the five landings in the bar's order, the first three over a
  * 「更多」 rule and the rest under it. A row is dragged by its grip (a
  * pointer of any kind); the grip also takes ↑ and ↓ from the keyboard.
- * Each move is kept at once and the bar follows (`useNavOrder`).
+ * Local rows preview each move; release stores the order and the bar follows (`useNavOrder`).
  */
 export function NavOrderSection() {
   const narrow = useNarrow();
   const order = useNavOrder();
-  const box = useRef<HTMLDivElement>(null);
-  const [dragging, setDragging] = useState<NavKey | null>(null);
-
-  const move = (key: NavKey, to: number) => {
-    const from = order.indexOf(key);
-    const at = Math.max(0, Math.min(order.length - 1, to));
-    if (from < 0 || from === at) return;
-    const next = order.filter((k) => k !== key);
-    next.splice(at, 0, key);
-    rememberNavOrder(next);
-  };
-
-  /** Where a row dragged to `y` lands: after every other row whose
-      middle is above the pointer. */
-  const slotAt = (key: NavKey, y: number): number => {
-    let slot = 0;
-    for (const r of box.current?.querySelectorAll<HTMLElement>("[data-nav-order-row]") ?? []) {
-      if (r.dataset.navOrderRow === key) continue;
-      const b = r.getBoundingClientRect();
-      if (y > b.top + b.height / 2) slot += 1;
-    }
-    return slot;
-  };
-
-  const grip = (key: NavKey) => ({
-    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setDragging(key);
-    },
-    onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
-      if (dragging !== key) return;
-      move(key, slotAt(key, e.clientY));
-    },
-    onPointerUp: () => setDragging(null),
-    onPointerCancel: () => setDragging(null),
-    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
-      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      e.preventDefault();
-      move(key, order.indexOf(key) + (e.key === "ArrowUp" ? -1 : 1));
-      // The grip moved with its row; keep the caret on it.
-      requestAnimationFrame(() =>
-        box.current?.querySelector<HTMLElement>(`[data-nav-order-row="${key}"] [data-nav-grip]`)?.focus(),
-      );
-    },
-  });
+  const reorder=useListReorder({ids:order,onReorder:rememberNavOrder});
 
   return (
     <MoreSection name="nav-order" label={narrow ? gui.nav_order : gui.nav}>
@@ -147,8 +104,8 @@ export function NavOrderSection() {
           {gui.nav_order_note}
         </div>
       )}
-      <div ref={box} data-nav-order className="flex flex-col">
-        {order.map((key, i) => {
+      <div ref={reorder.ref} {...reorder.handlers} data-nav-order className="flex flex-col">
+        {reorder.order.map((key, i) => {
           const Glyph = NAV_GLYPH[key];
           return (
             <div key={key} className="flex flex-col">
@@ -160,13 +117,12 @@ export function NavOrderSection() {
               )}
               <div
                 data-nav-order-row={key}
-                data-dragging={dragging === key || undefined}
+                {...reorder.item(key)}
                 className={cn(
                   // A row of the card (`app.css` `[data-nav-order-row]`):
                   // its inset and its hairline, so the glyph stands on
                   // the column's line and the line ends on its edge.
                   "flex min-h-touch items-center gap-row [&_svg]:size-nav-glyph",
-                  dragging === key && "bg-fill",
                 )}
               >
                 <Glyph />
@@ -179,7 +135,7 @@ export function NavOrderSection() {
                   // Round, and its ring drawn inside the row (W-V6): it was
                   // square and cut off by the row's top.
                   className="grid min-h-touch min-w-touch flex-none cursor-grab touch-none place-items-center rounded-full text-tertiary focus-visible:-outline-offset-2 [&_svg]:size-4"
-                  {...grip(key)}
+                  {...reorder.grip(key)}
                 >
                   <IconGrip />
                 </button>

@@ -4,7 +4,6 @@ import {Slider} from "@/components/settings/Slider";
 import {PopupRow} from "@/components/settings/PopupRow";
 import {SwitchRow} from "@/components/settings/SwitchRow";
 import {Button} from "@/components/ui/button";
-import {Input} from "@/components/ui/input";
 import {gui} from "@/gen/catalog";
 import {useCoarse} from "@/hooks/use-coarse";
 import {setTermCursor,termCursor,useTermCursor,type CursorShape} from "@/lib/term-cursor";
@@ -24,27 +23,13 @@ const ROW="flex items-center gap-row px-row py-in";
 
 function TerminalSizeRow() {
   const size=useTypeSize();
-  const [draft,setDraft]=useState(String(size.term));
-  useEffect(()=>setDraft(String(size.term)),[size.term]);
-  const commit=()=>{
-    const value=Number(draft);
-    if(!draft.trim()||!Number.isFinite(value)){setDraft(String(size.term));return;}
-    const term=Math.max(TERM_MIN,Math.min(TERM_MAX,Math.round(value)));
-    setDraft(String(term));setTypeSize({...size,term});
-  };
   return <>
     <SwitchRow name="term-size-system" label={gui.size_system} on={size.termFollowSystem}
       onToggle={()=>setTypeSize({...size,termFollowSystem:!size.termFollowSystem})}/>
     {!size.termFollowSystem&&<div data-setting-row="slider" data-setting-row-name="term-size" className="flex flex-col gap-in px-row py-in">
     <div className="flex items-center gap-row">
-      <label htmlFor="terminal-size" className="min-w-0 flex-1 text-body">{gui.type_size}</label>
-      <Input id="terminal-size" data-term-size-number type="number" inputMode="numeric" min={TERM_MIN} max={TERM_MAX} step={1}
-        value={draft} onChange={event=>{
-          const next=event.target.value;setDraft(next);
-          const term=Number(next);
-          if(next.trim()&&Number.isInteger(term)&&term>=TERM_MIN&&term<=TERM_MAX)setTypeSize({...size,term});
-        }} onBlur={commit} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();commit();}}}
-        className="w-16 min-w-0 text-right tabular-nums"/>
+      <span className="min-w-0 flex-1 text-body">{gui.type_size}</span>
+      <output data-term-size-value className="flex-none text-body text-muted-foreground tabular-nums">{size.term}</output>
     </div>
     <Slider label={gui.type_size} min={TERM_MIN} max={TERM_MAX} value={size.term}
       ticks={(TERM_MAX-TERM_MIN)/2+1} onChange={term=>setTypeSize({...size,term})}

@@ -43,7 +43,7 @@
 // out of the terminal, or the keyboard would drop on every press — so a
 // press is answered on `mousedown` with `preventDefault` (WebKit's tap
 // focuses on its synthesized mousedown) and acted on at the click.
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Terminal } from "@xterm/xterm";
 
@@ -74,6 +74,7 @@ import { CursorKey } from "@/views/CursorPad";
 import type { FilesRoad } from "@/views/TermFiles";
 import { KeyRowEntryEditor } from "@/views/KeyRowEntryEditor";
 import {MoreFrame} from "@/views/more/MorePage";
+import {useListReorder} from "@/hooks/use-list-reorder";
 
 /** A cap's two looks: its box is the finger's floor, the cap drawn inside
     it (`p-xxs` round a `radius-xs` cap, the key cap's corner); held, it
@@ -432,13 +433,14 @@ function KeyActionFailure({ open, onOpenChange }: { open: boolean; onOpenChange:
 /** Settings and the keyboard panel share one device-local row editor. */
 export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:boolean;onOpenChange:(open:boolean)=>void;presentation?:"dialog"|"settings"}) {
   const coarse=useCoarse(),wake=useTermWake(),keysHw=useTermKeysHw(),haptic=useTermJoyHaptic();
+  const {entries,problem}=useKeyRowState();
   const [editing,setEditing]=useState<CustomKeyEntry|null>(),[canSave,setCanSave]=useState(false),[dirty,setDirty]=useState(false);
   const formId=useId();
   const [discarding,setDiscarding]=useState(false);
   const pendingLeave=useRef<(()=>void)|null>(null);
   const edit=(entry:CustomKeyEntry|null|undefined)=>{setCanSave(false);setDirty(false);setEditing(entry);};
   const body = <div data-key-row-editor-body className="flex min-w-0 flex-col gap-row">
-        <KeyRowList editing={editing} setEditing={edit} formId={formId} onReady={setCanSave} onDirty={setDirty}/>
+        <KeyRowList editing={editing} setEditing={edit} formId={formId} onReady={setCanSave} onDirty={setDirty} inlineAdd={presentation!=="settings"}/>
         {editing===undefined&&coarse&&<div data-key-row-preferences className="flex flex-col rounded-lg bg-grouped">
           <PopupRow name="term-wake" label={gui.term_wake} value={wake} choices={WAKES.map(w=>({value:w,label:{auto:gui.automatic,screen:gui.term_wake_screen,button:gui.term_wake_button}[w]}))} onPick={w=>setTermWake(w as Wake)}/>
           <SwitchRow name="term-keys-hw" label={gui.term_keys_hw} on={keysHw} onToggle={()=>setTermKeysHw(!keysHw)}/>
@@ -450,7 +452,8 @@ export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:bo
     const back=()=>editing===undefined ? onOpenChange(false) : leave(()=>edit(undefined));
     return <>
       <MoreFrame page="session" detailTitle={editing===undefined?gui.term_key_row:editing?gui.key_row_edit:gui.key_row_add}
-        onClose={back} beforeLeave={leave} actions={editing!==undefined ? <Button type="submit" form={formId} variant="primary" data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button> : undefined}>
+        ancestorTitles={editing===undefined?[]:[gui.term_key_row]}
+        onClose={back} beforeLeave={leave} actions={editing!==undefined ? <Button type="submit" form={formId} variant="primary" data-key-entry-save disabled={!canSave}>{gui.watch_save}</Button> : problem===null&&entries.length<KEY_ROW_LIMITS.entries?<Button data-key-row-add onClick={()=>edit(null)}>{gui.key_row_add}</Button>:undefined}>
         <div data-key-row-editor data-key-row-settings>{body}</div>
       </MoreFrame>
       <Dialog open={discarding} onOpenChange={setDiscarding}>
@@ -474,10 +477,8 @@ export function KeyRowEditor({open,onOpenChange,presentation="dialog"}: {open:bo
 }
 
 /** The editor's list: the seats, their switches and grips. */
-function KeyRowList({editing,setEditing,formId,onReady,onDirty}: {editing:CustomKeyEntry|null|undefined;setEditing:(entry:CustomKeyEntry|null|undefined)=>void;formId:string;onReady:(ready:boolean)=>void;onDirty:(dirty:boolean)=>void}) {
+function KeyRowList({editing,setEditing,formId,onReady,onDirty,inlineAdd=true}: {editing:CustomKeyEntry|null|undefined;setEditing:(entry:CustomKeyEntry|null|undefined)=>void;formId:string;onReady:(ready:boolean)=>void;onDirty:(dirty:boolean)=>void;inlineAdd?:boolean}) {
   const { entries: row, problem, temporary } = useKeyRowState();
-  const box = useRef<HTMLDivElement>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => { if (problem !== null) setEditing(undefined); }, [problem]);
   const save = (entry: CustomKeyEntry) => {
@@ -490,33 +491,16 @@ function KeyRowList({editing,setEditing,formId,onReady,onDirty}: {editing:Custom
     try { setKeyRow(row.filter(value => value.id !== editing.id)); setEditing(undefined); }
     catch { setError(true); }
   };
-  const move = (name: string, to: number) => {
-    if (problem !== null) return;
-    const from = row.findIndex((s) => s.id === name);
-    const at = Math.max(0, Math.min(row.length - 1, to));
-    if (from < 0 || from === at) return;
-    const next = row.filter((s) => s.id !== name);
-    next.splice(at, 0, row[from]);
-    try { setKeyRow(next); } catch { setError(true); }
-  };
   const toggle = (name: string) => {
     if (problem !== null) return;
     try { setKeyRow(row.map((s): KeyRowEntry => (s.id === name ? { ...s, on: !s.on } : s))); }
     catch { setError(true); }
   };
-  /** Where a row dragged to `y` lands: after every other row whose middle
-      is above the pointer. */
-  const slotAt = (name: string, y: number): number => {
-    let slot = 0;
-    for (const r of box.current?.querySelectorAll<HTMLElement>("[data-key-row-seat]") ?? []) {
-      if (r.dataset.keyRowSeat === name) continue;
-      const b = r.getBoundingClientRect();
-      if (y > b.top + b.height / 2) slot += 1;
-    }
-    return slot;
-  };
+  const byId=new Map(row.map(entry=>[entry.id,entry]));
+  const reorder=useListReorder({ids:row.map(entry=>entry.id),enabled:problem===null&&editing===undefined,
+    onReorder:ids=>{try{setKeyRow(ids.map(id=>byId.get(id)!));}catch{setError(true);}}});
   return (
-    <div ref={box} data-key-row-list className="flex flex-col">
+    <div ref={reorder.ref} {...reorder.handlers} data-key-row-list className="flex flex-col">
       {problem !== null ? (
         <div data-key-row-damaged className="flex flex-col gap-in py-in">
           <p role="alert" className="text-body">{gui.key_row_damaged}</p>
@@ -524,18 +508,18 @@ function KeyRowList({editing,setEditing,formId,onReady,onDirty}: {editing:Custom
         </div>
       ) : temporary && <p data-key-row-temporary className="py-in text-callout text-muted-foreground">{gui.key_row_temporary}</p>}
       {error && <p role="alert" className="text-callout text-destructive">{gui.key_row_invalid}</p>}
-      {editing === undefined && problem === null && row.length < KEY_ROW_LIMITS.entries && <Button data-key-row-add className="my-in self-start" onClick={() => { setError(false); setEditing(null); }}>{gui.key_row_add}</Button>}
+      {inlineAdd && editing === undefined && problem === null && row.length < KEY_ROW_LIMITS.entries && <Button data-key-row-add className="my-in self-start" onClick={() => { setError(false); setEditing(null); }}>{gui.key_row_add}</Button>}
       {editing !== undefined && problem === null ? (
         <KeyRowEntryEditor key={editing?.id ?? "new"} formId={formId} onReady={onReady} onDirty={onDirty} entry={editing} onSave={save} onDelete={editing ? remove : undefined} />
-      ) : row.map((s) => {
+      ) : reorder.order.map(id=>byId.get(id)!).map((s) => {
         const k = keyDefinition(s);
         if (!k) return null;
         return (
           <div
             key={s.id}
             data-key-row-seat={s.id}
-            data-dragging={dragging === s.id || undefined}
-            className={cn("flex min-h-touch items-center gap-row border-b", dragging === s.id && "bg-fill")}
+            {...reorder.item(s.id)}
+            className="flex min-h-touch items-center gap-row border-b"
           >
             {s.kind === "builtin" ? <span className="min-w-0 flex-1 truncate text-body">{k.cap}</span> : (
               <button type="button" data-key-row-edit={s.id} disabled={problem !== null} onClick={() => { setError(false); setEditing(s); }} className="flex min-h-touch min-w-0 flex-1 items-center gap-in text-left text-body">
@@ -551,20 +535,7 @@ function KeyRowList({editing,setEditing,formId,onReady,onDirty}: {editing:Custom
               aria-label={nameOf(k)}
               aria-keyshortcuts="ArrowUp ArrowDown"
               className="grid min-h-touch min-w-touch flex-none cursor-grab touch-none place-items-center rounded-full text-tertiary [&_svg]:size-4"
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setDragging(s.id);
-              }}
-              onPointerMove={(e) => {
-                if (dragging === s.id) move(s.id, slotAt(s.id, e.clientY));
-              }}
-              onPointerUp={() => setDragging(null)}
-              onPointerCancel={() => setDragging(null)}
-              onKeyDown={(e: KeyboardEvent<HTMLButtonElement>) => {
-                if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-                e.preventDefault();
-                move(s.id, row.findIndex((r) => r.id === s.id) + (e.key === "ArrowUp" ? -1 : 1));
-              }}
+              {...reorder.grip(s.id)}
             >
               <IconGrip />
             </button>

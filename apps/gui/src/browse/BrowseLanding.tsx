@@ -708,7 +708,7 @@ export function BrowseLanding({
     );
 
   const tabList = (
-    <ScrollArea data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
+    <ScrollArea bar="var(--band-h, 0px)" data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
       <SideList
         rows={side}
         query={query}
@@ -946,7 +946,7 @@ export function BrowseLanding({
           caption={failedWord || saidWord || caption}
           bodyClass="flex flex-col"
         >
-          <div data-page-field-seat className="flex flex-none px-page pt-xxs pb-in">
+          <div data-page-field-seat className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none px-page pt-xxs pb-in">
             {field}
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">{body}</div>
