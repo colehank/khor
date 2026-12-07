@@ -159,7 +159,8 @@ pub(super) fn cache_file(root: &Path, source_id: &str, acp: bool) -> std::path::
     let dir = root.join(".khor/cache").join(if acp {
         "acp-messages-v2"
     } else {
-        "native-turns-v1"
+        // Native tool media no longer contributes standalone message slots.
+        "native-turns-v2"
     });
     dir.join(format!(
         "{}.sqlite3",

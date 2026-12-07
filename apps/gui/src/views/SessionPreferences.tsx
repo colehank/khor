@@ -49,16 +49,14 @@ export function AcpReadonlyPermission({mode,source}:{mode:ReactNode;source?:Conf
   return <span data-session-readonly-permission data-known={!!reported} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
     title={reported?[reported.currentNote,source==='recorded'?'来自会话记录':source==='acp'?'ACP 上报':undefined].filter(Boolean).join(' · '):'当前连接未提供权限信息'}>
     {reported?<PermissionLabel mode={reported.current} compact>{reported.word}</PermissionLabel>:'权限未知'}
-    {reported&&source==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}
   </span>;
 }
 
 export function AcpReadonlyModel({model,options,source,effortSource}:{model:string|null;options:AddOption[];source?:ConfigurationSource;effortSource?:ConfigurationSource}){
   const {models,summary,effort}=preferenceValues(model,options),known=!!(models?.current||model);
-  const recordedGroup=known&&source==='recorded'&&(!effort||effortSource==='recorded');
   return <span data-session-readonly-model data-known={known} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
-    title={known?models?.current??model??undefined:'当前连接未提供模型信息'}>
-    <span className="lab-model-summary"><span>{known?summary:'模型未知'}{!recordedGroup&&known&&source==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}</span>{effort&&<span data-lab-effort>{effort}{!recordedGroup&&effortSource==='recorded'&&<small data-configuration-source="recorded" className="ml-xxs shrink-0 whitespace-nowrap text-caption">记录</small>}</span>}{recordedGroup&&<small data-configuration-source="recorded" className="shrink-0 whitespace-nowrap text-caption">记录</small>}</span>
+    title={known?[models?.current??model,source==='recorded'||effortSource==='recorded'?'来自会话记录':source==='acp'?'ACP 上报':undefined].filter(Boolean).join(' · '):'当前连接未提供模型信息'}>
+    <span className="lab-model-summary"><span>{known?summary:'模型未知'}</span>{effort&&<span data-lab-effort>{effort}</span>}</span>
   </span>;
 }
 

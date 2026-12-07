@@ -1,6 +1,6 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
-import { applyAcpUpdate, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
+import { applyAcpUpdate, isUserMessage, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
 import { gui } from '../gen/catalog';
 import { messageCoverage, type MessageCoverage } from './history-message';
 import { HISTORY_CACHE_LIMITS } from './history-window';
@@ -164,8 +164,8 @@ export function completedHistoryWork(steps: readonly HistoryPaintStep[]) {
       prompt = undefined;
       items = [];
     } else if ('historyKey' in item) {
-      if (item.who === 'user' || item.who === 'sys') {
-        prompt = item.who === 'user' ? item : undefined;
+      if (isUserMessage(item) || item.who === 'sys') {
+        prompt = isUserMessage(item) ? item : undefined;
         items = [];
       } else if (prompt) items.push(item);
     }

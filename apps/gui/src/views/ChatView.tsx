@@ -37,7 +37,6 @@ import {
   type Miss,
 } from "@/api";
 import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
-import { IconSearch } from "@/components/icons";
 import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
@@ -2225,9 +2224,7 @@ export function ChatView({
         <ConversationState title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
           lead={<AcpReadonlyPermission mode={modeSeat} source={still?configuration?.sources.mode:undefined}/>}
           preferences={<AcpReadonlyModel model={who.model} options={addOptions} source={still?configuration?.sources.model:undefined} effortSource={still?configuration?.sources.thought_level:undefined}/>}
-          detail={readOnlyDetail} actions={<>
-            {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)} icon={<IconSearch />} />}
-          </>} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>
+          detail={readOnlyDetail} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>
       ) : (
       <div className="flex-none px-row pt-xxs pb-in">
         {/* Keep the same reading measure and centre as the transcript, with

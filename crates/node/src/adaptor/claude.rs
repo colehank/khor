@@ -874,13 +874,6 @@ pub(crate) fn utterances_of(text: &str) -> Vec<Utterance> {
                         // replayed tool could never be drawn as failed.
                         (Some("tool_result"), true) => {
                             out.push(Utterance::ToolDone(b.clone()));
-                            if let Some(content) = b["content"].as_array() {
-                                for media in content {
-                                    if let Some(block) = super::media::claude(media) {
-                                        out.push(Utterance::Content { user: false, block });
-                                    }
-                                }
-                            }
                         }
                         (Some("image" | "document"), _) => {
                             if let Some(block) = super::media::claude(b) {
@@ -1043,6 +1036,48 @@ mod tests {
         assert_eq!(image["sessionUpdate"], "user_message_chunk");
         assert_eq!(image["content"]["mimeType"], "image/png");
         assert_eq!(image["content"]["data"], "aW1hZ2U=");
+    }
+
+    #[test]
+    fn native_tool_images_remain_owned_by_the_tool_result() {
+        let record = serde_json::json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"view-image","content":[
+                {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"aW1hZ2U="}}
+            ]}
+        ]}}).to_string();
+        let mut said = utterances_of(&record);
+        assert_eq!(
+            said.len(),
+            1,
+            "tool images must not create a second agent message"
+        );
+        let update =
+            serde_json::to_value(crate::cagent::replayed(said.pop().unwrap()).unwrap()).unwrap();
+        assert_eq!(update["sessionUpdate"], "tool_call_update");
+        assert!(
+            update["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|part| part["content"]["type"] == "image"
+                    && part["content"]["mimeType"] == "image/jpeg"
+                    && part["content"]["data"] == "aW1hZ2U="),
+            "the original image remains available inside its tool"
+        );
+    }
+
+    #[test]
+    fn native_agent_image_keeps_its_own_sender() {
+        let record = serde_json::json!({"type":"assistant","message":{"content":[
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}}
+        ]}})
+        .to_string();
+        let update = serde_json::to_value(
+            crate::cagent::replayed(utterances_of(&record).pop().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(update["content"]["data"], "aW1hZ2U=");
     }
 
     use super::*;

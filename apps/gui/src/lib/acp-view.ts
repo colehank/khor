@@ -15,9 +15,14 @@ export type AcpTool = {
   commandAction?: { type: "read" | "listFiles" | "search"; subject: string | null };
 };
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
-export type AcpResource = {who:"resource";kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
+export type AcpResource = {who:"resource";author?:"user"|"agent"|"thought";kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
 export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
+
+/** Sender comes from the message envelope, never a content audience hint. */
+export function isUserMessage(item:{who:string;author?:unknown}):boolean{
+ return item.who==='user'||item.who==='resource'&&item.author==='user';
+}
 
 // Count the JSON data's actual two-space display before materializing it.
 // Transport values are plain JSON; non-JSON/cyclic input cannot claim a
@@ -87,8 +92,8 @@ export function toolInputText(raw: unknown, maxBytes = Infinity): {
   return { text: JSON.stringify(raw, null, 2), command: false, complete: true };
 }
 type AcpBlock={annotations?:{audience?:string[]};type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
-function contentResource(content:AcpBlock):AcpResource{
- return {who:'resource',kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType,audience:content.annotations?.audience};
+function contentResource(content:AcpBlock,author?:AcpResource['author']):AcpResource{
+ return {who:'resource',...(author?{author}:{}),kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType,audience:content.annotations?.audience};
 }
 export type AcpUpdate = {
   messageId?: string;
@@ -142,7 +147,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   if(u.sessionUpdate==='plan'&&Array.isArray(u.entries)){
     const plan:AcpPlan={who:'plan',entries:u.entries.filter(entry=>typeof entry.content==='string').map(entry=>({content:entry.content!,status:entry.status??'pending'}))};
     for(let index=out.length-1;index>=0;index--){
-      if(out[index].who==='user'||out[index].who==='boundary')break;
+      if(isUserMessage(out[index])||out[index].who==='boundary')break;
       if(out[index].who==='plan'){out[index]=plan;return true;}
     }
     out.push(plan);return true;
@@ -180,7 +185,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     if(!text){
       const c=!Array.isArray(u.content)?u.content:null;
       if(!c||c.type==='text')return false;
-      out.push(contentResource(c));
+      out.push(contentResource(c,who));
       if(c.resource?.text)out.push({who,text:c.resource.text});
       return true;
     }
@@ -204,7 +209,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   if (u.sessionUpdate === "tool_call") {
     for (let i = out.length - 1; i >= 0; i--) {
       const item = out[i];
-      if (item.who === 'user' || item.who === 'boundary' && 'turn' in item && item.turn) break;
+      if (isUserMessage(item) || item.who === 'boundary' && 'turn' in item && item.turn) break;
       if (item.who === 'tool' && (item as AcpTool).id === u.toolCallId) { repeated = true; break; }
     }
   }
@@ -272,9 +277,9 @@ export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "bounda
     } else if (item.who === "tool") {
       if (candidate) process.add(candidate);
       candidate = undefined;
-    } else if (item.who === "user" || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
+    } else if (isUserMessage(item) || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
       // Native histories may start the next prompt without an explicit turn end.
-      if (candidate && (item.who === "user" || (item.who === "boundary" && item.turn === "EndTurn"))) latest = candidate;
+      if (candidate && (isUserMessage(item) || (item.who === "boundary" && item.turn === "EndTurn"))) latest = candidate;
       candidate = undefined;
     }
   }
@@ -292,7 +297,7 @@ export function groupAgentActivity(items: readonly ActivityItem[], { contiguousT
   let toolGroup:string|undefined;
   let permissions: number[] | undefined;
   for (const [index, item] of items.entries()) {
-    if ((contiguousTools && item.who !== "tool") || item.who === "user" || item.who === "ask" ||
+    if ((contiguousTools && item.who !== "tool") || isUserMessage(item) || item.who === "ask" ||
         (item.who === "agent" && item.text.trim())) tools = undefined;
     if (item.who !== "ask" || item.answer === null) permissions = undefined;
     let indices: number[];
