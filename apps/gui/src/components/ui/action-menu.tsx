@@ -94,7 +94,9 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
   const container=useOverlayPortalContainer();
   const measured=useMemo(()=>({current:surface}),[surface]);
-  const selection=presentation==='selection'&&!page.length&&!footer&&items.some(item=>item!=='separator'&&item.checked&&item.role==='menuitemradio'&&!item.disabled)&&!items.some(item=>item!=='separator'&&(item.items||item.keepOpen));
+  // The caller owns the selector's meaning. Dependent setting pages keep
+  // its native origin instead of moving beside the trigger mid-interaction.
+  const selection=presentation==='selection'&&!footer;
   const {placement,refresh}=useMenuPlacement(source,open,align,side,measured);
   const back=()=>{restoreFocus.current=parentFocus.current.pop()??null;setPage(old=>old.slice(0,-1));};
   const visible:ActionMenuEntry[]=page.length?[{label:gui.back,icon:<IconBack/>,back:true,keepOpen:true,onSelect:back,mark:{'data-menu-back':true,'data-menu-page-back':true}},'separator',...page.at(-1)!]:items;

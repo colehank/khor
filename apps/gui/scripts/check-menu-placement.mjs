@@ -12,13 +12,13 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
  try{for(const width of (process.env.WIDTHS??'390,760,1280').split(',').map(Number)){
   const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
-  const geometry=async(trigger,menu,selection=false,align)=>{
+  const geometry=async(trigger,menu,selection=false,align,current=true)=>{
    await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
    const a=await trigger.evaluate(el=>{const button=el.matches('[data-slot=app-menu]')?el.querySelector(':scope > button'):el,source=button;const r=source.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};}),b=await menu.boundingBox();assert(a&&b);
    if(selection){
-    const chosen=await menu.locator('[role=menuitemradio][aria-checked=true]').boundingBox();assert(chosen,'A current value remains marked');
+    const chosen=current?await menu.locator('[role=menuitemradio][aria-checked=true]').boundingBox():null;if(current)assert(chosen,'A current value remains marked');
     assert(b.y<=a.y+1&&b.y+b.height>=a.y+a.height-1,'SDK selection covers its own entry: '+JSON.stringify({a,b,chosen}));
-    assert(chosen.y>=b.y-1&&chosen.y+chosen.height<=b.y+b.height+1,'Current value stays visible in the menu');
+    if(chosen)assert(chosen.y>=b.y-1&&chosen.y+chosen.height<=b.y+b.height+1,'Current value stays visible in the menu');
    }else assert(b.y>=a.y+a.height-1||b.y+b.height<=a.y+1,'Action menu stays beside its entry: '+JSON.stringify({a,b}));
    const edge=width===390?20:8,left=Math.min(edge,a.x),right=Math.min(edge,width-a.x-a.width);
    assert(b.x>=left-1&&b.x+b.width<=width-right+1,'Menu stays inside horizontal safe edges: '+JSON.stringify(b));
@@ -63,14 +63,18 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    await page.goto(origin+'/?data=fixture&scene=gui&machines=1');const input=page.locator('[data-chat-input]:visible');await input.fill('菜单打开保留草稿');
    const scroll=page.locator('[data-chat-scroll]:visible'),position=await scroll.evaluate(el=>el.scrollTop);
    for(const [triggerSelector,panelSelector,name]of [['[data-chat-mode-menu]','[data-chat-mode-list]','permission'],['[data-lab-dock-settings]','[data-lab-preferences]','model']]){
-    const trigger=page.locator(triggerSelector+':visible');await trigger.click();const panel=page.locator(panelSelector+':visible');await panel.waitFor();await geometry(trigger,panel,name==='permission',name==='model'?'end':undefined);
+    const trigger=page.locator(triggerSelector+':visible');await trigger.click();const panel=page.locator(panelSelector+':visible');await panel.waitFor();await geometry(trigger,panel,true,name==='model'?'end':undefined);
     if(name==='model'&&await panel.locator('[data-session-effort]').count()){
-     await panel.locator('[data-session-effort]').click();await geometry(trigger,panel);
-     await panel.locator('[data-session-menu-back]').click();await geometry(trigger,panel);
+     await panel.locator('[data-session-effort]').click();await geometry(trigger,panel,true);
+     await panel.locator('[data-session-menu-back]').click();await geometry(trigger,panel,true);
     }
     if(name==='model'){
-     await page.setViewportSize({width,height:600});await page.waitForTimeout(100);await geometry(trigger,panel);
-     await page.setViewportSize({width,height:900});await page.waitForTimeout(100);await geometry(trigger,panel);
+     await panel.locator('[data-session-more-settings]').click();await geometry(trigger,panel,true,undefined,false);
+     await panel.locator('[data-session-model-details]').click();await geometry(trigger,panel,true,undefined,false);
+     await panel.locator('[data-session-menu-back]').click();await geometry(trigger,panel,true,undefined,false);
+     await panel.locator('[data-session-menu-back]').click();await geometry(trigger,panel,true);
+     await page.setViewportSize({width,height:600});await page.waitForTimeout(100);await geometry(trigger,panel,true);
+     await page.setViewportSize({width,height:900});await page.waitForTimeout(100);await geometry(trigger,panel,true);
     }
     assert.equal(await input.inputValue(),'菜单打开保留草稿');assert(Math.abs(await scroll.evaluate(el=>el.scrollTop)-position)<2,'Menus never move transcript scroll');
     await page.screenshot({path:path.join(report,`${engine}-${width}-${name}.png`)});await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});

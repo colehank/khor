@@ -125,7 +125,7 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
       aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger${docked?' composer-inline-trigger':''}`} icon={!docked?<IconChevronDown/>:undefined}>
       <span className="lab-model-summary"><span>{summary}</span>{effort&&<span data-lab-effort className="text-muted-foreground">{effort}</span>}{!effort&&!modelBar&&!docked&&mode&&<span data-lab-execution-badge>{mode}</span>}</span>
     </Button>}
-    contentRef={panel} side={docked?'top':'bottom'} align="end" items={entries}
+    contentRef={panel} presentation={models?.values.length?'selection':'adjacent'} side={docked?'top':'bottom'} align="end" items={entries}
     contentProps={{'data-lab-preferences':true,className:'min-w-nav-menu composer-lab-menu',onKeyDown:event=>{if(event.key==='ArrowLeft'&&page){event.preventDefault();back();}}}}/>;
   return docked?menu:<HeaderSeat>{menu}</HeaderSeat>;
 }

@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Path-field identity and model-selector follow-up (2026-12-08)
+
+The owner asks for the file-picker machine avatar to match the path input's height and for the model selector to cover its trigger like the permission selector. MachineFace now has a field-sized assembly using the existing hit/control scale (28 mouse,44 touch); only directory-picker identities opt in, leaving row/tab/header sizes intact. Preferences declares selection presentation when model choices exist. ActionMenu treats that explicit caller contract as authoritative across dependent settings pages, rather than silently switching to adjacent placement because the selector also offers those pages. Action menus and settings-style PopupButton entries still declare adjacent presentation.
+
+The actual App first reproduces the non-covering model menu, then passes at1280/390 with28/44 avatar and field equality. The maintained menu-placement check passes both widths with selected radio state, permission/model covering, independent adjacent actions, viewport safety, nested effort pages, transcript/draft retention and Escape focus restoration. Types and whitespace pass. The screenshot captures are in `caches/tmp/confirmed-file-transfers-20261208/path-avatar-*` and `model-menu`. No backend or native build change.
+
 ## Confirmed per-file transfers and retained @ browsing (2026-12-08)
 
 The owner requests an explicit selection/confirmation step before bytes move, per-file progress and cancellation, and two-step inline deletion. ACP and Khor now share the confirmed file picker, retained draft jobs and ComposerInput references. The picker keeps temporary choices private, offers Cancel/Confirm in its header, and reuses DirectoryBody with its address at the top on wide screens and bottom on narrow screens. Only files requiring delivery show a destination. Confirmation pins the execution home/destination before staging and starts one independently cancellable job per file. Ordinary same-machine @ references never copy data. The new modal focus owner reserves no legacy keyboard band or conversation space; the terminal's nonmodal panel keeps its existing owner.

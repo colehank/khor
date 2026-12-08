@@ -59,6 +59,7 @@ export async function confirmedAttachmentChecks(page,input,{machine,screenshot,s
   // The + tree can visit another device. The same rows enter folders and select them separately.
   await open();await picker.locator('[data-files-machine="confirmed-source"]').click();
   await picker.locator('[data-files-name="remote.txt"]').waitFor();
+  const avatar=await picker.locator('[data-files-directory-avatar] [data-side-face]').boundingBox(),field=await picker.locator('[data-files-search] .lg-input').boundingBox();assert(Math.abs(avatar.height-field.height)<1&&Math.abs(avatar.width-field.height)<1,'path identity matches its field height');
   const address=await picker.locator('[data-files-directory-deck]').boundingBox(),row=await picker.locator('[data-files-name="remote.txt"]').boundingBox();
   assert(page.viewportSize().width<600?address.y>row.y:address.y<row.y,'directory address follows the responsive position');
   await picker.locator('[data-files-name="folder"] > button:first-child').click();await picker.locator('[data-files-name="child.txt"]').waitFor();
