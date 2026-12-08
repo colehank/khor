@@ -1,3 +1,4 @@
+import {fileTransferring} from '@/lib/composer-files';
 import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
@@ -8,9 +9,10 @@ import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/histor
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
-import {pathAttachment,type Attachment} from "@/lib/term-attachments";
+import {type Attachment} from "@/lib/term-attachments";
 import {agentPresentation,sessionConfiguration} from '@/lib/acp-session';
-import {AttachmentPicker,AttachmentDestination} from "@/views/TermFiles";
+import {AttachmentDestination} from "@/views/TermFiles";
+import {ComposerAttachmentPicker} from "@/views/ComposerAttachmentPicker";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {ReadFreshness} from '@/lib/read-freshness';
@@ -51,10 +53,10 @@ import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {ConversationComposer} from "@/components/ConversationComposer";
 import {ConversationState,ConversationAccessNotice} from '@/components/ConversationAccess';
 import {ScrollArea} from "@/components/ScrollArea";
-import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
+import {useComposerFilePicker} from '@/hooks/use-composer-file-picker';
 import { sessionMark } from "@/components/BrandIcons";
 import {UserChatMessage} from "@/views/UserChatMessage";
-import { ComposerAttachments, ComposerFilePreview, usePendingFiles } from "@/views/chat-files";
+import { ComposerAttachments, ComposerFilePreview, pendingFileSources, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
@@ -756,13 +758,12 @@ export function ChatView({
       agent's capabilities; every file is now a path on the machine, and
       a picture also rides inline where the agent takes pictures. */
   const files = usePendingFiles({
-    put: (file, target) => withChat(view => view.put(file, target)),
-    putPaths: (paths, target) => withChat(view => view.putPaths(paths, target)),
+    owner:{id,kind:'chat'},beginTransfer:(token,target)=>withChat(view=>view.beginFileTransfer(token,target)),
   }, into, id,machine);
   // The picker edits the same retained draft as the composer. Reopening
   // it must show every already-selected file, not a second empty queue.
-  const attachmentSources=files.items.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,machine,home??machine??'会话所在机器')]:[]);
-  const pendingKeyFor=(entry:Attachment)=>files.items.find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
+  const attachmentSources=pendingFileSources(files.items,machine,home??machine??'会话所在机器');
+  const pendingKeyFor=(entry:Attachment)=>files.fileFor(entry)?.key;
   const sendingDraft=useRef(false);
   /** A terminal block handed to the next conversation (roadmap 2.3), as
       `[name, text]`: it rides as the prompt's own text, there being no
@@ -1520,7 +1521,8 @@ export function ChatView({
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
   const openFile = (abs: string) => chatHome.open(abs, null);
   const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
-  const attachmentPanel=useAttachmentPanel({field:()=>box.current?.element,viewport:dropBox,scope:id});
+  const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:watch});
+  useEffect(()=>{if(files.items.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[files.items,attachmentPanel.open,attachmentPanel.show]);
   const [dropping, setDropping] = useState(false);
   // **In the app a drop is tauri's**, which hands over the real paths
   // (the HTML5 drop never fires with anything useful there; the terminal
@@ -1698,9 +1700,9 @@ export function ChatView({
     commands: commands?.session === id ? commands.list : [], text, onChange: setText, input: box,
     enabled: !awaitingConfirmation || runtimeInput,
     references: canAttach && !files.busy && !attachmentPanel.open ? {machine: machine ?? '', root: cwd ?? '', from: machine,
-      shown: home ?? machine ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
+      shown: home ?? machine ?? '会话所在机器', selected: attachmentSources,fileFor:files.fileFor, onChoose: (entry, replaced) => {
         for (const child of replaced) {const key = pendingKeyFor(child); if (key) files.remove(key);}
-        files.addSources([entry]);
+        return files.addSources([entry])[0];
       },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)files.remove(key);}} : undefined});
   const menu = commandCompletion.choices;
   const complete = (name: string) => {
@@ -2341,12 +2343,11 @@ export function ChatView({
           {/* Where a file put from here lands on the conversation's
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
-          <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
-            machine:machine??null,cwd:null,into,onInto:setInto,selected:attachmentSources,
-            add:files.addSources,
-            remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
-            replace:(item,file)=>{const key=pendingKeyFor(item);if(key)files.replace(key,file);},
-            dropFiles:files.addFiles,busy:files.busy,progress:null}}/>
+          <ComposerAttachmentPicker id={attachmentPanel.id} open={attachmentPanel.open} machine={machine??null}
+            initial={files.items.filter(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting')).flatMap(file=>file.source?[file.source]:[])}
+            existing={pendingFileSources(files.items.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),machine,home??machine??'会话所在机器')}
+            into={into} onInto={setInto} destinationBusy={files.items.some(fileTransferring)} onCancel={()=>{files.discardUnconfirmed();attachmentPanel.close();}}
+            onConfirm={entries=>{const confirmed=files.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
           <div className="relative flex items-end">
             {/* The agent's own commands, above the box that will carry
                 them. Absolute so opening it does not push the
@@ -2380,7 +2381,7 @@ export function ChatView({
                 onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}}
                 onRetry={key=>{files.retry(key);setControlError(null);}}
                 busy={files.busy} machine={home ?? machine ?? ""} here={machine === null}
-                destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy}/>}
+                destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy||files.items.some(fileTransferring)}/>}
               />}
               attachments={<><ConversationAccessNotice/>{sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
                   {gui.chat_sending((sending[0] / 1e6).toFixed(1), (sending[1] / 1e6).toFixed(1))}

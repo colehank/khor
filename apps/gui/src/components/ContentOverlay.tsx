@@ -10,7 +10,7 @@ import {ContentSheetSurface} from '@/components/ContentSheetSurface';
 import {gui} from '@/gen/catalog';
 import './content-overlay.css';
 
-type Props={open:boolean;title:string;onClose:()=>void;children:ReactNode;fit?:boolean};
+type Props={id?:string;open:boolean;title:string;onClose:()=>void;children:ReactNode;fit?:boolean};
 export function ContentOverlay({open,title,onClose,children,fit=false,...attributes}:Props){
  const narrow=useWindowNarrow();
  if(narrow)return open?<ContentPageSheet {...attributes} title={title} onClose={onClose}>{children}</ContentPageSheet>:null;

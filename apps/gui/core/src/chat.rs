@@ -2273,6 +2273,10 @@ pub fn chat_put_paths(
     put_paths_on(root, chat.far.as_deref(), paths, into)
 }
 
+pub(crate) fn transfer_home(root: &Path, id: &str, lease: &str) -> Result<Option<String>, String> {
+    Ok(chat_of(root, id, lease)?.far.clone())
+}
+
 /// Common file landing for ACP and Khor conversations. The caller resolves
 /// and validates the conversation owner before reaching this transport.
 pub(crate) fn put_paths_on(

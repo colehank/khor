@@ -2312,24 +2312,51 @@ export const termDropCancel = (id: string, lease: string, staged: string[] = [])
     3), put where this machine's node serves it by path, for `termDrop`
     with `from` null. Answers its path here. The bytes ride raw, as
     `chatPut`'s do. */
-export const termDropStage = (file: File): Promise<string> => stageBytes("term_drop_stage", { name: file.name }, file);
-export const termDropStageInto = (folder: string, path: string, file: File): Promise<string> => stageBytes("term_drop_stage_into", { folder, path }, file);
-async function stageBytes(command: string, fields: Record<string, string>, file: File): Promise<string> {
+export type FileUploadOptions={signal?:AbortSignal;onProgress?:(fraction:number)=>void};
+export const termDropStage = (file: File,options?:FileUploadOptions): Promise<string> => stageBytes("term_drop_stage", { name: file.name }, file,options);
+export type FileTransferOwner={id:string;kind:'chat'|'khor';lease?:string};
+export type FileTransferProgress={state:'queued'|'transferring'|'completed'|'failed'|'cancelled';progress:number|null};
+export function fileTransfer<T>(owner:FileTransferOwner,token:string,operation:'begin'|'run'|'progress'|'cancel',payload:Record<string,unknown>={}){
+ return call<T>('file_transfer',{request:{...owner,token,operation,...payload}});
+}
+export const termDropStageInto = (folder: string, path: string, file: File,options?:FileUploadOptions): Promise<string> => stageBytes("term_drop_stage_into", { folder, path }, file,options);
+async function stageBytes(command: string, fields: Record<string, string>, file: File,options:FileUploadOptions={}): Promise<string> {
+  options.signal?.throwIfAborted();
+  const staged=async(path:string)=>{if(options.signal?.aborted){await termDropForget([path]).catch(()=>{});options.signal.throwIfAborted();}options.onProgress?.(1);return path;};
   if (inApp && !bridge) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<string>(command, new Uint8Array(await file.arrayBuffer()), {
+    return staged(await invoke<string>(command, new Uint8Array(await file.arrayBuffer()), {
       headers: Object.fromEntries(Object.entries(fields).map(([k, v]) => [`x-khor-${k}`, encodeURIComponent(v)])),
-    });
+    }));
   }
   const q = new URLSearchParams(fields);
   const url = bridge ? `${bridge}/${command}?${q}` : `/api/${command}?${q}`;
+  // Real browser uploads expose their actual byte progress. Explicit fixture
+  // mode keeps the Lab's fetch-owned synthetic transport, with no real upload.
+  if(options.onProgress&&document.documentElement.dataset.labSource!=='fixture'){
+    return new Promise<string>((resolve,reject)=>{
+      const xhr=new XMLHttpRequest(),abort=()=>xhr.abort();
+      const finish=()=>options.signal?.removeEventListener('abort',abort);
+      xhr.open('POST',url);
+      const headers=bridge?bridgeHeaders():webKey===null?{}:{authorization:`Bearer ${webKey}`};
+      for(const [name,value]of Object.entries(headers))xhr.setRequestHeader(name,String(value));
+      xhr.upload.onprogress=event=>{if(event.lengthComputable)options.onProgress?.(event.loaded/event.total);};
+      xhr.onerror=()=>{finish();reject(new Error('文件上传连接中断'));};
+      xhr.onabort=()=>{finish();reject(new DOMException('已取消传输','AbortError'));};
+      xhr.onload=()=>{finish();if(xhr.status<200||xhr.status>=300){reject(new Error(unwrap(xhr.responseText)));return;}void answer<string>(new Response(xhr.responseText)).then(staged).then(resolve,reject);};
+      options.signal?.addEventListener('abort',abort,{once:true});
+      if(options.signal?.aborted){finish();reject(new DOMException('已取消传输','AbortError'));return;}
+      xhr.send(file);
+    });
+  }
   const r = await reach(url, {
     method: "POST",
     headers: bridge ? bridgeHeaders() : webKey === null ? {} : { authorization: `Bearer ${webKey}` },
     body: file,
+    signal:options.signal,
   });
   if (!r.ok) throw new Error(unwrap(await r.text()));
-  return answer<string>(r);
+  return staged(await answer<string>(r));
 }
 export const termDropItems = (id: string, lease: string, items: DropItem[], into: string | null) => call<DropEnd>("term_drop_items", { id, lease, items, into });
 export const termDropFolder = (name: string, dirs: string[]) => call<string>("term_drop_folder", { name, dirs });
@@ -2393,6 +2420,7 @@ export function chatAttachment(id: string) {
     stop: () => owner.run(lease => chatStop(id, lease)),
     put: (file: File, into: string | null) => owner.run(lease => chatPut(id, lease, file, into)),
     putPaths: (paths: string[], into: string | null) => owner.run(lease => chatPutPaths(id, lease, paths, into)),
+    beginFileTransfer:(token:string,into:string|null)=>owner.run(lease=>fileTransfer<null>({id,kind:'chat',lease},token,'begin',{into})),
     dispose: owner.dispose,
   };
 }

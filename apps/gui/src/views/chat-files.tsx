@@ -6,6 +6,9 @@ import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-inp
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
 import {useWindowNarrow} from '@/hooks/use-narrow';
+import {transferComposerFile} from '@/lib/composer-transfer';
+import {fileTransferring,fileReadyOn} from '@/lib/composer-files';
+import type {FileTransferOwner} from '@/api';
 import type {ComposerReference} from '@/lib/composer-references';
 import { fileManagerLabel } from "@/lib/file-actions";
 // **Files in an agent conversation** (round CHAT, 2026-10-03, the owner:
@@ -28,8 +31,9 @@ import { fileManagerLabel } from "@/lib/file-actions";
 //
 // # Composing
 //
-// Selection owns a local draft. Only explicit Send prepares/uploads its
-// snapshot to the chosen destination; errors keep the draft for retry.
+// Selection stays private in the picker. Explicit Confirm pins the destination
+// and starts independent cancellable jobs. Sending the turn only consumes
+// completed receipts; errors keep the draft for retry.
 //
 // # Looking at one
 //
@@ -38,14 +42,14 @@ import { fileManagerLabel } from "@/lib/file-actions";
 // sentences for what it will not draw — read only, with the three things
 // a person does next: open it where it lives, copy its path, and hand it
 // on (Finder on the Mac, the system's share sheet on a phone).
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { fetchDevices, fetchFileText, fetchFileStat, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal, termDropForget } from "@/api";
+import { fetchDevices, fetchFileText, fetchFileStat, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal } from "@/api";
 import {AttachmentDisclosure} from '@/views/AttachmentDisclosure';
 import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
 import {ImageAnnotationSource} from '@/components/ImageAnnotationTarget';
-import {deviceAttachments,pathAttachment,prepareAttachments,type Attachment} from '@/lib/term-attachments';
+import {deviceAttachments,pathAttachment,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import {IconPlus} from '@/components/icons';
@@ -76,7 +80,6 @@ const INLINE_MAX = 5 * 1024 * 1024;
 /** How large a picture still gets a thumbnail on its chip. */
 const THUMB_MAX = COMPOSER_THUMB_MAX;
 
-const why = (e: unknown) => String((e as { message?: string })?.message ?? e);
 
 async function base64Of(f: File): Promise<string> {
   const buf = new Uint8Array(await f.arrayBuffer());
@@ -87,79 +90,68 @@ async function base64Of(f: File): Promise<string> {
   return btoa(bin);
 }
 
-/** `into` is resolved by the explicit send, not by selection. Null
+/** `into` is resolved by explicit picker confirmation, not selection. Null
  * uses the target receive directory; source references stay references. */
 export function usePendingFiles(upload: {
-  put: (file: File, into: string | null) => Promise<string>;
-  putPaths: (paths: string[], into: string | null) => Promise<string[]>;
+  owner:FileTransferOwner;beginTransfer:(token:string,into:string|null)=>Promise<unknown>;
 }, into: string | null = null, session = 'composer',targetMachine:string|null=null) {
   const store=composerFiles(session);
   const items=useSyncExternalStore(store.subscribe,store.snapshot);
-  const [preparing,setPreparing]=useState(false);
-  const lock=useRef(false);
-  const addSources=(entries:Attachment[])=>store.add(entries.map(source=>{
+  useEffect(()=>{for(const file of store.snapshot())if(file.path!==null&&!fileReadyOn(file,targetMachine))store.patch(file.key,{path:null,transfer:undefined});},[store,targetMachine]);
+  const addSources=(entries:Attachment[])=>{const added=entries.map(source=>{
     const file=source.dir?undefined:source.device?.files[0]?.file;
     return {key:store.key(),name:source.name,size:source.size,thumb:file?.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null,
       inline:null,path:!source.device&&!source.native&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&!source.native&&source.from===targetMachine};
-  }));
+  });store.add(added);return added;};
   const addFiles=(files:File[])=>{addDeviceComposerFiles(store,files);};
   const addLocalPaths=(paths:string[])=>addSources(paths.map(path=>pathAttachment(path,null,'这台设备')));
   const addPaths=(paths:string[])=>store.add(paths.map(path=>({key:store.key(),name:baseName(path),size:null,thumb:null,inline:null,path,error:null,source:pathAttachment(path,targetMachine,targetMachine??'会话所在机器'),reference:true})));
   const replace=(key:string,file:File)=>{
-    const old=store.snapshot().find(item=>item.key===key);if(!old||lock.current)return;
+    const old=store.snapshot().find(item=>item.key===key);if(!old||fileTransferring(old))return;
     if(old.thumb)URL.revokeObjectURL(old.thumb);
     const source=deviceAttachments([file],false,'这台设备')[0];
     store.patch(key,{name:file.name,size:file.size,source,path:null,error:null,inline:null,landedInto:undefined,landedOn:undefined,mentions:undefined,
       thumb:file.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null});
   };
+  const start=(file:Pending)=>{
+    if(fileReadyOn(file,targetMachine)||fileTransferring(file))return;
+    const owner=upload.owner,begin=upload.beginTransfer;
+    store.startTransfer(file.key,async(signal,report,token)=>{
+      const path=await transferComposerFile(file,owner,begin,into,signal,report,token);
+      const raw=file.source?.dir?undefined:file.source?.device?.files[0]?.file;
+      const inline:[string,string]|null=raw?.type.startsWith('image/')&&raw.size<=INLINE_MAX?[raw.type,await base64Of(raw)]:null;
+      return {path,inline,landedInto:into,landedOn:targetMachine,reference:false};
+    });
+  };
+  const fileFor=(source:Attachment)=>store.snapshot().find(item=>item.source?.key===source.key||item.path===source.path&&item.landedOn===source.from);
+  const confirm=(sources:Attachment[])=>{
+    const keys=sources.map(source=>fileFor(source)?.key??addSources([source])[0].key);
+    for(const key of keys){const file=store.snapshot().find(file=>file.key===key);if(file)start(file);}
+    return store.snapshot().filter(file=>keys.includes(file.key));
+  };
   const prepare=async():Promise<Pending[]>=>{
-    if(lock.current)throw new Error('附件正在准备');
-    lock.current=true;setPreparing(true);
-    const entries=store.snapshot();
-    try{
-      for(const item of entries){
-        // Execution home may finish resolving after selection. A reference
-        // belongs to its source machine, not whichever home was first painted.
-        if(item.source&&!item.source.device&&!item.source.native&&item.source.from===targetMachine){
-          store.patch(item.key,{path:item.source.path,reference:true,error:null});continue;
-        }
-        if(item.path!==null&&(!item.source||(!item.reference&&item.landedInto===into&&item.landedOn===targetMachine)))continue;
-        if(!store.snapshot().some(current=>current.key===item.key))continue;
-        store.patch(item.key,{encoding:true,error:null});
-        try{
-          const source=item.source;
-          if(!source)throw new Error('请重新添加此附件');
-          const file=source.dir?undefined:source.device?.files[0]?.file;
-          let path:string|undefined;
-          if(source.dir&&source.device){
-            // Reuse terminal tree staging, retaining every relative path and
-            // empty directory. Only this send owns these temporary copies.
-            const prepared=await prepareAttachments([source],()=>false);
-            if(!prepared)throw new Error('附件未能准备');
-            try{path=(await upload.putPaths(prepared.items.map(item=>item.path),into))[0];}
-            finally{await termDropForget(prepared.staged).catch(()=>{});}
-          }else path=file?await upload.put(file,into):(await upload.putPaths([source.from?await pullFile(source.from,source.path):source.path],into))[0];
-          if(!path)throw new Error('附件未能送达');
-          const inline:[string,string]|null=file?.type.startsWith('image/')&&file.size<=INLINE_MAX?[file.type,await base64Of(file)]:null;
-          store.patch(item.key,{path,inline,encoding:false,landedInto:into,landedOn:targetMachine,reference:false});
-        }catch(error){store.patch(item.key,{encoding:false,error:why(error)});throw error;}
-      }
-      const keys=new Set(entries.map(item=>item.key));
-      return store.snapshot().filter(item=>keys.has(item.key));
-    }finally{lock.current=false;setPreparing(false);}
+    const files=store.snapshot();if(!composerReady(files)||!files.every(file=>fileReadyOn(file,targetMachine)))throw new Error('请先确认并完成文件传输');return files;
   };
   const restore=(remembered:readonly Pending[])=>store.add(remembered.map(item=>({...item,key:store.key(),thumb:null})));
-  return {items,addFiles,addLocalPaths,addPaths,addSources,replace,prepare,preparing,
-    syncReferences:(references:readonly ComposerReference[])=>store.syncReferences(references,targetMachine),
-    retry:(key:string)=>store.patch(key,{error:null}),remove:(key:string)=>{if(!lock.current)store.remove(key);},clear:()=>store.clear(),restore,
-    busy:preparing,ready:!preparing&&composerReady(items)};
+  return {items,addFiles,addLocalPaths,addPaths,addSources,replace,prepare,confirm,fileFor,preparing:false,
+    syncReferences:(references:readonly ComposerReference[])=>store.syncReferences(references),
+    retry:(key:string)=>{const file=store.snapshot().find(file=>file.key===key);if(file)start(file);},remove:(key:string)=>store.remove(key),clear:()=>store.clear(),restore,
+    discardUnconfirmed:()=>{for(const item of store.snapshot())if(item.path===null&&(!item.transfer||item.transfer.state==='awaiting'))store.remove(item.key);},
+    busy:false,ready:composerReady(items)&&items.every(file=>fileReadyOn(file,targetMachine))};
 }
 
 /** Completion, inline links and the attachment pile share the same preview. */
 export function ComposerFilePreview({entry,items,onClose}:{entry:Attachment|null;items:readonly Pending[];onClose:()=>void}){
- const chosen=items.find(item=>item.source?.key===entry?.key);
- return <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={entry} devices={[]} onClose={onClose}/></ImageAnnotationSource.Provider>;
+ const chosen=items.find(item=>entry&&(item.source?.key===entry.key||item.path===entry.path&&item.landedOn===entry.from));
+ const preview=chosen?.path&&chosen.landedOn!==undefined?pathAttachment(chosen.path,chosen.landedOn,entry?.shown??'会话所在机器',chosen.source?.dir,chosen.size):entry;
+ return <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={preview} devices={[]} onClose={onClose}/></ImageAnnotationSource.Provider>;
 }
+
+export function draftAttachmentSource(file:Pending,targetMachine:string|null,shown:string){
+ return file.path&&file.landedOn!==undefined?pathAttachment(file.path,targetMachine,shown,file.source?.dir,file.size):file.source??(file.path?pathAttachment(file.path,targetMachine,shown):null);
+}
+
+export const pendingFileSources=(items:readonly Pending[],targetMachine:string|null,shown:string)=>items.flatMap(file=>{const source=draftAttachmentSource(file,targetMachine,shown);return source?[source]:[];});
 
 /** Keep the writing surface compact while the draft owns its files. */
 export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=false,documents=[],onRemoveDocument,destination,onAdd}:{
@@ -171,12 +163,12 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
  const covers=[...items.slice(0,3).map(item=>({key:item.key,name:item.name,thumb:item.thumb,dir:item.source?.dir})),
   ...documents.slice(0,Math.max(0,3-items.length)).map(([name],index)=>({key:`doc-${index}`,name,thumb:null,dir:false}))];
  const chosen=items.find(item=>item.key===looking);
- const chosenEntry=typeof looking==='object'?looking:chosen?.source??(chosen?.path?pathAttachment(chosen.path,here?null:machine,machine):null);
+ const chosenEntry=typeof looking==='object'?looking:chosen?draftAttachmentSource(chosen,here?null:machine,machine):null;
  return <>
   <AttachmentDisclosure kind="composer" count={count} covers={covers} failed={items.some(item=>item.error)}
    regions={()=>[looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null]}>{close=><>
    <ul data-composer-attachment-list data-attachment-disclosure-list aria-label="已选附件">
-    {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:`${machine||'会话所在机器'} · ${item.path??(item.encoding?'正在传输':'待传输')}`}}
+    {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:`${machine||'会话所在机器'} · ${item.path??(fileTransferring(item)?'传输完成后可发送':'待确认传输')}`}}
      disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)} onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
     {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`} item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
      onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:'text/plain'})],false,gui.machine_here)[0])} onRemove={()=>onRemoveDocument?.(index)}/>)}
@@ -184,7 +176,7 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
      <span data-attachment-art className="grid place-items-center"><IconPlus className="size-icon-mark"/></span><span>继续添加</span>
     </button></li>}
    </ul>
-   <div data-attachment-save-location>{items.length>0&&destination?destination:<span className="flex items-center gap-in py-in text-callout"><span className="text-muted-foreground">发送到</span>{items.length?'会话所在机器':'当前对话'}</span>}</div>
+   {items.some(item=>item.path===null)&&destination&&<div data-attachment-save-location>{destination}</div>}
   </>}</AttachmentDisclosure>
   <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/></ImageAnnotationSource.Provider>
  </>;

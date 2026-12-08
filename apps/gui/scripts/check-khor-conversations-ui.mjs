@@ -5,6 +5,7 @@ import {join,basename} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright-core';
+import {confirmedAttachmentChecks} from './fixtures/confirmed-attachment-checks.mjs';
 import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 const gui=fileURLToPath(new URL('..',import.meta.url));
@@ -115,8 +116,9 @@ try {
    await input.fill('');
    assert.equal(await page.locator('[data-composer-attachment-count]').count(),0,'a different session starts without the previous draft files');
    await fileReferenceChecks(page,input,{machine:config.home,root:'',screenshot:join(out,`${name}-remote-file-references.png`)});
+   const transferProof=await confirmedAttachmentChecks(page,input,{machine:config.home,screenshot:join(out,`${name}-confirmed-transfer.png`),send:false});
    await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
-   results.push({engine:name,commandCompletion:true,passed:true});await browser.close();browser=null;continue;
+   results.push({engine:name,commandCompletion:true,transferProof,passed:true});await browser.close();browser=null;continue;
   }
   const choose=async id=>{await page.locator('[data-new-session-launch] textarea').click();await page.locator(`[data-choice-option="${id}"]`).click();};
   await choose('agent:dsh');

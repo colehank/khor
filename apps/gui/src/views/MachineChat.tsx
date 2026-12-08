@@ -1,3 +1,4 @@
+import {fileTransferring} from '@/lib/composer-files';
 import {ScrollArea} from '@/components/ScrollArea';
 import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
 import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
@@ -31,9 +32,10 @@ import {
   type SessionRow,
 } from "@/api";
 import { PathCut } from "@/components/PathCut";
-import { ComposerAttachments, ComposerFilePreview, FilePreview } from "@/views/chat-files";
+import { ComposerAttachments, ComposerFilePreview, pendingFileSources, FilePreview } from "@/views/chat-files";
 import {useKhorFiles} from '@/views/khor-files';
-import {AttachmentPicker,AttachmentDestination} from '@/views/TermFiles';
+import {AttachmentDestination} from '@/views/TermFiles';
+import {ComposerAttachmentPicker} from '@/views/ComposerAttachmentPicker';
 import {pathAttachment,type Attachment} from '@/lib/term-attachments';
 import {listenNativeDragDrop} from '@/lib/native-events';
 import { takeDraft } from "@/lib/composer-handoff";
@@ -54,7 +56,7 @@ import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
 import {sessionCwd} from '@/lib/session-cwd';
 import { useHidden } from "@/hooks/use-hidden";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
-import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
+import {useComposerFilePicker} from '@/hooks/use-composer-file-picker';
 
 /** The rows' beat, borrowed: this pane is a face on the same CRDT the
     list reads, and two different clocks would show two conversations. */
@@ -183,10 +185,11 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const pendingFiles=composerFiles('khor:'+id),pending=attachments.items;
   useUpdateBlocker("attachments",pending.length>0);
   const dropBox=useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null),sendLock=useRef(false);
-  const attachmentPanel=useAttachmentPanel({field:()=>box.current?.element,viewport:dropBox,scope:id,active});
-  const attachmentSources=pending.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,null,landsOn)]:[]);
-  const pendingKeyFor=(entry:Attachment)=>pendingFiles.snapshot().find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
+  const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:active&&!hidden});
+  const attachmentSources=pendingFileSources(pending,attachmentMachine,landsOn);
+  const pendingKeyFor=(entry:Attachment)=>attachments.fileFor(entry)?.key;
   const attach=()=>{setRefused(null);attachmentPanel.show();};
+  useEffect(()=>{if(pending.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[pending,attachmentPanel.open,attachmentPanel.show]);
   useEffect(()=>{
     if(!inApp||!active||hidden)return;
     return listenNativeDragDrop(event=>{
@@ -209,9 +212,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     enabled: active && !hidden,
     references: agent?.config && !attachments.busy && !sending && !attachmentPanel.open ? {
       machine: agent.config.home, root: sessionCwd(sessions.find(row=>row.id===id)) ?? '', from: attachmentMachine,
-      shown: home?.shown ?? home?.name ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
+      shown: home?.shown ?? home?.name ?? '会话所在机器', selected: attachmentSources,fileFor:attachments.fileFor, onChoose: (entry, replaced) => {
         for (const child of replaced) {const key = pendingKeyFor(child); if (key) attachments.remove(key);}
-        attachments.addSources([entry]);
+        return attachments.addSources([entry])[0];
       },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
     } : undefined});
   const choices = commandCompletion.choices;
@@ -325,11 +328,11 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
           onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
         <ComposerFilePreview entry={commandCompletion.preview} items={pending} onClose={commandCompletion.closePreview}/>
-        <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
-          machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
-          remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
-          replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},
-          dropFiles:attachments.addFiles,busy:sending||attachments.busy,progress:null}}/>
+        <ComposerAttachmentPicker id={attachmentPanel.id} open={attachmentPanel.open} machine={attachmentMachine}
+          initial={pending.filter(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting')).flatMap(file=>file.source?[file.source]:[])}
+          existing={pendingFileSources(pending.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),attachmentMachine,landsOn)}
+          into={into} onInto={setInto} destinationBusy={attachments.items.some(fileTransferring)} onCancel={()=>{attachments.discardUnconfirmed();attachmentPanel.close();}}
+          onConfirm={entries=>{const confirmed=attachments.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
         {runningAgent?.status === "blocked" && (
           <div data-chat-turn-progress="confirmation" className="flex items-center gap-in pb-xxs text-caption text-state-blocked">
             <IconShield className="size-4" />{gui.chat_confirmation}
@@ -342,7 +345,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
             onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}
             machine={home?.name??landsOn} here={attachmentMachine===null}
-            destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy}/>}
+            destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy||attachments.items.some(fileTransferring)}/>}
           />}
           lead={<>
             <SessionAdd onAttach={attach} open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()}/>

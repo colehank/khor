@@ -6,8 +6,9 @@ import {FileKindIcon} from '@/components/FileKindIcon';
 import {IconClose,IconFiles} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {gui} from '@/gen/catalog';
+import {fileTransferring,type FileTransfer} from '@/lib/composer-files';
 
-export type DraftAttachment={key:string;name:string;size:number|null;thumb?:string|null;dir?:boolean;detail?:string;source?:Attachment|null;error?:string|null;busy?:boolean};
+export type DraftAttachment={key:string;name:string;size:number|null;thumb?:string|null;dir?:boolean;detail?:string;source?:Attachment|null;error?:string|null;busy?:boolean;transfer?:FileTransfer};
 /** A file or directory is one full-width row. Preview is optional;
  * selection and sending never require entering a preview. */
 export function AttachmentList({items,onOpen,onRemove,busy=false}:{
@@ -57,6 +58,7 @@ export function ComposerAttachmentRow({item, snippet, onOpen, onRemove, onRetry,
  const textSize = useMemo(() => snippet === undefined ? null : new Blob([snippet]).size, [snippet]);
  const size = fileSize ?? textSize;
  const dir = item.dir ?? item.source?.dir;
+ const transferring=fileTransferring(item);
  return <li data-attachment-row data-files-selected={item.name} data-chat-pending-file={snippet === undefined ? item.name : undefined}
    data-chat-doc={snippet !== undefined || undefined} className="flex min-w-0 items-center">
    <button type="button" data-files-open aria-label={`预览 ${item.name}`} title={[item.name, item.detail].filter(Boolean).join(' · ')}
@@ -64,16 +66,17 @@ export function ComposerAttachmentRow({item, snippet, onOpen, onRemove, onRetry,
      <AttachmentCover name={item.name} dir={dir} thumb={item.thumb}/>
      <span className="flex min-w-0 flex-1 flex-col">
        <span className="truncate text-body font-label">{item.name}</span>
+       {transferring&&<span data-attachment-progress role="status" className="text-caption text-muted-foreground tabular-nums">{item.transfer?.state==='uploading'?'上传中':'传输中'}{item.transfer?.progress!=null?` · ${Math.round(item.transfer.progress*100)}%`:''}</span>}
        <span data-attachment-location={item.detail?true:undefined} title={item.detail} className="truncate text-caption text-muted-foreground tabular-nums">
          {dir ? '文件夹' : size !== null ? sizeWord(size) : null}
          {item.detail&&<>{dir||size!==null?' · ':''}{item.detail}</>}
-         {item.error && <span className="text-destructive">{dir || size !== null || item.detail ? ' · ' : ''}发送失败</span>}
+         {item.error && <span className="text-destructive">{dir || size !== null || item.detail ? ' · ' : ''}{item.transfer?.state==='failed'?'传输失败':'发送失败'}</span>}
        </span>
      </span>
    </button>
    {item.error && onRetry && <Button type="button" disabled={disabled} onClick={onRetry}
      className="shrink-0">重试</Button>}
-   <Button type="button" size="icon" data-attachment-remove data-files-select={item.name} aria-label={`${gui.remove} ${item.name}`}
-     disabled={disabled} onClick={onRemove} className="shrink-0"><IconClose/></Button>
+   <Button type="button" size={transferring?'default':'icon'} data-attachment-remove data-files-select={item.name} aria-label={`${transferring?'取消传输':gui.remove} ${item.name}`}
+     disabled={disabled} onClick={onRemove} className="shrink-0">{transferring?'取消':<IconClose/>}</Button>
  </li>;
 }

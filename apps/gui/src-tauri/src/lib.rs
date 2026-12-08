@@ -4247,6 +4247,11 @@ async fn chat_put_paths(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn file_transfer(request: serde_json::Value) -> Result<serde_json::Value, String> {
+    off_main(move || khor_gui_core::file_transfer::request(&Node::root_from_env(), &request)).await
+}
+
 /// A conversation file sent again after it failed or was cancelled —
 /// `khor retry`, same core call.
 #[tauri::command]
@@ -6306,6 +6311,7 @@ pub fn run() {
             pick_paths,
             chat_put,
             chat_put_paths,
+            file_transfer,
             term_drop_stage,
             term_drop_stage_into,
             term_drop_folder,

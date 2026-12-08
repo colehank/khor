@@ -7,14 +7,20 @@ export type FileMentionState = {location: string; status: 'loading' | 'ready' | 
 /** Only an active, unselected @ word is a query. A literal/email is untouched. */
 export function fileMention(text: string, start = text.length, end = start) {
   if (start !== end || start < 0 || start > text.length) return null;
-  const match = /(?:^|\s)@(?:"((?:\\["\\]|[^"\\]|\\(?!["\\]))*)|([^\s"]*))$/u.exec(text.slice(0, start));
+  const head=text.slice(0,start),at=head.lastIndexOf('@');
+  if(at<0)return null;
+  const prefix=head.slice(0,at),word=prefix.slice(prefix.search(/\S*$/u));
+  // Keep email addresses literal, while Chinese prose, punctuation and a
+  // later @ in the same word can start another explicit file query.
+  if(/[a-z0-9._%+-]$/iu.test(prefix)&&!word.includes('@'))return null;
+  const match = /^@(?:"((?:\\["\\]|[^"\\]|\\(?!["\\]))*)|([^@\s"]*))$/u.exec(head.slice(at));
   if (!match) return null;
   const quoted = match[1] !== undefined, raw = match[1] ?? match[2];
   const nativeUNC = quoted && /^\\\\[^\\]/.test(raw);
   const query = quoted ? (nativeUNC ? '\\\\' : '') + (nativeUNC ? raw.slice(2) : raw).replace(/\\(["\\])/g, '$1') : raw;
   const from = start - raw.length - (quoted ? 2 : 1);
   const closing = quoted ? /^(?:\\["\\]|[^"\\]|\\(?!["\\]))*"/u.exec(text.slice(start)) : null;
-  const to = quoted ? closing ? start + closing[0].length : text.length : start + /^\S*/u.exec(text.slice(start))![0].length;
+  const to = quoted ? closing ? start + closing[0].length : text.length : start + /^[^@\s]*/u.exec(text.slice(start))![0].length;
   return {from, to, query};
 }
 

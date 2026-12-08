@@ -47,6 +47,7 @@ export function machinesFor(devices: DeviceRow[], machine: string | null): Devic
 }
 
 type Place={machine:DeviceRow;path:string;root?:Attachment};
+export type AttachmentPlace=Place;
 type PickerProps = {
  id?:string;
  keyboardManaged?:boolean;
@@ -191,7 +192,7 @@ export function TermFiles({road,onClose,onSent,viewport,alignTo,id,keyboardManag
  </>;
 }
 
-function AttachmentEntry({label,icon,mark,disabled,onClick}:{label:string;icon:React.ReactNode;mark:string;disabled:boolean;onClick:()=>void}){
+export function AttachmentEntry({label,icon,mark,disabled,onClick}:{label:string;icon:React.ReactNode;mark:string;disabled:boolean;onClick:()=>void}){
  return <button type="button" data-files-pick={mark} disabled={disabled} onClick={onClick}
    className="flex min-h-touch min-w-0 items-center justify-center gap-in rounded-xl bg-fill px-in text-callout hover:bg-fill-strong disabled:opacity-40">
    <span className="grid size-[var(--ctl-glyph)] place-items-center [&>svg]:size-full">{icon}</span><span>{label}</span>
@@ -209,17 +210,19 @@ function AttachmentDirectory({place,onClose,selected,inherited,onToggle,onOpen,b
   <DirectoryBody key={place.machine.id+' '+(place.root?.key??'')} place={place} onClose={onClose} selected={selected} inherited={inherited} onToggle={onToggle} onOpen={onOpen} busy={busy} filesOnly={filesOnly}/>
  }</ContentOverlay>;
 }
-function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place}){
+export function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly,addressTop=false}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place;addressTop?:boolean}){
  const [path,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
  const navigate=(path:string)=>{setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
  const entry=(full:string,dir:boolean,size:number|null=null)=>place.root?localEntry(place.root,full,dir):pathAttachment(full,place.machine.me?null:place.machine.name,place.machine.shown,dir,size);
  const listing=useMemo<DirListing|undefined>(()=>place.root?{path,entries:deviceFolderEntries(place.root,path.replace(/^\//,'')).map(row=>({name:row.name,dir:row.dir,size:row.file?.size??0,at_ms:row.file?.lastModified??0,from:null,received_ms:null})),truncated:false}:undefined,[place.root,path]);
- return <div data-files-directory-body className="flex min-h-0 flex-1 flex-col">
-  <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={()=>{}} open={null} sourceListing={listing} filter={filter} selection={{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
-  <ContentDeck data-files-directory-deck>
+ const address=(<ContentDeck data-files-directory-deck>
    <GlassCircle aria-label="返回附件" data-files-directory-back onClick={onClose}><IconBack/></GlassCircle>
    <ContentPill bare data-files-search><ContentSearch leading={<PillFace data-files-directory-avatar role="img" aria-label={place.machine.shown} title={place.machine.shown}><MachineFace face={place.machine.face} system={place.machine.vitals?.vitals.system??null} size="tab"/></PillFace>} label="搜索或输入路径" value={query} autoFocus={false} onEditing={()=>{}} onChange={value=>{setQuery(value);const split=value.lastIndexOf('/');if(split>=0){setPath(value.slice(0,split)||'/');setFilter(value.slice(split+1));}else setFilter(value);}} onEnter={()=>{if(query.endsWith('/'))navigate(query);if(document.activeElement instanceof HTMLElement)document.activeElement.blur();}}/></ContentPill>
-  </ContentDeck>
+  </ContentDeck>);
+ return <div data-files-directory-body className="flex min-h-0 flex-1 flex-col">
+  {addressTop&&address}
+  <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={()=>{}} open={null} sourceListing={listing} filter={filter} selection={{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
+  {!addressTop&&address}
  </div>;
 }
 /** Destination is contextual to the open conversation, not another form. */

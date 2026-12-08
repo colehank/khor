@@ -1,3 +1,4 @@
+process.on('uncaughtException',error=>{console.error(String(error));console.error(String(error.stack??'').split('\n').filter(line=>!line.includes('data:')).join('\n'));process.exit(1);});
 import assert from 'node:assert/strict';
 import {agentCommands, agentCommandUpdate, matchingAgentCommands, agentCommandText, completeAgentCommand} from '../src/lib/agent-commands.ts';
 import {build} from 'esbuild';
@@ -63,16 +64,18 @@ assert.equal(fileMention('@"\\\\server\\share folder\\fi').query,'\\\\server\\sh
 console.log('Agent completion: published commands/skills, explicit file paths, quoted names, caret replacement and literal text isolation passed');
 
 // Reference identity and history are the editor's data, not filename parsing.
-const referenceBundle=await build({stdin:{contents:`export {EditorState} from '@codemirror/state';export {history,undo,redo,invertedEffects,isolateHistory} from '@codemirror/commands';export * from './src/lib/composer-references';export {ComposerFiles} from './src/lib/composer-files';`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
-const {EditorState,history,undo,redo,invertedEffects,isolateHistory,composerReferences,setComposerReferences,ComposerFiles}=await import('data:text/javascript;base64,'+Buffer.from(referenceBundle.outputFiles[0].text).toString('base64'));
+const referenceBundle=await build({stdin:{contents:`export {EditorState} from '@codemirror/state';export {history,undo,redo,invertedEffects,isolateHistory} from '@codemirror/commands';export * from './src/lib/composer-references';export {ComposerFiles,composerReady,fileReadyOn} from './src/lib/composer-files';`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
+const {EditorState,history,undo,redo,invertedEffects,isolateHistory,composerReferences,setComposerReferences,ComposerFiles,composerReady,fileReadyOn}=await import('data:text/javascript;base64,'+Buffer.from(referenceBundle.outputFiles[0].text).toString('base64'));
 const source=(path,from=null)=>({key:JSON.stringify([from,path]),name:'same.md',dir:false,size:12,shown:from??'here',path,from});
 const local=source('/project/same.md'),other=source('/other/same.md','peer');
+const fileOf=(source,key)=>({key,name:source.name,size:source.size,source,thumb:null,inline:null,path:source.from===null?source.path:null,error:null,reference:source.from===null});
+const localFile=fileOf(local,'local'),otherFile=fileOf(other,'other');
 let state=EditorState.create({extensions:[composerReferences,history(),invertedEffects.of(tr=>tr.docChanged||tr.effects.some(effect=>effect.is(setComposerReferences))?[setComposerReferences.of(tr.startState.field(composerReferences))]:[])]});
 const files=new ComposerFiles(()=>{});
-const apply=transaction=>{state=transaction.state;files.syncReferences(state.field(composerReferences),null);};
-apply(state.update({changes:{from:0,insert:'[same.md] '},effects:setComposerReferences.of([{from:0,to:9,source:local}])}));
+const apply=transaction=>{state=transaction.state;files.syncReferences(state.field(composerReferences));};
+apply(state.update({changes:{from:0,insert:'[same.md] '},effects:setComposerReferences.of([{from:0,to:9,file:localFile}])}));
 assert.equal(files.snapshot()[0].path,local.path);
-apply(state.update({changes:{from:10,insert:'[same.md]'},effects:setComposerReferences.of([...state.field(composerReferences),{from:10,to:19,source:other}])}));
+apply(state.update({changes:{from:10,insert:'[same.md]'},effects:setComposerReferences.of([...state.field(composerReferences),{from:10,to:19,file:otherFile}])}));
 assert.equal(files.snapshot().length,2,'same basename retains separate machine/path identities');
 assert.equal(files.snapshot()[1].path,null,'foreign source has no execution path before delivery');
 apply(state.update({changes:{from:0,insert:'看 '}}));
@@ -81,6 +84,22 @@ apply(state.update({changes:{from:2,to:11},annotations:isolateHistory.of('full')
 assert(undo({state,dispatch:apply}));assert.equal(files.snapshot().length,2,'undo restores the selected source alongside its complete reference');
 assert(redo({state,dispatch:apply}));assert.equal(files.snapshot().length,1);
 files.add([{key:'plus-only',name:'extra.txt',size:0,thumb:null,inline:null,path:'/extra.txt',error:null}]);
-files.syncReferences([],null);assert.deepEqual(files.snapshot().map(item=>item.key),['plus-only'],'deleting mentions preserves unrelated + files');
-files.retire();files.syncReferences([{from:0,to:9,source:local}],null);assert.equal(files.snapshot().length,0,'closed owners reject late reference history');
+files.syncReferences([]);assert.deepEqual(files.snapshot().map(item=>item.key),['plus-only'],'deleting mentions preserves unrelated + files');
+files.retire();files.syncReferences([{from:0,to:9,file:localFile}]);assert.equal(files.snapshot().length,0,'closed owners reject late reference history');
 console.log('Composer references: range mapping, equal-name identity, execution paths, removal, undo/redo and + ownership passed');
+
+assert.equal(fileMention('查看@src').query,'src');
+assert.equal(fileMention('看，@src').query,'src');
+assert.equal(fileMention('@missing@src').query,'src');
+assert.equal(fileMention('@one@two',4,4).to,4,'the next @ begins a separate query');
+const transfers=new ComposerFiles(()=>{});transfers.add([{...otherFile,mentions:[{from:0,to:9}]}]);
+let finish,reported,aborted=false;
+transfers.startTransfer('other',async(signal,report)=>{reported=report;signal.addEventListener('abort',()=>{aborted=true;});return new Promise(resolve=>{finish=resolve;});});
+assert.equal(composerReady(transfers.snapshot()),false);reported('transferring',.4);assert.equal(transfers.snapshot()[0].transfer.progress,.4);
+transfers.syncReferences([]);assert(aborted,'removing the last inline reference cancels that file job');
+finish({path:'/landed/late.md',landedOn:null});await new Promise(resolve=>setImmediate(resolve));assert.equal(transfers.snapshot().length,0,'late delivery never reattaches a removed field');
+transfers.syncReferences([{file:{...localFile,path:'/landed/ready.md',reference:false,landedOn:null,transfer:{token:'finished',state:'completed',progress:1}},from:0,to:9}]);
+assert(fileReadyOn(transfers.snapshot()[0],null));assert(!fileReadyOn(transfers.snapshot()[0],'another-machine'));
+transfers.clear();transfers.syncReferences([{file:{...otherFile,transfer:{token:'cancelled',state:'transferring',progress:.4}},from:0,to:9}]);
+assert.equal(transfers.snapshot()[0].transfer.state,'awaiting');assert.equal(composerReady(transfers.snapshot()),false,'undo restores a cancelled source as unconfirmed, never as a running/ready file');
+console.log('Confirmed transfers: per-file progress, readiness, cancellation, late receipts and safe undo passed');

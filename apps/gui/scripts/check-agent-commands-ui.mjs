@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {chromium,webkit} from 'playwright-core';
+import {confirmedAttachmentChecks,browserUploadChecks} from './fixtures/confirmed-attachment-checks.mjs';
 import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 // Exercises the production App against explicitly isolated ACP announcements.
@@ -61,10 +62,12 @@ for(const width of process.env.COMPLETION_WIDTHS?process.env.COMPLETION_WIDTHS.s
   await page.goto(scene('claude'));await input.waitFor();
   const referenceSession=(await api('sessions',{by:'recent'})).find(row=>row.id==='gui/ai-elements-review');assert(referenceSession);
   const referenceProof=await fileReferenceChecks(page,input,{machine:referenceSession.source?referenceSession.home:'',root:referenceSession.doing?.cwd||referenceSession.place||'',screenshot:`${out}/file-references-${width}.png`});
+  const transferProof=await confirmedAttachmentChecks(page,input,{machine:referenceSession.source?referenceSession.home:'',screenshot:`${out}/confirmed-transfer-${width}.png`});
+  const browserUploadProof=width===1200?await browserUploadChecks(page):undefined;
   await page.goto(scene('plan'));await input.waitFor();const pending=page.locator('[data-chat-turn-progress="confirmation"]');await pending.waitFor();const question=await pending.innerText();
   await input.fill('/');await menu.waitFor();await page.locator('[data-slash-item="compact"]').click();assert.equal(await pending.innerText(),question);assert.deepEqual(await api('__ai_preview/answers'),[]);
   await page.screenshot({path:`${out}/pending-commands-${width}.png`});assert.deepEqual(errors,[]);
-  results.push({width,ok:true,referenceProof,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement','$ skills preserve invocation','inline caret replacement','Escape preserves draft','explicit @ file fallback','quoted paths and folder deduplication','bounded listing reuse and stale replies','listing failure and literal @ text',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
+  results.push({width,ok:true,referenceProof,transferProof,browserUploadProof,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement','$ skills preserve invocation','inline caret replacement','Escape preserves draft','explicit @ file fallback','quoted paths and folder deduplication','bounded listing reuse and stale replies','listing failure and literal @ text',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
  }catch(error){await page.screenshot({path:`${out}/failed-${width}.png`});results.push({width,ok:false,error:String(error),errors});console.error(String(error));}
  await context.close();
 }

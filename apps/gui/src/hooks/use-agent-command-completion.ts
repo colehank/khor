@@ -5,9 +5,10 @@ import type {ComposerInputHandle,ComposerSelection} from '@/components/ComposerI
 import {includesAttachment, pathAttachment, type Attachment} from '@/lib/term-attachments';
 import {useFileMention} from '@/hooks/use-file-mention';
 import {directoryPrefix} from '@/lib/path-input';
+import type {PendingFile} from '@/lib/composer-files';
 
 export type ComposerCompletion = AgentCommand | FileMentionChoice;
-type FileReferences = {machine: string; root: string; from: string | null; shown: string; selected: Attachment[]; onChoose: (entry: Attachment, replaced: Attachment[]) => void;onRemove:(entry:Attachment)=>void};
+type FileReferences = {machine: string; root: string; from: string | null; shown: string; selected: Attachment[];fileFor:(entry:Attachment)=>PendingFile|undefined; onChoose: (entry: Attachment, replaced: Attachment[]) => PendingFile|undefined;onRemove:(entry:Attachment)=>void};
 
 /** Selection and dismissal belong to this editor; the adapter owns the candidate names. */
 export function useAgentCommandCompletion({scope, commands, text, onChange, input, enabled = true, references}: {
@@ -26,7 +27,8 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
   const start = selection?.scope === scope && selection.text === text ? selection.start : text.length;
   const end = selection?.scope === scope && selection.text === text ? selection.end : start;
   const key = JSON.stringify([scope, text, start, end]);
-  const available = enabled && focused && dismissed !== key;
+  const previewing=preview?.scope===scope;
+  const available = enabled && (focused||previewing) && dismissed !== key;
   const mention = available && references ? fileMention(text, start, end) : null;
   const files = useFileMention(scope, references?.machine ?? '', references?.root ?? '', mention?.query ?? null);
   const choices: ComposerCompletion[] = mention ? files.choices : available ? matchingAgentCommands(commands, text, start, end) : [];
@@ -46,7 +48,7 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
     pendingSelection.current = null;
     field.focus({preventScroll: true});
     field.setSelectionRange(next.start, next.end);
-  }, [scope, text, input, start, end]);
+  }, [scope, text, input, start, end,previewing]);
   const edit = (next: {text: string; cursor: number}) => {
     const selected = {scope, text: next.text, start: next.cursor, end: next.cursor};
     pendingSelection.current = selected;
@@ -60,8 +62,8 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
     if (isFile && references && mention) {
       const entry = pathAttachment(choice.name, references.from, references.shown, choice.dir, choice.dir ? null : choice.size);
       if(references.selected.some(parent=>parent.key!==entry.key&&includesAttachment(parent,entry)))return;
-      if (!references.selected.some(parent => parent.key === entry.key || includesAttachment(parent, entry))) references.onChoose(entry, references.selected.filter(child => includesAttachment(entry, child)));
-      input.current?.insertReference(entry,mention.from,mention.to);return;
+      const file=references.fileFor(entry)??references.onChoose(entry,references.selected.filter(child => includesAttachment(entry,child)));
+      if(file)input.current?.insertReference(file,mention.from,mention.to);return;
     }
     const next = completeAgentCommand(text, name, start, end);
     if (!next) return;
@@ -103,7 +105,9 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
     choose(name); return true;
   };
   return {choices, files: mention ? files.state : null, open: choices.length > 0 || mention !== null, choose, track,
-    fileState,toggleFile,preview:preview?.scope===scope?preview.source:null,previewSource:(source:Attachment)=>setPreview({scope,source}),previewFile:(name:string)=>{const source=sourceOf(name);if(source)setPreview({scope,source});},closePreview:()=>setPreview(null),
+    fileState,toggleFile,preview:previewing?preview.source:null,previewSource:(source:Attachment)=>setPreview({scope,source}),previewFile:(name:string)=>{const source=sourceOf(name);if(source)setPreview({scope,source});},closePreview:()=>{
+      pendingSelection.current={scope,text,start,end};setPreview(null);setFocused(true);
+    },
     enter, up, tab, canGoUp: parentQuery !== null,
     focus: () => setFocused(true), blur: () => setFocused(false), dismiss: () => setDismissed(key)};
 }

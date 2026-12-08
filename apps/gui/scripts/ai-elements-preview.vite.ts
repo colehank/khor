@@ -32,7 +32,7 @@ function previewBridge(terminal: boolean): Plugin {
           const answer = ['chat_put', 'upload'].includes(command)
             ? `${url.searchParams.get('into') ?? '/preview/files'}/${url.searchParams.get('name') ?? 'attachment'}`
             : fixture.request(command, JSON.parse(raw || '{}'));
-          res.end(JSON.stringify(answer));
+          res.end(JSON.stringify(await answer));
         } catch (error) { res.statusCode = 400; res.end(JSON.stringify(String(error))); }
       });
     },

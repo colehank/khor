@@ -28,9 +28,9 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  const value=()=>composerValue(input),activate=async button=>(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches))?button.tap():button.click();
  const tokens=page.locator('[data-composer-file-reference]');
  const selected=async count=>{if(count)await page.waitForFunction(n=>document.querySelector('[data-composer-attachment-count]')?.getAttribute('data-composer-attachment-count')===String(n),count);else await chip.waitFor({state:'detached'});};
- const closePreview=async()=>{const preview=page.locator('[data-attachment-file]');await preview.waitFor();await preview.locator('[data-file-back]').click();await preview.waitFor({state:'detached'});await input.focus();};
+ const closePreview=async()=>{const preview=page.locator('[data-attachment-file]');await preview.waitFor();await preview.locator('[data-file-back]').click();await preview.waitFor({state:'detached'});assert(await input.evaluate(el=>el===document.activeElement),'preview returns focus to the original editor');};
  const append=async text=>{await input.focus();await input.press('ControlOrMeta+End');await input.pressSequentially(text);};
- await input.fill('@');await option('README.md').waitFor();assert.equal(await menu.getAttribute('aria-label'),'文件 · Khor');
+ await input.fill('查看@missing@src');await option('src').waitFor();await input.press('Tab');await option('code.ts').waitFor();assert.equal(await value(),'查看@missing@src/');await input.press('Shift+Tab');await option('README.md').waitFor();await input.fill('@');await option('README.md').waitFor();assert.equal(await menu.getAttribute('aria-label'),'文件 · Khor');
  const rows=await menu.locator('[data-file-reference-row]').evaluateAll(rows=>rows.map(row=>({text:row.innerText,height:row.getBoundingClientRect().height,expected:parseFloat(getComputedStyle(row).getPropertyValue('--tree-row')),icon:row.querySelector('svg')?.getBoundingClientRect().width})));
  assert(rows.every(row=>!row.text.includes('\n')&&Math.abs(row.height-row.expected)<1),'suggestions keep compact tree rows');
  assert(rows.every(row=>Math.abs(row.icon-rows[0].icon)<1),'file and directory glyphs share one size');
@@ -43,7 +43,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  await activate(option('src'));await option('code.ts').waitFor();assert.equal(await value(),'@src/');await selected(0);
  await input.press('ArrowDown');await input.press('Tab');await menu.getByRole('status').filter({hasText:'没有匹配'}).waitFor();assert.equal(await value(),'@src/tools/');
  await input.press('Shift+Tab');await option('code.ts').waitFor();await input.press('Shift+Tab');await option('README.md').waitFor();assert.equal(await value(),'@');
- await activate(menu.locator('[data-files-name="README.md"] [data-files-open]'));await closePreview();assert.equal(await value(),'@');await selected(0);
+ await activate(menu.locator('[data-files-name="README.md"] [data-files-open]'));await closePreview();await option('README.md').waitFor();assert.equal(await value(),'@');await selected(0);
  await input.fill('@My');await option('My folder').waitFor();await input.press('ArrowDown');await input.press('Tab');await option('inside.md').waitFor();assert.equal(await value(),'@"My folder/"');
  await input.press('Shift+Tab');await option('README.md').waitFor();assert.equal(await value(),'@');
  const beforeReopen=(await page.evaluate(()=>window.__fileReferences.calls)).length;
@@ -56,7 +56,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  const bounds=await tokens.boundingBox(),width=page.viewportSize().width;assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
  await page.screenshot({path:screenshot});await activate(tokens);await closePreview();await selected(1);
  // Delete from either side is atomic. Undo/redo restores both representations.
- await input.press('ControlOrMeta+Home');await input.press('ArrowRight');await input.press('ArrowRight');await input.press('Delete');await selected(0);
+ await input.press('ControlOrMeta+Home');await input.press('ArrowRight');await input.press('ArrowRight');await input.press('Delete');assert.equal(await tokens.getAttribute('data-selected'),'true');await selected(1);await input.press('Delete');await selected(0);
  assert.equal(await value(),'看  后文');assert.equal(await tokens.count(),0);
  await input.press('ControlOrMeta+z');await selected(1);assert.equal(await tokens.innerText(),'[code.ts]');
  await input.press('ControlOrMeta+Shift+z');await selected(0);await input.press('ControlOrMeta+z');await selected(1);
@@ -78,7 +78,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  // Equal-name repeats share one file; deleting one occurrence retains the other.
  await input.fill('@src/co');await option('code.ts').waitFor();await input.press('Tab');await selected(1);
  await append('@src/co');await option('code.ts').waitFor();await input.press('Tab');await selected(1);assert.equal(await tokens.count(),2);
- await input.press('Backspace');await input.press('Backspace');await selected(1);assert.equal(await tokens.count(),1);
+ await input.press('Backspace');await input.press('Backspace');assert.equal(await page.locator('[data-composer-file-reference][data-selected="true"]').count(),1);await input.press('Backspace');await selected(1);assert.equal(await tokens.count(),1);
  await input.fill('');await selected(0);
  // Slow/failed metadata never replaces the current location; browsing adds nothing.
  await input.fill('@slow/');await page.waitForFunction(()=>typeof window.__releaseFileReference==='function');

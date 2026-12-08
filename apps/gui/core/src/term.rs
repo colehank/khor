@@ -1234,6 +1234,23 @@ pub fn begin_drop(root: &Path, id: &str, lease: &str) -> Result<DropJob, String>
     })
 }
 
+/// A file transfer without terminal input. The conversation layer validates
+/// execution home before creating this owner; progress and cancellation use
+/// the same chunk-aware transport as terminal drops.
+pub(crate) struct FileDelivery {
+    root: PathBuf,
+    target: Option<String>,
+    held: Held,
+}
+impl FileDelivery {
+    pub(crate) fn begin(root: &Path, id: &str, token: &str, target: Option<String>) -> Self {
+        Self { root: root.to_path_buf(), target, held: Held::begin(root, id, token) }
+    }
+    pub(crate) fn run(self, items: &[DropItem], into: Option<&str>) -> Result<Vec<String>, String> {
+        transfer_drop_items(&self.root, self.target.as_deref(), items, into, &self.held)
+    }
+}
+
 impl DropJob {
     pub fn run_paths(
         self,

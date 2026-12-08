@@ -81,3 +81,7 @@ Use `http://127.0.0.1:25000/?scene=gui&data=fixture` for the inline image and a 
 标注交接跟进：点击「加入草稿」现在直接关闭原图预览并回到接收会话；原图的入口恢复「标注」，已编辑版本从草稿附件继续打开。同一原图可以生成互不覆盖的标注副本。`LAB_CHECKS=annotation-transfer` 检查这条交接行为。
 
 标注面板已移除整块额外底部控件。原图始终是新的标注起点；加入草稿时自动保存可编辑状态，从附件继续编辑。原版下载工具仅导出图片，不修改已有草稿或聊天文字。
+
+## Confirmed attachment transfers (2026-12-08)
+
+Use `http://127.0.0.1:25000/?scene=claude&data=fixture` for the writable flow. @ browses only the execution machine; preview/return keeps the same query, Tab enters, Shift+Tab returns, Enter selects. + opens a separate selection task: choose local files/folders or another device, then Cancel or Confirm. Selection alone moves no bytes. The current path pill sits above the tree on wide screens and below it on narrow screens. Confirm starts the selected per-file jobs and returns to the composer. Expand the attachment pile to compare each progress/cancel action with its inline link; sending stays disabled until all receipts arrive. A first boundary delete highlights a link, the next removes/cancels it. Completed files show their actual execution path; local references and completed files do not show a transfer-destination footer. The Lab transport is explicitly synthetic; the production shared transport is checked separately on the builder. The existing Aliyun entry forwards this same HMR source without restarting services.

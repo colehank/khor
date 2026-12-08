@@ -2,12 +2,16 @@
  * Views subscribe; leaving a view does not cancel or reassign its uploads. */
 import type {Attachment} from '@/lib/term-attachments';
 import type {ComposerReference,MentionRange} from '@/lib/composer-references';
-export type PendingFile={key:string;name:string;size:number|null;thumb:string|null;inline:[string,string]|null;path:string|null;error:string|null;encoding?:boolean;source?:Attachment;landedInto?:string|null;landedOn?:string|null;reference?:boolean;annotation?:string;mentions?:MentionRange[]};
+export type FileTransfer={token:string;state:'uploading'|'transferring'|'completed'|'failed'|'awaiting';progress:number|null};
+export type PendingFile={key:string;name:string;size:number|null;thumb:string|null;inline:[string,string]|null;path:string|null;error:string|null;encoding?:boolean;source?:Attachment;landedInto?:string|null;landedOn?:string|null;reference?:boolean;annotation?:string;mentions?:MentionRange[];transfer?:FileTransfer};
+export const fileTransferring=(file:Pick<PendingFile,'transfer'>)=>file.transfer?.state==='uploading'||file.transfer?.state==='transferring';
+export const fileReadyOn=(file:PendingFile,machine:string|null)=>file.path!==null&&!fileTransferring(file)&&!file.error&&(file.reference?file.source?.from===machine:file.landedOn!==undefined?file.landedOn===machine:!file.source||file.source.from===machine);
 export class ComposerFiles {
   private items:PendingFile[]=[];
   private listeners=new Set<()=>void>();
   private sequence=0;
   private retired=false;
+  private transfers=new Map<string,AbortController>();
   private revoke:(url:string)=>void;
   constructor(revoke:(url:string)=>void=url=>URL.revokeObjectURL(url)){this.revoke=revoke;}
   readonly snapshot=()=>this.items;
@@ -18,24 +22,35 @@ export class ComposerFiles {
     if(!this.items.some(item=>item.key===key))return;
     this.update(this.items.map(item=>item.key===key?{...item,...patch}:item));
   }
-  remove(key:string){const item=this.items.find(item=>item.key===key);if(item?.thumb)this.revoke(item.thumb);this.update(this.items.filter(item=>item.key!==key));}
-  clear(){for(const item of this.items)if(item.thumb)this.revoke(item.thumb);this.update([]);}
+  private release(item:PendingFile){this.transfers.get(item.key)?.abort();this.transfers.delete(item.key);if(item.thumb)this.revoke(item.thumb);}
+  remove(key:string){const item=this.items.find(item=>item.key===key);if(item)this.release(item);this.update(this.items.filter(item=>item.key!==key));}
+  clear(){for(const item of this.items)this.release(item);this.update([]);}
+  startTransfer(key:string,work:(signal:AbortSignal,report:(state:'uploading'|'transferring',progress:number|null)=>void,token:string)=>Promise<Partial<PendingFile>>){
+    const item=this.items.find(file=>file.key===key);if(!item||this.retired||this.transfers.has(key))return;
+    const controller=new AbortController(),token=Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');this.transfers.set(key,controller);
+    const current=()=>!controller.signal.aborted&&!this.retired&&this.transfers.get(key)===controller&&this.items.some(item=>item.key===key);
+    const report=(state:'uploading'|'transferring',progress:number|null)=>{if(current())this.patch(key,{transfer:{token,state,progress}});};
+    this.patch(key,{error:null,path:null,transfer:{token,state:item.source?.device?'uploading':'transferring',progress:0}});
+    void work(controller.signal,report,token).then(result=>{if(current())this.patch(key,{...result,error:null,encoding:false,transfer:{token,state:'completed',progress:1}});},error=>{if(current())this.patch(key,{encoding:false,error:String(error?.message??error),transfer:{token,state:'failed',progress:null}});}).finally(()=>{if(this.transfers.get(key)===controller)this.transfers.delete(key);});
+  }
   /** One transaction reconciles inline references and their attached files.
    * History can restore the source without copying it or guessing its path. */
-  syncReferences(references:readonly ComposerReference[],targetMachine:string|null){
+  syncReferences(references:readonly ComposerReference[]){
     if(this.retired)return;
-    const groups=new Map<string,{source:Attachment;mentions:MentionRange[]}>();
-    for(const {source,from,to} of references){let group=groups.get(source.key);if(!group){group={source,mentions:[]};groups.set(source.key,group);}group.mentions.push({from,to});}
+    const groups=new Map<string,{file:PendingFile;mentions:MentionRange[]}>();
+    for(const {file,from,to} of references){let group=groups.get(file.key);if(!group){group={file,mentions:[]};groups.set(file.key,group);}group.mentions.push({from,to});}
     const next:PendingFile[]=[];
     for(const item of this.items){
-      const group=item.source?groups.get(item.source.key):undefined;
-      if(group){next.push({...item,mentions:group.mentions});groups.delete(group.source.key);}
+      const group=groups.get(item.key);
+      if(group){next.push({...item,mentions:group.mentions});groups.delete(item.key);}
       else if(!item.mentions?.length)next.push(item);
-      else if(item.thumb)this.revoke(item.thumb);
+      else this.release(item);
     }
-    for(const {source,mentions} of groups.values()){
-      const reference=!source.device&&!source.native&&source.from===targetMachine;
-      next.push({key:this.key(),name:source.name,size:source.size,thumb:null,inline:null,path:reference?source.path:null,error:null,source,reference,mentions});
+    for(const {file,mentions} of groups.values()){
+      // Undo never restarts a cancelled transfer or claims its old in-flight
+      // path. Completed receipts and ordinary references remain reusable.
+      const active=fileTransferring(file);
+      next.push({...file,thumb:null,mentions,...(active?{path:null,transfer:{token:'',state:'awaiting' as const,progress:null}}:{})});
     }
     this.update(next);
   }
@@ -45,7 +60,7 @@ export class ComposerFiles {
 const owners=new Map<string,ComposerFiles>();
 export function composerFiles(session:string){let files=owners.get(session);if(!files){files=new ComposerFiles();owners.set(session,files);}return files;}
 export function discardComposerFiles(session:string){owners.get(session)?.retire();owners.delete(session);}
-export function composerReady(items:readonly PendingFile[]){return items.every(item=>(item.path!==null||!!item.source)&&!item.encoding&&!item.error);}
+export function composerReady(items:readonly PendingFile[]){return items.every(item=>item.path!==null&&!fileTransferring(item)&&!item.encoding&&!item.error);}
 
 export function composerFilesAtRisk(){return [...owners.values()].some(files=>files.snapshot().length>0);}
 

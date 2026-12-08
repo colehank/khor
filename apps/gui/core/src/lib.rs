@@ -14,6 +14,7 @@ pub mod agents;
 pub mod api;
 mod attachments;
 pub mod chat;
+pub mod file_transfer;
 pub mod code;
 pub mod command_queue;
 mod connection;

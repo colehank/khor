@@ -537,6 +537,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   const resourcePreviews=new Map<string,string>();let resourceSequence=0;
   let updateMode='current';
   const attachmentEvents:Record<string,unknown>[]=[];
+  const fileTransfers=new Map<string,{owner:string;into:string;state:string;progress:number;paths:string[]}>();let holdTransfers=false;
   const terminalSizes:Record<string,unknown>[]=[];
   let pollMode='ok';let uploadMode='ok';const sentPrompts:unknown[]=[];
   const controlCalls:Record<string,unknown>[]=[];
@@ -545,6 +546,27 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   return {
     dispose() { for(const url of resourcePreviews.values())URL.revokeObjectURL(url);resourcePreviews.clear();for (const timer of timers) clearTimeout(timer); timers.clear(); },
     request(path: string, body: Record<string, any> = {}): unknown {
+      if(path==='__ai_preview/transfer-hold'){holdTransfers=body.hold===true;return true;}
+      if(path==='__ai_preview/transfer-progress'){for(const job of fileTransfers.values())if(job.state==='transferring')job.progress=Number(body.fraction);return true;}
+      if(path==='file_transfer'){
+        const request=body.request,owner=String(request.kind)+':'+String(request.id),token=String(request.token);
+        attachmentEvents.push({operation:'file_transfer',...request});
+        if(request.operation==='begin'){
+          if(fileTransfers.has(token)&&fileTransfers.get(token)!.owner!==owner)throw new Error('Fixture transfer owner mismatch');
+          fileTransfers.set(token,{owner,into:request.into??'/preview/khor-drop',state:'queued',progress:0,paths:[]});return null;
+        }
+        const job=fileTransfers.get(token);if(!job||job.owner!==owner)throw new Error('Unknown fixture file transfer');
+        if(request.operation==='cancel'){job.state='cancelled';return null;}
+        if(request.operation==='progress')return {state:job.state,progress:job.progress};
+        if(request.operation==='run'){
+          if(job.state==='cancelled')throw new Error('Fixture transfer cancelled');
+          job.state='transferring';job.paths=request.items.map((item:{path:string})=>job.into+'/'+item.path.split(/[\\/]/).pop());
+          return new Promise((resolve,reject)=>{
+            const tick=()=>{if(job.state==='cancelled'){reject(new Error('Fixture transfer cancelled'));return;}if(!holdTransfers)job.progress=Math.min(1,job.progress+.25);if(job.progress>=1){job.state='completed';resolve(job.paths);return;}const timer=setTimeout(()=>{timers.delete(timer);tick();},250);timers.add(timer);};tick();
+          });
+        }
+        throw new Error('Unknown fixture transfer operation');
+      }
       if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
