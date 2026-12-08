@@ -6,6 +6,8 @@ Khor currently negotiates ACP **v1**, using the pinned Rust SDK3.5.0 and registr
 
 `available_commands_update` replaces the advertised slash-command list. Khor already receives this list and renders filtered candidates above the composer with keyboard selection. The textarea now exposes combobox/list-autocomplete semantics. Unknown typed command entries are ignored rather than incorrectly invoked as `/name`; choosing a candidate fills the input and does not execute it.
 
+The runtime-input Lab initially omitted command publications, so its `/` input had no candidates despite the separate parser and queue checks passing. The fixture now publishes explicitly synthetic per-session announcements and replays the last complete publication on attachment, matching the existing real host. ChatView scopes candidates to the current session/attachment and keeps them available beneath pending interactions when runtime input is negotiated. `agent-commands-ui` covers the actual App at 1200/390/320; this is candidate and submission-path acceptance, not live execution by an installed provider.
+
 `@` is commonly file/context mention syntax; `$` can denote a skill in a particular agent. They are not interchangeable with standard slash commands. Khor must only offer skills from negotiated, understood command entries, and file suggestions must refer to the session execution machine, not the viewing phone. No hardcoded cross-agent command list or claim of native-TUI command parity is appropriate.
 
 Source: [ACP v1 slash commands](https://agentclientprotocol.com/protocol/v1/slash-commands), [Codex adapter features](https://github.com/agentclientprotocol/codex-acp). The pinned package sources were inspected without executing either agent.

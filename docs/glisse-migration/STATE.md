@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Slash-command candidates (2026-12-08 latest)
+
+The owner reports `/` does nothing in the runtime-input Lab. The real host already retains and replays its latest `available_commands_update`; the isolated Lab omitted that publication, so the new actual-App check first fails at 1200/390/320. The fixture now publishes explicitly synthetic per-session commands and replays the latest complete list on attachment. Production ChatView also clears/fences candidates by session/attachment and allows command completion alongside a pending interaction when runtime input is negotiated. Choosing a candidate only fills the composer; ordinary prompts or the existing runtime queue still own sending.
+
+`agent-commands-ui` passes at 1200/390/320, covering prefix filtering, keyboard/pointer completion without submission, arguments via normal prompt, complete replacement/clear, different provider publications, wide reattachment/session isolation and pending-question preservation. Menu screenshots were inspected. Parser, direct TypeScript, syntax and whitespace checks pass. `check-gates` retains only its two previously recorded orphan scripts. Private red/green evidence: caches/tmp/acp-slash-commands-20261208. HMR frontend/fixture change only; no provider prompt, Rust/native rebuild, main merge or deployment.
+
 ## ACP v1 runtime input (2026-12-08 latest)
 
 Default protocol remains v1. The approved runtime-input scope now includes safe capability/version-qualified steering, a token-correlated core/host compatibility probe, host-owned end-of-turn queue with edit/cancel, preserved unknown drafts and independent runtime configuration receipts. The composer shows Send with new input, its adjacent Glisse delivery menu, Stop without a draft, and retains an input beneath pending interactions. Slash commands and pending-approval input queue without implicitly resolving a question. Both native and HTTP paths forward delivery.

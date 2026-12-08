@@ -694,7 +694,7 @@ export function ChatView({
 
   const [loaded, setLoaded] = useState(false);
   /** The agent's own commands, as of the last frame that carried a set. */
-  const [commands, setCommands] = useState<AgentCommand[]>([]);
+  const [commands, setCommands] = useState<{session: string; list: AgentCommand[]} | null>(null);
   const [gone, setGone] = useState(false);
   // **Why it never opened, in the node's own words, and a way to try
   // again** (round NET-FIX, audit/net.md F9): a machine that cannot be
@@ -932,7 +932,7 @@ export function ChatView({
     setHistoryBinding(null); setFindingHistory(false); setMatchedEntry(null); historyMatch.current = null;
     setTurnArrival(null);
     setLoaded(false);
-    setInteractions([]);setProtocol(null);setNotice(null);setControlError(null);setSettings(null);setUsage(null);
+    setInteractions([]);setProtocol(null);setNotice(null);setControlError(null);setSettings(null);setUsage(null);setCommands(null);setPick(0);
     let cursor = 0;
     if (ended && !still) {
       // Over, and no record to read: nothing to open and nothing to retry.
@@ -1255,7 +1255,7 @@ export function ChatView({
                 if(u?.sessionUpdate==='notice')setNotice({title:u.title??'',message:u.description,severity:u.severity});
               }
               const list = agentCommandUpdate(updateOf(f));
-              if (list) setCommands(list);
+              if (list) setCommands({session: id, list});
               const u = usageIn(f);
               if (u) setUsage(u);
               const pl = planIn(f);
@@ -1694,7 +1694,7 @@ export function ChatView({
   // a space means the command is chosen and what follows is its
   // argument, which is the agent's business and not this menu's.
   const commandMenuId=useId();
-  const menu = awaitingConfirmation ? [] : matchingAgentCommands(commands, text);
+  const menu = awaitingConfirmation && !runtimeInput ? [] : matchingAgentCommands(commands?.session === id ? commands.list : [], text);
   const complete = (name: string) => {
     // A trailing space: it closes the menu and leaves room for an
     // argument, and `say` trims it back off for a command that takes

@@ -878,6 +878,8 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、前缀匹配和非法数据；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
 
+- `CHECK_OUT=<私有证据目录> npm run agent-commands-ui`：现有本地 App Lab 的显式 `data=fixture`，在1200/390/320检查输入 `/` 后的首批命令公告、前缀过滤、键盘与点击补全、不自动发送、带参数经普通 prompt、列表替换／清空、宽屏切换会话及重连、不同智能体公告隔离、待批时补全不代答问题、候选视口边界。Lab仅发布明确标记为示例的命令，不调用真实智能体或仿造其完整命令集。支持 `ACP_RUNNING_BASE` 指定本地入口；不自起构建，不进入快速迭代的全量测试。
+
 ### Desktop update settings (R6)
 
 `npm run updates-ui` renders the actual UpdateSettings component with the native transport boundary. It checks check/download/restart routing, blocked drafts, channel preference preservation, background progress and store/external/development ownership. It also checks visible native/IPC failure details, check/download/install retry ownership, failed companion selection persistence, and recovery after the first status read fails. Quality runs this group explicitly. It does not prove SDK installation or native health rollback. `chat-drafts` additionally checks live restart blockers, checkpoint refusal and unconfirmed sends.

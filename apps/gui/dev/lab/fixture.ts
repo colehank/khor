@@ -301,6 +301,14 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
     const claudeCode=options.claudeCode&&i===0;
     const source=claudeCode?providerSample("claude"):sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0&&!claudeCode?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
   const runtimeCapability=()=>({kind:'capabilities',capabilities:{protocolVersion:1,khor:{inputDelivery:true,steering:true}}} as Frame);
+  // Synthetic announcements, not a cross-agent command catalog. Replay the last
+  // complete publication on attachment, just as the real GUI host does.
+  const initialCommandUpdates=ids.map((_,i)=>update('available_commands_update',{availableCommands:
+    options.dsh&&i===3?[]:i===3?[{name:'review',description:'示例：审阅代码'}]:[
+      {name:'compact',description:'示例：压缩上下文',input:{hint:'可选说明'}},
+      {name:'review',description:'示例：审阅代码',input:{hint:'文件或范围'}},
+    ]}));
+  let commandUpdates=structuredClone(initialCommandUpdates);
   let frames = ids.map((_, i) => [runtimeCapability(),...sampleWithSettings(i)]);
   type RuntimeInput={token:string;text:string;images?:unknown[];files?:unknown[]};
   const runtimeQueues=new Map<number,RuntimeInput[]>();
@@ -318,7 +326,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index))
         .map(frame => frame.kind === "note" && frame.at_ms === undefined ? { ...frame, at_ms: Date.now() } : frame);
     },
-    onOpen: (id: string) => {const index = ids.indexOf(id);frames[index].push(runtimeCapability());inputSnapshot(index);if (index === 2 && generation[index] === 0) run(index, "claude");},
+    onOpen: (id: string) => {const index = ids.indexOf(id);frames[index].push(runtimeCapability(),structuredClone(commandUpdates[index]));inputSnapshot(index);if (index === 2 && generation[index] === 0) run(index, "claude");},
   });
   let canonical = makeCanonical();
   const streaming = new Set<number>();
@@ -569,6 +577,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           controlCalls.length=0;
           for (const timer of timers) clearTimeout(timer); timers.clear(); streaming.clear(); khorRunning=false; khorApproval=null; khorAnswers.length=0; generation.fill(0);
           preferences.splice(0,preferences.length,...structuredClone(initialPreferences));
+          commandUpdates=structuredClone(initialCommandUpdates);
           modelConfig={home:device.id,account:account.id,model:account.default_model,options:{thought_level:"medium",auto_compaction:true}};
           frames = ids.map((_, i) => sampleWithSettings(i));
           canonical = makeCanonical();
@@ -674,7 +683,11 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "__ai_preview/khor-approval":khorEpoch++;khorRunning=body.pending!==false;khorApproval=body.pending===false?null:{id:`approval-${++jobCounter}`,tool:"close",arguments:JSON.stringify({session:"fixture-session",machine:"临时测试设备"})};answer=khorApproval;break;
           case "__ai_preview/khor-long": khorUpdates = [...khorReplay, JSON.stringify({ sessionUpdate: "agent_message_chunk", ...text(String(body.text ?? "")) })]; answer = true; break;
           case "__ai_preview/khor-answers":answer=khorAnswers;break;
-          case "__ai_preview/acp": frames[index].push(...(Array.isArray(body.frames)?body.frames:[]));answer=true;break;
+          case "__ai_preview/acp": {
+            const incoming=Array.isArray(body.frames)?body.frames:[];
+            for(const frame of incoming)if(frame.kind==='note'&&frame.update?.update?.sessionUpdate==='available_commands_update')commandUpdates[index]=structuredClone(frame);
+            frames[index].push(...incoming);answer=true;break;
+          }
           case "__ai_preview/answers":answer=interactionAnswers;break;
           case "chat_respond":interactionAnswers.push(body);frames[index].push({kind:'elicit_answered',ask:body.ask,response:{action:'accept'}});break;
           case "chat_control":{

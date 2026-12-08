@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {chromium} from 'playwright-core';
+
+// Exercises the production App against explicitly isolated ACP announcements.
+const base=new URL(process.env.ACP_RUNNING_BASE??'http://127.0.0.1:25000');
+assert(['127.0.0.1','localhost','[::1]'].includes(base.hostname),'use the isolated local App Lab');
+assert(process.env.CHECK_OUT,'CHECK_OUT must name the private evidence directory');
+const out=path.resolve(process.env.CHECK_OUT);await fs.mkdir(out,{recursive:true});
+const scene=name=>{const url=new URL(base);url.searchParams.set('scene',name);url.searchParams.set('data','fixture');return url.href;};
+const browser=await chromium.launch({channel:'chrome',headless:true}),results=[];
+for(const width of [1200,390,320]){
+ const context=await browser.newContext({viewport:{width,height:850},hasTouch:width<600,isMobile:width<600,colorScheme:'dark'});
+ const page=await context.newPage();page.setDefaultTimeout(4000);const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ const api=(cmd,args={})=>page.evaluate(async({cmd,args})=>{const r=await fetch(location.origin+'/api/'+cmd,{method:'POST',body:JSON.stringify(args)});if(!r.ok)throw Error(await r.text());return r.json();},{cmd,args});
+ const publish=commands=>api('__ai_preview/acp',{id:'gui/ai-elements-review',frames:[{kind:'note',update:{update:{sessionUpdate:'available_commands_update',availableCommands:commands}}}]});
+ try{
+  await page.goto(scene('claude'));assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
+  const input=page.locator('[data-chat-input]'),menu=page.locator('[data-slash-menu]');await input.waitFor();await input.fill('/');
+  await menu.waitFor();assert.equal(await input.getAttribute('aria-expanded'),'true');
+  assert.equal(await menu.getByRole('option').count(),2);
+  const initialBounds=await menu.boundingBox();assert(initialBounds&&initialBounds.x>=0&&initialBounds.y>=0&&initialBounds.x+initialBounds.width<=width+1);await page.screenshot({path:`${out}/initial-commands-${width}.png`});
+  await input.press('ArrowDown');await input.press('ArrowUp');await input.press('Enter');
+  assert.equal(await input.inputValue(),'/compact ');assert.equal(await menu.count(),0);assert.equal((await api('__ai_preview/says')).length,0,'choosing a command must not execute it');
+  await input.fill('/RE');await page.locator('[data-slash-item="review"]').waitFor();await input.press('Tab');assert.equal(await input.inputValue(),'/review ');
+  await input.fill('/co');await page.locator('[data-slash-item="compact"]').click();assert.equal(await input.inputValue(),'/compact ');assert(await input.evaluate(el=>el===document.activeElement));
+  await input.fill('/compact recent changes');assert.equal(await menu.count(),0);await page.locator('[data-chat-send]:not([inert]):not([inert] *)').click();
+  assert.equal((await api('__ai_preview/says')).at(-1).text,'/compact recent changes');assert.equal((await api('__ai_preview/says')).at(-1).delivery,undefined);
+  await publish([{name:'session',description:'示例：会话信息'}]);await input.fill('/');await page.locator('[data-slash-item="session"]').waitFor();assert.equal(await menu.getByRole('option').count(),1);
+  if(width===1200){
+   await page.locator('[data-row="gui/ai-elements-plan"] [data-row-open]').click();await input.fill('/');await page.locator('[data-slash-item="compact"]').waitFor();assert.equal(await page.locator('[data-slash-item="session"]').count(),0);
+   await page.locator('[data-row="gui/ai-elements-review"] [data-row-open]').click();await input.fill('/');await page.locator('[data-slash-item="session"]').waitFor();assert.equal(await page.locator('[data-slash-item="compact"]').count(),0,'reattach uses the current announcement');
+  }
+  const bounds=await menu.boundingBox();assert(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width+1);await page.screenshot({path:`${out}/commands-${width}.png`});
+  await publish([]);await menu.waitFor({state:'detached'});assert.equal(await input.getAttribute('aria-expanded'),'false');
+  await page.goto(scene('codex'));await input.waitFor();await input.fill('/');await page.locator('[data-slash-item="review"]').waitFor();assert.equal(await menu.getByRole('option').count(),1);assert.equal(await page.locator('[data-slash-item="compact"]').count(),0);
+  await page.goto(scene('plan'));await input.waitFor();const pending=page.locator('[data-chat-turn-progress="confirmation"]');await pending.waitFor();const question=await pending.innerText();
+  await input.fill('/');await menu.waitFor();await page.locator('[data-slash-item="compact"]').click();assert.equal(await pending.innerText(),question);assert.deepEqual(await api('__ai_preview/answers'),[]);
+  await page.screenshot({path:`${out}/pending-commands-${width}.png`});assert.deepEqual(errors,[]);
+  results.push({width,ok:true,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
+ }catch(error){await page.screenshot({path:`${out}/failed-${width}.png`});results.push({width,ok:false,error:String(error),errors});console.error(String(error));}
+ await context.close();
+}
+await fs.writeFile(out+'/command-ui-results.json',JSON.stringify(results,null,2));await browser.close();console.log(JSON.stringify(results));if(results.some(r=>!r.ok))process.exitCode=1;
