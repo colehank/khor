@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Unified frosted file-selection task (2026-12-08)
+
+The owner chooses one consistent frosted surface, a compact source-selection step and an expanded directory step. ComposerAttachmentPicker now uses the shared selection TaskOverlay with the actual Glisse Modal on wide screens and Sheet on narrow screens. It no longer borrows the file reader's opaque canvas, large fixed viewport or thick body inset. The SDK surface uses the existing readable menu tint and common6px frosting; its content and inner ScrollArea viewports stay transparent. Existing content/file readers remain unchanged. Sources size to their content; browsing gets a bounded desktop viewport or fills the SDK's narrow snap point so the path pill sits at the true bottom. Header cancellation/confirmation and per-file confirmation ownership are retained.
+
+Actual App screenshots inspected at1280 dark,390 dark and320 light: source panels are content-sized, directory views expand, body/list have transparent backgrounds and the surface retains6px frosting. The390 maintained reference/directory/confirmed-transfer flow passes against the real selection components; direct types pass. Evidence: `caches/tmp/confirmed-file-transfers-20261208/picker-material.log`, `picker-*`, `frosted-picker-ui`. This is a targeted iteration; no native rebuild or broad Quality matrix is claimed.
+
 ## Directory attachment preview and pending picker styling (2026-12-08)
 
 The owner reports “No fixture file: /preview/project/docs” after opening a directory attachment. The shared AttachmentFile boundary treated every entry as a file despite its explicit dir flag. It now routes known directories into the existing DirectoryBody/FilesPane, in read-only browsing mode without selection circles or file mutations. Opening a child file replaces the directory inside the same viewer; returning retains the directory component, location and scroll. Browser-selected directory trees use their retained File objects. Child-image annotation does not inherit the directory attachment's replacement key. Closing returns to the original composer/menu without adding attachments.

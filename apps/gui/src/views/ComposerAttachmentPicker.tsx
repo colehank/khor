@@ -2,7 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {fetchDevices,nativeFolders,said,termPickFolders,termDropForget,type DeviceRow} from '@/api';
 import {addAttachments,deviceAttachments,includesAttachment,pathAttachment,type Attachment} from '@/lib/term-attachments';
 import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
-import {ContentOverlay} from '@/components/ContentOverlay';
+import {Dialog,DialogTitle,TaskOverlay} from '@/components/ui/dialog';
+import './composer-attachment-picker.css';
 import {ScrollArea} from '@/components/ScrollArea';
 import {MachineAvatar} from '@/components/Avatar';
 import {Button} from '@/components/ui/button';
@@ -37,14 +38,15 @@ function Picker({id,machine,initial,existing,into,onInto,onCancel,onConfirm,dest
  const browse=(source:Attachment)=>{const device=devices.find(device=>source.from?device.name===source.from:device.me);if(device)setPlace({machine:device,path:source.device?'/':source.path,root:source.device?source:undefined});};
  const needsTransfer=selected.some(source=>source.device||source.native||source.from!==machine);
  const sources=machinesFor(devices,machine).filter(device=>!device.me);
- return <ContentOverlay id={id} open title="添加附件" onClose={onCancel} data-attachment-picker data-file-transfer-dialog>
+ return <Dialog open onOpenChange={open=>{if(!open)onCancel();}}><TaskOverlay id={id} purpose="selection" layout="content" initialHeight={place?'large':'fit'} maxHeight="large" data-attachment-picker data-file-transfer-dialog data-picker-browsing={!!place||undefined} className="gap-0 overflow-hidden" onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()}>
+  <DialogTitle className="sr-only">添加附件</DialogTitle>
   <header className="flex min-h-touch shrink-0 items-center gap-in px-row py-in">
    <Button variant="ghost" data-file-picker-cancel onClick={onCancel}>取消</Button>
    <span className="min-w-0 flex-1 truncate text-center text-headline">添加附件</span>
    <Button variant="primary" data-file-picker-confirm disabled={!selected.length||picking} onClick={()=>{committed.current=true;void termDropForget([...initial,...owned.current].filter(source=>source.native&&!selected.some(item=>item.key===source.key)).map(source=>source.path)).catch(()=>{});onConfirm(selected);}}>确认</Button>
   </header>
   {place?<DirectoryBody key={place.machine.id+' '+(place.root?.key??'')} place={place} onClose={()=>setPlace(null)} selected={own} inherited={entry=>inherited(entry)||fixed(entry)} onToggle={toggle} onOpen={setPreview} busy={false} addressTop={!narrow}/>:
-   <ScrollArea className="min-h-0 flex-1" bar={0} viewportClassName="px-row">
+   <ScrollArea data-picker-sources className="min-h-0" bar={0} viewportClassName="px-row">
     <section className="pb-row" aria-label="本机">
      <h3 className="py-in text-caption text-muted-foreground">本机</h3>
      <div className="grid grid-cols-2 gap-row"><AttachmentEntry label="文件" icon={<IconFile/>} mark="device" disabled={false} onClick={()=>files.current?.click()}/><AttachmentEntry label="文件夹" icon={<IconFiles/>} mark="folder" disabled={picking} onClick={()=>void pickFolders()}/></div>
@@ -59,5 +61,5 @@ function Picker({id,machine,initial,existing,into,onInto,onCancel,onConfirm,dest
   <input type="file" data-files-input multiple hidden ref={files} onChange={event=>{addFiles([...event.target.files??[]],false);event.target.value='';}}/>
   <input type="file" data-files-folder-input multiple hidden {...{webkitdirectory:''}} ref={folders} onChange={event=>{addFiles([...event.target.files??[]],true);event.target.value='';}}/>
   <ImageAnnotationTarget value={null}><AttachmentFile entry={preview} devices={devices} onClose={()=>setPreview(null)}/></ImageAnnotationTarget>
- </ContentOverlay>;
+ </TaskOverlay></Dialog>;
 }

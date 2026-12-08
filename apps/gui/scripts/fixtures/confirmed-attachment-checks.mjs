@@ -45,7 +45,7 @@ export async function confirmedAttachmentChecks(page,input,{machine,screenshot,s
  },{machine});
  const picker=page.locator('[data-file-transfer-dialog]'),tokens=page.locator('[data-composer-file-reference]');
  const token=name=>tokens.filter({hasText:name});
- const open=async()=>{await page.locator('[data-lab-add]').click();await picker.waitFor();};
+ const open=async()=>{await page.locator('[data-lab-add]').click();await picker.waitFor();assert.equal(await picker.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker content shares its SDK surface');assert.equal(await picker.locator('.lg-scroll-view').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker list keeps the same frosted ground');};
  const pickFiles=async names=>{await picker.locator('[data-files-input]').setInputFiles(names.map(name=>({name,mimeType:'text/plain',buffer:Buffer.from('isolated transfer bytes')})));};
  const details=page.locator('[data-composer-attachment-details]');
  const openDetails=async()=>{if(!await details.isVisible())await page.locator('[data-composer-attachment-preview]').click();await details.waitFor();};
