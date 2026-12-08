@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Import and directory picker hierarchy (2026-12-09)
+
+The owner asks to polish the two review surfaces. Import keeps the same three rows and behavior: its agent field fills the available left slot with left-aligned text/right chevron, arrangement remains on the left, and Refresh joins Import as a right-hand action group. This supersedes Refresh beside the arrangement control in the preceding entry. The folder-selection task now uses the shared compact HeaderIdentity with the machine/type face and machine-name subtitle, a cancel circle, and a short Select action. Its address fills a separate row without repeating the machine avatar; ordinary attachment directory views keep their existing identity by default. Listing, canonical readiness, selection and native routing are unchanged.
+
+Focused App checks pass for the directory task/creation at1200 and import at390; screenshots of the actual default import header and wide directory task were inspected. Types pass. Evidence: `caches/tmp/import-layout-polish-20261209`. This is UI iteration only; full native/RC acceptance remains deferred.
+
 ## Import filter controls and directory-location browsing (2026-12-09)
 
 The owner revises Import again: row2 is the All/current-agent menu and a search circle; row3 is Directory/Recent with Refresh beside it and Import N at the far right. The agent menu lists only source choices and a noninteractive detected-count note; refresh is outside the menu. Search expands in the row2 seat as an ordinary list filter, retaining the selected agent. It has no directory picker or entity-combobox semantics.

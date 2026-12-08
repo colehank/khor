@@ -2,6 +2,9 @@ import {useEffect,useRef,useState} from 'react';
 import {fetchDevices,nativeFolders,said,termPickFolders,type DeviceRow} from '@/api';
 import {Dialog,DialogTitle,TaskOverlay} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
+import {GlassCircle} from '@/components/Glass';
+import {HeaderIdentity,HeaderTypeAvatar} from '@/components/HeaderIdentity';
+import {IconClose} from '@/components/icons';
 import {DirectoryBody} from '@/views/TermFiles';
 import {useWindowNarrow} from '@/hooks/use-narrow';
 import {gui} from '@/gen/catalog';
@@ -39,12 +42,14 @@ export default function PathLocationPicker({machine,path,onPick,onCancel}:{machi
  return <Dialog open onOpenChange={open=>{if(!open)callbacks.current.onCancel();}}>
   <TaskOverlay purpose="selection" layout="content" initialHeight="large" maxHeight="large" data-path-location-picker data-picker-browsing className="gap-0 overflow-hidden">
    <DialogTitle className="sr-only">{gui.dir_picker}</DialogTitle>
-   <header className="flex min-h-touch shrink-0 items-center gap-in px-row py-in">
-    <Button variant="ghost" data-path-picker-cancel onClick={()=>callbacks.current.onCancel()}>{gui.delete_keep}</Button>
-    <span className="min-w-0 flex-1 truncate text-center text-headline">{gui.dir_picker}</span>
-    <Button variant="primary" size="auto" data-path-picker-confirm disabled={!ready} onClick={()=>{if(ready)callbacks.current.onPick(ready);}}>{gui.dir_picker_take}</Button>
+   <header data-path-picker-header className="flex min-h-touch shrink-0 items-center gap-in px-row py-in">
+    <GlassCircle data-path-picker-cancel aria-label={gui.delete_keep} onClick={()=>callbacks.current.onCancel()}><IconClose/></GlassCircle>
+    <HeaderIdentity avatar={<HeaderTypeAvatar kind="workspaces" face={target?.face??null}/>} title={gui.dir_picker}>
+      <span className="truncate text-callout text-muted-foreground">{target?.shown}</span>
+    </HeaderIdentity>
+    <Button variant="primary" size="auto" data-path-picker-confirm aria-label={gui.dir_picker_take} disabled={!ready} onClick={()=>{if(ready)callbacks.current.onPick(ready);}}>{gui.files_select}</Button>
    </header>
-   {target&&<DirectoryBody key={target.id} place={{machine:target,path}} onClose={()=>callbacks.current.onCancel()} onOpen={()=>{}} browsing directoriesOnly hideBack addressTop={!narrow} onDirectory={setReady}/>}
+   {target&&<DirectoryBody key={target.id} place={{machine:target,path}} onClose={()=>callbacks.current.onCancel()} onOpen={()=>{}} browsing directoriesOnly hideBack showIdentity={false} addressTop={!narrow} onDirectory={setReady}/>}
    {error&&<p role="alert" className="px-row py-in text-callout text-destructive">{error}</p>}
   </TaskOverlay>
  </Dialog>;
