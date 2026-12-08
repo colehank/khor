@@ -27,7 +27,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
    const response=await original(input,init);probe.replies.push({body,ok:response.ok,value:await response.clone().json()});return response;
   };});
   const before=(await tabs()).tabs;
-  await page.locator('[data-pane-new]:visible').first().click();await list.waitFor();await rows.first().waitFor();
+  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]').click();await list.waitFor();await rows.first().waitFor();
   assert.deepEqual((await tabs()).tabs,before,'opening import changes only the sidebar, never creates a task tab');
   assert.equal(await page.getByRole('dialog').count(),0);
   assert.equal(await header.locator('[data-segment="workspace"][data-on="true"]').count()>0,true,'directory grouping is the default');

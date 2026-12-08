@@ -1,5 +1,10 @@
 # State — 2026-12-08
 
+## Restore the session plus choice (2026-12-09)
+
+The owner restores the original ＋ choice: New session opens the existing creation tab, Import opens the new sidebar discovery. This supersedes the direct-plus entry described below; discovery layout, combined agent menu and preview/import behavior are unchanged. Focused actual App checks exercise both menu paths on desktop and narrow widths. No native or release validation is added; it remains assigned to the next RC.
+
+
 ## Sidebar discovery, batch import and ephemeral preview (2026-12-08)
 
 The owner replaces the just-added dedicated import task with discovery in the existing sidebar. Session-list ＋ now opens it directly; other import entry points share it. The measured header has three rows, revised again by the owner: the workspace-detail back circle and compact title with the selected machine name/avatar/chevron at the far right (local default); the combined detected-agent/filter disclosure on the left and Import N on the right; Directory/Recent icon segments (Directory default) on the left and search circle on the right. The owner removes the duplicate standalone All agents control; All and individual choices live inside the detected-agent menu. Search replaces the segment seat while open. Filter choices, detected count and the expandable name list use exactly the same discovered set; the disclosure also offers Refresh. The old inventory-count/catalog-menu split is removed. It uses the existing ListPane/ScrollArea/SideList, full-path folding groups, normal machine/type faces, right state/update-time corners and virtual rows. Recent is a flat chronological list. No second list renderer or new import task tab remains.

@@ -1433,8 +1433,9 @@ export default function App() {
   const sessionActions: PaneAction[] = [
     // First, because opening a session is the pane's first act
     // (会话身份批B: 建 session 是第一动作).
-    // The sidebar plus opens discovery in place. Content-bar plus and
-    // the new-session command keep their existing creation route.
+    // The shared plus menu separates creation from discovery. Only the
+    // import choice replaces the sidebar; creation keeps its own tab.
+    { key: "new", label: gui.new_session, onSelect: () => openNewTab() },
     { key: "import", label: gui.import_sessions, onSelect: () => openImportRef.current() },
   ];
   const deviceActions: PaneAction[] = [
