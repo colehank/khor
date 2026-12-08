@@ -14,12 +14,19 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
   const rect=handle=>handle.evaluate(el=>{const r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};});
   const contains=(a,b)=>b.x<=a.x+1&&b.y<=a.y+1&&b.x+b.width>=a.x+a.width-1&&b.y+b.height>=a.y+a.height-1;
+  const steadyOpen=async button=>{
+   await page.evaluate(()=>{const probe=window.__menuOpening={frames:[],done:false},start=performance.now();const sample=()=>{const card=document.querySelector('.lg-menu-card[data-phase=open]:not([inert] *)');if(card&&Number(getComputedStyle(card).opacity)>.1){const r=card.getBoundingClientRect();probe.frames.push({x:r.x,y:r.y});}if(performance.now()-start<600)requestAnimationFrame(sample);else probe.done=true;};requestAnimationFrame(sample);});
+   const at=await button.boundingBox();await page.mouse.move(at.x+at.width/2,at.y+at.height/2);await page.mouse.down();await page.waitForTimeout(80);await page.mouse.up();
+   await page.waitForFunction(()=>window.__menuOpening.done);const frames=await page.evaluate(()=>window.__menuOpening.frames);
+   assert(frames.length>5,'Observe the menu during its actual opening');
+   for(const axis of ['x','y']){const values=frames.map(frame=>frame[axis]);assert(Math.max(...values)-Math.min(...values)<.75,'Opening menu stays anchored during button press/release: '+JSON.stringify(frames));}
+  };
   try{
    await page.goto(origin+'/?data=fixture&scene=workspaces&machines=3&theme=dark');
    const first=page.locator('[data-ws-row]:visible').first();await first.waitFor();assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    await page.evaluate(async()=>await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished)));
    const header=await page.locator('[data-pane-bar]:visible').first().elementHandle(),source=await header.$('[data-pane-filter]'),search=await header.$('[data-search-open]'),group=await source.evaluateHandle(el=>el.closest('[data-pane-actions]')??el.closest('[data-glass-capsule]')??el),row=await first.boundingBox();
-   await source.click();const panel=page.locator('[data-slot=dropdown-menu-content]:visible');await panel.waitFor();
+   await steadyOpen(source);const panel=page.locator('[data-slot=dropdown-menu-content]:visible');await panel.waitFor();
    await panel.evaluate(async el=>await Promise.allSettled(el.getAnimations().map(a=>a.finished)));
    const entry=await rect(source),menu=await panel.boundingBox();assert(menu.y>=entry.y+entry.height-1||menu.y+menu.height<=entry.y+1,'Filter menu stays beside its entry: '+JSON.stringify({entry,menu}));
    assert((await panel.boundingBox()).width<=await header.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--menu-wide')))+1,'Menu remains within the shared menu width instead of taking over the full header');
@@ -40,7 +47,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    const host=await page.locator('[data-ws-side-head] [data-pane-bar]:visible').elementHandle(),action=await host.$('[data-pane-new]');
    const sdk=await action.evaluate(el=>el.matches('[data-slot=app-menu]')),button=sdk?await action.$(':scope > button'):action,local=await action.evaluateHandle(el=>el.closest('[data-pane-actions]')??el.closest('[data-glass-capsule]')??el);
    const back=page.locator('[data-ws-list-back]:visible,[data-screen-head] [data-back]:visible').first();assert(await back.count());const backBox=await back.boundingBox();
-   await button.click();const card=page.locator(sdk?'.lg-menu-card[data-phase=open]:visible':'[data-sidebar-actions]:visible');await card.waitFor();
+   await steadyOpen(button);const card=page.locator(sdk?'.lg-menu-card[data-phase=open]:visible':'[data-sidebar-actions]:visible');await card.waitFor();
    assert.equal(await local.evaluate(el=>el.hasAttribute('data-menu-expanded')),false,'New leaves its source group visible');
    if(sdk)await page.waitForFunction(()=>{const card=document.querySelector('.lg-menu-card[data-phase=open]');return card&&!card.hasAttribute('data-morphing')&&getComputedStyle(card.querySelector('.lg-menu-surface')).opacity==='1';});
    else await card.evaluate(async el=>await Promise.allSettled(el.getAnimations().map(a=>a.finished)));

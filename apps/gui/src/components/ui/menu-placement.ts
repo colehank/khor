@@ -9,7 +9,10 @@ export function readMenuPlacement(trigger:HTMLElement,align?:Align,side?:Side,co
  const style=getComputedStyle(trigger),token=(name:string,fallback:number)=>parseFloat(style.getPropertyValue(name))||fallback;
  const edge=token('--menu-edge',8),gap=token('--gap-xxs',4),view=window.visualViewport;
  const left=view?.offsetLeft??0,top=view?.offsetTop??0,width=view?.width??window.innerWidth,height=view?.height??window.innerHeight;
- const at=trigger.getBoundingClientRect(),sdk=trigger.closest('.khor-glisse-menu')?.getBoundingClientRect()??at;
+ // The SDK's direct button has a press spring. Its wrapper is the stable
+ // layout seat; following the scaled button makes an adjacent menu wobble.
+ const parent=trigger.parentElement,anchor=parent?.matches('.khor-glisse-menu')?parent:trigger;
+ const at=anchor.getBoundingClientRect(),sdk=trigger.closest('.khor-glisse-menu')?.getBoundingClientRect()??at;
  const boundary=trigger.closest('[data-chat-box],[data-workspace-navigation],[data-pane-bar],[data-content-toolbar],[data-session-bar],[data-float-nav],[data-side-l0]')?.getBoundingClientRect();
  const safe={left:Math.min(edge,Math.max(0,at.left-left)),right:Math.min(edge,Math.max(0,left+width-at.right)),
   top:Math.min(edge,Math.max(0,at.top-top)),bottom:Math.min(edge,Math.max(0,top+height-at.bottom))};

@@ -7,8 +7,8 @@
 // **One file, composed by parameters.** mandala ended up with two search
 // boxes that looked alike and behaved differently; the second copy is how
 // that starts, so panes pass props here rather than growing their own
-// bar. Anything with focus, keyboard or overlay semantics is Radix by way
-// of shadcn — a hand-rolled menu gets the easy 80% and none of the rest.
+// bar. Menu entries share Glisse's controller and one source-relative
+// placement, retaining the original actions, focus and keyboard semantics.
 //
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
@@ -19,8 +19,7 @@ import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { IconFilter, IconPlus, IconSearch } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Omnibox, type OmniAxis } from "@/components/Omnibox";
-import { SearchHint, SideSeat, useSideMenuPortal } from "@/components/SideHead";
-import {AppMenu} from "@/components/ui/dropdown-menu";
+import { SearchHint, SideSeat } from "@/components/SideHead";
 import {ActionMenu,type ActionMenuEntry} from "@/components/ui/action-menu";
 import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
@@ -183,7 +182,6 @@ export function PaneBar({
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
   const glass = seat === "side";
-  const clippedSeat = useSideMenuPortal();
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
   const reading=useListReading();
@@ -268,10 +266,11 @@ export function PaneBar({
           right end (`PageActions`, retired above), with this menu only on
           the narrow face, which has no R0. That put every act twice on
           the wide face; the owner took R0's copy away. */}
+      {/* Group actions share the same quiet trigger on every viewport;
+          an SDK-owned standalone button would add a different press spring. */}
       {actions && actions.length > 1 ? (
-        glass&&clippedSeat?<ActionMenu label={gui.new_item} trigger={<Plus aria-label={gui.new_item} data-pane-new><IconPlus/></Plus>}
-          contentProps={{'data-sidebar-actions':true}} items={actions.map((action,index)=>({label:<>{action.label}{index===0&&newKey&&<span className="ms-in text-muted-foreground">{newKey}</span>}</>,mark:{'data-new-item':action.key},onSelect:action.onSelect}))}/>:<AppMenu aria-label={gui.new_item} data-pane-new icon={<IconPlus/>} align="end"
-          items={actions.map((a, i) => ({label:<span data-new-item={a.key}>{a.label}{i === 0 && seat === "side" && newKey && <span className="ms-in text-muted-foreground">{newKey}</span>}</span>, onSelect:a.onSelect}))}/>
+        <ActionMenu label={gui.new_item} trigger={<Plus aria-label={gui.new_item} data-pane-new><IconPlus/></Plus>}
+          contentProps={{'data-sidebar-actions':true}} items={actions.map((action,index)=>({label:<>{action.label}{index===0&&seat==='side'&&newKey&&<span className="ms-in text-muted-foreground">{newKey}</span>}</>,mark:{'data-new-item':action.key},onSelect:action.onSelect}))}/>
 
       ) : actions && actions.length > 0 && (
         <Plus aria-label={actions[0].label} data-pane-new onClick={actions[0].onSelect}>
