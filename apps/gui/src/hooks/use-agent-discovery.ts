@@ -1,6 +1,7 @@
 import {useEffect} from 'react';
-import {agentFleet,fetchDevices,sessionImport} from '@/api';
-import {agentPresentation} from '@/lib/acp-session';
+import {agentFleet,fetchDevices} from '@/api';
+import {installedImportAgents} from '@/lib/session-import';
+import {readImportCatalog,refreshImportCatalog} from '@/lib/session-import-source';
 import {importMachineAway} from '@/components/ImportPicker';
 
 /** A cached directory refresh, separate from the frequent session-list poll.
@@ -20,17 +21,16 @@ export function useAgentDiscovery(enabled:boolean){
             const machine=machines[index++];
             try{
               const fleet=await agentFleet(machine.id);
-              const reply=await sessionImport(machine.id,{kind:'read'});
-              if(reply.kind!=='catalog'||reply.value.home!==machine.id)continue;
-              const installed=new Set(fleet.agents.filter(agent=>agent.program&&['native-acp','registry-acp'].includes(agent.road??'')).flatMap(agent=>[agent.id,...agent.registry?[agent.registry]:[]]).map(id=>agentPresentation(id).name.toLowerCase()));
-              for(const agent of reply.value.agents){
+              const catalog=await readImportCatalog(machine.id);
+              const installed=installedImportAgents(fleet);
+              for(const agent of catalog.agents){
                 if(stopped||document.hidden)break;
-                if(!installed.has(agentPresentation(agent.agent).name.toLowerCase())||agent.at_ms!==null&&Date.now()-agent.at_ms<(agent.status==='cannot'?6*60*60_000:agent.status==='failed'?60_000:10*60_000))continue;
+                if(!installed.has(agent.agent))continue;
+                if(agent.at_ms!==null&&Date.now()-agent.at_ms<(agent.status==='cannot'?6*60*60_000:agent.status==='failed'?60_000:10*60_000))continue;
                 try{
-                  const fresh=await sessionImport(machine.id,{kind:'refresh',agent:agent.agent});
-                  if(!stopped&&fresh.kind==='catalog')window.dispatchEvent(new CustomEvent('agent-catalog:updated',{detail:fresh.value}));
+                  await refreshImportCatalog(machine.id,agent.agent);
                 }catch{
-                  if(!stopped){const failed=await sessionImport(machine.id,{kind:'read'}).catch(()=>null);if(failed?.kind==='catalog')window.dispatchEvent(new CustomEvent('agent-catalog:updated',{detail:failed.value}));}
+                  if(!stopped){const failed=await readImportCatalog(machine.id).catch(()=>null);if(failed)window.dispatchEvent(new CustomEvent('agent-catalog:updated',{detail:failed}));}
                 }
               }
             }catch{/* An unavailable machine does not block other sources. */}

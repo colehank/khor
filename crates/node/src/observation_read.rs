@@ -57,9 +57,80 @@ impl Node {
         agent: &str,
         native: &str,
     ) -> Result<SessionImportReply, String> {
+        self.open_observation(agent, native, true).await
+    }
+
+    pub(crate) async fn preview_acp_session(
+        &self,
+        agent: &str,
+        native: &str,
+    ) -> Result<SessionImportReply, String> {
+        self.open_observation(agent, native, false).await
+    }
+
+    fn observation_reply(
+        &self,
+        record: Observation,
+        publish: bool,
+    ) -> Result<SessionImportReply, String> {
+        if !publish {
+            let locator = crate::session_content::ContentLocator::observed(
+                record.id.clone(),
+                &record.reference,
+            )?
+            .encode()?;
+            return Ok(SessionImportReply::Previewed {
+                home: self.device_str().into(),
+                id: record.id.0,
+                locator,
+            });
+        }
+        let id = self.register_observation(record)?;
+        Ok(SessionImportReply::Observed {
+            home: self.device_str().into(),
+            id: id.0,
+            changed: true,
+        })
+    }
+
+    async fn open_observation(
+        &self,
+        agent: &str,
+        native: &str,
+        publish: bool,
+    ) -> Result<SessionImportReply, String> {
         self.refuse_unless_hosting()?;
         let _admission = admission_lock(self.root(), agent, native)?;
-        let (spec, row) = self.observation_candidate(agent, native)?;
+        let (spec, row, acp_read) = self.observation_candidate(agent, native)?;
+        if !acp_read {
+            use crate::session_content::{NativeTranscript, Provider};
+            let native_agent = crate::session_import::native_history_agent(&spec)
+                .ok_or("This launch has no qualified native history reader")?;
+            let provider =
+                Provider::of(Some(native_agent)).ok_or("Unknown native history reader")?;
+            let source = NativeTranscript::resolve(
+                self.root(),
+                provider,
+                &crate::live::clean_leaf(native),
+                Some(native),
+            )
+            .map_err(|reason| format!("Native session history is unavailable: {reason:?}"))?
+            .ok_or("The agent listed this session but its native history is unavailable")?;
+            source.open().map_err(|error| error.to_string())?;
+            let record = Observation::new(
+                self.device(),
+                self.device(),
+                ObservationNamespace::Native,
+                native_agent.into(),
+                native.into(),
+                row.title.unwrap_or_else(|| native.into()),
+                Some(row.cwd.display().to_string()),
+                None,
+            );
+            // Native and ACP observations share the ordinary bound reader.
+            // This route never launches, loads, resumes or stops the agent.
+            return self.observation_reply(record, publish);
+        }
         let mut record = Observation::new(
             self.device(),
             self.device(),
@@ -71,7 +142,10 @@ impl Node {
             None,
         );
         if let Some(previous) = Observation::read(self.root(), &record.id)? {
-            if previous.adopt_on_open || self.live.published_observation(&record.id)?.is_some() {
+            if publish
+                && (previous.adopt_on_open
+                    || self.live.published_observation(&record.id)?.is_some())
+            {
                 return Err(
                     "This session already has a control connection; open its existing session"
                         .into(),
@@ -83,12 +157,7 @@ impl Node {
         record.import_spec = Some(spec);
         // Read first. A failed admission leaves no empty observation on the list.
         self.refresh_observation(&record).await?;
-        let id = self.register_observation(record)?;
-        Ok(SessionImportReply::Observed {
-            home: self.device_str().into(),
-            id: id.0,
-            changed: true,
-        })
+        self.observation_reply(record, publish)
     }
 
     pub(crate) async fn follow_acp_observation(
@@ -381,6 +450,29 @@ for line in sys.stdin:
         )
         .unwrap();
         node.refresh_import_here("fixture-reader").await.unwrap();
+        let SessionImportReply::Previewed {
+            id: preview,
+            locator,
+            ..
+        } = node
+            .preview_acp_session("fixture-reader", "native-original")
+            .await
+            .unwrap()
+        else {
+            panic!("previewed")
+        };
+        assert!(
+            Observation::read(root.path(), &SessionId(preview.clone()))
+                .unwrap()
+                .is_none(),
+            "ACP preview writes only the read cache, never the session list"
+        );
+        assert_eq!(
+            crate::session_content::ContentLocator::decode(&locator, &SessionId(preview.clone()))
+                .unwrap()
+                .home(),
+            node.device()
+        );
         let SessionImportReply::Observed { id, .. } = node
             .observe_acp_session("fixture-reader", "native-original")
             .await
@@ -389,6 +481,7 @@ for line in sys.stdin:
             panic!("observed")
         };
         let id = SessionId(id);
+        assert_eq!(preview, id.0);
         let record = Observation::read(root.path(), &id).unwrap().unwrap();
         assert_eq!(record.reference.native_id, "native-original");
         assert!(!record.adopt_on_open);

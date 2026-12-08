@@ -7,7 +7,7 @@ const file = ts.createSourceFile(path.pathname, source, ts.ScriptTarget.Latest, 
 assert.equal(file.parseDiagnostics.length, 0, 'real detail view has valid TSX syntax');
 const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ObservedSession');
 assert(declaration, 'real observation component exists');
-const compiled = ts.transpile(declaration.getText(file), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React });
+const compiled = ts.transpile(declaration.getText(file).replace(/^export /,''), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React });
 
 const terminalDeclaration = file.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
   .find(node => node.name.getText(file) === 'isTerminal');
@@ -49,7 +49,7 @@ function findBusyEffect(node) {
 }
 findBusyEffect(workspaceFile); assert(busyEffect, 'real workspace refresh effect exists');
 const busySource = ts.transpile(`const effect = ${busyEffect.getText(workspaceFile)};`, {target: ts.ScriptTarget.ES2022});
-const importPath = new URL('../src/views/ImportDialog.tsx', import.meta.url);
+const importPath = new URL('../src/views/SessionImportPage.tsx', import.meta.url);
 const importSource = ts.createSourceFile(importPath.pathname, readFileSync(importPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const markDeclaration = importSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'importCatalogFrom');
 assert(markDeclaration);
@@ -62,7 +62,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function fixture(row = {}) {
+function fixture(row = {}, preview = false) {
   const values = [], dependencies = [], cleanups = [], effects = [], requests = [], calls = [];
   let stateIndex = 0, effectIndex = 0, updates = 0, serial=0, follows=0;
   const timers=new Map();
@@ -105,7 +105,7 @@ function fixture(row = {}) {
     updateRow: next => { currentRow = {...currentRow, ...next}; },
     render() {
       stateIndex = 0; effectIndex = 0;
-      const result = component({ row: currentRow });
+      const result = component({ row: currentRow, preview });
       for (const effect of effects.splice(0)) effect();
       return result;
     },
@@ -238,6 +238,10 @@ const cases = [
     f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: true}); await flush();
     const view = findReader(f.render()); assert(view); assert.equal(view.props.still, true);
     assert.equal(view.props.category, 'custom-acp-agent'); assert.equal(view.props.watch, true); assert.deepEqual(f.calls, [['tui/session', 'locator:local']]);
+  }],
+  ['a preview uses the same rich reader without following, importing or sending',async()=>{
+    const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
+    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,false);assert.equal(f.timers(),0);assert.equal(f.follows(),0);f.dispose();
   }],
   ['snapshot source renders existing content without claiming a follow capability', async () => {
     const f = fixture(); f.render(); f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: false}); await flush();

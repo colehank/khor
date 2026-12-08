@@ -1,4 +1,3 @@
-import {ImportDialog} from '@/views/ImportDialog';
 import { useEffect, useRef, useState } from "react";
 import {
   agentFleet,
@@ -9,7 +8,7 @@ import {
   type DshConversation,
   type FleetAgent,
 } from "@/api";
-import { askOpenSession } from "@/lib/composer-handoff";
+import { askImportSessions, askOpenSession } from "@/lib/composer-handoff";
 import { DshTranscriptDialog } from "@/components/DshTranscriptDialog";
 import { RegionState } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
@@ -49,7 +48,6 @@ const project = (cwd: string): string =>
  * conversation, which is the arrangement for native sessions.
  */
 export function AgentFleetSection({ devices }: { devices: DeviceRow[] }) {
-  const [catalogOpen,setCatalogOpen]=useState(false);
   const [fleet, setFleet] = useState<AgentFleet | null>(null);
   const [dsh, setDsh] = useState<DshConversation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,8 +102,7 @@ export function AgentFleetSection({ devices }: { devices: DeviceRow[] }) {
   };
   return (
     <MoreSection name="agent-fleet" label={gui.agent_fleet}>
-      <div className="flex items-center gap-row px-row py-in"><p className="min-w-0 flex-1 text-callout text-muted-foreground">{gui.agent_fleet_hint}</p><Button size="sm" variant="ghost" onClick={()=>setCatalogOpen(true)}>{gui.import_title}</Button></div>
-      <ImportDialog open={catalogOpen} onOpenChange={setCatalogOpen} onImported={ids=>{if(ids[0])askOpenSession(ids[0]);}}/>
+      <div className="flex items-center gap-row px-row py-in"><p className="min-w-0 flex-1 text-callout text-muted-foreground">{gui.agent_fleet_hint}</p><Button size="sm" variant="ghost" onClick={askImportSessions}>{gui.import_title}</Button></div>
       {error !== null ? (
         <RegionState state="error" message={error} />
       ) : fleet === null ? (

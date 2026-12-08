@@ -29,7 +29,7 @@ import {ConversationAccessProvider,ConversationState} from '@/components/Convers
 import {ConversationComposer} from '@/components/ConversationComposer';
 import {sessionCwd} from '@/lib/session-cwd';
 
-function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: SessionReading }) {
+export function ObservedSession({ row, onReading, preview=false }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean }) {
   const viewport=useRef<HTMLDivElement|null>(null);
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
   const [fault, setFault] = useState<{key: string; message: string} | null>(null);
@@ -50,7 +50,7 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
-  const readBinding=content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
+  const readBinding=!preview&&content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
   const readRefresh=content?.kind==='available'&&!!content.read_refresh;
   useEffect(()=>{
     if(!readBinding||!locator)return;
@@ -74,13 +74,13 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     timer=setTimeout(tick,800);
     return()=>{stopped=true;if(timer)clearTimeout(timer);};
   },[row.id,locator,queryKey,readBinding,readRefresh]);
-  const detail=(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
+  const detail=preview?<p>{gui.import_preview_note}</p>:(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
     {row.kind==='observe'&&<p>{gui.session_observation_note}</p>}
     {content?.kind==='available'&&content.capture&&<p data-history-capture>{gui.history_capture_scope}</p>}
     {failure&&content?.kind==='available'&&<p>{gui.session_follow_failed}</p>}
   </>:undefined;
   if (content?.kind === 'available') {
-    return <ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
+    return <ChatView id={row.id} still binding={content.binding} watch={!preview&&content.following} category={row.category}
       home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
   }
   const reason = content?.kind === 'unavailable' ? {

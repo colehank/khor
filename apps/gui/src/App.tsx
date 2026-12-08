@@ -24,7 +24,7 @@ import { tabAct, useTabActs } from "@/lib/tab-acts";
 import { noticesOf, useNotices } from "@/lib/pill-notices";
 import { rungOffScreen } from "@/lib/bell-marks";
 import { FinishedWatch, type Finished } from "@/lib/finished";
-import { NEW_SESSION_EVENT, OPEN_DIR_EVENT, OPEN_PATH_EVENT, OPEN_SESSION_EVENT, OPEN_URL_EVENT, STEP_TAB_EVENT } from "@/lib/composer-handoff";
+import { IMPORT_SESSION_EVENT, NEW_SESSION_EVENT, OPEN_DIR_EVENT, OPEN_PATH_EVENT, OPEN_SESSION_EVENT, OPEN_URL_EVENT, STEP_TAB_EVENT } from "@/lib/composer-handoff";
 import {
   faceHere,
   fetchDevices,
@@ -106,7 +106,7 @@ import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
 import { pollQueue } from "@/lib/poll-queue";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
-import { useAllSessionTabs, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
+import { useAllSessionTabs, isImportTab, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
 import { tabsLimitOf } from "@/browse/tab-limit";
 import { useLock } from "@/hooks/use-lock";
@@ -182,10 +182,10 @@ import { useEdgeSwipe } from "@/hooks/use-edge-swipe";
 import { FIND_ALL, NarrowHead, SideHead, SideSeatsProvider, useSideSeats } from "@/components/SideHead";
 import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
-import { ImportDialog } from "@/views/ImportDialog";
+import { SessionImportPage } from "@/views/SessionImportPage";
 import { NewSessionPage } from "@/views/NewSessionPage";
 import { MachineChat,retainKhorPromptTokens } from "@/views/MachineChat";
-import { newTabKind } from "@/components/SessionFace";
+import { historyKind, newTabKind } from "@/components/SessionFace";
 
 /**
  * The four landings, all present from the first day.
@@ -222,7 +222,7 @@ type NewTabAt = { machine?: string; dir?: string; inPlace?: boolean };
     leaving a line is the wizard's first kind (`NewSessionPage`), one door
     for every kind of session; `new` left on 2026-10-07 (UX-45): 新建会话
     is a new tab's page. */
-type PlusDialog = "import" | "add" | "add-ticket" | "add-ssh" | "ws-add" | null;
+type PlusDialog = "add" | "add-ticket" | "add-ssh" | "ws-add" | null;
 
 const POLL_MS = 2000;
 /**
@@ -728,6 +728,8 @@ export default function App() {
       makes belongs to the project somebody is standing in, so once made
       the shell goes back there and hands the id down. Through a ref:
       the new tab is opened by state declared further down. */
+  const openImportTabRef = useRef<() => void>(() => {});
+  useEffect(()=>{const asked=()=>openImportTabRef.current();window.addEventListener(IMPORT_SESSION_EVENT,asked);return()=>window.removeEventListener(IMPORT_SESSION_EVENT,asked);},[]);
   const openNewTabRef = useRef<(at?: NewTabAt) => void>(() => {});
   const openNewSession = useCallback((machine = "", dir = "", inPlace = false) => {
     openNewTabRef.current({ machine, dir, inPlace });
@@ -1426,7 +1428,7 @@ export default function App() {
     // ⚠️ 墓碑: the 新建会话 dialog from here.
     { key: "new", label: gui.new_session, onSelect: () => openNewTab() },
     // What khor found and has not put on the list (docs/SHELL.md 第八轮).
-    { key: "import", label: gui.import_sessions, onSelect: () => setDialog("import") },
+    { key: "import", label: gui.import_sessions, onSelect: () => openImportTabRef.current() },
   ];
   const deviceActions: PaneAction[] = [
     { key: "khor", label: gui.add_khor_host, afterClose: true, onSelect: () => setDialog("add-ticket") },
@@ -1642,7 +1644,7 @@ export default function App() {
     closePage: morePage !== null ? () => setMorePage(null) : null,
     lock: lock.facts?.on ? lock.now : null,
     find: () => window.dispatchEvent(new Event(FIND_ALL)),
-    import: () => setDialog("import"),
+    import: () => openImportTabRef.current(),
     // ⌃⌘S: the same fold the open landing's glyph does (F6.7).
     toggleList: narrow ? null : () => listPane.toggle(),
     listFolded: listPane.collapsed,
@@ -1695,8 +1697,10 @@ export default function App() {
   /** **＋ makes a new tab** (UX-45): in front at once, its page the
       new-session choices (`NewSessionPage`); made, it becomes
       that session (`sessionTabs.become`), closed first, it is gone. */
-  const openNewTab = (at: NewTabAt = {}) => {
-    const id = newTabId();
+  const openNewTab = (at: NewTabAt = {}, kind: 'create' | 'import' = 'create') => {
+    const existing = kind === 'import' ? openTabs.find(isImportTab) : undefined;
+    if(existing){setMorePage(null);setLanding("sessions");sessionTabs.focus(existing);setScreen("detail");return;}
+    const id = newTabId(kind);
     newTabs.current.set(id, {
       at,
       from: { landing, screen, morePage, front: isNewTab(selected) ? null : selected },
@@ -1707,6 +1711,7 @@ export default function App() {
     setScreen("detail");
   };
   openNewTabRef.current = openNewTab;
+  openImportTabRef.current = () => openNewTab({}, "import");
   /** Each new tab's road: what it filled in, and **where the person was
       when they asked** — the landing, its screen, a 「…」 page, the tab
       in front — which 取消 (and a workspace's 创建) goes back to. */
@@ -1749,9 +1754,9 @@ export default function App() {
         if (isNewTab(id))
           return {
             id,
-            label: gui.new_tab,
+            label: isImportTab(id) ? gui.import_title : gui.new_tab,
             face: null,
-            mark: newTabKind(),
+            mark: isImportTab(id) ? historyKind() : newTabKind(),
             path: "",
             menu: [{ key: "close", label: gui.close_tab, run: () => sessionTabs.close(id) }],
           };
@@ -2732,7 +2737,15 @@ export default function App() {
   const sessionSide=sideShown&&selectedRow?<SessionContentColumn row={selectedRow} context={contentContext} faces={tabFaces}
     onSelectSession={selectContentSession} onCloseSession={closeSessionTab} onNewSession={()=>openNewTab()} boxRef={setDetailBox}/>:undefined;
 
-  const detail = sessions && isNewTab(selected) ? (
+  const detail = sessions && isImportTab(selected) ? (
+    <SessionImportPage key={selected} onCancel={()=>selected&&leaveNewTab(selected)} onImported={id=>{
+      if(!selected)return;
+      newTabs.current.delete(selected);
+      justOpened.current.set(id,Date.now());
+      sessionTabs.become(selected,id);
+      setScreen("detail");
+    }}/>
+  ) : sessions && isNewTab(selected) ? (
     // A new tab's page (UX-45): the wizard's questions laid out in the
     // tab, one per new tab.
     <NewSessionPage
@@ -2986,18 +2999,6 @@ export default function App() {
           quitNow();
         }}
         onKeep={() => setQuitting(null)}
-      />
-      <ImportDialog
-        open={dialog === "import"}
-        onOpenChange={(o) => setDialog(o ? "import" : null)}
-        // Import registers history; an explicit independent fork also opens
-        // its ordinary conversation tab.
-        onImported={(ids, open) => {
-          if (ids.length === 0) return;
-          setLanding("sessions");
-          if(open){sessionTabs.open(ids[0]);setScreen("detail");}
-          else setScreen("list");
-        }}
       />
       {/* ⚠️ 墓碑 (UX-45): the 新建会话 dialog. Every road opens a new tab
           whose page asks the same (`NewSessionPage`). */}

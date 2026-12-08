@@ -1025,3 +1025,7 @@ The local expansion gate also hit-tests every New row against adjacent header co
 `CHECK_OUT=<私有证据目录> ACP_RUNNING_BASE=<本地 App Lab> npm run acp-running` 使用正式 App 和显式 `data=fixture`，检查宽屏及390/320触屏下的运行中配置与完整回执、立即追加、斜杠命令排队、编辑／取消、切换页面保留、正常结束后发送、未知回执不重试、待批输入与旧宿主降级。它不启动真实智能体、不接管会话、不自起构建，也不进入快速迭代的全量测试。
 
 `chat-drafts` 同时验证排队草稿的内容、附件、窗口所有者和回执归属；Rust 的 ACP configuration、GUI runtime-input wire 与 core chat::io_tests 验证真实协议、宿主和传输。原生 native_io 参数同源转发，原生编译／平台矩阵另验。
+
+
+- `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求和错误来源拒绝。
+- `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的独立导入页面，在1200/390/320宽度与深浅主题验证机器优先、可选智能体、最近／工作区查询、同名条目、逐行只读预览、预览不导入或接管、返回保留查询、导入替换当前任务标签并显示原历史、已导入直接打开、运行中只读与显式分支、失败反馈、2000条会话虚拟滚动。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。

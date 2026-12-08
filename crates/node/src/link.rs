@@ -6965,6 +6965,7 @@ impl Node {
             khor_core::session_import::SessionImportReply::Catalog { value } => &value.home,
             khor_core::session_import::SessionImportReply::Imported { home, .. }
             | khor_core::session_import::SessionImportReply::Observed { home, .. }
+            | khor_core::session_import::SessionImportReply::Previewed { home, .. }
             | khor_core::session_import::SessionImportReply::Inventory { home, .. } => home,
         };
         if *actual != home.hex() {

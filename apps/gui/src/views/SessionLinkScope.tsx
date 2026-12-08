@@ -5,7 +5,7 @@ import {askOpenPath,askOpenUrl} from '@/lib/composer-handoff';
 import {sessionCwdOnScreen} from '@/lib/session-cwd';
 import {LinkHomeProvider,ShowFileProvider,useKnownFiles,type LinkHome} from '@/views/linkHome';
 
-export function SessionLinkScope({row,children}:{row:SessionRow|null;children:ReactNode}){
+export function SessionLinkScope({row,children}:{row:Pick<SessionRow,'id'|'home'> & Partial<Pick<SessionRow,'place'|'doing'|'mux'>> | null;children:ReactNode}){
   const machine=row?.home??'',root=sessionCwdOnScreen(row)??'';
   const {known,see}=useKnownFiles(machine,root);
   const home=useMemo<LinkHome|null>(()=>row?{

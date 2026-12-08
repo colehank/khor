@@ -9,6 +9,24 @@ use std::path::{Path, PathBuf};
 const MAX_CACHE: usize = 4 * 1024 * 1024;
 const FRESH_MS: i64 = 60_000;
 
+/// Only the shipped, exact upstream launches qualify for an existing native
+/// history reader. A user-defined agent with the same name is not that source.
+pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
+    for (registered, native) in [("claude-acp", "claude"), ("codex-acp", "codex")] {
+        let official = crate::agent_registry::KNOWN
+            .iter()
+            .find(|known| known.id == registered)
+            .and_then(|known| known.argv)
+            .and_then(|argv| {
+                AgentSpec::from_argv(&argv.iter().map(|part| part.to_string()).collect::<Vec<_>>())
+            });
+        if official.as_ref() == Some(spec) {
+            return Some(native);
+        }
+    }
+    None
+}
+
 /// Aliases are proven by identical launch specifications. The final two names
 /// are only the explicit migration bridge from Khor's old built-in adapters to
 /// the exact shipped upstream ACP launches; custom overrides are never guessed.
@@ -21,17 +39,8 @@ fn agent_aliases(agent: &str, spec: &AgentSpec, agents: &[(String, AgentSpec)]) 
     if !aliases.iter().any(|name| name == agent) {
         aliases.push(agent.into());
     }
-    for (registered, native) in [("claude-acp", "claude"), ("codex-acp", "codex")] {
-        let official = crate::agent_registry::KNOWN
-            .iter()
-            .find(|known| known.id == registered)
-            .and_then(|known| known.argv)
-            .and_then(|argv| {
-                AgentSpec::from_argv(&argv.iter().map(|part| part.to_string()).collect::<Vec<_>>())
-            });
-        if official.as_ref() == Some(spec) {
-            aliases.push(native.into());
-        }
+    if let Some(native) = native_history_agent(spec) {
+        aliases.push(native.into());
     }
     aliases
 }
@@ -106,12 +115,12 @@ impl Node {
         &self,
         agent: &str,
         native: &str,
-    ) -> Result<(AgentSpec, khor_acp::CatalogSession), String> {
+    ) -> Result<(AgentSpec, khor_acp::CatalogSession, bool), String> {
         let spec = self.agent_or_refuse(agent)?;
         let snapshot = read_snapshot(self.root(), agent, &spec)?.ok_or_else(|| {
             "Refresh this agent's session list before opening its history".to_owned()
         })?;
-        if !snapshot.catalog.capabilities.read {
+        if !snapshot.catalog.capabilities.read && native_history_agent(&spec).is_none() {
             return Err("This agent does not advertise read-only session history".into());
         }
         let row = snapshot
@@ -120,7 +129,7 @@ impl Node {
             .into_iter()
             .find(|row| row.id == native)
             .ok_or_else(|| "The source session is no longer in this catalog".to_owned())?;
-        Ok((spec, row))
+        Ok((spec, row, snapshot.catalog.capabilities.read))
     }
     fn import_identity(
         &self,
@@ -136,6 +145,13 @@ impl Node {
 
     fn import_managed_sources(
         &self,
+    ) -> Result<std::collections::HashMap<(String, String), SessionId>, String> {
+        self.import_sources(false)
+    }
+
+    fn import_sources(
+        &self,
+        include_watching: bool,
     ) -> Result<std::collections::HashMap<(String, String), SessionId>, String> {
         let mut out = std::collections::HashMap::new();
         let roster = self.roster_loaded()?;
@@ -154,7 +170,7 @@ impl Node {
                         .is_some_and(|record| {
                             record.import_spec.is_some() && !record.adopt_on_open
                         });
-                if !viewing {
+                if include_watching || !viewing {
                     out.insert(
                         (reference.agent.clone(), reference.native_id.clone()),
                         row.id.clone(),
@@ -199,7 +215,7 @@ impl Node {
             agents: Vec::new(),
             rows: Vec::new(),
         };
-        let managed = self.import_managed_sources()?;
+        let existing = self.import_sources(true)?;
         let running = self.live.import_running_ids();
         let agents = self.agents()?;
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
@@ -232,7 +248,7 @@ impl Node {
                 resume: caps.resume,
                 fork: caps.fork,
                 archive: caps.archive,
-                read: caps.read,
+                read: caps.read || native_history_agent(spec).is_some(),
             });
             let Some(snapshot) = snapshot else {
                 continue;
@@ -242,11 +258,7 @@ impl Node {
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             for row in snapshot.catalog.sessions {
-                if row.archived == Some(true)
-                    || aliases
-                        .iter()
-                        .any(|alias| managed.contains_key(&(alias.clone(), row.id.clone())))
-                {
+                if row.archived == Some(true) {
                     continue;
                 }
                 let source = (signature.clone(), row.id.clone());
@@ -258,6 +270,11 @@ impl Node {
                 }
                 let execution = self.import_execution(agent, &row.id, &running)?;
                 let (intent, reason) = intent(&caps, &row, execution, fresh);
+                let existing_id = aliases.iter().find_map(|alias| {
+                    existing
+                        .get(&(alias.clone(), row.id.clone()))
+                        .map(|id| id.0.clone())
+                });
                 let candidate = ImportRow {
                     agent: agent.clone(),
                     native_id: row.id,
@@ -266,6 +283,8 @@ impl Node {
                     updated_at: row.updated_at,
                     intent,
                     reason,
+                    execution: Some(execution),
+                    existing_id,
                 };
                 if let Some((index, at)) = sources.get_mut(&source) {
                     out.rows[*index] = candidate;
@@ -390,6 +409,9 @@ impl Node {
             }),
             SessionImportAction::Observe { agent, native_id } => {
                 self.observe_acp_session(&agent, &native_id).await
+            }
+            SessionImportAction::Preview { agent, native_id } => {
+                self.preview_acp_session(&agent, &native_id).await
             }
             SessionImportAction::Follow { id } => self.follow_acp_observation(&SessionId(id)).await,
             SessionImportAction::Read => Ok(SessionImportReply::Catalog {
@@ -627,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn session_import_catalog_hides_managed_full_id_but_keeps_other_same_title() {
+    fn session_import_catalog_keeps_existing_full_id_without_merging_same_titles() {
         let root = tempfile::tempdir().unwrap();
         let node = Node::open(root.path().to_path_buf()).unwrap();
         node.register_agent("generic", &["must-not-run".into()])
@@ -659,25 +681,166 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         }
-        node.register_observation(crate::session_content::Observation::new(
-            node.device(),
-            node.device(),
-            ObservationNamespace::Acp,
-            "alias".into(),
-            record().id,
-            "same name".into(),
-            None,
-            None,
-        ))
-        .unwrap();
+        let existing = node
+            .register_observation(crate::session_content::Observation::new(
+                node.device(),
+                node.device(),
+                ObservationNamespace::Acp,
+                "alias".into(),
+                record().id,
+                "same name".into(),
+                None,
+                None,
+            ))
+            .unwrap();
         let catalog = node.import_catalog_here().unwrap();
-        assert_eq!(catalog.rows.len(), 1);
-        assert_eq!(catalog.rows[0].native_id, "a-different-full-id");
+        assert_eq!(catalog.rows.len(), 2);
+        let other = catalog
+            .rows
+            .iter()
+            .find(|row| row.native_id == "a-different-full-id")
+            .unwrap();
         assert_eq!(
-            catalog.rows[0].agent, "generic",
+            other.agent, "generic",
             "the freshest proven alias supplies the action"
         );
-        assert_eq!(catalog.rows[0].intent, Some(ImportIntent::Fork));
+        assert_eq!(other.intent, Some(ImportIntent::Fork));
+        assert_eq!(other.existing_id, None);
+        assert_eq!(other.execution, Some(RecoveryExecution::Unknown));
+        let imported = catalog
+            .rows
+            .iter()
+            .find(|row| row.native_id == record().id)
+            .unwrap();
+        assert_eq!(imported.existing_id.as_deref(), Some(existing.0.as_str()));
+    }
+
+    #[tokio::test]
+    async fn session_import_native_history_fallback_never_launches_or_controls_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open_hosting(root.path().to_path_buf(), "native-history", true).unwrap();
+        let argv = crate::agent_registry::builtin("claude-acp")
+            .unwrap()
+            .argv
+            .unwrap();
+        node.register_agent(
+            "qualified-alias",
+            &argv.iter().map(|part| part.to_string()).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let spec = node.agent("qualified-alias").unwrap().unwrap();
+        assert_eq!(native_history_agent(&spec), Some("claude"));
+        let custom = AgentSpec::from_argv(&["unrelated-program".into()]).unwrap();
+        assert_eq!(native_history_agent(&custom), None);
+        let native = "12345678-1234-4234-8234-123456789abc";
+        let transcript = crate::adaptor::claude_home(root.path())
+            .join("projects/private")
+            .join(format!("{native}.jsonl"));
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let original = format!(
+            "{{\"type\":\"user\",\"sessionId\":\"{native}\",\"cwd\":\"/private\",\"message\":{{\"role\":\"user\",\"content\":\"Native history\"}}}}\n"
+        );
+        std::fs::write(&transcript, &original).unwrap();
+        let crashed = crate::adaptor::claude_home(root.path()).join("sessions");
+        std::fs::create_dir_all(&crashed).unwrap();
+        std::fs::write(
+            crashed.join("4294967294.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "pid":4294967294u32,"sessionId":native,"name":"Crashed source","cwd":"/private",
+                "status":"busy","statusUpdatedAt":crate::live::now_ms()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut row = record();
+        row.id = native.into();
+        let snapshot = Snapshot {
+            spec,
+            at_ms: crate::live::now_ms(),
+            catalog: khor_acp::SessionCatalog {
+                capabilities: khor_acp::CatalogCapabilities {
+                    list: true,
+                    ..Default::default()
+                },
+                sessions: vec![row],
+            },
+        };
+        let path = snapshot_path(root.path(), "qualified-alias");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let catalog = node.import_catalog_here().unwrap();
+        assert_ne!(
+            catalog
+                .rows
+                .iter()
+                .find(|row| row.native_id == native)
+                .unwrap()
+                .execution,
+            Some(RecoveryExecution::Live),
+            "a fresh crash record is not a running external host"
+        );
+        assert!(
+            catalog
+                .agents
+                .iter()
+                .find(|agent| agent.agent == "qualified-alias")
+                .unwrap()
+                .read
+        );
+        let SessionImportReply::Previewed {
+            id: preview,
+            locator,
+            ..
+        } = node
+            .preview_acp_session("qualified-alias", native)
+            .await
+            .unwrap()
+        else {
+            panic!("previewed")
+        };
+        assert!(
+            crate::session_content::Observation::read(root.path(), &SessionId(preview.clone()))
+                .unwrap()
+                .is_none(),
+            "a native preview publishes neither observation metadata nor a roster entry"
+        );
+        let locator =
+            crate::session_content::ContentLocator::decode(&locator, &SessionId(preview.clone()))
+                .unwrap();
+        assert_eq!(locator.home(), node.device());
+        let SessionImportReply::Observed { id, .. } = node
+            .observe_acp_session("qualified-alias", native)
+            .await
+            .unwrap()
+        else {
+            panic!("observed")
+        };
+        let record = crate::session_content::Observation::read(root.path(), &SessionId(id.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.reference.namespace, ObservationNamespace::Native);
+        assert_eq!(record.reference.agent, "claude");
+        assert_eq!(record.reference.native_id, native);
+        assert!(!record.adopt_on_open);
+        assert!(!record.session().can_control);
+        assert_eq!(
+            preview, id,
+            "confirmation imports the exact previewed source"
+        );
+        assert_eq!(std::fs::read_to_string(&transcript).unwrap(), original);
+        let SessionImportReply::Observed { id: second, .. } = node
+            .observe_acp_session("qualified-alias", native)
+            .await
+            .unwrap()
+        else {
+            panic!("observed")
+        };
+        assert_eq!(id, second);
+        assert!(
+            node.observe_acp_session("qualified-alias", "missing-full-id")
+                .await
+                .is_err()
+        );
     }
 
     fn record() -> khor_acp::CatalogSession {

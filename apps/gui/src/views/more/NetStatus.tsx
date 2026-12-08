@@ -17,7 +17,7 @@ import { hopWord } from "@/words";
 import { ConnectionsSection } from "@/views/ConnectionsSection";
 import { MoreFact, MoreSection } from "@/views/more/MorePage";
 
-/** Between two facts on one line — the separator `ImportDialog` and
+/** Between two facts on one line — the separator the session import page and
     额度's rows put between theirs. */
 const DOT = " · ";
 
