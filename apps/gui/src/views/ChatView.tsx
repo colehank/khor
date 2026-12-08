@@ -41,7 +41,7 @@ import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-element
 import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
 import { gui } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useKeysTo } from "@/hooks/use-keys-to";
@@ -54,7 +54,7 @@ import {ScrollArea} from "@/components/ScrollArea";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { sessionMark } from "@/components/BrandIcons";
 import {UserChatMessage} from "@/views/UserChatMessage";
-import { ComposerAttachments, usePendingFiles } from "@/views/chat-files";
+import { ComposerAttachments, ComposerFilePreview, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
@@ -839,7 +839,7 @@ export function ChatView({
   // once before React detaches this session's DOM on a tab switch.
   const rememberReadingNow=useRef(rememberReading);rememberReadingNow.current=rememberReading;
   useLayoutEffect(()=>()=>rememberReadingNow.current(),[id]);
-  const box = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<ComposerInputHandle>(null);
   const coarse = useCoarse();
   const narrow = useNarrow();
   // The box takes the keys the moment this pane opens, and any key
@@ -1520,7 +1520,7 @@ export function ChatView({
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
   const openFile = (abs: string) => chatHome.open(abs, null);
   const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
-  const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id});
+  const attachmentPanel=useAttachmentPanel({field:()=>box.current?.element,viewport:dropBox,scope:id});
   const [dropping, setDropping] = useState(false);
   // **In the app a drop is tauri's**, which hands over the real paths
   // (the HTML5 drop never fires with anything useful there; the terminal
@@ -1659,7 +1659,7 @@ export function ChatView({
     const images = facts?.images ? placed.flatMap(file => file.inline ? [file.inline] : []) : [];
     const draft = rememberChatDraft({owner, reader: reader.current, session: id, token, text, full, images, documents: docs, attachments: prepared, ...(followUp?{delivery}:{})});
     if (!draft) {sessionDrafts.failed(token);return false;}
-    if (placed.length > 0 && box.current) raiseKeyboard(box.current);
+    if (placed.length > 0 && box.current?.element) raiseKeyboard(box.current.element);
     composer.current = {session: id, text: sessionDrafts.get(`gui:${id}`),
       documents: composer.current.documents.filter(document=>!docs.includes(document)),
       attachments: composer.current.attachments.filter(item=>!prepared.some(sent=>sent.key===item.key))};
@@ -1701,7 +1701,7 @@ export function ChatView({
       shown: home ?? machine ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
         for (const child of replaced) {const key = pendingKeyFor(child); if (key) files.remove(key);}
         files.addSources([entry]);
-      }} : undefined});
+      },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)files.remove(key);}} : undefined});
   const menu = commandCompletion.choices;
   const complete = (name: string) => {
     commandCompletion.choose(name);
@@ -2353,7 +2353,9 @@ export function ChatView({
                 conversation up — a list that moves the text you are
                 reading is worse than no list. */}
             <AgentCommandMenu id={commandMenuId} commands={menu} files={commandCompletion.files} pick={pick} onPick={complete}
+              fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
               onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
+            <ComposerFilePreview entry={commandCompletion.preview} items={files.items} onClose={commandCompletion.closePreview}/>
             {/* ＋'s picker: any file, into the same path a paste takes. */}
             {canAttach && (
               <input
@@ -2430,8 +2432,9 @@ export function ChatView({
                 It used to be `disabled` for the length of a turn, which
                 threw away the one thing there is to do while waiting:
                 write the next line. Runtime delivery is negotiated independently of ordinary prompts. */}
-            <Textarea
+            <ComposerInput key={id}
               ref={box}
+              files={files.items} onReferencesChange={files.syncReferences} onPreview={commandCompletion.previewSource}
               data-chat-input
                 readOnly={files.busy}
               aria-label="消息"
@@ -2449,12 +2452,12 @@ export function ChatView({
               // it sends (Shift+Enter, on a keyboard that has one, breaks
               // the line).
               enterKeyHint="send"
-              onChange={(e) => {
-                setText(e.target.value);
-                commandCompletion.track(e);
+              onChange={(selection) => {
+                setText(selection.value);
+                commandCompletion.track(selection);
                 setPick(0);
               }}
-              onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
+              onSelect={selection => {if(commandCompletion.track(selection))setPick(0);}}
               onFocus={commandCompletion.focus}
               onBlur={commandCompletion.blur}
               onKeyDown={(e) => {

@@ -1,7 +1,8 @@
 /** A session owns its unsent files, including work still in flight.
  * Views subscribe; leaving a view does not cancel or reassign its uploads. */
 import type {Attachment} from '@/lib/term-attachments';
-export type PendingFile={key:string;name:string;size:number|null;thumb:string|null;inline:[string,string]|null;path:string|null;error:string|null;encoding?:boolean;source?:Attachment;landedInto?:string|null;landedOn?:string|null;reference?:boolean;annotation?:string};
+import type {ComposerReference,MentionRange} from '@/lib/composer-references';
+export type PendingFile={key:string;name:string;size:number|null;thumb:string|null;inline:[string,string]|null;path:string|null;error:string|null;encoding?:boolean;source?:Attachment;landedInto?:string|null;landedOn?:string|null;reference?:boolean;annotation?:string;mentions?:MentionRange[]};
 export class ComposerFiles {
   private items:PendingFile[]=[];
   private listeners=new Set<()=>void>();
@@ -19,6 +20,25 @@ export class ComposerFiles {
   }
   remove(key:string){const item=this.items.find(item=>item.key===key);if(item?.thumb)this.revoke(item.thumb);this.update(this.items.filter(item=>item.key!==key));}
   clear(){for(const item of this.items)if(item.thumb)this.revoke(item.thumb);this.update([]);}
+  /** One transaction reconciles inline references and their attached files.
+   * History can restore the source without copying it or guessing its path. */
+  syncReferences(references:readonly ComposerReference[],targetMachine:string|null){
+    if(this.retired)return;
+    const groups=new Map<string,{source:Attachment;mentions:MentionRange[]}>();
+    for(const {source,from,to} of references){let group=groups.get(source.key);if(!group){group={source,mentions:[]};groups.set(source.key,group);}group.mentions.push({from,to});}
+    const next:PendingFile[]=[];
+    for(const item of this.items){
+      const group=item.source?groups.get(item.source.key):undefined;
+      if(group){next.push({...item,mentions:group.mentions});groups.delete(group.source.key);}
+      else if(!item.mentions?.length)next.push(item);
+      else if(item.thumb)this.revoke(item.thumb);
+    }
+    for(const {source,mentions} of groups.values()){
+      const reference=!source.device&&!source.native&&source.from===targetMachine;
+      next.push({key:this.key(),name:source.name,size:source.size,thumb:null,inline:null,path:reference?source.path:null,error:null,source,reference,mentions});
+    }
+    this.update(next);
+  }
   retire(){this.retired=true;this.clear();}
   private update(items:PendingFile[]){this.items=items;for(const listener of this.listeners)listener();}
 }

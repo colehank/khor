@@ -6,6 +6,7 @@ import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-inp
 import { useFileHandoff } from "@/hooks/use-file-handoff";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
 import {useWindowNarrow} from '@/hooks/use-narrow';
+import type {ComposerReference} from '@/lib/composer-references';
 import { fileManagerLabel } from "@/lib/file-actions";
 // **Files in an agent conversation** (round CHAT, 2026-10-03, the owner:
 // 「gui 对话得做到像 WeChat 一样：发文件、预览文件、还得显示文件在哪个路径」).
@@ -108,7 +109,7 @@ export function usePendingFiles(upload: {
     const old=store.snapshot().find(item=>item.key===key);if(!old||lock.current)return;
     if(old.thumb)URL.revokeObjectURL(old.thumb);
     const source=deviceAttachments([file],false,'这台设备')[0];
-    store.patch(key,{name:file.name,size:file.size,source,path:null,error:null,inline:null,landedInto:undefined,landedOn:undefined,
+    store.patch(key,{name:file.name,size:file.size,source,path:null,error:null,inline:null,landedInto:undefined,landedOn:undefined,mentions:undefined,
       thumb:file.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null});
   };
   const prepare=async():Promise<Pending[]>=>{
@@ -149,8 +150,15 @@ export function usePendingFiles(upload: {
   };
   const restore=(remembered:readonly Pending[])=>store.add(remembered.map(item=>({...item,key:store.key(),thumb:null})));
   return {items,addFiles,addLocalPaths,addPaths,addSources,replace,prepare,preparing,
+    syncReferences:(references:readonly ComposerReference[])=>store.syncReferences(references,targetMachine),
     retry:(key:string)=>store.patch(key,{error:null}),remove:(key:string)=>{if(!lock.current)store.remove(key);},clear:()=>store.clear(),restore,
     busy:preparing,ready:!preparing&&composerReady(items)};
+}
+
+/** Completion, inline links and the attachment pile share the same preview. */
+export function ComposerFilePreview({entry,items,onClose}:{entry:Attachment|null;items:readonly Pending[];onClose:()=>void}){
+ const chosen=items.find(item=>item.source?.key===entry?.key);
+ return <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={entry} devices={[]} onClose={onClose}/></ImageAnnotationSource.Provider>;
 }
 
 /** Keep the writing surface compact while the draft owns its files. */

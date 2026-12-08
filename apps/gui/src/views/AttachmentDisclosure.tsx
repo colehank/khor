@@ -110,7 +110,7 @@ export function AttachmentDisclosure({kind,count,covers,failed=false,regions,chi
    data-composer-attachment-count={composer?count:undefined} data-message-attachment-preview={!composer||undefined}
    data-attachment-count={count} data-attachment-failed={failed||undefined} aria-label={failed?`${label}，发送失败`:label}
    aria-controls={direct?undefined:id} aria-expanded={direct?undefined:open===true}
-   onMouseDown={event=>{const field=document.activeElement;if(field?.matches('[data-composer-text]')&&field.closest('[data-chat-box]')===event.currentTarget.closest('[data-chat-box]'))event.preventDefault();}}
+   onMouseDown={event=>{const field=document.activeElement;if(field?.matches('[data-composer-text], [data-composer-editor] [contenteditable]')&&field.closest('[data-chat-box]')===event.currentTarget.closest('[data-chat-box]'))event.preventDefault();}}
    onClick={event=>{if(count===1&&onSingleOpen){onSingleOpen();return;}focusDetails.current=!composer&&event.detail===0;setOpen(current=>!current);}}
    onKeyDown={event=>{if(event.key==='Escape'&&open){event.stopPropagation();setOpen(false);}}}
    className="absolute -top-in left-row z-20 flex h-glass-btn max-w-[min(70%,20ch)] items-center gap-in rounded-md text-callout focus-visible:outline-2 focus-visible:outline-ring">

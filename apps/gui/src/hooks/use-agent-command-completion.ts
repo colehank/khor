@@ -1,17 +1,18 @@
-import {useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent} from 'react';
+import {useLayoutEffect, useRef, useState, type RefObject} from 'react';
 import {completeAgentCommand, matchingAgentCommands, type AgentCommand} from '@/lib/agent-commands';
-import {browseFileMention, completeFileMention, fileMention, parentFileMention, type FileMentionChoice} from '@/lib/file-mentions';
+import {browseFileMention, fileMention, parentFileMention, type FileMentionChoice} from '@/lib/file-mentions';
+import type {ComposerInputHandle,ComposerSelection} from '@/components/ComposerInput';
 import {includesAttachment, pathAttachment, type Attachment} from '@/lib/term-attachments';
 import {useFileMention} from '@/hooks/use-file-mention';
 import {directoryPrefix} from '@/lib/path-input';
 
 export type ComposerCompletion = AgentCommand | FileMentionChoice;
-type FileReferences = {machine: string; root: string; from: string | null; shown: string; selected: Attachment[]; onChoose: (entry: Attachment, replaced: Attachment[]) => void};
+type FileReferences = {machine: string; root: string; from: string | null; shown: string; selected: Attachment[]; onChoose: (entry: Attachment, replaced: Attachment[]) => void;onRemove:(entry:Attachment)=>void};
 
 /** Selection and dismissal belong to this editor; the adapter owns the candidate names. */
 export function useAgentCommandCompletion({scope, commands, text, onChange, input, enabled = true, references}: {
   scope: string; commands: AgentCommand[]; text: string; onChange: (text: string) => void;
-  input: RefObject<HTMLTextAreaElement | null>; enabled?: boolean;
+  input: RefObject<ComposerInputHandle | null>; enabled?: boolean;
   /** Khor fallback only; a native adapter reference source must own @ first. */
   references?: FileReferences;
 }) {
@@ -20,6 +21,7 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
   const lastSelection = useRef<Selection | null>(null);
   const pendingSelection = useRef<Selection | null>(null);
   const [focused, setFocused] = useState(false);
+  const [preview,setPreview]=useState<{scope:string;source:Attachment}|null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const start = selection?.scope === scope && selection.text === text ? selection.start : text.length;
   const end = selection?.scope === scope && selection.text === text ? selection.end : start;
@@ -33,8 +35,7 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
     if (last?.scope === next.scope && last.text === next.text && last.start === next.start && last.end === next.end) return false;
     lastSelection.current = next; setSelection(next); setDismissed(null); return true;
   };
-  const track = (event: SyntheticEvent<HTMLTextAreaElement>) => {
-    const field = event.currentTarget;
+  const track = (field: ComposerSelection) => {
     return remember({scope, text: field.value, start: field.selectionStart, end: field.selectionEnd});
   };
   useLayoutEffect(() => {
@@ -49,20 +50,34 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
   const edit = (next: {text: string; cursor: number}) => {
     const selected = {scope, text: next.text, start: next.cursor, end: next.cursor};
     pendingSelection.current = selected;
-    onChange(next.text);
+    if(input.current)input.current.replaceText(next.text,next.cursor);else onChange(next.text);
     remember(selected);
   };
   const choose = (name: string) => {
     const choice = choices.find(command => command.name === name);
     if (!choice) return;
     const isFile = 'kind' in choice && choice.kind === 'file';
-    const next = isFile ? completeFileMention(text, choice.label, start, end) : completeAgentCommand(text, name, start, end);
-    if (!next) return;
-    if (isFile && references) {
+    if (isFile && references && mention) {
       const entry = pathAttachment(choice.name, references.from, references.shown, choice.dir, choice.dir ? null : choice.size);
+      if(references.selected.some(parent=>parent.key!==entry.key&&includesAttachment(parent,entry)))return;
       if (!references.selected.some(parent => parent.key === entry.key || includesAttachment(parent, entry))) references.onChoose(entry, references.selected.filter(child => includesAttachment(entry, child)));
+      input.current?.insertReference(entry,mention.from,mention.to);return;
     }
+    const next = completeAgentCommand(text, name, start, end);
+    if (!next) return;
     edit(next);
+  };
+  const sourceOf=(name:string)=>{
+    const choice=choices.find(choice=>choice.name===name);
+    return choice&&'kind'in choice&&references?pathAttachment(choice.name,references.from,references.shown,choice.dir,choice.dir?null:choice.size):null;
+  };
+  const fileState=(name:string)=>{
+    const source=sourceOf(name),parent=source?references?.selected.find(parent=>parent.key===source.key||includesAttachment(parent,source)):null;
+    return {selected:!!parent,disabled:!!parent&&parent.key!==source?.key};
+  };
+  const toggleFile=(name:string)=>{
+    const source=sourceOf(name);if(!source||fileState(name).disabled)return;
+    if(references?.selected.some(entry=>entry.key===source.key))references.onRemove(source);else choose(name);
   };
   const enter = (name: string) => {
     const choice = choices.find(choice => choice.name === name);
@@ -88,6 +103,7 @@ export function useAgentCommandCompletion({scope, commands, text, onChange, inpu
     choose(name); return true;
   };
   return {choices, files: mention ? files.state : null, open: choices.length > 0 || mention !== null, choose, track,
+    fileState,toggleFile,preview:preview?.scope===scope?preview.source:null,previewSource:(source:Attachment)=>setPreview({scope,source}),previewFile:(name:string)=>{const source=sourceOf(name);if(source)setPreview({scope,source});},closePreview:()=>setPreview(null),
     enter, up, tab, canGoUp: parentQuery !== null,
     focus: () => setFocused(true), blur: () => setFocused(false), dismiss: () => setDismissed(key)};
 }

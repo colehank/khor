@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {chromium} from 'playwright-core';
+import {chromium,webkit} from 'playwright-core';
 import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 // Exercises the production App against explicitly isolated ACP announcements.
@@ -10,9 +10,9 @@ assert(['127.0.0.1','localhost','[::1]'].includes(base.hostname),'use the isolat
 assert(process.env.CHECK_OUT,'CHECK_OUT must name the private evidence directory');
 const out=path.resolve(process.env.CHECK_OUT);await fs.mkdir(out,{recursive:true});
 const scene=name=>{const url=new URL(base);url.searchParams.set('scene',name);url.searchParams.set('data','fixture');return url.href;};
-const browser=await chromium.launch({channel:'chrome',headless:true}),results=[];
+const browser=process.env.COMPLETION_BROWSER==='webkit'?await webkit.launch({headless:true}):await chromium.launch({channel:'chrome',headless:true}),results=[];
 const until=async(check,label)=>{const end=Date.now()+5000;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}throw Error(label);};
-for(const width of [1200,390,320]){
+for(const width of process.env.COMPLETION_WIDTHS?process.env.COMPLETION_WIDTHS.split(',').map(Number):[1200,390,320]){
  const context=await browser.newContext({viewport:{width,height:850},hasTouch:width<600,isMobile:width<600,colorScheme:'dark'});
  const page=await context.newPage();page.setDefaultTimeout(4000);const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  const api=(cmd,args={})=>page.evaluate(async({cmd,args})=>{const r=await fetch(location.origin+'/api/'+cmd,{method:'POST',body:JSON.stringify(args)});if(!r.ok)throw Error(await r.text());return r.json();},{cmd,args});

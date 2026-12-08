@@ -4,13 +4,13 @@ import {GlassSurface} from '@/components/GlassSurface';
 import {agentCommandText} from '@/lib/agent-commands';
 import type {ComposerCompletion} from '@/hooks/use-agent-command-completion';
 import type {FileMentionState} from '@/lib/file-mentions';
-import {IconBack, IconChevronRight, IconFiles} from '@/components/icons';
-import {FileKindIcon} from '@/components/FileKindIcon';
+import {IconBack} from '@/components/icons';
+import {FileChoiceRow} from '@/views/FilesPane';
 import {pathLeaf} from '@/lib/path-input';
 import {gui} from '@/gen/catalog';
 import {cn} from '@/lib/utils';
 
-export function AgentCommandMenu({id:providedId,commands, files, pick, onPick, onEnter, onUp, canGoUp}: {id?:string;commands: ComposerCompletion[]; files?: FileMentionState | null; pick: number; onPick: (name: string) => void; onEnter?: (name: string) => void; onUp?: () => void; canGoUp?: boolean}) {
+export function AgentCommandMenu({id:providedId,commands, files, pick, onPick, onEnter, onUp, canGoUp,fileState,onFileToggle,onFilePreview}: {id?:string;commands: ComposerCompletion[]; files?: FileMentionState | null; pick: number; onPick: (name: string) => void; onEnter?: (name: string) => void; onUp?: () => void; canGoUp?: boolean;fileState?:(name:string)=>{selected:boolean;disabled:boolean};onFileToggle?:(name:string)=>void;onFilePreview?:(name:string)=>void}) {
   const fallbackId=useId(),id=providedId??fallbackId;
   const frame = useRef<HTMLDivElement>(null), open = commands.length > 0 || !!files;
   useLayoutEffect(() => {
@@ -40,20 +40,11 @@ export function AgentCommandMenu({id:providedId,commands, files, pick, onPick, o
     <MenuViewport active={selected}>{commands.map((command, index) => {
       const file = 'kind' in command && command.kind === 'file';
       const hint = 'input' in command ? command.input?.hint : undefined;
-      if (file) return <div key={command.name} data-file-reference-row data-on={index === selected}
-        className={cn('flex min-h-[var(--tree-row)] w-full items-center rounded-sm px-in text-callout', index === selected ? 'bg-fill-strong text-foreground' : 'hover:bg-fill', index !== selected && pathLeaf(command.name).startsWith('.') && 'text-muted-foreground')}>
-        <button id={`${id}-${index}`} type="button" role="option" aria-selected={index === selected} aria-label={`${pathLeaf(command.name)}${command.dir ? '，目录' : ''}`} data-slash-item={command.name}
-          tabIndex={-1} className="flex min-w-0 flex-1 items-center gap-in self-stretch text-left"
-          onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()} onClick={()=>onPick(command.name)}>
-          <span className="grid size-4 flex-none place-items-center [&>svg]:size-full">{command.dir ? <IconFiles/> : <FileKindIcon name={pathLeaf(command.name)}/>}</span>
-          <span className="min-w-0 truncate">{pathLeaf(command.name)}</span>
-        </button>
-        {command.dir && onEnter && <button type="button" tabIndex={-1} data-file-reference-enter={command.name} aria-label={`进入 ${pathLeaf(command.name)}`} title="进入目录（Tab）"
-          className="grid w-[var(--tree-row)] shrink-0 self-stretch place-items-center rounded-sm text-muted-foreground hover:text-foreground"
-          onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()} onClick={()=>onEnter(command.name)}>
-          <span className="grid size-4 place-items-center [&>svg]:size-full"><IconChevronRight/></span>
-        </button>}
-      </div>;
+      if (file) {const state=fileState?.(command.name)??{selected:false,disabled:false};return <div key={command.name} onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()}>
+        <FileChoiceRow compact active={index===selected} name={pathLeaf(command.name)} dir={command.dir} size={null} selected={state.selected} disabled={state.disabled}
+          option={{id:`${id}-${index}`,value:command.name}} onEnter={()=>command.dir?onEnter?.(command.name):(onFileToggle??onPick)(command.name)}
+          onChoose={()=>(onFileToggle??onPick)(command.name)} onOpen={!command.dir&&onFilePreview?()=>onFilePreview(command.name):undefined}/>
+      </div>;}
       return <button key={command.name} id={`${id}-${index}`} type="button" tabIndex={-1} role="option" aria-selected={index === selected} data-slash-item={command.name} data-on={index === selected}
         className={cn('flex min-h-touch w-full flex-col items-start justify-center rounded-sm px-in py-in text-left text-callout pointer-fine:min-h-ctl-md', index === selected ? 'bg-fill-strong text-foreground' : 'hover:bg-fill')}
         onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => onPick(command.name)}>

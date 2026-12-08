@@ -1,4 +1,5 @@
 import {ScrollArea} from '@/components/ScrollArea';
+import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
 import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
@@ -30,7 +31,7 @@ import {
   type SessionRow,
 } from "@/api";
 import { PathCut } from "@/components/PathCut";
-import { ComposerAttachments, FilePreview } from "@/views/chat-files";
+import { ComposerAttachments, ComposerFilePreview, FilePreview } from "@/views/chat-files";
 import {useKhorFiles} from '@/views/khor-files';
 import {AttachmentPicker,AttachmentDestination} from '@/views/TermFiles';
 import {pathAttachment,type Attachment} from '@/lib/term-attachments';
@@ -97,7 +98,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const atEnd = !away;
   const seenMessages = useRef(new Set<string>());
   /** The box, for the keyboard's switch (`TermKeys`). */
-  const box = useRef<HTMLTextAreaElement | null>(null);
+  const box = useRef<ComposerInputHandle | null>(null);
   // As tall as its lines, up to the capsule's ceiling (V05).
 
   const refresh = useCallback(() => {
@@ -182,7 +183,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const pendingFiles=composerFiles('khor:'+id),pending=attachments.items;
   useUpdateBlocker("attachments",pending.length>0);
   const dropBox=useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null),sendLock=useRef(false);
-  const attachmentPanel=useAttachmentPanel({field:()=>box.current,viewport:dropBox,scope:id,active});
+  const attachmentPanel=useAttachmentPanel({field:()=>box.current?.element,viewport:dropBox,scope:id,active});
   const attachmentSources=pending.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,null,landsOn)]:[]);
   const pendingKeyFor=(entry:Attachment)=>pendingFiles.snapshot().find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
   const attach=()=>{setRefused(null);attachmentPanel.show();};
@@ -211,7 +212,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       shown: home?.shown ?? home?.name ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
         for (const child of replaced) {const key = pendingKeyFor(child); if (key) attachments.remove(key);}
         attachments.addSources([entry]);
-      },
+      },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
     } : undefined});
   const choices = commandCompletion.choices;
   const pickerOpen = commandCompletion.open;
@@ -243,7 +244,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       sessionDrafts.committed(editorToken);syncSessionDrafts();
       for(const key of went)pendingFiles.remove(key);
       if(khorPendingRuns.get(id)===issued)khorPendingRuns.delete(id);
-      if(currentId.current===id){toBottom();refresh();if(chosen.length&&box.current)requestAnimationFrame(()=>{if(box.current)raiseKeyboard(box.current);});}
+      if(currentId.current===id){toBottom();refresh();if(chosen.length&&box.current?.element)requestAnimationFrame(()=>{if(box.current?.element)raiseKeyboard(box.current.element);});}
       return true;
     }catch(error){sessionDrafts.failed(editorToken);if(currentId.current===id)setRefused(said(error));return false;}
     finally{sendLock.current=false;if(currentId.current===id)setSending(false);}
@@ -321,7 +322,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <div className="flex-none px-row pt-in pb-in">
       <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose}
+          fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
           onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
+        <ComposerFilePreview entry={commandCompletion.preview} items={pending} onClose={commandCompletion.closePreview}/>
         <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
@@ -352,8 +355,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             </>
           }
         >
-        <textarea
+        <ComposerInput key={id}
           ref={box}
+          files={pending} onReferencesChange={attachments.syncReferences} onPreview={commandCompletion.previewSource}
           data-chat-composer
           onPaste={event=>{const files=[...event.clipboardData.files];if(!files.length)return;event.preventDefault();try{attachments.addFiles(files);setRefused(null);}catch(error){setRefused(said(error));}}}
           aria-label={gui.message_text}
@@ -375,12 +379,12 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           spellCheck={false}
           value={draft}
           rows={1}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            commandCompletion.track(e);
+          onChange={(selection) => {
+            setDraft(selection.value);
+            commandCompletion.track(selection);
             setPick(0);
           }}
-          onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
+          onSelect={selection => {if(commandCompletion.track(selection))setPick(0);}}
           onFocus={commandCompletion.focus}
           onBlur={commandCompletion.blur}
           onKeyDown={(e) => {

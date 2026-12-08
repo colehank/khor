@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {agentCommands, agentCommandUpdate, matchingAgentCommands, agentCommandText, completeAgentCommand} from '../src/lib/agent-commands.ts';
 import {build} from 'esbuild';
 const bundled=await build({entryPoints:['src/lib/file-mentions.ts'],bundle:true,write:false,format:'esm',platform:'node'});
-const {fileMention, mentionDirectory, fileMentionChoices, completeFileMention, browseFileMention, parentFileMention}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const {fileMention, mentionDirectory, fileMentionChoices, browseFileMention, parentFileMention}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 
 const first = agentCommandUpdate({sessionUpdate: 'available_commands_update', availableCommands: [
   {name: 'review', description: 'Review code', input: {hint: 'files to review'}},
@@ -42,8 +42,6 @@ assert.equal(mentionDirectory('C:\\work\\fi').base,'absolute');
 const listing={path:'/project/src',entries:[{name:'code.ts',dir:false,size:12},{name:'code folder',dir:true,size:0},{name:'.config',dir:true,size:0}],truncated:false};
 const refs=fileMentionChoices(listing,'src/co');
 assert.deepEqual(refs.map(ref=>[ref.name,ref.label,ref.dir]),[['/project/src/code.ts','src/code.ts',false],['/project/src/code folder','src/code folder',true]]);
-assert.deepEqual(completeFileMention('看 @src/co 后文','src/code.ts',9,9),{text:'看 src/code.ts 后文',cursor:14});
-assert.deepEqual(completeFileMention('@"My fi" 后文','My file.ts',7,7),{text:'"My file.ts" 后文',cursor:13});
 assert.equal(fileMention('@browser').query,'browser','unselected text stays literal');
 assert.deepEqual(browseFileMention('看 @src 后文','src/',6,6),{text:'看 @src/ 后文',cursor:7});
 const quoted=browseFileMention('看 @My 后文','My folder/',5,5);
@@ -58,9 +56,31 @@ assert.equal(parentFileMention('../','/parent'),'/','parent traversal uses the c
 assert.equal(parentFileMention('../src/',null),'../','failed child listing can still return to the typed parent');
 const escaped=browseFileMention('用 @x 后文','A "quoted"/',4,4);
 assert.equal(fileMention(escaped.text,escaped.cursor,escaped.cursor).query,'A "quoted"/');
-assert(completeFileMention(escaped.text,'chosen.md',escaped.cursor,escaped.cursor).text.endsWith(' 后文'));
 const windowsQuoted=browseFileMention('@My','My folder\\');
 assert.equal(fileMention(windowsQuoted.text,windowsQuoted.cursor,windowsQuoted.cursor).query,'My folder\\');
 assert.equal(fileMention(windowsQuoted.text,windowsQuoted.cursor+1,windowsQuoted.cursor+1),null,'moving beyond the closing quote ends a Windows directory query');
 assert.equal(fileMention('@"\\\\server\\share folder\\fi').query,'\\\\server\\share folder\\fi','native UNC prefix stays intact');
 console.log('Agent completion: published commands/skills, explicit file paths, quoted names, caret replacement and literal text isolation passed');
+
+// Reference identity and history are the editor's data, not filename parsing.
+const referenceBundle=await build({stdin:{contents:`export {EditorState} from '@codemirror/state';export {history,undo,redo,invertedEffects,isolateHistory} from '@codemirror/commands';export * from './src/lib/composer-references';export {ComposerFiles} from './src/lib/composer-files';`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
+const {EditorState,history,undo,redo,invertedEffects,isolateHistory,composerReferences,setComposerReferences,ComposerFiles}=await import('data:text/javascript;base64,'+Buffer.from(referenceBundle.outputFiles[0].text).toString('base64'));
+const source=(path,from=null)=>({key:JSON.stringify([from,path]),name:'same.md',dir:false,size:12,shown:from??'here',path,from});
+const local=source('/project/same.md'),other=source('/other/same.md','peer');
+let state=EditorState.create({extensions:[composerReferences,history(),invertedEffects.of(tr=>tr.docChanged||tr.effects.some(effect=>effect.is(setComposerReferences))?[setComposerReferences.of(tr.startState.field(composerReferences))]:[])]});
+const files=new ComposerFiles(()=>{});
+const apply=transaction=>{state=transaction.state;files.syncReferences(state.field(composerReferences),null);};
+apply(state.update({changes:{from:0,insert:'[same.md] '},effects:setComposerReferences.of([{from:0,to:9,source:local}])}));
+assert.equal(files.snapshot()[0].path,local.path);
+apply(state.update({changes:{from:10,insert:'[same.md]'},effects:setComposerReferences.of([...state.field(composerReferences),{from:10,to:19,source:other}])}));
+assert.equal(files.snapshot().length,2,'same basename retains separate machine/path identities');
+assert.equal(files.snapshot()[1].path,null,'foreign source has no execution path before delivery');
+apply(state.update({changes:{from:0,insert:'看 '}}));
+assert.deepEqual(state.field(composerReferences).map(({from,to})=>[from,to]),[[2,11],[12,21]]);
+apply(state.update({changes:{from:2,to:11},annotations:isolateHistory.of('full')}));assert.equal(files.snapshot().length,1);
+assert(undo({state,dispatch:apply}));assert.equal(files.snapshot().length,2,'undo restores the selected source alongside its complete reference');
+assert(redo({state,dispatch:apply}));assert.equal(files.snapshot().length,1);
+files.add([{key:'plus-only',name:'extra.txt',size:0,thumb:null,inline:null,path:'/extra.txt',error:null}]);
+files.syncReferences([],null);assert.deepEqual(files.snapshot().map(item=>item.key),['plus-only'],'deleting mentions preserves unrelated + files');
+files.retire();files.syncReferences([{from:0,to:9,source:local}],null);assert.equal(files.snapshot().length,0,'closed owners reject late reference history');
+console.log('Composer references: range mapping, equal-name identity, execution paths, removal, undo/redo and + ownership passed');

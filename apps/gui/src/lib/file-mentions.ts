@@ -33,15 +33,6 @@ export function fileMentionChoices(listing: DirListing, query: string): FileMent
       description: entry.dir ? '目录' : '文件', dir: entry.dir, size: entry.size}));
 }
 
-/** The selected source rides the ordinary attachment chain; text stays legible. */
-export function completeFileMention(text: string, label: string, start = text.length, end = start) {
-  const word = fileMention(text, start, end);
-  if (!word) return null;
-  const name = /[\s"]/u.test(label) ? JSON.stringify(label) : label;
-  const suffix = text.slice(word.to), space = /^\s/u.test(suffix) ? '' : ' ';
-  return {text: text.slice(0, word.from) + name + space + suffix, cursor: word.from + name.length + 1};
-}
-
 /** Browsing keeps the @ word active and adds no attachment or trailing space. */
 export function browseFileMention(text: string, query: string, start = text.length, end = start) {
   const word = fileMention(text, start, end);
