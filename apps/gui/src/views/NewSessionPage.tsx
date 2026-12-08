@@ -21,7 +21,7 @@ import { ChoiceField, type ChoiceOption } from '@/components/ui/choice-field';
 import { Input } from '@/components/ui/input';
 import { FormGrid, FormLabel } from '@/components/ui/form-grid';
 import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { IconBack, IconClose, IconFiles, IconSessions, IconGear, IconPencil, IconPlus } from '@/components/icons';
+import { IconBack, IconClose, IconSearch, IconSessions, IconGear, IconPencil, IconPlus } from '@/components/icons';
 import { gui } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
 import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
@@ -372,7 +372,7 @@ export function NewSessionPage({
       if (here) agentAsk(id).catch(() => {});
     }).catch(why).finally(() => setAttaching(null));
   };
-  const directoryField=<PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} icon={sidebar?<IconFiles/>:undefined}
+  const directoryField=<PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} icon={sidebar?<IconSearch/>:undefined}
     menuLayout={sidebar?'overlay':'adaptive'} disabled={opening||!target} onValueChange={value=>{setPaths(was=>({...was,[machineId]:value}));remember(machineId,{dir:value});}} onSubmit={create}/>;
   const directoryNote=<>
     {directoryFacts?.state==='missing'&&<p data-new-session-directory-missing className="text-callout text-muted-foreground">{gui.new_session_directory_create}</p>}

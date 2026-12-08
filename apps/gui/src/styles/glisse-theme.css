@@ -241,6 +241,10 @@
 .composer-icon-action,.lg-button.composer-icon-action{height:var(--composer-item);width:var(--composer-item);min-width:var(--composer-item);padding:0;--lg-control-size:var(--composer-item)}
 .composer-icon-action>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
 
+/* App icons carry a navigation default; an embedded field action instead
+   uses the field glyph and an independently centered target. */
+[data-path-browse]>svg{width:var(--ctl-glyph);height:var(--ctl-glyph)}
+
 [data-search-tokens]{scrollbar-width:none}
 [data-search-tokens]::-webkit-scrollbar{display:none}
 /* Fields share the comfortable address-capsule height. Density only

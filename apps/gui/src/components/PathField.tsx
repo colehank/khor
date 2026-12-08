@@ -17,16 +17,20 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import {useOverlayPortalContainer} from "@/components/ui/overlay-portal";
 import {MENU_TALLEST} from "@/components/ui/menu-viewport";
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, lazy, Suspense, type ComponentProps, type ReactNode } from "react";
 
 import { fetchLs, type DirListing } from "@/api";
 import { OmniMenu } from "@/components/OmniMenu";
 import { Input } from "@/components/ui/input";
+import {IconFiles} from "@/components/icons";
+import {Spinner} from "glisse";
 import { gui } from "@/gen/catalog";
 import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { imeKey } from "@/lib/ime";
 import {directoryPrefix,homeRelative,settledPath,splitPath} from "@/lib/path-input";
 export {settledPath,splitPath} from "@/lib/path-input";
+
+const PathLocationPicker=lazy(()=>import("@/components/PathLocationPicker"));
 
 /** How long typing has to pause before a machine is asked. */
 const SETTLE_MS = 150;
@@ -90,6 +94,7 @@ export function PathField({
   const [at, setAt] = useState(-1);
   const [shut, setShut] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [picking,setPicking]=useState(false);
   useFieldDismiss(focused, () => [seat.current,menu.current], () => {
     seat.current?.querySelector('input')?.blur();
     setFocused(false);
@@ -253,11 +258,16 @@ export function PathField({
   };
 
   const Field = inPill ? 'input' : Input;
+  const browser=picking?<Suspense fallback={null}><PathLocationPicker key={machine} machine={machine} path={settledPath(value)} onCancel={()=>setPicking(false)} onPick={path=>{onValueChange(path);setPicking(false);}}/></Suspense>:null;
+  const browseButton=!files?<button type="button" data-path-browse aria-label={gui.dir_picker} title={gui.dir_picker} disabled={rest.disabled||picking}
+    onClick={()=>{setShut(true);setFocused(false);setPicking(true);}} className="grid size-(--glass-item-h) flex-none place-items-center rounded-full text-muted-foreground hover:bg-fill disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring">
+    {picking?<Spinner size="sm"/>:<IconFiles/>}
+  </button>:undefined;
   const anchor=(
     <div ref={seat} className="relative min-w-0 flex-1">
       <Field
         {...rest}
-        {...(!inPill?{icon}:undefined)}
+        {...(!inPill?{icon,trailing:browseButton}:undefined)}
         role="combobox"
         aria-expanded={open}
         aria-controls={list}
@@ -321,8 +331,8 @@ export function PathField({
       )}
     </div>
   );
-  if(!floating)return anchor;
-  return <PopoverPrimitive.Root open={open} onOpenChange={on=>{if(!on)setShut(true);}}>
+  if(!floating)return <>{anchor}{browser}</>;
+  return <><PopoverPrimitive.Root open={open} onOpenChange={on=>{if(!on)setShut(true);}}>
     <PopoverPrimitive.Anchor asChild>{anchor}</PopoverPrimitive.Anchor>
     {open&&<PopoverPrimitive.Portal container={portal}><PopoverPrimitive.Content id={list} role="listbox" data-path-suggestions
       align="start" side={placement==='above'?'top':'bottom'} sideOffset={4} collisionPadding={8}
@@ -335,5 +345,5 @@ export function PathField({
         {key:'dirs',label:'',role:'text',candidates:names.map(name=>({key:name,label:name}))},
       ],at}} onPick={take} className="max-h-[inherit] shadow-(--shadow-float)"/>
     </PopoverPrimitive.Content></PopoverPrimitive.Portal>}
-  </PopoverPrimitive.Root>;
+  </PopoverPrimitive.Root>{browser}</>;
 }

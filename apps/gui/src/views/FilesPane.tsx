@@ -71,11 +71,16 @@ export function FilesPane({
   onGone,
   selection,
   readOnly=false,
+  directoriesOnly=false,
+  onReady,
   sourceListing,
   filter = "",
 }: {
   sourceListing?: DirListing;
   readOnly?: boolean;
+  directoriesOnly?:boolean;
+  /** Reports only a successfully loaded current directory, never the requested path. */
+  onReady?:(path:string|null)=>void;
   filter?: string;
   selection?: { state:(path:string,dir:boolean)=>{selected:boolean;disabled:boolean}; toggle:(path:string,dir:boolean,size:number)=>void; open:(path:string,dir:boolean)=>void; filesOnly?:boolean };
   /** The machine's name — what the node resolves. */
@@ -134,6 +139,7 @@ export function FilesPane({
   const [listing, setListing] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  useEffect(()=>{onReady?.(listing?.path===path&&!error?listing.path:null);},[listing,path,error,onReady]);
   const objectActions = useFileObjectActions(here, listing?.path ?? path);
   const { took, take, takes } = useTake(machine);
   /** Bumped when this pane changed the directory under itself, which is
@@ -305,10 +311,10 @@ export function FilesPane({
                 </span>
               </button>
             )}
-            {listing.entries.length === 0 && (
+            {listing.entries.filter(entry=>!directoriesOnly||entry.dir).length === 0 && (
               <EmptyState data-empty>{gui.empty_dir}</EmptyState>
             )}
-            {listing.entries.filter(e=>!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())).map((e) => {
+            {listing.entries.filter(e=>(!directoriesOnly||e.dir)&&(!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map((e) => {
               const full = `${listing.path === "/" ? "" : listing.path}/${e.name}`;
               if(selection||readOnly){const state=selection?.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state?.selected??false} disabled={state?.disabled||!!(selection?.filesOnly&&e.dir)} onChoose={selection?()=>selection.toggle(full,e.dir,e.size):undefined} onEnter={()=>e.dir?onPath(full):selection?selection.toggle(full,false,e.size):onFile(full)} onOpen={!e.dir?()=>selection?selection.open(full,false):onFile(full):undefined}/>;}
               const faded = e.name.startsWith(".");

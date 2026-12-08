@@ -43,6 +43,15 @@ for(const [index,width]of (process.env.NEW_SESSION_WIDTHS??'1200,390,320').split
   assert(material.blur.includes('blur(6px)')&&material.glass===material.expected,'completion keeps the thick menu frost inside Sidebar and narrow headers');
   assert(await page.locator('[data-path-suggestions] [data-menu-frame]').evaluate(node=>!node.closest('[data-new-session-form]')),'floating candidates escape the filtered/scrolled form');
   await page.screenshot({path:`${out}/path-${width}.png`});await page.locator('[data-path-suggestions] [data-omni-item=project]').click();assert.equal(await pathField.inputValue(),'/preview/project/');await pathField.press('Escape');await pathField.fill('/preview/project');await pathField.press('Tab');
+  const browse=sidebar.locator('[data-path-browse]');
+  const alignment=await browse.evaluate(button=>{const field=button.closest('.lg-input').getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect(),hit=button.getBoundingClientRect();return {field:field.y+field.height/2,icon:icon.y+icon.height/2,hit:hit.y+hit.height/2,right:icon.right,edge:field.right};});
+  assert(Math.abs(alignment.field-alignment.icon)<1&&Math.abs(alignment.field-alignment.hit)<1&&alignment.right<alignment.edge,'directory glyph and target stay centered inside the field');
+  await browse.click();const picker=page.locator('[data-path-location-picker]');await picker.locator('[data-files-name="docs"]').waitFor();
+  assert.equal(await picker.locator('[data-files-entry="file"]').count(),0,'a directory location browser offers folders, not attachment files');
+  await picker.locator('[data-files-name="docs"] button').click();await page.waitForFunction(()=>!document.querySelector('[data-path-picker-confirm]')?.disabled);
+  await picker.locator('[data-path-picker-cancel]').click();await picker.waitFor({state:'detached'});assert.equal(await pathField.inputValue(),'/preview/project','cancel does not change the typed location');
+  await browse.click();await picker.locator('[data-files-name="docs"]').waitFor();await picker.locator('[data-files-name="docs"] button').click();await page.waitForFunction(()=>!document.querySelector('[data-path-picker-confirm]')?.disabled);
+  await page.screenshot({path:`${out}/directory-picker-${width}.png`});await picker.locator('[data-path-picker-confirm]').click();await picker.waitFor({state:'detached'});assert.equal(await pathField.inputValue(),'/preview/project/docs','confirmation returns the resolved path on the selected machine');await pathField.fill('/preview/project');
   await name.fill('  我的会话  ');await segment('terminal').click();await pick('term:claude');
   assert.equal(await name.inputValue(),'  我的会话  ','form switch preserves the optional name');
   await launch.click();assert(!(await page.locator('[data-choice-option="term:claude"]').textContent()).includes('终端'),'terminal label omits the already-selected form');assert.equal(await page.locator('[data-choice-action] [data-choice-check-column]').count(),0,'independent actions do not inherit selection indentation');await launch.press('Escape');

@@ -30,19 +30,22 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]').click();await list.waitFor();await rows.first().waitFor();
   assert.deepEqual((await tabs()).tabs,before,'opening import changes only the sidebar, never creates a task tab');
   assert.equal(await page.getByRole('dialog').count(),0);
-  const controls=await header.evaluate(node=>[node.querySelector('[data-import-field]').parentElement,node.querySelector('[data-import-detect]'),node.querySelector('[data-import-machines]'),node.querySelector('[data-import-confirm]')].map(control=>control.getBoundingClientRect().height));
+  const controls=await header.evaluate(node=>[node.querySelector('[data-import-search-toggle]'),node.querySelector('[data-import-refresh]'),node.querySelector('[data-import-detect]'),node.querySelector('[data-import-machines]'),node.querySelector('[data-import-confirm]')].map(control=>control.getBoundingClientRect().height));
   assert(controls.every(height=>Math.abs(height-controls[0])<1),'search, machine/agent menus and Import share the same capsule height: '+controls);
 
   assert.equal(await header.locator('[data-segment="workspace"][data-on="true"]').count()>0,true,'directory grouping is the default');
   assert.equal(await list.locator('[data-side-group]').count(),2);
   assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 0');
+  assert((await header.locator('[data-import-detect]').textContent()).includes('所有智能体'));
+  assert.equal(await header.locator('[data-import-field]').count(),0,'list filter starts behind the search action');
   await header.locator('[data-import-detect]').click();
-  const detected=await page.locator('[data-import-detected-agent]').count();assert.equal(detected,4);assert((await header.locator('[data-import-detect]').textContent()).includes(String(detected)),'count and detected-agent disclosure share the same source');
+  const detected=await page.locator('[data-import-detected-agent]').count();assert.equal(detected,4);assert((await page.locator('[data-import-agent-count]').textContent()).includes(String(detected)),'count and detected-agent disclosure share the same source');
+  assert.equal(await page.getByRole('menuitem',{name:'重新识别',exact:true}).count(),0,'refresh lives beside arrangement, outside the agent menu');
   assert.equal(await page.locator('[data-import-all-agents]').count(),1,'one menu owns both All and detected-agent choices');
   await page.locator('[data-import-detected-agent="claude-acp"]').click();assert.equal(await rows.count(),2);
   await header.locator('[data-import-detect]').click();await page.locator('[data-import-all-agents]').click();
   await segment('recent').click();assert.equal(await list.locator('[data-side-group]').count(),0,'recent mode has no collapse headings');
-  const find=header.getByRole('searchbox');await find.fill('/preview/other');assert.equal(await rows.count(),1,'search matches complete directories');
+  await header.locator('[data-import-search-toggle]').click();const find=header.getByRole('searchbox');assert.equal(await find.getAttribute('type'),'search');assert.equal(await header.locator('[data-path-browse]').count(),0,'import search filters rows and is not a path picker');await find.fill('/preview/other');assert.equal(await rows.count(),1,'search matches complete directories');
   await find.fill('项目讨论');assert.equal(await rows.count(),2,'same titles remain distinct');
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-import-message]')].some(el=>el.textContent.includes('撤销和重做')));
   await page.screenshot({path:`${out}/recent-${width}.png`});
@@ -57,7 +60,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await row('original-b').locator('[data-side-open]').click();await page.locator('[data-import-preview]').getByText('准备整理另一个项目的目录。',{exact:true}).waitFor();
   assert.equal((await tabs()).tabs.filter(id=>id===previewId).length,1,'another source reuses the single ephemeral preview');await back();
   await row('original-a').locator('[data-import-select]').click();await row('original-b').locator('[data-import-select]').click();
-  await find.fill('');await segment('workspace').click();assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 2','selection survives filtering and arrangement changes');
+  await find.fill('');await header.locator('[data-import-search-toggle]').click();await segment('workspace').click();assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 2','selection survives filtering and arrangement changes');
   await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='apply').length===2);
   await header.getByText('已导入 2 个会话',{exact:true}).waitFor();assert(await header.locator('[data-import-confirm]').isDisabled());
   assert(!(await tabs()).tabs.includes(previewId),'importing the preview converts it to a normal tab');
@@ -73,7 +76,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
    assert.equal(await rows.count(),0,'offline source does not show cached discovery rows');assert(await header.locator('[data-import-confirm]').isDisabled());
    await page.evaluate(()=>{window.__importProbe.offline=null;window.dispatchEvent(new Event('focus'));});await rows.first().waitFor({timeout:20000});
   }
-  await page.evaluate(home=>{window.__importProbe.longHome=home;},home);await header.locator('[data-import-detect]').click();await page.locator('[data-import-refresh]').click();await list.getByText('History 0',{exact:true}).waitFor();
+  await page.evaluate(home=>{window.__importProbe.longHome=home;},home);await header.locator('[data-import-refresh]').click();await list.getByText('History 0',{exact:true}).waitFor();
   assert(await rows.count()<80,'canonical SideList windows the long source');
   const viewport=list.locator('.lg-scroll-view');await viewport.evaluate(node=>{node.scrollTop=node.scrollHeight;});await list.getByText('History 1999',{exact:true}).waitFor();
   const materials=await header.evaluate(el=>[...el.querySelectorAll('.lg-input,.lg-button[data-khor-button]:not([data-variant=filled]),[data-glass-circle],.lg-tab-bar-glass')].map(node=>({blur:getComputedStyle(node).backdropFilter,glass:getComputedStyle(node).getPropertyValue('--lg-glass').trim(),expected:getComputedStyle(node).getPropertyValue('--glass-control-medium-fill').trim()})));
