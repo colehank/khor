@@ -168,7 +168,7 @@ export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=fa
   <AttachmentDisclosure kind="composer" count={count} covers={covers} failed={items.some(item=>item.error)}
    regions={()=>[looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null]}>{close=><>
    <ul data-composer-attachment-list data-attachment-disclosure-list aria-label="已选附件">
-    {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:item.reference?`${item.source?.shown??machine} · 引用原文件`:item.source?.shown}}
+    {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:`${machine||'会话所在机器'} · ${item.path??(item.encoding?'正在传输':'待传输')}`}}
      disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)} onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
     {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`} item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
      onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:'text/plain'})],false,gui.machine_here)[0])} onRemove={()=>onRemoveDocument?.(index)}/>)}

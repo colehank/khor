@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Attachment execution paths (2026-12-08)
+
+The owner clarifies that + attachments must ultimately resolve to paths local to the session's execution machine. Sending already uses the upload/copy receipt or an existing same-machine reference; the draft details were hiding that information. ACP and Khor composer details now show the execution machine plus its known path, or pending/transferring until delivery confirms one. They never substitute another device's source path for the execution path. Filenames, compact chips, transfer timing and prompt ownership are unchanged; full detail remains available in the row title when truncated.
+
+The focused actual-App check first reproduces the missing path, then passes at1200/390/320: browser selection makes no upload, renamed upload and cross-device copy receipts reach the outgoing prompt exactly, existing local paths are immediately visible, retained rows update with the receipt, and narrow details do not overflow. Dark390 and light320 screenshots inspected; direct TypeScript and whitespace checks pass. Transport responses are isolated synthetic fixtures, with no real provider calls. Private evidence: `caches/tmp/attachment-paths-20261208`. No native rebuild, main merge/release, forwarding change or full acceptance matrix.
+
 ## File completion directory navigation (2026-12-08)
 
 The owner chooses Tab to enter a highlighted directory, Shift+Tab to go up, Enter to reference the highlighted file/directory, and Escape to close without changing the draft. The shared completion owner implements those keys for both ACP and Khor composers. Tab still references a file and completes announced commands; Shift+Tab does not accept a command. Closed menus, filesystem-root back navigation and modified browser Tab shortcuts retain normal focus/browser handling. Suggestion and navigation buttons stay out of the Tab sequence.

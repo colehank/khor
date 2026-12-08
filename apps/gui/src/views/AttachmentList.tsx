@@ -62,11 +62,12 @@ export function ComposerAttachmentRow({item, snippet, onOpen, onRemove, onRetry,
    <button type="button" data-files-open aria-label={`预览 ${item.name}`} title={[item.name, item.detail].filter(Boolean).join(' · ')}
      onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-row rounded-md px-in py-in text-left">
      <AttachmentCover name={item.name} dir={dir} thumb={item.thumb}/>
-     <span className="flex min-w-0 flex-col">
+     <span className="flex min-w-0 flex-1 flex-col">
        <span className="truncate text-body font-label">{item.name}</span>
-       <span className="truncate text-caption text-muted-foreground tabular-nums">
+       <span data-attachment-location={item.detail?true:undefined} title={item.detail} className="truncate text-caption text-muted-foreground tabular-nums">
          {dir ? '文件夹' : size !== null ? sizeWord(size) : null}
-         {item.error && <span className="text-destructive">{dir || size !== null ? ' · ' : ''}发送失败</span>}
+         {item.detail&&<>{dir||size!==null?' · ':''}{item.detail}</>}
+         {item.error && <span className="text-destructive">{dir || size !== null || item.detail ? ' · ' : ''}发送失败</span>}
        </span>
      </span>
    </button>
