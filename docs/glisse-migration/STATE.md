@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Directory attachment preview and pending picker styling (2026-12-08)
+
+The owner reports “No fixture file: /preview/project/docs” after opening a directory attachment. The shared AttachmentFile boundary treated every entry as a file despite its explicit dir flag. It now routes known directories into the existing DirectoryBody/FilesPane, in read-only browsing mode without selection circles or file mutations. Opening a child file replaces the directory inside the same viewer; returning retains the directory component, location and scroll. Browser-selected directory trees use their retained File objects. Child-image annotation does not inherit the directory attachment's replacement key. Closing returns to the original composer/menu without adding attachments.
+
+The actual App first reproduces the bad route, then passes1200/390 with real docs-directory metadata, no file-renderer error, no selection controls and retained attachment count. The maintained390 command/reference/transfer check includes directory-preview coverage and passes; direct types and whitespace pass. Evidence: `caches/tmp/confirmed-file-transfers-20261208/directory-*`. The separate visual issue is diagnosed but intentionally pending discussion: ComposerAttachmentPicker borrows the file-reader ContentOverlay, which paints a solid canvas inside the SDK panel and forces a large reader viewport. Proposed direction is one consistent frosted surface, content-sized source selection and a larger bounded directory view. No material/height change is applied in this fix.
+
 ## Path-field identity and model-selector follow-up (2026-12-08)
 
 The owner asks for the file-picker machine avatar to match the path input's height and for the model selector to cover its trigger like the permission selector. MachineFace now has a field-sized assembly using the existing hit/control scale (28 mouse,44 touch); only directory-picker identities opt in, leaving row/tab/header sizes intact. Preferences declares selection presentation when model choices exist. ActionMenu treats that explicit caller contract as authoritative across dependent settings pages, rather than silently switching to adjacent placement because the selector also offers those pages. Action menus and settings-style PopupButton entries still declare adjacent presentation.

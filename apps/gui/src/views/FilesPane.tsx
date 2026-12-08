@@ -70,10 +70,12 @@ export function FilesPane({
   onMoved,
   onGone,
   selection,
+  readOnly=false,
   sourceListing,
   filter = "",
 }: {
   sourceListing?: DirListing;
+  readOnly?: boolean;
   filter?: string;
   selection?: { state:(path:string,dir:boolean)=>{selected:boolean;disabled:boolean}; toggle:(path:string,dir:boolean,size:number)=>void; open:(path:string,dir:boolean)=>void; filesOnly?:boolean };
   /** The machine's name — what the node resolves. */
@@ -308,7 +310,7 @@ export function FilesPane({
             )}
             {listing.entries.filter(e=>!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())).map((e) => {
               const full = `${listing.path === "/" ? "" : listing.path}/${e.name}`;
-              if(selection){const state=selection.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state.selected} disabled={state.disabled||!!(selection.filesOnly&&e.dir)} onChoose={()=>selection.toggle(full,e.dir,e.size)} onEnter={()=>e.dir?onPath(full):selection.toggle(full,false,e.size)} onOpen={!e.dir?()=>selection.open(full,false):undefined}/>;}
+              if(selection||readOnly){const state=selection?.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state?.selected??false} disabled={state?.disabled||!!(selection?.filesOnly&&e.dir)} onChoose={selection?()=>selection.toggle(full,e.dir,e.size):undefined} onEnter={()=>e.dir?onPath(full):selection?selection.toggle(full,false,e.size):onFile(full)} onOpen={!e.dir?()=>selection?selection.open(full,false):onFile(full):undefined}/>;}
               const faded = e.name.startsWith(".");
               return e.dir ? (
                 <div
@@ -556,7 +558,7 @@ export function FilesPane({
 
 
 /** Machine browsing and attachment selection share one file row geometry. */
-export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,onEnter,onOpen,compact=false,active=false,option}:{name:string;dir:boolean;size:number|null;detail?:string;selected:boolean;disabled?:boolean;onChoose:()=>void;onEnter:()=>void;onOpen?:()=>void;compact?:boolean;active?:boolean;option?:{id:string;value:string}}){
+export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,onEnter,onOpen,compact=false,active=false,option}:{name:string;dir:boolean;size:number|null;detail?:string;selected:boolean;disabled?:boolean;onChoose?:()=>void;onEnter:()=>void;onOpen?:()=>void;compact?:boolean;active?:boolean;option?:{id:string;value:string}}){
  const action=compact?'grid min-h-[var(--tree-row)] w-[var(--tree-row)] flex-none place-items-center':'grid min-h-touch min-w-touch flex-none place-items-center';
  return <div data-files-entry={dir?"dir":"file"} data-files-name={name} data-file-reference-row={compact||undefined} data-on={compact?active:undefined} className={cn("flex min-w-0 items-center gap-in text-callout",compact?'min-h-[var(--tree-row)] rounded-sm px-in hover:bg-fill':'min-h-touch border-b px-row', (compact?active:selected)&&"bg-fill-strong")}>
   <button type="button" tabIndex={compact?-1:undefined} id={option?.id} role={option?'option':undefined} aria-selected={option?active:undefined} data-slash-item={option?.value} aria-label={option?`${name}${dir?'，目录':''}`:undefined} disabled={disabled&&!dir} onClick={onEnter} className={cn("flex min-w-0 flex-1 items-center gap-in self-stretch text-left",compact?'min-h-[var(--tree-row)]':'min-h-touch')}>
@@ -564,6 +566,6 @@ export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,o
    <span className="min-w-0 flex-1"><span className={cn('block truncate',!compact&&'text-body')}>{name}</span>{(detail||size!==null)&&<span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground">{size!==null&&<span data-files-size className="flex-none tabular-nums">{sizeWord(size)}</span>}{size!==null&&detail&&<span aria-hidden="true">·</span>}{detail&&<span className="min-w-0 truncate">{detail}</span>}</span>}</span>
   </button>
   {onOpen&&<button type="button" tabIndex={compact?-1:undefined} data-files-open aria-label={`预览 ${name}`} title="预览" onClick={onOpen} className={action}><IconPreview className={compact?'size-4':'size-6'}/></button>}
-  <button type="button" tabIndex={compact?-1:undefined} data-files-select={name} aria-label={`${selected?gui.files_deselect:gui.files_select} ${name}`} aria-pressed={selected} disabled={disabled} onClick={onChoose} className={cn(action,'disabled:opacity-40')}><span className={cn("grid place-items-center rounded-full border",compact?'size-4':'size-5',selected&&"border-brand-strong bg-brand-strong text-on-brand")}>{selected&&<IconCheck className={compact?'size-3':'size-3.5'}/>}</span></button>
+  {onChoose&&<button type="button" tabIndex={compact?-1:undefined} data-files-select={name} aria-label={`${selected?gui.files_deselect:gui.files_select} ${name}`} aria-pressed={selected} disabled={disabled} onClick={onChoose} className={cn(action,'disabled:opacity-40')}><span className={cn("grid place-items-center rounded-full border",compact?'size-4':'size-5',selected&&"border-brand-strong bg-brand-strong text-on-brand")}>{selected&&<IconCheck className={compact?'size-3':'size-3.5'}/>}</span></button>}
  </div>;
 }

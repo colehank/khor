@@ -28,7 +28,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  const value=()=>composerValue(input),activate=async button=>(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches))?button.tap():button.click();
  const tokens=page.locator('[data-composer-file-reference]');
  const selected=async count=>{if(count)await page.waitForFunction(n=>document.querySelector('[data-composer-attachment-count]')?.getAttribute('data-composer-attachment-count')===String(n),count);else await chip.waitFor({state:'detached'});};
- const closePreview=async()=>{const preview=page.locator('[data-attachment-file]');await preview.waitFor();await preview.locator('[data-file-back]').click();await preview.waitFor({state:'detached'});assert(await input.evaluate(el=>el===document.activeElement),'preview returns focus to the original editor');};
+ const closePreview=async()=>{const preview=page.locator('[data-attachment-file]');await preview.waitFor();await preview.locator('[data-file-back]:visible,[data-files-directory-back]:visible').first().click();await preview.waitFor({state:'detached'});assert(await input.evaluate(el=>el===document.activeElement),'preview returns focus to the original editor');};
  const append=async text=>{await input.focus();await input.press('ControlOrMeta+End');await input.pressSequentially(text);};
  await input.fill('查看@missing@src');await option('src').waitFor();await input.press('Tab');await option('code.ts').waitFor();assert.equal(await value(),'查看@missing@src/');await input.press('Shift+Tab');await option('README.md').waitFor();await input.fill('@');await option('README.md').waitFor();assert.equal(await menu.getAttribute('aria-label'),'文件 · Khor');
  const rows=await menu.locator('[data-file-reference-row]').evaluateAll(rows=>rows.map(row=>({text:row.innerText,height:row.getBoundingClientRect().height,expected:parseFloat(getComputedStyle(row).getPropertyValue('--tree-row')),icon:row.querySelector('svg')?.getBoundingClientRect().width})));
@@ -90,6 +90,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  // Parent selection removes old child links and folds the attached file once.
  await input.fill('@src/co');await option('code.ts').waitFor();await input.press('Tab');await selected(1);
  await append('@src');await option('src').waitFor();await input.press('Enter');await selected(1);assert.equal(await tokens.count(),1);assert.equal(await tokens.innerText(),'[src]');
+ await activate(tokens);const directory=page.locator('[data-attachment-file] [data-files-directory-body]');await directory.waitFor();await directory.locator('[data-files-name="code.ts"]').waitFor();assert.equal(await directory.locator('[data-files-select]').count(),0,'directory previews browse without adding selections');await closePreview();await selected(1);
  await append('@README');await option('README.md').waitFor();await activate(menu.locator('[data-files-select="README.md"]'));await selected(2);
  await append('@"My no');await option('My note.md').waitFor();await input.press('Tab');await selected(3);assert.equal(await tokens.count(),3);
  await append('@browser');await menu.getByRole('status').filter({hasText:'没有匹配'}).waitFor();assert((await value()).endsWith('@browser'));await selected(3);

@@ -46,7 +46,7 @@ export function machinesFor(devices: DeviceRow[], machine: string | null): Devic
   return [...hosting.filter(ours), ...hosting.filter((d) => !ours(d))];
 }
 
-type Place={machine:DeviceRow;path:string;root?:Attachment};
+type Place={machine:Pick<DeviceRow,'id'|'name'|'me'|'shown'|'face'|'vitals'>;path:string;root?:Attachment};
 export type AttachmentPlace=Place;
 type PickerProps = {
  id?:string;
@@ -210,7 +210,7 @@ function AttachmentDirectory({place,onClose,selected,inherited,onToggle,onOpen,b
   <DirectoryBody key={place.machine.id+' '+(place.root?.key??'')} place={place} onClose={onClose} selected={selected} inherited={inherited} onToggle={onToggle} onOpen={onOpen} busy={busy} filesOnly={filesOnly}/>
  }</ContentOverlay>;
 }
-export function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,busy,filesOnly,addressTop=false}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'>&{place:Place;addressTop?:boolean}){
+export function DirectoryBody({place,onClose,selected=()=>false,inherited=()=>false,onToggle,onOpen,busy=false,filesOnly,addressTop=false,browsing=false}:Omit<Parameters<typeof AttachmentDirectory>[0],'place'|'selected'|'inherited'|'onToggle'|'busy'>&Partial<Pick<Parameters<typeof AttachmentDirectory>[0],'selected'|'inherited'|'onToggle'|'busy'>>&{place:Place;addressTop?:boolean;browsing?:boolean}){
  const [path,setPath]=useState(place.path),[query,setQuery]=useState(place.path?place.path.replace(/\/$/,'')+'/':''),[filter,setFilter]=useState('');
  const navigate=(path:string)=>{setPath(path);setQuery(path.replace(/\/$/,'')+'/');setFilter('');};
  const entry=(full:string,dir:boolean,size:number|null=null)=>place.root?localEntry(place.root,full,dir):pathAttachment(full,place.machine.me?null:place.machine.name,place.machine.shown,dir,size);
@@ -221,7 +221,7 @@ export function DirectoryBody({place,onClose,selected,inherited,onToggle,onOpen,
   </ContentDeck>);
  return <div data-files-directory-body className="flex min-h-0 flex-1 flex-col">
   {addressTop&&address}
-  <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={()=>{}} open={null} sourceListing={listing} filter={filter} selection={{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
+  <div className="flex min-h-0 flex-1 flex-col"><FilesPane machine={place.machine.name} here={place.machine.me} path={path} onPath={navigate} onLanded={resolved=>{if(!query)navigate(resolved);}} onFile={path=>{if(path)onOpen(entry(path,false));}} open={null} sourceListing={listing} filter={filter} readOnly={browsing} selection={browsing?undefined:{filesOnly,state:(full,dir)=>{const item=entry(full,dir);return {selected:selected(item)||inherited(item),disabled:busy||inherited(item)};},toggle:(full,dir,size)=>onToggle?.(entry(full,dir,size)),open:(full,dir)=>onOpen(entry(full,dir))}}/></div>
   {!addressTop&&address}
  </div>;
 }
