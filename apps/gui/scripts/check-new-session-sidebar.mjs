@@ -64,6 +64,12 @@ for(const [index,width]of (process.env.NEW_SESSION_WIDTHS??'1200,390,320').split
   await segment('gui').click();await pick('agent:claude');
   assert.equal(await sidebar.locator('[data-new-session-launch]').getAttribute('data-kind'),'agent');
   await launch.click();assert.equal(await page.locator('[data-choice-option^="term:"], [data-choice-option="shell"], [data-choice-option^="custom:"], [data-choice-option="manage"], [data-choice-option="agent:dsh"], [data-choice-option="agent:reviewer-acp"]').count(),0,'GUI offers only detected conversation agents, without terminal command management');await launch.press('Escape');
+  await pick('khor');const khor=sidebar.locator('[data-new-khor-setup]');await khor.locator('[data-new-khor-account]').waitFor();
+  for(const selector of ['[data-new-khor-account]','[data-new-khor-model]']){
+   const layout=await khor.locator(selector).evaluate(node=>{const label=node.previousElementSibling.getBoundingClientRect(),control=node.getBoundingClientRect(),parent=node.parentElement.getBoundingClientRect();return {label:label.toJSON(),control:control.toJSON(),parent:parent.toJSON()};});
+   assert(layout.label.bottom<=layout.control.top+1&&Math.abs(layout.control.width-layout.parent.width)<1,'Khor account/model fields follow the sidebar stacked form, even on desktop');
+  }
+  await page.locator('.lg-combobox-card[data-phase=leaving]').waitFor({state:'detached'});await page.screenshot({path:`${out}/khor-setup-${width}.png`});await pick('agent:claude');
   await page.waitForFunction(()=>document.querySelector('[data-acp-setup-ready]'));
   assert.equal(await sidebar.locator('[data-new-session-advanced]').getAttribute('open'),null,'advanced MCP/directories remain collapsed');
   await sidebar.locator('[data-new-session-advanced] summary').click();const mcp=sidebar.getByRole('textbox',{name:'MCP servers'});await mcp.fill('invalid');assert(await create.isDisabled());await mcp.fill('[]');await sidebar.locator('[data-new-session-advanced] summary').click();

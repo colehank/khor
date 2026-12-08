@@ -15,6 +15,10 @@
 
 使用 `http://127.0.0.1:25000/?scene=list&data=fixture`。会话列表 ＋ 仍先显示新建／导入；两者都在原侧栏配置。新建顶部为返回、标题与类型分段，正文依次为机器、目录、启动方式、可选名称、高级，最后右对齐创建。导入顶部仍三行：返回／标题／机器；所有或当前智能体／搜索按钮；目录或最近／刷新及导入。智能体菜单底部只说明识别数量，不放刷新。点击机器检查左侧勾选列、右侧连接状态；GUI 只显示本机已检测的可用智能体，命令管理只在 Terminal。默认输入／搜索／机器及识别菜单面高与地址胶囊一致。路径补全使用公共浮层，不应透出底下表单文字。目录框右端的目录按钮打开共享目录浏览，取消保留原值、成功确认才写回；只读浏览不会上传或复制文件。目录选择页的机器身份与紧凑标题放在首行，取消为圆钮、右侧确认简称「选择」；路径栏不再重复头像。原生 App 的本机目标复用系统目录选择器，网页／远端在 App 内选择。Lab 的创建回执和终端均为内存夹具，不会执行命令；真实机器创建、登录和完整验证留到下个 RC。
 
+## 机器添加与额度侧栏（2026-12-09）
+
+`scene=devices&data=fixture` 的 ＋ → SSH：主机与端口各有标签，主机获得主要宽度，切换认证后不得溢出。＋ → Khor：本机配对凭据只读、没有清除，框内复制图标成功后变勾再恢复；加入网络仍可输入。`scene=quota&data=fixture` 的 ＋ 进入侧栏添加，类型可切换模型账户、额度查询和订阅；返回恢复额度列表，原详情保留。主操作在表单最后。不要用该验证替代真实 SSH 安装、系统剪贴板或模型提供商登录验收。
+
 ## 建议顺序
 
 1. **机器与工作区**：切换导航、重复点击收合列表，拖动桌面侧栏宽度，滚动长列表，再打开「更多」和添加菜单。确认菜单不被侧栏裁切、列表位置保留。
@@ -96,3 +100,5 @@ Use `http://127.0.0.1:25000/?scene=claude&data=fixture` for the writable flow. @
 Use `http://127.0.0.1:25000/?scene=list&data=fixture`. The session list's ＋ opens the New session/Import menu. Choosing Import opens discovery in the sidebar without an import task tab; New session retains its creation tab. Directory is the default; Recent is flat. The three measured rows are back/title/current machine; detected-agent disclosure/Import N; Directory/Recent icons plus search. The disclosure also owns All and individual agent filtering. Detected count, dropdown and name disclosure share one source set, and its disclosure offers Refresh. Search replaces the segment slot until closed. Clicking a row opens one reusable read-only preview tab with no composer; selection circles independently choose a batch. Returning on narrow screens keeps the query and actual scrollport. Importing the preview converts its tab to the admitted session. Switching to a normal tab or exiting discovery retires the preview. Offline machines have no cached discovery rows or import actions. Real last-message excerpts are read from bounded visible-row history pages; the Lab records remain fixtures. Actual-machine/native integration is deferred to the next RC.
 
 The isolated catalog includes Claude, Codex, a custom agent and an unsupported source to review loading/error and ownership distinctions. The installed production paths prefer an advertised ACP read interface; exact shipped Claude/Codex launches can reuse the existing native transcript reader when that interface is absent. Neither listing nor preview loads/resumes a provider session. Unknown lifecycle stays unknown; this Lab does not prove a real-account takeover or a native release build.
+
+Shared recommendation review: in New session, compare machine, directory and launch dropdowns; switch GUI → khor to inspect full-width stacked account/model controls. In Quota ＋, compare type Menu with the machine Combobox: same readable primary font and no empty scrollbar lane. Move the pointer between ordinary and multiline permission rows to inspect the moving highlight. Directory/address candidates retain the editor when selected. These source changes are available in the existing live Lab; full native/RC acceptance remains deferred.

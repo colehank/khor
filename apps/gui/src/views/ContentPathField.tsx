@@ -1,11 +1,10 @@
 /** A session directory's location editor. Completion and candidate scrolling
  * belong to shared fields; committing a directory asks its machine. */
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {fetchLs,said,type DeviceRow} from '@/api';
 import {MachineAvatar} from '@/components/Avatar';
 import {PathField} from '@/components/PathField';
-import {OmniMenu} from '@/components/OmniMenu';
-import {MENU_TALLEST} from '@/components/ui/menu-viewport';
+import {Combobox} from '@/components/ui/combobox';
 import {useFieldDismiss} from '@/hooks/use-field-dismiss';
 import {directoryPrefix,homeRelative} from '@/lib/path-input';
 import {imeKey} from '@/lib/ime';
@@ -18,22 +17,13 @@ type Props={
 };
 export function ContentPathField({device,devices,path,base=path,mobile,onDirectory,onFile,onLeave}:Props) {
  const [draft,setDraft]=useState(path||'~/');
- const [choosing,setChoosing]=useState(false),[machineQuery,setMachineQuery]=useState(''),[at,setAt]=useState(-1);
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[room,setRoom]=useState(MENU_TALLEST);
+ const [choosing,setChoosing]=useState(false),[machineQuery,setMachineQuery]=useState('');
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const seat=useRef<HTMLDivElement>(null),machineInput=useRef<HTMLInputElement>(null),pathInput=useRef<HTMLInputElement>(null);
  const turn=useRef(0);
  useFieldDismiss(true,()=>[seat.current],onLeave);
  useEffect(()=>()=>{turn.current++;},[]);
- useLayoutEffect(()=>{
-   const el=seat.current,panel=el?.closest<HTMLElement>('[data-content-panel]');
-   if(!el||!panel||!choosing)return;
-   const sync=()=>setRoom(Math.max(0,Math.min(MENU_TALLEST,el.getBoundingClientRect().top-Math.max(panel.getBoundingClientRect().top,window.visualViewport?.offsetTop??0))));
-   sync();const observer=new ResizeObserver(sync);observer.observe(panel);
-   window.visualViewport?.addEventListener('resize',sync);
-   return()=>{observer.disconnect();window.visualViewport?.removeEventListener('resize',sync);};
- },[choosing]);
- const candidates=devices.filter(d=>(d.shown+' '+d.name).toLocaleLowerCase().includes(machineQuery.replace(/^@/,'').toLocaleLowerCase()));
- const choose=(query='')=>{setChoosing(true);setMachineQuery(query);setAt(-1);};
+ const choose=(query='')=>{setChoosing(true);setMachineQuery(query);};
  const pick=async(d:DeviceRow)=>{
    if(d.id===device.id){setChoosing(false);return;}
    const ticket=++turn.current;setBusy(true);setError('');
@@ -60,15 +50,15 @@ export function ContentPathField({device,devices,path,base=path,mobile,onDirecto
    <button type="button" data-content-path-machine data-band-control data-glass-hit aria-label={`${gui.page_machine}：${device.shown}`} aria-expanded={choosing} className="content-location-face" onPointerDown={e=>e.preventDefault()} onClick={()=>{if(choosing)setChoosing(false);else choose();}}>
      <MachineAvatar face={device.face} className="size-tab-face"/>
    </button>
-   {choosing?<div className="content-path-machine-query">
-     <input ref={machineInput} autoFocus aria-label={gui.page_choose_machine} placeholder={gui.page_choose_machine} value={machineQuery} onChange={e=>{setMachineQuery(e.target.value);setAt(-1);}} onKeyDown={e=>{
-       if(imeKey(e))return;
-       if((e.key==='ArrowDown'||e.key==='ArrowUp')&&candidates.length){e.preventDefault();setAt(n=>n<0?(e.key==='ArrowDown'?0:candidates.length-1):(n+(e.key==='ArrowDown'?1:-1)+candidates.length)%candidates.length);}
-       if(e.key==='Enter'&&candidates[at<0?0:at]){e.preventDefault();void pick(candidates[at<0?0:at]);}
-       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setChoosing(false);}
-     }}/>
-     <OmniMenu style={mobile?{maxHeight:room}:undefined} className={mobile?'content-location-offers content-location-offers-above':'content-location-offers'} rows={{groups:[{key:'machines',label:gui.devices_tab,candidates:candidates.map(d=>({key:d.id,label:d.shown,face:d.face,on:d.id===device.id})),empty:gui.no_matches}],at}} onPick={id=>{const d=candidates.find(d=>d.id===id);if(d)void pick(d);}}/>
-   </div>:<PathField ref={pathInput} machine={device.name} value={draft} onValueChange={value=>{if(value.startsWith('@'))choose(value);else setDraft(value);}} inPill files keepHome={false} autoFocus placement={mobile?'above':'below'} menuLayout="overlay" aria-label={gui.dir_path_hint} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{if(e.key==='Backspace'&&e.currentTarget.selectionStart===0&&e.currentTarget.selectionEnd===0){e.preventDefault();choose();}if(e.key==='Escape'&&e.currentTarget.getAttribute('aria-expanded')!=='true'){e.preventDefault();e.stopPropagation();onLeave();}}} onSubmit={()=>void go()}/>}
+   {choosing?<Combobox ref={machineInput} autoFocus hideToggle data-path-in-pill
+     aria-label={gui.page_choose_machine} placeholder={gui.page_choose_machine} inputValue={machineQuery} value={device.id}
+     items={devices.map(row=>({value:row.id,label:row.shown}))}
+     filter={(item,text)=>{const row=devices.find(row=>row.id===item.value);return `${row?.shown} ${row?.name}`.toLocaleLowerCase().includes(text.replace(/^@/,'').toLocaleLowerCase());}}
+     renderItem={item=><span className="flex min-w-0 items-center gap-in"><MachineAvatar face={devices.find(row=>row.id===item.value)?.face??null} className="size-kind-mark"/><span className="truncate">{item.label}</span></span>}
+     onInputValueChange={setMachineQuery} onItemSelect={id=>{const row=devices.find(row=>row.id===id);if(row)void pick(row);}}
+     side={mobile?'top':undefined} empty={gui.no_matches}
+     onKeyDown={event=>{if(imeKey(event))return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setChoosing(false);}}}
+   />:<PathField ref={pathInput} machine={device.name} value={draft} onValueChange={value=>{if(value.startsWith('@'))choose(value);else setDraft(value);}} inPill files keepHome={false} autoFocus placement={mobile?'above':'below'} menuLayout="overlay" aria-label={gui.dir_path_hint} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{if(e.key==='Backspace'&&e.currentTarget.selectionStart===0&&e.currentTarget.selectionEnd===0){e.preventDefault();choose();}if(e.key==='Escape'&&e.currentTarget.getAttribute('aria-expanded')!=='true'){e.preventDefault();e.stopPropagation();onLeave();}}} onSubmit={()=>void go()}/>}
    {error&&<p role="alert" className="content-location-error">{error}</p>}
  </div>;
 }

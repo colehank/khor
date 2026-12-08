@@ -390,7 +390,7 @@ export function NewSessionPage({
   const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
     loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
   const context=<>
-    {launch.kind==='khor'&&target?.hosts&&<FormGrid><KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection}/></FormGrid>}
+    {launch.kind==='khor'&&target?.hosts&&<FormGrid stacked={!!sidebar} data-new-khor-setup><KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection}/></FormGrid>}
     {handed&&launch.kind==='agent'&&<p data-new-session-handed className="min-w-0 truncate text-callout text-muted-foreground" title={handed}>{gui.new_session_handed} · {handed}</p>}
     {launch.kind==='agent'&&launchReady&&<AcpAgentSetup key={`${channel}:${launch.agent}`} agent={launch.agent} machine={channel} environment={environment} onEnvironment={setEnvironment} onValid={setContextValid}/>}
     {devices.length>0&&(!target||!target.hosts||launchesLoaded&&!launchReady)&&<p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target?gui.new_session_machine_missing:!target.hosts?gui.new_session_host_required:gui.new_session_launch_missing}</p>}

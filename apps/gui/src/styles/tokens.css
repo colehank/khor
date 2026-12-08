@@ -2570,6 +2570,9 @@
   --text-nav-label--line-height: 12px;
   --text-nav-label--font-weight: 500;
   --text-body: var(--fs-body);
+  --text-menu: var(--fs-menu);
+  --text-menu--line-height: var(--lh-menu);
+  --text-menu--font-weight: 400;
   --text-body--line-height: var(--lh-body);
   --text-body--font-weight: 400;
   --text-callout: var(--fs-callout);
@@ -2806,6 +2809,8 @@
   --fs-headline: calc(13px * var(--ui-scale));
   --lh-headline: calc(18px * var(--ui-scale));
   --fs-body: calc(13px * var(--ui-scale));
+  --fs-menu: calc(14px * var(--ui-scale));
+  --lh-menu: calc(21px * var(--ui-scale));
   --lh-body: calc(18px * var(--ui-scale));
   /* Settings category glyphs follow the same interface scale as labels. */
   --settings-nav-icon: calc(18px * var(--ui-scale));
@@ -2848,6 +2853,8 @@
     --fs-headline: calc(17px * var(--ui-scale));
     --lh-headline: calc(22px * var(--ui-scale));
     --fs-body: calc(17px * var(--ui-scale));
+    --fs-menu: var(--fs-body);
+    --lh-menu: var(--lh-body);
     --lh-body: calc(22px * var(--ui-scale));
     --settings-nav-icon: calc(22px * var(--ui-scale));
     --fs-callout: calc(14px * var(--ui-scale));
@@ -2996,13 +3003,13 @@
   --composer-item: calc(var(--composer-h) - 12px);
   /* **One menu** (the audit fix plan F1.6; SYS-10, W10): the dense
      glass (`--glass-menu` with its rim, grey by day with a white chosen
-     row), 12 round with 28 items under a mouse, 20 round with 44 items
+     row), 12 round with 32 items under a mouse, 20 round with 44 items
      under a finger, inset 6, and the item's radius concentric with the
      menu's. Every menu: 更多, 筛选, ＋, a row's menu, the mode, the
      machine picker, the folded 「…」. */
   --menu-r: 12px;
   --menu-inset: 6px;
-  --menu-item: 28px;
+  --menu-item: 32px;
   /* The tab capsule is a glass head control too (F1.4): 36 / 44, its
      pills the capsule rule's height. */
   --glass-tabs: var(--glass-btn);

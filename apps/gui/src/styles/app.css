@@ -3210,20 +3210,10 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 }
 [data-menu-viewport]{flex:1 1 auto;min-height:0;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:thin}
 
-/* One searchable choice field; avatars and glyphs use the existing row seat. */
-.choice-field{display:flex;min-width:0;flex-direction:column;gap:var(--gap-in)}
-.choice-input{position:relative;min-width:0}
-.choice-icon{position:absolute;z-index:1;inset-inline-start:var(--gap-in);top:50%;transform:translateY(-50%);width:var(--gap-base);height:var(--gap-base);display:grid;place-items:center;pointer-events:none;color:var(--muted-foreground)}
-.choice-icon>svg,.choice-row-icon>svg{width:100%;height:100%}
-.choice-row-icon{display:grid;width:var(--gap-base);height:var(--gap-base);place-items:center;flex:none;color:var(--muted-foreground)}
+/* Rich option content sits inside the shared Glisse Combobox rows. */
+.choice-row-icon{display:flex;align-items:center;justify-content:center;width:var(--ctl-glyph);height:var(--ctl-glyph);flex:none;color:var(--muted-foreground)}
+.choice-row-icon>svg{width:100%;height:100%}
 .choice-aside{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Glisse has no Textarea. Its native editor shares the ordinary Input's
-   material, first-line geometry and fixed-radius capsule as it grows. */
-.choice-multiline{--lg-glass:var(--lg-field-glass);--lg-saturate:var(--lg-field-saturate);--lg-gain:var(--lg-field-gain);--lg-rim-shine:var(--lg-field-shine);--lg-rim-lit:along;display:flex;width:100%;min-height:var(--lg-control-size);align-items:flex-start;gap:calc((var(--gap-in) + var(--gap-row)) / 2);padding-inline:var(--lg-control-pad);border-radius:calc(var(--lg-control-size) / 2)}
-.choice-field-icon{display:grid;place-items:center;flex:none;width:var(--gap-base);height:var(--lg-control-size);color:var(--lg-placeholder);opacity:var(--lg-vibrant-icon)}
-.choice-field-icon>svg{width:100%;height:var(--gap-base)}
-.choice-multiline:has(textarea:focus-visible){outline:var(--ring-w) solid var(--ring);outline-offset:var(--ring-off)}
-.choice-multiline .choice-textarea{display:block;min-height:var(--lg-control-size);max-height:calc(6*var(--lg-control-size));resize:none;padding:calc((var(--lg-control-size) - var(--text-body--line-height)) / 2) 0;line-height:var(--text-body--line-height)}
 
 /* History owns read-only navigation; inset sheets do not repay the window's top inset. */
 [data-commit-page][data-history-edge] { padding-top: var(--safe-top); }

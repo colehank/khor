@@ -32,7 +32,7 @@ function fieldProps({ className, onChange, onInput, onValueChange, clearable, va
     },
     // SDK clearing emits a value, not an input event. Existing event-only
     // consumers retain their original no-clear-button behavior.
-    clearable: !onChange && (clearable ?? true),
+    clearable: !onChange && !props.readOnly && (clearable ?? true),
     "data-slot": "input",
     "data-khor-glisse": "",
     "data-khor-field": "",
@@ -51,4 +51,8 @@ const SearchField = React.forwardRef<HTMLInputElement, InputProps>(function Sear
   return <GlisseSearchField ref={ref} icon={<IconSearch />} {...fieldProps({...props,size:typeof props.size === "string" ? props.size : coarse ? "lg" : "md"})} />;
 });
 
-export { Input, SearchField };
+/** One embedded action slot for field accessories, independent of SVG defaults. */
+const FieldIconButton=React.forwardRef<HTMLButtonElement,React.ComponentProps<"button">>(function FieldIconButton({className,type="button",...props},ref){
+ return <button ref={ref} type={type} data-field-icon-action className={cn("grid size-(--glass-item-h) flex-none place-items-center rounded-full text-muted-foreground hover:bg-fill disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring",className)} {...props}/>;
+});
+export { Input, SearchField, FieldIconButton };

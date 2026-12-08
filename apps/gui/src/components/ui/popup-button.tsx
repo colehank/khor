@@ -27,9 +27,9 @@ function ChoicePopup({values,onPick,multiple=false,choices,label,disabled=false,
   return <div data-popup-button={look} className={cn("relative flex min-w-0 items-center",look==="field"?"w-full":"flex-none",className)}>
     <ActionMenu label={label} presentation={multiple||look==='settings'?'adjacent':'selection'} align={look==='field'?'start':undefined} onOpenChange={onOpenChange}
       trigger={<Button ref={trigger} type="button" value={values[0]??''} disabled={disabled} aria-label={`${label}: ${current}`} title={selected[0]?.note}
-        data-popup-trigger data-popup-owner={id} {...mark} variant={look==='glass'?'glass':'default'} size={look==='glass'?'auto':coarse?'lg':'md'}
+        data-popup-trigger data-popup-owner={id} {...mark} variant={look==='glass'||look==='field'?'glass':'default'} size={look==='glass'||look==='field'?'auto':coarse?'lg':'md'}
         icon={leading??(!multiple?selected[0]?.preview:undefined)} className={cn('min-w-0',look==='field'&&'w-full',look==='settings'&&'-mr-xxs gap-in rounded-sm bg-transparent pl-in pr-xxs text-foreground hover:bg-fill')}>
-        <span data-popup-value className={cn('min-w-0 truncate tabular-nums',look==='field'&&'flex-1')}>{current}</span>
+        <span data-popup-value className={cn('min-w-0 truncate tabular-nums',look==='field'&&'flex-1 text-left')}>{current}</span>
         {look==='settings'?<span data-setting-trail aria-hidden className="flex h-4.5 w-4 flex-none flex-col items-center justify-center rounded-xs bg-fill-strong text-muted-foreground">
           <IconChevronUp centred className="-mb-(--chevron-pair) size-2.5"/><IconChevronDown centred className="size-2.5"/>
         </span>:<IconChevronDown data-setting-trail centred aria-hidden/>}

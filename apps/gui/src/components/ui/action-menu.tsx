@@ -91,6 +91,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const latest=useRef({open,onOpenChange,onCloseAutoFocus,onInteractOutside,items});latest.current={open,onOpenChange,onCloseAutoFocus,onInteractOutside,items};
   const pointerOpen=useRef<boolean|null>(null),outside=useRef(false),closed=useRef(!open),opened=useRef(false),starting=useRef(false);
   const parentFocus=useRef<number[]>([]),restoreFocus=useRef<number|null>(null);
+  const highlightGeometry=useRef<{card:HTMLElement;rows:string}|null>(null);
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
   const container=useOverlayPortalContainer();
   const measured=useMemo(()=>({current:surface}),[surface]);
@@ -146,7 +147,13 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   },[element,contentRef,contentProps,done,refresh]);
   useLayoutEffect(()=>{if(card.current)decorateMenu(card.current,visible);},[visible]);
   useLayoutEffect(()=>{
-    const menu=card.current;if(!menu)return;
+    const menu=card.current;if(!menu){highlightGeometry.current=null;return;}
+    // Parent polling often recreates the items array without changing a row.
+    // Resetting the SDK here would turn every subsequent hover into its first
+    // (unanimated) highlight. Only a real layout change needs stale geometry cleared.
+    const rows=Array.from(menu.querySelectorAll<HTMLElement>('.lg-menu-item'),row=>[row.offsetLeft,row.offsetTop,row.offsetWidth,row.offsetHeight].join(',')).join(';');
+    if(highlightGeometry.current?.card===menu&&highlightGeometry.current.rows===rows)return;
+    highlightGeometry.current={card:menu,rows};
     // The SDK keeps its hover plate across item/page changes. Opacity zero
     // still contributes the old row's bounds to a shorter page's scroller.
     // Reset its current row through the SDK listener, then remove only the

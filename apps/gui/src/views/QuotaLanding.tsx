@@ -56,7 +56,7 @@ import { type OmniAxis } from "@/components/Omnibox";
 import { PaneBar, type FilterOption } from "@/components/PaneBar";
 import { PageAvatar, PageSubtitle, Region } from "@/components/Region";
 import { FlushInk } from "@/hooks/use-flush-ink";
-import { NarrowHead } from "@/components/SideHead";
+import { NarrowHead, SideSeat } from "@/components/SideHead";
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {FaceMark} from '@/components/FaceMark';
 import { SeatPick } from "@/components/SeatTitle";
@@ -70,7 +70,7 @@ import { SideList, type SideRow } from "@/components/SideList";
 import { rowWindow } from "@/lib/row-facts";
 import { DIAL_CARD_RATIO, DIAL_CARD_SIZE, DIAL_CARD_STROKE, Face, type Pip } from "@/components/Face";
 import { Button } from "@/components/ui/button";
-import { Dialog, TaskOverlay, TaskActions, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, TaskOverlay, TaskActions, InlineTask, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { PopupButton } from "@/components/ui/popup-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -1491,7 +1491,8 @@ export function QuotaLanding({
       },
     };
   });
-  const list = (
+  const list = registering ? <RegisterDialog inline devices={devices} registered={(board??[]).map(account=>account.reading.account)} open onOpenChange={setRegistering}
+    onRegistered={id=>{setPicked(id);void fetchQuotaBoard().then(setBoard).catch(()=>{});}}/> : (
     <SideList
       rows={side}
       // Not read yet: the list's skeleton under its own title row.
@@ -1520,7 +1521,7 @@ export function QuotaLanding({
   // print 「额度」 across the top, which no other pane does
   // (docs/UX.md): the pane's name rides its `aria-label`, and the room
   // holds the work — search, the three axes, the grouping, and 登记.
-  const bar = (
+  const bar = registering ? null : (
     <PaneBar
       seat="side"
       title={gui.accounts_tab}
@@ -1805,7 +1806,7 @@ export function QuotaLanding({
           R0's caption says so (`caption` below); with none it is the
           error state in the board (`empty`). Never a banner
           (components/RegionState). */}
-      {rows.length === 0 && (board === null || !narrow) ? (
+      {registering&&narrow?<ListPane mark="data-quota-pane" name={gui.accounts_register} pane={null} narrow seat="side" head={null}>{list}</ListPane>:rows.length === 0 && (board === null || !narrow) ? (
         // Never read (the skeleton, or the refusal and 重试), or read and
         // empty on the wide face. **The list column and its bar stay**
         // (2026-10-01): the empty state has no button any more, so the
@@ -1971,16 +1972,7 @@ export function QuotaLanding({
         }}
       />
       <PiAccountDialog open={modelSetup} onOpenChange={setModelSetup} account={modelAccount} onDone={() => { void fetchQuotaBoard().then(setBoard).catch(() => {}); }} />
-      <RegisterDialog
-        devices={devices}
-        registered={(board ?? []).map((a) => a.reading.account)}
-        open={registering}
-        onOpenChange={setRegistering}
-        onRegistered={(id) => {
-          setPicked(id);
-          fetchQuotaBoard().then(setBoard).catch(() => {});
-        }}
-      />
+
     </section>
   );
 }
@@ -2270,7 +2262,9 @@ export function RegisterDialog({
   open,
   onOpenChange,
   onRegistered,
+  inline=false,
 }: {
+  inline?:boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRegistered: (id: string) => void;
@@ -2326,27 +2320,10 @@ export function RegisterDialog({
       .finally(() => setBusy(false));
   };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <TaskOverlay purpose={kind === "sub" ? "selection" : "edit"} scrollable data-quota-dialog>
-        <DialogHeader>
-          <DialogTitle>{kind === "sub" ? gui.subscriptions_import : gui.accounts_register}</DialogTitle>
-        </DialogHeader>
-        <FormGrid data-quota-form>
-          {/* Subscriptions are discovered on their home computers; billed accounts keep the key form. */}
-          <div className="col-span-2 flex min-w-0">
-            <SegmentedControl
-              label={gui.quota_kind}
-              value={kind}
-              onChange={(k) => { setKind(k); why.clear(); }}
-              options={["model", "bill", "sub"].map((k) => ({
-                key: k,
-                label: k === "model" ? gui.agent_model_account : k === "bill" ? gui.agent_usage_account : kindWord(k),
-                mark: { "data-quota-kind-pick": k },
-              }))}
-            />
-          </div>
-        </FormGrid>
+  const content=<>
+        {inline?<div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.quota_kind}</span><PopupButton look="field" label={gui.quota_kind} value={kind} disabled={busy} onPick={value=>{setKind(value);why.clear();}}
+          choices={["model","bill","sub"].map(value=>({value,label:value==='model'?gui.agent_model_account:value==='bill'?gui.agent_usage_account:kindWord(value),mark:{'data-quota-kind-pick':value}}))}/></div>:<FormGrid data-quota-form><div className="col-span-2 flex min-w-0"><SegmentedControl label={gui.quota_kind} value={kind} onChange={value=>{setKind(value);why.clear();}}
+          options={["model","bill","sub"].map(value=>({key:value,label:value==='model'?gui.agent_model_account:value==='bill'?gui.agent_usage_account:kindWord(value),mark:{'data-quota-kind-pick':value}}))}/></div></FormGrid>}
         {kind === "model" ? <PiAccountForm onCancel={() => onOpenChange(false)} onDone={(_view, id) => { onOpenChange(false); onRegistered(id); }} /> : kind === "sub" ? <SubscriptionImport
           devices={devices}
           registered={registered}
@@ -2354,7 +2331,7 @@ export function RegisterDialog({
           onImported={(id) => { onOpenChange(false); onRegistered(id); }}
         /> : <>
         <DialogBody>
-        <FormGrid>
+        <FormGrid stacked={inline}>
           <FormLabel>{gui.accounts_provider}</FormLabel>
           <div className="flex min-w-0">
             <PopupButton
@@ -2424,11 +2401,16 @@ export function RegisterDialog({
         </DialogBody>
         <TaskActions busy={busy} dirty={!!(name || baseUrl || key || budget)} cancel={<Button data-dialog-cancel onClick={() => onOpenChange(false)}>
             {gui.delete_keep}
-          </Button>} primary={<Button variant="primary" data-quota-create disabled={busy} aria-busy={busy || undefined} onClick={create}>
+          </Button>} primary={<Button variant="primary" size="auto" data-quota-create disabled={busy} aria-busy={busy || undefined} onClick={create}>
             {gui.accounts_register}
           </Button>}/>
         </>}
-      </TaskOverlay>
-    </Dialog>
-  );
+  </>;
+  if(inline)return <InlineTask data-quota-register-page className="px-group pt-in pb-nav-room" header={({busy})=><SideSeat><div data-quota-register-header className="flex min-w-0 items-center gap-in py-in">
+    <GlassCircle aria-label={gui.back} disabled={busy} onClick={()=>onOpenChange(false)}><IconBack/></GlassCircle>
+    <HeaderTitle>{kind==='sub'?gui.subscriptions_import:kind==='model'?gui.agent_account_add:gui.agent_usage_account}</HeaderTitle>
+  </div></SideSeat>}>{content}</InlineTask>;
+  return <Dialog open={open} onOpenChange={onOpenChange}><TaskOverlay purpose={kind==='sub'?'selection':'edit'} scrollable data-quota-dialog>
+    <DialogHeader><DialogTitle>{kind==='sub'?gui.subscriptions_import:gui.accounts_register}</DialogTitle></DialogHeader>{content}
+  </TaskOverlay></Dialog>;
 }

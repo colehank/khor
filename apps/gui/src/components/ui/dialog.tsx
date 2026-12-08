@@ -257,6 +257,19 @@ function TaskActions(props: TaskActionSlots) {
   return null;
 }
 
+/** Reuse form-owned TaskActions in an ordinary pane. The containing pane
+ * owns scrolling and the header; no dialog or second task surface is mounted. */
+function InlineTask({children,header,className,...props}:React.ComponentProps<'div'>&{header?:(state:{busy:boolean})=>React.ReactNode}){
+ const [actions,setActions]=React.useState<TaskActionSlots|null>(null);
+ const slots=React.useMemo<TaskSlots>(()=>({title:()=>{},actions:setActions}),[]);
+ return <TaskContext.Provider value={slots}><div {...props} className={cn('flex min-w-0 flex-col gap-group',className)}>
+  {header?.({busy:actions?.busy===true})}{children}
+  {actions&&(actions.tools||actions.primary||!header&&(actions.back??actions.cancel??actions.close))&&<div data-inline-task-actions className="flex min-w-0 flex-wrap items-center justify-end gap-in">
+   {actions.tools}{!header&&(actions.back??actions.cancel??actions.close)}{actions.primary}
+  </div>}
+ </div></TaskContext.Provider>;
+}
+
 /** Persistent decks opt out explicitly; all tasks share semantic chrome. */
 function TaskOverlay({layout = "task", ...props}: Omit<React.ComponentProps<typeof DialogContent>, "purpose"> & {purpose: TaskPurpose; layout?: "task" | "content"}) {
   return layout === "content" ? <TaskContext.Provider value={null}><DialogContent {...props}/></TaskContext.Provider> : <TaskFrame {...props}/>;
@@ -380,6 +393,7 @@ export {
   DialogContent,
   TaskOverlay,
   TaskActions,
+  InlineTask,
   DialogBody,
   DialogDescription,
   DialogFooter,
