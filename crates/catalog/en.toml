@@ -1809,6 +1809,10 @@ journal-why-no-public = "this machine does not know its public address (no relay
 journal-why-punched = "{0} round(s) of hole punching, none of its candidates answered"
 
 [gui]
+subscriptions-detected = "Detected {0} subscriptions"
+subscriptions-refresh = "Discover subscriptions again"
+subscriptions-added = "Added"
+subscriptions-importing = "Importing subscription"
 account-existing-login = "Use existing sign-in"
 account-query-key = "Usage query key"
 account-query-connect = "Add usage credentials"
@@ -2430,7 +2434,7 @@ accounts-register = "Register"
 subscriptions-note = "Discover logins across your network; import keeps each login on its own machine"
 subscriptions-no-computers = "No computers available to discover subscriptions"
 subscriptions-import = "Import subscription"
-subscriptions-search = "Search subscriptions to import"
+subscriptions-search = "Search subscriptions or machines"
 subscriptions-empty = "No subscriptions to import"
 # Kept distinct from `quota-by` ("Provider", the grouping axis) to avoid a duplicate string in this section.
 accounts-provider = "Vendor"

@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchSubscriptionCandidates, importSubscription, type DeviceRow } from "@/api";
-import type { SubscriptionCandidate } from "@/gen/bindings/SubscriptionCandidate";
+import { importSubscription, type DeviceRow } from "@/api";
 import { sessionMark } from "@/components/BrandIcons";
-import { ImportCalm, ImportMachinePicker, ImportResult, ImportSearch, importMachineAway, importMachineInScope, toggleImportMachine } from "@/components/ImportPicker";
+import { ImportCalm, ImportMachinePicker, ImportResult, ImportSearch, importMachineInScope, toggleImportMachine } from "@/components/ImportPicker";
 import { RegionState } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
 import { DialogBody, TaskActions } from "@/components/ui/dialog";
 import { gui } from "@/gen/catalog";
 import { imeKey } from "@/lib/ime";
-import { connectionKeyWord } from "@/words";
-
-type Found = { rows: SubscriptionCandidate[] | null; error: string | null };
-type Row = SubscriptionCandidate & { device: DeviceRow };
-const rowKey = (row: Row) => `${row.device.id}/${row.provider}`;
+import {subscriptionMachines,useSubscriptionDiscovery,subscriptionKey,type DiscoveredSubscription} from "@/hooks/use-subscription-discovery";
 
 /** The same search → machine filter → tap-to-import flow as session import. */
 export function SubscriptionImport({ devices, registered, onImported, onCancel, machine, provider, actions=true, onBusyChange }: {
@@ -25,18 +20,14 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel, 
   actions?:boolean;
   onBusyChange?:(busy:boolean)=>void;
 }) {
-  const machines = devices.filter((d) => d.hosts && !d.sponsor && (!machine || d.id===machine)).sort((a, b) =>
-    Number(importMachineAway(a) !== null) - Number(importMachineAway(b) !== null)
-    || Number(b.me) - Number(a.me) || a.shown.localeCompare(b.shown));
-  const machineKey = machines.map((d) => `${d.id}:${d.paused}`).sort().join(",");
-  const [found, setFound] = useState<Record<string, Found>>({});
+  const machines=subscriptionMachines(devices).filter(device=>!machine||device.id===machine);
+  const {rows:discovered,pending,failed,refresh,ready}=useSubscriptionDiscovery(machines);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [active, setActive] = useState(0);
   const [going, setGoing] = useState<string | null>(null);
   useEffect(()=>{onBusyChange?.(going!==null);return()=>onBusyChange?.(false);},[going,onBusyChange]);
   const [error, setError] = useState<string | null>(null);
-  const generation = useRef(0);
   const alive = useRef(true);
   const list = useRef<HTMLDivElement>(null);
 
@@ -45,48 +36,21 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel, 
     return () => { alive.current = false; };
   }, []);
 
-  const discover = (machine: string, turn: number) => {
-    setFound((held) => ({ ...held, [machine]: { rows: null, error: null } }));
-    fetchSubscriptionCandidates(machine).then(
-      (rows) => {
-        if (generation.current === turn) setFound((held) => ({ ...held, [machine]: { rows, error: null } }));
-      },
-      (reason) => {
-        if (generation.current === turn) setFound((held) => ({ ...held, [machine]: { rows: null, error: String(reason instanceof Error ? reason.message : reason) } }));
-      },
-    );
-  };
-  useEffect(() => {
-    const turn = ++generation.current;
-    setFound({});
-    setPicked((held) => new Set([...held].filter((id) => machines.some((d) => d.id === id))));
-    for (const d of machines) {
-      if (d.paused) setFound((held) => ({ ...held, [d.id]: { rows: null, error: connectionKeyWord("paused") } }));
-      else discover(d.id, turn);
-    }
-    return () => { generation.current++; };
-    // Ordinary device readings must not restart every network request.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machineKey]);
-
   const words = q.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-  const scoped = machines.filter((d) => importMachineInScope(d.id, picked, d));
-  const rows: Row[] = scoped.flatMap((device) => (found[device.id]?.rows ?? [])
-    .filter((r) => (!provider || r.provider===provider) && (machine || r.account === null || !registered.includes(r.account)))
-    .map((r) => ({ ...r, device })));
+  const rows=discovered.filter(row=>importMachineInScope(row.device.id,picked,row.device))
+    .filter(row=>(!provider||row.provider===provider)&&(machine||row.account===null||!registered.includes(row.account)));
   const shown = rows.filter((r) => words.every((word) =>
     [r.vendor, r.provider, r.device.shown, r.device.name].some((text) => text.toLocaleLowerCase().includes(word))));
-  const pending = scoped.some((d) => !found[d.id] || (found[d.id].rows === null && !found[d.id].error));
-  const failed = scoped.filter((d) => found[d.id]?.error);
+
 
   useEffect(() => setActive(0), [q, picked]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>("[data-active]")?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const go = (row: Row) => {
-    if (going) return;
-    setGoing(rowKey(row));
+  const go = (row: DiscoveredSubscription) => {
+    if (going||!ready(row.device.id)) return;
+    setGoing(subscriptionKey(row));
     setError(null);
     // Import is idempotent and also adopts a remote account document locally.
     // A discovered ID alone does not prove this client has that document yet.
@@ -111,16 +75,16 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel, 
       <div ref={list} data-subscription-choices className="-mx-in flex min-w-0 flex-none flex-col px-in" aria-busy={pending || undefined}>
         {shown.map((row, index) => {
           const Glyph = sessionMark("agent", row.provider);
-          return <ImportResult key={rowKey(row)} data-subscription-machine={row.device.id} data-subscription-provider={row.provider}
+          return <ImportResult key={subscriptionKey(row)} data-subscription-machine={row.device.id} data-subscription-provider={row.provider}
             glyph={<Glyph className="size-5" />} title={row.vendor} detail={row.account && (machine || registered.includes(row.account)) ? gui.account_registered : row.device.shown}
-            active={q !== "" && index === active} busy={going === rowKey(row)} onClick={() => go(row)} />;
+            active={q !== "" && index === active} busy={going === subscriptionKey(row)} onClick={() => go(row)} />;
         })}
         {shown.length === 0 && (pending ? <RegionState state="loading-never" /> : failed.length === 0 &&
           <ImportCalm sentence={machines.length === 0 ? gui.subscriptions_no_computers : q ? gui.no_matches : gui.subscriptions_empty} mark={{ "data-subscription-empty": "" }} />)}
       </div>
-      {failed.map((d) => <div key={d.id} data-subscription-status={d.id} className="flex-none [&>[data-empty-state]]:h-auto [&>[data-empty-state]]:p-3">
-        <RegionState state="error" message={`${d.shown} · ${found[d.id].error}`}
-          onRetry={d.paused ? undefined : () => discover(d.id, generation.current)} />
+      {failed.map(({device:d,error}) => <div key={d.id} data-subscription-status={d.id} className="flex-none [&>[data-empty-state]]:h-auto [&>[data-empty-state]]:p-3">
+        <RegionState state="error" message={`${d.shown} · ${error}`}
+          onRetry={d.paused ? undefined : refresh} />
       </div>)}
       {error && <span role="alert" data-subscription-error className="flex-none text-callout text-destructive">{error}</span>}
       {rows.length > 0 && <p className="flex-none text-caption text-muted-foreground">{gui.subscriptions_note}</p>}

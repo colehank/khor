@@ -17,7 +17,7 @@ async function glide(page,panel){
 try{for(const width of [1200,390]){
  const page=await browser.newPage({viewport:{width,height:850},hasTouch:width<600,isMobile:width<600,colorScheme:'dark'}),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  try{
-  await page.goto('http://127.0.0.1:25000/?scene=quota&data=fixture');await page.locator('[data-pane-new]:visible').first().click();const form=page.locator('[data-quota-register-page]');await form.waitFor();
+  await page.goto('http://127.0.0.1:25000/?scene=quota&data=fixture');await page.locator('[data-pane-new]:visible').first().click();const form=page.locator('[data-quota-register-page]');await form.waitFor();await page.locator('[data-subscription-manual]').click();
   await form.getByRole('combobox').first().fill('anthropic');await page.locator('[data-choice-option="anthropic"]').click();
   await form.locator('[data-popup-button="field"]').first().getByRole('button').click();const panel=page.locator('[data-popup-menu]:visible');await panel.waitFor();await page.waitForTimeout(150);
   const space=await panel.evaluate(card=>{const content=card.querySelector('.lg-menu-content'),style=getComputedStyle(content);return {gutter:content.offsetWidth-content.clientWidth,overflow:content.scrollHeight-content.clientHeight,start:style.paddingInlineStart,end:style.paddingInlineEnd,font:getComputedStyle(content.querySelector('.lg-menu-item')).fontSize};});

@@ -1,6 +1,7 @@
 import {ScrollArea} from '@/components/ScrollArea';
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm } from "@/views/PiAccount";
+import {SubscriptionDiscovery} from "@/views/SubscriptionDiscovery";
 // 额度: the API accounts a person registered, each as a dial.
 //
 // **One dial is one account, and the account is on one machine.** The
@@ -1461,7 +1462,7 @@ export function QuotaLanding({
       },
     };
   });
-  const list = registering ? <RegisterDialog inline account={modelAccount} devices={devices} open onOpenChange={setRegistering}
+  const list = registering ? <RegisterDialog inline account={modelAccount} accounts={board??[]} devices={devices} open onOpenChange={setRegistering}
     onRegistered={id=>{setPicked(id);void fetchQuotaBoard().then(setBoard).catch(()=>{});}}/> : (
     <SideList
       rows={side}
@@ -1991,18 +1992,26 @@ function ReadCaption({ row }: { row: Row }) {
 
 /** The existing sidebar owns scrolling and task actions. Machine/provider
  * become immutable after connection; both capabilities keep the exact ID. */
-export function RegisterDialog({devices,open,onOpenChange,onRegistered,inline=false,account}:{
+export function RegisterDialog({devices,accounts=[],open,onOpenChange,onRegistered,inline=false,account}:{
   inline?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onRegistered:(id:string)=>void;
-  devices:DeviceRow[];account?:KhorAgentAccount;
+  devices:DeviceRow[];accounts?:AccountRing[];account?:KhorAgentAccount;
 }){
  const machines=devices.filter(device=>device.hosts&&!device.sponsor);
- const [home,setHome]=useState(account?.home??machines.find(device=>device.me)?.id??machines[0]?.id??'');
+ const defaultHome=machines.find(device=>device.me)?.id??machines[0]?.id??'';
+ const [mode,setMode]=useState<'discover'|'setup'>(account||!inline?'setup':'discover');
+ const [filterHome,setFilterHome]=useState<string|null>(null);
+ const [discoveryQuery,setDiscoveryQuery]=useState('');
+ const [home,setHome]=useState(account?.home??defaultHome),[setupAccount,setSetupAccount]=useState(account);
  const [locked,setLocked]=useState(!!account);
- useEffect(()=>{if(!locked&&!home)setHome(machines.find(device=>device.me)?.id??machines[0]?.id??'');},[devices,locked,home]);
- const content=<PiAccountForm key={account?.id??'new'} account={account} home={home} hideHome allowUsage onConnected={()=>setLocked(true)}
-   onCancel={()=>onOpenChange(false)} onDone={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>;
+ useEffect(()=>{if(!locked&&!home&&mode==='setup')setHome(defaultHome);},[defaultHome,locked,home,mode]);
+ const back=()=>{if(account||!inline)onOpenChange(false);else{setMode('discover');setLocked(false);setSetupAccount(undefined);}};
+ if(inline&&mode==='discover')return <SubscriptionDiscovery devices={devices} accounts={accounts} machine={filterHome??defaultHome} onMachineChange={setFilterHome} query={discoveryQuery} onQueryChange={setDiscoveryQuery}
+  onBack={()=>onOpenChange(false)} onManual={()=>{setHome(filterHome||defaultHome);setSetupAccount(undefined);setLocked(false);setMode('setup');}}
+  onImported={async id=>{const view=await khorAgent('read'),found=view.accounts.find(account=>account.id===id);if(!found)throw new Error(gui.agent_auth_failed);setSetupAccount(found);setHome(found.home);setLocked(true);setMode('setup');}}/>;
+ const content=<PiAccountForm key={setupAccount?.id??'new'} account={setupAccount} home={home} hideHome allowUsage onConnected={()=>setLocked(true)}
+   onCancel={back} onDone={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>;
  const header=(busy=false)=><SideSeat><div data-quota-register-header className={`${HEAD_IN_ROW} py-in`}>
-   <GlassCircle aria-label={gui.back} disabled={busy} onClick={()=>onOpenChange(false)}><IconBack/></GlassCircle>
+   <GlassCircle aria-label={gui.back} disabled={busy} onClick={back}><IconBack/></GlassCircle>
    <div className="min-w-0 flex-1"><HeaderTitle>{account?gui.accounts_edit:gui.agent_account_add}</HeaderTitle></div>
    <PopupButton look="glass" label={gui.agent_credential_home} value={home} onPick={setHome} disabled={busy||locked} mark={{'data-account-home':true}}
     choices={machines.map(device=>({value:device.id,label:device.name,preview:<MachineAvatar face={device.face} className="size-5"/>}))}/>

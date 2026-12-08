@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Discovered subscriptions are the visible entry (2026-12-09)
+
+The owner could not find subscriptions behind the authentication selector and asks for the session-import pattern. Quota ＋ now opens subscription discovery directly in the existing sidebar. Back/title/machine, Search/Refresh and detected-count/Connect-account occupy the measured ScrollArea header. Default is the local host; the machine selector also offers all hosts. Results use the actual SideList machine/provider identity and two-line layout, exact known account names when available, and Added/Import state. A direct row action enters the existing capability editor after the original idempotent subscription-import RPC; it still adopts remote metadata rather than treating a discovered ID as locally present. Connect account is a separate explicit route to the existing form; Back preserves the machine/search filters.
+
+A shared discovery hook now serves both this page and provider-scoped existing-sign-in setup. Device polling does not restart requests; explicit refresh and reachability changes do. Results arrive per machine, repeated providers on the same machine are deduplicated, error/offline candidates are not shown from stale state, and epochs reject late replies after scope changes. Failure is not presented as successful zero discovery. No new native API or credential handling is added.
+
+Focused source-only App evidence at1200/390/320 covers visible discovery before provider selection, correct local/all counts and face identity, search/filter preservation, common control height and one viewport, refresh, failed-source distinction, stale-response rejection, direct import, same-ID reuse and absence of extra task tabs/overlays. The existing unified-account1200/390 flow remains a regression check. Evidence: caches/tmp/subscription-discovery-20261209. Native/provider/full RC validation remains deferred by the owner.
+
+
 ## One account with model and usage capabilities (2026-12-09)
 
 Quota ＋ now opens one Add account page in its existing sidebar. The header owns the selected credential home (local by default); the form asks for provider, authentication and optional name. There is no mutually exclusive model/usage/subscription type selector. Provider-owned login jobs stay shared with model setup elsewhere. An existing native Claude/Codex sign-in can be discovered and imported, or an API query key can create a usage-only account. Once connected, Model access and Quota and usage are two optional sections on the same exact ID. Existing row Edit opens this same sidebar configuration. Names, budget/unit and query-key updates retain prior inference configuration; later model setup uses the existing ID. Same provider/name never implies account equality.
