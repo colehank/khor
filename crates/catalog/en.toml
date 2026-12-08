@@ -2439,7 +2439,7 @@ subscriptions-search = "Search subscriptions or machines"
 subscriptions-empty = "No subscriptions to import"
 # Kept distinct from `quota-by` ("Provider", the grouping axis) to avoid a duplicate string in this section.
 accounts-provider = "Vendor"
-accounts-provider-newapi = "New-api site"
+accounts-provider-newapi = "New API"
 accounts-provider-claude = "Claude API"
 accounts-provider-openai = "OpenAI API"
 accounts-provider-deepseek = "DeepSeek"

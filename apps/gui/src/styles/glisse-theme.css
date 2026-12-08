@@ -110,9 +110,6 @@
  }
 }
 .lg-button[data-khor-button],.lg-button[data-glass-circle],.khor-glisse-menu>.lg-button,[data-landing-strip] .lg-tab,[data-float-nav] .lg-tab{cursor:default}
-/* Dense pane headers use compact glyphs without reducing their hit targets. */
-[data-compact-controls]{--ctl-glyph:var(--icon-mark)}
-[data-compact-controls] [data-popup-trigger]>svg{width:var(--icon-mark);height:var(--icon-mark)}
 [data-glass-circle]>[data-control-icon]{width:var(--ctl-glyph);height:var(--ctl-glyph)}
 .khor-glass-item{height:var(--glass-item-h);width:var(--glass-item-w);padding:0;color:var(--foreground)}
 .khor-glass-item>svg{width:var(--ctl-glyph);height:var(--ctl-glyph)}

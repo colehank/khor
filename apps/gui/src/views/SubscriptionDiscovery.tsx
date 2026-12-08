@@ -52,7 +52,7 @@ export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,
   <RegionState state="error" message={`${device.shown} · ${error}`} onRetry={refresh}/>
  </div>);
  return <InlineTask data-quota-register-page data-subscription-discovery className="pb-nav-room" header={()=>
-  <SideSeat><div data-quota-register-header data-subscription-header data-compact-controls className="flex min-w-0 w-full flex-col gap-in py-in">
+  <SideSeat><div data-quota-register-header data-subscription-header className="flex min-w-0 w-full flex-col gap-in py-in">
    <div className="flex min-w-0 items-center gap-in">
     <GlassCircle aria-label={gui.back} disabled={going!==null} onClick={onBack}><IconBack/></GlassCircle>
     <div className="min-w-0 flex-1"><HeaderTitle>{gui.subscriptions_import}</HeaderTitle></div>

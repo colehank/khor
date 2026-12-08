@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Shared registration form and session-sized icons (2026-12-09)
+
+The icon mismatch is reproduced before fixing: touch session Refresh is26, subscription Refresh is16 because a local compact-controls override changes ctl-glyph. That override is removed entirely; actual SessionImportSidebar glyph rectangles are now the comparison at1200/390/320, rather than treating the local token override as the expected size.
+
+Detected subscriptions and manual Register now render the same PiAccountForm, including provider choice, authentication choice and name. Detected sources prefill those fields; existing accounts keep their identity fields with their existing capability editor. SubscriptionDraft's separate component is deleted and its idempotent Save moves into the account controller. Selection/Back remain write-free, provider changes discard only the inferred default name and keep user-entered names, and changing an authentication route cannot accidentally import the staged source. Existing-account model reauthentication retains its locked machine.
+
+New API was still available but hidden under a generic OpenAI-compatible label. The common provider selector now shows New API in both open and closed states, retains compatibility search terms, and keeps site URL/key, usage and inference behavior. The focused account fixture checks explicit New API search, required URL, query registration and exact provider/base URL. Evidence: caches/tmp/subscription-shared-form-20261209. Full native/provider/RC validation stays deferred.
+
+
 ## Subscription naming and independent actions (2026-12-09)
 
 Discovered, unregistered subscriptions and their draft use the native sub-auto-name default (vendor + subscription); Lab candidates now return the actual vendor shape rather than fabricating plan-bearing names. Existing registered custom names remain intact. The second header row has count, standalone GlassCircle Refresh matching session import, a Search disclosure and an independent Register glass button. Search expands full width on the following measured row, focuses on opening and follows the session-import Escape/close behavior. Save-only registration is retained. Focused1200/390/320 evidence: caches/tmp/subscription-actions-20261209; full native/RC stays deferred.
