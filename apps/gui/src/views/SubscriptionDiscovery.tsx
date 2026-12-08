@@ -1,14 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
-import {importSubscription,type AccountRing,type DeviceRow} from '@/api';
+import {type AccountRing,type DeviceRow} from '@/api';
 import {SideSeat} from '@/components/SideHead';
 import {SideList,type SideRow} from '@/components/SideList';
 import {HeaderTitle} from '@/components/HeaderIdentity';
-import {MachineAvatar} from '@/components/Avatar';
-import {providerKind} from '@/components/SessionFace';
+import {MachineFace,providerKind} from '@/components/SessionFace';
 import {importMachineAway} from '@/components/ImportPicker';
 import {GlassCircle,GlassCapsule,GlassItem} from '@/components/Glass';
 import {RegionState} from '@/components/RegionState';
-import {IconBack,IconDevices,IconPlus,IconReload} from '@/components/icons';
+import {IconBack,IconPlus,IconReload} from '@/components/icons';
 import {PopupButton} from '@/components/ui/popup-button';
 import {SearchField} from '@/components/ui/input';
 import {InlineTask,TaskActions} from '@/components/ui/dialog';
@@ -16,12 +15,12 @@ import {subscriptionMachines,subscriptionKey,useSubscriptionDiscovery,type Disco
 import {gui} from '@/gen/catalog';
 
 /** Discovery is the first account page, inside the existing ListPane viewport. */
-export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,query,onQueryChange,onBack,onManual,onImported}:{
+export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,query,onQueryChange,onBack,onManual,onSelect}:{
  devices:DeviceRow[];accounts:AccountRing[];machine:string;onMachineChange:(machine:string)=>void;
  query:string;onQueryChange:(query:string)=>void;
- onBack:()=>void;onManual:()=>void;onImported:(id:string)=>Promise<void>;
+ onBack:()=>void;onManual:()=>void;onSelect:(row:DiscoveredSubscription)=>Promise<void>;
 }){
- const machines=subscriptionMachines(devices),scoped=machines.filter(device=>!machine||device.id===machine);
+ const machines=subscriptionMachines(devices),scoped=machines.filter(device=>device.id===machine);
  const {rows,pending,failed,refresh,ready}=useSubscriptionDiscovery(scoped);
  const [going,setGoing]=useState<string|null>(null),[error,setError]=useState<string|null>(null);
  const live=useRef(true),committing=useRef(false);
@@ -33,16 +32,14 @@ export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,
  const go=async(row:DiscoveredSubscription)=>{
   if(committing.current||!ready(row.device.id))return;committing.current=true;setGoing(subscriptionKey(row));setError(null);
   try{
-   // Even an existing remote ID goes through import to adopt its document here.
-   const id=await importSubscription(row.device.id,row.provider);
-   if(live.current)await onImported(id);
+   await onSelect(row);
   }catch(reason){if(live.current)setError(String(reason instanceof Error?reason.message:reason));}
   finally{committing.current=false;if(live.current)setGoing(null);}
  };
  const side:SideRow[]=shown.map(row=>({
-  id:subscriptionKey(row),group:machine?'':row.device.id,pinned:false,face:{machine:row.device.face},mark:providerKind(row.provider),
+  id:subscriptionKey(row),group:'',pinned:false,face:{machine:row.device.face},mark:providerKind(row.provider),
   title:name(row),sub:row.device.shown,find:[name(row),row.vendor,row.provider,row.device.shown].join(' '),
-  corners:{top:going===subscriptionKey(row)?gui.subscriptions_importing:row.account?gui.subscriptions_added:gui.import_sessions},
+  corners:{top:row.account?gui.subscriptions_added:gui.import_sessions},
   dim:!ready(row.device.id)||going!==null,menu:[],onOpen:()=>void go(row),
   rowData:{'data-subscription-row':subscriptionKey(row)},
   openData:{'data-subscription-machine':row.device.id,'data-subscription-provider':row.provider,'aria-disabled':!ready(row.device.id)||going!==null},
@@ -51,12 +48,12 @@ export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,
   <RegionState state="error" message={`${device.shown} · ${error}`} onRetry={refresh}/>
  </div>);
  return <InlineTask data-quota-register-page data-subscription-discovery className="pb-nav-room" header={()=>
-  <SideSeat><div data-quota-register-header data-subscription-header className="flex min-w-0 w-full flex-col gap-in py-in">
+  <SideSeat><div data-quota-register-header data-subscription-header data-compact-controls className="flex min-w-0 w-full flex-col gap-in py-in">
    <div className="flex min-w-0 items-center gap-in">
     <GlassCircle aria-label={gui.back} disabled={going!==null} onClick={onBack}><IconBack/></GlassCircle>
     <div className="min-w-0 flex-1"><HeaderTitle>{gui.subscriptions_import}</HeaderTitle></div>
     <div className="min-w-0 max-w-1/2"><PopupButton look="glass" className="max-w-full" label={gui.devices_tab} value={machine} onPick={onMachineChange} disabled={going!==null} mark={{'data-subscription-home':true}}
-     choices={[{value:'',label:gui.sessions_all,preview:<IconDevices/>},...machines.map(device=>({value:device.id,label:device.shown,preview:<MachineAvatar face={device.face} className="size-5"/>,note:importMachineAway(device)?gui.import_status_offline:device.me?gui.machine_here:undefined}))]}/></div>
+     choices={machines.map(device=>({value:device.id,label:device.shown,preview:<MachineFace face={device.face} system={device.vitals?.vitals.system??null} size="tab"/>,note:importMachineAway(device)?gui.import_status_offline:device.me?gui.machine_here:undefined}))}/></div>
    </div>
    <div className="flex min-w-0 items-center gap-in">
     <div className="min-w-0 flex-1"><SearchField data-subscription-search aria-label={gui.subscriptions_search} placeholder={gui.search_open} value={query} onValueChange={onQueryChange}/></div>

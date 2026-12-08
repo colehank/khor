@@ -13,6 +13,8 @@ import { MachineAvatar } from "@/components/Avatar";
 import { managePi, piJob, type PiJob, type PiModel, type PiProvider } from "@/lib/pi-accounts";
 import {AccountUsageSetup} from './AccountUsageSetup';
 import {SubscriptionImport} from './SubscriptionImport';
+import {SubscriptionDraft} from './SubscriptionDraft';
+import type {DiscoveredSubscription} from '@/hooks/use-subscription-discovery';
 import {queryKeySupported,queryNeedsAdmin,subscriptionProvider} from '@/lib/account-capabilities';
 
 const modelCache = new Map<string, PiModel[]>();
@@ -35,7 +37,7 @@ export function PiModelField({ account, value, onChange, enabled = true, disable
   </div>;
 }
 
-export function PiAccountForm({ account, home: initialHome = "", onDone, onCancel, allowUsage=false, hideHome=false, onConnected }: { account?: KhorAgentAccount; home?: string; onDone: (view: KhorAgentView, id: string) => void; onCancel: () => void; allowUsage?:boolean;hideHome?:boolean;onConnected?:(account:KhorAgentAccount)=>void }) {
+export function PiAccountForm({ account, home: initialHome = "", onDone, onCancel, allowUsage=false, hideHome=false, onConnected, onSourceLockChange }: { account?: KhorAgentAccount; home?: string; onDone: (view: KhorAgentView, id: string) => void; onCancel: () => void; allowUsage?:boolean;hideHome?:boolean;onConnected?:(account:KhorAgentAccount)=>void;onSourceLockChange?:(locked:boolean)=>void }) {
   const [providers, setProviders] = useState<PiProvider[]>([]), [machines, setMachines] = useState<DeviceRow[]>([]);
   const [home, setHome] = useState(account?.home ?? initialHome), [providerId, setProviderId] = useState(account?.provider ?? ""), [name, setName] = useState(account?.name ?? "");
   const [base, setBase] = useState(account?.base_url ?? ""), [custom, setCustom] = useState(!!account?.base_url), [method, setMethod] = useState(account?.auth_type ?? "api_key");
@@ -43,6 +45,7 @@ export function PiAccountForm({ account, home: initialHome = "", onDone, onCance
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [responding, setResponding] = useState(false);
   const [ready, setReady] = useState<KhorAgentAccount | undefined>(allowUsage||account?.configured ? account : undefined), [model, setModel] = useState(account?.default_model ?? "");
   const [queryKey,setQueryKey]=useState(''),[usageBusy,setUsageBusy]=useState(false);
+  const [subscription,setSubscription]=useState<DiscoveredSubscription|null>(null);
   const operation = useRef<AbortController | null>(null);
   const target = useRef(account);
   useEffect(()=>{if(!target.current&&initialHome)setHome(initialHome);},[initialHome]);
@@ -62,7 +65,15 @@ export function PiAccountForm({ account, home: initialHome = "", onDone, onCance
   useEffect(() => { if (provider && !methods.some((m) => m.id === method)) setMethod(provider.methods[0]?.id ?? "api_key"); }, [provider, method,allowUsage]);
   const selectProvider = (id: string) => { setProviderId(id); setMethod(providers.find((p) => p.id === id)?.methods[0]?.id ?? "api_key"); setBase(""); setCustom(id === "newapi"); setError(null); };
   const connected=(found:KhorAgentAccount)=>{target.current=found;setReady(found);setModel(found.default_model);setName(found.name);setProviderId(found.provider);setHome(found.home);onConnected?.(found);};
-  const imported=async(id:string)=>{setBusy(true);setError(null);try{const view=await khorAgent('read'),found=view.accounts.find(a=>a.id===id);if(!found)throw new Error(gui.agent_auth_failed);const chosenName=name.trim();connected(found);if(chosenName)setName(chosenName);}catch(reason){setError(said(reason));}finally{setBusy(false);}};
+  const selectSubscription=async(row:DiscoveredSubscription)=>{
+    if(!row.account){setSubscription(row);onSourceLockChange?.(true);return;}
+    setBusy(true);setError(null);
+    try{
+      const view=await khorAgent('read'),found=view.accounts.find(account=>account.id===row.account);
+      if(found)connected(found);else{setSubscription(row);onSourceLockChange?.(true);}
+    }catch(reason){setError(said(reason));}
+    finally{setBusy(false);}
+  };
   const connect = async () => {
     if (!home || !provider || (providerId === "newapi" && !base.trim())) { setError(gui.agent_provider_missing); return; }
     const controller = new AbortController(); operation.current = controller; setBusy(true); setError(null);
@@ -98,6 +109,7 @@ export function PiAccountForm({ account, home: initialHome = "", onDone, onCance
     catch (error) { setError(said(error)); }
     finally { setBusy(false); }
   };
+  if(subscription)return <SubscriptionDraft subscription={subscription} initialName={name} onCancel={()=>{setSubscription(null);onSourceLockChange?.(false);}} onSaved={onDone}/>;
   return <div className="space-y-group" data-pi-account-form>
     {!ready && !busy && <div className="space-y-row">
       {!hideHome&&<div className="space-y-in"><label className="block text-callout text-muted-foreground">{gui.agent_credential_home}</label><ChoiceField label={gui.agent_credential_home} value={machine?.name ?? ""} selected={home} disabled={!!target.current || !!initialHome} options={machines.map((m) => ({ id: m.id, label: m.name, icon: <MachineAvatar face={m.face} className="h-ctl-sm w-ctl-sm shrink-0" /> }))} onPick={setHome} /></div>}
@@ -106,7 +118,7 @@ export function PiAccountForm({ account, home: initialHome = "", onDone, onCance
       <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_account_name}<Input data-account-name value={name} onChange={(e) => setName(e.target.value)} placeholder={provider?.name} /></label>
       {provider&&method!=='existing' && (providerId === "newapi" || custom ? <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_base_url}<Input value={base} onChange={(e) => setBase(e.target.value)} placeholder="https://" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label> : <Button variant="ghost" size="sm" onClick={() => setCustom(true)}>{gui.agent_base_override}</Button>)}
       {method==='query'&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.account_query_key}<Input type="password" data-account-initial-query autoComplete="off" value={queryKey} onChange={e=>setQueryKey(e.target.value)}/>{queryNeedsAdmin(providerId)&&<span className="text-caption text-secondary-foreground">{gui.accounts_needs_admin}</span>}</label>}
-      {provider&&method==='existing'&&<SubscriptionImport devices={machines} registered={[]} machine={home} provider={subscriptionProvider(providerId)??undefined} actions={false} onBusyChange={setUsageBusy} onCancel={onCancel} onImported={id=>void imported(id)}/>}
+      {provider&&method==='existing'&&<SubscriptionImport devices={machines} registered={[]} machine={home} provider={subscriptionProvider(providerId)??undefined} actions={false} onCancel={onCancel} onSelect={row=>void selectSubscription(row)}/>}
       <p className="text-callout text-secondary-foreground">{gui.agent_auth_local}</p>
     </div>}
     {!ready && busy && <div className="space-y-row" aria-busy={state?.status === "running"}>

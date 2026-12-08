@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Save-only subscription import and compact icons (2026-12-09)
+
+The reported premature Added state is a real mutation: selecting an unimported candidate immediately called import_subscription, so Back before the later Save still left an account. Both visible discovery and provider-scoped existing-sign-in now stage that candidate without a write. One shared SubscriptionDraft owns the explicit Save, original idempotent import/adoption and optional exact-ID rename. Back/Close before Save leave registered accounts unchanged; failed Save keeps the draft for retry and committing disables navigation. Already-adopted records open their existing capability editor via a read, preserving their identity and name. A remote discovered ID missing locally is staged until Save rather than assumed adopted. No account is deleted to simulate cancellation.
+
+The machine selector now lists only specific machines, matching session import. Compact pane headers use icon-mark glyphs while retaining the existing mouse/touch target sizes; search, Back, disclosure and group actions follow that same role. Machine identity reuses MachineFace/tab from session import. Public Glisse controls, shared material, SideList identities and measured ScrollArea remain the owners.
+
+Focused App Lab checks cover selection/Back without mutation, refused Save/retry, exact import attempts, added-account read-only reopening, no duplicate IDs or new tabs/overlays, plus manual sign-in and later model/usage configuration. Evidence: caches/tmp/subscription-save-20261209. Source/type and scoped1200/390/320 UI checks are used; full native/provider/RC verification remains deferred by the owner.
+
+
 ## Compact subscription discovery layout (2026-12-09)
 
 The owner requests layout polish. Discovery keeps the back/title/machine identity row; Search and a shared refresh/connect icon group form the second control row. The detected count becomes a caption below those controls, removing the previous full-height text-action row and moving the list upward. Refresh and Connect retain their existing labels/tooltips, native loading/disabled behavior and callbacks; one shared GlassCapsule owns their backing. Search has a concise visible placeholder and retains its descriptive accessible label. SideList rows, machine/provider faces, scrolling and account identity are unchanged.

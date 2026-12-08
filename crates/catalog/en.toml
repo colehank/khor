@@ -1812,6 +1812,7 @@ journal-why-punched = "{0} round(s) of hole punching, none of its candidates ans
 subscriptions-detected = "Detected {0} subscriptions"
 subscriptions-refresh = "Discover subscriptions again"
 subscriptions-added = "Added"
+subscriptions-save-note = "Save to add this subscription to the usage list"
 subscriptions-importing = "Importing subscription"
 account-existing-login = "Use existing sign-in"
 account-query-key = "Usage query key"

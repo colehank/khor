@@ -2,6 +2,8 @@ import {ScrollArea} from '@/components/ScrollArea';
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm } from "@/views/PiAccount";
 import {SubscriptionDiscovery} from "@/views/SubscriptionDiscovery";
+import {SubscriptionDraft} from "@/views/SubscriptionDraft";
+import type {DiscoveredSubscription} from "@/hooks/use-subscription-discovery";
 // 额度: the API accounts a person registered, each as a dial.
 //
 // **One dial is one account, and the account is on one machine.** The
@@ -62,7 +64,7 @@ import { useKept } from "@/lib/kept";
 import { type ListAxis, listAxes, listOptions, sieve } from "@/lib/list-filter";
 import { type RowAction } from "@/components/RowMenu";
 import { sessionMark } from "@/components/BrandIcons";
-import { providerKind } from "@/components/SessionFace";
+import { MachineFace,providerKind } from "@/components/SessionFace";
 import { EditableName } from "@/components/EditableName";
 import { SideList, type SideRow } from "@/components/SideList";
 import { rowWindow } from "@/lib/row-facts";
@@ -73,7 +75,6 @@ import { gui, state } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
-import {MachineAvatar} from "@/components/Avatar";
 import { UsageHalf, fromReading, fromUsage } from "@/views/UsageHalf";
 
 import { QUOTA_AXES, agoOf, groupLabel, markOfCode, money, moneyIn, until, untilBare } from "@/words";
@@ -2003,18 +2004,19 @@ export function RegisterDialog({devices,accounts=[],open,onOpenChange,onRegister
  const [discoveryQuery,setDiscoveryQuery]=useState('');
  const [home,setHome]=useState(account?.home??defaultHome),[setupAccount,setSetupAccount]=useState(account);
  const [locked,setLocked]=useState(!!account);
+ const [subscription,setSubscription]=useState<DiscoveredSubscription|undefined>();
  useEffect(()=>{if(!locked&&!home&&mode==='setup')setHome(defaultHome);},[defaultHome,locked,home,mode]);
- const back=()=>{if(account||!inline)onOpenChange(false);else{setMode('discover');setLocked(false);setSetupAccount(undefined);}};
+ const back=()=>{if(account||!inline)onOpenChange(false);else{setMode('discover');setLocked(false);setSetupAccount(undefined);setSubscription(undefined);}};
  if(inline&&mode==='discover')return <SubscriptionDiscovery devices={devices} accounts={accounts} machine={filterHome??defaultHome} onMachineChange={setFilterHome} query={discoveryQuery} onQueryChange={setDiscoveryQuery}
   onBack={()=>onOpenChange(false)} onManual={()=>{setHome(filterHome||defaultHome);setSetupAccount(undefined);setLocked(false);setMode('setup');}}
-  onImported={async id=>{const view=await khorAgent('read'),found=view.accounts.find(account=>account.id===id);if(!found)throw new Error(gui.agent_auth_failed);setSetupAccount(found);setHome(found.home);setLocked(true);setMode('setup');}}/>;
- const content=<PiAccountForm key={setupAccount?.id??'new'} account={setupAccount} home={home} hideHome allowUsage onConnected={()=>setLocked(true)}
+  onSelect={async row=>{const view=row.account?await khorAgent('read'):null,found=view?.accounts.find(account=>account.id===row.account);setSetupAccount(found);setSubscription(found?undefined:row);setHome(row.device.id);setLocked(true);setMode('setup');}}/>;
+ const content=subscription?<SubscriptionDraft subscription={subscription} onCancel={back} onSaved={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>:<PiAccountForm key={setupAccount?.id??'new'} account={setupAccount} home={home} hideHome allowUsage onSourceLockChange={setLocked} onConnected={()=>setLocked(true)}
    onCancel={back} onDone={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>;
- const header=(busy=false)=><SideSeat><div data-quota-register-header className={`${HEAD_IN_ROW} py-in`}>
+ const header=(busy=false)=><SideSeat><div data-quota-register-header data-compact-controls className={`${HEAD_IN_ROW} py-in`}>
    <GlassCircle aria-label={gui.back} disabled={busy} onClick={back}><IconBack/></GlassCircle>
-   <div className="min-w-0 flex-1"><HeaderTitle>{account?gui.accounts_edit:gui.agent_account_add}</HeaderTitle></div>
+   <div className="min-w-0 flex-1"><HeaderTitle>{subscription?gui.subscriptions_import:account?gui.accounts_edit:gui.agent_account_add}</HeaderTitle></div>
    <PopupButton look="glass" label={gui.agent_credential_home} value={home} onPick={setHome} disabled={busy||locked} mark={{'data-account-home':true}}
-    choices={machines.map(device=>({value:device.id,label:device.name,preview:<MachineAvatar face={device.face} className="size-5"/>}))}/>
+    choices={machines.map(device=>({value:device.id,label:device.name,preview:<MachineFace face={device.face} system={device.vitals?.vitals.system??null} size="tab"/>}))}/>
  </div></SideSeat>;
  if(inline)return <InlineTask data-quota-register-page className="px-group pt-in pb-nav-room" header={({busy})=>header(busy)}>{content}</InlineTask>;
  return <Dialog open={open} onOpenChange={onOpenChange}><TaskOverlay purpose="edit" scrollable data-quota-dialog><DialogHeader><DialogTitle>{gui.agent_account_add}</DialogTitle></DialogHeader>{content}</TaskOverlay></Dialog>;
