@@ -6,10 +6,9 @@ import {HeaderTitle} from '@/components/HeaderIdentity';
 import {MachineAvatar} from '@/components/Avatar';
 import {providerKind} from '@/components/SessionFace';
 import {importMachineAway} from '@/components/ImportPicker';
-import {GlassCircle} from '@/components/Glass';
+import {GlassCircle,GlassCapsule,GlassItem} from '@/components/Glass';
 import {RegionState} from '@/components/RegionState';
-import {IconBack,IconDevices,IconReload} from '@/components/icons';
-import {Button} from '@/components/ui/button';
+import {IconBack,IconDevices,IconPlus,IconReload} from '@/components/icons';
 import {PopupButton} from '@/components/ui/popup-button';
 import {SearchField} from '@/components/ui/input';
 import {InlineTask,TaskActions} from '@/components/ui/dialog';
@@ -60,13 +59,13 @@ export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,
      choices={[{value:'',label:gui.sessions_all,preview:<IconDevices/>},...machines.map(device=>({value:device.id,label:device.shown,preview:<MachineAvatar face={device.face} className="size-5"/>,note:importMachineAway(device)?gui.import_status_offline:device.me?gui.machine_here:undefined}))]}/></div>
    </div>
    <div className="flex min-w-0 items-center gap-in">
-    <div className="min-w-0 flex-1"><SearchField data-subscription-search aria-label={gui.subscriptions_search} placeholder={gui.subscriptions_search} value={query} onValueChange={onQueryChange}/></div>
-    <GlassCircle data-subscription-refresh aria-label={gui.subscriptions_refresh} loading={pending} disabled={going!==null||scoped.length===0} onClick={refresh}><IconReload/></GlassCircle>
+    <div className="min-w-0 flex-1"><SearchField data-subscription-search aria-label={gui.subscriptions_search} placeholder={gui.search_open} value={query} onValueChange={onQueryChange}/></div>
+    <GlassCapsule data-subscription-actions role="group" aria-label={gui.subscriptions_import}>
+     <GlassItem data-subscription-refresh aria-label={gui.subscriptions_refresh} icon={<IconReload/>} loading={pending} disabled={going!==null||scoped.length===0} onClick={refresh}/>
+     <GlassItem data-subscription-manual aria-label={gui.agent_connect} icon={<IconPlus/>} disabled={going!==null||machines.length===0} onClick={onManual}/>
+    </GlassCapsule>
    </div>
-   <div className="flex min-w-0 items-center justify-between gap-in">
-    <span data-subscription-count className="min-w-0 text-callout text-muted-foreground">{pending?gui.import_refreshing:failed.length&&rows.length===0?gui.import_discovery_status:gui.subscriptions_detected(rows.length)}</span>
-    <Button data-subscription-manual variant="glass" size="auto" disabled={going!==null||machines.length===0} onClick={onManual}>{gui.agent_connect}</Button>
-   </div>
+   <p data-subscription-count className="min-w-0 py-xxs text-caption text-muted-foreground">{pending?gui.import_refreshing:failed.length&&rows.length===0?gui.import_discovery_status:gui.subscriptions_detected(rows.length)}</p>
    {error&&<p role="alert" data-subscription-error className="text-callout text-state-failed">{error}</p>}
   </div></SideSeat>}>
   {!pending&&side.length===0&&failed.length>0?<div data-subscription-list>{problems}</div>:<SideList rows={side} loading={pending&&rows.length===0} query="" filtered={!!query} virtual

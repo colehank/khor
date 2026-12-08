@@ -1,5 +1,12 @@
 # State — 2026-12-08
 
+## Compact subscription discovery layout (2026-12-09)
+
+The owner requests layout polish. Discovery keeps the back/title/machine identity row; Search and a shared refresh/connect icon group form the second control row. The detected count becomes a caption below those controls, removing the previous full-height text-action row and moving the list upward. Refresh and Connect retain their existing labels/tooltips, native loading/disabled behavior and callbacks; one shared GlassCapsule owns their backing. Search has a concise visible placeholder and retains its descriptive accessible label. SideList rows, machine/provider faces, scrolling and account identity are unchanged.
+
+Actual1200/390/320 screenshots were inspected, and the scoped subscription-discovery flow plus TypeScript passed. The existing browser check now measures machine/search/group outer height, one shared material and centered group actions. Evidence: caches/tmp/subscription-layout-20261209. This is a focused reversible layout iteration; full native/RC verification remains deferred.
+
+
 ## Discovered subscriptions are the visible entry (2026-12-09)
 
 The owner could not find subscriptions behind the authentication selector and asks for the session-import pattern. Quota ＋ now opens subscription discovery directly in the existing sidebar. Back/title/machine, Search/Refresh and detected-count/Connect-account occupy the measured ScrollArea header. Default is the local host; the machine selector also offers all hosts. Results use the actual SideList machine/provider identity and two-line layout, exact known account names when available, and Added/Import state. A direct row action enters the existing capability editor after the original idempotent subscription-import RPC; it still adopts remote metadata rather than treating a discovered ID as locally present. Connect account is a separate explicit route to the existing form; Back preserves the machine/search filters.
