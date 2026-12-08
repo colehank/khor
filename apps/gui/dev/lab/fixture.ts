@@ -300,7 +300,17 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
     ];
     const claudeCode=options.claudeCode&&i===0;
     const source=claudeCode?providerSample("claude"):sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0&&!claudeCode?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
-  let frames = ids.map((_, i) => sampleWithSettings(i));
+  const runtimeCapability=()=>({kind:'capabilities',capabilities:{protocolVersion:1,khor:{inputDelivery:true,steering:true}}} as Frame);
+  let frames = ids.map((_, i) => [runtimeCapability(),...sampleWithSettings(i)]);
+  type RuntimeInput={token:string;text:string;images?:unknown[];files?:unknown[]};
+  const runtimeQueues=new Map<number,RuntimeInput[]>();
+  let holdRuntime=false;
+  let runtimeOutcome='injected';
+  let clampSettings=false;
+  const inputReceipt=(index:number,token:string,status:string)=>frames[index].push({kind:'control_result',token,operation:'input',data:{status},error:null});
+  const inputSnapshot=(index:number)=>frames[index].push({kind:'control_result',token:'',operation:'input_queue',data:(runtimeQueues.get(index)??[]).map(input=>({token:input.token,text:input.text,attachments:(input.images?.length??0)+(input.files?.length??0)})),error:null});
+  const insertRuntime=(index:number,input:RuntimeInput,status:string)=>{frames[index].push(update('user_message_chunk',text(input.text)));inputReceipt(index,input.token,status);};
+
   const historyStats={turnPages:0,pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
   const makeCanonical = () => canonicalChatFixture({projectTurns:projectFixtureTurns,pageSize:options.pageSize??128,ids: ids.slice(0, 4),
     takeFrames: (id: string) => {
@@ -308,7 +318,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index))
         .map(frame => frame.kind === "note" && frame.at_ms === undefined ? { ...frame, at_ms: Date.now() } : frame);
     },
-    onOpen: (id: string) => {const index = ids.indexOf(id);if (index === 2 && generation[index] === 0) run(index, "claude");},
+    onOpen: (id: string) => {const index = ids.indexOf(id);frames[index].push(runtimeCapability());inputSnapshot(index);if (index === 2 && generation[index] === 0) run(index, "claude");},
   });
   let canonical = makeCanonical();
   const streaming = new Set<number>();
@@ -475,15 +485,19 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   const later = (fn: () => void, ms: number) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms); timers.add(timer);
   };
+  function finishRuntime(index:number,provider?:Provider){
+    frames[index].push({ kind: 'turn', stop: 'EndTurn', at_ms: Date.now() });streaming.delete(index);
+    const next=runtimeQueues.get(index)?.shift();
+    if(next){insertRuntime(index,next,'sent');inputSnapshot(index);run(index,provider);}
+  }
   function run(index: number, provider?: Provider) {
     if (streaming.has(index)) return;
     streaming.add(index); frames[index].push({ kind: "turning" });
     const revision = ++generation[index];
     const publish = (frame: Frame) => { if (generation[index] === revision) frames[index].push(frame); };
     const finish = () => {
-      if (generation[index] !== revision) return;
-      publish({ kind: "turn", stop: "EndTurn", at_ms: Date.now() });
-      streaming.delete(index);
+      if (generation[index] !== revision||holdRuntime) return;
+      finishRuntime(index,provider);
     };
     if (provider) {
       const streamText = index === 2;
@@ -565,6 +579,10 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       if(path==='__ai_preview/poll-state')return pollMode;
       if(path==='__ai_preview/upload-mode'){uploadMode=String(body.mode??'ok');return uploadMode;}
       if(path==='__ai_preview/upload-state')return uploadMode;
+      if(path==='__ai_preview/runtime-hold'){holdRuntime=body.hold===true;return true;}
+      if(path==='__ai_preview/settings-clamp'){clampSettings=body.clamp===true;return true;}
+      if(path==='__ai_preview/runtime-finish'){const index=ids.indexOf(String(body.id));generation[index]++;finishRuntime(index);return true;}
+      if(path==='__ai_preview/input-outcome'){runtimeOutcome=String(body.outcome);return true;}
       if(path==='__ai_preview/says')return structuredClone(sentPrompts);
       if(path==='__ai_preview/control-calls')return structuredClone(controlCalls);
       if(path==='__ai_preview/settings-hold'){
@@ -661,12 +679,17 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "chat_respond":interactionAnswers.push(body);frames[index].push({kind:'elicit_answered',ask:body.ask,response:{action:'accept'}});break;
           case "chat_control":{
             controlCalls.push(structuredClone(body));
-            if(body.operation==='set_option'||body.operation==='set_mode'){
+            if(body.operation==='input_capabilities'){frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:{inputDelivery:true,steering:true},error:null});}
+            else if(body.operation==='input_cancel'||body.operation==='input_edit'){
+              const queue=runtimeQueues.get(index)??[],at=queue.findIndex(input=>input.token===body.payload?.token);
+              if(at>=0){const [input]=queue.splice(at,1);inputReceipt(index,input.token,body.operation==='input_edit'?'editing':'discarded');inputSnapshot(index);}
+              else frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:null,error:'This input is no longer queued'});
+            }else if(body.operation==='set_option'||body.operation==='set_mode'){
               const refused=refuseSetting;
               applySetting(()=>{
                 if(!refused){const payload=body.payload??{};
                   if(body.operation==='set_mode')preferences[index].modes.currentModeId=String(payload.mode);
-                  else applyOption(index,payload.option,payload.value);
+                  else if(!clampSettings)applyOption(index,payload.option,payload.value);
                   frames[index].push({kind:'settings',settings:structuredClone(sessionSettings(index))});
                 }
                 frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:null,error:refused?'setting-refused':null});
@@ -744,6 +767,12 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "chat_answer": later(() => frames[index].push({ kind: "answered", ask: body.ask, option: body.option }, update("agent_message_chunk", text(body.option === "deny" ? "已取消。这次预览没有执行任何系统操作。" : "已确认。此处仅演示确认状态，不执行系统操作。"))), 900); break;
           case "chat_say": {
             sentPrompts.push(structuredClone(body));
+            if(body.delivery){
+              if(body.delivery==='steer'&&runtimeOutcome==='unconfirmed'){inputReceipt(index,body.token,'unconfirmed');break;}
+              if(body.delivery==='steer'&&runtimeOutcome==='injected'&&streaming.has(index)&&!String(body.text).trimStart().startsWith('/'))insertRuntime(index,body,'injected');
+              else {const queue=runtimeQueues.get(index)??[];queue.push(structuredClone(body));runtimeQueues.set(index,queue);inputReceipt(index,body.token,'queued');inputSnapshot(index);}
+              break;
+            }
             const provider = index === 3 && !options.dsh ? "codex"
               : index === 2 || (index === 0 && options.claudeCode) ? "claude" : undefined;
             if (provider && !streaming.has(index)) {
@@ -764,7 +793,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
             run(index, provider);
             break;
           }
-          case "chat_stop": generation[index]++; streaming.delete(index); frames[index].push({ kind: "turn", stop: "Cancelled" }); break;
+          case "chat_stop": generation[index]++; streaming.delete(index);for(const input of runtimeQueues.get(index)??[])inputReceipt(index,input.token,'cancelled');runtimeQueues.delete(index);inputSnapshot(index);frames[index].push({ kind: "turn", stop: "Cancelled" }); break;
           // Explicit no-PIN fixture facts; a failed read never unlocks production.
           case "lock_state": answer = {on: false, has_pin: false, timeout_min: 0, timeouts: [0, 1, 5, 15, 60], pin_min: 6, system_door: false}; break;
           case "quota_board": answer = quota; break;

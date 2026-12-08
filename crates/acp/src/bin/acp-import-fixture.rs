@@ -42,6 +42,19 @@ fn main() {
                 if mode.starts_with("read-") && mode != "read-unsupported" {
                     hello["_meta"] = json!({"sessionRead":{"supported":true}});
                 }
+                if mode.starts_with("steering-") {
+                    hello["agentCapabilities"]["promptCapabilities"] =
+                        json!({"image":true,"embeddedContext":true});
+                    hello["agentInfo"] =
+                        json!({"name":"@agentclientprotocol/codex-acp","version":"2.13.0"});
+                    hello["_meta"] = json!({"steering":{"supported":mode!="steering-unsupported"}});
+                    if mode == "steering-old" {
+                        hello["agentInfo"]["version"] = json!("2.12.0");
+                    }
+                    if mode == "steering-unrecognized" {
+                        hello["agentInfo"]["name"] = json!("unknown-provider");
+                    }
+                }
                 hello
             }
             "_session/read" => {
@@ -115,6 +128,19 @@ fn main() {
                     json!("independent-branch")
                 };
                 configuration(mode, id)
+            }
+            "_session/steering" => {
+                assert_eq!(
+                    request["params"]["_meta"]["steering"]["idleBehavior"],
+                    "promptRequired"
+                );
+                assert_eq!(request["params"]["sessionId"], "owned-session");
+                match mode {
+                    "steering-injected" => json!({"outcome":"injected"}),
+                    "steering-idle" => json!({"outcome":"promptRequired","reason":"noRunningTurn"}),
+                    "steering-unknown" => json!({"outcome":"something-new"}),
+                    _ => panic!("Unadvertised steering must not be requested"),
+                }
             }
             "session/prompt" => json!({"stopReason":"end_turn"}),
             "session/cancel" => continue,

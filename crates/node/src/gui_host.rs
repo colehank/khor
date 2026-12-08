@@ -61,6 +61,8 @@ use khor_catalog::msg;
 use khor_core::{SessionId, State};
 use serde::{Deserialize, Serialize};
 
+use crate::gui_input::InputQueue;
+pub use crate::gui_input::{FollowUp, InputDelivery};
 use crate::host::{Hello, HostFile, Welcome, host_file_path, read_frame, write_frame};
 use crate::live::{LiveKind, Source};
 use crate::session_content::journal::{
@@ -148,6 +150,28 @@ pub enum GuiOp {
     Capture {
         token: [u8; 16],
     },
+    /// Runtime input is explicit and tail-appended for existing wire peers.
+    FollowUp {
+        input: FollowUp,
+        delivery: InputDelivery,
+    },
+}
+
+fn input_result(token: &str, status: &str, error: Option<String>) -> GuiNote {
+    GuiNote::ControlResult {
+        token: token.into(),
+        operation: "input".into(),
+        data: Some(serde_json::json!({"status":status,"error":error}).to_string()),
+        error: None,
+    }
+}
+fn input_snapshot(queue: &InputQueue) -> GuiNote {
+    GuiNote::ControlResult {
+        token: String::new(),
+        operation: "input_queue".into(),
+        data: Some(queue.snapshot().to_string()),
+        error: None,
+    }
 }
 
 pub const CAPTURE_WIRE_BYTES: usize = 20 * 1024;
@@ -1549,11 +1573,40 @@ fn gui_host_main_with_timeouts(
         let handle = Arc::new(handle);
         let mut controlling=false;
         let setting_gate=Arc::new(tokio::sync::Mutex::new(()));
+        let mut input_queue=InputQueue::default();
+        let (input_tx,mut input_rx)=tokio::sync::mpsc::unbounded_channel::<(FollowUp,Result<bool,String>)>();
+        let mut steering_pending=false;
+        let mut steering_cancelled=false;
+        let mut input_tokens=std::collections::HashSet::new();
+        let mut input_protocol=handle.facts().protocol.clone();
+        input_protocol["khor"]=serde_json::json!({"inputDelivery":true,"steering":handle.can_steer()});
         let mut delegated: Option<crate::delegation::HostedTask> = None;
         let mut cancellation_sent: Option<std::time::Instant> = None;
         let mut delegation_tick = tokio::time::interval(std::time::Duration::from_millis(200));
         delegation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut event_burst = 0usize;
+        macro_rules! start_input {
+            ($text:expr,$images:expr,$files:expr,$token:expr)=>{{
+                let (text,images,files,token)=($text,$images,$files,$token);
+                        active_operation = process_control.begin_operation();
+                        if active_operation.is_none() { break Some("ACP process is retiring".into()); }
+                        let turn=match crate::link::fresh_hex() { Ok(turn)=>turn, Err(why)=>break Some(why) };
+                        if let Err(why)=journal.accept(&turn,&text,&images,&files,token.as_deref()) { break Some(why); }
+                        journal_turn=Some(turn);
+                        fanout.send(&GuiNote::Turning);
+                        let _ = run_in_loop.report(&live, State::Busy, Source::Reported);
+                        let handle = handle.clone();
+                        let tx = completion_tx.clone();
+                        let generation = active_operation.clone().unwrap(); let control = process_control.clone();
+                        in_turn = Some(tasks.spawn(async move {
+                            let out = handle
+                                .prompt_with(&text, &images, &files)
+                                .await
+                                .map(|stop| format!("{stop:?}"));
+                            finish_host_operation(&handle, &control, &tx, HostCompletion::Turn { generation, result: out }).await;
+                        }));
+            }};
+        }
         let ending = 'conversation: loop {
             if bootstrap.is_drained() {
                 let key = if let Some(initial) = initial_in_loop {
@@ -1590,6 +1643,10 @@ HostCompletion::Turn { result, .. } => {
                             Err(why)=>(JournalOutcome::Unknown,Some(why.as_str())),
                         };
                         if let Err(why)=journal.finish(&turn,outcome,detail) { break Some(why); }
+                    }
+if !matches!(&result,Ok(stop) if stop=="EndTurn") {
+                        while let Some(input)=input_queue.pop(){fanout.send(&input_result(&input.token,"cancelled",None));}
+                        fanout.send(&input_snapshot(&input_queue));
                     }
 let turn = Some(result);
                     in_turn = None;
@@ -1641,6 +1698,14 @@ HostCompletion::Control { who, token, operation, result, .. } => {
                 if let Some(ending) = deferred_ending.take() { break ending; }
                 continue;
             }
+            if !bootstrap.is_running() && in_turn.is_none() && !controlling && !steering_pending && pending_completion.is_none() && asks.is_empty() && elicits.is_empty() {
+                if let Some(input)=input_queue.pop() {
+                    let token=input.token.clone();
+                    start_input!(input.text,input.images,input.files,Some(input.token));
+                    fanout.send(&input_result(&token,"sent",None));
+                    fanout.send(&input_snapshot(&input_queue));
+                }
+            }
             while let Some(joined) = tasks.try_join_next() {
                 if let Err(why) = joined { break 'conversation Some(format!("ACP request task failed: {why}")); }
             }
@@ -1652,6 +1717,24 @@ HostCompletion::Control { who, token, operation, result, .. } => {
                 // them on some runs and every screen would inherit the
                 // dice.
                 biased;
+                input = input_rx.recv(), if steering_pending => {
+                    if let Some((input,result))=input {
+                        steering_pending=false;
+                        match result {
+                            Ok(true)=>fanout.send(&input_result(&input.token,"injected",None)),
+                            Ok(false) if !steering_cancelled=>{
+                                let token=input.token.clone();
+                                match input_queue.push(input) {
+                                    Ok(())=>fanout.send(&input_result(&token,"queued",None)),
+                                    Err(why)=>fanout.send(&input_result(&token,"failed",Some(why))),
+                                }
+                            }
+                            Ok(false)=>fanout.send(&input_result(&input.token,"cancelled",None)),
+                            Err(why)=>fanout.send(&input_result(&input.token,"unconfirmed",Some(why))),
+                        }
+                        fanout.send(&input_snapshot(&input_queue));
+                    }
+                }
                 progress = completion_rx.recv() => {
                     match progress {
                         Some(HostProgress::BootstrapFenced { result })=> {
@@ -1813,6 +1896,20 @@ match event {
                         }else{fanout.send_to(who,&GuiNote::Refused{why:refused::SETTING_REFUSED.into()});}
                     }
                     Some((who,GuiOp::Control{token,operation,payload}))=>{
+                        if operation=="input_capabilities" {
+                            fanout.send_to(who,&GuiNote::ControlResult{token,operation,data:Some(input_protocol["khor"].to_string()),error:None});continue;
+                        }
+
+                        if matches!(operation.as_str(),"input_cancel"|"input_edit") {
+                            let target=serde_json::from_str::<serde_json::Value>(&payload).ok().and_then(|v|v["token"].as_str().map(str::to_owned));
+                            let removed=target.as_deref().and_then(|target|input_queue.remove(target));
+                            let error=if let Some(input)=removed {
+                                fanout.send(&input_result(&input.token,if operation=="input_edit"{"editing"}else{"discarded"},None));
+                                fanout.send(&input_snapshot(&input_queue));None
+                            }else{Some("This input is no longer queued".into())};
+                            fanout.send_to(who,&GuiNote::ControlResult{token,operation,data:None,error});continue;
+                        }
+
                         if matches!(operation.as_str(), "set_mode" | "set_option") {
                             let request = if token.is_empty() || token.len()>128 || payload.len()>16*1024 {
                                 Err("Invalid setting request".into())
@@ -1854,7 +1951,7 @@ match event {
                         });
                     }
                     Some((who, GuiOp::Delegate { task, message })) => {
-                        if in_turn.is_some() || controlling {
+                        if in_turn.is_some() || controlling || steering_pending {
                             fanout.send_to(who, &GuiNote::Delegated { task, why: Some("ACP session already has a running turn".into()) });
                             continue;
                         }
@@ -1887,15 +1984,35 @@ match event {
                     // refusal, the 忙碌 report and the spawn — three
                     // things that have each been got wrong once already
                     // and must not exist twice.
+                    Some((_,GuiOp::FollowUp{input,delivery}))=>{
+                        let token=input.token.clone();
+                        if let Err(why)=input.validate(){fanout.send(&input_result(&token,"failed",Some(why)));continue;}
+                        if input_tokens.len()>=4096 || !input_tokens.insert(token.clone()) {fanout.send(&input_result(&token,"unconfirmed",Some("Follow-up token already submitted or host receipt budget exhausted".into())));continue;}
+                        if matches!(delivery,InputDelivery::Steer) && handle.can_steer() && in_turn.is_some() && !controlling && !steering_pending && asks.is_empty() && elicits.is_empty() && !input.text.trim_start().starts_with('/') {
+                            steering_pending=true;steering_cancelled=false;
+                            let handle=handle.clone();let tx=input_tx.clone();
+                            tasks.spawn(async move {
+                                let result=tokio::time::timeout(timeouts.control,handle.steer_with(&input.text,&input.images,&input.files)).await
+                                    .unwrap_or_else(|_|Err("Steering receipt timed out; delivery is unconfirmed".into()));
+                                let _=tx.send((input,result));
+                            });
+                        } else {
+                            match input_queue.push(input) {
+                                Ok(())=>fanout.send(&input_result(&token,"queued",None)),
+                                Err(why)=>fanout.send(&input_result(&token,"failed",Some(why))),
+                            }
+                            fanout.send(&input_snapshot(&input_queue));
+                        }
+                    }
                     Some((who, op @ (GuiOp::Say(_) | GuiOp::SayWith { .. }))) => {
                         let (text, images, files, token) = match op {
                             GuiOp::Say(t) => (t, Vec::new(), Vec::new(), None),
                             GuiOp::SayWith { text, images, files, token } => (text, images, files, token),
                             _ => unreachable!("the pattern above admits nothing else"),
                         };
-                        if in_turn.is_some() || controlling {
-                            // One turn at a time; a queue would answer
-                            // "who said what when" wrongly on every face.
+                        if in_turn.is_some() || controlling || steering_pending {
+                            // Ordinary prompts remain exclusive. Explicit
+                            // FollowUp delivery owns the host queue above.
                             // **Said back, though.** Dropping it in
                             // silence let a second face paint a line
                             // that never went anywhere — and then its
@@ -1906,22 +2023,7 @@ match event {
                             );
                             continue;
                         }
-                        active_operation = process_control.begin_operation();
-                        if active_operation.is_none() { break Some("ACP process is retiring".into()); }
-                        let turn=match crate::link::fresh_hex() { Ok(turn)=>turn, Err(why)=>break Some(why) };
-                        if let Err(why)=journal.accept(&turn,&text,&images,&files,token.as_deref()) { break Some(why); }
-                        journal_turn=Some(turn);
-                        let _ = run_in_loop.report(&live, State::Busy, Source::Reported);
-                        let handle = handle.clone();
-                        let tx = completion_tx.clone();
-                        let generation = active_operation.clone().unwrap(); let control = process_control.clone();
-                        in_turn = Some(tasks.spawn(async move {
-                            let out = handle
-                                .prompt_with(&text, &images, &files)
-                                .await
-                                .map(|stop| format!("{stop:?}"));
-                            finish_host_operation(&handle, &control, &tx, HostCompletion::Turn { generation, result: out }).await;
-                        }));
+                        start_input!(text,images,files,token);
                     }
                     Some((_, GuiOp::Answer { ask, option })) => {
                         let Some(seat) = asks.iter().position(|(n, _, _)| *n == ask) else {
@@ -1950,13 +2052,17 @@ match event {
                         }
                     }
                     Some((who, GuiOp::Stop)) => {
+                        steering_cancelled=true;
+                        while let Some(input)=input_queue.pop(){fanout.send(&input_result(&input.token,"cancelled",None));}
+                        fanout.send(&input_snapshot(&input_queue));
+
                         cancel_elicits(&mut elicits,&fanout);
                         // The cancel goes to the agent, not to the task:
                         // aborting the join handle here would leave the
                         // agent still working with nobody reading it.
                         // The turn ends the way every turn ends, through
                         // its own `Turn` note.
-                        if in_turn.is_some() || controlling {
+                        if in_turn.is_some() || controlling || steering_pending {
                             if let Some(operation) = &active_operation {
                                 process_control.cancel_operation(operation, timeouts.cancel);
                                 let _ = handle.cancel();
@@ -2023,7 +2129,8 @@ match event {
                         // of all whether asking for the past means
                         // anything.
                         fanout.send_to(who, &agent_note);
-                        fanout.send_to(who,&GuiNote::Capabilities(handle.facts().protocol.to_string()));
+                        fanout.send_to(who,&GuiNote::Capabilities(input_protocol.to_string()));
+                        if !input_queue.is_empty(){fanout.send_to(who,&input_snapshot(&input_queue));}
                         if has_settings(&settings) {
                             fanout.send_to(who, &GuiNote::Settings(settings_json(&settings)));
                         }

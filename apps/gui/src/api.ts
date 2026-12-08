@@ -1567,10 +1567,12 @@ export const chatSay = (
   images: [string, string][] = [],
   files: [string, string][] = [],
   token?: string,
+  delivery?: "steer"|"queue",
 ) =>
   call<null>("chat_say", {
     id, lease,
     text,
+    ...(delivery?{delivery}:{}),
     ...(images.length ? { images } : {}),
     ...(files.length ? { files } : {}),
     ...(token === undefined ? {} : { token }),
@@ -2379,8 +2381,8 @@ export function chatAttachment(id: string) {
     open: () => owner.open(lease => chatOpen(id, lease)),
     poll: (since: number) => owner.run(lease => chatPoll(id, lease, since)),
     wait: (since: number, ms: number) => owner.run(lease => chatWait(id, lease, since, ms)),
-    say: (text: string, images: [string, string][], files: [string, string][], token?: string) =>
-      owner.run(lease => chatSay(id, lease, text, images, files, token)),
+    say: (text: string, images: [string, string][], files: [string, string][], token?: string, delivery?: "steer"|"queue") =>
+      owner.run(lease => chatSay(id, lease, text, images, files, token, delivery)),
     answer: (ask: number, option: string | null) => owner.run(lease => chatAnswer(id, lease, ask, option)),
     respond: (ask: number, response: unknown) => owner.run(lease => chatRespond(id, lease, ask, response)),
     control: (token: string, operation: string, payload: Record<string, unknown>) =>

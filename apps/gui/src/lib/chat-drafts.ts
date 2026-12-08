@@ -7,6 +7,7 @@ export type ChatDraft = {
   session: string;
   token: string;
   text: string;
+  delivery?: "steer"|"queue";
   full: string;
   images: readonly [string, string][];
   documents: readonly [string, string][];
@@ -14,7 +15,7 @@ export type ChatDraft = {
 };
 export type RecoverableChatDraft = {
   draft: ChatDraft;
-  reason: 'cancelled' | 'failed' | 'unconfirmed';
+  reason: 'cancelled' | 'failed' | 'unconfirmed' | 'queued';
 };
 
 const owners = new Map<string, ChatDraftOwner>();
@@ -77,6 +78,11 @@ export function rememberChatDraft(draft: ChatDraft): ChatDraft | null {
   return copy;
 }
 
+/** A transport failure cannot prove whether a runtime input was inserted. */
+export function runtimeChatDraftPending(session:string,token:string|null|undefined,owner:ChatDraftOwner|null):boolean {
+  return !!token&&!!owner&&owners.get(session)===owner&&!!pending.get(session)?.get(token)?.delivery;
+}
+
 function clearReceiptTimer(owner: ChatDraftOwner, token: string): void {
   const waiting = timers.get(owner);
   const timer = waiting?.get(token);
@@ -99,11 +105,18 @@ export function completeChatDraft(session: string, token: string, owner: ChatDra
   if (reader && pending.get(session)?.get(token)?.reader !== reader) return;
   removePending(session, token, owner);
   const before = recoverableChatDrafts(session);
-  const after = before.filter(entry => !(entry.draft.token === token && entry.reason === 'unconfirmed'));
+  const after = before.filter(entry => !(entry.draft.token === token && (entry.reason === 'unconfirmed' || entry.reason === 'queued')));
   if (after.length !== before.length) {
     if (after.length) saved.set(session, after); else saved.delete(session);
     changed();
   }
+}
+
+/** Host admission retains the payload for editing; it is not a sent message. */
+export function queuedChatDraft(session:string,token:string,owner:ChatDraftOwner|null):void {
+  if(!owner||owners.get(session)!==owner)return;
+  const draft=pending.get(session)?.get(token);if(!draft)return;
+  clearReceiptTimer(owner,token);save(draft,'queued');
 }
 
 function save(draft: ChatDraft, reason: RecoverableChatDraft['reason']): void {

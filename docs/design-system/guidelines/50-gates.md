@@ -1013,3 +1013,9 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 
 2026-12-08 最新：既有 `settings-layout` 验证设置复用主侧栏、更多高亮、根页无多余返回、窄屏层级、快捷键保存／舍弃、分类切换确认及搜索 Escape；`destination-segments` helper 同时验证品牌选中墨和 SDK 原有镜片。迭代仍只调用定向 helper，不运行完整矩阵。
+
+## ACP v1 运行中输入（2026-12-08）
+
+`CHECK_OUT=<私有证据目录> ACP_RUNNING_BASE=<本地 App Lab> npm run acp-running` 使用正式 App 和显式 `data=fixture`，检查宽屏及390/320触屏下的运行中配置与完整回执、立即追加、斜杠命令排队、编辑／取消、切换页面保留、正常结束后发送、未知回执不重试、待批输入与旧宿主降级。它不启动真实智能体、不接管会话、不自起构建，也不进入快速迭代的全量测试。
+
+`chat-drafts` 同时验证排队草稿的内容、附件、窗口所有者和回执归属；Rust 的 ACP configuration、GUI runtime-input wire 与 core chat::io_tests 验证真实协议、宿主和传输。原生 native_io 参数同源转发，原生编译／平台矩阵另验。

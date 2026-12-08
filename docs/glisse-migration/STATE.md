@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## ACP v1 runtime input (2026-12-08 latest)
+
+Default protocol remains v1. The approved runtime-input scope now includes safe capability/version-qualified steering, a token-correlated core/host compatibility probe, host-owned end-of-turn queue with edit/cancel, preserved unknown drafts and independent runtime configuration receipts. The composer shows Send with new input, its adjacent Glisse delivery menu, Stop without a draft, and retains an input beneath pending interactions. Slash commands and pending-approval input queue without implicitly resolving a question. Both native and HTTP paths forward delivery.
+
+The maintained `acp-running` App fixture check passes at 1200/390/320, with coarse touch on narrow screens; 18 draft-owner cases and direct types pass. Scoped private backend run 48010647721 / source f58e72ebad45becc9c4dd245e781b4c53eaf02c7 passes actual host/core wire, queue/settings and sliced transport. Final protocol run 48012235153 / source c8ee5af544f5ebdd070f475dd96aebb5201b76c2 passes metadata, content capability and steering compatibility checks. Private evidence: caches/tmp/acp-runtime-config-review-20261208. A separate broader 64 MiB long-load fixture still fails before its first checkpoint and remains explicitly unclaimed; full native/Safari/provider checks remain batch acceptance. No real agent prompt, main merge/release, installed host restart or new forwarding. Detailed contract and remaining ACP work: [ACP interaction review](ACP-INTERACTION-REVIEW.md), [agent integration state](../agent-integration/STATE.md).
+
 ## 菜单按压锚点稳定（2026-12-08 最新）
 
 负责人指出会话＋有抖动，筛选没有。实际逐帧记录确认窄屏＋走AppMenu的SDK弹性按钮，本次指针按压轨迹放大约10%；筛选和宽屏＋则走ActionMenu的普通组内按钮。定位器读取变形后的按钮边界，造成菜单打开期间横移约2.2px、纵移约1.9px；菜单卡片本身都已是短淡入，并不是两套卡片动效。

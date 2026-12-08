@@ -2,7 +2,7 @@
 export type SessionConfigValue={value:string;name:string;description?:string|null};
 export type SessionConfigGroup={group:string;name:string;options:SessionConfigValue[]};
 export type SessionConfigOption={id:string;name:string;description?:string|null;category?:string|null;type:string;currentValue?:string|boolean;options?:(SessionConfigValue|SessionConfigGroup)[]};
-export type AgentProtocol={agentInfo?:{name:string;title?:string;version?:string};capabilities?:{sessionCapabilities?:Record<string,unknown>;auth?:{logout?:unknown}};authMethods?:{id:string;name:string;type?:string;description?:string}[]};
+export type AgentProtocol={khor?:{inputDelivery?:boolean;steering?:boolean};_meta?:Record<string,unknown>;agentInfo?:{name:string;title?:string;version?:string};capabilities?:{sessionCapabilities?:Record<string,unknown>;auth?:{logout?:unknown}};authMethods?:{id:string;name:string;type?:string;description?:string}[]};
 
 /** Protocol suffixes describe the connection, not the agent's identity.
  * The original registration remains the launch/routing identifier. */

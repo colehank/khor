@@ -753,6 +753,22 @@ pub fn submit_say_with_token(
     files: Vec<(String, String)>,
     token: Option<String>,
 ) -> Result<crate::command_queue::Pending<()>, String> {
+    submit_input(root, id, lease, text, images, files, token, None)
+}
+
+pub fn submit_input(
+    root: &Path,
+    id: &str,
+    lease: &str,
+    text: String,
+    images: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+    token: Option<String>,
+    delivery: Option<khor_node::gui_host::InputDelivery>,
+) -> Result<crate::command_queue::Pending<()>, String> {
+    if delivery.is_some() && token.is_none() {
+        return Err("Follow-up requires a send token".into());
+    }
     validate_send_token(token.as_deref())?;
     let chat = chat_of(root, id, lease)?;
     let mut sends = chat.sends.lock().unwrap();
@@ -768,10 +784,11 @@ pub fn submit_say_with_token(
     chat.turns.submit(move || {
         let result = preceding_controls
             .wait()
-            .and_then(|_| send_turn(&job.chat, text, images, files, &job.sending));
+            .and_then(|_| send_turn(&job.chat, text, images, files, &job.sending, delivery));
         if let Err(why) = &result {
             failed_send(&job.chat, &job.sending, why);
-        } else if let Some(token) = &job.sending.token
+        } else if delivery.is_none()
+            && let Some(token) = &job.sending.token
             && job.sending.claim_receipt()
         {
             job.chat
@@ -794,12 +811,24 @@ fn send_turn(
     images: Vec<(String, String)>,
     files: Vec<(String, String)>,
     sending: &Sending,
+    delivery: Option<khor_node::gui_host::InputDelivery>,
 ) -> Result<(), String> {
-    let op = GuiOp::SayWith {
-        text,
-        images,
-        files,
-        token: sending.token.clone(),
+    let op = match delivery {
+        Some(delivery) => GuiOp::FollowUp {
+            input: khor_node::gui_host::FollowUp {
+                text,
+                images,
+                files,
+                token: sending.token.clone().ok_or("Missing follow-up token")?,
+            },
+            delivery,
+        },
+        None => GuiOp::SayWith {
+            text,
+            images,
+            files,
+            token: sending.token.clone(),
+        },
     };
     let mut sent = write_op_guarded(
         &chat.conn,
@@ -1000,7 +1029,15 @@ pub fn submit_control(
                 || token.len() > 128
                 || !matches!(
                     operation.as_str(),
-                    "close" | "delete" | "authenticate" | "logout" | "set_mode" | "set_option"
+                    "close"
+                        | "delete"
+                        | "authenticate"
+                        | "logout"
+                        | "set_mode"
+                        | "set_option"
+                        | "input_cancel"
+                        | "input_edit"
+                        | "input_capabilities"
                 )
             {
                 return Err("Invalid session operation".into());

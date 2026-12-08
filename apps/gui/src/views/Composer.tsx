@@ -61,6 +61,7 @@ export function Composer({
   attachments,
   attachmentPreview,
   confirmation,
+  inputDuringConfirmation = false,
   floating,
 }: {
   lead?: ReactNode;
@@ -71,6 +72,7 @@ export function Composer({
   attachments?: ReactNode;
   attachmentPreview?: ReactNode;
   confirmation?: ReactNode;
+  inputDuringConfirmation?: boolean;
   floating?: ReactNode;
 }) {
   const cap = useRef<HTMLDivElement>(null);
@@ -119,14 +121,14 @@ export function Composer({
       className={cn("relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
         stacked ? "flex-col items-stretch" : "items-end")}
     >
-      {!confirmation && attachmentPreview}
+      {(!confirmation || inputDuringConfirmation) && attachmentPreview}
       {stacked ? <>
-        <div className={confirmation ? "hidden" : "flex min-w-0 flex-col gap-xxs"}>
+        {confirmation && <ScrollArea data-chat-turn-progress="confirmation"
+          viewportClassName="overscroll-contain px-in" className="min-h-0 max-h-[min(40dvh,var(--chat-box))]">{confirmation}</ScrollArea>}
+        <div className={confirmation && !inputDuringConfirmation ? "hidden" : "flex min-w-0 flex-col gap-xxs"}>
           {attachments}
           {children}
         </div>
-        {confirmation && <ScrollArea data-chat-turn-progress="confirmation"
-          viewportClassName="overscroll-contain px-in" className="min-h-0 max-h-[min(40dvh,var(--chat-box))]">{confirmation}</ScrollArea>}
         <div data-composer-actions className="flex min-w-0 items-center gap-xxs">
           {lead}
           <span className="min-w-0 flex-1"/>

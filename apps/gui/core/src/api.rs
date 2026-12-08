@@ -841,7 +841,14 @@ pub fn answer(
                 Some(serde_json::Value::String(token)) => Some(token.clone()),
                 _ => return Err("token must be a string or null".into()),
             };
-            let pending = crate::chat::submit_say_with_token(
+            let delivery = match args.get("delivery") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => Some(
+                    serde_json::from_value::<khor_node::gui_host::InputDelivery>(value.clone())
+                        .map_err(|_| "Invalid input delivery")?,
+                ),
+            };
+            let pending = crate::chat::submit_input(
                 root,
                 &id,
                 &arg("lease")?,
@@ -849,6 +856,7 @@ pub fn answer(
                 images,
                 files,
                 token,
+                delivery,
             )?;
             std::thread::spawn(move || {
                 let _ = pending.wait();

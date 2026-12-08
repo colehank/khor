@@ -36,6 +36,7 @@
     "day": "node scripts/check-day.mjs",
     "fast": "node scripts/check-fast.mjs",
     "acp": "node scripts/check-acp.mjs",
+    "acp-running": "node scripts/check-acp-running.mjs",
     "palette": "node scripts/check-palette.mjs",
     "tabs": "node scripts/check-tabs.mjs",
     "smoke": "node scripts/smoke.mjs",

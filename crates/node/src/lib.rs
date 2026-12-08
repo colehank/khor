@@ -58,6 +58,7 @@ pub mod file_resource;
 pub mod files;
 pub mod git;
 pub mod gui_host;
+mod gui_input;
 pub mod hardware;
 pub mod history;
 pub(crate) mod hop;

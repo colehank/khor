@@ -48,6 +48,7 @@ enum Request {
         images: Vec<(String, String)>,
         files: Vec<(String, String)>,
         token: Option<String>,
+        delivery: Option<khor_node::gui_host::InputDelivery>,
     },
     Key {
         id: String,
@@ -136,6 +137,13 @@ fn parse<R: Runtime>(invoke: &Invoke<R>, name: &'static str) -> Result<Request, 
             let files = argument::<R, Option<Vec<(String, String)>>>(invoke, name, "files")?
                 .unwrap_or_default();
             let token: Option<String> = argument(invoke, name, "token")?;
+            let delivery: Option<khor_node::gui_host::InputDelivery> =
+                argument(invoke, name, "delivery")?;
+            if delivery.is_some() && token.is_none() {
+                return Err(InvokeError::from(
+                    "Follow-up requires a send token".to_owned(),
+                ));
+            }
             chat::validate_send_token(token.as_deref()).map_err(InvokeError::from)?;
             return Ok(Request::Say {
                 id,
@@ -144,6 +152,7 @@ fn parse<R: Runtime>(invoke: &Invoke<R>, name: &'static str) -> Result<Request, 
                 images,
                 files,
                 token,
+                delivery,
             });
         }
         "term_key" => {
@@ -242,9 +251,10 @@ fn submit<R: Runtime>(invoke: Invoke<R>, request: Request) {
             images,
             files,
             token,
+            delivery,
         } => reply(
             invoke,
-            chat::submit_say_with_token(&root, &id, &lease, text, images, files, token),
+            chat::submit_input(&root, &id, &lease, text, images, files, token, delivery),
         ),
         Request::Key { id, lease, keys } => reply(
             invoke,
@@ -384,7 +394,11 @@ mod tests {
             images: Option<Vec<(String, String)>>,
             files: Option<Vec<(String, String)>>,
             token: Option<String>,
+            delivery: Option<khor_node::gui_host::InputDelivery>,
         ) -> Result<bool, String> {
+            if delivery.is_some() && token.is_none() {
+                return Err("Follow-up requires a send token".into());
+            }
             khor_gui_core::chat::validate_send_token(token.as_deref())?;
             Ok(true)
         }
@@ -498,6 +512,14 @@ mod tests {
             (
                 "chat_say",
                 json!({"id":"fixture","lease":"fixture-lease","text":"hi","token":"draft-1"}),
+            ),
+            (
+                "chat_say",
+                json!({"id":"fixture","lease":"fixture-lease","text":"hi","token":"draft-runtime","delivery":"steer"}),
+            ),
+            (
+                "chat_say",
+                json!({"id":"fixture","lease":"fixture-lease","text":"hi","token":"draft-queue","delivery":"queue"}),
             ),
             (
                 "term_key",

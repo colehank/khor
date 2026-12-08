@@ -19,7 +19,7 @@ import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
 import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
 import { listenNativeDragDrop } from "@/lib/native-events";
-import { awaitChatDraftReceipt, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
+import { awaitChatDraftReceipt, runtimeChatDraftPending, queuedChatDraft, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
 import {sessionDrafts, syncSessionDrafts, useSessionDraft} from '@/hooks/use-session-draft';
 import {useUpdateBlocker} from '@/lib/update-readiness';
 import {unifiedSession,AcpHeader,SessionAdd,AcpReadonlyPermission,AcpReadonlyModel} from "@/views/SessionPreferences";
@@ -61,6 +61,7 @@ import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type Ad
 import { SessionStatusLine } from "@/components/ai-elements/SessionStatusLine";
 import { imeKey } from "@/lib/ime";
 import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
+import {FollowUpDelivery} from "@/components/FollowUpDelivery";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommandUpdate, matchingAgentCommands, type AgentCommand} from '@/lib/agent-commands';
 
@@ -729,6 +730,13 @@ export function ChatView({
   const settings=still?settingsIn({kind:'settings',settings:configuration?.settings}):controlSettings;
   const measuredModel=useRef<string|null>(null);
   const [protocol,setProtocol]=useState<AgentProtocol|null>(null);
+  const [inputDelivery,setInputDelivery]=useState<'steer'|'queue'>('steer');
+  const [queuedInputs,setQueuedInputs]=useState<{token:string;text:string;attachments:number}[]>([]);
+  const inputCapabilityToken=useRef<string|null>(null);
+  const [inputSupport,setInputSupport]=useState(false);
+  const runtimeInput=inputSupport&&protocol?.khor?.inputDelivery===true;
+  const immediateInput=runtimeInput&&protocol?.khor?.steering===true;
+
   const [interactions,setInteractions]=useState<{ask:number;request:InteractionRequest}[]>([]);
   const [notice,setNotice]=useState<{title:string;message?:string;severity?:string}|null>(null);
   const settingReceipt=useRef<(token:string,error:string|null)=>void>(()=>{});
@@ -1099,12 +1107,35 @@ export function ChatView({
               syncSessionDrafts();
             }
             if (frame.kind === "send_cancelled" || frame.kind === "unsent") {
+              if((frame.kind==='unsent'||frame.reconnect)&&runtimeChatDraftPending(id,frame.token,draftOwner)){
+                awaitChatDraftReceipt(id,frame.token!,draftOwner!,0);continue;
+              }
               const phase = frame.kind === "send_cancelled" ? "cancelled" : "failed";
               const draft = settleChatDraft(id, frame.token, phase, draftOwner, receiptReader);
               const token = draft?.token ?? frame.token;
               if (token) sessionDrafts.failed(token, phase, !!draft);
               if (draft) recovered.set(draft.token, draft);
             }
+          }
+          for(const frame of batch.frames){
+            if(frame.kind!=='control_result'||!draftOwner)continue;
+            if(frame.operation==='input_queue'&&Array.isArray(frame.data))for(const item of frame.data){
+              if(item&&typeof item.token==='string')queuedChatDraft(id,item.token,draftOwner);
+            }
+            if(frame.operation!=='input'||!frame.data||typeof frame.data!=='object')continue;
+            const status=(frame.data as {status?:string}).status;
+            if(status==='queued')queuedChatDraft(id,frame.token,draftOwner);
+            if(status==='injected'||status==='sent'||status==='discarded'){
+              completeChatDraft(id,frame.token,draftOwner);sessionDrafts.committed(frame.token);syncSessionDrafts();
+            }
+            if(status==='editing'||status==='cancelled'||status==='failed'){
+              const draft=settleChatDraft(id,frame.token,status==='failed'?'failed':'cancelled',draftOwner);
+              if(draft){
+                sessionDrafts.failed(frame.token,status==='failed'?'failed':'cancelled',true);
+                if(status==='editing'&&!inactive)addDraftNow.current(draft);
+              }
+            }
+            if(status==='unconfirmed')awaitChatDraftReceipt(id,frame.token,draftOwner,0);
           }
           if (batch.lost || retired) unconfirmedChatDrafts(id, draftOwner, inactive ? {reader: reading} : undefined);
           if (inactive) return;
@@ -1209,7 +1240,16 @@ export function ChatView({
               if(f.kind==='elicit')setInteractions(now=>now.some(v=>v.ask===f.ask)?now:[...now,{ask:f.ask,request:f.request as InteractionRequest}]);
               if(f.kind==='elicit_answered')setInteractions(now=>now.filter(v=>v.ask!==f.ask));
               if(f.kind==='gone'){setInteractions([]);setNotice(null);}
-              if(f.kind==='control_result'){if(f.operation==='set_mode'||f.operation==='set_option')settingReceipt.current(f.token,f.error);else setControlError(f.error);}
+              if(f.kind==='control_result'){
+                if(f.operation==='set_mode'||f.operation==='set_option')settingReceipt.current(f.token,f.error);
+                else if(f.operation==='input_capabilities'){if(f.token===inputCapabilityToken.current)setInputSupport(!f.error&&(f.data as {inputDelivery?:boolean}|null)?.inputDelivery===true);}
+                else if(f.operation==='input_queue'&&Array.isArray(f.data))setQueuedInputs(f.data);
+                else if(f.operation==='input'){
+                  const status=f.data as {status?:string;error?:string}|null;
+                  if(status?.error)setControlError(status.status==='unconfirmed'?'未能确认追加消息是否送达，已保留草稿':'未能加入发送队列，已保留草稿');
+                  if(status?.status==='sent'||status?.status==='injected')refreshHistory=true;
+                }else setControlError(f.error);
+              }
               if(f.kind==='note'){
                 const u=(f.update as {update?:{sessionUpdate?:string;title?:string;description?:string;severity?:string}})?.update;
                 if(u?.sessionUpdate==='notice')setNotice({title:u.title??'',message:u.description,severity:u.severity});
@@ -1261,6 +1301,7 @@ export function ChatView({
     // An unreachable host is an over conversation, not an error of this
     // pane's own: the host holds the agent, so no host means no one to
     // talk to (`gui_host` — the host file's pids are one process).
+    setProtocol(null);setInputSupport(false);inputCapabilityToken.current=null;setQueuedInputs([]);
     setGone(false);
     setOpenWhy(null);
     setOpenedAt(Date.now());
@@ -1278,6 +1319,10 @@ export function ChatView({
             setSending(null);
           }
         }
+        const inputToken=crypto.randomUUID();inputCapabilityToken.current=inputToken;
+        // An old core rejects this operation before it can silently ignore
+        // chat_say.delivery. Do not offer runtime sends without its receipt.
+        void attachment.control(inputToken,'input_capabilities',{}).catch(()=>{});
         capture();
         tick();
       })
@@ -1428,6 +1473,7 @@ export function ChatView({
   const canConfirm = !still && !gone;
   const pendingAsks = useMemo(() => paint.live.filter(item => item.who === "ask" && item.answer === null), [paint.live]);
   const awaitingConfirmation = canConfirm && (pendingAsks.length > 0 || interactions.length > 0);
+  const delivery=(immediateInput&&inputDelivery==='steer'&&!awaitingConfirmation&&!text.trimStart().startsWith('/'))?'steer':'queue';
 
   /** A paste: the files on the clipboard go along with the line. */
   const takePaste = (e: React.ClipboardEvent) => {
@@ -1521,7 +1567,7 @@ export function ChatView({
           name: o.name,
           note: o.description ?? null,
           on: o.currentValue === true,
-          onToggle: () => settingRequest.request({key:o.id,value:o.currentValue!==true,name:o.name,run:token=>requestOption(token,o.id,o.currentValue!==true)}),
+          onToggle: () => settingRequest.request({correlated:settings?.correlatedSettings,key:o.id,value:o.currentValue!==true,name:o.name,run:token=>requestOption(token,o.id,o.currentValue!==true)}),
         }
       : {
           kind: "values",
@@ -1536,7 +1582,7 @@ export function ChatView({
             note: v.value.description ?? null,
             heading: v.heading,
           })),
-          onPick: (v) => settingRequest.request({key:o.id,value:v,name:o.name,run:token=>requestOption(token,o.id,v)}),
+          onPick: (v) => settingRequest.request({correlated:settings?.correlatedSettings,key:o.id,value:v,name:o.name,run:token=>requestOption(token,o.id,v)}),
         },
   );
   /** Who is answering, for the capsule's who seat. */
@@ -1578,19 +1624,20 @@ export function ChatView({
   const modeSeat = currentPermission && (legacyModes || configMode || modeSaid(currentPermission.id)) ? (
     <ModeSeat current={currentPermission.id} word={currentPermission.name} currentNote={currentPermission.note} disabled={settingsLocked}
       choices={advertisedModes.map(m=>permissionChoice(m.id))}
-      onPick={configMode?.onPick ?? (legacyModes ? v=>settingRequest.request({key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)}) : undefined)}/>
+      onPick={configMode?.onPick ?? (legacyModes ? v=>settingRequest.request({correlated:settings?.correlatedSettings,key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)}) : undefined)}/>
   ) : null;
 
   const issueDraft = (draft: ChatDraft) => {
-    withChat(view => view.id === draft.session ? view.say(draft.full, [...draft.images], [...draft.documents], draft.token) : Promise.reject(new Error("draft belongs to another session"))).catch(() => {
+    withChat(view => view.id === draft.session ? view.say(draft.full, [...draft.images], [...draft.documents], draft.token, draft.delivery) : Promise.reject(new Error("draft belongs to another session"))).catch(() => {
       awaitChatDraftReceipt(draft.session, draft.token, draft.owner);
-      if (mounted.current && currentSession.current === draft.session && reader.current === draft.reader && lastSay.current?.token === draft.token) setInTurn(false);
+      if (mounted.current && currentSession.current === draft.session && reader.current === draft.reader && lastSay.current?.token === draft.token && !draft.delivery) setInTurn(false);
     });
   };
   const hasComposerContent=!!text.trim()||files.items.length>0||docs.length>0;
-  const canSend=hasComposerContent&&!inTurn&&!gone&&!awaitingConfirmation&&files.ready&&facts!==null&&!facts.needsLogin;
+  const canSend=hasComposerContent&&!still&&!gone&&(!inTurn&&!awaitingConfirmation||runtimeInput)&&files.ready&&facts!==null&&!facts.needsLogin;
   const say = async () => {
     const line = text.trim();
+    const followUp=inTurn||awaitingConfirmation;
     if (!canSend||sendingDraft.current) return false;
     sendingDraft.current=true;setControlError(null);
     const reading=reader.current;
@@ -1607,18 +1654,21 @@ export function ChatView({
     const placed = prepared.filter(file => file.path !== null);
     const full = withAttachments(line, placed.map(file => file.path as string));
     const images = facts?.images ? placed.flatMap(file => file.inline ? [file.inline] : []) : [];
-    const draft = rememberChatDraft({owner, reader: reader.current, session: id, token, text, full, images, documents: docs, attachments: prepared});
+    const draft = rememberChatDraft({owner, reader: reader.current, session: id, token, text, full, images, documents: docs, attachments: prepared, ...(followUp?{delivery}:{})});
     if (!draft) {sessionDrafts.failed(token);return false;}
     if (placed.length > 0 && box.current) raiseKeyboard(box.current);
     composer.current = {session: id, text: sessionDrafts.get(`gui:${id}`),
       documents: composer.current.documents.filter(document=>!docs.includes(document)),
       attachments: composer.current.attachments.filter(item=>!prepared.some(sent=>sent.key===item.key))};
-    setInTurn(true);
+    if(!followUp)setInTurn(true);
     for(const item of prepared)files.remove(item.key);
     setDocs(current=>current.filter(document=>!docs.includes(document)));
+    if(!followUp){
     setPaint(previous => ({...previous, live: boundedLive([...previous.live, {who: "user", text: full, token: draft.token, atMs: Date.now()}])}));
     sent.current = line;
     lastSay.current = draft;
+    }
+    else awaitChatDraftReceipt(id,draft.token,owner,60000);
     setUnsent(null);
     issueDraft(draft);
     return true;
@@ -2202,10 +2252,10 @@ export function ChatView({
         }}</VirtualRows>
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
-        {savedDrafts.map(({draft, reason}) => (
+        {savedDrafts.filter(item=>item.reason!=="queued").map(({draft, reason}) => (
           <div key={draft.token} data-chat-cancelled-draft={draft.token} data-reason={reason} className="flex min-w-0 flex-wrap items-center gap-in py-in text-callout">
             <div className="min-w-0 flex-1">
-              <p className="text-muted-foreground">{reason === "unconfirmed" ? gui.chat_send_unconfirmed : reason === "failed" ? gui.notice_say_failed_short(home ?? machine ?? gui.machine_here) : gui.chat_cancelled_draft}</p>
+              <p className="text-muted-foreground">{reason === "unconfirmed" ? gui.chat_send_unconfirmed : reason === "failed" ? gui.notice_say_failed_short(home ?? machine ?? gui.machine_here) : draft.delivery ? "未发送的草稿" : gui.chat_cancelled_draft}</p>
               <p className="truncate">{(draft.text || [...draft.attachments.map(file => file.name), ...draft.documents.map(([name]) => name)].join(" · ")).slice(0, 160)}</p>
             </div>
             {reason !== "unconfirmed" && <Button size="sm" data-chat-draft-add onClick={() => addDraft(draft)}>{gui.chat_add_draft}</Button>}
@@ -2237,6 +2287,13 @@ export function ChatView({
         {/* Keep the same reading measure and centre as the transcript, with
             the glass padding outside its left and right text edges. */}
         <div ref={composerColumn} data-composer-column className="mx-auto w-full text-read">
+        {queuedInputs.length>0&&<div data-chat-input-queue className="mb-in grid gap-in text-callout">
+          {queuedInputs.map(input=><div key={input.token} data-queued-input={input.token} className="flex min-w-0 items-center gap-in">
+            <div className="min-w-0 flex-1"><span className="text-muted-foreground">本轮结束后发送</span><p className="truncate">{input.text||`${input.attachments} 个附件`}</p></div>
+            {savedDrafts.some(item=>item.reason==='queued'&&item.draft.token===input.token)&&<Button size="sm" onClick={()=>control('input_edit',{token:input.token})}>编辑</Button>}
+            <Button size="sm" onClick={()=>control('input_cancel',{token:input.token})}>取消</Button>
+          </div>)}
+        </div>}
         {/* **The conversation's own context, above the box it fills.**
             Placed here and not in the header because it is consulted
             *before typing* — the decision it feeds is "keep going or
@@ -2307,9 +2364,10 @@ export function ChatView({
               />
             )}
             <Composer stacked
+              inputDuringConfirmation={runtimeInput}
               floating={returnToBottom}
               attachmentPreview={<ComposerAttachments key={id} items={files.items} documents={docs}
-                onAdd={canAttach&&!awaitingConfirmation&&!files.busy ? attachmentPanel.show : undefined}
+                onAdd={canAttach&&!files.busy ? attachmentPanel.show : undefined}
                 onRemoveDocument={index=>setDocs(now=>now.filter((_, i)=>i!==index))}
                 onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}}
                 onRetry={key=>{files.retry(key);setControlError(null);}}
@@ -2327,21 +2385,20 @@ export function ChatView({
                   embedded onAnswer={response => withChat(view => view.respond(ask,response))}/>)}
               </> : null}
               lead={<>
-                <SessionAdd open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()} onAttach={canAttach&&!awaitingConfirmation&&!files.busy ? attachmentPanel.show : undefined}/>
+                <SessionAdd open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()} onAttach={canAttach&&!files.busy ? attachmentPanel.show : undefined}/>
                 {modeSeat}
               </>}
               trail={
                 <>
                   {unifiedSession && <AcpHeader {...sessionPreferences} composer/>}
                   {!unifiedSession && <WhoSeat who={who} tip={!coarse} />}
-                  {/* Send only while there is something to send and the
-                      agent can take it; during a turn the interrupt
-                      stands in its seat. At rest with an empty box,
-                      neither: the mode is the capsule's last thing. */}
-                  {!inTurn && !awaitingConfirmation && hasComposerContent && (
+                  {/* Runtime input uses negotiated delivery. Without a
+                      draft, the running turn retains its Stop control. */}
+                  {(inTurn||awaitingConfirmation)&&runtimeInput&&hasComposerContent&&<FollowUpDelivery value={delivery} immediate={immediateInput&&!awaitingConfirmation&&!text.trimStart().startsWith('/')} onChange={setInputDelivery}/>}
+                  {(!inTurn&&!awaitingConfirmation||runtimeInput) && hasComposerContent && (
                     <SendSeat onSend={say} disabled={!canSend} busy={files.busy} keepFocus={files.items.length > 0} />
                   )}
-                  {inTurn && (
+                  {inTurn && (!hasComposerContent||!runtimeInput) && (
                     <StopSeat
                       tip={!coarse}
                       onStop={() => {
@@ -2366,8 +2423,7 @@ export function ChatView({
             {/* The box is never closed while the conversation is alive.
                 It used to be `disabled` for the length of a turn, which
                 threw away the one thing there is to do while waiting:
-                write the next line. What a running turn takes away is
-                the *sending*. */}
+                write the next line. Runtime delivery is negotiated independently of ordinary prompts. */}
             <Textarea
               ref={box}
               data-chat-input

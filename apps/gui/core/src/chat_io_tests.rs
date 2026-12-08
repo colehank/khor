@@ -275,6 +275,46 @@ fn send_tokens_are_optional_bounded_and_never_encoded_on_the_host_wire() {
 }
 
 #[test]
+fn runtime_delivery_requires_an_explicit_token_and_waits_for_host_insertion_receipts() {
+    use khor_node::gui_host::InputDelivery;
+    let mut attached = Attached::new();
+    assert!(
+        submit_input(
+            Path::new("."),
+            &attached.id,
+            &attached.lease,
+            "follow-up".into(),
+            vec![],
+            vec![],
+            None,
+            Some(InputDelivery::Steer)
+        )
+        .is_err()
+    );
+    for delivery in [InputDelivery::Steer, InputDelivery::Queue] {
+        let pending = submit_input(
+            Path::new("."),
+            &attached.id,
+            &attached.lease,
+            "follow-up".into(),
+            vec![("image/png".into(), "eA==".into())],
+            vec![],
+            Some("follow-up-token".into()),
+            Some(delivery),
+        )
+        .unwrap();
+        assert!(
+            matches!(read_frame::<GuiOp>(&mut attached.peer).unwrap(),GuiOp::FollowUp{input,..} if input.text=="follow-up" && input.token=="follow-up-token" && input.images.len()==1)
+        );
+        pending.wait().unwrap();
+        assert!(
+            attached.chat.frames.lock().unwrap().held.is_empty(),
+            "writing to the host is not an insertion receipt"
+        );
+    }
+}
+
+#[test]
 fn capture_tokens_are_view_specific_and_an_old_lease_cannot_capture_the_replacement() {
     let mut attached = Attached::new();
     let b = begin_view(Path::new("."), &attached.id).unwrap();
