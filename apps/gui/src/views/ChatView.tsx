@@ -638,6 +638,7 @@ export function ChatView({
   category = null,
   machine = null,
   home = null,
+  cwd = null,
   onReading,
   readOnlyDetail,
   reportedConfiguration,
@@ -652,6 +653,7 @@ export function ChatView({
   /** The machine this conversation runs on, by the name a person reads
       (`SessionRow::home`) — what a file's caption says it is on. */
   home?: string | null;
+  cwd?: string | null;
   /** The far machine this conversation lives on — `null` for one held
       here. What a long wait names. */
   machine?: string | null;
@@ -1694,7 +1696,12 @@ export function ChatView({
   const commandMenuId=useId();
   const commandCompletion = useAgentCommandCompletion({scope: id,
     commands: commands?.session === id ? commands.list : [], text, onChange: setText, input: box,
-    enabled: !awaitingConfirmation || runtimeInput});
+    enabled: !awaitingConfirmation || runtimeInput,
+    references: canAttach && !files.busy && !attachmentPanel.open ? {machine: machine ?? '', root: cwd ?? '', from: machine,
+      shown: home ?? machine ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
+        for (const child of replaced) {const key = pendingKeyFor(child); if (key) files.remove(key);}
+        files.addSources([entry]);
+      }} : undefined});
   const menu = commandCompletion.choices;
   const complete = (name: string) => {
     commandCompletion.choose(name);
@@ -2345,7 +2352,7 @@ export function ChatView({
                 them. Absolute so opening it does not push the
                 conversation up — a list that moves the text you are
                 reading is worse than no list. */}
-            <AgentCommandMenu id={commandMenuId} commands={menu} pick={pick} onPick={complete} />
+            <AgentCommandMenu id={commandMenuId} commands={menu} files={commandCompletion.files} pick={pick} onPick={complete} />
             {/* ＋'s picker: any file, into the same path a paste takes. */}
             {canAttach && (
               <input
@@ -2430,8 +2437,8 @@ export function ChatView({
               role="combobox"
               aria-autocomplete="list"
               aria-haspopup="listbox"
-              aria-controls={menu.length?commandMenuId:undefined}
-              aria-expanded={menu.length>0}
+              aria-controls={commandCompletion.open?commandMenuId:undefined}
+              aria-expanded={commandCompletion.open}
               aria-activedescendant={menu.length?`${commandMenuId}-${Math.min(pick,menu.length-1)}`:undefined}
               onPaste={takePaste}
               rows={1}
@@ -2447,6 +2454,8 @@ export function ChatView({
                 setPick(0);
               }}
               onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
+              onFocus={commandCompletion.focus}
+              onBlur={commandCompletion.blur}
               onKeyDown={(e) => {
                 // Composition first, and before every branch below: mid-
                 // 组词 the Enter that picks a candidate is the IME's, and
@@ -2455,6 +2464,9 @@ export function ChatView({
                 // 229, because WebKit hands the input method's keys over
                 // with 229 while `isComposing` is still false (`lib/ime`).
                 if (imeKey(e)) return;
+                if (commandCompletion.open && e.key === 'Escape') {
+                  e.preventDefault(); commandCompletion.dismiss(); return;
+                }
                 if (menu.length > 0) {
                   // While the menu is open the keys belong to it: Enter
                   // chooses rather than sends, because a half-typed
@@ -2468,11 +2480,6 @@ export function ChatView({
                   if (e.key === "Enter" || e.key === "Tab") {
                     e.preventDefault();
                     complete(menu[Math.min(pick, menu.length - 1)].name);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    commandCompletion.dismiss();
                     return;
                   }
                 }

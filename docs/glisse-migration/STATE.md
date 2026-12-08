@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Explicit @ file-context fallback (2026-12-08)
+
+The owner approves a Khor file fallback when an agent has no integrated native reference operation. Editable ACP and Khor composers now use one completion/selection owner for commands, published skills and explicit file choices. The menu identifies its source as “文件 · Khor”; it starts on the session's execution machine and `sessionCwd`, or that target's home when unknown. Relative/absolute/home/Windows/quoted-space paths work. Only a selected row becomes a draft attachment reference; unselected `@browser` stays ordinary text. Duplicate files and selected parent/child overlap are removed. The current adapter-native tool/app mention interface remains unavailable; file choices do not claim to provide it.
+
+Directory metadata is debounced150ms, reused per parent, bounded to8 cached parents/50 visible results and fenced by session/machine/directory. No content search, recursive directory scan or copy occurs when selecting. Focus/blur and Escape do not alter the draft. Actual-App checks pass1200/390/320 and the scoped MachineChat checks pass for a remote fixture target, including an abandoned old-machine home request, failed/late listings and ordinary attachment sending without copies. Pure cases and direct types pass. Screenshots inspected. Evidence: `caches/tmp/acp-file-references-20261208`. No new provider calls, native rebuild, installed-host restart, relay change, main merge or release; the previously recorded broader Stop/long-load and full native acceptance limitations remain.
+
 ## Published skill completion and real adapter acceptance (2026-12-08)
 
 Shared ChatView/MachineChat completion now preserves the official Codex adapter's `$skill` names. `/` only lists slash commands; `$` matches the active word at the caret, including within prose. Choosing only edits that word, keeps surrounding text and restores the caret after commit. Escape preserves the draft and later editing reopens candidates. Production contains no provider skill catalog or guessed `@` file fallback. Official ACP adapters remain the primary GUI path; native TUI is retained. Native tool/app mention discovery needs a supported adapter contract; no Happy/native backend migration is included.

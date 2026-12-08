@@ -50,6 +50,7 @@ import { ConsoleResult } from "@/views/Console";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommands} from '@/lib/agent-commands';
 import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
+import {sessionCwd} from '@/lib/session-cwd';
 import { useHidden } from "@/hooks/use-hidden";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
@@ -203,9 +204,17 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const commandMenuId=useId();
   const [pick, setPick] = useState(0);
   const commands = agentCommands((agent?.data as {commands?: unknown} | null)?.commands);
-  const commandCompletion = useAgentCommandCompletion({scope: id, commands, text: draft, onChange: setDraft, input: box});
+  const commandCompletion = useAgentCommandCompletion({scope: id, commands, text: draft, onChange: setDraft, input: box,
+    enabled: active && !hidden,
+    references: agent?.config && !attachments.busy && !sending && !attachmentPanel.open ? {
+      machine: agent.config.home, root: sessionCwd(sessions.find(row=>row.id===id)) ?? '', from: attachmentMachine,
+      shown: home?.shown ?? home?.name ?? '会话所在机器', selected: attachmentSources, onChoose: (entry, replaced) => {
+        for (const child of replaced) {const key = pendingKeyFor(child); if (key) attachments.remove(key);}
+        attachments.addSources([entry]);
+      },
+    } : undefined});
   const choices = commandCompletion.choices;
-  const pickerOpen = choices.length > 0;
+  const pickerOpen = commandCompletion.open;
   const choose = (name: string) => {
     commandCompletion.choose(name); setPick(0);
   };
@@ -311,7 +320,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <ConversationComposer readingViewport={scroller}>
       <div className="flex-none px-row pt-in pb-in">
       <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
-        <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
+        <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose} />
         <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
@@ -350,7 +359,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           role="combobox"
           aria-autocomplete="list"
           aria-haspopup="listbox"
-          aria-controls={choices.length?commandMenuId:undefined}
+          aria-controls={pickerOpen?commandMenuId:undefined}
           aria-activedescendant={choices.length?`${commandMenuId}-${Math.min(pick,choices.length-1)}`:undefined}
           aria-expanded={pickerOpen}
           // The same word the agent conversation's capsule wears: one
@@ -371,6 +380,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             setPick(0);
           }}
           onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
+          onFocus={commandCompletion.focus}
+          onBlur={commandCompletion.blur}
           onKeyDown={(e) => {
             if (imeKey(e)) return;
             if (pickerOpen && choices.length > 0) {

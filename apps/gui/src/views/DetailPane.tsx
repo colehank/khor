@@ -27,6 +27,7 @@ import { RecoveryActions } from "@/views/RecoveryActions";
 import type { TerminalRecoveryOwner } from "@/views/TerminalPane";
 import {ConversationAccessProvider,ConversationState} from '@/components/ConversationAccess';
 import {ConversationComposer} from '@/components/ConversationComposer';
+import {sessionCwd} from '@/lib/session-cwd';
 
 function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: SessionReading }) {
   const viewport=useRef<HTMLDivElement|null>(null);
@@ -671,6 +672,7 @@ export function DetailPane({
           category={row.category}
           machine={row.source ? row.home : null}
           home={row.home}
+          cwd={sessionCwd(row)}
           // 失败 is a host that is over (`State::Failed`): nothing to attach
           // to, and the conversation opens as ended (UX-4).
           ended={row.word === "failed"}

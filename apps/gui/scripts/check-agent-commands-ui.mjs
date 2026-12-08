@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {chromium} from 'playwright-core';
+import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 // Exercises the production App against explicitly isolated ACP announcements.
 const base=new URL(process.env.ACP_RUNNING_BASE??'http://127.0.0.1:25000');
@@ -43,7 +44,7 @@ for(const width of [1200,390,320]){
   await input.evaluate(el=>el.setSelectionRange(5,5));await input.press('ArrowRight');await page.locator('[data-slash-item="$build"]').click();
   assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10,'unchanged completion still restores the caret');
   await input.fill('$bu');await menu.waitFor();await input.press('Escape');assert.equal(await input.inputValue(),'$bu');await menu.waitFor({state:'detached'});
-  await input.fill('@browser');assert.equal(await menu.count(),0,'unannounced app/tool references do not become files');
+  await input.fill('@browser');assert.equal(await input.inputValue(),'@browser','unselected references remain literal text');
   await input.fill('$bu');await menu.waitFor();assert.equal(await menu.getByRole('option').count(),1,'editing reopens a dismissed query');
   // The live Codex review entry can be mounted to an intentionally read-only
   // imported snapshot. Exercise the shared sender on a writable fixture.
@@ -57,10 +58,13 @@ for(const width of [1200,390,320]){
    return response;
   };});
   await input.fill('$build 检查构建');await page.locator('[data-chat-send]:not([inert]):not([inert] *)').click();await until(()=>page.evaluate(()=>window.__commandSends.some(say=>say.ok&&say.body.text==='$build 检查构建')),'skill invocation reaches the actual send route');
+  await page.goto(scene('claude'));await input.waitFor();
+  const referenceSession=(await api('sessions',{by:'recent'})).find(row=>row.id==='gui/ai-elements-review');assert(referenceSession);
+  const referenceProof=await fileReferenceChecks(page,input,{machine:referenceSession.source?referenceSession.home:'',root:referenceSession.doing?.cwd||referenceSession.place||'',screenshot:`${out}/file-references-${width}.png`});
   await page.goto(scene('plan'));await input.waitFor();const pending=page.locator('[data-chat-turn-progress="confirmation"]');await pending.waitFor();const question=await pending.innerText();
   await input.fill('/');await menu.waitFor();await page.locator('[data-slash-item="compact"]').click();assert.equal(await pending.innerText(),question);assert.deepEqual(await api('__ai_preview/answers'),[]);
   await page.screenshot({path:`${out}/pending-commands-${width}.png`});assert.deepEqual(errors,[]);
-  results.push({width,ok:true,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement','$ skills preserve invocation','inline caret replacement','Escape preserves draft','no unannounced @ fallback',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
+  results.push({width,ok:true,referenceProof,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement','$ skills preserve invocation','inline caret replacement','Escape preserves draft','explicit @ file fallback','quoted paths and folder deduplication','bounded listing reuse and stale replies','listing failure and literal @ text',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
  }catch(error){await page.screenshot({path:`${out}/failed-${width}.png`});results.push({width,ok:false,error:String(error),errors});console.error(String(error));}
  await context.close();
 }

@@ -5,6 +5,7 @@ import {join,basename} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright-core';
+import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 const gui=fileURLToPath(new URL('..',import.meta.url));
 const fixture=mkdtempSync(join(gui,'.khor-conversations-check-'));
@@ -43,6 +44,7 @@ try {
   const account={id:config.account,name:'Fixture account',home,home_name:'fixture',provider:'anthropic',default_model:config.model,configured:true,base_url:null,auth_type:'api_key'};
   const accounts=[account,{...account,id:'billing-only',name:'Organization billing',configured:false},{...account,id:'other-home',name:'Other machine account',home:'d'.repeat(64)}];
   let commands=[{name:'session',description:'Conversation statistics'},{name:'compact',description:'Compact context',input:{hint:'optional instructions'}}];
+  let holdListing=false,releaseListing;
   const devices=[{id:home,name:'fixture',shown:'Fixture',me:true,sponsor:null,hosts:true,pinned:false,paused:false,vitals:null,seat:{left:0,top:0},roads:[]}];
   devices.push({...devices[0],id:'d'.repeat(64),name:'other-fixture',shown:'Other machine',me:false},{...devices[0],id:'e'.repeat(64),name:'phone',shown:'Phone',me:false,hosts:false});
   const record=(id,line,agent=false)=>({id,at_ms:Date.now(),text:null,from:'fixture',from_me:true,to:[],files:null,note:null,unknown:null,retracted:false,
@@ -61,7 +63,10 @@ try {
    else if(cmd==='devices')result=devices;
    else if(cmd==='agents')result=[{name:'fixture-acp'}];
    else if(cmd==='launch_presets')result=[];
-   else if(cmd==='ls')result={path:'/fixture',entries:[],truncated:false};
+   else if(cmd==='ls'){
+    if(holdListing){holdListing=false;await new Promise(resolve=>{releaseListing=resolve;});}
+    result={path:'/fixture',entries:[],truncated:false};
+   }
    else if(cmd==='machine_log')result={messages:histories.get(args.id)??[],broken:0};
    else if(cmd==='khor_agent') {
     const {action,payload}=args;result={config,accounts,run:null,data:{conversation:{home},commands}};
@@ -96,10 +101,20 @@ try {
    assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10);
    assert(!calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'),'completion must not send');
    await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();await input.press('Escape');assert.equal(await input.inputValue(),'$bu');await page.locator('[data-slash-menu]').waitFor({state:'detached'});
-   await input.fill('@browser');assert.equal(await page.locator('[data-slash-menu]').count(),0);
+   await input.fill('@browser');assert.equal(await input.inputValue(),'@browser');
    await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();
    await input.fill('$build 检查构建');await input.press('Enter');await page.locator('[data-khor-agent-turn=task-a]').waitFor();
    assert(calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'&&c.args.payload.text==='$build 检查构建'),'skill invocation is sent unchanged');
+   holdListing=true;const oldListing=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/ls');
+   await input.fill('@src/');const abandonedListing=await oldListing;
+   config.home='d'.repeat(64);await page.evaluate(B=>window.showChat(B),B);await input.waitFor();await input.fill('@src/');
+   await page.locator('[data-file-reference-menu] [role=status]').filter({hasText:'没有匹配'}).waitFor();
+   const lateResponse=page.waitForResponse(response=>response.request()===abandonedListing);releaseListing();await lateResponse;
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   assert(!calls.some(c=>c.cmd==='ls'&&c.args.machine===home&&c.args.path==='/fixture/src'),'an abandoned home lookup must not start another request or enter the new machine cache');
+   await input.fill('');
+   assert.equal(await page.locator('[data-composer-attachment-count]').count(),0,'a different session starts without the previous draft files');
+   await fileReferenceChecks(page,input,{machine:config.home,root:'',screenshot:join(out,`${name}-remote-file-references.png`)});
    await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
    results.push({engine:name,commandCompletion:true,passed:true});await browser.close();browser=null;continue;
   }
@@ -237,6 +252,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor command completion: advertised prefixes, inline caret, dismissal, no autosend and unchanged invocation passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}
