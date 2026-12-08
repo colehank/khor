@@ -41,9 +41,9 @@ export function AccountUsageSetup({account,onAccount,onBusy}:{account:KhorAgentA
   </div>
   {!sub&&supports&&<>
    {!editing?<div className="flex flex-wrap gap-in"><Button size="sm" variant="secondary" data-account-usage-edit disabled={loading||busy} onClick={()=>setEditing(true)}>{missingQuery?gui.account_query_connect:gui.accounts_edit}</Button>
-    {account.configured&&missingQuery&&canReuseModelKey(provider)&&<Button size="sm" variant="ghost" disabled={busy||loading} data-account-reuse onClick={()=>void save(true)}>{gui.account_reuse_key}</Button>}</div>:<div className="space-y-row" data-account-query-form>
+    {account.configured&&missingQuery&&canReuseModelKey(provider)&&account.auth_type==='api_key'&&<Button size="sm" variant="ghost" disabled={busy||loading} data-account-reuse onClick={()=>void save(true)}>{gui.account_reuse_key}</Button>}</div>:<div className="space-y-row" data-account-query-form>
     {provider==='newapi'&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.accounts_address}<Input value={base} onChange={e=>setBase(e.target.value)} placeholder="https://"/></label>}
-    <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.account_query_key}<Input type="password" autoComplete="off" value={key} data-account-query-key onChange={e=>setKey(e.target.value)} placeholder={gui.accounts_key_keep}/></label>
+    <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.account_api_key}<Input type="password" autoComplete="off" value={key} data-account-query-key onChange={e=>setKey(e.target.value)} placeholder={gui.accounts_key_keep}/></label>
     {queryNeedsAdmin(provider)&&<p className="text-caption text-secondary-foreground">{gui.accounts_needs_admin}</p>}
     <details className="space-y-row"><summary className="text-callout text-secondary-foreground">{gui.advanced}</summary>
      {['claude','openai','openrouter'].includes(provider)&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.accounts_budget}<Input inputMode="decimal" value={budget} onChange={e=>setBudget(e.target.value)} placeholder={gui.accounts_budget_hint}/></label>}

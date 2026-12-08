@@ -11,10 +11,11 @@ import { PopupButton } from "@/components/ui/popup-button";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MachineAvatar } from "@/components/Avatar";
 import { managePi, piJob, type PiJob, type PiModel, type PiProvider } from "@/lib/pi-accounts";
+import {Checkbox} from "@/components/ui/checkbox";
 import {AccountUsageSetup} from './AccountUsageSetup';
 import {SubscriptionImport} from './SubscriptionImport';
 import type {DiscoveredSubscription} from '@/hooks/use-subscription-discovery';
-import {queryKeySupported,queryNeedsAdmin,subscriptionProvider} from '@/lib/account-capabilities';
+import {canReuseModelKey,queryKeySupported,queryNeedsAdmin,subscriptionProvider} from '@/lib/account-capabilities';
 
 const modelCache = new Map<string, PiModel[]>();
 export function PiModelField({ account, value, onChange, enabled = true, disabled = false, label = gui.agent_model_session }: { account: KhorAgentAccount | undefined; value: string; onChange: (value: string) => void; enabled?: boolean; disabled?: boolean; label?: string }) {
@@ -37,128 +38,154 @@ export function PiModelField({ account, value, onChange, enabled = true, disable
 }
 
 export function PiAccountForm({ account, subscription:initialSubscription, home: initialHome = "", onDone, onCancel, allowUsage=false, hideHome=false, onConnected, onSourceLockChange }: { account?: KhorAgentAccount; subscription?:DiscoveredSubscription; home?: string; onDone: (view: KhorAgentView, id: string) => void; onCancel: () => void; allowUsage?:boolean;hideHome?:boolean;onConnected?:(account:KhorAgentAccount)=>void;onSourceLockChange?:(locked:boolean)=>void }) {
-  const [providers, setProviders] = useState<PiProvider[]>([]), [machines, setMachines] = useState<DeviceRow[]>([]);
-  const [home, setHome] = useState(account?.home ?? initialSubscription?.device.id ?? initialHome), [providerId, setProviderId] = useState(account?.provider ?? ""), [name, setName] = useState(account?.name ?? (initialSubscription?msg.sub_auto_name(initialSubscription.vendor):""));
-  const [base, setBase] = useState(account?.base_url ?? ""), [custom, setCustom] = useState(!!account?.base_url), [method, setMethod] = useState(initialSubscription?"existing":account?.auth_type ?? "api_key");
-  const [state, setState] = useState<PiJob | null>(null), [job, setJob] = useState(""), [answer, setAnswer] = useState("");
-  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [responding, setResponding] = useState(false);
-  const [ready, setReady] = useState<KhorAgentAccount | undefined>(allowUsage||account?.configured ? account : undefined), [model, setModel] = useState(account?.default_model ?? "");
-  const [queryKey,setQueryKey]=useState(''),[usageBusy,setUsageBusy]=useState(false);
+  const [providers,setProviders]=useState<PiProvider[]>([]),[machines,setMachines]=useState<DeviceRow[]>([]);
+  const [home,setHome]=useState(account?.home??initialSubscription?.device.id??initialHome),[providerId,setProviderId]=useState(account?.provider??"");
+  const [name,setName]=useState(account?.name??(initialSubscription?msg.sub_auto_name(initialSubscription.vendor):""));
+  const [base,setBase]=useState(account?.base_url??""),[custom,setCustom]=useState(!!account?.base_url),[method,setMethod]=useState(account?.auth_type??"api_key");
+  const [wantModel,setWantModel]=useState(!initialSubscription),[wantUsage,setWantUsage]=useState(!!initialSubscription),[reuseKey,setReuseKey]=useState(true);
+  const [usageSource,setUsageSource]=useState<'key'|'existing'>(initialSubscription?'existing':'key');
   const [subscription,setSubscription]=useState<DiscoveredSubscription|null>(initialSubscription??null);
-  const operation = useRef<AbortController | null>(null);
-  const target = useRef(account),savingSubscription=useRef(false),alive=useRef(true);
+  const [queryKey,setQueryKey]=useState(''),[usageBusy,setUsageBusy]=useState(false);
+  const [ready,setReady]=useState<KhorAgentAccount|undefined>(allowUsage||account?.configured?account:undefined),[model,setModel]=useState(account?.default_model??'');
+  const [state,setState]=useState<PiJob|null>(null),[job,setJob]=useState(''),[answer,setAnswer]=useState('');
+  const [error,setError]=useState<string|null>(null),[busy,setBusy]=useState(false),[responding,setResponding]=useState(false);
+  const operation=useRef<AbortController|null>(null),target=useRef(account),credentialReady=useRef(!!account?.configured),submitting=useRef(false),alive=useRef(true);
   useEffect(()=>{if(!target.current&&initialHome)setHome(initialHome);},[initialHome]);
-  useEffect(() => {
-    let live = true;alive.current=true;
-    void Promise.all([khorAgent("catalog"), fetchDevices()]).then(([catalog, devices]) => {
-      if (!live) return;
-      const choices=(catalog.data as PiProvider[]).filter((p) => p.chat && p.methods.length);setProviders(choices);
-      if(initialSubscription)setProviderId(choices.find(provider=>subscriptionProvider(provider.id)===initialSubscription.provider)?.id??"");
-      const computers = devices.filter((d) => d.hosts && d.sponsor === null); setMachines(computers);
-      setHome((old) => old || computers.find((d) => d.me)?.id || computers[0]?.id || "");
-    }, (error) => { if (live) setError(said(error)); });
-    return () => { live = false;alive.current=false;operation.current?.abort(); };
-  }, []);
-  useEffect(() => { setAnswer(""); }, [state?.ask]);
-  const provider = providers.find((p) => p.id === providerId), machine = machines.find((d) => d.id === home);
-  const providerName=provider?.id==="newapi"?gui.accounts_provider_newapi:provider?.name??"";
+  useEffect(()=>{
+    let live=true;alive.current=true;
+    void Promise.all([khorAgent('catalog'),fetchDevices()]).then(([catalog,devices])=>{
+      if(!live)return;const choices=(catalog.data as PiProvider[]).filter(provider=>provider.chat&&provider.methods.length);setProviders(choices);
+      if(initialSubscription)setProviderId(choices.find(provider=>subscriptionProvider(provider.id)===initialSubscription.provider)?.id??'');
+      const computers=devices.filter(device=>device.hosts&&device.sponsor===null);setMachines(computers);setHome(old=>old||computers.find(device=>device.me)?.id||computers[0]?.id||'');
+    },reason=>{if(live)setError(said(reason));});
+    return()=>{live=false;alive.current=false;operation.current?.abort();};
+  },[]);
+  useEffect(()=>setAnswer(''),[state?.ask]);
+  const provider=providers.find(provider=>provider.id===providerId),machine=machines.find(device=>device.id===home);
+  const providerName=provider?.id==='newapi'?gui.accounts_provider_newapi:provider?.name??'';
+  const methods=provider?.methods??[],nativeProvider=subscriptionProvider(providerId);
+  const supportsQuery=queryKeySupported(providerId),supportsUsage=supportsQuery||!!nativeProvider;
+  const native=allowUsage&&wantUsage&&usageSource==='existing';
+  const reuse=allowUsage&&wantUsage&&!native&&wantModel&&method==='api_key'&&canReuseModelKey(providerId)&&reuseKey;
   const clearSubscription=()=>{if(subscription){setSubscription(null);if(!target.current)onSourceLockChange?.(false);}};
-  const methods=provider?[...provider.methods,...(allowUsage&&(!target.current||subscription)&&subscriptionProvider(provider.id)?[{id:'existing',label:gui.account_existing_login}]:[]),...(allowUsage&&!target.current&&queryKeySupported(provider.id)?[{id:'query',label:gui.account_query_key}]:[])]:[];
-  useEffect(() => { if (provider && !methods.some((m) => m.id === method)) setMethod(provider.methods[0]?.id ?? "api_key"); }, [provider, method,allowUsage]);
-  const selectProvider = (id: string) => { if(id===providerId)return;if(subscription&&name===msg.sub_auto_name(subscription.vendor))setName("");clearSubscription();setProviderId(id); setMethod(providers.find((p) => p.id === id)?.methods[0]?.id ?? "api_key"); setBase(""); setCustom(id === "newapi"); setError(null); };
-  const connected=(found:KhorAgentAccount)=>{target.current=found;setReady(found);setModel(found.default_model);setName(found.name);setProviderId(found.provider);setHome(found.home);onConnected?.(found);};
-  const selectSubscription=async(row:DiscoveredSubscription)=>{
-    if(!row.account){setSubscription(row);if(!name.trim())setName(msg.sub_auto_name(row.vendor));onSourceLockChange?.(true);return;}
-    setBusy(true);setError(null);
+  useEffect(()=>{if(provider&&!methods.some(item=>item.id===method))setMethod(provider.methods[0]?.id??'api_key');},[provider,method]);
+  const selectProvider=(id:string)=>{
+    if(id===providerId)return;if(subscription&&name===msg.sub_auto_name(subscription.vendor))setName('');clearSubscription();
+    setProviderId(id);setMethod(providers.find(provider=>provider.id===id)?.methods[0]?.id??'api_key');setBase('');setCustom(id==='newapi');
+    setWantModel(true);setWantUsage(allowUsage&&canReuseModelKey(id));setUsageSource(queryKeySupported(id)?'key':'existing');setReuseKey(true);setQueryKey('');setError(null);
+  };
+  // A second capability may fail after login has committed. Retain that ID
+  // and credential state so retry resumes rather than creating a new account.
+  const remember=(found:KhorAgentAccount)=>{target.current=found;credentialReady.current=found.configured;onConnected?.(found);};
+  const connected=(found:KhorAgentAccount)=>{remember(found);setReady(found);setModel(found.default_model);setName(found.name);setProviderId(found.provider);setHome(found.home);};
+  const selectSubscription=(row:DiscoveredSubscription)=>{setSubscription(row);if(!name.trim())setName(msg.sub_auto_name(row.vendor));onSourceLockChange?.(true);};
+  const connect=async()=>{
+    if(submitting.current)return;
+    if(!home||!provider){setError(gui.agent_provider_missing);return;}
+    if(!wantModel&&!wantUsage){setError(gui.account_choose_capability);return;}
+    if(providerId==='newapi'&&!base.trim()){setError(msg.account_needs_address);return;}
+    if(native&&!subscription)return;
+    if(wantUsage&&!native&&!reuse&&!queryKey.trim()){setError(gui.need_key);return;}
+    const controller=new AbortController();operation.current=controller;submitting.current=true;setBusy(true);setState(null);setError(null);
     try{
-      const view=await khorAgent('read'),found=view.accounts.find(account=>account.id===row.account);
-      if(found){setSubscription(row);connected(found);}else{setSubscription(row);if(!name.trim())setName(msg.sub_auto_name(row.vendor));onSourceLockChange?.(true);}
-    }catch(reason){setError(said(reason));}
-    finally{setBusy(false);}
-  };
-  const connect = async () => {
-    if (!home || !provider) { setError(gui.agent_provider_missing); return; }
-    if(providerId==="newapi"&&!base.trim()){setError(msg.account_needs_address);return;}
-    const controller = new AbortController(); operation.current = controller; setBusy(true); setError(null);
-    try {
-      if(method==='query'){
-        if(!queryKey.trim())throw new Error(gui.need_key);
-        const result=await managePi(home,{operation:'usage_configure',provider:providerId,name:name.trim()||providerName,base_url:base.trim()||null,key:queryKey.trim()});
-        if(!result.accountInfo)throw new Error(gui.agent_auth_failed);setQueryKey('');connected(result.accountInfo);return;
+      let found=target.current;
+      if(native&&subscription){
+        const id=await importSubscription(subscription.device.id,subscription.provider),view=await khorAgent('read');
+        found=view.accounts.find(account=>account.id===id);if(!found)throw new Error(gui.agent_auth_failed);remember(found);
       }
-      const result = await piJob(home, { operation: "login", account: target.current?.id, provider: providerId, name: name.trim() || providerName, baseUrl: custom ? base.trim() : "", authType: method }, controller.signal, (state, id) => { setState(state); setJob(id); });
-      const view = await khorAgent("read"), found = result.accountInfo ?? view.accounts.find((a) => a.id === result.account);
-      if (!found) throw new Error(gui.agent_auth_failed);
-      connected(found);setState(result);
-    } catch (error) { if (!controller.signal.aborted) { setError(said(error)); setState(null); } }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+      if(wantModel&&(!found?.configured||!credentialReady.current)){
+        const result=await piJob(home,{operation:'login',account:found?.id,provider:providerId,name:name.trim()||providerName,baseUrl:custom?base.trim():'',authType:method},controller.signal,(next,id)=>{setState(next);setJob(id);});
+        const view=await khorAgent('read');found=result.accountInfo??view.accounts.find(account=>account.id===result.account);
+        if(!found)throw new Error(gui.agent_auth_failed);remember(found);setState(null);
+      }
+      if(wantUsage&&!native){
+        const result=await managePi(home,{operation:'usage_configure',...(found?{account:found.id}:{provider:providerId}),name:name.trim()||found?.name||providerName,
+          base_url:base.trim()||null,...(reuse?{reuse:true}:{key:queryKey.trim()})});
+        if(!result.accountInfo)throw new Error(gui.agent_auth_failed);found=result.accountInfo;remember(found);setQueryKey('');
+      }
+      if(!found)throw new Error(gui.agent_auth_failed);
+      if(native&&name.trim()&&name.trim()!==found.name){await renameAccount(found.id,name.trim());found={...found,name:name.trim()};}
+      if(!alive.current)return;
+      if(native&&!wantModel){const view=await khorAgent('read');if(alive.current)onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==found.id),found]},found.id);}
+      else connected(found);
+    }catch(reason){if(alive.current&&!controller.signal.aborted){setError(said(reason));setState(null);}}
+    finally{submitting.current=false;if(alive.current){setBusy(false);setState(null);}}
   };
-  const reply = async () => {
-    if (!job || !state?.prompt || responding || (state.prompt.type !== "text" && !answer.trim())) return;
-    setResponding(true); setError(null);
-    try { await managePi(home, { operation: "reply", job, ask: state.ask, value: answer }); setState((s) => s ? { ...s, status: "running", prompt: undefined } : s); setAnswer(""); }
-    catch (error) { setError(said(error)); }
-    finally { setResponding(false); }
+  const reply=async()=>{
+    if(!job||!state?.prompt||responding||(state.prompt.type!=='text'&&!answer.trim()))return;
+    setResponding(true);setError(null);
+    try{await managePi(home,{operation:'reply',job,ask:state.ask,value:answer});setState(old=>old?{...old,status:'running',prompt:undefined}:old);setAnswer('');}
+    catch(reason){setError(said(reason));}finally{setResponding(false);}
   };
-  const finish = async () => {
-    if (!ready || (!allowUsage&&!model.trim()) || busy || usageBusy) return;
-    setBusy(true); setState(null); setError(null);
-    try {
+  const finish=async()=>{
+    if(!ready||(!allowUsage&&!model.trim())||busy||usageBusy)return;setBusy(true);setState(null);setError(null);
+    try{
       let saved=ready;
       if(ready.configured&&model.trim()){const result=await managePi(ready.home,{operation:'default',account:ready.id,model:model.trim()});saved=result.accountInfo??{...ready,default_model:model.trim()};}
       if(allowUsage&&name.trim()&&name.trim()!==ready.name){const result=await managePi(ready.home,{operation:'usage_configure',account:ready.id,name:name.trim()});saved=result.accountInfo??{...saved,name:name.trim()};}
-      const view=await khorAgent('read');onDone({...view,accounts:[...view.accounts.filter(a=>a.id!==saved.id),saved]},ready.id);
-    }
-    catch (error) { setError(said(error)); }
-    finally { setBusy(false); }
+      const view=await khorAgent('read');onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==saved.id),saved]},ready.id);
+    }catch(reason){setError(said(reason));}finally{setBusy(false);}
   };
-  const saveSubscription=async()=>{
-    if(!subscription||savingSubscription.current)return;savingSubscription.current=true;setBusy(true);setError(null);
-    try{
-      const id=await importSubscription(subscription.device.id,subscription.provider);
-      const view=await khorAgent('read'),found=view.accounts.find(account=>account.id===id);
-      if(!found)throw new Error(gui.agent_auth_failed);
-      const chosen=name.trim();if(chosen&&chosen!==found.name)await renameAccount(id,chosen);
-      if(alive.current)onDone({...view,accounts:view.accounts.map(account=>account.id===id&&chosen?{...account,name:chosen}:account)},id);
-    }catch(reason){if(alive.current)setError(said(reason));}
-    finally{savingSubscription.current=false;if(alive.current)setBusy(false);}
-  };
-  return <div className="space-y-group" data-pi-account-form data-subscription-draft={!ready&&subscription?true:undefined}>
-    {((!ready&&(!busy||subscription))||(allowUsage&&ready)) && <div className="space-y-row">
-      {!hideHome&&<div className="space-y-in"><label className="block text-callout text-muted-foreground">{gui.agent_credential_home}</label><ChoiceField label={gui.agent_credential_home} value={machine?.name ?? ""} selected={home} disabled={!!target.current || !!initialHome} options={machines.map((m) => ({ id: m.id, label: m.name, icon: <MachineAvatar face={m.face} className="h-ctl-sm w-ctl-sm shrink-0" /> }))} onPick={setHome} /></div>}
-      <div className="space-y-in"><label className="block text-callout text-muted-foreground">{gui.accounts_provider}</label><ChoiceField presentation="plain" label={gui.accounts_provider} value={providerName} selected={providerId} placeholder={gui.choice_placeholder} disabled={!!target.current||busy} options={providers.map((p) => ({ id: p.id, label: p.id === "newapi" ? gui.accounts_provider_newapi : p.name, terms: p.id === "newapi" ? `newapi new-api New API ${p.name} ${gui.agent_compatible_provider}` : p.id }))} onPick={selectProvider} /></div>
-      {provider && (!ready||subscription||ready.auth_type) && <div className="space-y-in"><span className="text-callout text-muted-foreground">{gui.add_auth}</span><PopupButton look="field" label={gui.add_auth} value={subscription?"existing":ready?.auth_type??method} disabled={busy||!!ready} onPick={value=>{clearSubscription();setMethod(value);}} choices={methods.map((m) => ({ value: m.id, label: m.label,mark:{'data-account-method':m.id} }))} /></div>}
-      <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_account_name}<Input data-account-name disabled={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder={providerName} /></label>
-      {!ready&&provider&&method!=='existing' && (providerId === "newapi" || custom ? <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_base_url}<Input value={base} onChange={(e) => {setBase(e.target.value);setError(null);}} placeholder="https://" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label> : <Button variant="ghost" size="sm" onClick={() => setCustom(true)}>{gui.agent_base_override}</Button>)}
-      {!ready&&method==='query'&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.account_query_key}<Input type="password" data-account-initial-query autoComplete="off" value={queryKey} onChange={e=>{setQueryKey(e.target.value);setError(null);}}/>{queryNeedsAdmin(providerId)&&<span className="text-caption text-secondary-foreground">{gui.accounts_needs_admin}</span>}</label>}
-      {!ready&&provider&&method==='existing'&&!subscription&&<SubscriptionImport devices={machines} registered={[]} machine={home} provider={subscriptionProvider(providerId)??undefined} actions={false} onCancel={onCancel} onSelect={row=>void selectSubscription(row)}/>}
-      {!ready&&<p className="text-callout text-secondary-foreground">{subscription?gui.subscriptions_save_note:gui.agent_auth_local}</p>}
+  const authField=<div className="space-y-in"><span className="text-callout text-muted-foreground">{gui.add_auth}</span><PopupButton look="field" label={gui.add_auth} value={ready?.auth_type??method} disabled={busy||!!ready} mark={{'data-account-auth':true}}
+    onPick={value=>{setMethod(value);credentialReady.current=false;setError(null);}} choices={methods.map(item=>({value:item.id,label:item.label,mark:{'data-account-method':item.id}}))}/></div>;
+  return <div data-pi-account-form data-subscription-draft={!ready&&subscription?true:undefined} className="space-y-group">
+    {((!ready&&(!busy||!state))||(allowUsage&&ready))&&<div className="space-y-row">
+      {!hideHome&&<div className="space-y-in"><label className="block text-callout text-muted-foreground">{gui.agent_credential_home}</label><ChoiceField label={gui.agent_credential_home} value={machine?.name??''} selected={home} disabled={!!target.current||!!initialHome||busy} options={machines.map(device=>({id:device.id,label:device.name,icon:<MachineAvatar face={device.face} className="h-ctl-sm w-ctl-sm shrink-0"/>}))} onPick={setHome}/></div>}
+      <div className="space-y-in"><label className="block text-callout text-muted-foreground">{gui.accounts_provider}</label><ChoiceField presentation="plain" label={gui.accounts_provider} value={providerName} selected={providerId} placeholder={gui.choice_placeholder} disabled={!!target.current||busy}
+        options={providers.map(provider=>({id:provider.id,label:provider.id==='newapi'?gui.accounts_provider_newapi:provider.name,terms:provider.id==='newapi'?`newapi new-api New API ${provider.name} ${gui.agent_compatible_provider}`:provider.id}))} onPick={selectProvider}/></div>
+      <label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_account_name}<Input data-account-name disabled={busy} value={name} onChange={event=>setName(event.target.value)} placeholder={providerName}/></label>
+      {!ready&&provider&&(!native||wantModel)&&(providerId==='newapi'||custom)&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.agent_base_url}<Input disabled={busy} value={base} onChange={event=>{setBase(event.target.value);setError(null);}} placeholder="https://" autoCapitalize="off" autoCorrect="off" spellCheck={false}/></label>}
+      {!ready&&provider&&(!native||wantModel)&&providerId!=='newapi'&&!custom&&<Button variant="ghost" size="sm" disabled={busy} onClick={()=>setCustom(true)}>{gui.agent_base_override}</Button>}
+      {!ready&&provider&&<div data-account-setup-capabilities className="space-y-group">
+        <section data-account-model-setup className="space-y-row">
+          {allowUsage?<label className="flex items-center gap-in text-callout font-medium"><Checkbox data-account-enable-model checked={wantModel} disabled={busy} onCheckedChange={setWantModel}/>{gui.agent_account_inference}</label>:null}
+          {wantModel&&<>{authField}<p className="text-caption text-secondary-foreground">{gui.account_model_access_note}</p></>}
+        </section>
+        {allowUsage&&<section data-account-usage-setup className="space-y-row">
+          <label className="flex items-center gap-in text-callout font-medium"><Checkbox data-account-enable-usage checked={wantUsage} disabled={busy||!supportsUsage} onCheckedChange={value=>{setWantUsage(value);if(!value)clearSubscription();}}/>{gui.account_usage}</label>
+          {wantUsage&&supportsUsage&&<>
+            {nativeProvider&&<div className="space-y-in"><span className="text-callout text-muted-foreground">{gui.account_query_source}</span><PopupButton look="field" label={gui.account_query_source} value={usageSource} disabled={busy||!!target.current} mark={{'data-account-usage-source':true}} onPick={value=>{clearSubscription();setUsageSource(value as 'key'|'existing');setError(null);}}
+              choices={[...(supportsQuery?[{value:'key',label:gui.account_api_key}]:[]),{value:'existing',label:gui.account_existing_login}].map(item=>({...item,mark:{'data-account-query-source':item.value}}))}/></div>}
+            {native?<>{!subscription&&<SubscriptionImport devices={machines} registered={[]} machine={home} provider={nativeProvider??undefined} actions={false} onCancel={onCancel} onSelect={selectSubscription}/>}</>:<>
+              {wantModel&&method==='api_key'&&canReuseModelKey(providerId)&&<label className="flex items-center gap-in text-callout"><Checkbox data-account-use-model-key checked={reuseKey} disabled={busy} onCheckedChange={setReuseKey}/>{gui.account_usage_reuse}</label>}
+              {!reuse&&<label className="flex flex-col gap-in text-callout text-muted-foreground">{gui.account_api_key}<Input type="password" data-account-initial-query disabled={busy} autoComplete="off" value={queryKey} onChange={event=>{setQueryKey(event.target.value);setError(null);}}/></label>}
+              <p className="text-caption text-secondary-foreground">{queryNeedsAdmin(providerId)?gui.accounts_needs_admin:gui.account_query_key_note}</p>
+            </>}
+          </>}
+          {!supportsUsage&&<p className="text-caption text-secondary-foreground">{gui.account_usage_unsupported}</p>}
+        </section>}
+        {allowUsage&&!wantModel&&!wantUsage&&<p className="text-callout text-secondary-foreground">{gui.account_choose_capability}</p>}
+      </div>}
+      {ready?.auth_type&&authField}
+      {!ready&&<p className="text-callout text-secondary-foreground">{native?gui.subscriptions_save_note:gui.agent_auth_local}</p>}
     </div>}
-    {!ready && busy && !subscription && <div className="space-y-row" aria-busy={state?.status === "running"}>
+    {!ready&&busy&&state&&<div className="space-y-row" aria-busy={state.status==='running'}>
       <p className="text-callout text-secondary-foreground">{gui.agent_auth_wait}</p>
-      {(state?.events ?? []).map((event, index) => <div key={index} className="space-y-in text-callout">
-        {(event.message || event.instructions) && <p className="whitespace-pre-wrap break-words">{event.message ?? event.instructions}</p>}
-        {event.links?.map((link) => <Button key={link.url} variant="ghost" onClick={() => void openLink(link.url).catch((e) => setError(said(e)))}>{link.label ?? gui.agent_auth_open}</Button>)}
-        {event.userCode && <p className="select-text font-mono text-read" data-selectable>{event.userCode}</p>}
-        {(event.url || event.verificationUri) && <Button variant="secondary" onClick={() => void openLink(event.url ?? event.verificationUri!).catch((e) => setError(said(e)))}>{gui.agent_auth_open}</Button>}
+      {(state.events??[]).map((event,index)=><div key={index} className="space-y-in text-callout">
+        {(event.message||event.instructions)&&<p className="whitespace-pre-wrap break-words">{event.message??event.instructions}</p>}
+        {event.links?.map(link=><Button key={link.url} variant="ghost" onClick={()=>void openLink(link.url).catch(reason=>setError(said(reason)))}>{link.label??gui.agent_auth_open}</Button>)}
+        {event.userCode&&<p className="select-text font-mono text-read" data-selectable>{event.userCode}</p>}
+        {(event.url||event.verificationUri)&&<Button variant="secondary" onClick={()=>void openLink(event.url??event.verificationUri!).catch(reason=>setError(said(reason)))}>{gui.agent_auth_open}</Button>}
       </div>)}
-      {state?.prompt && <div className="space-y-in" key={state.ask}>
+      {state.prompt&&<div className="space-y-in" key={state.ask}>
         <label className="block text-callout text-muted-foreground" htmlFor="pi-auth-answer">{state.prompt.message}</label>
-        {state.prompt.type === "select" ? <Select id="pi-auth-answer" aria-label={state.prompt.message} value={answer} items={[{value:'',label:gui.choice_placeholder,disabled:true},...(state.prompt.options ?? []).map(option=>({value:option.id,label:option.label}))]} onValueChange={setAnswer} /> : <Input id="pi-auth-answer" data-pi-auth-answer type={state.prompt.type === "secret" ? "password" : "text"} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={answer} placeholder={state.prompt.placeholder} onChange={(e) => setAnswer(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void reply(); } }} />}
-        <Button data-pi-auth-continue disabled={responding || (state.prompt.type !== "text" && !answer.trim())} onClick={() => void reply()}>{gui.agent_auth_continue}</Button>
+        {state.prompt.type==='select'?<Select id="pi-auth-answer" aria-label={state.prompt.message} value={answer} items={[{value:'',label:gui.choice_placeholder,disabled:true},...(state.prompt.options??[]).map(option=>({value:option.id,label:option.label}))]} onValueChange={setAnswer}/>:<Input id="pi-auth-answer" data-pi-auth-answer type={state.prompt.type==='secret'?'password':'text'} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={answer} placeholder={state.prompt.placeholder} onChange={event=>setAnswer(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();void reply();}}}/>}
+        <Button data-pi-auth-continue disabled={responding||(state.prompt.type!=='text'&&!answer.trim())} onClick={()=>void reply()}>{gui.agent_auth_continue}</Button>
       </div>}
     </div>}
     {ready&&<div data-account-capabilities className="space-y-group">
       {allowUsage&&<p className="text-callout text-secondary-foreground">{gui.account_ready}</p>}
-      <section className="space-y-row" data-account-model>
-       {allowUsage&&<h3 className="text-callout font-medium">{gui.agent_account_inference}</h3>}
-       {ready.configured?<><label className="block text-callout text-muted-foreground">{gui.agent_default_model}</label><PiModelField account={ready} value={model} onChange={setModel} label={gui.agent_default_model} disabled={busy||usageBusy}/></>:<p className="text-callout text-secondary-foreground">{gui.account_model_unavailable}</p>}
-       <Button variant="ghost" size="sm" data-account-model-connect disabled={busy||usageBusy} onClick={()=>{clearSubscription();setReady(undefined);setState(null);setMethod(ready.auth_type??provider?.methods[0]?.id??'api_key');}}>{ready.configured?gui.agent_auth_retry:gui.agent_account_auth}</Button>
+      <section data-account-model className="space-y-row">
+        {allowUsage&&<h3 className="text-callout font-medium">{gui.agent_account_inference}</h3>}
+        {ready.configured?<><label className="block text-callout text-muted-foreground">{gui.agent_default_model}</label><PiModelField account={ready} value={model} onChange={setModel} label={gui.agent_default_model} disabled={busy||usageBusy}/></>:<p className="text-callout text-secondary-foreground">{gui.account_model_unavailable}</p>}
+        <Button variant="ghost" size="sm" data-account-model-connect disabled={busy||usageBusy} onClick={()=>{clearSubscription();setReady(undefined);setWantModel(true);setWantUsage(false);credentialReady.current=false;setState(null);setMethod(ready.auth_type??provider?.methods[0]?.id??'api_key');}}>{ready.configured?gui.agent_auth_retry:gui.agent_account_auth}</Button>
       </section>
       {allowUsage&&<AccountUsageSetup account={ready} onAccount={updated=>{target.current=updated;setReady(updated);}} onBusy={setUsageBusy}/>}
     </div>}
-    {error && <p role="alert" className="whitespace-pre-wrap break-words text-callout text-state-failed">{error}</p>}
-    <TaskActions busy={usageBusy||(busy&&!["waiting","running"].includes(state?.status??""))} close={<Button variant="ghost" disabled={usageBusy} onClick={() => { operation.current?.abort(); onCancel(); }}>{gui.close}</Button>} primary={ready ? <Button variant="primary" size="auto" data-pi-save-default disabled={busy||usageBusy||(!allowUsage&&!model.trim())} onClick={() => void finish()}>{allowUsage?gui.watch_save:gui.agent_model_save_default}</Button> : subscription&&method==='existing' ? <Button variant="primary" size="auto" data-subscription-save disabled={busy} loading={busy} onClick={()=>void saveSubscription()}>{gui.watch_save}</Button> : !busy&&method!=='existing' && <Button variant="primary" size="auto" disabled={!provider || !home} data-pi-connect onClick={() => void connect()}>{gui.agent_connect}</Button>}/>
+    {error&&<p role="alert" className="whitespace-pre-wrap break-words text-callout text-state-failed">{error}</p>}
+    <TaskActions busy={usageBusy||(busy&&!['waiting','running'].includes(state?.status??''))} close={<Button variant="ghost" disabled={usageBusy} onClick={()=>{operation.current?.abort();onCancel();}}>{gui.close}</Button>}
+      primary={ready?<Button variant="primary" size="auto" data-pi-save-default disabled={busy||usageBusy||(!allowUsage&&!model.trim())} onClick={()=>void finish()}>{allowUsage?gui.watch_save:gui.agent_model_save_default}</Button>:
+        <Button variant="primary" size="auto" data-pi-connect={!native||undefined} data-subscription-save={native||undefined} disabled={busy||!provider||!home||(!wantModel&&!wantUsage)||(native&&!subscription)} loading={busy&&!state} onClick={()=>void connect()}>{native?gui.watch_save:gui.agent_connect}</Button>}/>
   </div>;
 }
 export function PiAccountDialog({ open, onOpenChange, account, home, onDone, restoreFocus = true }: { open: boolean; onOpenChange: (open: boolean) => void; account?: KhorAgentAccount; home?: string; onDone: (view: KhorAgentView, id: string) => void; restoreFocus?: boolean }) {

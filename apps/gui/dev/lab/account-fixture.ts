@@ -37,6 +37,7 @@ export function accountFixture(devices:DeviceRow[],quota:AccountRing[]){
   if(old&&old.home!==machine)throw new FixtureRefusal('Lab: account belongs to another credential home');
   const provider=usageProvider(old?.provider??String(p.provider));
   if(p.reuse&&!['newapi','openrouter'].includes(provider))throw new FixtureRefusal('Lab: this provider needs separate usage credentials');
+  if(p.reuse&&(!old?.configured||old.auth_type!=='api_key'))throw new FixtureRefusal('Lab: reuse requires a model API key on this account');
   const id=old?.id??`lab-api-${++counter}`,name=String(p.name||old?.name||provider);
   if(!old&&!String(p.key??'').trim())throw new FixtureRefusal('Lab: usage query key is missing');
   let row=quota.find(row=>row.reading.account===id);

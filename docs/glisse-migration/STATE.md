@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Capabilities separate from credential types (2026-12-09)
+
+Registration no longer places query keys or existing native sign-in in the model authentication menu. Two independent Glisse Checkbox sections configure model calls and usage queries, allowing either or both. Model authentication lists only the provider's credential methods. Native sign-in is a usage source. New API/OpenRouter can explicitly reuse an API-key model credential during combined setup; OAuth has no such reuse choice. Separate query permissions keep their own input and existing admin-key explanation. Ready-account query editing uses the same generic API Key label under its usage section.
+
+The shared account controller sequences login and usage configuration on one exact account ID. On failure of the second stage, retry retains the successful first stage and does not create or authenticate a second account. Native subscription import still occurs only after Save; combined native/model setup passes the returned subscription ID to login. Source ownership and noncancellable-write navigation locks remain. No native API, provider permissions or credential storage are changed. Lab validates reuse only for a configured API-key account and never retains submitted secret values.
+
+Focused evidence at caches/tmp/account-capabilities-20261209 covers1200/390 registration, model-only, query-only, shared and separate credentials, partial-failure retry, OAuth separation, zero selected capabilities, remote routing, native/model same-ID and1200/390/320 discovery/save-only behavior. Complete native/provider/RC verification remains deferred by the owner.
+
+
 ## Shared registration form and session-sized icons (2026-12-09)
 
 The icon mismatch is reproduced before fixing: touch session Refresh is26, subscription Refresh is16 because a local compact-controls override changes ctl-glyph. That override is removed entirely; actual SessionImportSidebar glyph rectangles are now the comparison at1200/390/320, rather than treating the local token override as the expected size.
