@@ -1,7 +1,7 @@
 /* Selection is one SDK frosted surface. A file reader's opaque canvas and
    fixed viewport do not belong to the short source-selection step. */
 :is(.lg-modal-card.lg-dialog-card,.lg-sheet-panel).lg-glass:has([data-file-transfer-dialog]){
- --lg-glass:var(--glass-menu);
+ --lg-glass:var(--glass-control-medium-fill);
  --lg-blur:var(--glass-control-medium-blur);
 }
 .lg-modal-card:has([data-file-transfer-dialog])>.lg-modal-scroll,

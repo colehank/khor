@@ -473,13 +473,16 @@ input[type="search"]::-webkit-search-decoration {
 }
 [data-chat-box]:has(> [data-composer-attachment-preview]) {
   padding-top: var(--glass-btn);
-  /* Let the attachment panel sample the conversation outside this capsule. */
+}
+/* The native CSS fallback still splits its filtered root for attachments.
+   Glisse already owns a separate backing layer and must not paint this twice. */
+[data-chat-box].glass:has(> [data-composer-attachment-preview]) {
   isolation: isolate;
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-[data-chat-box]:has(> [data-composer-attachment-preview])::after {
+[data-chat-box].glass:has(> [data-composer-attachment-preview])::after {
   content: "";
   position: absolute;
   z-index: -1;

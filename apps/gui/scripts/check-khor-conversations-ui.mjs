@@ -18,7 +18,9 @@ writeFileSync(join(fixture,'probe.tsx'),`
 import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
 import{NewSessionPage}from'/src/views/NewSessionPage';import{MachineChat}from'/src/views/MachineChat';
 import{SessionFace}from'/src/components/SessionFace';
-import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';
+import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';import'/src/styles/glisse-theme.css';import'/src/styles/session-content.css';
+// Match the production root's material policy as well as its components.
+document.documentElement.dataset.glisseRefraction='off';
 const root=createRoot(document.getElementById('root'));let serial=0;
 const render=element=>flushSync(()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}>{element}</main></TooltipProvider>));
 window.showChat=id=>render(<MachineChat key={id} id={id} active sessions={[]}/>);

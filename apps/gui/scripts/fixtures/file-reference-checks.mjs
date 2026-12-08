@@ -27,6 +27,9 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  const option=name=>menu.getByRole('option').filter({hasText:name.split('/').filter(Boolean).at(-1)});
  const value=()=>composerValue(input),activate=async button=>(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches))?button.tap():button.click();
  const tokens=page.locator('[data-composer-file-reference]');
+ const material=()=>input.evaluate(el=>{const root=el.closest('[data-chat-box]'),layer=root.querySelector(':scope > [data-session-glass-decoration],:scope > [data-app-glass-layer]'),style=layer&&getComputedStyle(layer);return {after:getComputedStyle(root,'::after').content,fill:style?.getPropertyValue('--lg-glass'),blur:style?.getPropertyValue('--lg-blur')};});
+ const originalMaterial=await material();
+
  const selected=async count=>{if(count)await page.waitForFunction(n=>document.querySelector('[data-composer-attachment-count]')?.getAttribute('data-composer-attachment-count')===String(n),count);else await chip.waitFor({state:'detached'});};
  const closePreview=async()=>{const preview=page.locator('[data-attachment-file]');await preview.waitFor();await preview.locator('[data-file-back]:visible,[data-files-directory-back]:visible').first().click();await preview.waitFor({state:'detached'});assert(await input.evaluate(el=>el===document.activeElement),'preview returns focus to the original editor');};
  const append=async text=>{await input.focus();await input.press('ControlOrMeta+End');await input.pressSequentially(text);};
@@ -52,7 +55,7 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
  await input.fill('@R');await option('README.md').waitFor();await input.fill('@REA');await option('README.md').waitFor();assert.equal((await page.evaluate(()=>window.__fileReferences.calls)).length,beforeReopen+1);
  // The native field becomes a rich field without losing the suffix or caret.
  await input.fill('看 @src/co 后文');await input.evaluate(el=>el.setSelectionRange(8,8));await input.press('ArrowRight');await option('code.ts').waitFor();
- await activate(menu.locator('[data-files-select="code.ts"]'));await tokens.waitFor();await selected(1);assert.equal(await value(),'看 [code.ts] 后文');
+ await activate(menu.locator('[data-files-select="code.ts"]'));await tokens.waitFor();await selected(1);assert.equal(await value(),'看 [code.ts] 后文');assert.deepEqual(await material(),originalMaterial,'adding an attachment preserves the one composer material');
  const bounds=await tokens.boundingBox(),width=page.viewportSize().width;assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
  await page.screenshot({path:screenshot});await activate(tokens);await closePreview();await selected(1);
  // Delete from either side is atomic. Undo/redo restores both representations.

@@ -45,7 +45,7 @@ export async function confirmedAttachmentChecks(page,input,{machine,screenshot,s
  },{machine});
  const picker=page.locator('[data-file-transfer-dialog]'),tokens=page.locator('[data-composer-file-reference]');
  const token=name=>tokens.filter({hasText:name});
- const open=async()=>{await page.locator('[data-lab-add]').click();await picker.waitFor();assert.equal(await picker.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker content shares its SDK surface');assert.equal(await picker.locator('.lg-scroll-view').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker list keeps the same frosted ground');};
+ const open=async()=>{await page.locator('[data-lab-add]').click();await picker.waitFor();assert.equal(await picker.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker content shares its SDK surface');assert.equal(await picker.locator('.lg-scroll-view').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','picker list keeps the same frosted ground');assert(await picker.evaluate(el=>{const panel=el.closest('.lg-modal-card,.lg-sheet-panel'),style=getComputedStyle(panel);return style.getPropertyValue('--lg-glass').trim()===style.getPropertyValue('--glass-control-medium-fill').trim()&&style.getPropertyValue('--lg-blur').trim()===style.getPropertyValue('--glass-control-medium-blur').trim();}),'picker uses the shared balanced glass tokens');};
  const pickFiles=async names=>{await picker.locator('[data-files-input]').setInputFiles(names.map(name=>({name,mimeType:'text/plain',buffer:Buffer.from('isolated transfer bytes')})));};
  const details=page.locator('[data-composer-attachment-details]');
  const openDetails=async()=>{if(!await details.isVisible())await page.locator('[data-composer-attachment-preview]').click();await details.waitFor();};
@@ -59,7 +59,7 @@ export async function confirmedAttachmentChecks(page,input,{machine,screenshot,s
   // The + tree can visit another device. The same rows enter folders and select them separately.
   await open();await picker.locator('[data-files-machine="confirmed-source"]').click();
   await picker.locator('[data-files-name="remote.txt"]').waitFor();
-  const avatar=await picker.locator('[data-files-directory-avatar] [data-side-face]').boundingBox(),field=await picker.locator('[data-files-search] .lg-input').boundingBox();assert(Math.abs(avatar.height-field.height)<1&&Math.abs(avatar.width-field.height)<1,'path identity matches its field height');
+  const avatar=await picker.locator('[data-files-directory-avatar] [data-side-face]').boundingBox(),field=await picker.locator('[data-files-search] .lg-input').boundingBox();assert(Math.abs(avatar.height-field.height)<1&&Math.abs(avatar.width-field.height)<1,'path identity matches its field height: '+JSON.stringify({avatar,field}));
   const address=await picker.locator('[data-files-directory-deck]').boundingBox(),row=await picker.locator('[data-files-name="remote.txt"]').boundingBox();
   assert(page.viewportSize().width<600?address.y>row.y:address.y<row.y,'directory address follows the responsive position');
   await picker.locator('[data-files-name="folder"] > button:first-child').click();await picker.locator('[data-files-name="child.txt"]').waitFor();
