@@ -1080,8 +1080,9 @@
   --row-action-w: 74px;
   /* The composer's menus and its who panel. */
   --mode-menu-w: 232px;
-  /* Natural menu widths are capped by the regular/wide content tier.
-     A choice field can retain its own width within viewport bounds. */
+  /* Expanded menus keep a comfortable row target, independent of a compact
+     trigger. Content can grow to the regular/wide tier within viewport bounds. */
+  --menu-min-width: 192px;
   --menu-width: 280px;
   --menu-wide: 320px;
   --menu-edge: var(--gap-in);
@@ -3117,6 +3118,7 @@
 @media (pointer: coarse) {
   :root {
     --hit: var(--touch);
+    --menu-min-width: 224px;
     --menu-edge: var(--gap-group);
     --tree-row: var(--touch);
     /* **…and the first row with it** (2026-09-29). The row went to

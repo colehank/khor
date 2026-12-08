@@ -12,9 +12,11 @@
 
 来源分为动作菜单和当前值选择，参考 [HIG：Pull-down buttons](https://developer.apple.com/design/human-interface-guidelines/pull-down-buttons)、[Pop-up buttons](https://developer.apple.com/design/human-interface-guidelines/pop-up-buttons)。[HIG：Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers)建议保留触发控件及必要内容可见，不能把所有浮层都当作覆盖式选择器。
 
+上述原位／相邻分配是Khor的产品约定，不是HIG对所有菜单的强制规定。Apple在[Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/)中同样展示了工具栏按钮原位变成更大菜单；Popover尽量不覆盖入口的建议不能泛化成Menu禁止覆盖。菜单宽于入口也是正常行为；AppKit的[minimumWidth](https://developer.apple.com/documentation/appkit/nsmenu/minimumwidth)允许设最小宽度并按内容增长。
+
 **取消有明确入口，也不穿透页面。** 相邻菜单再点实际入口关闭；原位单选可点已勾选的当前值收起；Esc关闭并恢复入口焦点。点击正文、列表或其他普通外部内容，这一次手势只关闭，不执行底下的动作，拦截持续到松手及随后click，菜单卸载也不能漏出尾部事件。点另一个菜单入口或明确的主导航tab，可一次关闭旧菜单并切换。相邻菜单保持入口的中性按下态；原位单选只隐藏被自身菜单替换的那枚按钮，避免双层文字；短菜单不统一增加额外的×。表单或有提交语义的面板自行提供取消／完成。键盘遵守[WAI-ARIA Menu Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/)。
 
-**宽度来自内容，对齐来自入口。** 普通菜单按内容自然取宽，`menu-width`为常规上限，`menu-wide`为说明宽档；不把280／320当所有短菜单的最小宽度，不继承玻璃组／页头宽度。选择字段至少容纳自身宽度，并受可见视口限制；branch收起仍遵守既有最小宽度。左侧入口优先保持左缘、右侧入口优先保持右缘；顶部向下，底部或输入框入口向上。空间不足才翻转；按实际受限宽度计算原点，包含键盘、可见视口及底部导航。高度只在两侧都放不下时内部滚动。使用既有间距token留出入口与菜单之间的缝，不推动正文。
+**收起紧凑，展开舒适，对齐来自入口（2026-12-08）。** 动作、选择及右键／长按菜单共用`menu-min-width`：鼠标192、触屏224；内容需要时增长，`menu-width`280为常规上限，`menu-wide`320为说明宽档。这些是Khor的尺寸选择，不是HIG固定值；不继承玻璃组／页头宽度。选择字段至少容纳自身宽度，全部受可见视口及所在侧可用空间限制；branch收起仍遵守既有最小宽度。左侧入口优先保持左缘、向右增宽；右侧入口优先保持右缘、向左增宽。菜单文字左对齐，左右沿用同一内边距，文字右侧剩余空间也属于整行点击区域，不另设不可点击的让手区。惯用手只作为遮挡的辅助考虑，不单独改变锚点关系。顶部向下，底部或输入框入口向上，空间不足才翻转；按实际受限宽度计算原点，包含键盘、可见视口及底部导航。高度只在两侧都放不下时内部滚动。使用既有间距token留出入口与菜单之间的缝，不推动正文。
 
 所有生产根菜单共用`menu-owner`协调所有权与取消手势：打开新菜单时，旧菜单退出画面，不允许退出动画叠在新菜单上。Glisse继续负责行、选择、键盘和生命周期；SDK缺少关闭属性的地方通过现有Tab路径关闭。重新打开复用中的SDK卡片时恢复其焦点，被替换菜单不抢回焦点。原生任务弹层仍是各自菜单的顶层边界。
 

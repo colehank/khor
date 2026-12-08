@@ -119,7 +119,8 @@
 [data-band]:has(.khor-glisse-menu:not([data-menu-retired])>.lg-menu-card:is([data-phase=open],[data-phase=leaving])){z-index:50}
 [data-menu-page-away]{visibility:hidden;pointer-events:none}
 .anchored-menu[data-state=open]{animation:anchored-menu-enter var(--dur-180) var(--ease-out)}
-.khor-glisse-menu>.lg-menu-card{width:max-content;min-width:min(var(--menu-source-width,0rem),var(--menu-available-width,100vw));max-width:min(var(--menu-width),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.khor-glisse-menu>.lg-menu-card{width:max-content;min-width:min(max(var(--menu-min-width),var(--menu-source-width,0rem)),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw));max-width:min(max(var(--menu-width),var(--menu-source-width,0rem)),var(--menu-available-width,calc(100vw - 2 * var(--menu-edge))),var(--menu-inline-room,100vw))}
+.lg-menu-card.lg-context-menu-card{min-width:min(var(--menu-min-width),calc(100vw - 2 * var(--menu-edge)));max-width:min(var(--menu-width),calc(100vw - 2 * var(--menu-edge)))}
 /* A current-value selector keeps the SDK's native in-place top/bottom and
    held edge. Only action menus opt into the adjacent offsets. */
 .khor-glisse-menu:not([data-menu-presentation=selection])>.lg-menu-card{left:var(--menu-sdk-inline,auto);right:auto;top:var(--menu-sdk-down,0);bottom:auto}

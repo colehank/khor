@@ -12,7 +12,7 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
  const browser=await driver.launch({headless:true,...(engine==='chromium'?{channel:'chrome'}:{})});
  try{for(const width of (process.env.WIDTHS??'390,760,1280').split(',').map(Number)){
   const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390,colorScheme:'dark'}),page=await ctx.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
-  const geometry=async(trigger,menu,selection=false)=>{
+  const geometry=async(trigger,menu,selection=false,align)=>{
    await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
    const a=await trigger.evaluate(el=>{const button=el.matches('[data-slot=app-menu]')?el.querySelector(':scope > button'):el,source=button;const r=source.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};}),b=await menu.boundingBox();assert(a&&b);
    if(selection){
@@ -22,6 +22,10 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    }else assert(b.y>=a.y+a.height-1||b.y+b.height<=a.y+1,'Action menu stays beside its entry: '+JSON.stringify({a,b}));
    const edge=width===390?20:8,left=Math.min(edge,a.x),right=Math.min(edge,width-a.x-a.width);
    assert(b.x>=left-1&&b.x+b.width<=width-right+1,'Menu stays inside horizontal safe edges: '+JSON.stringify(b));
+   assert(b.width>=Math.min(width===390?224:192,width-left-right)-1,'Short menus retain comfortable pointer/touch width: '+JSON.stringify(b));
+   if(align==='end')assert(Math.abs(b.x+b.width-a.x-a.width)<1,'Right-side actions keep their right anchor and grow left: '+JSON.stringify({a,b}));
+   const hit=await menu.evaluate(el=>{const row=el.querySelector('.lg-menu-item:not(:disabled)'),r=row?.getBoundingClientRect();if(!row||!r)return false;return row.contains(document.elementFromPoint(r.right-12,r.top+r.height/2));});
+   assert(hit,'The right-side whitespace belongs to the selectable row');
    const foot=await page.evaluate(()=>window.visualViewport?window.visualViewport.offsetTop+window.visualViewport.height:innerHeight);
    assert(b.y>=Math.min(edge,a.y)-1&&b.y+b.height<=foot-Math.min(edge,foot-a.y-a.height)+1,'Menu stays inside vertical safe edges: '+JSON.stringify(b));
    return {a,b};
@@ -53,13 +57,13 @@ for(const [engine,driver] of [['chromium',chromium],['webkit',webkit]]){
    if(await sdk.count()){
     const root=await sdk.elementHandle(),source=await root.$(':scope > button');await source.click();const menu=await root.waitForSelector('.lg-menu-card[data-phase="open"]',{state:'visible'});
     await page.waitForFunction(el=>!el.hasAttribute('data-morphing')&&getComputedStyle(el.querySelector('.lg-menu-surface')).opacity==='1',menu);
-    await geometry(root,menu);sdkCases++;await page.keyboard.press('Escape');await menu.waitForElementState('hidden');
+    await geometry(root,menu,false,'end');sdkCases++;await page.keyboard.press('Escape');await menu.waitForElementState('hidden');
     await page.waitForFunction(el=>el.querySelector(':scope > button')===document.activeElement,root);
    }
    await page.goto(origin+'/?data=fixture&scene=gui&machines=1');const input=page.locator('[data-chat-input]:visible');await input.fill('菜单打开保留草稿');
    const scroll=page.locator('[data-chat-scroll]:visible'),position=await scroll.evaluate(el=>el.scrollTop);
    for(const [triggerSelector,panelSelector,name]of [['[data-chat-mode-menu]','[data-chat-mode-list]','permission'],['[data-lab-dock-settings]','[data-lab-preferences]','model']]){
-    const trigger=page.locator(triggerSelector+':visible');await trigger.click();const panel=page.locator(panelSelector+':visible');await panel.waitFor();await geometry(trigger,panel,name==='permission');
+    const trigger=page.locator(triggerSelector+':visible');await trigger.click();const panel=page.locator(panelSelector+':visible');await panel.waitFor();await geometry(trigger,panel,name==='permission',name==='model'?'end':undefined);
     if(name==='model'&&await panel.locator('[data-session-effort]').count()){
      await panel.locator('[data-session-effort]').click();await geometry(trigger,panel);
      await panel.locator('[data-session-menu-back]').click();await geometry(trigger,panel);
