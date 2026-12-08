@@ -4,7 +4,9 @@ import {GlassSurface} from '@/components/GlassSurface';
 import {agentCommandText} from '@/lib/agent-commands';
 import type {ComposerCompletion} from '@/hooks/use-agent-command-completion';
 import type {FileMentionState} from '@/lib/file-mentions';
-import {IconFile, IconFiles} from '@/components/icons';
+import {IconFiles} from '@/components/icons';
+import {FileKindIcon} from '@/components/FileKindIcon';
+import {pathLeaf} from '@/lib/path-input';
 import {gui} from '@/gen/catalog';
 import {cn} from '@/lib/utils';
 
@@ -26,15 +28,27 @@ export function AgentCommandMenu({id:providedId,commands, files, pick, onPick}: 
   if (!open) return null;
   const selected = Math.min(pick, commands.length - 1);
   return <GlassSurface ref={frame} id={id} data-slash-menu data-file-reference-menu={files ? '' : undefined} data-menu-frame role="listbox" aria-label={files ? '文件 · Khor' : gui.agent_commands} className="absolute bottom-full left-0 z-20 mb-in flex w-full flex-col overflow-hidden rounded-menu">
-    {files && <div className="flex min-w-0 shrink-0 gap-in px-in py-xxs text-caption text-secondary-foreground"><span className="shrink-0">文件 · Khor</span><span className="truncate">{files.location}</span></div>}
+    {files && <div className="shrink-0 truncate px-in py-xxs text-caption text-secondary-foreground">{files.location}</div>}
     {files && !commands.length && <p role="status" className="shrink-0 px-in py-in text-callout text-secondary-foreground">{files.status === 'error' ? files.error : files.status === 'loading' ? '正在读取文件…' : '没有匹配的文件或目录'}</p>}
-    <MenuViewport active={selected}>{commands.map((command, index) => <button key={command.name} id={`${id}-${index}`} type="button" role="option" aria-selected={index === selected} data-slash-item={command.name} data-on={index === selected}
-      className={cn('flex min-h-touch w-full flex-col items-start justify-center rounded-sm px-in py-in text-left text-callout pointer-fine:min-h-ctl-md', index === selected && 'bg-fill-strong text-foreground')}
-      onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => onPick(command.name)}>
-      {'kind' in command && command.kind === 'file' ? <span className="flex w-full items-center gap-in"><span className="shrink-0">{command.dir ? <IconFiles className="size-icon-mark"/> : <IconFile className="size-icon-mark"/>}</span><span className="truncate">{command.label}{command.dir ? '/' : ''}</span></span> : <span className="w-full truncate">{agentCommandText(command.name)}</span>}
-      {command.description && <span className={cn('w-full truncate text-caption', index !== selected && 'text-secondary-foreground')}>{command.description}</span>}
-      {!('kind' in command) && command.input?.hint && <span className={cn('w-full truncate text-caption', index !== selected && 'text-secondary-foreground')}>{command.input.hint}</span>}
-    </button>)}</MenuViewport>
-    {files?.more && <p className="shrink-0 px-in py-xxs text-caption text-secondary-foreground">结果较多，继续输入路径缩小范围</p>}
+    <MenuViewport active={selected}>{commands.map((command, index) => {
+      const file = 'kind' in command && command.kind === 'file';
+      const hint = 'input' in command ? command.input?.hint : undefined;
+      return <button key={command.name} id={`${id}-${index}`} type="button" role="option" aria-selected={index === selected} aria-label={file ? `${pathLeaf(command.name)}${command.dir ? '，目录' : ''}` : undefined} data-slash-item={command.name} data-on={index === selected} data-file-reference-row={file ? '' : undefined}
+        className={cn('flex w-full rounded-sm px-in text-left text-callout', file
+          ? 'min-h-[var(--tree-row)] items-center gap-in'
+          : 'min-h-touch flex-col items-start justify-center py-in pointer-fine:min-h-ctl-md',
+          index === selected ? 'bg-fill-strong text-foreground' : 'hover:bg-fill', file && index !== selected && pathLeaf(command.name).startsWith('.') && 'text-muted-foreground')}
+        onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => onPick(command.name)}>
+        {file ? <>
+          <span className="grid size-4 flex-none place-items-center [&>svg]:size-full">{command.dir ? <IconFiles/> : <FileKindIcon name={pathLeaf(command.name)}/>}</span>
+          <span className="min-w-0 truncate">{pathLeaf(command.name)}</span>
+        </> : <>
+          <span className="w-full truncate">{agentCommandText(command.name)}</span>
+          {command.description && <span className={cn('w-full truncate text-caption', index !== selected && 'text-secondary-foreground')}>{command.description}</span>}
+          {hint && <span className={cn('w-full truncate text-caption', index !== selected && 'text-secondary-foreground')}>{hint}</span>}
+        </>}
+      </button>;
+    })}</MenuViewport>
+    {files?.more && <p className="shrink-0 px-in py-xxs text-caption text-secondary-foreground">继续输入路径筛选</p>}
   </GlassSurface>;
 }

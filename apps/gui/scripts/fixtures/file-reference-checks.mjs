@@ -24,9 +24,13 @@ export async function fileReferenceChecks(page, input, {machine, root, screensho
   };
  },{root});
  const menu=page.locator('[data-file-reference-menu]'),chip=page.locator('[data-composer-attachment-count]');
- const option=name=>menu.getByRole('option').filter({hasText:name});
- await input.fill('@');await option('README.md').waitFor();assert((await menu.innerText()).includes('文件 · Khor'));
- assert.equal(await menu.getByRole('option').count(),50,'visible candidates are capped');assert((await menu.innerText()).includes('结果较多'));
+ const option=name=>menu.getByRole('option').filter({hasText:name.split('/').filter(Boolean).at(-1)});
+ await input.fill('@');await option('README.md').waitFor();assert.equal(await menu.getAttribute('aria-label'),'文件 · Khor');
+ const rows=await menu.locator('[data-file-reference-row]').evaluateAll(rows=>rows.map(row=>({text:row.innerText,height:row.getBoundingClientRect().height,expected:parseFloat(getComputedStyle(row).getPropertyValue('--tree-row')),icon:row.querySelector('svg')?.getBoundingClientRect().width,font:getComputedStyle(row).fontSize})));
+ assert(rows.every(row=>!row.text.includes('\n')&&Math.abs(row.height-row.expected)<1),'file suggestions share compact single-line tree rows: '+JSON.stringify(rows.slice(0,5)));
+ assert(rows.every(row=>Math.abs(row.icon-rows[0].icon)<1),'folder and file icons share one size: '+JSON.stringify(rows.slice(0,5)));
+ assert.equal(rows[0].text,'src');assert.equal(rows[1].text,'README.md');
+ assert.equal(await menu.getByRole('option').count(),50,'visible candidates are capped');assert((await menu.innerText()).includes('继续输入路径筛选'));
  const originalViewport=page.viewportSize();await page.setViewportSize({width:originalViewport.width,height:420});
  const smallBounds=await menu.boundingBox();assert(smallBounds&&smallBounds.y>=0&&smallBounds.y+smallBounds.height<=420,'long suggestions fit the short viewport');
  await page.screenshot({path:screenshot.replace('.png','-short.png')});await page.setViewportSize(originalViewport);

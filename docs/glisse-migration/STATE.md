@@ -1,5 +1,9 @@
 # State — 2026-12-08
 
+## Compact file-reference suggestions (2026-12-08)
+
+The owner rejects the oversized two-line @ list. File choices now use one filename per row, the existing tree-row/text tokens and FileKindIcon artwork; folder and file icons share a16px token slot. Repeated file/directory descriptions, directory suffixes and duplicate parent paths are removed. The header only shows the current location; the accessible fallback label remains explicit and directory rows retain their spoken type. Command descriptions are unchanged. The App geometry check first catches inherited32px navigation folder glyphs overriding the smaller utility, then verifies equal icon sizes, single-line rows and the shared28px mouse/44px touch floor at1200/390/320 and short420px windows. No new backend or provider calls.
+
 ## Explicit @ file-context fallback (2026-12-08)
 
 The owner approves a Khor file fallback when an agent has no integrated native reference operation. Editable ACP and Khor composers now use one completion/selection owner for commands, published skills and explicit file choices. The menu identifies its source as “文件 · Khor”; it starts on the session's execution machine and `sessionCwd`, or that target's home when unknown. Relative/absolute/home/Windows/quoted-space paths work. Only a selected row becomes a draft attachment reference; unselected `@browser` stays ordinary text. Duplicate files and selected parent/child overlap are removed. The current adapter-native tool/app mention interface remains unavailable; file choices do not claim to provide it.
