@@ -1,5 +1,10 @@
 # State — 2026-12-08
 
+## Subscription naming and independent actions (2026-12-09)
+
+Discovered, unregistered subscriptions and their draft use the native sub-auto-name default (vendor + subscription); Lab candidates now return the actual vendor shape rather than fabricating plan-bearing names. Existing registered custom names remain intact. The second header row has count, standalone GlassCircle Refresh matching session import, a Search disclosure and an independent Register glass button. Search expands full width on the following measured row, focuses on opening and follows the session-import Escape/close behavior. Save-only registration is retained. Focused1200/390/320 evidence: caches/tmp/subscription-actions-20261209; full native/RC stays deferred.
+
+
 ## Save-only subscription import and compact icons (2026-12-09)
 
 The reported premature Added state is a real mutation: selecting an unimported candidate immediately called import_subscription, so Back before the later Save still left an account. Both visible discovery and provider-scoped existing-sign-in now stage that candidate without a write. One shared SubscriptionDraft owns the explicit Save, original idempotent import/adoption and optional exact-ID rename. Back/Close before Save leave registered accounts unchanged; failed Save keeps the draft for retry and committing disables navigation. Already-adopted records open their existing capability editor via a read, preserving their identity and name. A remote discovered ID missing locally is staged until Save rather than assumed adopted. No account is deleted to simulate cancellation.

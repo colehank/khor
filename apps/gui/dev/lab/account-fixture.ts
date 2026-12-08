@@ -3,6 +3,7 @@ import type {DeviceRow} from '../../src/gen/bindings/DeviceRow';
 import type {KhorAgentAccount} from '../../src/gen/bindings/KhorAgentAccount';
 import {usageProvider} from '../../src/lib/account-capabilities';
 import {FixtureRefusal} from './navigation';
+import {msg} from '../../src/gen/catalog';
 
 const modelProvider=(provider:string)=>({claude:'anthropic',codex:'openai-codex',moonshot:'moonshotai','moonshot-cn':'moonshotai-cn'} as Record<string,string>)[provider]??provider;
 
@@ -63,12 +64,12 @@ export function accountFixture(devices:DeviceRow[],quota:AccountRing[]){
  }
  function route(path:string,p:Record<string,any>):{answer:unknown}|undefined{
   if(path==='subscription_candidates'){
-   home(p.machine);return {answer:['claude','codex'].map(provider=>({provider,vendor:provider==='claude'?'Claude Code · Max 20x':'Codex · Plus',account:quota.find(row=>row.kind==='sub'&&row.reading.home===p.machine&&row.reading.provider===provider)?.reading.account??null}))};
+   home(p.machine);return {answer:['claude','codex'].map(provider=>({provider,vendor:provider==='claude'?'Claude Code':'Codex',account:quota.find(row=>row.kind==='sub'&&row.reading.home===p.machine&&row.reading.provider===provider)?.reading.account??null}))};
   }
   if(path==='import_subscription'){
    const device=home(p.machine),provider=String(p.provider);if(!['claude','codex'].includes(provider))throw new FixtureRefusal('Lab: unsupported subscription');
    const existing=quota.find(row=>row.kind==='sub'&&row.reading.home===device.id&&row.reading.provider===provider);if(existing)return {answer:existing.reading.account};
-   const id=`lab-sub-${++counter}`,row=ring(id,device,provider,provider==='claude'?'Claude Max · 已导入':'Codex Plus · 已导入',true);quota.push(row);
+   const id=`lab-sub-${++counter}`,row=ring(id,device,provider,msg.sub_auto_name(provider==='claude'?'Claude Code':'Codex'),true);quota.push(row);
    models.push({id,name:row.reading.name,home:device.id,home_name:device.name,provider:modelProvider(provider),base_url:null,auth_type:null,configured:false,default_model:''});return {answer:id};
   }
   if(path==='register_account')return {answer:configure(local.id,p).account};

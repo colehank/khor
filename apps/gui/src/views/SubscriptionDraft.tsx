@@ -4,14 +4,14 @@ import {Input} from '@/components/ui/input';
 import {Button} from '@/components/ui/button';
 import {TaskActions} from '@/components/ui/dialog';
 import type {DiscoveredSubscription} from '@/hooks/use-subscription-discovery';
-import {gui} from '@/gen/catalog';
+import {gui,msg} from '@/gen/catalog';
 
 /** Choosing a discovered login is local draft state. Only Save adopts it. */
 export function SubscriptionDraft({subscription,initialName,onCancel,onSaved}:{
  subscription:DiscoveredSubscription;initialName?:string;onCancel:()=>void;
  onSaved:(view:KhorAgentView,id:string)=>void;
 }){
- const [name,setName]=useState(initialName||subscription.vendor),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
+ const [name,setName]=useState(initialName||msg.sub_auto_name(subscription.vendor)),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
  const committing=useRef(false),live=useRef(true);
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
  const save=async()=>{
