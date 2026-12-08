@@ -81,7 +81,7 @@ export function ObservedSession({ row, onReading, preview=false }: { row: Pick<S
   </>:undefined;
   if (content?.kind === 'available') {
     return <ChatView id={row.id} still binding={content.binding} watch={!preview&&content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,
@@ -89,6 +89,9 @@ export function ObservedSession({ row, onReading, preview=false }: { row: Pick<S
     remote_not_connected: gui.content_remote_not_connected,
     ambiguous_source: gui.content_ambiguous_source,
   }[content.reason] : failure ?? gui.content_loading;
+  if(preview)return <div data-chat-surface data-session-content={content?.kind??(failure?'failed':'loading')} className="flex min-h-0 flex-1 flex-col">
+    <EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>
+  </div>;
   return <div data-chat-surface className="flex min-h-0 flex-1 flex-col" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>
     <div ref={viewport} className="min-h-0 flex-1"/>
     <ConversationComposer readingViewport={viewport}><ConversationState title={gui.chat_readonly} detail={reason}

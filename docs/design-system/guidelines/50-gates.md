@@ -1027,5 +1027,5 @@ The local expansion gate also hit-tests every New row against adjacent header co
 `chat-drafts` 同时验证排队草稿的内容、附件、窗口所有者和回执归属；Rust 的 ACP configuration、GUI runtime-input wire 与 core chat::io_tests 验证真实协议、宿主和传输。原生 native_io 参数同源转发，原生编译／平台矩阵另验。
 
 
-- `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求和错误来源拒绝。
-- `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的独立导入页面，在1200/390/320宽度与深浅主题验证机器优先、可选智能体、最近／工作区查询、同名条目、逐行只读预览、预览不导入或接管、返回保留查询、导入替换当前任务标签并显示原历史、已导入直接打开、运行中只读与显式分支、失败反馈、2000条会话虚拟滚动。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。
+- `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求、错误来源拒绝，以及消息摘要排除思考／工具内容并遵循实际消息边界。
+- `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的侧栏导入，在1200/390/320宽度与深浅主题验证进入不新建任务标签、机器选择、智能体菜单／计数／展开名单一致、图标分段与搜索、按目录折叠／最近平铺、同名条目、唯一只读预览且无输入区、不导入或接管、窄屏返回保留查询、跨筛选批量选择、导入转换当前预览标签、运行中只读且不隐式分支、失败反馈、离线不展示旧发现、2000条会话虚拟滚动和实际控件的 branch 同款材质。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。

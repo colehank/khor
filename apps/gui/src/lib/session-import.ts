@@ -16,7 +16,7 @@ const time=(row:ImportRow)=>{const value=Date.parse(row.updated_at??'');return N
 export function importRows(rows:readonly ImportRow[],agent:string,cwd:string,query=''){
   const words=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter(row=>(!agent||row.agent===agent)&&(!cwd||pathKey(row.cwd)===pathKey(cwd))&&
-    words.every(word=>[row.title,row.cwd,row.agent,row.native_id].some(text=>text.toLocaleLowerCase().includes(word))))
+    words.every(word=>[row.title,row.cwd].some(text=>text.toLocaleLowerCase().includes(word))))
     .sort((a,b)=>time(b)-time(a)||a.agent.localeCompare(b.agent)||a.native_id.localeCompare(b.native_id));
 }
 export function importWorkspaces(rows:readonly ImportRow[]){

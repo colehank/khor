@@ -41,9 +41,10 @@ const EMPTY: Tabs = { tabs: [], active: null };
  * nothing behind, a reload included.
  */
 const NEW_TAB = "new-tab:";
-export const isImportTab = (id: string | null | undefined): boolean => !!id && id.startsWith(NEW_TAB + 'import:');
+/** One unpersisted preview seat. Discovery itself never creates a tab. */
+export const IMPORT_PREVIEW_TAB = NEW_TAB + 'import-preview';
 export const isNewTab = (id: string | null | undefined): boolean => !!id && id.startsWith(NEW_TAB);
-export const newTabId = (kind: 'create' | 'import' = 'create'): string => `${NEW_TAB}${kind === 'import' ? 'import:' : ''}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+export const newTabId = (): string => `${NEW_TAB}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function restore(storageKey = STORE_KEY): Tabs {
   try {

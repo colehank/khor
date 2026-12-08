@@ -49,12 +49,12 @@ function findBusyEffect(node) {
 }
 findBusyEffect(workspaceFile); assert(busyEffect, 'real workspace refresh effect exists');
 const busySource = ts.transpile(`const effect = ${busyEffect.getText(workspaceFile)};`, {target: ts.ScriptTarget.ES2022});
-const importPath = new URL('../src/views/SessionImportPage.tsx', import.meta.url);
+const importPath = new URL('../src/lib/session-import-source.ts', import.meta.url);
 const importSource = ts.createSourceFile(importPath.pathname, readFileSync(importPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const markDeclaration = importSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'importCatalogFrom');
+const markDeclaration = importSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'readImportCatalog');
 assert(markDeclaration);
 const markSource = ts.transpile(markDeclaration.getText(importSource).replace(/^export /,''), {target: ts.ScriptTarget.ES2022});
-const catalogFrom = Function('gui',markSource + '\nreturn importCatalogFrom;')({import_source_changed:'source changed'});
+const catalogFrom = (home,reply)=>Function('gui','sessionImport',markSource + '\nreturn readImportCatalog;')({import_source_changed:'source changed'},async()=>reply)(home);
 
 const deferred = () => {
   let resolve, reject;
@@ -94,7 +94,7 @@ function fixture(row = {}, preview = false) {
       Fragment: Symbol('fragment'),
       createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     },
-    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button', ConversationComposer:'composer', ConversationState:'composer-state',
+    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button', EmptyState:'empty-state', ConversationComposer:'composer', ConversationState:'composer-state',
     gui: new Proxy({}, { get: (_, name) => name }),
   };
   const component = Function(...Object.keys(bindings), compiled + '\nreturn ObservedSession;')(...Object.values(bindings));
@@ -204,9 +204,9 @@ const cases = [
   }],
   ['source-owned ACP catalogs never apply to another execution home', async () => {
     const value={home:'A',agents:[],rows:[]};
-    assert.equal(catalogFrom('A',{kind:'catalog',value}),value);
-    for(const home of ['B',null,undefined])assert.throws(()=>catalogFrom('A',{kind:'catalog',value:{...value,home}}),/source changed/);
-    assert.throws(()=>catalogFrom('A',{kind:'imported',home:'A',id:'one',intent:'import'}),/source changed/);
+    assert.equal(await catalogFrom('A',{kind:'catalog',value}),value);
+    for(const home of ['B',null,undefined])await assert.rejects(catalogFrom('A',{kind:'catalog',value:{...value,home}}),/source changed/);
+    await assert.rejects(catalogFrom('A',{kind:'imported',home:'A',id:'one',intent:'import'}),/source changed/);
   }],
   ['foreign agent multiplexers cannot bypass read-only routing', async () => {
     assert.equal(isTerminal({kind: 'tui', mux: true, attachable: true, can_control: false}), false);
@@ -241,7 +241,7 @@ const cases = [
   }],
   ['a preview uses the same rich reader without following, importing or sending',async()=>{
     const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
-    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,false);assert.equal(f.timers(),0);assert.equal(f.follows(),0);f.dispose();
+    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,false);assert.equal(view.props.hideComposer,true);assert.equal(f.timers(),0);assert.equal(f.follows(),0);f.dispose();
   }],
   ['snapshot source renders existing content without claiming a follow capability', async () => {
     const f = fixture(); f.render(); f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: false}); await flush();

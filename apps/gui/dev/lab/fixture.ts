@@ -572,7 +572,8 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
         const reply=imports.request(String(body.home),body.action);
         if((reply.kind==='imported'||reply.kind==='observed'||reply.kind==='previewed')&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
-          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.kind==='previewed'?'这是原会话的只读预览，不会导入或接管。':reply.kind==='observed'?'正在观看其他宿主中的原会话。':reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
+          const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。'};
+          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(messages[body.action.native_id]??'已加载自定义智能体上下文。'))]);
           snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
         return reply;

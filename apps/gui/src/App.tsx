@@ -106,7 +106,7 @@ import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
 import { pollQueue } from "@/lib/poll-queue";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
-import { useAllSessionTabs, isImportTab, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
+import { useAllSessionTabs, IMPORT_PREVIEW_TAB, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
 import { tabsLimitOf } from "@/browse/tab-limit";
 import { useLock } from "@/hooks/use-lock";
@@ -182,10 +182,13 @@ import { useEdgeSwipe } from "@/hooks/use-edge-swipe";
 import { FIND_ALL, NarrowHead, SideHead, SideSeatsProvider, useSideSeats } from "@/components/SideHead";
 import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
-import { SessionImportPage } from "@/views/SessionImportPage";
+import { SessionImportSidebar } from "@/views/SessionImportSidebar";
+import { ObservedSession } from '@/views/DetailPane';
+import type {ImportPreview} from '@/lib/session-import-preview';
+import {importRowKey} from '@/lib/session-import';
 import { NewSessionPage } from "@/views/NewSessionPage";
 import { MachineChat,retainKhorPromptTokens } from "@/views/MachineChat";
-import { historyKind, newTabKind } from "@/components/SessionFace";
+import { sessionKind, newTabKind } from "@/components/SessionFace";
 
 /**
  * The four landings, all present from the first day.
@@ -602,6 +605,12 @@ export default function App() {
   const { tabs: openTabs, drop: dropTabs } = sessionTabs;
   const allSessionTabs=useAllSessionTabs();
   const selected = sessionTabs.active;
+  const [importing,setImporting]=useState(false);
+  const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
+  const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
+  useEffect(()=>{
+    if(importPreview&&selected!==IMPORT_PREVIEW_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
+  },[selected,importPreview,sessionTabs.close]);
   onScreen.current = (id) =>
     document.visibilityState === "visible" && windowFocused && !lock.locked && morePage === null && !switchingTabs &&
     landing === "sessions" && selected === id && (!narrow || screen === "detail");
@@ -728,8 +737,8 @@ export default function App() {
       makes belongs to the project somebody is standing in, so once made
       the shell goes back there and hands the id down. Through a ref:
       the new tab is opened by state declared further down. */
-  const openImportTabRef = useRef<() => void>(() => {});
-  useEffect(()=>{const asked=()=>openImportTabRef.current();window.addEventListener(IMPORT_SESSION_EVENT,asked);return()=>window.removeEventListener(IMPORT_SESSION_EVENT,asked);},[]);
+  const openImportRef = useRef<() => void>(() => {});
+  useEffect(()=>{const asked=()=>openImportRef.current();window.addEventListener(IMPORT_SESSION_EVENT,asked);return()=>window.removeEventListener(IMPORT_SESSION_EVENT,asked);},[]);
   const openNewTabRef = useRef<(at?: NewTabAt) => void>(() => {});
   const openNewSession = useCallback((machine = "", dir = "", inPlace = false) => {
     openNewTabRef.current({ machine, dir, inPlace });
@@ -786,6 +795,10 @@ export default function App() {
     isMorePage(place.more) ? place.more === "terminal" ? "session" : place.more : null,
   );
   const settingsOpen=morePage!==null&&morePage!=="me";
+  useEffect(()=>{
+    if(landing==='sessions'&&morePage===null)return;
+    setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
+  },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
@@ -1420,15 +1433,9 @@ export default function App() {
   const sessionActions: PaneAction[] = [
     // First, because opening a session is the pane's first act
     // (会话身份批B: 建 session 是第一动作).
-    // Every one of these opens a dialog, so each wears the ellipsis
-    // (components/Button:「还会再问一次的动作，文案带省略号」) — the
-    // `-ask` keys; the dialog's own title keeps the bare word.
-    // ＋'s 新会话 is a new tab (UX-45, the owner 2026-10-07): in front at
-    // once, its page the choices — the strip's ＋, and ⌘N / ⌘T with it.
-    // ⚠️ 墓碑: the 新建会话 dialog from here.
-    { key: "new", label: gui.new_session, onSelect: () => openNewTab() },
-    // What khor found and has not put on the list (docs/SHELL.md 第八轮).
-    { key: "import", label: gui.import_sessions, onSelect: () => openImportTabRef.current() },
+    // The sidebar plus opens discovery in place. Content-bar plus and
+    // the new-session command keep their existing creation route.
+    { key: "import", label: gui.import_sessions, onSelect: () => openImportRef.current() },
   ];
   const deviceActions: PaneAction[] = [
     { key: "khor", label: gui.add_khor_host, afterClose: true, onSelect: () => setDialog("add-ticket") },
@@ -1644,7 +1651,7 @@ export default function App() {
     closePage: morePage !== null ? () => setMorePage(null) : null,
     lock: lock.facts?.on ? lock.now : null,
     find: () => window.dispatchEvent(new Event(FIND_ALL)),
-    import: () => openImportTabRef.current(),
+    import: () => openImportRef.current(),
     // ⌃⌘S: the same fold the open landing's glyph does (F6.7).
     toggleList: narrow ? null : () => listPane.toggle(),
     listFolded: listPane.collapsed,
@@ -1697,10 +1704,8 @@ export default function App() {
   /** **＋ makes a new tab** (UX-45): in front at once, its page the
       new-session choices (`NewSessionPage`); made, it becomes
       that session (`sessionTabs.become`), closed first, it is gone. */
-  const openNewTab = (at: NewTabAt = {}, kind: 'create' | 'import' = 'create') => {
-    const existing = kind === 'import' ? openTabs.find(isImportTab) : undefined;
-    if(existing){setMorePage(null);setLanding("sessions");sessionTabs.focus(existing);setScreen("detail");return;}
-    const id = newTabId(kind);
+  const openNewTab = (at: NewTabAt = {}) => {
+    const id = newTabId();
     newTabs.current.set(id, {
       at,
       from: { landing, screen, morePage, front: isNewTab(selected) ? null : selected },
@@ -1711,7 +1716,9 @@ export default function App() {
     setScreen("detail");
   };
   openNewTabRef.current = openNewTab;
-  openImportTabRef.current = () => openNewTab({}, "import");
+  openImportRef.current = () => {
+    setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
+  };
   /** Each new tab's road: what it filled in, and **where the person was
       when they asked** — the landing, its screen, a 「…」 page, the tab
       in front — which 取消 (and a workspace's 创建) goes back to. */
@@ -1751,12 +1758,17 @@ export default function App() {
   const tabFaces: TabFace[] = useMemo(
     () =>
       openTabs.map((id) => {
+        if(id===IMPORT_PREVIEW_TAB&&importPreview)return {
+          id,label:importPreview.row.title,face:devices.find(device=>device.id===importPreview.home)?.face??null,
+          mark:sessionKind('observe',importPreview.row.agent),path:importPreview.row.cwd,
+          menu:[{key:'close',label:gui.close_tab,run:()=>sessionTabs.close(id)}],
+        };
         if (isNewTab(id))
           return {
             id,
-            label: isImportTab(id) ? gui.import_title : gui.new_tab,
+            label: gui.new_tab,
             face: null,
-            mark: isImportTab(id) ? historyKind() : newTabKind(),
+            mark: newTabKind(),
             path: "",
             menu: [{ key: "close", label: gui.close_tab, run: () => sessionTabs.close(id) }],
           };
@@ -1867,7 +1879,7 @@ export default function App() {
           : { id, label: id, face: null, path: "", again };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs],
+    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs, importPreview],
   );
   // The open tabs as rows to pick from — one switcher, written once,
   // whichever face asked for it (`BrowseLanding`'s rule). No `onNew`:
@@ -2102,7 +2114,17 @@ export default function App() {
     };
   }, []);
 
-  const list = (
+  const list = sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
+    previewKey={importPreview&&selected===IMPORT_PREVIEW_TAB?importRowKey(importPreview.home,importPreview.row):null}
+    onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
+    onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+    onImported={(choice,id)=>{
+      justOpened.current.set(id,Date.now());
+      const preview=importPreviewRef.current;
+      if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
+        sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
+      }
+    }}/>: (
     <ListPane
       mark="data-list"
       name={paneName}
@@ -2737,14 +2759,12 @@ export default function App() {
   const sessionSide=sideShown&&selectedRow?<SessionContentColumn row={selectedRow} context={contentContext} faces={tabFaces}
     onSelectSession={selectContentSession} onCloseSession={closeSessionTab} onNewSession={()=>openNewTab()} boxRef={setDetailBox}/>:undefined;
 
-  const detail = sessions && isImportTab(selected) ? (
-    <SessionImportPage key={selected} onCancel={()=>selected&&leaveNewTab(selected)} onImported={id=>{
-      if(!selected)return;
-      newTabs.current.delete(selected);
-      justOpened.current.set(id,Date.now());
-      sessionTabs.become(selected,id);
-      setScreen("detail");
-    }}/>
+  const detail = sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
+    <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
+      <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
+        <ObservedSession key={importPreview.id} preview row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
+      </SessionLinkScope>
+    </div>
   ) : sessions && isNewTab(selected) ? (
     // A new tab's page (UX-45): the wizard's questions laid out in the
     // tab, one per new tab.
@@ -3086,7 +3106,7 @@ export default function App() {
   // beside a terminal and a conversation alike); ⚠️ 墓碑 (UX-17): the
   // terminal's alone, for its directory.
   const terminalPill = selectedRow !== null;
-  const conversationNavigation = isConversationKind(selectedRow?.kind) || isChatTab(selected);
+  const conversationNavigation = selected===IMPORT_PREVIEW_TAB || isConversationKind(selectedRow?.kind) || isChatTab(selected);
   const sessionScreen = (
     <SessionScreen
       navigation
@@ -3608,6 +3628,10 @@ export default function App() {
           )}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
           {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
+          {/* Discovery survives the narrow list/detail road. Its viewport,
+              query and selected rows have one mounted owner. */}
+          {sessions&&importing&&<div data-import-narrow-seat inert={screen!=='list'||undefined} aria-hidden={screen!=='list'||undefined}
+            className="min-h-0 flex-1 flex-col" style={{display:screen==='list'&&!switchingTabs?'flex':'none'}}>{list}</div>}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the
@@ -3627,6 +3651,7 @@ export default function App() {
             // ⚠️ 墓碑 (UX-30): `ref={setDetailBox}` — the day's axis was this
             // screen's; it is the pill sheet's now (`SessionPlaceSheet`).
             className="min-h-0 flex-1 overflow-hidden"
+            style={sessions&&importing&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}
           >
             {/* A browsing landing is one screen either way — it has no
                 list screen to be the other half of a pair, so `screen`
@@ -3694,7 +3719,7 @@ export default function App() {
                       ? inSession
                         ? sessionScreen
                         : detail
-                      : list}
+                      : sessions&&importing?null:list}
             </Fault>
           </div>
           </div>

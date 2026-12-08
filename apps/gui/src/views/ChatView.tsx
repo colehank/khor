@@ -643,10 +643,13 @@ export function ChatView({
   cwd = null,
   onReading,
   readOnlyDetail,
+  hideComposer = false,
   reportedConfiguration,
 }: {
   id: string;
   readOnlyDetail?: ReactNode;
+  /** The temporary import preview is a reader, with no composer surface. */
+  hideComposer?: boolean;
   reportedConfiguration?: unknown;
   onReading?: SessionReading;
   watch?: boolean;
@@ -2054,7 +2057,7 @@ export function ChatView({
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
   const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
-    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement="composer"
+    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement={hideComposer?'viewport':'composer'}
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
   );
@@ -2273,6 +2276,7 @@ export function ChatView({
       </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
         history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
+      {hideComposer&&returnToBottom}
       </div>
       </div>
       {/* **On the narrow face the footer is the session bar's second
@@ -2280,7 +2284,7 @@ export function ChatView({
           has its row of accessory keys, a chat has its input box」) —
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
-      <DraftAlternatives draftKey={`gui:${id}`} />
+      {!hideComposer&&<><DraftAlternatives draftKey={`gui:${id}`} />
       <ConversationComposer readingViewport={scroller}>
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
@@ -2511,7 +2515,7 @@ export function ChatView({
         </div>
       </div>
       )}
-      </ConversationComposer>
+      </ConversationComposer></>}
       <span className="sr-only" role="status">{awaitingConfirmation ? gui.chat_confirmation : turnStatus}</span>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it

@@ -41,3 +41,21 @@ await Promise.all([first,other]);assert.deepEqual(events.map(event=>event.home),
 const bad=refreshImportCatalog('A','opaque');requests[2].resolve({kind:'catalog',value:{home:'B',rows:[]}});await assert.rejects(bad,/source changed/);assert.equal(events.length,2);
 const retry=readImportCatalog('A');requests[3].reject(new Error('offline'));await assert.rejects(retry,/offline/);
 console.log('Session import transport: per-source coalescing, identity validation, publication and failed-read feedback passed');
+
+// A list excerpt follows public message boundaries; a later tool or thought
+// must not become the subtitle, and a second user message replaces the first.
+const previewModule=await build({entryPoints:['src/lib/session-import-preview.ts'],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',plugins:[{name:'preview-transport',setup(build){
+ build.onResolve({filter:/^@\/api$/},()=>({path:'preview-api',namespace:'preview-test'}));
+ build.onResolve({filter:/^@\/gen\/catalog$/},()=>({path:'preview-words',namespace:'preview-test'}));
+ build.onLoad({filter:/.*/,namespace:'preview-test'},args=>({contents:args.path==='preview-words'?'export const gui={import_source_changed:"source changed"};':`export const sessionImport=(home,action)=>globalThis.__previewRequest(home,action);export const beginHistoryRequest=()=>{};export const cancelHistoryRequest=()=>{};export const fetchHistoryPage=()=>{};export const fetchHistoryRecord=()=>{};export const fetchSessionContent=()=>{};`,loader:'js'}));
+}}]});
+const {latestImportMessage,openImportPreview}=await import('data:text/javascript;base64,'+Buffer.from(previewModule.outputFiles[0].text).toString('base64'));
+const note=(kind,text,start=false)=>({starts_message:start,frame:{kind:'note',update:{update:{sessionUpdate:kind,content:{type:'text',text}}}}});
+assert.equal(latestImportMessage([note('user_message_chunk','first',true),note('agent_message_chunk','Latest ',true),note('agent_message_chunk','message'),note('agent_thought_chunk','private thought'),note('tool_call_update','tool output')]),'Latest message');
+assert.equal(latestImportMessage([note('user_message_chunk','first',true),note('user_message_chunk','second\nmessage',true)]),'second message');
+const previewCalls=[];globalThis.__previewRequest=async(home,action)=>{previewCalls.push({home,action});return {kind:'previewed',home,id:'observe/exact',locator:'source-bound'};};
+assert.equal((await openImportPreview('source-machine',row)).locator,'source-bound');
+assert.deepEqual(previewCalls,[{home:'source-machine',action:{kind:'preview',agent:'codex-acp',native_id:'full/id'}}]);
+globalThis.__previewRequest=async()=>({kind:'previewed',home:'different-machine',id:'observe/exact',locator:'wrong-source'});
+await assert.rejects(openImportPreview('source-machine',row),/source changed/);
+console.log('Session import excerpts: public latest-message boundaries and non-publishing source identity passed');

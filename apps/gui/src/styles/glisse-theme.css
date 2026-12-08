@@ -85,6 +85,18 @@
     -webkit-backdrop-filter:var(--glass-blur);
     backdrop-filter:var(--glass-blur);
   }
+  /* Fields and standalone buttons need the same material both in the
+     SDK Sidebar and in the narrow page header, where no within flag exists. */
+  :root:not([data-window-transparent][data-window-native-chrome]) :is(
+    .lg-input:has(>[data-khor-field]),
+    .lg-select:has(>[data-khor-field]),
+    .lg-button[data-khor-button]:not([data-variant=filled])
+  ){
+    --lg-field-glass:var(--glass-control-medium-fill);
+    --lg-glass:var(--glass-control-medium-fill);
+    -webkit-backdrop-filter:var(--glass-blur);
+    backdrop-filter:var(--glass-blur);
+  }
  }
 }
 .lg-button[data-khor-button],.lg-button[data-glass-circle],.khor-glisse-menu>.lg-button,[data-landing-strip] .lg-tab,[data-float-nav] .lg-tab{cursor:default}
