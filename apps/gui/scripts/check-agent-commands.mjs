@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {agentCommands, agentCommandUpdate, matchingAgentCommands, agentCommandText, completeAgentCommand} from '../src/lib/agent-commands.ts';
 import {build} from 'esbuild';
 const bundled=await build({entryPoints:['src/lib/file-mentions.ts'],bundle:true,write:false,format:'esm',platform:'node'});
-const {fileMention, mentionDirectory, fileMentionChoices, completeFileMention}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const {fileMention, mentionDirectory, fileMentionChoices, completeFileMention, browseFileMention, parentFileMention}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 
 const first = agentCommandUpdate({sessionUpdate: 'available_commands_update', availableCommands: [
   {name: 'review', description: 'Review code', input: {hint: 'files to review'}},
@@ -45,4 +45,22 @@ assert.deepEqual(refs.map(ref=>[ref.name,ref.label,ref.dir]),[['/project/src/cod
 assert.deepEqual(completeFileMention('看 @src/co 后文','src/code.ts',9,9),{text:'看 src/code.ts 后文',cursor:14});
 assert.deepEqual(completeFileMention('@"My fi" 后文','My file.ts',7,7),{text:'"My file.ts" 后文',cursor:13});
 assert.equal(fileMention('@browser').query,'browser','unselected text stays literal');
+assert.deepEqual(browseFileMention('看 @src 后文','src/',6,6),{text:'看 @src/ 后文',cursor:7});
+const quoted=browseFileMention('看 @My 后文','My folder/',5,5);
+assert.equal(quoted.text,'看 @"My folder/" 后文');assert.equal(quoted.text[quoted.cursor],'"');
+assert.equal(fileMention(quoted.text,quoted.cursor,quoted.cursor).query,'My folder/');
+assert.equal(parentFileMention('src/components/','/project/src/components'),'src/');
+assert.equal(parentFileMention('src/','/project/src'),'');
+assert.equal(parentFileMention('~/src/','/home/u/src'),'~/');
+assert.equal(parentFileMention('C:\\work\\src\\','C:\\work\\src'),'C:\\work\\');
+assert.equal(parentFileMention('/','/'),null,'filesystem root leaves ordinary Shift+Tab available');
+assert.equal(parentFileMention('../','/parent'),'/','parent traversal uses the canonical location');
+assert.equal(parentFileMention('../src/',null),'../','failed child listing can still return to the typed parent');
+const escaped=browseFileMention('用 @x 后文','A "quoted"/',4,4);
+assert.equal(fileMention(escaped.text,escaped.cursor,escaped.cursor).query,'A "quoted"/');
+assert(completeFileMention(escaped.text,'chosen.md',escaped.cursor,escaped.cursor).text.endsWith(' 后文'));
+const windowsQuoted=browseFileMention('@My','My folder\\');
+assert.equal(fileMention(windowsQuoted.text,windowsQuoted.cursor,windowsQuoted.cursor).query,'My folder\\');
+assert.equal(fileMention(windowsQuoted.text,windowsQuoted.cursor+1,windowsQuoted.cursor+1),null,'moving beyond the closing quote ends a Windows directory query');
+assert.equal(fileMention('@"\\\\server\\share folder\\fi').query,'\\\\server\\share folder\\fi','native UNC prefix stays intact');
 console.log('Agent completion: published commands/skills, explicit file paths, quoted names, caret replacement and literal text isolation passed');

@@ -41,8 +41,10 @@ export function useFileMention(scope: string, machine: string, root: string, que
   }, [key, machine, root, base, directory]);
   const current = key !== null && answer?.key === key ? answer : null;
   const matches = current?.listing && query !== null ? fileMentionChoices(current.listing, query) : [];
+  const requestedLocation = !plan ? root : plan.base === 'absolute' ? settledPath(plan.directory)
+    : plan.base === 'home' || !root ? plan.prefix : plan.directory ? homeRelative(root, settledPath(plan.directory)) : root;
   const state: FileMentionState | null = key === null ? null : {
-    location: current?.listing?.path ?? root, status: current?.error ? 'error' : current?.listing ? 'ready' : 'loading',
+    location: current?.listing?.path ?? requestedLocation, status: current?.error ? 'error' : current?.listing ? 'ready' : 'loading',
     error: current?.error, more: current?.listing?.truncated || matches.length > 50,
   };
   return {choices: matches.slice(0, 50), state};

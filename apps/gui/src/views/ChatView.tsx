@@ -2352,7 +2352,8 @@ export function ChatView({
                 them. Absolute so opening it does not push the
                 conversation up — a list that moves the text you are
                 reading is worse than no list. */}
-            <AgentCommandMenu id={commandMenuId} commands={menu} files={commandCompletion.files} pick={pick} onPick={complete} />
+            <AgentCommandMenu id={commandMenuId} commands={menu} files={commandCompletion.files} pick={pick} onPick={complete}
+              onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
             {/* ＋'s picker: any file, into the same path a paste takes. */}
             {canAttach && (
               <input
@@ -2464,6 +2465,10 @@ export function ChatView({
                 // 229, because WebKit hands the input method's keys over
                 // with 229 while `isComposing` is still false (`lib/ime`).
                 if (imeKey(e)) return;
+                if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                  if (commandCompletion.tab(menu[Math.min(pick, menu.length - 1)]?.name, e.shiftKey)) {e.preventDefault();setPick(0);}
+                  return;
+                }
                 if (commandCompletion.open && e.key === 'Escape') {
                   e.preventDefault(); commandCompletion.dismiss(); return;
                 }
@@ -2477,7 +2482,7 @@ export function ChatView({
                     setPick((p) => (p + step) % menu.length);
                     return;
                   }
-                  if (e.key === "Enter" || e.key === "Tab") {
+                  if (e.key === "Enter") {
                     e.preventDefault();
                     complete(menu[Math.min(pick, menu.length - 1)].name);
                     return;

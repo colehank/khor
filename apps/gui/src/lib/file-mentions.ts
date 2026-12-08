@@ -1,5 +1,5 @@
 import type {DirListing} from '../gen/bindings/DirListing';
-import {directoryPrefix, isWindowsPath} from './path-input';
+import {directoryPrefix, isWindowsPath, parentPath} from './path-input';
 
 export type FileMentionChoice = {kind: 'file'; name: string; label: string; description: string; dir: boolean; size: number};
 export type FileMentionState = {location: string; status: 'loading' | 'ready' | 'error'; error?: string; more?: boolean};
@@ -7,12 +7,14 @@ export type FileMentionState = {location: string; status: 'loading' | 'ready' | 
 /** Only an active, unselected @ word is a query. A literal/email is untouched. */
 export function fileMention(text: string, start = text.length, end = start) {
   if (start !== end || start < 0 || start > text.length) return null;
-  const match = /(?:^|\s)@(?:"([^"]*)|([^\s"]*))$/u.exec(text.slice(0, start));
+  const match = /(?:^|\s)@(?:"((?:\\["\\]|[^"\\]|\\(?!["\\]))*)|([^\s"]*))$/u.exec(text.slice(0, start));
   if (!match) return null;
-  const quoted = match[1] !== undefined, query = match[1] ?? match[2];
-  const from = start - query.length - (quoted ? 2 : 1);
-  const closing = quoted ? text.indexOf('"', start) : -1;
-  const to = quoted ? closing < 0 ? text.length : closing + 1 : start + /^\S*/u.exec(text.slice(start))![0].length;
+  const quoted = match[1] !== undefined, raw = match[1] ?? match[2];
+  const nativeUNC = quoted && /^\\\\[^\\]/.test(raw);
+  const query = quoted ? (nativeUNC ? '\\\\' : '') + (nativeUNC ? raw.slice(2) : raw).replace(/\\(["\\])/g, '$1') : raw;
+  const from = start - raw.length - (quoted ? 2 : 1);
+  const closing = quoted ? /^(?:\\["\\]|[^"\\]|\\(?!["\\]))*"/u.exec(text.slice(start)) : null;
+  const to = quoted ? closing ? start + closing[0].length : text.length : start + /^\S*/u.exec(text.slice(start))![0].length;
   return {from, to, query};
 }
 
@@ -38,4 +40,23 @@ export function completeFileMention(text: string, label: string, start = text.le
   const name = /[\s"]/u.test(label) ? JSON.stringify(label) : label;
   const suffix = text.slice(word.to), space = /^\s/u.test(suffix) ? '' : ' ';
   return {text: text.slice(0, word.from) + name + space + suffix, cursor: word.from + name.length + 1};
+}
+
+/** Browsing keeps the @ word active and adds no attachment or trailing space. */
+export function browseFileMention(text: string, query: string, start = text.length, end = start) {
+  const word = fileMention(text, start, end);
+  if (!word) return null;
+  const quoted = /[\s"]/u.test(query), token = '@' + (quoted ? '"' + query.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : query);
+  return {text: text.slice(0, word.from) + token + text.slice(word.to), cursor: word.from + token.length - Number(quoted)};
+}
+
+/** Preserve relative/home spelling; canonical paths resolve parent traversal. */
+export function parentFileMention(query: string, location: string | null) {
+  const plan = mentionDirectory(query), separator = plan.prefix.includes('\\') ? '\\' : '/';
+  const parts = plan.directory.split(/[\\/]/).filter(Boolean);
+  if (plan.base !== 'absolute' && parts.length && parts.at(-1) !== '.' && parts.at(-1) !== '..') {
+    return (plan.base === 'home' ? '~' + separator : '') + (parts.length > 1 ? parts.slice(0, -1).join(separator) + separator : '');
+  }
+  const parent = parentPath(location || (plan.base === 'absolute' ? plan.directory : ''));
+  return parent === null ? null : directoryPrefix(parent);
 }

@@ -320,7 +320,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       <ConversationComposer readingViewport={scroller}>
       <div className="flex-none px-row pt-in pb-in">
       <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
-        <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose} />
+        <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose}
+          onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
         <AttachmentPicker viewport={dropBox} alignTo={composerColumn} id={attachmentPanel.id} keyboardManaged keyboardBand={attachmentPanel.height} open={attachmentPanel.open} onClose={()=>attachmentPanel.close()} onSent={()=>attachmentPanel.close()} road={{
           machine:attachmentMachine,cwd:null,into,onInto:setInto,selected:attachmentSources,add:attachments.addSources,
           remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
@@ -384,6 +385,10 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           onBlur={commandCompletion.blur}
           onKeyDown={(e) => {
             if (imeKey(e)) return;
+            if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+              if (commandCompletion.tab(choices[Math.min(pick, choices.length - 1)]?.name, e.shiftKey)) {e.preventDefault();setPick(0);}
+              return;
+            }
             if (pickerOpen && choices.length > 0) {
               // While the picker is open the keys belong to it: Enter
               // chooses rather than sends.
@@ -393,7 +398,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
                 setPick((p) => (p + step) % choices.length);
                 return;
               }
-              if (e.key === "Enter" || e.key === "Tab") {
+              if (e.key === "Enter") {
                 e.preventDefault();
                 choose(choices[Math.min(pick, choices.length - 1)].name);
                 return;
