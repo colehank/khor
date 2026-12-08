@@ -63,7 +63,8 @@ import { imeKey } from "@/lib/ime";
 import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
 import {FollowUpDelivery} from "@/components/FollowUpDelivery";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
-import {agentCommandUpdate, matchingAgentCommands, type AgentCommand} from '@/lib/agent-commands';
+import {agentCommandUpdate, type AgentCommand} from '@/lib/agent-commands';
+import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
 
 import { historyApi } from '@/lib/history-api';
 import { HistorySearch } from '@/components/history/HistorySearch';
@@ -1689,17 +1690,14 @@ export function ChatView({
     issueDraft(draft);
   };
 
-  // The "/" menu: the agent's own commands, filtered by what has been
-  // typed so far. Open only while the box holds a single slash-word —
-  // a space means the command is chosen and what follows is its
-  // argument, which is the agent's business and not this menu's.
+  // Announced slash commands and explicit skill names share the same editor.
   const commandMenuId=useId();
-  const menu = awaitingConfirmation && !runtimeInput ? [] : matchingAgentCommands(commands?.session === id ? commands.list : [], text);
+  const commandCompletion = useAgentCommandCompletion({scope: id,
+    commands: commands?.session === id ? commands.list : [], text, onChange: setText, input: box,
+    enabled: !awaitingConfirmation || runtimeInput});
+  const menu = commandCompletion.choices;
   const complete = (name: string) => {
-    // A trailing space: it closes the menu and leaves room for an
-    // argument, and `say` trims it back off for a command that takes
-    // none.
-    setText(`/${name} `);
+    commandCompletion.choose(name);
     setPick(0);
   };
 
@@ -2445,8 +2443,10 @@ export function ChatView({
               enterKeyHint="send"
               onChange={(e) => {
                 setText(e.target.value);
+                commandCompletion.track(e);
                 setPick(0);
               }}
+              onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
               onKeyDown={(e) => {
                 // Composition first, and before every branch below: mid-
                 // 组词 the Enter that picks a candidate is the IME's, and
@@ -2471,11 +2471,8 @@ export function ChatView({
                     return;
                   }
                   if (e.key === "Escape") {
-                    // Escape leaves the text alone and closes the menu
-                    // the only way it can be closed: by no longer being
-                    // a bare slash-word.
                     e.preventDefault();
-                    setText(`${text} `);
+                    commandCompletion.dismiss();
                     return;
                   }
                 }

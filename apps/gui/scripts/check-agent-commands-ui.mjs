@@ -10,6 +10,7 @@ assert(process.env.CHECK_OUT,'CHECK_OUT must name the private evidence directory
 const out=path.resolve(process.env.CHECK_OUT);await fs.mkdir(out,{recursive:true});
 const scene=name=>{const url=new URL(base);url.searchParams.set('scene',name);url.searchParams.set('data','fixture');return url.href;};
 const browser=await chromium.launch({channel:'chrome',headless:true}),results=[];
+const until=async(check,label)=>{const end=Date.now()+5000;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}throw Error(label);};
 for(const width of [1200,390,320]){
  const context=await browser.newContext({viewport:{width,height:850},hasTouch:width<600,isMobile:width<600,colorScheme:'dark'});
  const page=await context.newPage();page.setDefaultTimeout(4000);const errors=[];page.on('pageerror',e=>errors.push(String(e)));
@@ -35,10 +36,31 @@ for(const width of [1200,390,320]){
   const bounds=await menu.boundingBox();assert(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width+1);await page.screenshot({path:`${out}/commands-${width}.png`});
   await publish([]);await menu.waitFor({state:'detached'});assert.equal(await input.getAttribute('aria-expanded'),'false');
   await page.goto(scene('codex'));await input.waitFor();await input.fill('/');await page.locator('[data-slash-item="review"]').waitFor();assert.equal(await menu.getByRole('option').count(),1);assert.equal(await page.locator('[data-slash-item="compact"]').count(),0);
+  await input.fill('$');await page.locator('[data-slash-item="$build"]').waitFor();assert.equal(await menu.getByRole('option').count(),2);assert(!(await menu.innerText()).includes('/$'));
+  await input.fill('$bu');await input.press('Tab');assert.equal(await input.inputValue(),'$build ');assert.equal((await api('__ai_preview/says')).length,0);
+  await input.fill('先用 $bu 再检查');await input.evaluate(el=>el.setSelectionRange(5,5));await input.press('ArrowRight');await page.locator('[data-slash-item="$build"]').click();
+  assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10);assert.equal((await api('__ai_preview/says')).length,0);
+  await input.evaluate(el=>el.setSelectionRange(5,5));await input.press('ArrowRight');await page.locator('[data-slash-item="$build"]').click();
+  assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10,'unchanged completion still restores the caret');
+  await input.fill('$bu');await menu.waitFor();await input.press('Escape');assert.equal(await input.inputValue(),'$bu');await menu.waitFor({state:'detached'});
+  await input.fill('@browser');assert.equal(await menu.count(),0,'unannounced app/tool references do not become files');
+  await input.fill('$bu');await menu.waitFor();assert.equal(await menu.getByRole('option').count(),1,'editing reopens a dismissed query');
+  // The live Codex review entry can be mounted to an intentionally read-only
+  // imported snapshot. Exercise the shared sender on a writable fixture.
+  await page.goto(scene('claude'));await input.waitFor();await publish([{name:'$build',description:'示例：已公告技能'}]);
+  await input.fill('$bu');await page.locator('[data-slash-item="$build"]').click();assert.equal(await input.inputValue(),'$build ');
+  // A locally mounted snapshot may own the fixture send route. Observe its
+  // actual HTTP admission instead of assuming that route's diagnostic array.
+  await page.evaluate(()=>{window.__commandSends=[];const fetch=window.fetch;window.fetch=async(input,init)=>{
+   const request=new Request(input,init),response=await fetch(input,init);
+   if(new URL(request.url).pathname==='/api/chat_say')window.__commandSends.push({body:await request.json(),ok:response.ok});
+   return response;
+  };});
+  await input.fill('$build 检查构建');await page.locator('[data-chat-send]:not([inert]):not([inert] *)').click();await until(()=>page.evaluate(()=>window.__commandSends.some(say=>say.ok&&say.body.text==='$build 检查构建')),'skill invocation reaches the actual send route');
   await page.goto(scene('plan'));await input.waitFor();const pending=page.locator('[data-chat-turn-progress="confirmation"]');await pending.waitFor();const question=await pending.innerText();
   await input.fill('/');await menu.waitFor();await page.locator('[data-slash-item="compact"]').click();assert.equal(await pending.innerText(),question);assert.deepEqual(await api('__ai_preview/answers'),[]);
   await page.screenshot({path:`${out}/pending-commands-${width}.png`});assert.deepEqual(errors,[]);
-  results.push({width,ok:true,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
+  results.push({width,ok:true,checks:['initial publication','prefix filtering','keyboard and pointer completion without send','arguments via normal prompt','replacement and clear','provider-specific announcement','$ skills preserve invocation','inline caret replacement','Escape preserves draft','no unannounced @ fallback',...(width===1200?['reattach and session isolation']:[]),'pending approval independent completion','menu viewport bounds']});
  }catch(error){await page.screenshot({path:`${out}/failed-${width}.png`});results.push({width,ok:false,error:String(error),errors});console.error(String(error));}
  await context.close();
 }

@@ -48,7 +48,8 @@ import { imeKey } from "@/lib/ime";
 import { IconShield } from "@/components/icons";
 import { ConsoleResult } from "@/views/Console";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
-import {agentCommands, matchingAgentCommands} from '@/lib/agent-commands';
+import {agentCommands} from '@/lib/agent-commands';
+import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
 import { useHidden } from "@/hooks/use-hidden";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
@@ -200,17 +201,13 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   },[id,active,hidden,attachmentMachine]);
 
   const commandMenuId=useId();
-  const [pick, setPick] = useState(0), [dismissed, setDismissed] = useState<string | null>(null);
+  const [pick, setPick] = useState(0);
   const commands = agentCommands((agent?.data as {commands?: unknown} | null)?.commands);
-  const choices = dismissed === draft ? [] : matchingAgentCommands(commands, draft);
+  const commandCompletion = useAgentCommandCompletion({scope: id, commands, text: draft, onChange: setDraft, input: box});
+  const choices = commandCompletion.choices;
   const pickerOpen = choices.length > 0;
   const choose = (name: string) => {
-    const line = `/${name} `;
-    setDraft(line); setPick(0);
-    requestAnimationFrame(() => {
-      box.current?.focus();
-      box.current?.setSelectionRange(line.length, line.length);
-    });
+    commandCompletion.choose(name); setPick(0);
   };
 
   const send = async ():Promise<boolean> => {
@@ -237,7 +234,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       sessionDrafts.committed(editorToken);syncSessionDrafts();
       for(const key of went)pendingFiles.remove(key);
       if(khorPendingRuns.get(id)===issued)khorPendingRuns.delete(id);
-      if(currentId.current===id){setDismissed(null);toBottom();refresh();if(chosen.length&&box.current)requestAnimationFrame(()=>{if(box.current)raiseKeyboard(box.current);});}
+      if(currentId.current===id){toBottom();refresh();if(chosen.length&&box.current)requestAnimationFrame(()=>{if(box.current)raiseKeyboard(box.current);});}
       return true;
     }catch(error){sessionDrafts.failed(editorToken);if(currentId.current===id)setRefused(said(error));return false;}
     finally{sendLock.current=false;if(currentId.current===id)setSending(false);}
@@ -350,6 +347,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           data-chat-composer
           onPaste={event=>{const files=[...event.clipboardData.files];if(!files.length)return;event.preventDefault();try{attachments.addFiles(files);setRefused(null);}catch(error){setRefused(said(error));}}}
           aria-label={gui.message_text}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
           aria-controls={choices.length?commandMenuId:undefined}
           aria-activedescendant={choices.length?`${commandMenuId}-${Math.min(pick,choices.length-1)}`:undefined}
           aria-expanded={pickerOpen}
@@ -367,8 +367,10 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           rows={1}
           onChange={(e) => {
             setDraft(e.target.value);
-            setPick(0); setDismissed(null);
+            commandCompletion.track(e);
+            setPick(0);
           }}
+          onSelect={e => {if(commandCompletion.track(e))setPick(0);}}
           onKeyDown={(e) => {
             if (imeKey(e)) return;
             if (pickerOpen && choices.length > 0) {
@@ -388,7 +390,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             }
             if (pickerOpen && e.key === "Escape") {
               e.preventDefault();
-              setDismissed(draft);
+              commandCompletion.dismiss();
               return;
             }
             if (e.key === "Enter" && !e.shiftKey) {

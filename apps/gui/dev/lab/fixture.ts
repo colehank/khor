@@ -304,7 +304,11 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   // Synthetic announcements, not a cross-agent command catalog. Replay the last
   // complete publication on attachment, just as the real GUI host does.
   const initialCommandUpdates=ids.map((_,i)=>update('available_commands_update',{availableCommands:
-    options.dsh&&i===3?[]:i===3?[{name:'review',description:'示例：审阅代码'}]:[
+    options.dsh&&i===3?[]:i===3?[
+      {name:'review',description:'示例：审阅代码'},
+      {name:'$build',description:'示例：构建技能'},
+      {name:'$deploy',description:'示例：部署技能'},
+    ]:[
       {name:'compact',description:'示例：压缩上下文',input:{hint:'可选说明'}},
       {name:'review',description:'示例：审阅代码',input:{hint:'文件或范围'}},
     ]}));

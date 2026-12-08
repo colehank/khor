@@ -1,5 +1,13 @@
 # State — 2026-12-08
 
+## Published skill completion and real adapter acceptance (2026-12-08)
+
+Shared ChatView/MachineChat completion now preserves the official Codex adapter's `$skill` names. `/` only lists slash commands; `$` matches the active word at the caret, including within prose. Choosing only edits that word, keeps surrounding text and restores the caret after commit. Escape preserves the draft and later editing reopens candidates. Production contains no provider skill catalog or guessed `@` file fallback. Official ACP adapters remain the primary GUI path; native TUI is retained. Native tool/app mention discovery needs a supported adapter contract; no Happy/native backend migration is included.
+
+Direct types, the production parser checks and `agent-commands-ui` pass at1200/390/320 (coarse touch on narrow screens). `COMMAND_COMPLETION_ONLY=1` passes the actual MachineChat's prefix, caret, dismissal and unchanged-send checks. The live Codex Lab entry is mounted to a read-only imported snapshot, so the shared sender is checked on a writable isolated fixture. An attempted broader Khor conversations check stops earlier at an invisible Stop button; that full check is not claimed green and its failure screenshot is retained. Private evidence: `caches/tmp/acp-skills-20261208`.
+
+The owner-authorized fresh-session ACP probe uses installed Codex2.13.0 / Claude0.115.0, isolated working directories and temporary skills. Codex publishes233 candidates; Claude publishes64. Both discover the temporary skill, return whole configuration receipts for an unchanged current option, answer one short skill invocation, and acknowledge close/delete of their newly created session. The production parser/completer also accepts both saved real publications. No existing session is listed, read, adopted or stopped. This does not prove live steering/runtime setting mutation or full native App acceptance. No Rust/native rebuild, main merge/release, installed host restart or new relay.
+
 ## Slash-command candidates (2026-12-08 latest)
 
 The owner reports `/` does nothing in the runtime-input Lab. The real host already retains and replays its latest `available_commands_update`; the isolated Lab omitted that publication, so the new actual-App check first fails at 1200/390/320. The fixture now publishes explicitly synthetic per-session commands and replays the latest complete list on attachment. Production ChatView also clears/fences candidates by session/attachment and allows command completion alongside a pending interaction when runtime input is negotiated. Choosing a candidate only fills the composer; ordinary prompts or the existing runtime queue still own sending.

@@ -65,6 +65,7 @@
     "new-session-choices": "node scripts/check-new-session-choices.mjs",
     "agent-commands": "node scripts/check-agent-commands.mjs",
     "agent-commands-ui": "node scripts/check-agent-commands-ui.mjs",
+    "acp-live": "node scripts/check-acp-live.mjs",
     "acp-setup": "node scripts/check-acp-setup.mjs",
     "connectivity": "node scripts/check-connectivity.mjs",
     "file-face": "node scripts/check-file-face.mjs",

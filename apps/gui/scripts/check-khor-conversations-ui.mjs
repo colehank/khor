@@ -87,6 +87,22 @@ try {
   });
   // The page and API share one server; bridge POSTs are intercepted above.
   await page.goto(`http://localhost:${port}/${basename(fixture)}/index.html?bridge=${port}`);
+  if(process.env.COMMAND_COMPLETION_ONLY==='1'){
+   commands=[{name:'help',description:'Slash command fixture'},{name:'$build',description:'Advertised skill fixture'}];
+   await page.evaluate(A=>window.showChat(A),A);const input=page.locator('[data-chat-composer]');
+   await input.fill('/');await page.locator('[data-slash-item="help"]').waitFor();assert.equal(await page.locator('[data-slash-menu] [role=option]').count(),1);
+   await input.fill('$bu');await page.locator('[data-slash-item="$build"]').waitFor();await input.press('Tab');assert.equal(await input.inputValue(),'$build ');
+   await input.fill('先用 $bu 再检查');await input.evaluate(el=>el.setSelectionRange(5,5));await input.press('ArrowRight');await page.locator('[data-slash-item="$build"]').click();
+   assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10);
+   assert(!calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'),'completion must not send');
+   await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();await input.press('Escape');assert.equal(await input.inputValue(),'$bu');await page.locator('[data-slash-menu]').waitFor({state:'detached'});
+   await input.fill('@browser');assert.equal(await page.locator('[data-slash-menu]').count(),0);
+   await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();
+   await input.fill('$build 检查构建');await input.press('Enter');await page.locator('[data-khor-agent-turn=task-a]').waitFor();
+   assert(calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'&&c.args.payload.text==='$build 检查构建'),'skill invocation is sent unchanged');
+   await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
+   results.push({engine:name,commandCompletion:true,passed:true});await browser.close();browser=null;continue;
+  }
   const choose=async id=>{await page.locator('[data-new-session-launch] textarea').click();await page.locator(`[data-choice-option="${id}"]`).click();};
   await choose('agent:dsh');
   const dshMark=page.locator('[data-new-session-launch][data-selected="agent:dsh"] [data-brand-mark="dsh"]');
@@ -221,6 +237,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log('Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor command completion: advertised prefixes, inline caret, dismissal, no autosend and unchanged invocation passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}

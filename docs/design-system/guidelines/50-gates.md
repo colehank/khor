@@ -876,9 +876,13 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run new-session-choices`：新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
 
-- `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、前缀匹配和非法数据；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
+- `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、`/`与`$`精确调用、正文中光标替换／保留后文、选区与非法数据；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
 
-- `CHECK_OUT=<私有证据目录> npm run agent-commands-ui`：现有本地 App Lab 的显式 `data=fixture`，在1200/390/320检查输入 `/` 后的首批命令公告、前缀过滤、键盘与点击补全、不自动发送、带参数经普通 prompt、列表替换／清空、宽屏切换会话及重连、不同智能体公告隔离、待批时补全不代答问题、候选视口边界。Lab仅发布明确标记为示例的命令，不调用真实智能体或仿造其完整命令集。支持 `ACP_RUNNING_BASE` 指定本地入口；不自起构建，不进入快速迭代的全量测试。
+- `CHECK_OUT=<私有证据目录> npm run agent-commands-ui`：现有本地 App Lab 的显式 `data=fixture`，在1200/390/320检查输入 `/`／`$` 后的首批命令公告、前缀过滤、键盘与点击补全、正文光标替换、不变文本的光标恢复、Escape保留草稿／编辑重开、不自动发送、带参数经普通 prompt、列表替换／清空、宽屏切换会话及重连、不同智能体公告隔离、待批时补全不代答问题、候选视口边界。Lab仅发布明确标记为示例的命令，不调用真实智能体或仿造其完整命令集。支持 `ACP_RUNNING_BASE` 指定本地入口；不自起构建，不进入快速迭代的全量测试。
+
+- `COMMAND_COMPLETION_ONLY=1 KHOR_TEST_CHROME=1 npm run khor-conversations-ui`：只运行正式MachineChat的已公告`/`／`$`候选、正文光标替换、Escape不改草稿、编辑重开、不自动发送及原文prompt路由；不运行无关的新建／头像矩阵。
+
+- `CHECK_OUT=<私有证据目录> ACP_LIVE_ADAPTERS=<JSON数组> npm run acp-live`：显式指定已安装的适配器`{label,command,args,expectedVersion,skillPrefix,env?}`，只在新建隔离工作目录和新会话中检查命令公告、临时技能、生产解析／补全及完整配置回执。`skillPrefix`对Codex为`$`、Claude为空串。默认不发prompt；另设`ACP_LIVE_PROMPT=1`才发一次短验证调用，会使用当前已配置的提供方。不会自动下载安装、读取／接管已有会话或加入默认门。私有回执含真实命令元数据，不提交仓库。会话支持close/delete时只清理本次新会话，进程只清理本次启动的组。它不替代运行中变更或原生App验收。
 
 ### Desktop update settings (R6)
 
