@@ -165,10 +165,17 @@ const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: co
 			width: field.width
 		};
 	}
-	const listed = typed && text.trim() ? items.filter((item) => filter(item, text)) : items;
+	const leavingList = useRef(null);
+	const matches = typed && text.trim() ? items.filter((item) => filter(item, text)) : items;
+    // Keep the visible rows while the SDK exit spring runs. Committing a
+    // choice clears the query; expanding back to every item during that exit
+    // exposes unrelated text and changes the closing surface's dimensions.
+    if (phase === "open") leavingList.current = matches;
+    if (phase === "closed") leavingList.current = null;
+	const listed = phase === "leaving" ? leavingList.current ?? matches : matches;
 	const reachable = listed.filter((item) => !item.disabled);
 	const activeItem = open ? reachable.find((item) => item.value === active) : void 0;
-	const optionId = (item) => `${id}-option-${items.indexOf(item)}`;
+	const optionId = (item) => `${id}-option-${items.findIndex(entry => entry.value === item.value)}`;
 	const label = chosen ? labelOf(chosen) : null;
 	const read = useRef({
 		value,

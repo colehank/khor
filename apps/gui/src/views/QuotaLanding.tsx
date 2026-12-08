@@ -1,7 +1,6 @@
 import {ScrollArea} from '@/components/ScrollArea';
-import {SegmentedControl as GlassSegments} from "glisse";
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
-import { PiAccountForm, PiAccountDialog } from "@/views/PiAccount";
+import { PiAccountForm } from "@/views/PiAccount";
 // 额度: the API accounts a person registered, each as a dial.
 //
 // **One dial is one account, and the account is on one machine.** The
@@ -36,9 +35,7 @@ import {
   khorAgent,
   fetchUsage,
   pinAccount,
-  registerAccount,
   removeAccount,
-  updateAccount,
   type AccountRing,
   type DeviceRow,
   type QuotaCredits,
@@ -56,7 +53,7 @@ import { type OmniAxis } from "@/components/Omnibox";
 import { PaneBar, type FilterOption } from "@/components/PaneBar";
 import { PageAvatar, PageSubtitle, Region } from "@/components/Region";
 import { FlushInk } from "@/hooks/use-flush-ink";
-import { NarrowHead, SideSeat } from "@/components/SideHead";
+import { NarrowHead, SideSeat, HEAD_IN_ROW } from "@/components/SideHead";
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {FaceMark} from '@/components/FaceMark';
 import { SeatPick } from "@/components/SeatTitle";
@@ -69,18 +66,13 @@ import { EditableName } from "@/components/EditableName";
 import { SideList, type SideRow } from "@/components/SideList";
 import { rowWindow } from "@/lib/row-facts";
 import { DIAL_CARD_RATIO, DIAL_CARD_SIZE, DIAL_CARD_STROKE, Face, type Pip } from "@/components/Face";
-import { Button } from "@/components/ui/button";
-import { Dialog, TaskOverlay, TaskActions, InlineTask, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Dialog, TaskOverlay, InlineTask, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PopupButton } from "@/components/ui/popup-button";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { FormGrid, FormLabel } from "@/components/ui/form-grid";
-import { Why, useWhy } from "@/components/Why";
 import { gui, state } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
-import { SubscriptionImport } from "@/views/SubscriptionImport";
+import {MachineAvatar} from "@/components/Avatar";
 import { UsageHalf, fromReading, fromUsage } from "@/views/UsageHalf";
 
 import { QUOTA_AXES, agoOf, groupLabel, markOfCode, money, moneyIn, until, untilBare } from "@/words";
@@ -91,24 +83,11 @@ import { QUOTA_AXES, agoOf, groupLabel, markOfCode, money, moneyIn, until, until
     which a fresh reading from another machine reaches this screen. */
 const POLL_MS = 10_000;
 
-/** The words `khor_sync::accounts::Provider::parse` accepts, in the
-    order the form offers them. A reading can carry a word that is not
-    here — an account registered by a newer khor — and shows it as
-    itself (`providerWord`'s default); the form only offers what this
-    build can register. */
-const PROVIDERS = ["newapi", "claude", "openai", "deepseek", "moonshot", "moonshot-cn", "openrouter", "codex"] as const;
-type Provider = (typeof PROVIDERS)[number];
-
 /** Which providers a registered budget means anything for: those that
     report a spend (the vendors' cost reports, OpenRouter's monthly
     usage). A prepaid wallet reports what is left, and a budget over a
     balance would be a fraction of two different things. */
 const BUDGETED: readonly string[] = ["claude", "openai", "openrouter"];
-/** Both vendors' usage reports are organisation-level admin calls. */
-const NEEDS_ADMIN: readonly string[] = ["claude", "openai"];
-/** A plan read through a login and nothing else: offered only as a
-    subscription (the node refuses a billed one by name). */
-const SUB_ONLY: readonly string[] = ["codex"];
 
 /** The tool whose login a subscription reads, by provider word, and the
     command that logs it in again — the two blanks in the sentences that
@@ -243,12 +222,6 @@ const RING_CHARS = 4;
  */
 const DEFAULT_MARK = "$";
 
-/** The marks 编辑 offers as one press. **A shortcut row, not a set of
-    allowed values** — see where it is drawn. `$` leads because it is
-    [`DEFAULT_MARK`]; the other three are the currencies an account
-    reachable from here is plausibly billed in, and the length is
-    bounded by the one line they have to sit on. */
-const UNIT_PICKS = ["$", "¥", "€", "£"];
 
 /** The mark an account's figures wear: what its owner typed, else
     [`DEFAULT_MARK`]. **One source for the ring and the column** — they
@@ -1111,10 +1084,9 @@ export function QuotaLanding({
   // through (2026-09-30, the owner: 「订阅页右上角不要有登记按钮，这个功能
   // 属于搜索框旁边的 ＋」; ⚠️ 墓碑: it stood at R0's right end as well).
   // The action keeps its plain name even when it opens a dialog.
-  const quotaActions = [{ key: "register", label: gui.accounts_register, onSelect: () => setRegistering(true) }];
+  const quotaActions = [{ key: "register", label: gui.agent_account_add, onSelect: () => {setModelAccount(undefined);setRegistering(true);} }];
   const [registering, setRegistering] = useState(false);
   const [modelAccount, setModelAccount] = useState<KhorAgentAccount | undefined>();
-  const [modelSetup, setModelSetup] = useState(false);
   /** Rows whose last pin attempt did not take — the same shape `App`
       keeps for the machine list, and for its reason: what failed
       outlives one opening of a menu. */
@@ -1125,7 +1097,6 @@ export function QuotaLanding({
   /** The account being edited, or null. The row, not the id: the dialog
       fills itself from what the list already knows, so opening it costs
       no round trip. */
-  const [editing, setEditing] = useState<Row | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** This machine's own token spend, or `null` for 「not asked yet」.
       **Fetched when a subscription's detail is opened, never on a
@@ -1343,12 +1314,11 @@ export function QuotaLanding({
               throw e;
             }),
       },
-      { key: "edit", label: gui.accounts_edit, run: () => setEditing(r) },
-      ...(devices.some((d) => d.id === acc.reading.home && d.hosts && d.sponsor === null) ? [{ key: "model", label: gui.agent_account_inference, run: async () => {
+      { key: "edit", label: gui.accounts_edit, run: async () => {
         const view = await khorAgent("read"), account = view.accounts.find((a) => a.id === id);
         if (!account) throw new Error(gui.agent_provider_missing);
-        setModelAccount(account); setModelSetup(true);
-      } }] : []),
+        setModelAccount(account); setRegistering(true);
+      } },
       // 删除 last, behind a line — every sidebar's menu opens on 置顶 and
       // closes on 删除 (2026-09-28 audit 第 16 条, Apple HIG). It was the
       // second item from docs/SHELL.md 第二轮 until then, and 撤掉 and
@@ -1491,7 +1461,7 @@ export function QuotaLanding({
       },
     };
   });
-  const list = registering ? <RegisterDialog inline devices={devices} registered={(board??[]).map(account=>account.reading.account)} open onOpenChange={setRegistering}
+  const list = registering ? <RegisterDialog inline account={modelAccount} devices={devices} open onOpenChange={setRegistering}
     onRegistered={id=>{setPicked(id);void fetchQuotaBoard().then(setBoard).catch(()=>{});}}/> : (
     <SideList
       rows={side}
@@ -1963,15 +1933,6 @@ export function QuotaLanding({
           (`SUB_ID`), its windows are the nested ring on that row, and
           each window is a single ring in its detail. `QuotaRings` had
           no reader left and went with it. */}
-      <EditDialog
-        row={editing}
-        onClose={() => setEditing(null)}
-        onSaved={() => {
-          setEditing(null);
-          fetchQuotaBoard().then(setBoard).catch(() => {});
-        }}
-      />
-      <PiAccountDialog open={modelSetup} onOpenChange={setModelSetup} account={modelAccount} onDone={() => { void fetchQuotaBoard().then(setBoard).catch(() => {}); }} />
 
     </section>
   );
@@ -2028,389 +1989,24 @@ function ReadCaption({ row }: { row: Row }) {
 }
 
 
-/**
- * 编辑 for a registered account.
- *
- * **It offers what can be changed and nothing else.** The provider is
- * absent because changing it is not editing this account — it decides
- * which endpoint answers and in what shape, so a changed provider is a
- * different account wearing an old id (`Node::update_account` says the
- * same from the other side). The home machine is absent for the reason
- * the whole design exists: the key lives on one disk and does not
- * travel.
- *
- * **The key box is empty and staying empty is an answer.** It does not
- * show the stored key — there is nothing to show, this machine may not
- * even have it — and leaving it blank means 「leave it alone」.
- *
- * **The line under the box says that outright** (`accounts-key-keep`),
- * because the other reading of an empty box is 「clear the key」, and
- * that is the expensive one: it would be read as having worked, by
- * somebody who has just pasted a secret and has no reason to doubt it.
- * It also says where a key *can* be replaced, since the node refuses it
- * anywhere but the home machine.
- *
- * **And on a machine that does not hold the key, the box is shut.**
- * The node refuses that edit by name (`account-key-elsewhere`), which
- * is the correct answer and a late one: a person has already chosen a
- * key manager, opened it, copied a secret and pasted it before being
- * told the paste could not land. Whether this machine holds it is
- * `AccountRing.mine`, already on this row for the reading's own sake —
- * **the fact was free**, so refusing beforehand costs nothing and the
- * refusal afterwards stays as the backstop for a race.
- *
- * **The box is never filled in, on any machine.** It does not echo the
- * stored key and it does not say whether one exists. Two reasons, and
- * **the one that cannot be argued with goes first**:
- *
- * 1. **It cannot be done.** From any machine but the account's home the
- *    secret is not on this disk. There is nothing to echo, and a field
- *    showing 「••••」 there would be drawing a thing that is not here —
- *    a mask over nothing reads exactly like a mask over a key.
- * 2. **It should not be done.** A key echoed to a screen has left the
- *    machine it was promised to: a screenshot, a shared window,
- *    somebody standing behind you.
- *
- * The order is deliberate. **「should not」 is what the next person
- * overturns** when they arrive with a reason that feels good enough
- * (「just show the last four」, 「just a ✓ so they know one is set」);
- * 「cannot」 is still true when they get here. The existence tick is
- * refused by the same pair — it is a question about a secret answered
- * by a screen, and from a peer it would be answering about a file this
- * machine cannot see.
- */
-function EditDialog({
-  row,
-  onClose,
-  onSaved,
-}: {
-  row: Row | null;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const acc = row?.account ?? null;
-  // What a subscription has to edit is its name; the boxes below are
-  // for things it does not have, and the node refuses them (its
-  // `register_subscription`). **The 单位 box is deliberately left
-  // standing** — it is another lane's work this week, and it is inert
-  // here rather than wrong: a subscription draws no money figure for a
-  // unit to be the label of.
-  const isSub = row?.kind === "sub";
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [key, setKey] = useState("");
-  const [budget, setBudget] = useState("");
-  const [unit, setUnit] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  // **Refilled from the row each time it opens**, so a dialog closed on
-  // a mistake does not reopen holding it.
-  useEffect(() => {
-    if (!acc) return;
-    setName(acc.reading.name);
-    setBaseUrl(acc.base_url ?? "");
-    setKey("");
-    setBudget(acc.budget == null ? "" : String(acc.budget));
-    // **The override, not the effective unit.** `reading.currency` has
-    // the override already applied, so seeding from it would fill this
-    // box on every account that has ever been read — the thing the
-    // note above refuses.
-    setUnit(acc.unit ?? "");
-    setError(null);
-    setBusy(false);
-  }, [acc]);
-
-  if (!acc) return null;
-  const save = () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    const parsed = budget.trim() === "" ? undefined : Number(budget);
-    updateAccount({
-      id: acc.reading.account,
-      name,
-      base_url: acc.reading.provider === "newapi" ? baseUrl : undefined,
-      // **Absent, not empty string.** An empty box means「keep the key」
-      // and the node reads absence for that; sending "" would be a
-      // different sentence.
-      key: key.trim() === "" ? undefined : key,
-      budget: parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined,
-      // Blank travels as absent: 「use what the endpoint said」 is the
-      // absence of an override, not an override to nothing.
-      unit: unit.trim() === "" ? undefined : unit.trim(),
-    })
-      .then(onSaved)
-      .catch((e) => setError(String(e instanceof Error ? e.message : e)))
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <TaskOverlay purpose="edit" data-quota-edit={acc.reading.account}>
-        <DialogHeader>
-          <DialogTitle>{gui.accounts_edit}</DialogTitle>
-        </DialogHeader>
-        <div className="flex min-w-0 flex-col gap-3">
-          <label className="flex min-w-0 flex-col gap-1 text-callout">
-            <span className="text-muted-foreground">{gui.accounts_name}</span>
-            <Input data-quota-edit-name value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          {!isSub && acc.reading.provider === "newapi" && (
-            <label className="flex min-w-0 flex-col gap-1 text-callout">
-              <span className="text-muted-foreground">{gui.accounts_address}</span>
-              <Input
-                data-quota-edit-address
-                value={baseUrl}
-                placeholder="https://"
-                onChange={(e) => setBaseUrl(e.target.value)}
-              />
-            </label>
-          )}
-          {/* **Not drawn where the key is not** (`acc.mine`, the node's
-              own answer to 「is this reading mine to take」), so a secret
-              is not asked for and then refused. ⚠️ 墓碑 (the audit fix
-              plan F1.9): drawn shut and greyed. */}
-          {!isSub && acc.mine && (
-          <label className="flex min-w-0 flex-col gap-1 text-callout">
-            <span className="text-muted-foreground">{gui.accounts_key}</span>
-            <Input
-              data-quota-edit-key
-              type="password"
-              autoComplete="off"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-            <span data-quota-edit-key-note className="text-caption text-muted-foreground">
-              {gui.accounts_key_keep}
-            </span>
-          </label>
-          )}
-          {/* **单位:人打进去的那串字符,khor 不认它。** 2026-09-07:
-              「直接输入符号。比如 $,不要去识别,不然各种货币符号我们
-              识别不完,用户也可能说的不对。」 The box holds a *mark*,
-              not a currency code, and whatever is in it is drawn as it
-              stands — see the tombstone over `DEFAULT_MARK`.
-
-              ⚠️ **The placeholder is `$` — the default — and no longer
-              the endpoint's code.** It used to show what the gateway
-              claimed, which made sense while khor read codes; it now
-              reads as an invitation to type one, and a typed `USD`
-              would land on the ring as three characters of a
-              four-character budget. What an empty box actually draws
-              is `$`, and that is what stands in it.
-
-              ⚠️ **Still a placeholder, never a value.** Prefilled, a
-              person who came to fix a *name* and pressed 保存 would
-              leave with a unit override they never chose — **a control
-              that changes state while nobody touches it is not an
-              option, it is a decision taken on their behalf.** (The key
-              box above refuses the mirror image: it may not show what
-              is stored. Same rule, opposite direction.)
-
-              **Nothing here converts anything**; the figure is
-              untouched, and this must not grow into a rate feature. */}
-          <label className="flex min-w-0 flex-col gap-1 text-callout">
-            <span className="text-muted-foreground">{gui.accounts_unit}</span>
-            <Input
-              data-quota-edit-unit
-              value={unit}
-              placeholder={DEFAULT_MARK}
-              onChange={(e) => setUnit(e.target.value)}
-            />
-            {/* Common shortcuts fill the free field; arbitrary marks remain
-                editable and are saved verbatim. A blank field displays the
-                default without storing it. Reselecting that default is still
-                an explicit shortcut action, so use the SDK callback directly. */}
-            <GlassSegments data-khor-glisse data-quota-unit-picks aria-label={gui.accounts_unit} size="md"
-              value={markOf(unit === "" ? null : unit)} onValueChange={setUnit} className="self-start"
-              items={UNIT_PICKS.map(mark=>({value:mark,label:<span data-quota-unit-pick={mark}>{mark}</span>}))}/>
-
-            <span data-quota-edit-unit-note className="text-caption text-muted-foreground">
-              {gui.accounts_unit_blank(DEFAULT_MARK)}
-            </span>
-          </label>
-          {!isSub && BUDGETED.includes(acc.reading.provider) && (
-            <label className="flex min-w-0 flex-col gap-1 text-callout">
-              <span className="text-muted-foreground">{gui.accounts_budget}</span>
-              <Input
-                data-quota-edit-budget
-                inputMode="decimal"
-                value={budget}
-                placeholder={gui.accounts_budget_hint}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </label>
-          )}
-          {error && (
-            <p data-quota-edit-error className="text-callout text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
-        <TaskActions busy={busy} dirty={name !== acc.reading.name || baseUrl !== (acc.base_url ?? "") || !!key || budget !== (acc.budget == null ? "" : String(acc.budget)) || unit !== (acc.unit ?? "")} cancel={<Button data-dialog-cancel onClick={onClose}>{gui.delete_keep}</Button>} primary={<Button variant="primary" data-quota-save disabled={busy} aria-busy={busy || undefined} onClick={save}>
-            {gui.watch_save}
-          </Button>}/>
-      </TaskOverlay>
-    </Dialog>
-  );
-}
-
-export function RegisterDialog({
-  devices,
-  registered,
-  open,
-  onOpenChange,
-  onRegistered,
-  inline=false,
-}: {
-  inline?:boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onRegistered: (id: string) => void;
-  devices: DeviceRow[];
-  registered: string[];
-}) {
-  const [provider, setProvider] = useState<Provider>("newapi");
-  const [kind, setKind] = useState("model");
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [key, setKey] = useState("");
-  const [budget, setBudget] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setProvider("newapi");
-    setKind("model");
-    setName("");
-    setBaseUrl("");
-    setKey("");
-    setBudget("");
-    setError(null);
-    setBusy(false);
-  }, [open]);
-
-  // Always pressable (`components/Why`, V14): what the node would refuse
-  // for being missing is asked for here, the caret put in its box.
-  const why = useWhy();
-  const create = () => {
-    if (busy) return;
-    if (!name.trim()) return why.ask(gui.need_account_name, "#khor-quota-name");
-    if (provider === "newapi" && !baseUrl.trim()) return why.ask(gui.need_address, "#khor-quota-address");
-    if (!key.trim()) return why.ask(gui.need_key, "#khor-quota-key");
-    why.clear();
-    setBusy(true);
-    setError(null);
-    const parsedBudget = budget.trim() === "" ? undefined : Number(budget);
-    registerAccount({
-      name,
-      provider,
-      kind: "bill",
-      base_url: provider !== "newapi" ? undefined : baseUrl,
-      key,
-      budget: parsedBudget !== undefined && Number.isFinite(parsedBudget) ? parsedBudget : undefined,
-    })
-      .then((id) => {
-        onOpenChange(false);
-        onRegistered(id);
-      })
-      .catch((e) => setError(String(e instanceof Error ? e.message : e)))
-      .finally(() => setBusy(false));
-  };
-
-  const content=<>
-        {inline?<div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.quota_kind}</span><PopupButton look="field" label={gui.quota_kind} value={kind} disabled={busy} onPick={value=>{setKind(value);why.clear();}}
-          choices={["model","bill","sub"].map(value=>({value,label:value==='model'?gui.agent_model_account:value==='bill'?gui.agent_usage_account:kindWord(value),mark:{'data-quota-kind-pick':value}}))}/></div>:<FormGrid data-quota-form><div className="col-span-2 flex min-w-0"><SegmentedControl label={gui.quota_kind} value={kind} onChange={value=>{setKind(value);why.clear();}}
-          options={["model","bill","sub"].map(value=>({key:value,label:value==='model'?gui.agent_model_account:value==='bill'?gui.agent_usage_account:kindWord(value),mark:{'data-quota-kind-pick':value}}))}/></div></FormGrid>}
-        {kind === "model" ? <PiAccountForm onCancel={() => onOpenChange(false)} onDone={(_view, id) => { onOpenChange(false); onRegistered(id); }} /> : kind === "sub" ? <SubscriptionImport
-          devices={devices}
-          registered={registered}
-          onCancel={() => onOpenChange(false)}
-          onImported={(id) => { onOpenChange(false); onRegistered(id); }}
-        /> : <>
-        <DialogBody>
-        <FormGrid stacked={inline}>
-          <FormLabel>{gui.accounts_provider}</FormLabel>
-          <div className="flex min-w-0">
-            <PopupButton
-              look="field"
-              label={gui.accounts_provider}
-              value={provider}
-              onPick={(p) => setProvider(p as Provider)}
-              mark={{ "data-quota-provider-select": "" }}
-              choices={PROVIDERS.filter((p) => !SUB_ONLY.includes(p)).map((p) => ({
-                value: p,
-                label: providerWord(p),
-                mark: { "data-quota-provider": p },
-              }))}
-            />
-          </div>
-          <FormLabel htmlFor="khor-quota-name">{gui.accounts_name}</FormLabel>
-          <Input id="khor-quota-name" data-quota-name value={name} onChange={(e) => setName(e.target.value)} />
-          {provider === "newapi" && (
-            <>
-              <FormLabel htmlFor="khor-quota-address">{gui.accounts_address}</FormLabel>
-              <Input
-                id="khor-quota-address"
-                data-quota-address
-                value={baseUrl}
-                placeholder="https://"
-                onChange={(e) => setBaseUrl(e.target.value)}
-              />
-            </>
-          )}
-          <>
-            <FormLabel htmlFor="khor-quota-key">{gui.accounts_key}</FormLabel>
-            <Input
-              id="khor-quota-key"
-              data-quota-key
-              type="password"
-              autoComplete="off"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-            {/* The two facts the form owes a person before they paste a
-                secret: where it goes, and which kind of key can read
-                usage at all. Under the box, in its column. */}
-            <span className="col-start-2 text-caption text-muted-foreground">
-              {NEEDS_ADMIN.includes(provider) ? `${gui.accounts_key_stays} ${gui.accounts_needs_admin}` : gui.accounts_key_stays}
-            </span>
-          </>
-          {BUDGETED.includes(provider) && (
-            <>
-              <FormLabel htmlFor="khor-quota-budget">{gui.accounts_budget}</FormLabel>
-              <Input
-                id="khor-quota-budget"
-                data-quota-budget
-                inputMode="decimal"
-                value={budget}
-                placeholder={gui.accounts_budget_hint}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </>
-          )}
-          <Why text={why.why} />
-          {error && (
-            <p data-quota-dialog-error className="col-span-2 text-callout text-destructive">
-              {error}
-            </p>
-          )}
-        </FormGrid>
-        </DialogBody>
-        <TaskActions busy={busy} dirty={!!(name || baseUrl || key || budget)} cancel={<Button data-dialog-cancel onClick={() => onOpenChange(false)}>
-            {gui.delete_keep}
-          </Button>} primary={<Button variant="primary" size="auto" data-quota-create disabled={busy} aria-busy={busy || undefined} onClick={create}>
-            {gui.accounts_register}
-          </Button>}/>
-        </>}
-  </>;
-  if(inline)return <InlineTask data-quota-register-page className="px-group pt-in pb-nav-room" header={({busy})=><SideSeat><div data-quota-register-header className="flex min-w-0 items-center gap-in py-in">
-    <GlassCircle aria-label={gui.back} disabled={busy} onClick={()=>onOpenChange(false)}><IconBack/></GlassCircle>
-    <HeaderTitle>{kind==='sub'?gui.subscriptions_import:kind==='model'?gui.agent_account_add:gui.agent_usage_account}</HeaderTitle>
-  </div></SideSeat>}>{content}</InlineTask>;
-  return <Dialog open={open} onOpenChange={onOpenChange}><TaskOverlay purpose={kind==='sub'?'selection':'edit'} scrollable data-quota-dialog>
-    <DialogHeader><DialogTitle>{kind==='sub'?gui.subscriptions_import:gui.accounts_register}</DialogTitle></DialogHeader>{content}
-  </TaskOverlay></Dialog>;
+/** The existing sidebar owns scrolling and task actions. Machine/provider
+ * become immutable after connection; both capabilities keep the exact ID. */
+export function RegisterDialog({devices,open,onOpenChange,onRegistered,inline=false,account}:{
+  inline?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onRegistered:(id:string)=>void;
+  devices:DeviceRow[];account?:KhorAgentAccount;
+}){
+ const machines=devices.filter(device=>device.hosts&&!device.sponsor);
+ const [home,setHome]=useState(account?.home??machines.find(device=>device.me)?.id??machines[0]?.id??'');
+ const [locked,setLocked]=useState(!!account);
+ useEffect(()=>{if(!locked&&!home)setHome(machines.find(device=>device.me)?.id??machines[0]?.id??'');},[devices,locked,home]);
+ const content=<PiAccountForm key={account?.id??'new'} account={account} home={home} hideHome allowUsage onConnected={()=>setLocked(true)}
+   onCancel={()=>onOpenChange(false)} onDone={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>;
+ const header=(busy=false)=><SideSeat><div data-quota-register-header className={`${HEAD_IN_ROW} py-in`}>
+   <GlassCircle aria-label={gui.back} disabled={busy} onClick={()=>onOpenChange(false)}><IconBack/></GlassCircle>
+   <div className="min-w-0 flex-1"><HeaderTitle>{account?gui.accounts_edit:gui.agent_account_add}</HeaderTitle></div>
+   <PopupButton look="glass" label={gui.agent_credential_home} value={home} onPick={setHome} disabled={busy||locked} mark={{'data-account-home':true}}
+    choices={machines.map(device=>({value:device.id,label:device.name,preview:<MachineAvatar face={device.face} className="size-5"/>}))}/>
+ </div></SideSeat>;
+ if(inline)return <InlineTask data-quota-register-page className="px-group pt-in pb-nav-room" header={({busy})=>header(busy)}>{content}</InlineTask>;
+ return <Dialog open={open} onOpenChange={onOpenChange}><TaskOverlay purpose="edit" scrollable data-quota-dialog><DialogHeader><DialogTitle>{gui.agent_account_add}</DialogTitle></DialogHeader>{content}</TaskOverlay></Dialog>;
 }

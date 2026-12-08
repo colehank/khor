@@ -117,7 +117,11 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     if(closed.current)return;closed.current=true;change(false);
     const event=new Event('closeAutoFocus',{cancelable:true});latest.current.onCloseAutoFocus?.(event);
     if(!event.defaultPrevented&&!outside.current)requestAnimationFrame(()=>{
-      if(!latest.current.open&&!outside.current)source.current?.focus({preventScroll:true});
+      // A person can focus the next field during the exit spring. Delayed
+      // restoration must not steal that focus and close its new Combobox.
+      const active=source.current?.ownerDocument.activeElement;
+      const moved=active&&active!==source.current?.ownerDocument.body&&active!==source.current&&!host.current?.contains(active);
+      if(!latest.current.open&&!outside.current&&!moved)source.current?.focus({preventScroll:true});
     });
   },[change]);
   const bind=useCallback((node:HTMLDivElement|null)=>{host.current=node;setElement(node);},[]);

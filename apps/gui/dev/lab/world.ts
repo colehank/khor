@@ -59,7 +59,9 @@ export function labRoot(device: DeviceRow|undefined) {
 }
 
 export function labModels(provider: string) {
-  const models = provider==='deepseek'
+  const models = ['openai','openai-codex'].includes(provider)
+    ? [['gpt-5.4','GPT-5.4',true,true],['gpt-5.3-codex','GPT-5.3 Codex',true,true]]
+    : provider==='deepseek'
     ? [['deepseek-chat','DeepSeek Chat',false,false],['deepseek-reasoner','DeepSeek Reasoner',true,false]]
     : provider==='openrouter'
       ? [['openai/gpt-5.4','GPT-5.4',true,true],['anthropic/claude-sonnet-4-6','Claude Sonnet 4.6',true,true]]
@@ -98,16 +100,16 @@ export function labQuota(devices: DeviceRow[]): AccountRing[] {
   const samples = [
     {id:'fixture',name:'Claude Max · 日常开发',provider:'claude',fill:.36,kind:'sub',plan:'Max 20x',remaining:null,trouble:null},
     {id:'lab-codex',name:'Codex · 快到限额',provider:'codex',fill:.94,kind:'sub',plan:'Pro',remaining:null,trouble:null},
-    {id:'lab-deepseek',name:'DeepSeek · 预付余额',provider:'deepseek',fill:null,kind:'api',plan:null,remaining:128.64,trouble:null},
-    {id:'lab-openrouter',name:'OpenRouter · 月度预算',provider:'openrouter',fill:.72,kind:'api',plan:null,remaining:56,trouble:null},
-    {id:'lab-newapi',name:'团队网关 · 用量已满',provider:'newapi',fill:1,kind:'api',plan:null,remaining:0,trouble:null},
-    {id:'lab-offline',name:'远程账户 · 暂无读数',provider:'openai',fill:null,kind:'api',plan:null,remaining:null,trouble:'unreachable'},
+    {id:'lab-deepseek',name:'DeepSeek · 预付余额',provider:'deepseek',fill:null,kind:'bill',plan:null,remaining:128.64,trouble:null},
+    {id:'lab-openrouter',name:'OpenRouter · 月度预算',provider:'openrouter',fill:.72,kind:'bill',plan:null,remaining:56,trouble:null},
+    {id:'lab-newapi',name:'团队网关 · 用量已满',provider:'newapi',fill:1,kind:'bill',plan:null,remaining:0,trouble:null},
+    {id:'lab-offline',name:'远程账户 · 暂无读数',provider:'openai',fill:null,kind:'bill',plan:null,remaining:null,trouble:'unreachable'},
   ];
   return samples.map((sample,index)=>{
     const home = devices[index%devices.length], sub = sample.kind==='sub';
     const budgeted=sample.provider==='openrouter',gateway=sample.provider==='newapi';
     return {home_name:home.name,mine:home.me,age_ms:home.me ? 0 : 240_000,strain:sample.fill===1 ? 'critical' : sample.fill!==null&&sample.fill>.9 ? 'tight' : null,
-      base_url:null,budget:sample.id==='lab-openrouter' ? 200 : null,unit:sample.provider==='deepseek' ? 'CNY' : 'USD',pinned:index<2,kind:sample.kind,
+      base_url:gateway?'https://gateway.example.test':null,budget:sample.id==='lab-openrouter' ? 200 : null,unit:sample.provider==='deepseek' ? 'CNY' : 'USD',pinned:index<2,kind:sample.kind,
       reading:{account:sample.id,name:sample.name,provider:sample.provider,home:home.id,fill:sample.fill,
         spent:budgeted ? 144 : gateway ? 100 : null,limit:budgeted ? 200 : gateway ? 100 : null,
         currency:sample.provider==='deepseek' ? 'CNY' : 'USD',unlimited:false,resets_at:sub ? seconds+7200 : null,

@@ -1,3 +1,4 @@
+import {accountFixture} from './account-fixture';
 import {sessionImportFixture} from './session-import-fixture';
 import labMedia from './data/media.generated.json';
 import {noticeFixture} from './notice-fixture';
@@ -351,11 +352,8 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
     { sessionUpdate: "agent_message_chunk", ...text("\n\n这是隔离示例，不连接实际设备或执行命令。") },
   ].map(event => JSON.stringify(event));
   let khorUpdates = [...khorReplay];
-  const account = { id: "fixture", name: "示例模型账户", home: device.id, home_name: device.name, provider: "anthropic", default_model: "claude-sonnet-4-6", configured: true, base_url: null, auth_type: "api_key" };
-  const modelAccounts = [account,...quota.filter(row=>['deepseek','openrouter'].includes(row.reading.provider)).map(row=>({
-    ...account,id:row.reading.account,name:row.reading.name,home:row.reading.home,home_name:row.home_name,
-    provider:row.reading.provider,default_model:row.reading.provider==='deepseek' ? 'deepseek-chat' : 'openai/gpt-5.4',
-  }))];
+  const accountWorld=accountFixture(devices,quota),modelAccounts=accountWorld.models;
+  const account=modelAccounts.find(account=>account.id==='fixture')??{id:'fixture',name:'Khor',home:device.id,home_name:device.name,provider:'anthropic',base_url:null,auth_type:null,default_model:'',configured:false};
   let modelConfig = { home: device.id, account: account.id, model: account.default_model, options:{thought_level:"medium",auto_compaction:true} };
   let khorRunning=false,khorPrompt='看看网络里的设备与会话。';
   let khorEpoch=0,khorStartedAt=Date.now()-2000,khorEndedAt=Date.now(),khorModel=modelConfig.model;
@@ -473,17 +471,16 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       jobs.set(id, { status: "done", result: { models } });
       return view({ job: id, status: "running" });
     }
+    if (p.operation === "usage_configure") return view(accountWorld.configure(body.machine??device.id,p));
     if (p.operation === "login") {
       const id = `login-${++jobCounter}`;
-      jobs.set(id, { setup: p, status: "waiting", ask: 1, prompt: { type: p.authType === "oauth" ? "manual_code" : "secret", message: "隔离示例：请输入任意测试文字，不要输入真实凭据" } });
+      jobs.set(id, { setup: {...p,home:body.machine??device.id}, status: "waiting", ask: 1, prompt: { type: p.authType === "oauth" ? "manual_code" : "secret", message: "隔离示例：请输入任意测试文字，不要输入真实凭据" } });
       return view({ job: id, status: "running" });
     }
     if (p.operation === "poll") { const { setup, ...safe } = jobs.get(p.job) ?? { status: "failed", error: "示例已结束" }; return view(safe); }
     if (p.operation === "reply") {
       const job = jobs.get(p.job); if (!job) return view({ status: "failed", error: "示例已结束" });
-      const setup = job.setup, id = setup.account ?? `preview-${++jobCounter}`;
-      const next = { ...account, id, name: setup.name, provider: setup.provider, base_url: setup.baseUrl || null, auth_type: setup.authType, default_model: "" };
-      const index = modelAccounts.findIndex((a) => a.id === id); if (index >= 0) modelAccounts[index] = next; else modelAccounts.push(next);
+      const setup=job.setup,next=accountWorld.login(setup.home??device.id,setup),id=next.id;
       // Submitted values are deliberately discarded by this isolated boundary.
       jobs.set(p.job, { status: "done", account: id, accountInfo: next }); return view({ status: "running" });
     }
@@ -606,6 +603,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
         const projected=snapshotReaders.get(id)!.answer(path,body);
         if(projected){try{return structuredClone(projected.value);}finally{projected.finish?.();}}
       }
+      const accountAnswer=accountWorld.route(path,body);if(accountAnswer)return accountAnswer.answer;
       if(path==='__ai_preview/import-calls')return imports.calls;
       if (path === '__ai_preview/reset') {
           // Server-backed Lab uses one fixture across isolated browser contexts.
@@ -620,6 +618,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
             localStorage.removeItem(editorDiskKey);
             localStorage.removeItem('khor.lab.read-server');
           } catch { /* Server fixture has no browser storage. */ }
+          accountWorld.reset();jobs.clear();
           network = networkSettingsFixture();
           settingsValues={...settingsProfile};try { localStorage.removeItem(settingsKey); } catch { /* Server fixture has no browser storage. */ }
           holdSettings=false;refuseSetting=false;pendingSettings.length=0;

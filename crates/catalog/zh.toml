@@ -2769,6 +2769,18 @@ journal-why-no-public = "本机不知道自己的公网地址（没有中继提�
 journal-why-punched = "打洞 {0} 轮，对方的候选地址都没有回应"
 
 [gui]
+account-existing-login = "使用已有登录"
+account-query-key = "额度查询密钥"
+account-query-connect = "添加查询凭据"
+account-reuse-key = "使用调用凭据查询额度"
+account-usage = "额度与用量"
+account-usage-unavailable = "暂时无法读取额度"
+account-usage-unsupported = "当前提供商不支持额度查询"
+account-model-unavailable = "此账户尚未配置模型调用"
+account-ready = "账户已连接"
+account-registered = "复用已添加的账户"
+account-subscription-source = "订阅登录"
+account-api-source = "API 余额与用量"
 child_tasks = "子任务"
 session_draft_tag = "草稿"
 choose_draft = "选择草稿"
@@ -3061,7 +3073,7 @@ agent-model-refresh = "刷新模型目录"
 agent-model-loading = "正在读取模型目录"
 agent-model-manual = "也可直接输入模型 ID"
 agent-model-save-default = "保存默认模型"
-agent-account-add = "添加模型账户"
+agent-account-add = "添加账户"
 agent-account-auth = "配置推理凭据"
 agent-model-next-turn = "回复进行中，切换从下一轮生效"
 agent-model-session = "当前会话模型"
@@ -3470,7 +3482,7 @@ machine-cant-reach = "无法连接 {0}"
 # The rail's sixth landing: registered API accounts as rings. 「额度」
 # not 「用量」— `khor usage` (花了多少) already owns that word.
 accounts-tab = "额度"
-accounts-empty = "还没有登记 API 账号。登记后，用量会显示在这里"
+accounts-empty = "还没有添加账户"
 # 空状态那句话下面的一行：登记在哪儿（2026-10-01 负责人：「空状态不加添加工作区和
 # 登记」）。空状态不再摆「登记…」按钮，创建类动作只有 L0 搜索框旁的 ＋ 一个家，
 # 这一行只指路，不是第二扇门。「搜索框旁」宽档窄档都对（窄档的 ＋ 也在那一行）。

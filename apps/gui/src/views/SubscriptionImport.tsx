@@ -15,13 +15,17 @@ type Row = SubscriptionCandidate & { device: DeviceRow };
 const rowKey = (row: Row) => `${row.device.id}/${row.provider}`;
 
 /** The same search → machine filter → tap-to-import flow as session import. */
-export function SubscriptionImport({ devices, registered, onImported, onCancel }: {
+export function SubscriptionImport({ devices, registered, onImported, onCancel, machine, provider, actions=true, onBusyChange }: {
   devices: DeviceRow[];
   registered: string[];
   onImported: (id: string) => void;
   onCancel: () => void;
+  machine?:string;
+  provider?:string;
+  actions?:boolean;
+  onBusyChange?:(busy:boolean)=>void;
 }) {
-  const machines = devices.filter((d) => d.hosts && !d.sponsor).sort((a, b) =>
+  const machines = devices.filter((d) => d.hosts && !d.sponsor && (!machine || d.id===machine)).sort((a, b) =>
     Number(importMachineAway(a) !== null) - Number(importMachineAway(b) !== null)
     || Number(b.me) - Number(a.me) || a.shown.localeCompare(b.shown));
   const machineKey = machines.map((d) => `${d.id}:${d.paused}`).sort().join(",");
@@ -30,6 +34,7 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [active, setActive] = useState(0);
   const [going, setGoing] = useState<string | null>(null);
+  useEffect(()=>{onBusyChange?.(going!==null);return()=>onBusyChange?.(false);},[going,onBusyChange]);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
   const alive = useRef(true);
@@ -67,7 +72,7 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
   const words = q.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const scoped = machines.filter((d) => importMachineInScope(d.id, picked, d));
   const rows: Row[] = scoped.flatMap((device) => (found[device.id]?.rows ?? [])
-    .filter((r) => r.account === null || !registered.includes(r.account))
+    .filter((r) => (!provider || r.provider===provider) && (machine || r.account === null || !registered.includes(r.account)))
     .map((r) => ({ ...r, device })));
   const shown = rows.filter((r) => words.every((word) =>
     [r.vendor, r.provider, r.device.shown, r.device.name].some((text) => text.toLocaleLowerCase().includes(word))));
@@ -83,6 +88,8 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
     if (going) return;
     setGoing(rowKey(row));
     setError(null);
+    // Import is idempotent and also adopts a remote account document locally.
+    // A discovered ID alone does not prove this client has that document yet.
     importSubscription(row.device.id, row.provider).then(
       (id) => { if (alive.current) onImported(id); },
       (reason) => { if (alive.current) setError(String(reason instanceof Error ? reason.message : reason)); },
@@ -91,13 +98,13 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
 
   return <>
     <DialogBody data-subscription-body>
-      <ImportSearch label={gui.subscriptions_search} value={q} onChange={setQ} onKeyDown={(e) => {
+      {!machine && <ImportSearch label={gui.subscriptions_search} value={q} onChange={setQ} onKeyDown={(e) => {
         if (imeKey(e)) return;
         if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.max(0, Math.min(shown.length - 1, i + 1))); }
         else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
         else if (e.key === "Enter" && shown[active]) { e.preventDefault(); go(shown[active]); }
-      }} />
-      {machines.length > 0 && <div data-subscription-machines className="flex-none">
+      }} />}
+      {!machine && machines.length > 0 && <div data-subscription-machines className="flex-none">
         <ImportMachinePicker machines={machines.map((device) => ({ id: device.id, name: device.shown, device }))}
           picked={picked} onPick={(id) => setPicked((held) => toggleImportMachine(held, id))} disabled={going !== null} />
       </div>}
@@ -105,7 +112,7 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
         {shown.map((row, index) => {
           const Glyph = sessionMark("agent", row.provider);
           return <ImportResult key={rowKey(row)} data-subscription-machine={row.device.id} data-subscription-provider={row.provider}
-            glyph={<Glyph className="size-5" />} title={row.vendor} detail={row.device.shown}
+            glyph={<Glyph className="size-5" />} title={row.vendor} detail={row.account && (machine || registered.includes(row.account)) ? gui.account_registered : row.device.shown}
             active={q !== "" && index === active} busy={going === rowKey(row)} onClick={() => go(row)} />;
         })}
         {shown.length === 0 && (pending ? <RegionState state="loading-never" /> : failed.length === 0 &&
@@ -118,6 +125,6 @@ export function SubscriptionImport({ devices, registered, onImported, onCancel }
       {error && <span role="alert" data-subscription-error className="flex-none text-callout text-destructive">{error}</span>}
       {rows.length > 0 && <p className="flex-none text-caption text-muted-foreground">{gui.subscriptions_note}</p>}
     </DialogBody>
-    <TaskActions busy={going !== null} close={<Button data-dialog-cancel onClick={onCancel}>{gui.close}</Button>}/>
+    {actions && <TaskActions busy={going !== null} close={<Button data-dialog-cancel onClick={onCancel}>{gui.close}</Button>}/>}
   </>;
 }

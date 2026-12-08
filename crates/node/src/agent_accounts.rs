@@ -340,6 +340,127 @@ impl Node {
                 json!({"status":"done","account":account.id,"accountInfo":account_info(self,&account)}),
             );
         }
+        if operation == "usage_configure" {
+            if request
+                .get("budget")
+                .is_some_and(|v| !v.is_null() && v.as_f64().is_none())
+            {
+                return Err(msg::account_budget_bad().into());
+            }
+            if ["account", "provider", "name", "key", "unit", "base_url"]
+                .iter()
+                .any(|key| {
+                    request
+                        .get(*key)
+                        .is_some_and(|v| !v.is_null() && !v.is_string())
+                })
+            {
+                return Err(msg::agent_arguments().into());
+            }
+            let existing = request["account"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(|id| own(self, id))
+                .transpose()?;
+            let provider = match &existing {
+                Some(account) => account.provider.clone(),
+                None => {
+                    let word = text(&request, "provider")?;
+                    Provider::parse(word).ok_or_else(|| msg::no_such_provider(word))?
+                }
+            };
+            let reused;
+            let key = if request["reuse"].as_bool() == Some(true) {
+                // Ordinary inference keys are not organisation-level admin keys.
+                if !matches!(provider, Provider::Newapi | Provider::Openrouter) {
+                    return Err(msg::agent_arguments().into());
+                }
+                let account = existing
+                    .as_ref()
+                    .ok_or_else(|| msg::agent_arguments().to_owned())?;
+                let auth: Value = serde_json::from_slice(
+                    &fs::read(credential_path(&root, &account.id))
+                        .map_err(|_| msg::agent_key_missing().to_owned())?,
+                )
+                .map_err(|_| msg::agent_key_missing().to_owned())?;
+                let entry = &auth[provider_id(account)];
+                if entry["type"] != "api_key" {
+                    return Err(msg::agent_key_missing().into());
+                }
+                reused = entry["key"]
+                    .as_str()
+                    .filter(|key| !key.trim().is_empty())
+                    .ok_or_else(|| msg::agent_key_missing().to_owned())?
+                    .to_owned();
+                Some(reused.as_str())
+            } else {
+                request["key"].as_str()
+            };
+            let name = request["name"]
+                .as_str()
+                .or_else(|| existing.as_ref().map(|a| a.name.as_str()))
+                .unwrap_or(provider.word());
+            let base = request["base_url"].as_str().or_else(|| {
+                existing.as_ref().and_then(|a| {
+                    a.base_url
+                        .as_deref()
+                        .or_else(|| a.inference.as_ref().and_then(|i| i.base_url.as_deref()))
+                })
+            });
+            let budget = if request.get("budget").is_some() {
+                request["budget"].as_f64()
+            } else {
+                existing.as_ref().and_then(|a| a.budget)
+            };
+            let unit = if request.get("unit").is_some() {
+                request["unit"].as_str()
+            } else {
+                existing.as_ref().and_then(|a| a.unit.as_deref())
+            };
+            let account = if let Some(account) = &existing {
+                if account.kind == AccountKind::Sub {
+                    if key.is_some()
+                        || request.get("budget").is_some()
+                        || request.get("unit").is_some()
+                        || request.get("base_url").is_some()
+                    {
+                        return Err(msg::agent_arguments().into());
+                    }
+                    self.rename_account(&account.id, name)?;
+                } else {
+                    self.update_account(&account.id, name, base, key, budget, unit)?;
+                }
+                own(self, &account.id)?
+            } else {
+                if !matches!(
+                    provider,
+                    Provider::Claude
+                        | Provider::Openai
+                        | Provider::Newapi
+                        | Provider::Deepseek
+                        | Provider::Moonshot
+                        | Provider::MoonshotCn
+                        | Provider::Openrouter
+                ) {
+                    return Err(msg::agent_arguments().into());
+                }
+                let account = self.register_account(
+                    name,
+                    provider.clone(),
+                    AccountKind::Bill,
+                    base,
+                    key.unwrap_or(""),
+                    budget,
+                )?;
+                if unit.is_some() {
+                    self.update_account(&account.id, name, base, None, budget, unit)?;
+                }
+                own(self, &account.id)?
+            };
+            return Ok(
+                json!({"status":"done","account":account.id,"accountInfo":account_info(self,&account)}),
+            );
+        }
         if !matches!(
             operation,
             "usage" | "models" | "login" | "session_settings" | "session_set_option"
@@ -830,6 +951,84 @@ impl Drop for UsageOwner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn usage_setup_preserves_account_identity_and_keeps_admin_keys_separate() {
+        let root = std::env::temp_dir().join(format!(
+            "khor-unified-account-{}",
+            crate::link::fresh_hex().unwrap()
+        ));
+        let node = Node::open_as(root.clone(), "usage-home").unwrap();
+        let mut account = node
+            .register_account(
+                "model account",
+                Provider::Claude,
+                AccountKind::Bill,
+                None,
+                "initial-query",
+                Some(80.0),
+            )
+            .unwrap();
+        fs::remove_file(root.join(".khor/keys").join(&account.id)).unwrap();
+        account.inference = Some(Inference {
+            provider: "anthropic".into(),
+            base_url: None,
+            default_model: "keep-model".into(),
+            auth_type: "api_key".into(),
+        });
+        node.commit_account(account.clone()).unwrap();
+        let path = credential_path(&root, &account.id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({"anthropic":{"type":"api_key","key":"model-only"}}))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            node.manage_agent(
+                json!({"operation":"usage_configure","account":account.id,"reuse":true})
+            )
+            .is_err()
+        );
+        assert!(!root.join(".khor/keys").join(&account.id).exists());
+        let result = node
+            .manage_agent(
+                json!({"operation":"usage_configure","account":account.id,"key":"query-only"}),
+            )
+            .unwrap();
+        assert_eq!(result["account"], account.id);
+        let saved = own(&node, &account.id).unwrap();
+        assert_eq!(saved.inference.unwrap().default_model, "keep-model");
+        assert_eq!(saved.budget, Some(80.0));
+        assert_eq!(
+            fs::read_to_string(root.join(".khor/keys").join(&account.id)).unwrap(),
+            "query-only"
+        );
+        assert!(fs::read_to_string(&path).unwrap().contains("model-only"));
+        assert!(!result.to_string().contains("query-only"));
+        let second=node.manage_agent(json!({"operation":"usage_configure","provider":"anthropic","name":"another account","key":"other-query"})).unwrap();
+        assert_ne!(
+            second["account"], account.id,
+            "same provider is not proof of the same account"
+        );
+        assert_eq!(second["accountInfo"]["configured"], false);
+        assert_eq!(node.accounts().unwrap().len(), 2);
+        assert!(
+            node.manage_agent(
+                json!({"operation":"usage_configure","account":account.id,"budget":"invalid"})
+            )
+            .is_err()
+        );
+        let mut foreign = account.clone();
+        foreign.id = "foreign-account".into();
+        foreign.home = "another-home".into();
+        node.commit_account(foreign).unwrap();
+        assert!(node.manage_agent(json!({"operation":"usage_configure","account":"foreign-account","key":"must-not-write"})).is_err());
+        assert!(!root.join(".khor/keys/foreign-account").exists());
+        drop(node);
+        fs::remove_dir_all(root).unwrap();
+    }
     fn poll(node: &Node, id: &str, expected: &str) -> Value {
         let until = Instant::now() + Duration::from_secs(20);
         loop {
