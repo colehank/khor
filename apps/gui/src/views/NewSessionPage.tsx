@@ -4,10 +4,16 @@ import {agentPresentation,conversationAgents,conversationRecents} from '@/lib/ac
 import {managePi} from "@/lib/pi-accounts";
 import {KhorSessionSetup, type KhorModelSelection} from '@/views/KhorSessionSetup';
 // New session: the target, its current directory, and what to run. The same
-// page sits behind the desktop strip and the narrow screen's bottom deck.
+// sidebar configures it; only a successful creation opens a content tab.
 import { useEffect, useRef, useState } from 'react';
 import { agentAsk, agentFleet, fetchLs, makeDir, agents as fetchAgents, agentsKnown, agentsKnownTaken, fetchDevices, launchPresets, saveLaunchPreset, deleteLaunchPreset, openShell, openSession, khorAgent, registerKnownAgent, type AgentFleet, type AgentRow, type DeviceRow, type KnownAgent, type LaunchPreset } from '@/api';
 import { MachineField } from '@/components/MachineField';
+import {ListPane} from '@/components/ListPane';
+import {SideSeat} from '@/components/SideHead';
+import {GlassCircle} from '@/components/Glass';
+import {HeaderTitle} from '@/components/HeaderIdentity';
+import {SegmentedControl} from '@/components/ui/segmented-control';
+import type {PaneWidth} from '@/hooks/use-list-width';
 import { PathField, settledPath } from '@/components/PathField';
 import { sessionKind } from '@/components/SessionFace';
 import { Button } from '@/components/ui/button';
@@ -15,7 +21,7 @@ import { ChoiceField, type ChoiceOption } from '@/components/ui/choice-field';
 import { Input } from '@/components/ui/input';
 import { FormGrid, FormLabel } from '@/components/ui/form-grid';
 import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { IconClose, IconGear, IconPencil, IconPlus } from '@/components/icons';
+import { IconBack, IconClose, IconFiles, IconSessions, IconGear, IconPencil, IconPlus } from '@/components/icons';
 import { gui } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
 import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
@@ -54,12 +60,14 @@ export function NewSessionPage({
   onCancel,
   onOpened,
   machine: picked = '',
-  dir: at = ''
+  dir: at = '',
+  sidebar,
 }: {
   onCancel: () => void;
   onOpened: (id: string) => void;
   machine?: string;
   dir?: string;
+  sidebar?:{pane:PaneWidth|null;narrow:boolean};
 }) {
   const here = useHereHosts(),
     wantsTerm = useSetting('session-form') === 'term';
@@ -71,7 +79,7 @@ export function NewSessionPage({
     [presets, setPresets] = useState<LaunchPreset[]>([]);
   /** Installed agents from the roster — the ACP registry does not list all
       of them (DeepSeek Harness has never been a registry entry). */
-  const [installed, setInstalled] = useState<{id: string; name: string; road: string | null; program:string}[]>([]);
+  const [installed, setInstalled] = useState<{id: string; name: string; road: string | null; program:string;registry:string|null}[]>([]);
   const [launchesLoaded, setLaunchesLoaded] = useState(false);
   const [launch, setLaunch] = useState<Launch>(() => preferredLaunch(wantsTerm, []));
   const [name, setName] = useState('');
@@ -136,7 +144,7 @@ export function NewSessionPage({
       const fleet=target?await agentFleet(target.id).catch(()=>null):null;
       if(!live||inventoryEpoch!==generation.current)return;
       roster.current=readyAgents(fleet);
-      setInstalled((fleet?.agents??[]).flatMap(agent=>agent.program?[{id:agent.id,name:agent.name,road:agent.road,program:agent.program}]:[]));
+      setInstalled((fleet?.agents??[]).flatMap(agent=>agent.program?[{id:agent.id,name:agent.name,road:agent.road,program:agent.program,registry:agent.registry}]:[]));
       if(!launchTouched.current)setLaunch(target && restored.machines[target.id]?.launch || preferredLaunch(wantsTerm, roster.current));
     }, e => {
       if (live) why(e);
@@ -171,7 +179,8 @@ export function NewSessionPage({
     return()=>{live=false;window.clearTimeout(wait);};
   },[directoryKey,target?.hosts,channel]);
   const directoryFacts=directory?.key===directoryKey?directory.facts:null;
-  const agents = conversationAgents([...known.map(a=>a.name),...installed.filter(a=>supportsConversation(a.road)).map(a=>a.id)],launch.kind==='agent'?launch.agent:undefined);
+  const agents = conversationAgents([...known.map(a=>a.name),...installed.filter(a=>supportsConversation(a.road)).map(a=>a.id)],launch.kind==='agent'?launch.agent:undefined)
+    .filter(id=>installed.some(agent=>supportsConversation(agent.road)&&(agent.id===id||agent.registry===id)));
   const allChoices: LaunchOption[] = [{id:'khor',label:'khor',icon:kindIcon('gui','khor'),launch:{kind:'khor'}}, {
     id: 'shell',
     label: 'Shell',
@@ -186,9 +195,9 @@ export function NewSessionPage({
     terms,
     icon: kindIcon('shell', null),
     launch: {kind: 'shell' as const, command: '', shell},
-  })), ...['claude', 'codex'].map(name => ({
+  })), ...['claude', 'codex'].filter(id=>installed.some(agent=>agent.id===id)).map(name => ({
     id: 'term:' + name,
-    label: (name === 'claude' ? 'Claude' : 'Codex') + ' · ' + gui.view_terminal,
+    label: name === 'claude' ? 'Claude' : 'Codex',
     terms: name,
     aside: name,
     icon: kindIcon('tui', name),
@@ -215,7 +224,7 @@ export function NewSessionPage({
     .filter(a => !['claude','codex'].includes(a.id))
     .map(a => ({
       id: 'term:' + a.id,
-      label: a.name + ' · ' + gui.view_terminal,
+      label: a.name,
       terms: a.id,
       aside: a.name,
       icon: kindIcon('tui', a.id),
@@ -236,7 +245,9 @@ export function NewSessionPage({
     }
   }))];
   const choices = recentLaunchChoices(allChoices, conversationRecents(preferences.machines[machineId]?.recent ?? [],agents));
-  const selected = choices.find(c => c.id === launchId(launch));
+  const terminal=launch.kind==='shell';
+  const visibleChoices=sidebar?choices.filter(choice=>(choice.launch.kind==='shell')===terminal):choices;
+  const selected = visibleChoices.find(c => c.id === launchId(launch));
   const launchReady = !!selected && !(launch.kind === 'shell' && launch.preset && (selected.launch.kind !== 'shell' || selected.launch.command !== launch.command));
   const command = launch.kind === 'shell' ? launch.command : '';
   const explicitShell = launch.kind === 'shell' && (launch.shell !== undefined||launch.argv!==undefined);
@@ -258,7 +269,7 @@ export function NewSessionPage({
     void agentFleet(target.id).then(fleet=>{
       if(epoch!==generation.current)return;
       roster.current=readyAgents(fleet);
-      setInstalled(fleet.agents.flatMap(agent=>agent.program?[{id:agent.id,name:agent.name,road:agent.road,program:agent.program}]:[]));
+      setInstalled(fleet.agents.flatMap(agent=>agent.program?[{id:agent.id,name:agent.name,road:agent.road,program:agent.program,registry:agent.registry}]:[]));
       if(!launchTouched.current&&!next.machines[target.id]?.launch)setLaunch(preferredLaunch(wantsTerm,roster.current));
     },error=>{if(epoch===generation.current)why(error);});
     setEnvironment(EMPTY_ENVIRONMENT); setContextValid(true);
@@ -361,44 +372,57 @@ export function NewSessionPage({
       if (here) agentAsk(id).catch(() => {});
     }).catch(why).finally(() => setAttaching(null));
   };
+  const directoryField=<PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} icon={sidebar?<IconFiles/>:undefined}
+    menuLayout={sidebar?'overlay':'adaptive'} disabled={opening||!target} onValueChange={value=>{setPaths(was=>({...was,[machineId]:value}));remember(machineId,{dir:value});}} onSubmit={create}/>;
+  const directoryNote=<>
+    {directoryFacts?.state==='missing'&&<p data-new-session-directory-missing className="text-callout text-muted-foreground">{gui.new_session_directory_create}</p>}
+    {directoryFacts?.state==='unavailable'&&<p data-new-session-directory-error role="status" className="text-callout text-muted-foreground">{String(directoryFacts.error instanceof Error?directoryFacts.error.message:directoryFacts.error)}</p>}
+  </>;
+  const startup=<div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} className="min-w-0 flex-1">
+    <ChoiceField label={gui.launch_method} value={launch.kind==='shell'?(explicitShell?selected?.label||launch.shell||'':command):selected?.label||(launch.kind==='agent'?launch.agent:'khor')}
+      selected={selected?.id} options={visibleChoices} disabled={opening||!target} multiline={!sidebar} leadingIcon={selected?.icon} placeholder={gui.launch_shell_hint}
+      onPendingChange={setPending} onInput={explicitShell||sidebar&&!terminal?undefined:text=>pickLaunch({kind:'shell',command:text},false)}
+      onPick={id=>{const choice=visibleChoices.find(choice=>choice.id===id);if(choice)pickLaunch(choice.launch);}} onSubmit={create}
+      actions={terminal?[...(command.trim()?[{id:'save-command',label:gui.launch_add,icon:<IconPlus/>,run:add}]:[]),{id:'manage',label:gui.launch_manage,icon:<IconGear/>,run:()=>setManage(true)}]:[]}/>
+  </div>;
+  const nameField=<Input id="new-session-name" data-new-session-name value={name} disabled={opening} placeholder={gui.new_session_name_hint}
+    onChange={event=>setName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!imeKey(event)){event.preventDefault();create();}}}/>;
+  const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
+    loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
+  const context=<>
+    {launch.kind==='khor'&&target?.hosts&&<FormGrid><KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection}/></FormGrid>}
+    {handed&&launch.kind==='agent'&&<p data-new-session-handed className="min-w-0 truncate text-callout text-muted-foreground" title={handed}>{gui.new_session_handed} · {handed}</p>}
+    {launch.kind==='agent'&&launchReady&&<AcpAgentSetup key={`${channel}:${launch.agent}`} agent={launch.agent} machine={channel} environment={environment} onEnvironment={setEnvironment} onValid={setContextValid}/>}
+    {devices.length>0&&(!target||!target.hosts||launchesLoaded&&!launchReady)&&<p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target?gui.new_session_machine_missing:!target.hosts?gui.new_session_host_required:gui.new_session_launch_missing}</p>}
+    {error&&<p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
+  </>;
+  const machineField=<div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null&&device.hosts)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>;
+  const header=<SideSeat><div data-new-session-header className="flex min-w-0 w-full items-center gap-in py-in">
+    <GlassCircle aria-label={gui.back} disabled={opening} onClick={cancel}><IconBack/></GlassCircle>
+    <div className="min-w-0 flex-1"><HeaderTitle title={gui.new_session}>{gui.new_session}</HeaderTitle></div>
+    <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'} mark={{'data-new-session-form-switch':true}}
+      options={[{key:'terminal',label:gui.view_terminal,icon:kindIcon('shell',null)},{key:'gui',label:gui.view_chat,icon:<IconSessions/>}]}
+      onChange={form=>{const next=preferredLaunch(form==='terminal',roster.current);pickLaunch(form==='gui'&&next.kind==='shell'?{kind:'khor'}:next);}}/>
+  </div></SideSeat>;
   return <>
-  <ScrollArea data-new-session-page viewportClassName="h-full min-h-0 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"><div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
-   <FormGrid data-new-session-form>
-    <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(d=>d.sponsor===null)} value={channel || machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending} /></div>
-    <FormLabel>{gui.new_session_dir}</FormLabel><div className="flex min-w-0 flex-col gap-in"><PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} disabled={opening || !target} onValueChange={value => {setPaths(was => ({
-            ...was,
-            [machineId]: value
-          })); remember(machineId, {dir: value});}} onSubmit={create} />
-      {directoryFacts?.state==='missing'&&<p data-new-session-directory-missing className="text-callout text-muted-foreground">{gui.new_session_directory_create}</p>}
-      {directoryFacts?.state==='unavailable'&&<p data-new-session-directory-error role="status" className="text-callout text-muted-foreground">{String(directoryFacts.error instanceof Error?directoryFacts.error.message:directoryFacts.error)}</p>}
+  {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
+    <div data-new-session-form className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
+      <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_machine}</span>{machineField}</div>
+      <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_dir}</span>{directoryField}{directoryNote}</div>
+      <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.launch_method}</span>{startup}</div>
+      <label htmlFor="new-session-name" className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_name}</span>{nameField}</label>
+      {context}
+      <div className="flex justify-end">{createButton}</div>
     </div>
-    <FormLabel>{gui.launch_method}</FormLabel><div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} className="flex min-w-0 flex-col gap-in"><ChoiceField label={gui.launch_method} value={launch.kind === 'shell' ? (explicitShell ? selected?.label || launch.shell || '' : command) : selected?.label || (launch.kind === 'agent' ? launch.agent : 'khor')} selected={selected?.id} options={choices} disabled={opening || !target} multiline placeholder={gui.launch_shell_hint} onInput={explicitShell ? undefined : text => pickLaunch({
-              kind: 'shell',
-              command: text
-            }, false)} onPick={id => {
-              const choice = choices.find(c => c.id === id);
-              if (choice) pickLaunch(choice.launch);
-            }} onSubmit={create} actions={[...(launch.kind === 'shell' && command.trim() ? [{
-              id: 'save-command',
-              label: gui.launch_add,
-              icon: <IconPlus />,
-              run: add
-            }] : []), {
-              id: 'manage',
-              label: gui.launch_manage,
-              icon: <IconGear />,
-              run: () => setManage(true)
-            }]} /></div>
-    {launch.kind === 'shell' && !explicitShell && <span data-new-session-launch-note className="col-start-2 text-caption text-tertiary">{gui.launch_command_note}</span>}
-    {launch.kind === 'khor' && target?.hosts && <KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection} />}
-    {handed && launch.kind === 'agent' && <><FormLabel>{gui.new_session_handed}</FormLabel><span data-new-session-handed className="min-w-0 truncate font-mono text-body">{handed}</span></>}
-    <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel><Input id="new-session-name" data-new-session-name value={name} disabled={opening} placeholder={gui.new_session_name_hint} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !imeKey(e)) { e.preventDefault(); create(); } }} />
-   </FormGrid>
-   {launch.kind==='agent'&&<AcpAgentSetup key={`${channel}:${launch.agent}`} agent={launch.agent} machine={channel} environment={environment} onEnvironment={setEnvironment} onValid={setContextValid}/>}
-   {devices.length > 0 && (!target || !target.hosts || launchesLoaded && !launchReady) && <p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target ? gui.new_session_machine_missing : !target.hosts ? gui.new_session_host_required : gui.new_session_launch_missing}</p>}
-   {error && <p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
-   <div className="flex justify-end gap-in"><Button data-new-tab-cancel onMouseDown={e => e.preventDefault()} onClick={cancel}>{gui.delete_keep}</Button><Button variant="primary" data-new-session-create disabled={opening || pending || !target?.hosts || !launchReady || !contextReady || !dir.trim()} aria-busy={opening || undefined} onMouseDown={e => e.preventDefault()} onClick={create}>{gui.create}</Button></div>
-  </div></ScrollArea>
+  </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room"><FormGrid data-new-session-form>
+      <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>
+      <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
+      <FormLabel>{gui.launch_method}</FormLabel>{startup}
+      <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
+    </FormGrid>{context}<div className="flex justify-end gap-in"><Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></div>
+  </ScrollArea>}
+
   <Dialog open={!!edit} onOpenChange={on => {
       if (!on && !saving) setEdit(null);
     }}><TaskOverlay purpose="edit" scrollable><DialogTitle>{presets.some(p => p.id === edit?.id) ? gui.launch_edit_title : gui.launch_add_title}</DialogTitle><DialogBody><FormGrid>

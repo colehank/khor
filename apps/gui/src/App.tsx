@@ -106,7 +106,7 @@ import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
 import { pollQueue } from "@/lib/poll-queue";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
-import { useAllSessionTabs, IMPORT_PREVIEW_TAB, isNewTab, newTabId, useSessionTabs } from "@/hooks/use-session-tabs";
+import { useAllSessionTabs, IMPORT_PREVIEW_TAB, isNewTab, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
 import { tabsLimitOf } from "@/browse/tab-limit";
 import { useLock } from "@/hooks/use-lock";
@@ -606,6 +606,7 @@ export default function App() {
   const allSessionTabs=useAllSessionTabs();
   const selected = sessionTabs.active;
   const [importing,setImporting]=useState(false);
+  const [creating,setCreating]=useState<{key:string;at:NewTabAt;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}}|null>(null);
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
@@ -720,23 +721,15 @@ export default function App() {
   /** 安装 khor on this SSH 主机 (the machine page's act): the add dialog
       runs it (round join-d). */
   const [promoting, setPromoting] = useState<string | null>(null);
-  /* ⚠️ 墓碑 (UX-45): `newSessionOn` / `newSessionAt`, the dialog's
-     machine and directory; a new tab carries its own (`newTabs`). */
   /** Bumped when this shell has changed the workspace table from
       outside the list — the pane bar's 「+」 lives up here, and the list
       owns every read it makes. One number rather than a callback,
       because what the list needs to know is 「something changed」 and
       not what: it re-reads a local table, which costs nothing. */
   const [wsAdded, setWsAdded] = useState(0);
-  /** **Every road into 新建会话 is a new tab** (UX-45, the owner
-      2026-10-07), with what the road knew filled in: the machine card's
-      and the machines row's 开会话 (the machine), the workspace column's
-      ＋ (machine and directory, `inPlace`), a terminal's 发给智能体 and
-      在这里新开会话 (machine, directory, the handed block). `inPlace` is
-      the workspace column's own (2026-09-16 ruling 34): the session it
-      makes belongs to the project somebody is standing in, so once made
-      the shell goes back there and hands the id down. Through a ref:
-      the new tab is opened by state declared further down. */
+  /** Every creation entry configures the same sidebar with its known
+      machine/directory/handoff. A workspace's inPlace road returns the
+      admitted identity to that workspace after successful creation. */
   const openImportRef = useRef<() => void>(() => {});
   useEffect(()=>{const asked=()=>openImportRef.current();window.addEventListener(IMPORT_SESSION_EVENT,asked);return()=>window.removeEventListener(IMPORT_SESSION_EVENT,asked);},[]);
   const openNewTabRef = useRef<(at?: NewTabAt) => void>(() => {});
@@ -797,7 +790,7 @@ export default function App() {
   const settingsOpen=morePage!==null&&morePage!=="me";
   useEffect(()=>{
     if(landing==='sessions'&&morePage===null)return;
-    setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
+    setImporting(false);setCreating(null);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
   },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
@@ -1702,44 +1695,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, selected, landing, screen, narrow, hidden],
   );
-  /** **＋ makes a new tab** (UX-45): in front at once, its page the
-      new-session choices (`NewSessionPage`); made, it becomes
-      that session (`sessionTabs.become`), closed first, it is gone. */
+  /** Configuration belongs to the retained sidebar; only a created
+      session gets a content tab. Context and the cancellation road stay intact. */
   const openNewTab = (at: NewTabAt = {}) => {
-    const id = newTabId();
-    newTabs.current.set(id, {
-      at,
-      from: { landing, screen, morePage, front: isNewTab(selected) ? null : selected },
-    });
-    setMorePage(null);
-    setLanding("sessions");
-    sessionTabs.open(id);
-    setScreen("detail");
+    if(!creating||JSON.stringify(creating.at)!==JSON.stringify(at))setCreating({key:crypto.randomUUID(),at,from:{landing,screen,morePage,front:isNewTab(selected)?null:selected}});
+    setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
+    setMorePage(null);setLanding('sessions');setScreen('list');listPane.show(true);
   };
   openNewTabRef.current = openNewTab;
   openImportRef.current = () => {
-    setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
+    setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
   };
-  /** Each new tab's road: what it filled in, and **where the person was
-      when they asked** — the landing, its screen, a 「…」 page, the tab
-      in front — which 取消 (and a workspace's 创建) goes back to. */
-  const newTabs = useRef(
-    new Map<string, { at: NewTabAt; from: { landing: Landing; screen: typeof screen; morePage: typeof morePage; front: string | null } }>(),
-  );
-  /** **Back to where they asked from** (UX-45, the owner 2026-10-07): the
-      machine page, the terminal, the workspace, the list, or the tab
-      that was in front — one rule on the phone and wide. */
-  const leaveNewTab = (id: string) => {
-    const road = newTabs.current.get(id);
-    newTabs.current.delete(id);
-    sessionTabs.close(id);
-    if (!road) return;
-    const { from } = road;
-    if (road.at.inPlace) setWsBack(true);
-    if (from.front && openTabs.includes(from.front)) sessionTabs.focus(from.front);
-    setLanding(from.landing);
-    setMorePage(from.morePage);
-    setScreen(from.front || from.landing !== "sessions" ? from.screen : "list");
+  const leaveCreation = () => {
+    if(!creating)return;const {from,at}=creating;setCreating(null);
+    if(at.inPlace)setWsBack(true);
+    if(from.front&&openTabs.includes(from.front))sessionTabs.focus(from.front);
+    setLanding(from.landing);setMorePage(from.morePage);
+    setScreen(from.front||from.landing!=='sessions'?from.screen:'list');
   };
   // A repeated session press toggles its group and side together, retaining content.
   const sessionTabsFocused = !narrow && side.open && side.seat === "workspace";
@@ -2115,7 +2087,12 @@ export default function App() {
     };
   }, []);
 
-  const list = sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
+  const list = sessions&&creating ? <NewSessionPage key={creating.key} sidebar={{pane:listPane,narrow}}
+    machine={creating.at.machine} dir={creating.at.dir} onCancel={leaveCreation} onOpened={id=>{
+      justOpened.current.set(id,Date.now());
+      if(creating.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
+      setCreating(null);sessionTabs.open(id);setScreen('detail');
+    }}/>:sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
     previewKey={importPreview&&selected===IMPORT_PREVIEW_TAB?importRowKey(importPreview.home,importPreview.row):null}
     onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
     onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
@@ -2766,29 +2743,6 @@ export default function App() {
         <ObservedSession key={importPreview.id} preview row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
       </SessionLinkScope>
     </div>
-  ) : sessions && isNewTab(selected) ? (
-    // A new tab's page (UX-45): the wizard's questions laid out in the
-    // tab, one per new tab.
-    <NewSessionPage
-      key={selected}
-      machine={newTabs.current.get(selected ?? "")?.at.machine}
-      dir={newTabs.current.get(selected ?? "")?.at.dir}
-      onCancel={() => selected && leaveNewTab(selected)}
-      onOpened={(id) => {
-        if (!selected) return;
-        // **Made from a workspace: back to the workspace** (ruling 34,
-        // 「应该是在工作区就地打开」): the column beside its files is
-        // where the session belongs.
-        if (newTabs.current.get(selected)?.at.inPlace) {
-          leaveNewTab(selected);
-          setOpenedInWs(id);
-          return;
-        }
-        newTabs.current.delete(selected);
-        justOpened.current.set(id, Date.now());
-        sessionTabs.become(selected, id);
-      }}
-    />
   ) : sessions && selectedRow === null && isChatTab(selected) ? (
     // That conversation's page, before its row is back (UX-45).
     <MachineChat key={selected} id={selected ?? ""} sessions={rows} active={!hidden && morePage === null && !switchingTabs && (!narrow || screen === "detail")} onSession={(id) => { setMorePage(null); sessionTabs.open(id); setScreen("detail"); }} />
@@ -3629,9 +3583,9 @@ export default function App() {
           )}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
           {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
-          {/* Discovery survives the narrow list/detail road. Its viewport,
-              query and selected rows have one mounted owner. */}
-          {sessions&&importing&&<div data-import-narrow-seat inert={screen!=='list'||undefined} aria-hidden={screen!=='list'||undefined}
+          {/* Sidebar setup survives the narrow list/detail road. Form drafts
+              and discovery filters keep one mounted owner. */}
+          {sessions&&(importing||creating)&&<div data-session-setup-narrow-seat inert={screen!=='list'||undefined} aria-hidden={screen!=='list'||undefined}
             className="min-h-0 flex-1 flex-col" style={{display:screen==='list'&&!switchingTabs?'flex':'none'}}>{list}</div>}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
@@ -3652,7 +3606,7 @@ export default function App() {
             // ⚠️ 墓碑 (UX-30): `ref={setDetailBox}` — the day's axis was this
             // screen's; it is the pill sheet's now (`SessionPlaceSheet`).
             className="min-h-0 flex-1 overflow-hidden"
-            style={sessions&&importing&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}
+            style={sessions&&(importing||creating)&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}
           >
             {/* A browsing landing is one screen either way — it has no
                 list screen to be the other half of a pair, so `screen`
@@ -3720,7 +3674,7 @@ export default function App() {
                       ? inSession
                         ? sessionScreen
                         : detail
-                      : sessions&&importing?null:list}
+                      : sessions&&(importing||creating)?null:list}
             </Fault>
           </div>
           </div>

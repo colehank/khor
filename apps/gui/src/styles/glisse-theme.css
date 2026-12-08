@@ -57,6 +57,8 @@
 .lg-button[data-khor-button]{--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);font-weight:var(--font-weight-body)}
 .lg-button[data-khor-button][data-control-size=sm]{--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
 .lg-button[data-khor-button][data-control-size=lg]{--lg-control-size:var(--ctl-lg)}
+/* Standalone capsule/menu actions align with fields and navigation capsules. */
+.lg-button[data-khor-button][data-control-size=auto]{--lg-control-size:var(--glass-btn)}
 .lg-button[data-khor-button][data-variant=filled]{color:var(--on-brand)}
 .lg-button[data-glass-circle]{--lg-control-size:var(--glass-btn);--lg-field-glass:var(--glass-control-medium-fill);--lg-blur:var(--glass-control-medium-blur);height:var(--glass-btn);width:var(--glass-btn);padding:0;flex:none}
 .lg-button[data-glass-circle][data-size-context=head]{height:var(--head-ctl);width:var(--head-ctl)}
@@ -82,6 +84,14 @@
     :is([data-landing-strip],[data-float-nav])>.lg-tab-bar-glass
   )[data-within]{
     --lg-glass:var(--glass-control-medium-fill);
+    -webkit-backdrop-filter:var(--glass-blur);
+    backdrop-filter:var(--glass-blur);
+  }
+  /* Completion menus are separate reading surfaces, including when their
+     field is in a Sidebar. They keep the menu tint rather than SDK within. */
+  :root:not([data-window-transparent][data-window-native-chrome]) [data-menu-frame].lg-glass{
+    --lg-within:var(--glass-menu);
+    --lg-glass:var(--glass-menu);
     -webkit-backdrop-filter:var(--glass-blur);
     backdrop-filter:var(--glass-blur);
   }
@@ -233,11 +243,12 @@
 
 [data-search-tokens]{scrollbar-width:none}
 [data-search-tokens]::-webkit-scrollbar{display:none}
-/* Fields in the content layer use its stable control scale. */
-.lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]),[data-choice-multiline]{--lg-control-size:var(--ctl-md);--lg-control-font:var(--text-body);max-width:none;min-width:0}
+/* Fields share the comfortable address-capsule height. Density only
+   changes typography; it does not shrink the field back to a thin strip. */
+.lg-input:has(>[data-khor-field]),.lg-select:has(>[data-khor-field]),[data-choice-multiline]{--lg-control-size:var(--glass-btn);--lg-control-font:var(--text-body);max-width:none;min-width:0}
 .lg-combobox:has([data-khor-combobox]){max-width:none;min-width:0}
-.lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--ctl-sm);--lg-control-font:var(--text-callout)}
-.lg-input:has(>[data-khor-field][data-field-size=lg]),.lg-select:has(>[data-khor-field][data-field-size=lg]){--lg-control-size:var(--ctl-lg)}
+.lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--glass-btn);--lg-control-font:var(--text-callout)}
+.lg-input:has(>[data-khor-field][data-field-size=lg]),.lg-select:has(>[data-khor-field][data-field-size=lg]){--lg-control-size:var(--glass-btn)}
 
 @media (pointer:coarse){
   /* The visible face and the transparent touch target are separate axes. */

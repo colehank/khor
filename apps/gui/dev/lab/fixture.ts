@@ -190,6 +190,11 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
     if (devices[4]) Object.assign(devices[4], {hop:"relay", relay:"peer-advertised.example.org", rtt_ms:82});
     if (devices[5]) Object.assign(devices[5], {hop:"forwarded", via:devices[1].shown, paused:false, rtt_ms:33});
   }
+  // Sidebar creation stays isolated: receipts and rows are synthetic; no CLI runs.
+  const createdSessions=new Map<string,{id:string;kind:'shell'|'gui';title:string;cwd:string;home:DeviceRow;agent:string;at_ms:number}>();
+  const creationReceipts=new Map<string,string>();
+  const creationCalls:Record<string,unknown>[]=[];
+  const savedLaunches=new Map<string,{id:string;name:string;command:string}>();
   const importFrames=new Map<string,Frame[]>();
   const snapshotReaders=new Map<string,ReturnType<typeof canonicalChatFixture>>();
   const imports = sessionImportFixture(devices.map(device=>device.id));
@@ -567,6 +572,22 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
         }
         throw new Error('Unknown fixture transfer operation');
       }
+      if(path==='__ai_preview/new-session-calls')return structuredClone(creationCalls);
+      if(path==='open_shell'||path==='open_session'){
+        creationCalls.push({operation:path,...structuredClone(body)});
+        const receipt=body.token&&creationReceipts.get(String(body.token));if(receipt)return receipt;
+        const home=devices.find(device=>device.name===body.machine||device.id===body.machine)||(!body.machine?devices.find(device=>device.me):undefined);
+        if(!home?.hosts||home.paused)throw new FixtureRefusal('Machine unavailable');
+        const cwd=String(path==='open_shell'?body.cwd:body.dir);if(!cwd||cwd==='undefined')throw new FixtureRefusal('Directory required');
+        const kind=path==='open_shell'?'shell':'gui',id=kind+'/lab-created-'+(createdSessions.size+1);
+        createdSessions.set(id,{id,kind,title:String(body.title||cwd.split(/[\\/]/).filter(Boolean).pop()||'Shell'),cwd,home,agent:String(body.agent||'shell'),at_ms:Date.now()});
+        if(body.token)creationReceipts.set(String(body.token),id);
+        if(kind==='gui'){
+          importFrames.set(id,[boot()]);
+          snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+        }
+        return id;
+      }
       if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
@@ -589,6 +610,8 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       if (path === '__ai_preview/reset') {
           // Server-backed Lab uses one fixture across isolated browser contexts.
           // Reset the synthetic backend as well as the client-facing settings.
+          for(const id of createdSessions.keys()){importFrames.delete(id);snapshotReaders.delete(id);}
+          createdSessions.clear();creationReceipts.clear();creationCalls.length=0;savedLaunches.clear();
           editorRevisions.clear();
           editorReceipts.clear();
           readVersions.clear();
@@ -672,12 +695,12 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       }
       if (navigation.handles(path)) return structuredClone(navigation.request(path, body));
       if (path === 'face_note') return null;
-      if (terminal && body.id === 'shell/layout-lab' && path === 'attachment_begin' && body.kind === 'terminal') {
+      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path === 'attachment_begin' && body.kind === 'terminal') {
         const lease = 'terminal-fixture-' + ++terminalLeaseNumber;
         terminalLeases.add(lease);
         return lease;
       }
-      if (terminal && String(body.id) === 'shell/layout-lab' && path.startsWith('term_')) {
+      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path.startsWith('term_')) {
         if (path === 'term_ended') return null;
         if (!terminalLeases.has(body.lease)) throw new Error('Unknown fixture terminal attachment');
         if (path === 'term_leave') terminalLeases.delete(body.lease);
@@ -762,6 +785,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
             for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const session of createdSessions.values())rows.push({...rows[0],id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});
             const visible = notices.snapshot(devices.length ? rows : []);
             for (const row of visible) {
               Object.assign(row, sessionOverrides.get(row.id) ?? {});
@@ -797,7 +821,9 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "machine_log": answer = { messages: [khorReceipt()], broken: 0 }; break;
           case "khor_agent": answer = agentAction(body); break;
           case "console_catalog": answer = []; break;
-          case "launch_presets": answer = []; break;
+          case "launch_presets": answer = [...savedLaunches.values()]; break;
+          case "launch_preset_save": savedLaunches.set(body.preset.id,structuredClone(body.preset));answer=[...savedLaunches.values()];break;
+          case "launch_preset_delete": savedLaunches.delete(body.id);answer=[...savedLaunches.values()];break;
           case "chat_set_mode": applySetting(()=>{preferences[index].modes.currentModeId=String(body.mode);frames[index].push({kind:'settings',settings:structuredClone(preferences[index])});});break;
           case "chat_set_option": {
             applySetting(()=>{

@@ -77,6 +77,9 @@ function RichChoiceField({
     [query, setQuery] = useState(''),
     [at, setAt] = useState(-1);
   const chosen = options.find(o => o.id === selected);
+  // Keep a fixed leading check column when the trailing column already carries
+  // metadata. Use the complete set so filtering never shifts the row contents.
+  const leadingCheck = options.some(option => !!option.aside);
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   useMenuOwner(open,field,()=>setOpen(false));
   const filtered = options.filter(o => !edited || `${o.label} ${o.terms || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -181,12 +184,18 @@ function RichChoiceField({
       }
     }
   };
-  const renderRow = (o: ChoiceOption | FieldAction, n: number) => (<button key={o.id} id={uid + '-' + n} type="button" role="option" aria-selected={checked ? checked.has(o.id) : o.id === selected} data-choice-option={o.id} data-on={n === at} onMouseDown={e => e.preventDefault()} onClick={() => take(o.id)} disabled={!!('disabled' in o && o.disabled)} className={cn('choice-row disabled:opacity-40 flex min-h-menu-item w-full items-center gap-in rounded-menu-item px-row text-left text-body', n === at && 'glass-sel')}>
-     {o.icon && <span className="choice-row-icon" aria-hidden="true">{o.icon}</span>}
-     <span className="min-w-0 flex-1 truncate">{o.label}</span>
-     {'aside' in o && o.aside && <span className="choice-aside text-caption text-muted-foreground" title={o.aside}>{o.aside}</span>}
-     {(checked ? checked.has(o.id) : o.id === selected) && <IconCheck className="size-affordance flex-none" />}
-    </button>);
+  const renderRow = (o: ChoiceOption | FieldAction, n: number) => {
+    const choice=!('run' in o),picked=choice&&(checked?checked.has(o.id):o.id===selected);
+    return <button key={o.id} id={uid+'-'+n} type="button" role={choice?'option':undefined} aria-selected={choice?picked:undefined}
+      data-choice-option={o.id} data-choice-action={!choice||undefined} data-on={n===at} onMouseDown={event=>event.preventDefault()} onClick={()=>take(o.id)}
+      disabled={!!('disabled' in o&&o.disabled)} className={cn('choice-row disabled:opacity-40 flex min-h-menu-item w-full items-center gap-in rounded-menu-item px-row text-left text-body',n===at&&'glass-sel')}>
+      {leadingCheck&&choice&&<span data-choice-check-column aria-hidden="true" className="size-affordance flex-none">{picked&&<IconCheck className="size-full"/>}</span>}
+      {o.icon&&<span className="choice-row-icon" aria-hidden="true">{o.icon}</span>}
+      <span className="min-w-0 flex-1 truncate">{o.label}</span>
+      {'aside' in o&&o.aside&&<span className="choice-aside text-caption text-muted-foreground" title={o.aside}>{o.aside}</span>}
+      {!leadingCheck&&picked&&<IconCheck className="size-affordance flex-none"/>}
+    </button>;
+  };
   return <PopoverPrimitive.Root open={open} onOpenChange={setOpen}><div data-choice-field className="choice-field">
   <PopoverPrimitive.Anchor asChild><div className="choice-input">
    {multiline ? <Glass data-khor-glisse="" data-choice-multiline className="khor-glisse-control choice-multiline" onMouseDown={event=>{

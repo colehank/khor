@@ -30,6 +30,9 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]').click();await list.waitFor();await rows.first().waitFor();
   assert.deepEqual((await tabs()).tabs,before,'opening import changes only the sidebar, never creates a task tab');
   assert.equal(await page.getByRole('dialog').count(),0);
+  const controls=await header.evaluate(node=>[node.querySelector('[data-import-field]').parentElement,node.querySelector('[data-import-detect]'),node.querySelector('[data-import-machines]'),node.querySelector('[data-import-confirm]')].map(control=>control.getBoundingClientRect().height));
+  assert(controls.every(height=>Math.abs(height-controls[0])<1),'search, machine/agent menus and Import share the same capsule height: '+controls);
+
   assert.equal(await header.locator('[data-segment="workspace"][data-on="true"]').count()>0,true,'directory grouping is the default');
   assert.equal(await list.locator('[data-side-group]').count(),2);
   assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 0');
@@ -39,7 +42,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await page.locator('[data-import-detected-agent="claude-acp"]').click();assert.equal(await rows.count(),2);
   await header.locator('[data-import-detect]').click();await page.locator('[data-import-all-agents]').click();
   await segment('recent').click();assert.equal(await list.locator('[data-side-group]').count(),0,'recent mode has no collapse headings');
-  await header.locator('[data-import-search-toggle]').click();const find=header.getByRole('searchbox');await find.fill('/preview/other');assert.equal(await rows.count(),1,'search matches complete directories');
+  const find=header.getByRole('searchbox');await find.fill('/preview/other');assert.equal(await rows.count(),1,'search matches complete directories');
   await find.fill('项目讨论');assert.equal(await rows.count(),2,'same titles remain distinct');
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-import-message]')].some(el=>el.textContent.includes('撤销和重做')));
   await page.screenshot({path:`${out}/recent-${width}.png`});
@@ -54,7 +57,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await row('original-b').locator('[data-side-open]').click();await page.locator('[data-import-preview]').getByText('准备整理另一个项目的目录。',{exact:true}).waitFor();
   assert.equal((await tabs()).tabs.filter(id=>id===previewId).length,1,'another source reuses the single ephemeral preview');await back();
   await row('original-a').locator('[data-import-select]').click();await row('original-b').locator('[data-import-select]').click();
-  await header.locator('[data-import-search-toggle]').click();await segment('workspace').click();assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 2','selection survives filtering and arrangement changes');
+  await find.fill('');await segment('workspace').click();assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 2','selection survives filtering and arrangement changes');
   await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='apply').length===2);
   await header.getByText('已导入 2 个会话',{exact:true}).waitFor();assert(await header.locator('[data-import-confirm]').isDisabled());
   assert(!(await tabs()).tabs.includes(previewId),'importing the preview converts it to a normal tab');

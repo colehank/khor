@@ -14,7 +14,10 @@
 // this component, and every dialog that draws it unmounts it on close, so
 // a directory made since the last opening is listed afresh while typing
 // back and forth over one parent asks once.
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ComponentProps } from "react";
+import * as PopoverPrimitive from "@radix-ui/react-popover";
+import {useOverlayPortalContainer} from "@/components/ui/overlay-portal";
+import {MENU_TALLEST} from "@/components/ui/menu-viewport";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { fetchLs, type DirListing } from "@/api";
 import { OmniMenu } from "@/components/OmniMenu";
@@ -51,6 +54,7 @@ export function PathField({
   placement = "below",
   menuLayout = "adaptive",
   inPill = false,
+  icon,
   onKeyDown,
   ...rest
 }: Omit<ComponentProps<"input">, "value" | "onChange" | "onKeyDown"> & {
@@ -74,9 +78,11 @@ export function PathField({
   menuLayout?: "adaptive" | "overlay";
   /** The surrounding navigation capsule already supplies the material. */
   inPill?: boolean;
+  icon?: ReactNode;
   onKeyDown?: ComponentProps<"input">["onKeyDown"];
 }) {
   const seat = useRef<HTMLDivElement>(null), menu = useRef<HTMLDivElement>(null);
+  const portal=useOverlayPortalContainer(),floating=menuLayout==="overlay";
   const [menuRoom, setMenuRoom] = useState<{key: string; height: number}>();
   const menuKey = machine + "\0" + value;
   const cache = useRef(new Map<string, Promise<DirListing | null>>());
@@ -84,7 +90,7 @@ export function PathField({
   const [at, setAt] = useState(-1);
   const [shut, setShut] = useState(false);
   const [focused, setFocused] = useState(false);
-  useFieldDismiss(focused, () => [seat.current], () => {
+  useFieldDismiss(focused, () => [seat.current,menu.current], () => {
     seat.current?.querySelector('input')?.blur();
     setFocused(false);
   });
@@ -197,7 +203,7 @@ export function PathField({
 
   useLayoutEffect(() => {
     const root = seat.current;
-    if (!open || !root) { setMenuRoom(undefined); return; }
+    if (!open || !root || floating) { setMenuRoom(undefined); return; }
     const dialog = root.closest<HTMLElement>('[data-slot="dialog-content"]');
     const body = root.closest<HTMLElement>('[data-slot="dialog-body"]') ?? dialog;
     const panel=root.closest<HTMLElement>('[data-content-panel]');
@@ -237,44 +243,6 @@ export function PathField({
     };
   }, [open, menuKey, placement, menuLayout]);
 
-  useLayoutEffect(() => {
-    const root = seat.current, popup = menu.current;
-    // Forms own their inline/dialog room; only toolbar overlays need to
-    // escape a field squeezed by its neighbouring buttons.
-    if (!open || !root || !popup || menuLayout !== "overlay" || placement !== "below" || root.closest('[data-slot="dialog-content"]')) return;
-    const pane = root.closest<HTMLElement>('[data-session-content-pane]');
-    const viewport = window.visualViewport;
-    const sync = () => {
-      const anchor = root.getBoundingClientRect(), bounds = pane?.getBoundingClientRect();
-      const left = Math.max(bounds?.left ?? 0, viewport?.offsetLeft ?? 0);
-      const right = Math.min(bounds?.right ?? window.innerWidth, (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth));
-      const bottom = Math.min(bounds?.bottom ?? window.innerHeight, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight));
-      const width = Math.max(0, right - left);
-      popup.style.width = "max-content";
-      popup.style.minWidth = `${Math.min(anchor.width, width)}px`;
-      popup.style.maxWidth = `${width}px`;
-      const menuWidth = popup.getBoundingClientRect().width;
-      popup.style.left = `${Math.max(left, Math.min(anchor.left, right - menuWidth)) - anchor.left}px`;
-      popup.style.maxHeight = `${Math.max(0, bottom - anchor.bottom - (parseFloat(getComputedStyle(popup).marginTop) || 0))}px`;
-    };
-    sync();
-    const resize = new ResizeObserver(sync);
-    resize.observe(root); resize.observe(popup);
-    if (pane) resize.observe(pane);
-    window.addEventListener('resize', sync);
-    document.addEventListener('scroll', sync, true);
-    viewport?.addEventListener('resize', sync);
-    viewport?.addEventListener('scroll', sync);
-    return () => {
-      resize.disconnect();
-      window.removeEventListener('resize', sync);
-      document.removeEventListener('scroll', sync, true);
-      viewport?.removeEventListener('resize', sync);
-      viewport?.removeEventListener('scroll', sync);
-      for (const property of ['width', 'min-width', 'max-width', 'left', 'max-height']) popup.style.removeProperty(property);
-    };
-  }, [open, menuKey, menuLayout, placement]);
-
   const take = (name: string) => {
     if (!fresh) return;
     const base =
@@ -285,10 +253,11 @@ export function PathField({
   };
 
   const Field = inPill ? 'input' : Input;
-  return (
+  const anchor=(
     <div ref={seat} className="relative min-w-0 flex-1">
       <Field
         {...rest}
+        {...(!inPill?{icon}:undefined)}
         role="combobox"
         aria-expanded={open}
         aria-controls={list}
@@ -327,15 +296,9 @@ export function PathField({
           }
         }}
       />
-      {/* Hangs under the box, no overlay (20-states 浮层: 搜索结果垂在框
-          下面). The app's one menu, so it reads as the omnibox's does.
-          **In the flow in narrow forms** (UX-4, adaptive layout): a dialog there is a
-          sheet at the foot of the screen that scrolls its own content
-          (`ui/dialog`), so a list hung out of it ran off the window and
-          over the sheet's buttons, and one turned upward was cut at the
-          sheet's top. In the flow it still hangs under the box, and the
-          sheet, held by its foot, grows upward to fit it. */}
-      {open && (
+      {/* Adaptive forms retain their in-flow narrow layout. Explicit floating
+          completions share the portaled menu owner with other rich fields. */}
+      {open && !floating && (
         <div id={list} role="listbox" data-path-suggestions>
           <OmniMenu menuRef={menu} key={machine+"\0"+value}
             style={menuRoom?.key === menuKey ? {maxHeight: menuRoom.height} : undefined}
@@ -358,4 +321,19 @@ export function PathField({
       )}
     </div>
   );
+  if(!floating)return anchor;
+  return <PopoverPrimitive.Root open={open} onOpenChange={on=>{if(!on)setShut(true);}}>
+    <PopoverPrimitive.Anchor asChild>{anchor}</PopoverPrimitive.Anchor>
+    {open&&<PopoverPrimitive.Portal container={portal}><PopoverPrimitive.Content id={list} role="listbox" data-path-suggestions
+      align="start" side={placement==='above'?'top':'bottom'} sideOffset={4} collisionPadding={8}
+      collisionBoundary={seat.current?.closest<HTMLElement>('[data-session-content-pane]')??undefined}
+      onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()} onFocusOutside={event=>event.preventDefault()}
+      onPointerDownOutside={event=>{if(seat.current?.contains(event.target as Node))event.preventDefault();}}
+      className="z-50 outline-none" style={{width:'max-content',minWidth:'var(--radix-popover-trigger-width)',maxWidth:'var(--radix-popover-content-available-width)',maxHeight:`min(${MENU_TALLEST}px, var(--radix-popover-content-available-height))`}}>
+      <OmniMenu menuRef={menu} key={menuKey} style={{maxHeight:'inherit'}} rows={{groups:[
+        ...(fresh?.truncated?[{key:'cut',label:gui.path_results_cut,role:'text' as const,candidates:[]}]:[]),
+        {key:'dirs',label:'',role:'text',candidates:names.map(name=>({key:name,label:name}))},
+      ],at}} onPick={take} className="max-h-[inherit] shadow-(--shadow-float)"/>
+    </PopoverPrimitive.Content></PopoverPrimitive.Portal>}
+  </PopoverPrimitive.Root>;
 }

@@ -646,7 +646,7 @@ press handler on any stop`——**那不是坏消息,那是「债还了,删行�
 
 ### 新建会话的可选名称与对齐（2026-10-20）
 
-`npm run new-session`：真实 App、私有节点与系统 Chrome；拦截创建请求，验证最后一行名称、首尾空白、Shell／对话传参、留空默认、预设名被手动名称覆盖、重试令牌与改名后的新意图、IME 确认不误创建。测启动框标签居中、窄屏输入不溢出。测试只关闭自己的私有会话与服务，不使用真实 home；原生输入法另列真机验收。产物可用 `CONTENT_CHECK_DIR` 放到外部磁盘，端口用 `CONTENT_VITE_PORT`／`CONTENT_BRIDGE_PORT`。
+`npm run new-session`：真实 App、私有节点与系统 Chrome；拦截创建请求，验证侧栏表单、创建位于最后一行、名称首尾空白、Shell／对话传参、留空默认、预设名被手动名称覆盖、重试令牌与改名后的新意图、IME 确认不误创建。测窄屏输入不溢出；自动能力读取在此 harness 中隔离，不下载适配器。测试只关闭自己的私有会话与服务，不使用真实 home；原生输入法另列真机验收。产物可用 `CONTENT_CHECK_DIR` 放到外部磁盘，端口用 `CONTENT_VITE_PORT`／`CONTENT_BRIDGE_PORT`。
 
 
 ### 工作区目录树的刷新（2026-10-21）
@@ -1029,3 +1029,5 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求、错误来源拒绝，以及消息摘要排除思考／工具内容并遵循实际消息边界。
 - `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的侧栏导入，在1200/390/320宽度与深浅主题验证进入不新建任务标签、机器选择、智能体菜单／计数／展开名单一致、图标分段与搜索、按目录折叠／最近平铺、同名条目、唯一只读预览且无输入区、不导入或接管、窄屏返回保留查询、跨筛选批量选择、导入转换当前预览标签、运行中只读且不隐式分支、失败反馈、离线不展示旧发现、2000条会话虚拟滚动和实际控件的 branch 同款材质。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。
+
+- `CHECK_OUT=<私有证据目录> npm run new-session-sidebar`：使用现有本地 App Lab 的隔离夹具，验证侧栏配置不创建空标签、取消保留原标签、标题行图标分段、机器／目录／启动／名称／高级／创建的顺序、名称传参与重试令牌、空名称和预设回退、IME 不误提交、GUI／Terminal 启动方式分组、MCP 校验及仅当前智能体读取能力。验证机器菜单左侧固定勾选栏与右侧元数据、操作组无勾选缩进、GUI 仅可用检测项且无命令管理、地址栏同高的字段、深浅主题的补全菜单厚磨砂和 portaled 目录选择、成功后才打开正式身份。fixture 只生成内存回执与隔离终端，不执行真实命令；不能替代下个 RC 的真机创建／登录验证。

@@ -14,7 +14,7 @@ import {PopupButton} from '@/components/ui/popup-button';
 import {ActionMenu} from '@/components/ui/action-menu';
 import {SearchField} from '@/components/ui/input';
 import {SegmentedControl} from '@/components/ui/segmented-control';
-import {IconBack,IconCheck,IconClose,IconFiles,IconHistory,IconSearch,IconChevronDown} from '@/components/icons';
+import {IconBack,IconCheck,IconFiles,IconHistory,IconChevronDown} from '@/components/icons';
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {agentPresentation} from '@/lib/acp-session';
@@ -58,7 +58,6 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   const sourcesRef=useRef(sources);sourcesRef.current=sources;
   const [queriedHome,setQueriedHome]=useState<string|null>(null);
   const [query,setQuery]=useState(''),[agent,setAgent]=useState('');
-  const [searching,setSearching]=useState(false),searchField=useRef<HTMLInputElement>(null);
   const [arrange,setArrange]=useState<'workspace'|'recent'>('workspace');
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
   const [picked,setPicked]=useState(new Map<string,Choice>());
@@ -78,7 +77,6 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   // source set. Installation paths remain source facts, not another count.
   const identified=catalog?agents.length:null;
   useEffect(()=>{live.current=true;return()=>{live.current=false;epoch.current++;previewEpoch.current++;};},[]);
-  useEffect(()=>{if(searching)searchField.current?.focus({preventScroll:true});},[searching]);
 
   const refresh=async(selected:string,force=false)=>{
     const generation=epoch.current;setRefreshing(true);setError(null);setProblems({});
@@ -200,9 +198,11 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         choices={machines.map(machine=>({value:machine.id,label:machine.shown,preview:<MachineFace face={machine.face} system={machine.vitals?.vitals.system??null} size="tab"/>,
           note:importMachineAway(machine)?gui.import_status_offline:machine.me?gui.machine_here:undefined,mark:{'data-import-machine':machine.id}}))}/></div>
     </div>
-    <div className="flex min-w-0 items-center justify-between gap-in">
-      <ActionMenu label={gui.agent_recognition} trigger={<Button data-import-detect variant="glass" size="auto" className="min-w-0" loading={refreshing} disabled={!home||offline||batch}>
-        {identified===null?gui.agent_recognition:gui.import_identified_count(identified)}<IconChevronDown/>
+    <div className="flex min-w-0 items-center gap-in">
+      <div className="min-w-0 flex-1"><SearchField data-import-field aria-label={gui.import_search} placeholder={gui.import_search} value={query} onValueChange={setQuery}
+        onKeyDown={event=>{if(!imeKey(event)&&event.key==='Escape'){event.preventDefault();setQuery('');}}}/></div>
+      <ActionMenu label={gui.agent_recognition} trigger={<Button data-import-detect variant="glass" size="auto" className="min-w-0 max-w-1/2" loading={refreshing} disabled={!home||offline||batch}>
+        <span className="min-w-0 truncate">{identified===null?gui.agent_recognition:gui.import_identified_count(identified)}</span><IconChevronDown className="flex-none"/>
       </Button>} items={[
         {label:gui.import_all_agents,checked:agent==='',role:'menuitemradio',mark:{'data-import-all-agents':true},onSelect:()=>setAgent('')},
         ...agents.map(item=>{const Glyph=sessionMark('observe',item.agent);return {label:agentPresentation(item.agent).name,icon:<Glyph/>,mark:{'data-import-detected-agent':item.agent},
@@ -210,15 +210,12 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         ...(agents.length?['separator' as const]:[]),
         {label:gui.import_refresh,disabled:refreshing,mark:{'data-import-refresh':true},onSelect:()=>home&&void refresh(home,true)},
       ]}/>
-      <Button data-import-confirm variant="primary" disabled={!canImport} loading={batch} onClick={()=>void apply()}>{imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(picked.size)}</Button>
     </div>
-    <div className="flex min-w-0 items-center gap-in">
-      <div className="min-w-0 flex-1">{searching?<SearchField ref={searchField} data-import-field aria-label={gui.import_search} placeholder={gui.import_search} value={query} onValueChange={setQuery}
-        onKeyDown={event=>{if(!imeKey(event)&&event.key==='Escape'){event.preventDefault();if(query)setQuery('');else setSearching(false);}}}/>
-        :<SegmentedControl appearance="glass" label={gui.import_arrangement} value={arrange} onChange={setArrange} options={[
-          {key:'workspace',label:gui.new_session_dir,icon:<IconFiles/>},{key:'recent',label:gui.group_recent,icon:<IconHistory/>},
-        ]}/>}</div>
-      <GlassCircle data-import-search-toggle aria-label={searching?gui.search_close:gui.import_search} onClick={()=>{setQuery('');setSearching(value=>!value);}}>{searching?<IconClose/>:<IconSearch/>}</GlassCircle>
+    <div className="flex min-w-0 items-center justify-between gap-in">
+      <SegmentedControl appearance="glass" label={gui.import_arrangement} value={arrange} onChange={setArrange} options={[
+        {key:'workspace',label:gui.new_session_dir,icon:<IconFiles/>},{key:'recent',label:gui.group_recent,icon:<IconHistory/>},
+      ]}/>
+      <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={()=>void apply()}>{imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(picked.size)}</Button>
     </div>
     {picked.size>0&&!canImport&&!batch&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}

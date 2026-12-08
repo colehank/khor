@@ -195,7 +195,8 @@
     "menu-expansion": "node scripts/check-menu-expansion.mjs",
     "menu-interaction": "node scripts/check-menu-interaction.mjs",
     "session-import": "node scripts/check-session-import.mjs",
-    "session-import-ui": "node scripts/check-session-import-ui.mjs"
+    "session-import-ui": "node scripts/check-session-import-ui.mjs",
+    "new-session-sidebar": "node scripts/check-new-session-sidebar.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
