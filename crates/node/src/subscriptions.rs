@@ -233,7 +233,7 @@ mod tests {
     async fn draft_preview_does_not_commit_or_publish_a_key() {
         let root = TempTree::fresh("account-preview");
         let path = root.path().to_path_buf();
-        let n = Node::open(&path).unwrap();
+        let n = Node::open(path.clone()).unwrap();
         let action = Action::Preview {
             provider: "newapi".into(),
             name: "Pending gateway".into(),
@@ -254,7 +254,13 @@ mod tests {
         };
         assert_eq!(reading.name, "Pending gateway");
         assert_eq!(reading.trouble.as_deref(), Some("usage-not-configured"));
-        assert!(Node::open(&path).unwrap().accounts().unwrap().is_empty());
+        assert!(
+            Node::open(path.clone())
+                .unwrap()
+                .accounts()
+                .unwrap()
+                .is_empty()
+        );
         assert!(!path.join(".khor/keys").exists());
         let secret = Action::Preview {
             provider: "newapi".into(),
