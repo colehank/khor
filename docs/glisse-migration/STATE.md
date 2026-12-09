@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Field glass baseline survives unsupported preference media (2026-12-09)
+
+The iPhone grey-field report is reproduced by aliasing the App's transparency preference to an unsupported media feature. The negated guard becomes unknown and skips the entire mapping: Input/Combobox fall back to SDK rgba(110,110,110,.35), while Back retains the intended rgba(40,40,40,.42). Normal Chromium hid the failure because it implements the preference. Compatibility reference: [MDN prefers-reduced-transparency](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/%40media/prefers-reduced-transparency).
+
+The public field-glass mapping and independent-surface baseline now apply without that guard. Fields and popup triggers use the same SDK frost/finish as Back/navigation; their blur is explicitly the shared control blur rather than the Sidebar's inherited 16px. Positive preference queries relinquish the restored frost, preserving the SDK's Canvas backing and high-contrast outlines. Native-window exclusions, selection lenses, ordinary grouped actions and the denser popup reading material remain. There is no new rendering loop, dependency patch or token value change.
+
+The new focused field-glass-ui gate fails before the fix and passes 390/1200 × light/dark, an unsupported-feature simulation, all representative field/trigger backgrounds, SDK finish, popup frost and reduced-transparency/high-contrast behavior. Evidence: caches/tmp/field-glass-material-20261209. This is compatibility simulation in Chromium; WebKit is not installed in this environment and no native iPhone verification is claimed. Full native/RC remains deferred.
+
+
 ## Capabilities separate from credential types (2026-12-09)
 
 Registration no longer places query keys or existing native sign-in in the model authentication menu. Two independent Glisse Checkbox sections configure model calls and usage queries, allowing either or both. Model authentication lists only the provider's credential methods. Native sign-in is a usage source. New API/OpenRouter can explicitly reuse an API-key model credential during combined setup; OAuth has no such reuse choice. Separate query permissions keep their own input and existing admin-key explanation. Ready-account query editing uses the same generic API Key label under its usage section.

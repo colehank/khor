@@ -1040,3 +1040,5 @@ The local expansion gate also hit-tests every New row against adjacent header co
 - `CHECK_OUT=<私有证据目录> npm run content-path-combobox`：以真实 ContentPathField／PathField／Combobox 和目录 IO 夹具验证 portaled 目录、机器候选不触发外部关闭，目录 Enter 与机器切换沿原调用边界，真正点击外部才退出。未使用的懒加载目录选择器在此隔离；其真实浏览由 new-session-sidebar 覆盖。
 
 `new-session-sidebar` 另覆盖 Khor 账户／模型在桌面窄侧栏与触屏的纵向排列；带头像 Combo 的实际垂直中心与统一字段材质继续由 `new-session-sidebar` 覆盖。
+
+- `CHECK_OUT=<私有证据目录> npm run field-glass-ui`：实际 Lab 中390／1200 × 浅深主题的输入框、Combobox、选择器入口、返回及主页玻璃共用底色／SDK finish；模拟不支持透明度媒体特性时仍保持基线；菜单独立模糊、减少透明度停止模糊及高对比描边保留。原否定媒体查询在390深色先红。模拟兼容性，不宣称 WebKit 或真 iPhone 已验收。

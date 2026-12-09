@@ -98,6 +98,7 @@
     "commit-sticky-jump": "node scripts/check-commit-sticky-jump.mjs",
     "file-deck": "node scripts/check-file-deck.mjs",
     "field-interaction": "node scripts/check-field-interaction.mjs",
+    "field-glass-ui": "node scripts/check-field-glass-material.mjs",
     "content-toolbar": "node scripts/check-content-toolbar.mjs",
     "browser-yield": "node scripts/check-browser-yield.mjs",
     "page-history": "node scripts/check-page-history.mjs",
