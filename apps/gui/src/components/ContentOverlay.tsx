@@ -7,6 +7,7 @@ import {useWindowNarrow} from '@/hooks/use-narrow';
 import {useContentSheet} from '@/hooks/use-content-sheet';
 import {keyboardCover} from '@/lib/viewport';
 import {ContentSheetSurface} from '@/components/ContentSheetSurface';
+import {useOverlayPortalContainer} from '@/components/ui/overlay-portal';
 import {gui} from '@/gen/catalog';
 import './content-overlay.css';
 
@@ -22,6 +23,9 @@ export function ContentOverlay({open,title,onClose,children,fit=false,...attribu
 
 /** Full content keeps the existing page-pan owner and Radix focus boundary. */
 function ContentPageSheet({title,onClose,children,...attributes}:Omit<Props,'open'>){
+ // A native task makes the page behind it inert. Keep this page-pan
+ // owner in that task's top layer when previewing a pending attachment.
+ const container=useOverlayPortalContainer();
  const [el,setEl]=useState<HTMLDivElement|null>(null),[detent,setDetent]=useState<'half'|'full'>('full');
  useContentSheet(el,setDetent,onClose,()=>({height:window.innerHeight,foot:keyboardCover(),top:0}));
  useLayoutEffect(()=>{
@@ -30,7 +34,7 @@ function ContentPageSheet({title,onClose,children,...attributes}:Omit<Props,'ope
   sync();window.addEventListener('resize',sync);window.visualViewport?.addEventListener('resize',sync);
   return()=>{window.removeEventListener('resize',sync);window.visualViewport?.removeEventListener('resize',sync);};
  },[el]);
- return <DialogPrimitive.Root open onOpenChange={open=>{if(!open)onClose();}}><DialogPrimitive.Portal>
+ return <DialogPrimitive.Root open onOpenChange={open=>{if(!open)onClose();}}><DialogPrimitive.Portal container={container}>
   <DialogOverlay/>
   <DialogPrimitive.Content asChild aria-describedby={undefined} onOpenAutoFocus={event=>{event.preventDefault();(el??event.target as HTMLElement)?.focus({preventScroll:true});}} onCloseAutoFocus={event=>event.preventDefault()}>
    <ContentSheetSurface {...attributes} ref={setEl} data-content-overlay data-place-sheet data-detent={detent}

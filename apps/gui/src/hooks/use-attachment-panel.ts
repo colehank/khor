@@ -30,15 +30,16 @@ export function useAttachmentPanel({field,viewport,scope,active=true,terminal=fa
     setOpen(false);keyboard.current=false;
     return()=>{releaseFoot();restoreMode();};
   },[scope,active,releaseFoot,restoreMode]);
-  const show=useCallback((resumeKeyboard=false)=>{
+  const show=useCallback((resumeKeyboard=false,reservedBand=0)=>{
     if(open||!active)return;
     releaseFoot();
     const element=current.current(),covered=coarse?keyboardCover():0,previous=coarse?footHeld():null;
-    const size=Math.max(covered,previous??0,covered?0:keyboardHeight());
+    // An uncovered terminal is overlaid; do not invent a keyboard-sized
+    // layout reservation. A handoff from the key panel keeps its real band.
+    const size=terminal&&!covered&&!previous&&!reservedBand&&!resumeKeyboard?0:Math.max(covered,previous??0,reservedBand,covered||previous||reservedBand?0:keyboardHeight());
     keyboard.current=(covered>0||resumeKeyboard)&&!!element;
     if(coarse){
-      holdFoot(size);
-      release.current=()=>{if(footHeld()===size)holdFoot(previous);};
+      if(size>0){holdFoot(size);release.current=()=>{if(footHeld()===size)holdFoot(previous);};}
       if(element){inputMode.current={field:element,value:element.getAttribute('inputmode')};lowerKeyboard(element);}
     }else if(!terminal){
       const host=viewport.current?.closest<HTMLElement>('[data-session-screen]')??viewport.current;

@@ -8,7 +8,7 @@ export async function checkFileInsets(browser,{port,report,engine}){
  const environment={platform:'desktop',theme:'dark',material:'frost',opacity:60,background:'dark',keyboard:0,safeTop:0,safeBottom:0};
  const back=()=>page.locator('[data-content-toolbar="file"] [data-content-back]:visible').click();
  try{
-  await page.goto(`http://127.0.0.1:${port}/?scene=content&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+  await page.goto(`http://127.0.0.1:${port}/app/?scene=content&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
   const khor=page.locator('[data-side-row] [data-kind-mark="khor"]').first();await khor.waitFor();
   assert.equal(await khor.locator('[data-brand-mark="khor"]').count(),1,'Khor conversations use their line logo in the shared session mark');
   await back();

@@ -312,11 +312,15 @@ mod tests {
         for name in ["codex", "claude"] {
             let started =
                 manage(&node, &json!({"operation":"acp_initialize","agent":name})).unwrap();
-            // The unit-test executable is not a vendor shim. This case checks
-            // admission and cleanup; real installed shims have separate probes.
+            // Admission and cancellation must not depend on npm downloads
+            // or a vendor adapter's handshake; real adapters have IO probes.
             let id = started["job"].as_str().unwrap();
-            let state = settled(&node, id);
-            assert!(matches!(state["status"].as_str(), Some("done" | "failed")));
+            let state = manage(&node, &json!({"operation":"acp_cancel","job":id})).unwrap();
+            assert!(matches!(
+                state["status"].as_str(),
+                Some("done" | "failed" | "cancelled")
+            ));
+            assert_eq!(settled(&node, id)["status"], state["status"]);
         }
     }
 

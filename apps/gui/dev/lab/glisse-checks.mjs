@@ -14,13 +14,13 @@ function readingPoint(element,saved){
 export async function checkComparison(browser,{port,report,engine,theme='dark'}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&history=long&theme=${theme}&glass-compare=1`);
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
-    await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+    await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
     await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-1000,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-2*el.clientHeight)});
-    await page.locator('[data-scroll-to-bottom]:not([inert]):visible').waitFor();
-    const returnBox=await page.locator('[data-scroll-to-bottom]:not([inert]):visible').boundingBox(),composerBox=await page.locator('[data-chat-box]').boundingBox();
+    await page.locator('[data-scroll-to-bottom]:not([aria-hidden=true]):not([inert]):visible').waitFor();
+    const returnBox=await page.locator('[data-scroll-to-bottom]:not([aria-hidden=true]):not([inert]):visible').boundingBox(),composerBox=await page.locator('[data-chat-box]').boundingBox();
     assert(returnBox.y+returnBox.height<composerBox.y,'The return button floats above the composer without covering the editor');
     await page.waitForTimeout(300);const before=await scroll.evaluate(readingPoint);
     const materials={};
@@ -30,7 +30,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
       await page.waitForFunction(value=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial===value&&el.dataset.variant===(value==='clear'?'clear':'regular')),value);
       await page.waitForTimeout(300);
       assert(await editor.evaluate(el=>el.isConnected&&el===document.querySelector('[data-chat-input]')),'Changing material preserves the mounted editor');
-      assert.equal(await field.inputValue(),'切换材质时保留的草稿');
+      assert.equal(await field.evaluate(node=>'value' in node?node.value:node.innerText),'切换材质时保留的草稿');
       const after=await scroll.evaluate(readingPoint,before);
       assert(Math.abs(after.top-before.top)<2,'Changing material preserves the reading position');
       const previous=materials[value];
@@ -43,7 +43,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
         const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');canvas.width=canvas.height=1;ctx.fillStyle=style.backgroundColor;ctx.fillRect(0,0,1,1);
         return{blur:parseFloat(style.getPropertyValue('--lg-blur')),alpha:ctx.getImageData(0,0,1,1).data[3]/255};
       }));
-      assert.equal(controls.length,4,'Back, title, composer and return-to-bottom all use the selected material');
+      assert.equal(controls.length,4,'Back, New, composer and return-to-bottom all use the selected material');
       assert(controls.every(control=>control.blur===materials[value].blur&&Math.abs(control.alpha-materials[value].alpha)<.01),'All four controls share actual blur and tint: '+JSON.stringify({value,controls,material:materials[value]}));
       await page.screenshot({path:path.join(report,`glass-comparison-${engine}-${theme}-${value}.png`)});
     }
@@ -70,7 +70,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
       if(edges[edge])assert.deepEqual(paints,edges[edge],'Returning to the enhanced edge restores the same painted material');
       edges[edge]=paints;
       assert(await editor.evaluate(el=>el===document.querySelector('[data-chat-input]')),'Edge changes preserve the mounted editor');
-      assert.equal(await field.inputValue(),'切换材质时保留的草稿');
+      assert.equal(await field.evaluate(node=>'value' in node?node.value:node.innerText),'切换材质时保留的草稿');
       assert(Math.abs((await scroll.evaluate(readingPoint,before)).top-before.top)<2,'Edge changes preserve the reading position');
       await page.screenshot({path:path.join(report,`glass-edge-${engine}-${theme}-${edge}.png`)});
     }
@@ -79,9 +79,9 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
       assert.equal(edges.original[i].blur,edges.enhanced[i].blur,'Edge changes preserve centre frost');
       assert.notEqual(edges.original[i].rim,edges.enhanced[i].rim,'The actual painted edge changes, not just its CSS setting');
     }
-    await page.locator('[data-scroll-to-bottom]:not([inert]):visible').click();
+    await page.locator('[data-scroll-to-bottom]:not([aria-hidden=true]):not([inert]):visible').click();
     await page.waitForFunction(()=>{const view=document.querySelector('[data-chat-scroll]');return view&&view.scrollHeight-view.clientHeight-view.scrollTop<4});
-    assert.equal(await field.inputValue(),'切换材质时保留的草稿','Returning to the latest message preserves the draft');
+    assert.equal(await field.evaluate(node=>'value' in node?node.value:node.innerText),'切换材质时保留的草稿','Returning to the latest message preserves the draft');
     return{materials,edges};
   }finally{await context.close()}
 }
@@ -92,9 +92,9 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
 async function checkRegularReadability(browser,{port,report,name,theme}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:theme}),page=await context.newPage();
   try{
-    await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}&glass-compare=1`);
+    await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&history=long&theme=${theme}&glass-compare=1`);
     await page.locator('[data-chat-input]:visible').fill('标准材质可读性对照');
-    await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+    await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
     await page.locator('[data-lab-glass-choice]').click();await page.locator('[data-popup-option="regular"]').click();
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial==='regular'&&!el.hasAttribute('data-glisse-refraction')));
     return{material:'regular',...await checkGlassReadability(page,{report,name:name+'-regular'})};
@@ -111,7 +111,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
     const page=await context.newPage();page.setDefaultTimeout(20000);
     const onError=error=>errors.push(`${name}: ${error}`);page.on('pageerror',onError);
     try{
-      await page.goto(`http://127.0.0.1:${port}/app/?scene=codex&sample=previous&theme=${theme}`);
+      await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&history=long&theme=${theme}`);
       const field=page.locator('[data-chat-input]:visible'),box=page.locator('[data-chat-box]'),scroll=page.locator('[data-chat-scroll]:visible');
       await field.waitFor();
       assert.equal(await page.locator('html').getAttribute('data-glisse-refraction'),'off','App uses unified native C');
@@ -130,7 +130,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       await page.waitForFunction(height=>document.querySelector('[data-chat-box]')?.getBoundingClientRect().height>height,initial.height);
       assert((await box.boundingBox()).height>initial.height,'A long draft still grows the existing composer');
       await field.fill('保留这份草稿');
-      await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
+      await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
       await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
       await page.waitForTimeout(250);
       const before=await scroll.evaluate(el=>({top:el.scrollTop,height:el.clientHeight})),anchor=await scroll.evaluate(readingPoint);
@@ -139,7 +139,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       const after=await scroll.evaluate(el=>({top:el.scrollTop,height:el.clientHeight})),kept=await scroll.evaluate(readingPoint,anchor);
       assert.equal(after.height,before.height,'The material never resizes the reading viewport');
       assert(Math.abs(kept.top-anchor.top)<2,'Material refitting preserves the reading paragraph: '+JSON.stringify({anchor,kept,before,after}));
-      assert.equal(await field.inputValue(),'保留这份草稿');
+      assert.equal(await field.evaluate(node=>'value' in node?node.value:node.innerText),'保留这份草稿');
       const material=await page.locator('[data-session-glass-material]:visible').evaluateAll(elements=>elements.filter(el=>!el.closest('[inert]')).map(el=>{
         const style=getComputedStyle(el),rect=el.getBoundingClientRect();
         return{tag:el.tagName,width:rect.width,height:rect.height,filter:style.backdropFilter||style.webkitBackdropFilter,rim:el.hasAttribute('data-rim'),drawn:el.hasAttribute('data-drawn')};
@@ -168,10 +168,10 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();
   try{
     await page.goto(`http://127.0.0.1:${port}/app/?scene=stream&theme=dark`);
-    const field=page.locator('[data-chat-input]:visible');await field.fill('流式输出期间继续写草稿');
-    await page.locator('[data-chat-stop]').waitFor();const previous=await page.locator('[data-chat-scroll]').innerText();
+    const field=page.locator('[data-chat-input]:visible');await page.locator('[data-chat-stop]:not([aria-hidden=true])').waitFor();await field.fill('流式输出期间继续写草稿');
+    await page.locator('[data-chat-send]:not([aria-hidden=true])').waitFor();const previous=await page.locator('[data-chat-scroll]').innerText();
     await page.waitForFunction(text=>document.querySelector('[data-chat-scroll]')?.innerText!==text,previous);
-    assert.equal(await field.inputValue(),'流式输出期间继续写草稿');await page.locator('[data-chat-stop]').click();
+    assert.equal(await field.evaluate(node=>'value' in node?node.value:node.innerText),'流式输出期间继续写草稿');await field.fill('');await page.locator('[data-chat-stop]:not([aria-hidden=true])').click();
   }catch(error){errors.push(`Streaming ${engine}: ${error.stack??error}`)}finally{await context.close()}
   return{name:`Conversation Glisse ${engine}`,measurements,errors};
 }

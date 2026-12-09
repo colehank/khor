@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 
 /** Compare painted writing edges, not just two containers' max-width rules. */
 export async function assertComposerAlignment(page){
- const column=page.locator('[data-chat-column]:visible').first(),input=page.locator('[data-chat-input]:visible,[data-chat-composer]:visible').first();
- const reading=await column.boundingBox(),writing=await input.evaluate(node=>{
+ const input=page.locator('[data-chat-input]:visible,[data-chat-composer]:visible').first();
+ await input.evaluate(async node=>{await document.fonts.ready;await Promise.all((node.closest('[data-session-screen]')??node).getAnimations({subtree:true}).filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
+ const {reading,writing}=await input.evaluate(node=>{
+  const column=node.closest('[data-session-screen]').querySelector('[data-chat-column]'),r=column.getBoundingClientRect();
   const box=node.getBoundingClientRect(),style=getComputedStyle(node),shell=node.closest('[data-chat-box]').getBoundingClientRect();
-  return {left:box.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft),right:box.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight),shell:{left:shell.left,right:shell.right}};
+  return {reading:{x:r.x,width:r.width},writing:{left:box.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft),right:box.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight),shell:{left:shell.left,right:shell.right}}};
  });
  assert(Math.abs(reading.x-writing.left)<=1,'Input text starts at the transcript edge: '+JSON.stringify({reading,writing}));
  assert(Math.abs(reading.x+reading.width-writing.right)<=1,'Input text ends at the transcript edge: '+JSON.stringify({reading,writing}));

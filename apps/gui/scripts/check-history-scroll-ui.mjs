@@ -272,11 +272,14 @@ try{
      },point.toString());
      if(scene==='touch-gap'){
       await page.evaluate(()=>window.__scrollWire.hold=true);
+      // Consume prepared pages before putting the finger down. Otherwise
+      // a cached page correctly waits for touchend and no new wire read is due.
+      await until(async()=>{
+       if(await page.evaluate(()=>!!window.__scrollWire.held))return true;
+       await view.evaluate(node=>{node.dispatchEvent(new WheelEvent('wheel',{deltaY:-node.clientHeight,bubbles:true}));node.scrollTop=0;node.dispatchEvent(new Event('scroll'));});
+       await frame(page);return false;
+      },'The next uncached adjacent page is held before the boundary pan');
       await page.evaluate(()=>window.__touchProbe.move());
-      // Consume any already prepared adjacent page with the same native pan
-      // before requiring another wire read; cache timing differs by engine.
-      for(let step=0;step<30&&!await page.evaluate(()=>!!window.__scrollWire.held);step++){await page.evaluate(()=>window.__touchProbe.step());await page.waitForTimeout(55);}
-      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response waits for the continuous fast pan');
       await page.evaluate(()=>window.__touchProbe.step(1100));
       await frame(page);
       const boundary=await view.evaluate(node=>{

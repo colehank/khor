@@ -141,7 +141,7 @@ import { swipeFolds, swipeLowers } from "@/lib/term-swipe";
 import { KHOR_ANSI, terminalTheme, terminalAppearance, onTermTheme } from "@/lib/term-theme";
 import { windowOpacity, onWindowSurface } from "@/lib/window-surface";
 import { keyPanelUp, lowerKeyPanel, keyPanelGone, keyPanelReplaced, openKeyPanel } from "@/lib/key-panel";
-import { keyboardShown, viewportMoving } from "@/lib/viewport";
+import { footHeld, keyboardShown, viewportMoving } from "@/lib/viewport";
 import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { softDeletes } from "@/lib/term-soft-delete";
 import { nativeSelects, selectionHolds, selectionUp, type MenuBox, type Picked, type Selects } from "@/lib/term-select";
@@ -3021,9 +3021,9 @@ export function TerminalPane({
   const {open:attachmentOpen,height:attachmentBand,keyboard:attachmentKeyboard}=attachmentPanel;
   const openAttachment = useCallback(() => {
     if (attachmentOpen || dropping.current) return;
-    const resume=keyPanelReplaced();
+    const resume=keyPanelReplaced(),reservedBand=footHeld()??0;
     keyPanelGone();
-    attachmentPanel.show(resume);
+    attachmentPanel.show(resume,reservedBand);
   }, [attachmentOpen, attachmentPanel.show]);
   const closeAttachment=useCallback(()=>attachmentPanel.close(),[attachmentPanel.close]);
   const attachmentKeys=()=>{

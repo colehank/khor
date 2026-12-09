@@ -16,7 +16,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
     if(workspace) {
       const back=page.locator('[data-ws-mid] [data-session-bar] [data-back]:visible');
       await back.waitFor();await back.click();
-      await page.locator('[data-workspace-navigation][data-seat="workspace"] [data-workspace-view="sessions"]').click();
+      await page.locator('[data-workspace-navigation][data-seat="workspace"] [role="radio"][data-workspace-view="sessions"]').click();
       await page.locator(`[data-ws-sessions-list] [data-row="${khor?independentKhorSession:'gui/ai-elements-review'}"] [data-row-open]`)
         .getByText(khor?'khor · 网络任务':'AI Elements · 组件总览',{exact:true}).click();
     }
@@ -87,7 +87,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
       await page.keyboard.press('Escape');
       await info.waitFor({state:'hidden'});
     }else{
-      const sizes=await controls.evaluate(row=>['[data-permission-label] .truncate','.lab-model-summary > span','[data-lab-effort]'].map(selector=>getComputedStyle(row.querySelector(selector)).fontSize));
+      const sizes=await controls.evaluate(row=>['[data-chat-mode-menu]','.lab-model-summary > span','[data-lab-effort]'].map(selector=>getComputedStyle(row.querySelector(selector)??(()=>{throw new Error('Missing composer label '+selector)})()).fontSize));
       assert.equal(new Set(sizes).size,1,'Permission, model and reasoning use the same font size');
       const permissions=controls.locator('[data-chat-mode-menu]');
       await permissions.click();

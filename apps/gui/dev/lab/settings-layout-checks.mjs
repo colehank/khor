@@ -19,7 +19,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   await page.locator(`[data-more-page="${key}"]:visible`).waitFor();
  };
  try {
-  await page.goto(`http://127.0.0.1:${port}/?scene=devices&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+  await page.goto(`http://127.0.0.1:${port}/app/?scene=devices&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
   await page.locator('[data-nav-more]:visible,[data-rail-more]:visible').first().click();
   await page.locator('[data-nav-more-page]:visible').click();
   const navigation=page.locator('[data-settings-navigation]:visible');await navigation.waitFor();

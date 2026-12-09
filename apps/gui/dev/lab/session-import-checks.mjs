@@ -3,14 +3,26 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
 
-export async function checkSessionImport(browser,{port,report,engine,width,theme}){
- const name=`session-import-${engine}-${width}-${theme}`,context=await browser.newContext({viewport:{width,height:900},isMobile:width<500,hasTouch:width<500}),page=await context.newPage(),errors=[];
- page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(String(error)));
- const calls=()=>page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
- const open=async()=>{await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();await page.locator('[data-import-row]').first().waitFor();};
+/** Current sidebar discovery, temporary preview and explicit batch admission.
+ * The standalone UI check imports this same scenario to avoid two UI contracts. */
+export async function checkSessionImport(browser,{port,report,engine,width,theme='dark',base}){
+ const name=`session-import-${engine}-${width}-${theme}`,context=await browser.newContext({viewport:{width,height:850},isMobile:width<600,hasTouch:width<600,colorScheme:theme});
+ const page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ const out=report;
+ let passed=false;
+ const list=page.locator('[data-import-sidebar]'),header=page.locator('[data-import-header]');
+ const rows=list.locator('[data-import-row]');
+ const row=id=>rows.filter({has:page.locator(`[data-import-select*='${id}']`)});
+  const pendingFirst=async()=>{
+   const states=await rows.evaluateAll(nodes=>nodes.map(node=>node.dataset.importIntent==='open'));
+   assert(states.some(Boolean)&&states.some(value=>!value),'both pending and imported sessions are visible');
+   const first=states.indexOf(true);assert(states.slice(first).every(Boolean),'unimported sessions precede the imported tier');
+  };
+ const tabs=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));
+ const back=async()=>{if(width<600)await page.getByRole('button',{name:'返回',exact:true}).filter({visible:true}).first().click();};
+ const segment=key=>header.locator('.lg-tab').filter({has:page.locator(`[data-segment="${key}"]`)});
  try{
-  const environment=JSON.stringify({platform:width<500?'ios':'desktop',theme,material:'frost',opacity:20,keyboard:0,safeTop:0,safeBottom:width<500?34:0,background:'dark'});
-  if(width===1280&&theme==='dark'){
+  if(port&&width>=1200&&theme==='dark'){
     // The token uses origin storage. Reload it on a static page so the
     // browser doesn't abort outstanding App bootstrap requests mid-check.
     await page.goto(`http://127.0.0.1:${port}/lab/example`);
@@ -27,42 +39,87 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.evaluate(token=>window.__importRetry.settleImportIntent('test-home','test-agent','full-native','fork',token),retry);
     const next=await page.evaluate(()=>window.__importRetry.claimImportIntent('test-home','test-agent','full-native','fork'));assert.notEqual(next,retry,'A confirmed result permits a later independent action');
   }
-  await page.goto(`http://127.0.0.1:${port}/app/?scene=list&machines=3&data=fixture&environment=${encodeURIComponent(environment)}`);
-  await page.locator('html[data-lab-source="fixture"]').waitFor();
-  assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
-  await open();
-  const dialog=page.locator('[data-import-dialog]'),read=await calls();
-  assert(read.length>=2&&read.every(call=>['read','inventory','refresh'].includes(call.action.kind)),'Opening reads each source without starting providers');
-  for(const agent of ['claude-acp','codex-acp','dsh','generic-acp'])assert(await dialog.locator(`[data-import-agent="${agent}"]`).count()>0,agent+' uses the same dialog');
-  assert(await dialog.locator('[data-import-agent="dsh"]').first().isDisabled());
-  assert.match(await dialog.locator('[data-import-agent="dsh"]').first().innerText(),/归档/);
-  const unknown=dialog.locator('[data-import-row]').filter({hasText:'占用状态未知'}).first();assert(await unknown.isDisabled());
-  const source=dialog.locator('[data-import-source]').first(),home=await source.getAttribute('data-import-source');
-  await source.locator('[data-agent-ask="generic-acp"]').click();
-  const refreshed=(await calls()).filter(call=>call.action.kind==='refresh');assert.equal(refreshed.length,1);assert.equal(refreshed[0].home,home);assert.equal(refreshed[0].action.agent,'generic-acp');
-  await dialog.locator('[data-import-field]').scrollIntoViewIfNeeded();
-  await dialog.locator('[data-import-field]').fill('项目讨论');
-  const same=dialog.locator('[data-import-agent="claude-acp"]');assert((await same.count())>=4,'Identical titles preserve independent native identities');
-  const identity=JSON.parse(await same.first().getAttribute('data-import-row'));
-  const tabsBefore=await page.evaluate(()=>localStorage.getItem('khor.sessions.tabs'));
-  await page.screenshot({path:path.join(report,name+'-same-title.png')});
-  const layout=await dialog.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,viewport:innerWidth}));
-  assert(layout.scroll<=layout.width+1&&layout.left>=-1&&layout.right<=layout.viewport+1,'The actual import overlay fits the screen');
-  await same.first().locator('..').locator('[data-import-control]').click();await dialog.waitFor({state:'detached'});
-  assert.equal(await page.evaluate(()=>localStorage.getItem('khor.sessions.tabs')),tabsBefore,'Import registers history without opening or replacing a conversation tab');
-  await page.locator('[data-row^="observe/lab-import-"]').first().waitFor();
-  await open();
-  assert.equal(await dialog.locator('[data-import-row]').evaluateAll((rows,key)=>rows.filter(row=>row.dataset.importRow===key).length,JSON.stringify(identity)),0,'Already managed history leaves the import catalog');
-  await dialog.locator('[data-import-field]').fill('其他宿主运行中的任务');
-  await dialog.locator('[data-import-control]').first().click();await dialog.waitFor({state:'detached'});
-  await page.locator('[data-chat-scroll]:visible').filter({hasText:'独立分支'}).waitFor();
-  assert.match(await page.locator('[data-chat-scroll]:visible').innerText(),/独立分支/);
-  const applied=(await calls()).filter(call=>call.action.kind==='apply');assert.equal(applied.length,2);assert.deepEqual(applied.map(call=>call.action.intent),['import','fork']);
-  assert.notEqual(applied[0].action.token,applied[1].action.token);
-  await page.screenshot({path:path.join(report,name+'-branch.png')});
- }catch(error){errors.push(String(error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
- finally{await context.close();}
- return {name,errors};
+  const url=new URL(base??`http://127.0.0.1:${port}/app/`);url.searchParams.set('scene','list');url.searchParams.set('data','fixture');await page.goto(url.href);await page.locator('[data-row]').first().waitFor();
+  await page.evaluate(()=>{const original=window.fetch;window.__importProbe={calls:[],replies:[],longHome:null,offline:null};window.fetch=async(input,init)=>{
+   const request=new Request(input,init),url=new URL(request.url),probe=window.__importProbe;
+   if(url.pathname.endsWith('/devices')){const response=await original(input,init),devices=await response.clone().json();return new Response(JSON.stringify(devices.map(device=>device.id===probe.offline?{...device,paused:true}:device)),{headers:{'Content-Type':'application/json'}});}
+   if(!url.pathname.endsWith('/session_import'))return original(input,init);
+   const body=await request.clone().json();probe.calls.push(body);
+   if(probe.longHome===body.home&&['read','refresh'].includes(body.action.kind))return new Response(JSON.stringify({kind:'catalog',value:{home:body.home,at_ms:Date.now(),agents:[{agent:'custom',at_ms:Date.now(),status:'sessions',read:false,load:false,resume:false,fork:false,archive:false,reason:null}],rows:Array.from({length:2000},(_,i)=>({agent:'custom',native_id:'long-'+i,title:'History '+i,cwd:'/long/project',updated_at:new Date(Date.now()-i*1000).toISOString(),intent:null,reason:'owner_unknown',execution:'unknown',existing_id:null}))}}),{headers:{'Content-Type':'application/json'}});
+   const response=await original(input,init);probe.replies.push({body,ok:response.ok,value:await response.clone().json()});return response;
+  };});
+  const before=(await tabs()).tabs;
+  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]').click();await list.waitFor();await rows.first().waitFor();
+  assert.deepEqual((await tabs()).tabs,before,'opening import changes only the sidebar, never creates a task tab');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  const controls=await header.evaluate(node=>[node.querySelector('[data-import-search-toggle]'),node.querySelector('[data-import-refresh]'),node.querySelector('[data-import-detect]'),node.querySelector('[data-import-machines]'),node.querySelector('[data-import-confirm]')].map(control=>control.getBoundingClientRect().height));
+  assert(controls.every(height=>Math.abs(height-controls[0])<1),'search, machine/agent menus and Import share the same capsule height: '+controls);
+
+  assert.equal(await header.locator('[data-segment="workspace"][data-on="true"]').count()>0,true,'directory grouping is the default');
+  assert.equal(await list.locator('[data-side-group]').count(),2);
+  assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 0');
+  assert((await header.locator('[data-import-detect]').textContent()).includes('所有智能体'));
+  assert.equal(await header.locator('[data-import-field]').count(),0,'list filter starts behind the search action');
+  await header.locator('[data-import-detect]').click();
+  const detected=await page.locator('[data-import-detected-agent]').count();assert.equal(detected,4);assert((await page.locator('[data-import-agent-count]').textContent()).includes(String(detected)),'count and detected-agent disclosure share the same source');
+  assert.equal(await page.getByRole('menuitem',{name:'重新识别',exact:true}).count(),0,'refresh lives beside arrangement, outside the agent menu');
+  assert.equal(await page.locator('[data-import-all-agents]').count(),1,'one menu owns both All and detected-agent choices');
+  await page.locator('[data-import-detected-agent="claude-acp"]').click();assert.equal(await rows.count(),2);
+  await header.locator('[data-import-detect]').click();await page.locator('[data-import-all-agents]').click();
+  await segment('recent').click();assert.equal(await list.locator('[data-side-group]').count(),0,'recent mode has no collapse headings');
+  await header.locator('[data-import-search-toggle]').click();const find=header.getByRole('searchbox');assert.equal(await find.getAttribute('type'),'search');assert.equal(await header.locator('[data-path-browse]').count(),0,'import search filters rows and is not a path picker');await find.fill('/preview/other');assert.equal(await rows.count(),1,'search matches complete directories');
+  await find.fill('项目讨论');assert.equal(await rows.count(),2,'same titles remain distinct');
+  await page.waitForFunction(()=>[...document.querySelectorAll('[data-import-message]')].some(el=>el.textContent.includes('撤销和重做')));
+  await page.screenshot({path:`${out}/${name}-recent.png`});
+  const admitted=()=>page.evaluate(()=>window.__importProbe.calls.filter(call=>['observe','apply'].includes(call.action.kind)).length);
+  const admissionBefore=await admitted();
+  await row('original-a').locator('[data-side-open]').click();await page.locator('[data-import-preview]').getByText('撤销和重做的浏览器测试已通过。',{exact:true}).waitFor();
+  const previewId='new-tab:import-preview';assert.equal((await tabs()).active,previewId);
+  assert.equal(await page.locator('[data-import-preview] [data-composer-box], [data-import-preview] [data-chat-input], [data-import-preview] [data-composer-column]').count(),0,'preview has no composer');
+  assert.equal(await admitted(),admissionBefore,'preview does not import or take control');
+  await page.screenshot({path:`${out}/${name}-preview.png`});await back();
+  assert.equal(await find.inputValue(),'项目讨论');
+  await row('original-b').locator('[data-side-open]').click();await page.locator('[data-import-preview]').getByText('准备整理另一个项目的目录。',{exact:true}).waitFor();
+  assert.equal((await tabs()).tabs.filter(id=>id===previewId).length,1,'another source reuses the single ephemeral preview');await back();
+  await row('original-a').locator('[data-import-select]').click();await row('original-b').locator('[data-import-select]').click();
+  await find.fill('');await header.locator('[data-import-search-toggle]').click();await segment('workspace').click();assert.equal(await header.locator('[data-import-confirm]').textContent(),'导入 2','selection survives filtering and arrangement changes');
+  await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='apply').length===2);
+  await header.getByText('已导入 2 个会话',{exact:true}).waitFor();assert(await header.locator('[data-import-confirm]').isDisabled());
+  assert(!(await tabs()).tabs.includes(previewId),'importing the preview converts it to a normal tab');
+  assert((await tabs()).tabs.some(id=>id.includes('lab-import-')));
+  assert.equal(await list.locator('[data-side-group]').first().getAttribute('data-group'),'/preview/project');
+  assert((await rows.last().getAttribute('data-import-row')).includes('original-b'),'fully imported directory follows the mixed directory');
+  await pendingFirst();await segment('recent').click();await pendingFirst();await segment('workspace').click();
+  await row('external-running').locator('[data-import-select]').click();await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.some(reply=>reply.body.action.kind==='observe'));
+  await page.waitForFunction(()=>document.querySelector('[data-import-row*="external-running"]')?.dataset.importIntent==='open');
+  await segment('recent').click();await pendingFirst();
+  const reads=await page.evaluate(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length);
+  await header.locator('[data-import-refresh]').click();await page.waitForFunction(n=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length>n,reads);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await row('external-running').getAttribute('data-import-intent'),'open','local read-only admission survives a catalog without existing_id');
+  await pendingFirst();await segment('workspace').click();
+  assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='apply'&&call.action.intent==='fork').length,0,'external source imports read-only without a hidden fork');
+  await row('dsh-history').locator('[data-side-open]').click();await header.getByRole('alert').waitFor();assert(await list.isVisible(),'unsupported preview has explicit feedback');
+  await header.locator('[data-import-machines]').click();const machines=await page.locator('[data-import-machine]').evaluateAll(nodes=>nodes.map(el=>el.dataset.importMachine));assert(machines.length>0);const home=machines[0];
+  await page.locator(`[data-import-machine="${home}"]`).click();
+  if(width>=1200){
+   await page.evaluate(home=>{window.__importProbe.offline=home;window.dispatchEvent(new Event('focus'));},home);
+   await page.waitForFunction(()=>document.querySelector('[data-import-sidebar] [data-empty]')?.textContent.includes('离线'),{},{timeout:20000});
+   assert.equal(await rows.count(),0,'offline source does not show cached discovery rows');assert(await header.locator('[data-import-confirm]').isDisabled());
+   await page.evaluate(()=>{window.__importProbe.offline=null;window.dispatchEvent(new Event('focus'));});await rows.first().waitFor({timeout:20000});
+  }
+  await page.evaluate(home=>{window.__importProbe.longHome=home;},home);await header.locator('[data-import-refresh]').click();await list.getByText('History 0',{exact:true}).waitFor();
+  assert(await rows.count()<80,'canonical SideList windows the long source');
+  const viewport=list.locator('.lg-scroll-view');await viewport.evaluate(node=>{node.scrollTop=node.scrollHeight;});await list.getByText('History 1999',{exact:true}).waitFor();
+  const materials=await header.evaluate(el=>[...el.querySelectorAll('.lg-input,.lg-button[data-khor-button]:not([data-variant=filled]),[data-glass-circle],.lg-tab-bar-glass')].map(node=>({blur:getComputedStyle(node).backdropFilter,glass:getComputedStyle(node).getPropertyValue('--lg-glass').trim(),expected:getComputedStyle(node).getPropertyValue('--glass-control-medium-fill').trim()})));
+  assert(materials.length>=3);assert(materials.every(item=>item.blur.includes('blur(6px)')&&item.glass===item.expected),'standalone header controls retain the same frost as the workspace branch pill');
+  const bounds=await header.boundingBox();assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'three-row header stays inside the viewport');
+  await page.screenshot({path:`${out}/${name}-long.png`});
+  await header.getByRole('button',{name:'返回',exact:true}).click();await list.waitFor({state:'detached'});assert.equal((await tabs()).tabs.filter(id=>id===previewId).length,0);
+  assert.deepEqual(errors,[]);passed=true;
+ }catch(error){await page.screenshot({path:`${out}/${name}-failed.png`});errors.push(error.stack??error.message);console.error(width,error.message);}
+ await context.close();
+ return{name,width,passed,errors};
 }
 
 /** Watching is a connection role: same conversation chrome, no composer and
@@ -76,9 +133,12 @@ export async function checkSessionWatch(browser,{port,report,engine,width,theme}
   await page.locator('html[data-lab-source="fixture"]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
   await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();
-  const row=page.locator('[data-import-row][data-import-agent="codex-acp"]').first();await row.waitFor();
-  assert.equal(await row.getAttribute('data-import-intent'),'observe');await row.click();
-  await page.locator('[data-chat-scroll]:visible').filter({hasText:'正在观看其他宿主中的原会话'}).waitFor();
+  const list=page.locator('[data-import-sidebar]'),row=list.locator('[data-import-row][data-import-agent="codex-acp"]').first();await row.waitFor();
+  assert.equal(await row.getAttribute('data-import-intent'),'observe');await row.locator('[data-import-select]').click();await page.locator('[data-import-confirm]').click();
+  await row.and(page.locator('[data-import-intent="open"]')).waitFor();
+  await page.locator('[data-import-header]').getByRole('button',{name:'返回',exact:true}).click();await list.waitFor({state:'hidden'});
+  await page.locator('[data-row^="observe/lab-watch-"] [data-row-open]').first().click();
+  await page.locator('[data-chat-scroll]:visible').filter({hasText:'正在检查后台任务的执行结果。'}).waitFor();
   if(width<500)assert.equal(await page.locator('[data-session-header]:visible').count(),1,'Readonly GUI uses the ordinary conversation header');
   assert.equal(await page.locator('[data-chat-input]:visible,[data-chat-send]:visible').count(),0);
   assert.equal(await page.locator('[data-chat-box] [data-readonly-note]:visible').count(),1,'The observation explanation lives in the shared composer');

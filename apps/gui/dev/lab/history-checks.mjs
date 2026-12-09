@@ -73,6 +73,10 @@ export async function checkTurnRail(page,{report,name}){
  const activeEntry=await rail.locator('[aria-current="location"]').getAttribute('data-turn-index-entry');
  const stats=()=>page.evaluate(async()=>(await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).json());
  const directory=await stats();
+ // This is a watched session: its 700 ms tail poll remains active while the
+ // reader explores the directory. Those same-cursor polls are not pagination.
+ const tailCursor=directory.last.findLast(read=>read.newer)?.cursor;
+ assert(tailCursor,'The watched transcript has an established tail cursor');
  assert(directory.turnPages>=8,'All 240 turns come from bounded directory pages');
  const rowHeight=await ticks.first().evaluate(tick=>tick.getBoundingClientRect().height);
  assert.equal(Math.round(await railScroll.evaluate(rail=>rail.scrollHeight)/rowHeight),240,'All 240 real fixture prompts are navigable');
@@ -87,7 +91,11 @@ export async function checkTurnRail(page,{report,name}){
  const firstTurn=rail.locator('[data-index="0"] [data-turn-index-entry]');
  await firstTurn.waitFor();
  const entry=await firstTurn.getAttribute('data-turn-index-entry');
- assert.equal((await stats()).pages,directory.pages,'Exploring the turn index reads no transcript pages');
+ const explored=await stats(),newReads=explored.pages-directory.pages;
+ assert.equal(explored.backward,directory.backward,'Exploring the turn index reads no older transcript pages');
+ assert(newReads<=explored.last.length,'All reads during directory exploration remain observable');
+ assert(explored.last.slice(explored.last.length-newReads).every(read=>read.newer&&read.cursor===tailCursor),
+  'Directory exploration permits only the existing live tail poll, with no transcript pagination');
  const tick=rail.locator(`[data-turn-index-entry="${entry}"]`);
  const preview=page.locator(`[data-turn-preview="${entry}"][data-state="open"]`);
  const prompt=await tick.getAttribute('aria-label');
