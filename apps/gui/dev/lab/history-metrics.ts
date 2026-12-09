@@ -25,7 +25,7 @@ export function historyMetrics() {
     const pane=document.querySelector<HTMLElement>('[data-chat-scroll]');
     if(pane&&!document.hidden){
       if(input){samples.push(now-input);if(samples.length>120)samples.shift();input=0;
-        const ordered=samples.toSorted((a,b)=>a-b);state.inputP95Ms=Math.round(ordered[Math.floor((ordered.length-1)*.95)]);}
+        const ordered=[...samples].sort((a,b)=>a-b);state.inputP95Ms=Math.round(ordered[Math.floor((ordered.length-1)*.95)]);}
       const top=historyReadingTop(pane),bottom=pane.getBoundingClientRect().bottom;
       const rows=[...pane.querySelectorAll<HTMLElement>('[data-history-row]')].filter(node=>node.getBoundingClientRect().height>0);
       const first=rows.find(node=>node.getBoundingClientRect().bottom>top);

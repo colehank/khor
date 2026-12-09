@@ -1,5 +1,6 @@
 import type {ImportCatalog} from '../../src/gen/bindings/ImportCatalog';
 import type {ImportIntent} from '../../src/gen/bindings/ImportIntent';
+import type {ImportRow} from '../../src/gen/bindings/ImportRow';
 import type {SessionImportAction} from '../../src/gen/bindings/SessionImportAction';
 import type {SessionImportReply} from '../../src/gen/bindings/SessionImportReply';
 
@@ -10,14 +11,14 @@ export function sessionImportFixture(homes:readonly string[]){
   const receipts=new Map<string,{fingerprint:string;value:SessionImportReply}>();
   const catalogs=new Map<string,ImportCatalog>(homes.map(home=>[home,{home,at_ms:Date.now(),
     agents:['claude-acp','codex-acp','dsh','generic-acp'].map(agent=>({agent,at_ms:Date.now(),status:'sessions',reason:null,load:agent!=='dsh',resume:true,fork:agent==='codex-acp',archive:agent!=='dsh',read:agent==='claude-acp'||agent==='codex-acp'})),
-    rows:[
+    rows:([
       {agent:'claude-acp',native_id:'original-a',title:'项目讨论',cwd:'/preview/project',updated_at:'2026-11-17T08:00:00Z',intent:'import',reason:null,execution:'ended',existing_id:null},
       {agent:'claude-acp',native_id:'original-b',title:'项目讨论',cwd:'/preview/other',updated_at:'2026-11-17T07:00:00Z',intent:'import',reason:null},
       {agent:'codex-acp',native_id:'external-running',title:'其他宿主运行中的任务',cwd:'/preview/project',updated_at:null,intent:'fork',reason:null},
       {agent:'dsh',native_id:'dsh-history',title:'DeepSeek Harness 历史',cwd:'/preview/project',updated_at:null,intent:null,reason:'archive_unknown'},
       {agent:'generic-acp',native_id:'generic-history',title:'自定义智能体历史',cwd:'/preview/project',updated_at:null,intent:'import',reason:null},
       {agent:'generic-acp',native_id:'unknown-owner',title:'占用状态未知',cwd:'/preview/project',updated_at:null,intent:null,reason:'owner_unknown'},
-    ].map(row=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,...row}))
+    ] as const).map((row):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,...row}))
   } satisfies ImportCatalog]));
   return {
     rows:()=>[...managed.values()],

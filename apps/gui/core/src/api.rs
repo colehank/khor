@@ -74,7 +74,10 @@ pub fn answer(
             .ok_or_else(|| format!("missing number arg: {name}"))
     };
     match cmd {
-        "file_transfer" => to_json(&crate::file_transfer::request(root,args.get("request").ok_or("missing file transfer request")?)?),
+        "file_transfer" => to_json(&crate::file_transfer::request(
+            root,
+            args.get("request").ok_or("missing file transfer request")?,
+        )?),
         "khor_agent" => to_json(&rt.block_on(crate::khor_agent(
             root,
             &arg("machine")?,

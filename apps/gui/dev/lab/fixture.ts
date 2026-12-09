@@ -833,9 +833,11 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "chat_say": {
             sentPrompts.push(structuredClone(body));
             if(body.delivery){
+              if(typeof body.token!=='string'||typeof body.text!=='string')throw new FixtureRefusal('Runtime input requires a token and text');
+              const input:RuntimeInput={...structuredClone(body),token:body.token,text:body.text};
               if(body.delivery==='steer'&&runtimeOutcome==='unconfirmed'){inputReceipt(index,body.token,'unconfirmed');break;}
-              if(body.delivery==='steer'&&runtimeOutcome==='injected'&&streaming.has(index)&&!String(body.text).trimStart().startsWith('/'))insertRuntime(index,body,'injected');
-              else {const queue=runtimeQueues.get(index)??[];queue.push(structuredClone(body));runtimeQueues.set(index,queue);inputReceipt(index,body.token,'queued');inputSnapshot(index);}
+              if(body.delivery==='steer'&&runtimeOutcome==='injected'&&streaming.has(index)&&!String(body.text).trimStart().startsWith('/'))insertRuntime(index,input,'injected');
+              else {const queue=runtimeQueues.get(index)??[];queue.push(input);runtimeQueues.set(index,queue);inputReceipt(index,body.token,'queued');inputSnapshot(index);}
               break;
             }
             const provider = index === 3 && !options.dsh ? "codex"

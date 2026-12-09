@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Complete branch admission to main (2026-12-10)
+
+The owner authorizes merging all prior changes into main. PR #39 carries the complete integration history (292 commits before merge preparation), including the history/ACP and file/account work preceding the latest UI fixes. All three Glisse worker worktrees are clean; each independent worker change has a corresponding integration commit. Their remaining unmatched history entries only synchronize branches. The main worktree's unrelated local documents remain untouched. Inclusion and original-file hash evidence is retained in caches/tmp/glisse-main-merge-20261210.
+
+Initial PR Quality exposes four unformatted Rust files; the pinned source formatter corrects only their formatting/module ordering. The separately checked Lab TypeScript project exposes widened protocol literals, an untyped runtime-input boundary and an unsupported toSorted library declaration. The fixture now validates its required runtime fields, retains literal import states and sorts a copied metrics array using its existing language baseline. Lab types, the complete first-party formatting check, session-import and actual App ACP runtime checks at1200/390/320 pass after correction. No gate is removed. Full PR Quality and physical-device RC have separate evidence; this paragraph is merge preparation, not a claim that either has completed.
+
 ## Pending discoveries precede admitted items (2026-12-10)
 
 Detected subscriptions now order by the same added state used by their row status and selection, with source order retained inside each tier. Session Recent puts pending histories first and retains the original time/identity ordering within tiers. Directory retains the existing full-path groups, orders pending rows first inside each group and places fully admitted directories after outstanding directories, retaining each tier's existing latest-update ordering. Both use successful receipts immediately; session discovery reconciles its local read-only admission receipt before sorting so an older refreshed catalog cannot move an already imported row back among pending histories. Preview and selection do not admit an item.

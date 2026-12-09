@@ -566,8 +566,15 @@ async fn preview_account(
     key: Option<String>,
 ) -> Result<khor_gui_core::AccountRing, String> {
     khor_gui_core::subscriptions::preview(
-        &Node::root_from_env(), &machine, provider, name, kind, base_url, key,
-    ).await
+        &Node::root_from_env(),
+        &machine,
+        provider,
+        name,
+        kind,
+        base_url,
+        key,
+    )
+    .await
 }
 
 /// Its arguments are named as the face and the bridge name them

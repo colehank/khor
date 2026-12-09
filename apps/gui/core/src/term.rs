@@ -1244,7 +1244,11 @@ pub(crate) struct FileDelivery {
 }
 impl FileDelivery {
     pub(crate) fn begin(root: &Path, id: &str, token: &str, target: Option<String>) -> Self {
-        Self { root: root.to_path_buf(), target, held: Held::begin(root, id, token) }
+        Self {
+            root: root.to_path_buf(),
+            target,
+            held: Held::begin(root, id, token),
+        }
     }
     pub(crate) fn run(self, items: &[DropItem], into: Option<&str>) -> Result<Vec<String>, String> {
         transfer_drop_items(&self.root, self.target.as_deref(), items, into, &self.held)
