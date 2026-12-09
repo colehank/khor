@@ -206,6 +206,7 @@
     "subscription-discovery-ui": "node scripts/check-subscription-discovery-ui.mjs",
     "machine-add-ui": "node scripts/check-machine-add-ui.mjs",
     "choice-presentation-ui": "node scripts/check-choice-presentation.mjs",
+    "embedded-path-ui": "node scripts/check-embedded-path-ui.mjs",
     "content-path-combobox": "node scripts/check-content-path-combobox.mjs"
   },
   "dependencies": {

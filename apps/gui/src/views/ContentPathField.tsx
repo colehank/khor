@@ -50,7 +50,7 @@ export function ContentPathField({device,devices,path,base=path,mobile,onDirecto
    <button type="button" data-content-path-machine data-band-control data-glass-hit aria-label={`${gui.page_machine}：${device.shown}`} aria-expanded={choosing} className="content-location-face" onPointerDown={e=>e.preventDefault()} onClick={()=>{if(choosing)setChoosing(false);else choose();}}>
      <MachineAvatar face={device.face} className="size-tab-face"/>
    </button>
-   {choosing?<Combobox ref={machineInput} autoFocus hideToggle data-path-in-pill
+   {choosing?<Combobox ref={machineInput} autoFocus hideToggle embedded data-path-in-pill
      aria-label={gui.page_choose_machine} placeholder={gui.page_choose_machine} inputValue={machineQuery} value={device.id}
      items={devices.map(row=>({value:row.id,label:row.shown}))}
      filter={(item,text)=>{const row=devices.find(row=>row.id===item.value);return `${row?.shown} ${row?.name}`.toLocaleLowerCase().includes(text.replace(/^@/,'').toLocaleLowerCase());}}

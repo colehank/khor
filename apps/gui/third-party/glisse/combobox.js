@@ -13,6 +13,11 @@ import {Glass,Input} from 'glisse';
 const cx=(...values)=>values.filter(Boolean).join(' ');
 const useLayout=typeof document==='undefined'?useEffect:useLayoutEffect;
 const check=()=>jsx('svg',{viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.75,strokeLinecap:'round',strokeLinejoin:'round',children:jsx('path',{d:'m3.5 8.5 3 3 6-7'})});
+// A parent capsule already owns the field's glass and geometry. Keep the
+// same native input/events and Combobox controller without another Input surface.
+const EmbeddedField=forwardRef(function EmbeddedField({icon,trailing,className,onValueChange,value,size,clearable,...props},ref){
+ return jsxs('div',{className:cx('khor-combobox-embedded',className),children:[icon&&jsx('span',{className:'lg-input-icon','aria-hidden':true,children:icon}),jsx('input',{...props,ref,value,onChange:event=>onValueChange?.(event.currentTarget.value)}),trailing&&jsx('span',{className:'lg-input-trailing',children:trailing})]});
+});
 const MultilineField=forwardRef(function MultilineField({icon,trailing,className,onValueChange,value,size,clearable,...props},ref){
  const input=useRef(null);useImperativeHandle(ref,()=>input.current);
  useLayout(()=>{const node=input.current;if(!node)return;const fit=()=>{node.style.height='auto';node.style.height=node.scrollHeight+'px';};fit();let width=node.clientWidth;const observer=new ResizeObserver(()=>{if(width!==node.clientWidth){width=node.clientWidth;fit();}});observer.observe(node);return()=>observer.disconnect();},[value]);
@@ -134,7 +139,7 @@ function Surface$1({at}) { return jsx(Glass,{ref:at,className:"lg-menu-surface",
 * of: the list is a card of glass under the field, or over it where there's
 * more room.
 */
-const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: controlled, defaultValue = null, onValueChange, inputValue, onInputValueChange, filter = holds, empty = "No results", name, className, style, onKeyDown, onBlur, onClick, renderItem, allowCustom = false, keepOpen = false, selectedValues, onItemSelect, onOpenChange, openOnFocus = true, side, trailing, hideToggle = false, multiline = false, checkLeading = false, listNote, listMark, ...props }, forwardedRef) {
+const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: controlled, defaultValue = null, onValueChange, inputValue, onInputValueChange, filter = holds, empty = "No results", name, className, style, onKeyDown, onBlur, onClick, renderItem, allowCustom = false, keepOpen = false, selectedValues, onItemSelect, onOpenChange, openOnFocus = true, side, trailing, hideToggle = false, multiline = false, embedded = false, checkLeading = false, listNote, listMark, ...props }, forwardedRef) {
 	const id = useId();
 	const rootRef = useRef(null);
 	const inputRef = useRef(null);
@@ -400,10 +405,11 @@ const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: co
 		ref: rootRef,
 		className: cx("lg-combobox", className),
         "data-combobox-no-toggle": hideToggle || undefined,
+        "data-combobox-embedded": embedded || undefined,
 		style,
 		"data-disabled": props.disabled ? "" : void 0,
 		children: [
-			/* @__PURE__ */ jsx(multiline ? MultilineField : Input, {
+			/* @__PURE__ */ jsx(embedded ? EmbeddedField : multiline ? MultilineField : Input, {
 				ref: inputRef,
 				role: "combobox",
 				"aria-haspopup": "listbox",

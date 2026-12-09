@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## One material for embedded path completion (2026-12-09)
+
+The owner's nested address screenshot reproduces in the actual session content picker: ContentPill supplies glass, but the shared Combobox also mounts an SDK Input/Glass. The old inPill CSS tried to flatten that live surface while its finish remained. The shared extension now has an explicit embedded single-line field mode: native input/ref/events/ARIA remain under the same Combobox controller and portal menu, while the parent supplies geometry/material. PathField inPill and the path editor's machine selector use it. Standalone fields retain the installed SDK Input, and the menu retains SDK Glass. The obsolete flattening selectors are removed; no optical renderer or alternative popup controller is added.
+
+embedded-path-ui fails all 12 original material checks before implementation, then passes all 12 across 390/430/1200, dark/light and Chromium/WebKit in the actual Lab, including path completion, machine selection, field height, zero inner surface and standalone glass. Types and the existing content-path-combobox checks at1200/390 pass. Evidence: caches/tmp/embedded-path-20261209. Native iPhone appearance remains a separate RC item.
+
 ## Browser address clear and cancel (2026-12-09)
 
 The address input's blur used to end the whole editor even when focus moved to its own clear action, removing that button before activation. PageField now treats its label/actions as one focus region, including leaving the region from a focused button. Touch pointerdown is no longer cancelled on clear/end-edit; mouse down can still keep the caret. The field and end-edit action reserve their gesture from the content sheet. Session document editing now drops an unsubmitted address on exit; reopening starts from the retained page, including its latest navigated URL. No page/tab navigation or native handle is changed by clear/cancel.

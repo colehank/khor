@@ -166,7 +166,7 @@ export function PathField({
 
  const browser=picking?<Suspense fallback={null}><PathLocationPicker key={machine} machine={machine} path={settledPath(value)} onCancel={()=>setPicking(false)} onPick={path=>{onValueChange(path);setPicking(false);}}/></Suspense>:null;
  const trailing=!files?<FieldIconButton data-path-browse aria-label={gui.dir_picker} title={gui.dir_picker} disabled={rest.disabled||picking} onMouseDown={event=>event.preventDefault()} onClick={()=>setPicking(true)}>{picking?<Spinner size="sm"/>:<IconFiles/>}</FieldIconButton>:undefined;
- return <><Combobox {...rest} data-path-field data-path-in-pill={inPill||undefined}
+ return <><Combobox {...rest} embedded={inPill} data-path-field data-path-in-pill={inPill||undefined}
   icon={icon} trailing={trailing} hideToggle={!!trailing} allowCustom keepOpen
   placeholder={rest.placeholder??gui.dir_path_hint} inputValue={value} value={null}
   items={names.map(name=>({value:name,label:name,mark:{'data-path-completion':name,'data-omni-item':name}}))} filter={()=>true} empty={null}

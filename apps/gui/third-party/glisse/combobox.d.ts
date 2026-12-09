@@ -11,5 +11,7 @@ export type ComboboxProps=Omit<ComponentProps<typeof SdkCombobox>,'items'|'filte
  onItemSelect?:(value:string)=>void;onOpenChange?:(open:boolean)=>void;
  openOnFocus?:boolean;side?:'top'|'bottom';trailing?:ReactNode;
  hideToggle?:boolean;multiline?:boolean;checkLeading?:boolean;listNote?:ReactNode;listMark?:Record<string,string|boolean|undefined>;
+ /** A surrounding capsule supplies material and height for this single-line field. */
+ embedded?:boolean;
 };
 export declare const Combobox:ForwardRefExoticComponent<ComboboxProps&RefAttributes<HTMLInputElement>>;
