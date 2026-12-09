@@ -209,7 +209,7 @@ async function labBlurCase(page, evidence) {
   assert(frame, 'The real Lab must have its embedded App');
   const selector = '[data-chat-scroll]';
   await frame.getByText('长回复结束 · 检查这句话是否仍在输入框上方。', { exact: true }).waitFor({ state: 'attached' });
-  const bottom = frame.locator('[data-chat-bottom]');
+  const bottom = frame.locator('[data-chat-bottom]:not([aria-hidden=true])');
   if (await bottom.isVisible()) await bottom.click();
   await frame.waitForFunction(() => {
     const box = document.querySelector('[data-chat-scroll]');
@@ -301,7 +301,7 @@ async function inputDuringResize(page, selector, evidence) {
 async function chatCase(page, kind, evidence, phase = 'tail') {
   const session = kind === 'acp' ? 'gui/ai-elements-review' : 'wide/all';
   const selector = kind === 'acp' ? '[data-chat-scroll]' : '[data-machine-chat-scroll]';
-  const bottom = kind === 'acp' ? '[data-chat-bottom]' : '[data-machine-chat-bottom]';
+  const bottom = kind === 'acp' ? '[data-chat-bottom]:not([aria-hidden=true])' : '[data-machine-chat-bottom]:not([aria-hidden=true])';
   const rows = [];
   let next = 0;
   const add = async (count, waitForBody = true) => {
