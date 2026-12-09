@@ -1054,4 +1054,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - CHECK_OUT=<私有证据目录> npm run embedded-path-ui：实际 App 的390／430／1200、浅深色及 Chromium／WebKit。位置药丸内的路径和机器选择无第二层 SDK Input／Glass，内层无底色／阴影／模糊，输入高度跟随药丸；路径补全保持编辑，门户候选保留菜单材质，独立表单的 PathField 仍有 SDK Input。content-path-combobox 继续检查目录／机器候选不被当作点外部。
 
+  同时检查路径框右侧可编辑空白的实际 input 命中、文字光标及点击聚焦，长文本给下拉按钮留位；无下拉的机器输入也没有无效边距空条。不能用外壳光标样式代替原生输入命中。
+
 - npm run lab-root-paths：有限 Lab 树的本机、Linux、macOS、Windows、iOS、Android 根与祖先；空路径仍为目标 home，未知路径／树外文件和写入不被放行。npm run launch-paths 检查根分隔符语法。embedded-path-ui 同时验证只输入 `/` 后出现根候选并可 Tab 进入。

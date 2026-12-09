@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Embedded input fills its typing region (2026-12-09)
+
+The plain field introduced for the address capsule had intrinsic width: one desktop reading was146px of a235px Combobox. The remaining right area hit the container, so it showed an arrow and did not focus the input. The embedded field now flexes across its parent. Native input padding reserves the absolute toggle's seat while preserving input hit coverage, and the SDK no-toggle padding rule applies only to its SDK Input. WebKit reports auto on a plain native input, so the actual input now explicitly uses cursor:text.
+
+embedded-path-ui first fails all12 hit-area checks, then passes all12 across390/430/1200, light/dark and Chromium/WebKit. It checks the real element beneath the right typing area, cursor and actual click-to-focus, toggle text clearance and the no-toggle field's trailing edge, alongside the prior completion/material checks. Evidence: caches/tmp/path-hit-area-20261209. Native appearance remains outside browser automation.
+
 ## Root-directory completion in the finite Lab tree (2026-12-09)
 
 PathField already interprets a single slash as the root and sends that listing to the selected machine. The current Lab fixture removed the trailing slash from `/` and `C:/`, yielding an empty path or `C:`, then rejected anything above its generated home. Silent listing failure correctly produced no candidates, exposing the incomplete fixture. Lab normalization now shares settledPath, and the generated directory map includes only known ancestors of each target tree. Listing those ancestors is allowed; unknown paths, outside files and writes remain rejected. Production listing and path interpretation are unchanged.
