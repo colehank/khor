@@ -26,6 +26,10 @@
 /* Text inside the glass shares the transcript's measure. The shell adds its
    existing padding outside that measure, including at the viewport limit. */
 [data-composer-column]{max-width:calc(var(--measure) + 2 * var(--chat-text-inset))}
+/* The desktop shell already owns the outer bottom inset. Narrow decks and
+   an attachment band still keep their existing gap beside the composer. */
+[data-conversation-composer]{padding-bottom:var(--gap-in)}
+[data-conversation-composer][data-composer-wide]{padding-bottom:min(var(--gap-in),var(--attachment-panel-room,0rem))}
 [data-chat-surface]{position:relative}
 :is([data-session-screen],[data-chat-surface]){padding-bottom:var(--attachment-panel-room,0rem)}
 [data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),

@@ -2294,7 +2294,7 @@ export function ChatView({
           preferences={<AcpReadonlyModel model={who.model} options={addOptions} source={still?configuration?.sources.model:undefined} effortSource={still?configuration?.sources.thought_level:undefined}/>}
           detail={readOnlyDetail} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>
       ) : (
-      <div className="flex-none px-row pt-xxs pb-in">
+      <div className="flex-none px-row pt-xxs">
         {/* Keep the same reading measure and centre as the transcript, with
             the glass padding outside its left and right text edges. */}
         <div ref={composerColumn} data-composer-column className="mx-auto w-full text-read">

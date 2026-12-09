@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Composer bottom follows the shared shell edge (2026-12-09)
+
+The screenshot's composer had a second pb-in below the shell's existing SidebarInset gap. Actual GUI, pending and Khor readings reproduce the glass ending at884 while the Sidebar ends at892 in a900px viewport. ConversationComposer now owns footer padding for live, Khor and read-only states: desktop uses the shell edge, narrow retains the original gap/safe-area ownership, and a desktop attachment room keeps its internal gap. The existing measured transcript reservation stays with the same owner. Draft height grows upward.
+
+The expanded-draft/attachment checks also exposed WebKit ResizeObserver delivery loops when the measurement synchronously updated its observed transcript. Resize and mutation notifications now coalesce into one animation-frame measurement, with cancellation on cleanup; no scrolling or viewport controller is added. composer-edge-ui records the three original desktop failures, then passes all24 cases across both engines,390/430/1200/1600, GUI/pending/Khor, multiline drafts, simulated narrow keyboard and simulated desktop attachment room. It retains strict page-error/observer-warning checks after settling. Types pass. Evidence: caches/tmp/composer-edge-20261209. Native phone keyboard and attachment acceptance remain deferred.
+
 ## Embedded input fills its typing region (2026-12-09)
 
 The plain field introduced for the address capsule had intrinsic width: one desktop reading was146px of a235px Combobox. The remaining right area hit the container, so it showed an arrow and did not focus the input. The embedded field now flexes across its parent. Native input padding reserves the absolute toggle's seat while preserving input hit coverage, and the SDK no-toggle padding rule applies only to its SDK Input. WebKit reports auto on a plain native input, so the actual input now explicitly uses cursor:text.

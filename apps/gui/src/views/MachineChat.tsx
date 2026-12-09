@@ -322,7 +322,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           moves into the session deck. Glass extends outside those edges. */}
       <DraftAlternatives draftKey={`khor:${id}`} />
       <ConversationComposer readingViewport={scroller}>
-      <div className="flex-none px-row pt-in pb-in">
+      <div className="flex-none px-row pt-in">
       <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
         <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose}
           fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
