@@ -1,3 +1,4 @@
+import {useFocusedPage} from "@/lib/focused-page";
 import {ScrollArea} from '@/components/ScrollArea';
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm } from "@/views/PiAccount";
@@ -1132,6 +1133,7 @@ export function QuotaLanding({
   // The action keeps its plain name even when it opens a dialog.
   const quotaActions = [{ key: "register", label: gui.agent_account_add, onSelect: () => {setModelAccount(undefined);setRegistering(true);} }];
   const [registering, setRegistering] = useState(false);
+  useFocusedPage(registering&&!bare&&!inSide);
   const [preview,setPreview]=useState<AccountPreview|null>(null),[previewing,setPreviewing]=useState(false);
   const showAccountPreview=useCallback((value:AccountPreview|null)=>{setPreview(value);if(!value)setPreviewing(false);else if(value.status==='loading')setPreviewing(true);},[]);
   const closeRegistration=(open:boolean)=>{setRegistering(open);if(!open){setPreview(null);setPreviewing(false);}};
@@ -1695,7 +1697,7 @@ export function QuotaLanding({
           error state in the board (`empty`). Never a banner
           (components/RegionState). */}
       {registering&&!modelAccount?(narrow?<>
-        <div className={previewing?"hidden":"flex min-h-0 flex-1"} inert={previewing||undefined} aria-hidden={previewing||undefined}>
+        <div className={previewing?"hidden":"flex min-h-0 flex-1 flex-col"} inert={previewing||undefined} aria-hidden={previewing||undefined}>
           <ListPane mark="data-quota-pane" name={gui.account_import_title} pane={null} narrow seat="side" head={null}>{list}</ListPane>
         </div>
         {previewing&&<div data-account-preview className="flex min-h-0 flex-1 flex-col">

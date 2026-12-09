@@ -1,5 +1,14 @@
 # State — 2026-12-08
 
+## Stable list width and focused-page navigation (2026-12-09)
+
+The owner's folded-list screenshot reproduces in the actual App: the narrow registration list's added wrapper was a horizontal flex container. Its ListPane sized to intrinsic content, shrinking the entire form when the detected group folded. The wrapper now follows the existing vertical page layout, preserving the same SideList/ScrollArea rather than adding a separate list or a fixed width. Full available width is checked both expanded/collapsed and after preview return.
+
+A shared focused-page lifetime declaration now covers account setup, session import and session creation. App owns the home-navigation decision, releases claims on exit and isolates inert gesture copies with a null provider. Quota views inside an attached session do not claim the main page. The existing page header and ScrollArea remain. Floating home navigation also hides from the viewport's immediate data-keyboard state and relinquishes its reading clearance, instead of rising with the shortened root. Keyboard closure restores the same mounted bar; focus alone and pinch zoom do not hide it. No viewport resize, keyboard-event or scroll-position engine is added.
+
+Related investigation: [issue #37](https://github.com/colehank/khor/issues/37). This change addresses task/home navigation ownership; it does not close the broader native iOS panning investigation. Source-only focused-navigation-ui fails all three original cases first, then passes390/430 including native-field focus, simulated keyboard geometry, selection-page/back lifetimes and preview return. Existing mixed-account batch/receipt checks pass1200/390/320; types/icons/words and whitespace pass. Evidence: caches/tmp/focused-navigation-20261209. Keyboard geometry is simulated in Chromium, not real iPhone/Safari or native acceptance. Full RC remains deferred by the owner.
+
+
 ## One staged account list and explicit batch admission (2026-12-09)
 
 The owner confirms that manual registration is temporary until Import N. Quota plus now embeds the shared registration fields above two foldable SideList groups: detected subscriptions and registrations made in this page. The existing compact header owns machine selection, refresh/search and Import N; ListPane/Glisse ScrollArea remain the only scrolling owner. Rows reuse the formal quota presentation (machine/provider face, type, reset and reading state), with independent selection circles and no invented reading age for an unqueried item. Filters retain the batch selection. Registration/preview never create an account; leaving the page drops unimported drafts and credentials held only in page state.

@@ -95,6 +95,15 @@ svg [data-body] {
    redesign, 2026-10-02): its foot keeps the capsule's room, so the last
    row can be brought up clear of the glass. A page's own scroller that
    the navigation floats over says so with `data-nav-clear`. */
+/* Focused tasks and the keyboard have no home navigation above their foot.
+   Apply this with the viewport's immediate geometry, before its settled
+   keyboard event, so the capsule cannot rise through the keyboard animation. */
+[data-nav-host]:not([data-nav-shown]),
+:root[data-keyboard] [data-nav-host] {
+  --nav-room: calc(var(--safe-bottom) + var(--gap-base));
+}
+:root[data-keyboard] [data-floating-navigation] { display: none; }
+
 [data-nav-shown] :is([data-pane-body], [data-nav-clear], [data-machine-files] [data-files-list]) {
   padding-bottom: var(--nav-room);
 }

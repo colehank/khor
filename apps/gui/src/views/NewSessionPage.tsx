@@ -1,3 +1,4 @@
+import {useFocusedPage} from "@/lib/focused-page";
 import {ScrollArea} from '@/components/ScrollArea';
 import {AcpAgentSetup,EMPTY_ENVIRONMENT,type SessionEnvironment} from "@/views/AcpAgentSetup";
 import {agentPresentation,conversationAgents,conversationRecents} from '@/lib/acp-session';
@@ -69,6 +70,7 @@ export function NewSessionPage({
   dir?: string;
   sidebar?:{pane:PaneWidth|null;narrow:boolean};
 }) {
+  useFocusedPage();
   const here = useHereHosts(),
     wantsTerm = useSetting('session-form') === 'term';
   const [preferences, setPreferences] = useState(readNewSessionChoices);

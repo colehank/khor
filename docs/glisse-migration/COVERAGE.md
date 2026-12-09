@@ -53,3 +53,6 @@ User-requested edge skin (main7ab124171106): actual SDK glass faces reuse mainâ€
 
 
 Account import is one sidebar list with an embedded in-memory registration form, detected and manual groups, independent multi-selection, shared quota row/detail presentation, explicit batch admission and retained partial receipts. Read-only preview has a source-only home-routed native entry; real provider/native verification remains deferred.
+
+
+Focused pages now share a mount-lifetime home-navigation contract; inactive gesture copies and attached quota views cannot suppress the active home. The quota wrapper follows the common vertical page layout, so SideList folding never narrows its form. Keyboard geometry hides the existing home bar and releases its clearance without another viewport controller.

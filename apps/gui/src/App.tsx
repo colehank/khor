@@ -167,6 +167,7 @@ import { AboutPage } from "@/views/more/AboutPage";
 import { MachineCard, MachineVerbs } from "@/views/MachineCard";
 import { MachineFiles } from "@/views/MachineFiles";
 import { FullScreenProvider } from "@/lib/full-screen";
+import {FocusedPageProvider} from "@/lib/focused-page";
 import { MachineWeb } from "@/views/MachineWeb";
 import { EmptyState, RegionState, Waiting } from "@/components/RegionState";
 import { Fault } from "@/components/Fault";
@@ -436,6 +437,11 @@ export default function App() {
     setFullClaims((n) => n + 1);
     return () => setFullClaims((n) => n - 1);
   }, []);
+  const [focusedClaims,setFocusedClaims]=useState<Set<symbol>>(()=>new Set());
+  const claimFocused=useCallback(()=>{
+    const owner=Symbol();setFocusedClaims(old=>new Set(old).add(owner));
+    return()=>setFocusedClaims(old=>{const next=new Set(old);next.delete(owner);return next;});
+  },[]);
   useEffect(() => onFullscreen(setFullscreen), []);
   // ⚠️ 墓碑 (2026-10-02, the redesign's one ground): the root was
   // stamped `data-material="sidebar"` here on the macOS app, and the left
@@ -3533,7 +3539,7 @@ export default function App() {
     morePage !== null || quotas || browses
       ? screen !== "detail"
       : !(switchingTabs && openTabs.length > 0) && !(screen === "detail" && detail);
-  const navShown = !switchingTabs && onLanding;
+  const navShown = !switchingTabs && onLanding && focusedClaims.size===0;
 
   return (
     <SettingsProvider value={settings.rows}>
@@ -3541,6 +3547,7 @@ export default function App() {
     <SideSeatsProvider value={seats.seats}>
     <HereHostsProvider value={hosts}>
     <FullScreenProvider value={claimFull}>
+    <FocusedPageProvider value={claimFocused}>
     <TooltipProvider>
       <NotificationBanners state={notifications} sessions={rawRows} onOpen={openNotification} narrow={narrow}/>
       {workspaceMemories.entries().map(([key, memory]) => <WorkspaceDraftOwner key={key} memory={memory} />)}
@@ -3570,7 +3577,7 @@ export default function App() {
               inert
               className="absolute inset-0 flex flex-col overflow-hidden bg-background pt-safe-top"
             >
-              <SideSeatsProvider value={underSeats.seats}>
+              <FocusedPageProvider value={null}><SideSeatsProvider value={underSeats.seats}>
                 {!switchingTabs && (
                   <div data-side-l0-under className="flex min-w-0 flex-none flex-col">
                     <SideHead narrow bare={false} seatRef={underSeats.setHead} claimed={underSeats.claimed} onJump={() => {}} />
@@ -3578,7 +3585,7 @@ export default function App() {
                 )}
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">{under}</div>
                 {underNav && nav}
-              </SideSeatsProvider>
+              </SideSeatsProvider></FocusedPageProvider>
             </div>
           )}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -3841,6 +3848,7 @@ export default function App() {
         onClose={()=>contentDock.current()?.onClose()}
         />
     </TooltipProvider>
+    </FocusedPageProvider>
     </FullScreenProvider>
     </HereHostsProvider>
     </SideSeatsProvider>

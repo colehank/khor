@@ -15,7 +15,7 @@ export function FloatNav({seats,more,active,moreOn,onGo,onMore,onMe,className}:{
 }){
   const [overflow,setOverflow]=useState(false);
   const tabs=useRef<HTMLDivElement>(null);
-  return <div className={cn('relative max-w-[calc(100%-2*var(--nav-gap))]',className)}>
+  return <div data-floating-navigation className={cn('relative max-w-[calc(100%-2*var(--nav-gap))]',className)}>
     <NavigationTabs ref={tabs} data-float-nav aria-label={gui.nav} style={{'--lg-tab-width':'min(calc(var(--nav-item) + var(--gap-in)),calc((100vw - 2 * var(--nav-gap) - 2 * var(--lg-tab-inset)) / 5))'} as CSSProperties} value={overflow?'more':active??(moreOn?'more':'')} onValueChange={key=>key==='more'?setOverflow(open=>!open):onGo(key)} items={[
       ...seats.map(seat=>({value:seat.key,label:<span data-nav-item={seat.key} data-landing={seat.key} data-on={active===seat.key}>{seat.name}</span>,icon:<span className="relative">{seat.glyph}<NavBadge count={seat.badge}/></span>})),
       {value:'more',label:<span data-nav-more data-on={moreOn}>{gui.rail_more}</span>,icon:<IconMore/>},

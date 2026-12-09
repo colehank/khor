@@ -1046,3 +1046,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - CHECK_OUT=<私有证据目录> npm run account-batch-ui：1200／390／320 实际 Lab 中，内嵌登记不提交、预览不提交、明确导入后才新增账户。
 - CHECK_OUT=<私有证据目录> npm run account-batch-flow：同列表混合多选、识别组折叠、失败后保留勾选、模型成功后取消／重试沿用 ID、共享密钥、跨机器筛选和实际保存位置、发现失败、退出丢弃及迟到预览。quota-register-ui／subscription-discovery-ui 共用此新版流程。原生单元及 peer preview 用例为下个 RC 的必验项，浏览器夹具不代替它。
+
+
+- CHECK_OUT=<私有证据目录> npm run focused-navigation-ui：实际 App 的390／430下，额度折叠／预览返回满宽，额度导入／会话导入／新建的无导航及返回恢复，真实主页搜索字段的焦点与模拟软键盘隐藏／关闭恢复、阅读留白及捏合缩放区分。此门不替代真实 iPhone 键盘、原生 contentOffset 与中文候选验收。

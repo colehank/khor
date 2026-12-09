@@ -107,3 +107,6 @@ Shared recommendation review: in New session, compare machine, directory and lau
 
 
 Quota plus now embeds registration above Detected subscriptions / Registered this time. Register stages a selected row; only Import N writes. Click a row for the formal quota preview, use its independent circle for selection, and return on narrow widths without losing the list. Check CHECK_OUT=<private evidence directory> npm run account-batch-ui and npm run account-batch-flow; quota-register-ui and subscription-discovery-ui alias the revised batch flow. For real-data mode the matching preview RPC requires the next native RC; failures are explicit and do not substitute synthetic balances.
+
+
+Use CHECK_OUT=<private evidence directory> npm run focused-navigation-ui for actual-App folded account width, account/session task navigation and home search with simulated visual-viewport keyboard geometry. Red evidence and390/430 final screenshots are in caches/tmp/focused-navigation-20261209. Issue #37 remains the separate native iOS panning/keyboard acceptance track.

@@ -1,3 +1,4 @@
+import {useFocusedPage} from "@/lib/focused-page";
 /** Discovery stays in the sidebar. Reading owns one ephemeral content tab. */
 import {useCallback,useContext,useEffect,useMemo,useRef,useState} from 'react';
 import {agentFleet,sessionImport,type AgentFleet,type DeviceRow,type ImportCatalog,type ImportRow} from '@/api';
@@ -49,6 +50,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;previewKey:string|null;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;
 }){
+  useFocusedPage();
   const machines=useMemo(()=>devices.filter(machine=>machine.hosts&&!machine.sponsor),[devices]);
   const [machine,setMachine]=useState<string|null>(null);
   const home=machine??machines.find(device=>device.me)?.id??machines[0]?.id??null;
