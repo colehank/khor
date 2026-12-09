@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Browser address clear and cancel (2026-12-09)
+
+The address input's blur used to end the whole editor even when focus moved to its own clear action, removing that button before activation. PageField now treats its label/actions as one focus region, including leaving the region from a focused button. Touch pointerdown is no longer cancelled on clear/end-edit; mouse down can still keep the caret. The field and end-edit action reserve their gesture from the content sheet. Session document editing now drops an unsubmitted address on exit; reopening starts from the retained page, including its latest navigated URL. No page/tab navigation or native handle is changed by clear/cancel.
+
+The old implementation fails internal-action focus activation in both browsers and session cancel/reopen in page-address-actions. Final source-only checks pass all 24 cases: session/standalone, 390/430, Chromium/WebKit, clear tap/focused activation/cancel-reopen with simulated keyboard geometry. Plain taps were already passing in automated engines; this is not evidence that the reported iPhone touch failure was fully reproduced. Native touch remains an RC acceptance item. Types and browser-yield pass; evidence: caches/tmp/page-address-actions-20261209 and caches/tmp/khor-browser-yield-ylrPH5. The older check-tabs gate is blocked by the absent native target/debug/khor; its pre-existing BrowseLanding instance-import failure is unchanged. No native build was started.
+
 ## Stable list width and focused-page navigation (2026-12-09)
 
 The owner's folded-list screenshot reproduces in the actual App: the narrow registration list's added wrapper was a horizontal flex container. Its ListPane sized to intrinsic content, shrinking the entire form when the detected group folded. The wrapper now follows the existing vertical page layout, preserving the same SideList/ScrollArea rather than adding a separate list or a fixed width. Full available width is checked both expanded/collapsed and after preview return.

@@ -28,7 +28,9 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
   const surface=useRef<HTMLDivElement>(null);
   const [error,setError]=useState('');
   const field=navigation.editor(handle),editing=!!field.editing,draft=editing?field.address??tab.url:tab.url;
-  const setEditing=(editing:boolean)=>navigation.edit(handle,{editing,...(editing?{address:field.address??tab.url}:{})});
+  // A draft belongs to this edit. Leaving returns to the retained page;
+  // the next edit starts from that page's current address.
+  const setEditing=(editing:boolean)=>navigation.edit(handle,{editing,address:editing?field.address??tab.url:undefined,...(!editing?{exitPrompt:undefined}:{})});
   const go=(device:DeviceRow,url:string)=>{navigation.edit(handle,{editing:false,address:url});onPoint(device,url);};
   const setDraft=(address:string)=>navigation.edit(handle,{editing:true,address});
   const load=useLoading([handle],handle),busy=load.busy(handle),share=load.share(handle),steps=usePageSteps(handle);
@@ -58,7 +60,7 @@ export function MobileContentPage({tab,handle,device,devices,face,content,naviga
         {!editing&&<PageReload tab={handle} busy={busy}/>}
         {progress}
       </ContentPill>
-      {editing&&<GlassCircle data-content-edit-end aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>}
+      {editing&&<GlassCircle data-content-edit-end data-sheet-hold aria-label={gui.edit_done} onMouseDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>}
     </ContentDeck>}
   </div>;
 }

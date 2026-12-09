@@ -70,7 +70,7 @@ export function MobileContentDeck({session,navigation,onClose,children,editing=f
   return <ContentDeck data-content-editing={editing||undefined}>
     {!editing&&leading}
     <ContentPill bare={bare}>{children}</ContentPill>
-    {editing?<GlassCircle data-content-edit-end aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={onEditEnd}><IconClose/></GlassCircle>:<>{actions}{navigation.get(session).scene==='overview'&&<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</>}
+    {editing?<GlassCircle data-content-edit-end data-sheet-hold aria-label={gui.edit_done} onMouseDown={e=>e.preventDefault()} onClick={onEditEnd}><IconClose/></GlassCircle>:<>{actions}{navigation.get(session).scene==='overview'&&<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</>}
   </ContentDeck>;
 }
 function ContentFileIdentity({session,face,content,navigation,title,devices,tab}: DeckOwner & {session:string;title:string;devices:DeviceRow[];tab:ContentTab}) {

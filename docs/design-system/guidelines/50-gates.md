@@ -1049,3 +1049,5 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 
 - CHECK_OUT=<私有证据目录> npm run focused-navigation-ui：实际 App 的390／430下，额度折叠／预览返回满宽，额度导入／会话导入／新建的无导航及返回恢复，真实主页搜索字段的焦点与模拟软键盘隐藏／关闭恢复、阅读留白及捏合缩放区分。此门不替代真实 iPhone 键盘、原生 contentOffset 与中文候选验收。
+
+- CHECK_OUT=<私有证据目录> npm run page-address-actions：既有 App Lab 的会话／独立浏览器地址编辑，390／430、Chromium／WebKit检查框内清空与光标、焦点移至清空按钮后的键盘激活、外侧取消及再次编辑的原地址；通过既有 viewport 模拟键盘几何，不代替 iPhone 原生触摸。browser-yield 检查编辑期间原网页隐藏／恢复及原生句柄保留。

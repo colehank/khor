@@ -101,6 +101,7 @@
     "field-glass-ui": "node scripts/check-field-glass-material.mjs",
     "content-toolbar": "node scripts/check-content-toolbar.mjs",
     "browser-yield": "node scripts/check-browser-yield.mjs",
+    "page-address-actions": "node scripts/check-page-address-actions.mjs",
     "page-history": "node scripts/check-page-history.mjs",
     "editor-history": "node scripts/check-editor-history.mjs",
     "editor-history-native": "python3 scripts/editor-history-probe/run.py",
