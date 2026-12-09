@@ -95,7 +95,8 @@ export function SubscriptionDiscovery({devices,accounts,machine,onMachineChange,
   applying.current=false;if(live.current){setBatch(false);setActive(null);setWorking(null);}
  };
  const apply=()=>{if(!canImport||applying.current)return;applying.current=true;queue.current=[...selected.values()];setError(null);setProblems(old=>{const next=new Map(old);selected.forEach((_,key)=>next.delete(key));return next;});setBatch(true);void advance();};
- const detected:SideRow[]=rows.filter(row=>matches(msg.sub_auto_name(row.vendor),row.vendor,row.device.shown)).map(row=>{
+ const detected:SideRow[]=rows.filter(row=>matches(msg.sub_auto_name(row.vendor),row.vendor,row.device.shown))
+ .sort((a,b)=>Number(isAdded(a))-Number(isAdded(b))).map(row=>{
   const key=subscriptionKey(row),choice:Choice={key,subscription:row},saved=accounts.find(account=>account.reading.account===(admitted.current.get(key)??row.account));
   const name=saved?.reading.name??msg.sub_auto_name(row.vendor),ring=saved??previews.current.get(key)??temporaryRing(row.device,key,name,row.provider,'sub'),added=isAdded(row);
   return {...presentAccount(ring),id:key,group:'detected',pinned:false,title:name,selected:previewKey===key,dim:!ready(row.device.id),menu:[],onOpen:()=>void showPreview(choice),

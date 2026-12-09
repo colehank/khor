@@ -13,6 +13,11 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
  const list=page.locator('[data-import-sidebar]'),header=page.locator('[data-import-header]');
  const rows=list.locator('[data-import-row]');
  const row=id=>rows.filter({has:page.locator(`[data-import-select*='${id}']`)});
+  const pendingFirst=async()=>{
+   const states=await rows.evaluateAll(nodes=>nodes.map(node=>node.dataset.importIntent==='open'));
+   assert(states.some(Boolean)&&states.some(value=>!value),'both pending and imported sessions are visible');
+   const first=states.indexOf(true);assert(states.slice(first).every(Boolean),'unimported sessions precede the imported tier');
+  };
  const tabs=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));
  const back=async()=>{if(width<600)await page.getByRole('button',{name:'返回',exact:true}).filter({visible:true}).first().click();};
  const segment=key=>header.locator('.lg-tab').filter({has:page.locator(`[data-segment="${key}"]`)});
@@ -65,7 +70,17 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   await header.getByText('已导入 2 个会话',{exact:true}).waitFor();assert(await header.locator('[data-import-confirm]').isDisabled());
   assert(!(await tabs()).tabs.includes(previewId),'importing the preview converts it to a normal tab');
   assert((await tabs()).tabs.some(id=>id.includes('lab-import-')));
+  assert.equal(await list.locator('[data-side-group]').first().getAttribute('data-group'),'/preview/project');
+  assert((await rows.last().getAttribute('data-import-row')).includes('original-b'),'fully imported directory follows the mixed directory');
+  await pendingFirst();await segment('recent').click();await pendingFirst();await segment('workspace').click();
   await row('external-running').locator('[data-import-select]').click();await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.some(reply=>reply.body.action.kind==='observe'));
+  await page.waitForFunction(()=>document.querySelector('[data-import-row*="external-running"]')?.dataset.importIntent==='open');
+  await segment('recent').click();await pendingFirst();
+  const reads=await page.evaluate(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length);
+  await header.locator('[data-import-refresh]').click();await page.waitForFunction(n=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length>n,reads);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await row('external-running').getAttribute('data-import-intent'),'open','local read-only admission survives a catalog without existing_id');
+  await pendingFirst();await segment('workspace').click();
   assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='apply'&&call.action.intent==='fork').length,0,'external source imports read-only without a hidden fork');
   await row('dsh-history').locator('[data-side-open]').click();await header.getByRole('alert').waitFor();assert(await list.isVisible(),'unsupported preview has explicit feedback');
   await header.locator('[data-import-machines]').click();const machines=await page.locator('[data-import-machine]').evaluateAll(nodes=>nodes.map(el=>el.dataset.importMachine));assert(machines.length>0);const home=machines[0];
@@ -84,7 +99,7 @@ for(const [index,width]of (process.env.IMPORT_WIDTHS??'1200,390,320').split(',')
   const bounds=await header.boundingBox();assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1,'three-row header stays inside the viewport');
   await page.screenshot({path:`${out}/long-${width}.png`});
   await header.getByRole('button',{name:'返回',exact:true}).click();await list.waitFor({state:'detached'});assert.equal((await tabs()).tabs.filter(id=>id===previewId).length,0);
-  assert.deepEqual(errors,[]);results.push({width,ok:true});
+  assert.deepEqual(errors,[]);results.push({width,ok:true,pendingFirst:true,refreshReceipt:true});
  }catch(error){await page.screenshot({path:`${out}/failed-${width}.png`});results.push({width,ok:false,error:error.message,errors});console.error(width,error.message);}
  await context.close();
 }

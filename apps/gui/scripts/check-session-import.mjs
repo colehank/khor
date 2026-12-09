@@ -17,6 +17,16 @@ assert.deepEqual(importRows(rows,'codex-acp','','/b').map(r=>r.native_id),['new'
 assert.equal(importWorkspaces(rows).length,2,'identical directory basenames stay separate full paths');
 assert.equal(importWorkspaces(rows)[0].cwd,'/b/project','workspaces sort by their latest session');
 assert.equal(importWorkspaces([{...row,cwd:'/a/project/'},{...row,cwd:'/a/project'}]).length,1,'workspace identity uses the shared path rules');
+const mixed=[
+ {...row,native_id:'done-newest',cwd:'/done',updated_at:'2026-12-09T00:00:00Z',existing_id:'gui/old'},
+ {...row,native_id:'mixed-done',cwd:'/mixed',updated_at:'2026-12-08T00:00:00Z',existing_id:'observe/old'},
+ {...row,native_id:'mixed-new',cwd:'/mixed',updated_at:'2026-11-01T00:00:00Z'},
+ {...row,native_id:'other-new',cwd:'/other',updated_at:'2026-12-01T00:00:00Z'},
+];
+assert.deepEqual(importRows(mixed,'','').map(r=>r.native_id),['other-new','mixed-new','done-newest','mixed-done'],'not imported precedes imported, with recency retained in each tier');
+const grouped=importWorkspaces(mixed);assert.deepEqual(grouped.map(g=>g.cwd),['/mixed','/other','/done'],'fully imported workspaces follow groups with outstanding sessions');
+assert.deepEqual(grouped[0].rows.map(r=>r.native_id),['mixed-new','mixed-done'],'each workspace also puts outstanding sessions first');
+assert.equal(mixed[0].native_id,'done-newest','ordering does not mutate the source catalog');
 assert.equal(importRows([{...row,cwd:'C:\\Work\\Project'}],'','c:/work/project/').length,1,'Windows workspace identity follows the source path, not the viewer OS');
 const choices=importAgentChoices({agents:[{agent:'codex-acp',at_ms:null},{agent:'claude-acp',at_ms:null},{agent:'custom',at_ms:null}]},
  {agents:[{id:'codex',registry:'codex-acp',program:'/bin/codex',road:'registry-acp'},{id:'claude',registry:'claude-acp',program:null,road:null}]});

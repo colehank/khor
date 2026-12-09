@@ -13,16 +13,20 @@ export function importAction(row:ImportRow,agent:ImportAgent|undefined){
   return 'unavailable';
 }
 const time=(row:ImportRow)=>{const value=Date.parse(row.updated_at??'');return Number.isFinite(value)?value:0;};
+const rowOrder=(a:ImportRow,b:ImportRow)=>Number(!!a.existing_id)-Number(!!b.existing_id)||
+  time(b)-time(a)||a.agent.localeCompare(b.agent)||a.native_id.localeCompare(b.native_id);
 export function importRows(rows:readonly ImportRow[],agent:string,cwd:string,query=''){
   const words=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter(row=>(!agent||row.agent===agent)&&(!cwd||pathKey(row.cwd)===pathKey(cwd))&&
     words.every(word=>[row.title,row.cwd].some(text=>text.toLocaleLowerCase().includes(word))))
-    .sort((a,b)=>time(b)-time(a)||a.agent.localeCompare(b.agent)||a.native_id.localeCompare(b.native_id));
+    .sort(rowOrder);
 }
 export function importWorkspaces(rows:readonly ImportRow[]){
   const groups=new Map<string,{cwd:string;rows:ImportRow[]}>();
   for(const row of rows){const key=pathKey(row.cwd),group=groups.get(key)??{cwd:row.cwd,rows:[]};group.rows.push(row);groups.set(key,group);}
-  return [...groups.values()].sort((a,b)=>Math.max(...b.rows.map(time))-Math.max(...a.rows.map(time))||a.cwd.localeCompare(b.cwd));
+  for(const group of groups.values())group.rows.sort(rowOrder);
+  return [...groups.values()].sort((a,b)=>Number(a.rows.every(row=>!!row.existing_id))-Number(b.rows.every(row=>!!row.existing_id))||
+    Math.max(...b.rows.map(time))-Math.max(...a.rows.map(time))||a.cwd.localeCompare(b.cwd));
 }
 
 /** Exact inventory/registry IDs qualify installed defaults. Custom registered

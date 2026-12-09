@@ -75,7 +75,12 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   const waiting=useRef<(()=>void)[]>([]),running=useRef(0);
   const source=!offline&&home===queriedHome&&home?sources[home]:undefined,catalog=source?.catalog;
   const agents=useMemo(()=>catalog?importAgentChoices(catalog,source?.fleet??null):[],[catalog,source?.fleet]);
-  const rows=useMemo(()=>importRows(catalog?.rows.filter(row=>catalog.agents.some(item=>item.agent===row.agent&&item.status==='sessions'))??[],agent,'',query),[catalog,agent,query]);
+  // A refreshed source may not yet include the completed read-only admission.
+  // Sort with the same receipt that owns the row's displayed imported state.
+  const rows=useMemo(()=>importRows(catalog?.rows.filter(row=>catalog.agents.some(item=>item.agent===row.agent&&item.status==='sessions')).map(row=>{
+    const id=admitted.current.get(importRowKey(home!,row));
+    return id&&!row.existing_id?{...row,existing_id:id}:row;
+  })??[],agent,'',query),[catalog,home,agent,query]);
   const workspaces=useMemo(()=>importWorkspaces(rows),[rows]);
   // The count, filter and disclosure must describe the very same discovered
   // source set. Installation paths remain source facts, not another count.

@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Pending discoveries precede admitted items (2026-12-10)
+
+Detected subscriptions now order by the same added state used by their row status and selection, with source order retained inside each tier. Session Recent puts pending histories first and retains the original time/identity ordering within tiers. Directory retains the existing full-path groups, orders pending rows first inside each group and places fully admitted directories after outstanding directories, retaining each tier's existing latest-update ordering. Both use successful receipts immediately; session discovery reconciles its local read-only admission receipt before sorting so an older refreshed catalog cannot move an already imported row back among pending histories. Preview and selection do not admit an item.
+
+The mixed session-order assertion fails on the original comparator, then session-import passes. Actual App account-batch-flow and session-import-ui pass at1200/390, including pre-existing subscription status, immediate movement after success, reopened subscription discovery, mixed/fully imported directories, Recent and receipt retention after session refresh. Existing mixed-account retry/remote-scope and non-publishing preview/virtualized-list checks pass as part of those runs. Types and whitespace pass. Evidence: caches/tmp/import-order-20261210. Source-only synthetic verification; actual-machine/native RC remains deferred.
+
 ## Composer bottom follows the shared shell edge (2026-12-09)
 
 The screenshot's composer had a second pb-in below the shell's existing SidebarInset gap. Actual GUI, pending and Khor readings reproduce the glass ending at884 while the Sidebar ends at892 in a900px viewport. ConversationComposer now owns footer padding for live, Khor and read-only states: desktop uses the shell edge, narrow retains the original gap/safe-area ownership, and a desktop attachment room keeps its internal gap. The existing measured transcript reservation stays with the same owner. Draft height grows upward.
