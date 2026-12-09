@@ -2,7 +2,7 @@ import {ScrollArea} from '@/components/ScrollArea';
 import type { KhorAgentAccount } from "@/gen/bindings/KhorAgentAccount";
 import { PiAccountForm } from "@/views/PiAccount";
 import {SubscriptionDiscovery} from "@/views/SubscriptionDiscovery";
-import type {DiscoveredSubscription} from "@/hooks/use-subscription-discovery";
+import type {AccountPreview} from '@/lib/account-draft';
 // 额度: the API accounts a person registered, each as a dial.
 //
 // **One dial is one account, and the account is on one machine.** The
@@ -30,7 +30,7 @@ import type {DiscoveredSubscription} from "@/hooks/use-subscription-discovery";
 // Registration happens here too, and the form says the two things a
 // person cannot guess: the key stays on this machine, and the two
 // vendors' usage is an **admin** key's to read.
-import { useContext, useEffect, useRef, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useMemo, useState, type ReactNode } from "react";
 
 import {
   fetchQuotaBoard,
@@ -435,6 +435,41 @@ type Row = {
    */
   age_ms: number | null;
 };
+
+function accountRow(a:AccountRing):Row { return {
+      id: a.reading.account,
+      name: a.reading.name,
+      kind: a.kind,
+      provider: a.reading.provider,
+      // **来源 is where the reading came from.** A subscription is read
+      // through a login on its home machine, so it names that machine —
+      // the same answer the probed row gives, which is what lets one
+      // replace the other. A billed account's reading comes from a key
+      // somebody filled in, which is 「khor 登记」 and not a machine.
+      from: a.kind === "sub" ? a.home_name : "",
+      plan: a.reading.plan,
+      account: a,
+      windows: a.reading.windows,
+      credits: a.reading.credits,
+      fill: a.reading.fill,
+      // The node answers 0 for a reading this machine took itself.
+      //
+      // ⚠️ **A subscription read here is the exception, because it is
+      // replacing a row that already told the truth.** The probed row
+      // shows its reading's real age (`Quota::as_of`), and that reading
+      // comes out of a machine-wide cache up to five minutes deep — so
+      // a registered row claiming 「刚刚」 would be a step backwards on
+      // the one row a person can compare against yesterday. Its own
+      // `at_ms` is that same age, carried by the node.
+      //
+      // **A billed account read here has the same cache and is left
+      // alone**: nothing on that row has ever said otherwise, and
+      // changing it is a ruling about the age axis, not about
+      // subscriptions.
+      age_ms:
+        a.mine && a.kind === "sub" ? Date.now() - a.reading.at_ms : a.mine ? null : a.age_ms,
+
+}; }
 
 /** The same account identity in its list row and opened detail header. */
 function accountIdentity(row:Row,devices:readonly DeviceRow[]){
@@ -989,6 +1024,16 @@ const GROUP_DEFAULT = "from:";
  */
 const GROUP_KEY = "khor.quota.group.v2";
 
+function accountSideRow(account:AccountRing,devices:readonly DeviceRow[]):SideRow {
+  const r=accountRow(account),win=rowWindow({windows:r.windows,fill:r.fill,resets_at:account.reading.resets_at});
+  const pct=win?Math.round((1-win.left)*100):null,wallet=pct===null&&!account.reading.trouble?walletWord(r):null;
+  return {id:r.id,group:'',pinned:account.pinned,...accountIdentity(r,devices),title:r.name,name:r.name,
+    sub:<span className="flex min-w-0 items-center gap-in"><span className="truncate">{subLine(r)}</span>{win?.resets_at!=null&&<Resets at={win.resets_at}/>}</span>,
+    corners:{top:account.reading.trouble?<span data-quota-state>{gui.day_unreachable}</span>:pct!==null?<span data-quota-pct={pct} data-corner-keep className={cn("inline-block w-[4.6em] flex-none text-right",pct>=100?"font-title text-strain":"text-foreground")}>{`${pct}%`}</span>:wallet?<span data-quota-balance data-corner-keep className="text-foreground">{wallet}</span>:undefined,
+      bottom:r.age_ms===null?undefined:<span data-quota-age-cell className="inline-block min-w-[4.6em] text-right">{agoOf(r.age_ms)}</span>},
+    find:`${r.name} ${subLine(r)}`,menu:[]};
+}
+
 function storedGroup(): string {
   try {
     const raw = window.localStorage.getItem(GROUP_KEY);
@@ -1087,6 +1132,9 @@ export function QuotaLanding({
   // The action keeps its plain name even when it opens a dialog.
   const quotaActions = [{ key: "register", label: gui.agent_account_add, onSelect: () => {setModelAccount(undefined);setRegistering(true);} }];
   const [registering, setRegistering] = useState(false);
+  const [preview,setPreview]=useState<AccountPreview|null>(null),[previewing,setPreviewing]=useState(false);
+  const showAccountPreview=useCallback((value:AccountPreview|null)=>{setPreview(value);if(!value)setPreviewing(false);else if(value.status==='loading')setPreviewing(true);},[]);
+  const closeRegistration=(open:boolean)=>{setRegistering(open);if(!open){setPreview(null);setPreviewing(false);}};
   const [modelAccount, setModelAccount] = useState<KhorAgentAccount | undefined>();
   /** Rows whose last pin attempt did not take — the same shape `App`
       keeps for the machine list, and for its reason: what failed
@@ -1129,50 +1177,9 @@ export function QuotaLanding({
     };
   }, [hidden]);
 
-  // **Every row is a registration** (docs/SHELL.md 第七轮 第 3 条,
-  // 2026-09-22:「这些自动读取的一视同仁. 只是自动初始化了, 但一切操作与
-  // 别的list无异」). ⚠️ 墓碑: a probed row (`SUB_ID`, 「sub:local」) stood
-  // here for this machine's Claude Code login — no menu, because nothing
-  // had been registered — and stood down when a registered subscription
-  // was homed here. The node now registers that login itself the first
-  // time it reads the board (`Node::adopt_subscriptions`), once: a row a
-  // person deleted stays deleted, which a probe drawn from the login
-  // could never do.
-  const rows: Row[] = [
-    ...(board ?? []).map((a) => ({
-      id: a.reading.account,
-      name: a.reading.name,
-      kind: a.kind,
-      provider: a.reading.provider,
-      // **来源 is where the reading came from.** A subscription is read
-      // through a login on its home machine, so it names that machine —
-      // the same answer the probed row gives, which is what lets one
-      // replace the other. A billed account's reading comes from a key
-      // somebody filled in, which is 「khor 登记」 and not a machine.
-      from: a.kind === "sub" ? a.home_name : "",
-      plan: a.reading.plan,
-      account: a,
-      windows: a.reading.windows,
-      credits: a.reading.credits,
-      fill: a.reading.fill,
-      // The node answers 0 for a reading this machine took itself.
-      //
-      // ⚠️ **A subscription read here is the exception, because it is
-      // replacing a row that already told the truth.** The probed row
-      // shows its reading's real age (`Quota::as_of`), and that reading
-      // comes out of a machine-wide cache up to five minutes deep — so
-      // a registered row claiming 「刚刚」 would be a step backwards on
-      // the one row a person can compare against yesterday. Its own
-      // `at_ms` is that same age, carried by the node.
-      //
-      // **A billed account read here has the same cache and is left
-      // alone**: nothing on that row has ever said otherwise, and
-      // changing it is a ruling about the age axis, not about
-      // subscriptions.
-      age_ms:
-        a.mine && a.kind === "sub" ? Date.now() - a.reading.at_ms : a.mine ? null : a.age_ms,
-    })),
-  ];
+  // The board contains admitted accounts only. Discovery and temporary
+  // registration live in the import page until the explicit batch is applied.
+  const rows: Row[] = (board??[]).map(accountRow);
   // The seat's landing (`landOn`): the first account of that provider,
   // opened once the board has answered, only while nothing is picked —
   // in the 附栏 whatever is picked: the seat lands on the account this
@@ -1219,7 +1226,7 @@ export function QuotaLanding({
   // **The pick follows what is on screen.** A row filtered away must
   // not keep the detail: the pane would be showing an account the list
   // no longer offers, with no row lit to say which one it is.
-  const current = grouped.find((r) => r.id === picked) ?? grouped[0] ?? null;
+  const current = registering&&!modelAccount?(preview?.ring?accountRow(preview.ring):null):grouped.find((r) => r.id === picked) ?? grouped[0] ?? null;
 
   // **A detail screen with nothing to show is a dead end**: narrowing
   // the list can take the picked row away (search, a tick), and the
@@ -1363,107 +1370,14 @@ export function QuotaLanding({
   // filtered list.
   const groupOf = (r: Row): string =>
     r.account?.pinned ? "pin" : groupBy === GROUP_NONE ? "" : `${groupBy}${answersOf(r)[groupBy] ?? ""}`;
-  const side: SideRow[] = grouped.map((r) => {
-    const on = current?.id === r.id;
-    const win = rowWindow({ windows: r.windows, fill: r.fill, resets_at: r.account?.reading.resets_at ?? null });
-    const trouble = r.account?.reading.trouble ?? null;
-    // **The window the row speaks for is the fullest** (`rowWindow`: the
-    // one that stops the work first), and the gauge, the number and the
-    // reset are all its — one reading, said three ways.
-    const pct = win ? Math.round((1 - win.left) * 100) : null;
-    const over = pct !== null && pct >= 100;
-    const wallet = pct === null && !trouble ? walletWord(r) : null;
-    return {
-      id: r.id,
-      group: groupOf(r),
-      pinned: !!r.account?.pinned,
-      // **The base is the machine the account lives on, the mark the
-      // provider** (UX-32, the owner 2026-10-06): the one assembly every
-      // row wears. A home this face has no row for draws the blank.
-      ...accountIdentity(r,devices),
-      // **The title is somebody's own word** (「标题是用户可以自己起的」):
-      // it renames the session row's way — double-click, type, Enter.
-      title: (
-        <span data-quota-name className="block min-w-0">
-          <EditableName
-            kind="account"
-            id={r.id}
-            title={r.name}
-            className="block"
-            inputClassName="w-full text-body"
-            nested
-          />
-        </span>
-      ),
-      name: r.name,
-      // **UX-53** (the owner 2026-10-08): left-bottom ↻ and how long until
-      // that window starts again — 「↻ 3 天 4 小时」, the account page's own
-      // spelling; the words stay for a reader (`Resets`).
-      // ⚠️ 墓碑: 「3 天 4 小时后重置」 in words (UX-48 → WORDS-1008).
-      sub: win && win.resets_at !== null ? <Resets at={win.resets_at} mark={{ "data-quota-sub-line": "" }} /> : undefined,
-      // ⚠️ 墓碑 (UX-32 → UX-53 → 2026-10-12): the dial that stood left of
-      // the rightmost column is gone. A list row is not a card; the
-      // percentage in the top-right corner already carries the reading,
-      // and a gauge beside it was the same fact twice at different sizes.
-      trailing: undefined,
-      corners: {
-        // **Top-right only the percentage** (「右上干脆只写百分比」), kept
-        // whole and **as wide as the age's floor under it** (4.6em, 「59 分钟前」),
-        // so every row's gauge stands at one x whether or not it has an
-        // age to say (ux-q3: at 5ch a row read here, with no age, put its
-        // gauge 26 px right of a peer's — `check-face` quota a); over the
-        // limit, the strain ink in the over weight — no red (the lead,
-        // 2026-10-08). A wallet says its balance; a trouble its word.
-        top: trouble ? (
-          <span data-quota-state>{gui.day_unreachable}</span>
-        ) : pct !== null ? (
-          <span
-            data-quota-pct={pct}
-            data-corner-keep
-            // A width, not a `min-w`: the corner gives its children
-            // `min-w-0` (`[&>*]:min-w-0`, so a branch can be cut), which
-            // overrode the floor this had — 5ch then — and left the share
-            // 24 px wide (ux-q3).
-            className={cn("inline-block w-[4.6em] flex-none text-right", over ? "font-title text-strain" : "text-foreground")}
-          >
-            {`${pct}%`}
-          </span>
-        ) : wallet ? (
-          <span data-quota-balance data-corner-keep className="text-foreground">
-            {wallet}
-          </span>
-        ) : undefined,
-        // **Right-bottom: how long ago it was read** (WORDS-1008, 「3 分钟
-        // 前」), at least 「59 分钟前」 wide for the same one x. A reading
-        // this machine takes as it is shown has no age to say.
-        bottom:
-          r.age_ms === null ? undefined : (
-            <span data-quota-age-cell className="inline-block min-w-[4.6em] text-right">
-              {agoOf(r.age_ms)}
-            </span>
-          ),
-      },
-      find: `${r.name} ${subLine(r)}`,
-      selected: on,
-      menu: actionsFor(r),
-      onOpen: () => {
-        setPicked(r.id);
-        onOpen?.();
-      },
-      openData: {
-        "data-quota-row": r.id,
-        "data-on": on,
-        "data-provider": r.provider,
-        "data-quota-kind": r.kind,
-        "data-quota-from": r.from || "khor",
-        "data-quota-pinned": r.account ? r.account.pinned : undefined,
-        "data-pinned": r.account ? r.account.pinned : undefined,
-        "data-trouble": r.account?.reading.trouble ?? undefined,
-      },
-    };
-  });
-  const list = registering ? <RegisterDialog inline account={modelAccount} accounts={board??[]} devices={devices} open onOpenChange={setRegistering}
-    onRegistered={id=>{setPicked(id);void fetchQuotaBoard().then(setBoard).catch(()=>{});}}/> : (
+  const side:SideRow[]=grouped.map(r=>({
+    ...accountSideRow(r.account!,devices),group:groupOf(r),selected:current?.id===r.id,
+    title:<span data-quota-name className="block min-w-0"><EditableName kind="account" id={r.id} title={r.name} className="block" inputClassName="w-full text-body" nested/></span>,
+    menu:actionsFor(r),onOpen:()=>{setPicked(r.id);onOpen?.();},
+    openData:{'data-quota-row':r.id,'data-on':current?.id===r.id,'data-provider':r.provider,'data-quota-kind':r.kind,'data-quota-from':r.from||'khor','data-quota-pinned':r.account?.pinned,'data-pinned':r.account?.pinned,'data-trouble':r.account?.reading.trouble??undefined},
+  }));
+  const list = registering ? <RegisterDialog inline account={modelAccount} accounts={board??[]} devices={devices} open onOpenChange={closeRegistration} presentAccount={ring=>accountSideRow(ring,devices)} onPreview={showAccountPreview}
+    onRegistered={(id,fresh)=>{setPicked(id);if(fresh)setBoard(fresh);else void fetchQuotaBoard().then(setBoard).catch(()=>{});}}/> : (
     <SideList
       rows={side}
       // Not read yet: the list's skeleton under its own title row.
@@ -1531,7 +1445,7 @@ export function QuotaLanding({
   // hopping between two subscriptions re-asks; the node's own cache
   // makes the second ask a directory walk (`Meters::tally`).
   useEffect(() => {
-    if (!isSubRow) return;
+    if (!isSubRow||!current?.account?.mine) return;
     let live = true;
     fetchUsage()
       .then((u) => live && setUsage(u))
@@ -1634,7 +1548,7 @@ export function QuotaLanding({
           nothing while the answer is out and a sentence when there is
           none, so the seam below never becomes an empty chart. */}
       {(() => {
-        const u = fromUsage(usage, current.provider);
+        const u = fromUsage(current.account?.mine?usage:null, current.provider);
         return <UsageHalf rows={u.rows} why={u.why} today={u.today} cacheKnown={u.cacheKnown} source="transcript" board={boardModels} />;
       })()}
     </DetailFrame>
@@ -1769,6 +1683,9 @@ export function QuotaLanding({
       </EmptyState>
     );
 
+  const previewBody=preview?.status==='loading'?<RegionState state="loading-never"/>:preview?.status==='error'?<RegionState state="error" message={preview.error}/>:preview?<>{detail}{subDetail}</>:<EmptyState>{gui.account_preview_choose}</EmptyState>;
+  const previewReading=<ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="h-full min-h-0">{subtitle}{previewBody}</ScrollArea>;
+  const previewIdentity={face:{machine:devices.find(device=>device.id===preview?.home)?.face??null},mark:providerKind(preview?.provider??'')};
   return (
     <section data-quota-landing aria-label={gui.accounts_tab} className="flex h-full min-h-0 min-w-0 flex-col">
       {/* ⚠️ 墓碑 (2026-09-27): a red strip (`data-quota-error`) stood
@@ -1777,7 +1694,20 @@ export function QuotaLanding({
           R0's caption says so (`caption` below); with none it is the
           error state in the board (`empty`). Never a banner
           (components/RegionState). */}
-      {registering&&narrow?<ListPane mark="data-quota-pane" name={gui.accounts_register} pane={null} narrow seat="side" head={null}>{list}</ListPane>:rows.length === 0 && (board === null || !narrow) ? (
+      {registering&&!modelAccount?(narrow?<>
+        <div className={previewing?"hidden":"flex min-h-0 flex-1"} inert={previewing||undefined} aria-hidden={previewing||undefined}>
+          <ListPane mark="data-quota-pane" name={gui.account_import_title} pane={null} narrow seat="side" head={null}>{list}</ListPane>
+        </div>
+        {previewing&&<div data-account-preview className="flex min-h-0 flex-1 flex-col">
+          <NarrowHead>{seated=><header data-detail-header className={seated?"flex min-w-0 flex-1 items-center gap-row self-stretch":"flex min-h-ctl-lg items-center gap-row px-group py-in"}>
+            <GlassCircle size="head" data-back aria-label={gui.back} onClick={()=>setPreviewing(false)}><IconBack/></GlassCircle>
+            <FaceMark {...previewIdentity} size="head"/><div className="min-w-0 flex-1"><HeaderTitle>{preview?.name}</HeaderTitle>{current&&<p className="truncate text-callout text-muted-foreground"><ReadCaption row={current}/></p>}</div>
+          </header>}</NarrowHead>{previewReading}
+        </div>}
+      </>:<div className="flex min-h-0 flex-1 flex-col">
+        <ListPane mark="data-quota-pane" name={gui.account_import_title} pane={pane} narrow={false} seat="side" head={null} seam={{'data-list-seam':''}}>{list}</ListPane>
+        <Region kind="detail" title={preview?.name??gui.account_import_title} capped><div data-account-preview className="h-full min-h-0">{previewReading}</div></Region>
+      </div>):registering&&narrow?<ListPane mark="data-quota-pane" name={gui.accounts_edit} pane={null} narrow seat="side" head={null}>{list}</ListPane>:rows.length === 0 && (board === null || !narrow) ? (
         // Never read (the skeleton, or the refusal and 重试), or read and
         // empty on the wide face. **The list column and its bar stay**
         // (2026-10-01): the empty state has no button any more, so the
@@ -1992,24 +1922,19 @@ function ReadCaption({ row }: { row: Row }) {
 
 /** The existing sidebar owns scrolling and task actions. Machine/provider
  * become immutable after connection; both capabilities keep the exact ID. */
-export function RegisterDialog({devices,accounts=[],open,onOpenChange,onRegistered,inline=false,account}:{
-  inline?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onRegistered:(id:string)=>void;
-  devices:DeviceRow[];accounts?:AccountRing[];account?:KhorAgentAccount;
+export function RegisterDialog({devices,accounts=[],open,onOpenChange,onRegistered,inline=false,account,presentAccount,onPreview}:{
+  inline?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onRegistered:(id:string,board?:AccountRing[])=>void;
+  devices:DeviceRow[];accounts?:AccountRing[];account?:KhorAgentAccount;presentAccount?:(account:AccountRing)=>SideRow;onPreview?:(preview:AccountPreview|null)=>void;
 }){
  const machines=devices.filter(device=>device.hosts&&!device.sponsor);
  const defaultHome=machines.find(device=>device.me)?.id??machines[0]?.id??'';
- const [mode,setMode]=useState<'discover'|'setup'>(account||!inline?'setup':'discover');
- const [filterHome,setFilterHome]=useState<string|null>(null);
- const [discoveryQuery,setDiscoveryQuery]=useState('');
- const [home,setHome]=useState(account?.home??defaultHome),[setupAccount,setSetupAccount]=useState(account);
- const [locked,setLocked]=useState(!!account);
- const [subscription,setSubscription]=useState<DiscoveredSubscription|undefined>();
- useEffect(()=>{if(!locked&&!home&&mode==='setup')setHome(defaultHome);},[defaultHome,locked,home,mode]);
- const back=()=>{if(account||!inline)onOpenChange(false);else{setMode('discover');setLocked(false);setSetupAccount(undefined);setSubscription(undefined);}};
- if(inline&&mode==='discover')return <SubscriptionDiscovery devices={devices} accounts={accounts} machine={filterHome??defaultHome} onMachineChange={setFilterHome} query={discoveryQuery} onQueryChange={setDiscoveryQuery}
-  onBack={()=>onOpenChange(false)} onManual={()=>{setHome(filterHome||defaultHome);setSetupAccount(undefined);setLocked(false);setMode('setup');}}
-  onSelect={async row=>{const view=row.account?await khorAgent('read'):null,found=view?.accounts.find(account=>account.id===row.account);setSetupAccount(found);setSubscription(row);setHome(row.device.id);setLocked(true);setMode('setup');}}/>;
- const content=<PiAccountForm key={setupAccount?.id??(subscription?`${subscription.device.id}/${subscription.provider}`:'new')} account={setupAccount} subscription={subscription} home={home} hideHome allowUsage onSourceLockChange={setLocked} onConnected={()=>setLocked(true)}
+ const [filterHome,setFilterHome]=useState<string|null>(null),[discoveryQuery,setDiscoveryQuery]=useState('');
+ const [home,setHome]=useState(account?.home??defaultHome),[locked,setLocked]=useState(!!account);
+ useEffect(()=>{if(!locked&&!home)setHome(defaultHome);},[defaultHome,locked,home]);
+ const back=()=>onOpenChange(false);
+ if(inline&&!account)return <SubscriptionDiscovery devices={devices} accounts={accounts} machine={filterHome??defaultHome} onMachineChange={setFilterHome} query={discoveryQuery} onQueryChange={setDiscoveryQuery}
+  onBack={back} presentAccount={presentAccount??(row=>accountSideRow(row,devices))} onPreview={onPreview??(()=>{})} onImported={onRegistered}/>;
+ const content=<PiAccountForm key={account?.id??'new'} account={account} home={home} hideHome allowUsage onSourceLockChange={setLocked} onConnected={()=>setLocked(true)}
    onCancel={back} onDone={(_view,id)=>{onOpenChange(false);onRegistered(id);}}/>;
  const header=(busy=false)=><SideSeat><div data-quota-register-header className={`${HEAD_IN_ROW} py-in`}>
    <GlassCircle aria-label={gui.back} disabled={busy} onClick={back}><IconBack/></GlassCircle>

@@ -20,6 +20,10 @@ try{
  assert.equal((await read('devices',{},'GET')).status,405);assert.equal(calls,before,'No refused command reaches the desktop service');
  assert.deepEqual((await read('khor_agent',{action:'read',payload:{ignored:true}})).value.body,{action:'read'});
  assert.equal((await read('load',{machine:'',top:200,by:'cpu',desc:true})).value.body.top,200);
+ const preview={machine:'local-fixture',provider:'newapi',name:'Draft',kind:'bill',key:'fixture-query'};
+ const previewBefore=calls;await read('preview_account',preview);await read('preview_account',preview);assert.equal(calls,previewBefore+2,'temporary query previews are not cached');
+ assert.equal((await read('preview_account',{...preview,key:12})).status,400);
+ assert.equal((await read('subscription_candidates',{machine:'local-fixture'})).status,200);
  fail=true;const failed=await read('usage');assert.equal(failed.status,503);assert(!JSON.stringify(failed).includes('PRIVATE-UPSTREAM-DETAIL'),'Backend refusals do not leak private transport details');
  assert.throws(()=>localReadSource({origin:'http://example.com',token:'unused'}),/loopback/);
  console.log('Local Lab reads: allowlist, credential boundary, coalescing, cache and failures pass');

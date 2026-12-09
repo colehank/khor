@@ -5,7 +5,7 @@ import {chromium} from 'playwright-core';
 assert(process.env.CHECK_OUT);await fs.mkdir(process.env.CHECK_OUT,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:true}),results=[];
 const measure=page=>page.evaluate(()=>{
- const selectors={back:'[data-quota-register-header] [data-glass-circle]',home:'[data-account-home]',input:'[data-account-name]',combo:'[data-pi-account-form] [role=combobox]',popup:'[data-account-auth]',navigation:'[data-float-nav] .lg-tab-bar-glass,[data-landing-strip] .lg-tab-bar-glass'};
+ const selectors={back:'[data-quota-register-header] [data-glass-circle]',home:'[data-subscription-home]',input:'[data-account-name]',combo:'[data-pi-account-form] [role=combobox]',popup:'[data-account-auth]',navigation:'[data-float-nav] .lg-tab-bar-glass,[data-landing-strip] .lg-tab-bar-glass'};
  return Object.fromEntries(Object.entries(selectors).map(([name,selector])=>{
   const field=[...document.querySelectorAll(selector)].find(node=>node.getBoundingClientRect().width),node=field.closest('.lg-input')??field,style=getComputedStyle(node);
   return [name,{background:style.backgroundColor,filter:style.backdropFilter||style.webkitBackdropFilter,within:node.hasAttribute('data-within'),rim:node.hasAttribute('data-rim'),outline:style.outlineStyle}];
@@ -15,7 +15,7 @@ try{for(const width of (process.env.FIELD_WIDTHS??'390,1200').split(',').map(Num
  const page=await browser.newPage({viewport:{width,height:850},isMobile:width<600,hasTouch:width<600,colorScheme:theme}),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  const result={width,theme};
  try{
-  await page.goto('http://127.0.0.1:25000/?scene=quota&data=fixture');await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-subscription-manual]').click();
+  await page.goto('http://127.0.0.1:25000/?scene=quota&data=fixture');await page.locator('[data-pane-new]:visible').first().click();
   const combo=page.locator('[data-pi-account-form]').getByRole('combobox').first();await combo.fill('anthropic');await page.locator('[data-choice-option="anthropic"]').click();await page.locator('.lg-combobox-card').waitFor({state:'hidden'});await page.mouse.move(width-1,400);await combo.blur();
   result.normal=await measure(page);
   // An unknown media feature makes the whole negated condition unknown, not true.

@@ -2769,6 +2769,16 @@ journal-why-no-public = "本机不知道自己的公网地址（没有中继提�
 journal-why-punched = "打洞 {0} 轮，对方的候选地址都没有回应"
 
 [gui]
+account-import-title = "导入账户"
+account-draft-group = "本次登记"
+account-detected-group = "已识别订阅"
+account-draft-status = "待导入"
+account-draft-note = "登记仅暂存，点“导入”后保存账户"
+account-draft-update = "更新登记"
+account-draft-edit = "编辑登记"
+account-partial = "部分已导入，待完成"
+account-preview-choose = "选择账户预览额度"
+
 subscriptions-detected = "已识别 {0} 个订阅"
 subscriptions-refresh = "重新识别订阅"
 subscriptions-added = "已添加"

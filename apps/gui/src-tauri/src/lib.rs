@@ -556,6 +556,20 @@ async fn import_subscription(machine: String, provider: String) -> Result<String
     khor_gui_core::subscriptions::import(&Node::root_from_env(), &machine, &provider).await
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn preview_account(
+    machine: String,
+    provider: String,
+    name: String,
+    kind: String,
+    base_url: Option<String>,
+    key: Option<String>,
+) -> Result<khor_gui_core::AccountRing, String> {
+    khor_gui_core::subscriptions::preview(
+        &Node::root_from_env(), &machine, provider, name, kind, base_url, key,
+    ).await
+}
+
 /// Its arguments are named as the face and the bridge name them
 /// (`snake_case`): tauri reads a command's arguments as camelCase unless
 /// told otherwise, and this one's multi-word argument then never arrived.
@@ -6180,6 +6194,7 @@ pub fn run() {
             quota_board,
             subscription_candidates,
             import_subscription,
+            preview_account,
             register_account,
             pin_account,
             rename_account,

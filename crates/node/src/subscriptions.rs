@@ -1,5 +1,5 @@
 //! Discover logins on their own machine, then register only the selected one.
-//! Neither discovery nor import transports a credential or calls a usage API.
+//! Discovery/import carry no credentials. Explicit previews read without registering.
 
 use khor_catalog::msg;
 use khor_sync::accounts::{Account, AccountKind, Provider};
@@ -10,10 +10,37 @@ use crate::{Node, accounts::sub_reader};
 // One resident can receive imports from several screens at once.
 static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Action {
     Discover,
-    Import { provider: String },
+    Import {
+        provider: String,
+    },
+    Preview {
+        provider: String,
+        name: String,
+        kind: String,
+        base_url: Option<String>,
+        key: Option<String>,
+    },
+}
+
+// Preview requests can contain a query credential; it must never enter diagnostics.
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Discover => f.write_str("Discover"),
+            Self::Import { provider } => f
+                .debug_struct("Import")
+                .field("provider", provider)
+                .finish(),
+            Self::Preview { provider, kind, .. } => f
+                .debug_struct("Preview")
+                .field("provider", provider)
+                .field("kind", kind)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +59,9 @@ pub enum Answer {
     Imported {
         #[serde(with = "account_map")]
         account: Account,
+    },
+    Previewed {
+        reading: Box<khor_core::AccountReading>,
     },
 }
 
@@ -73,6 +103,51 @@ impl Node {
             })
         };
         match action {
+            Action::Preview {
+                provider,
+                name,
+                kind,
+                base_url,
+                key,
+            } => {
+                let parsed =
+                    Provider::parse(&provider).ok_or_else(|| msg::no_such_provider(&provider))?;
+                let kind = AccountKind::parse(&kind).ok_or_else(|| msg::no_such_kind(&kind))?;
+                if kind.is_sub() {
+                    let reader =
+                        sub_reader(&parsed).ok_or_else(|| msg::no_such_provider(&provider))?;
+                    if !logged_in(reader) {
+                        return Err(msg::account_sub_no_login(reader.vendor, reader.command));
+                    }
+                    if key.is_some() {
+                        return Err(msg::agent_arguments().into());
+                    }
+                }
+                let account = Account {
+                    id: "account-preview".into(),
+                    name,
+                    provider: parsed,
+                    base_url,
+                    budget: None,
+                    unit: None,
+                    home: self.device_str().into(),
+                    pinned: false,
+                    kind,
+                    inference: None,
+                };
+                // The request already runs in subscriptions_local's blocking seat.
+                // The existing runtime drives IO; no registration/key is written.
+                let reading = tokio::runtime::Handle::try_current()
+                    .map_err(|e| e.to_string())?
+                    .block_on(crate::accounts::preview_reading(
+                        &account,
+                        key.as_deref(),
+                        crate::live::now_ms(),
+                    ));
+                Ok(Answer::Previewed {
+                    reading: Box::new(reading),
+                })
+            }
             Action::Discover => Ok(Answer::Candidates {
                 candidates: crate::quota::providers()
                     .into_iter()
@@ -152,6 +227,48 @@ mod tests {
             Answer::Imported { account } => account,
             _ => panic!("expected imported account"),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn draft_preview_does_not_commit_or_publish_a_key() {
+        let root = TempTree::fresh("account-preview");
+        let path = root.path().to_path_buf();
+        let n = Node::open(&path).unwrap();
+        let action = Action::Preview {
+            provider: "newapi".into(),
+            name: "Pending gateway".into(),
+            kind: "bill".into(),
+            base_url: Some("https://example.invalid".into()),
+            key: None,
+        };
+        let answer = tokio::task::spawn_blocking(move || {
+            n.subscriptions_with_login(action, |_| {
+                panic!("an API preview does not inspect native logins")
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let Answer::Previewed { reading } = answer else {
+            panic!("preview reply")
+        };
+        assert_eq!(reading.name, "Pending gateway");
+        assert_eq!(reading.trouble.as_deref(), Some("usage-not-configured"));
+        assert!(Node::open(&path).unwrap().accounts().unwrap().is_empty());
+        assert!(!path.join(".khor/keys").exists());
+        let secret = Action::Preview {
+            provider: "newapi".into(),
+            name: String::new(),
+            kind: "bill".into(),
+            base_url: None,
+            key: Some("never-in-diagnostics".into()),
+        };
+        assert!(!format!("{secret:?}").contains("never-in-diagnostics"));
+        let frame = crate::proto::encode(&Answer::Previewed { reading }).unwrap();
+        assert!(matches!(
+            crate::proto::decode::<Answer>(&frame).unwrap(),
+            Answer::Previewed { .. }
+        ));
     }
 
     #[test]

@@ -1809,6 +1809,16 @@ journal-why-no-public = "this machine does not know its public address (no relay
 journal-why-punched = "{0} round(s) of hole punching, none of its candidates answered"
 
 [gui]
+account-import-title = "Import accounts"
+account-draft-group = "Registered this time"
+account-detected-group = "Detected subscriptions"
+account-draft-status = "Pending import"
+account-draft-note = "Registration is temporary. Import saves the selected accounts."
+account-draft-update = "Update registration"
+account-draft-edit = "Edit registration"
+account-partial = "Partially imported"
+account-preview-choose = "Select an account to preview usage"
+
 subscriptions-detected = "Detected {0} subscriptions"
 subscriptions-refresh = "Discover subscriptions again"
 subscriptions-added = "Added"

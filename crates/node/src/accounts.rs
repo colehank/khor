@@ -1010,6 +1010,26 @@ fn subscription_reading(
     }
 }
 
+/// A preview uses the same parsers as a saved account, without committing
+/// metadata, credentials or an account reading. Subscription cache discipline
+/// remains owned by its provider. Callers never receive a query credential.
+pub(crate) async fn preview_reading(
+    account: &Account,
+    key: Option<&str>,
+    now: i64,
+) -> AccountReading {
+    if account.kind.is_sub() {
+        return read_subscription(account, now).await;
+    }
+    let Some(key) = key.filter(|key| !key.trim().is_empty()) else {
+        return bare(account, Some("usage-not-configured"), now);
+    };
+    match fetch(account, key, now).await {
+        Ok(reading) => reading,
+        Err(why) => bare(account, Some(why), now),
+    }
+}
+
 /// Why a subscription has no numbers, in the account board's words.
 ///
 /// **`Cooling`'s minutes do not survive**, and that is a real loss said
@@ -1084,7 +1104,6 @@ async fn fetch(account: &Account, key: &str, now: i64) -> Result<AccountReading,
         Provider::Newapi => fetch_newapi(account, key, now).await,
         Provider::Claude => fetch_claude(account, key, now).await,
         Provider::Openai => fetch_openai(account, key, now).await,
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         Provider::Deepseek => {
             let j = get_json(
                 client()
@@ -1095,7 +1114,6 @@ async fn fetch(account: &Account, key: &str, now: i64) -> Result<AccountReading,
             .map_err(|_| trouble::UNREACHABLE)?;
             read_deepseek(account, &j, now)
         }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         Provider::Moonshot => {
             let j = get_json(
                 client()
@@ -1106,7 +1124,6 @@ async fn fetch(account: &Account, key: &str, now: i64) -> Result<AccountReading,
             .map_err(|_| trouble::UNREACHABLE)?;
             read_moonshot(account, &j, now, "USD")
         }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         Provider::MoonshotCn => {
             let j = get_json(
                 client()
@@ -1130,10 +1147,6 @@ async fn fetch(account: &Account, key: &str, now: i64) -> Result<AccountReading,
         // A subscription only: registration refuses a billed one, so
         // this is a doc written by hand or by a newer khor.
         Provider::Codex | Provider::Other(_) => Err(trouble::UNKNOWN_PROVIDER),
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        Provider::Deepseek | Provider::Moonshot | Provider::MoonshotCn => {
-            Err(trouble::UNKNOWN_PROVIDER)
-        }
     }
 }
 
@@ -1154,7 +1167,6 @@ fn decimal(v: Option<&serde_json::Value>) -> Option<f64> {
 /// empty account shows USD at zero. No spend, so no fraction and no
 /// budget — there is nothing for a budget to be a fraction of.
 /// Endpoint and shape as `pi-usage` and `pi-deepseek-usage` read them.
-#[cfg(any(test, target_os = "ios", target_os = "android"))]
 fn read_deepseek(
     account: &Account,
     j: &serde_json::Value,
@@ -1189,7 +1201,6 @@ fn read_deepseek(
 /// the figure that gates requests (`cash_balance` alone can be
 /// negative on credit). The site decides the currency (.ai in USD, .cn
 /// in CNY), which is why the caller names it and not the answer.
-#[cfg(any(test, target_os = "ios", target_os = "android"))]
 fn read_moonshot(
     account: &Account,
     j: &serde_json::Value,

@@ -8246,6 +8246,10 @@ impl Node {
         };
         match (&action, &answer) {
             (
+                crate::subscriptions::Action::Preview { provider, .. },
+                crate::subscriptions::Answer::Previewed { reading },
+            ) if reading.home == home.hex() && reading.provider == *provider => {}
+            (
                 crate::subscriptions::Action::Discover,
                 crate::subscriptions::Answer::Candidates { .. },
             ) => {}

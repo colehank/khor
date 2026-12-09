@@ -791,6 +791,8 @@ export const fetchSubscriptionCandidates = (machine: string) =>
   call<import("./gen/bindings/SubscriptionCandidate").SubscriptionCandidate[]>("subscription_candidates", { machine });
 export const importSubscription = (machine: string, provider: string) =>
   call<string>("import_subscription", { machine, provider });
+export type AccountPreviewRequest={provider:string;name:string;kind:'sub'|'bill';base_url?:string|null;key?:string|null};
+export const previewAccount=(machine:string,request:AccountPreviewRequest)=>call<AccountRing>("preview_account",{machine,...request});
 /** 登记 an account **on this machine**: a key is written here and never
     leaves; the description replicates. `provider` is the word the form
     offers (newapi / claude / openai); the node refuses an unknown one

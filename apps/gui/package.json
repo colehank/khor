@@ -198,6 +198,8 @@
     "session-import": "node scripts/check-session-import.mjs",
     "session-import-ui": "node scripts/check-session-import-ui.mjs",
     "new-session-sidebar": "node scripts/check-new-session-sidebar.mjs",
+    "account-batch-ui": "node scripts/check-account-batch-ui.mjs",
+    "account-batch-flow": "node scripts/check-account-batch-flow.mjs",
     "quota-register-ui": "node scripts/check-quota-register-ui.mjs",
     "subscription-discovery-ui": "node scripts/check-subscription-discovery-ui.mjs",
     "machine-add-ui": "node scripts/check-machine-add-ui.mjs",

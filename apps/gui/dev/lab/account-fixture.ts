@@ -67,6 +67,11 @@ export function accountFixture(devices:DeviceRow[],quota:AccountRing[]){
   if(path==='subscription_candidates'){
    home(p.machine);return {answer:['claude','codex'].map(provider=>({provider,vendor:provider==='claude'?'Claude Code':'Codex',account:quota.find(row=>row.kind==='sub'&&row.reading.home===p.machine&&row.reading.provider===provider)?.reading.account??null}))};
   }
+  if(path==='preview_account'){
+   const device=home(p.machine),provider=String(p.provider),row=ring('account-preview',device,provider,String(p.name),p.kind==='sub');
+   if(p.kind!=='sub'&&!p.key){row.reading.trouble='usage-not-configured';row.reading.remaining=null;}
+   return {answer:row};
+  }
   if(path==='import_subscription'){
    const device=home(p.machine),provider=String(p.provider);if(!['claude','codex'].includes(provider))throw new FixtureRefusal('Lab: unsupported subscription');
    const existing=quota.find(row=>row.kind==='sub'&&row.reading.home===device.id&&row.reading.provider===provider);if(existing)return {answer:existing.reading.account};

@@ -428,6 +428,15 @@ pub fn answer(
             &arg("machine")?,
             &arg("provider")?,
         ))?),
+        "preview_account" => to_json(&rt.block_on(crate::subscriptions::preview(
+            root,
+            &arg("machine")?,
+            arg("provider")?,
+            arg("name")?,
+            arg("kind")?,
+            opt_str("base_url")?,
+            opt_str("key")?,
+        ))?),
         "register_account" => {
             // `budget` absent is "no budget"; present and not a number
             // is refused, the `restyle` rule (a malformed value quietly

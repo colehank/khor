@@ -112,6 +112,33 @@ async fn network_subscription_import() {
         remote.accounts().unwrap().is_empty(),
         "discovery must not auto-adopt"
     );
+    let Answer::Previewed { reading } = n
+        .subscriptions_on(
+            machine,
+            Action::Preview {
+                provider: "codex".into(),
+                name: "Codex preview".into(),
+                kind: "sub".into(),
+                base_url: None,
+                key: None,
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("preview reply")
+    };
+    assert_eq!(reading.home, machine);
+    assert_eq!(reading.provider, "codex");
+    assert_eq!(reading.windows.len(), 2);
+    assert!(
+        remote.accounts().unwrap().is_empty(),
+        "preview must not register on the source"
+    );
+    assert!(
+        n.accounts().unwrap().is_empty(),
+        "preview must not admit metadata on the viewer"
+    );
     let import = || Action::Import {
         provider: "codex".into(),
     };

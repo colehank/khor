@@ -16,8 +16,15 @@ export function localReadSource({origin,token,request=fetch}){
     const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>8192){reply(413,'查询内容过大');return;}chunks.push(Buffer.from(chunk));}
     let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');}catch{reply(400,'查询格式错误');return;}
     if(!body||typeof body!=='object'||Array.isArray(body)||path.search||!isLocalRead(command,body)){reply(403,'此入口只提供机器和额度的读取');return;}
-    const args=command==='load'?{machine:body.machine,top:body.top,by:body.by,desc:body.desc}:command==='khor_agent'?{action:'read'}:{};
+    const args=command==='preview_account'?{machine:body.machine,provider:body.provider,name:body.name,kind:body.kind,base_url:body.base_url??null,key:body.key??null}:command==='subscription_candidates'?{machine:body.machine}:command==='load'?{machine:body.machine,top:body.top,by:body.by,desc:body.desc}:command==='khor_agent'?{action:'read'}:{};
     if(command==='load'&&(typeof args.machine!=='string'||!Number.isInteger(args.top)||args.top<1||args.top>1000)){reply(400,'机器指标查询格式错误');return;}
+    if(['subscription_candidates','preview_account'].includes(command)){
+     if(typeof args.machine!=='string'||!args.machine.trim()){reply(400,'请选择机器');return;}
+     if(command==='preview_account'&&(!['sub','bill'].includes(args.kind)||typeof args.provider!=='string'||typeof args.name!=='string'||[args.base_url,args.key].some(value=>value!==null&&typeof value!=='string'))){reply(400,'查询内容格式错误');return;}
+     // Never put a temporary query key in a cache key or stored reading.
+     const response=await request(new URL('/api/'+command,address),{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(args),signal:AbortSignal.timeout(20000)});
+     if(!response.ok)throw new Error('local-read-refused');reply(200,await response.json());return;
+    }
     const key=command+JSON.stringify(args),held=cache.get(key);
     if(held&&Date.now()-held.at<ttl(command)){reply(200,held.value);return;}
     if(!pending.has(key)){
