@@ -145,7 +145,7 @@ try {
     `import React from 'react'; import {createRoot} from 'react-dom/client';
 import {CodeEditor} from '../src/components/CodeEditor.tsx';
 import {getDrawSelectionConfig} from '@codemirror/view';
-import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 window.__drawConfig=getDrawSelectionConfig;
 const C1={id:'7a921aa4c0ffee',author:'colehank',when_ms:Date.now()-3*86400000,subject:'save road'};
 const C2={id:'3f00d1e2b7',author:'net-d',when_ms:Date.now()-5*3600000,subject:'retry'};

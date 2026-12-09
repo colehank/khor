@@ -11,7 +11,7 @@ import {TooltipProvider} from '/src/components/ui/tooltip';
 import {followScrollEdge} from '/src/lib/scroll-edge';
 import {TabStrip} from '/src/browse/TabStrip';
 import {SessionFrame} from '/src/components/SessionFrame';
-import '/src/styles/tokens.css';import '/src/styles/app.css';
+import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 import '/src/styles/session-preferences.css';
 followScrollEdge();
 const device={id:'fixture',name:'fixture',shown:'Fixture Mac',me:true,face:null};

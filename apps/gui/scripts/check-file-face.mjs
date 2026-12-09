@@ -38,7 +38,7 @@ import {TooltipProvider} from '../src/components/ui/tooltip.tsx'; import {FilePr
 import {followVisualViewport} from '../src/lib/viewport.ts';
 import {ContentPosition} from '../src/views/SessionContent.tsx'; import {speakLang} from '../src/lang.ts';
 import {Profiler,useState} from 'react';
-import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 followVisualViewport();
 const root=createRoot(document.getElementById('root')), no=()=>{};
 const posture=()=>document.documentElement.toggleAttribute('data-narrow',matchMedia(NARROW_QUERY).matches); posture(); addEventListener('resize',posture);

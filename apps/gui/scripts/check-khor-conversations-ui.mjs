@@ -65,6 +65,7 @@ try {
    else if(cmd==='session_drafts')result=[...editors.values()];
    else if(cmd==='devices')result=devices;
    else if(cmd==='agents')result=[{name:'fixture-acp'}];
+   else if(cmd==='session_import'&&args.action.kind==='inventory')result={kind:'inventory',home:args.home,value:{runner:null,agents:[{id:'dsh',name:'DeepSeek Harness',program:'/fixture/bin/dsh',config:null,road:'builtin',said:null,capabilities:[],registry:null},...['claude','codex'].map(id=>({id,name:id,program:'/fixture/bin/'+id,config:null,road:'native-acp',said:null,capabilities:[],registry:null})),{id:'fixture-acp',name:'fixture-acp',program:'/fixture/bin/acp',config:null,road:'native-acp',said:null,capabilities:[],registry:null}]}};
    else if(cmd==='launch_presets')result=[];
    else if(cmd==='ls'){
     if(holdListing){holdListing=false;await new Promise(resolve=>{releaseListing=resolve;});}
@@ -122,12 +123,12 @@ try {
    await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
    results.push({engine:name,commandCompletion:true,transferProof,passed:true});await browser.close();browser=null;continue;
   }
-  const choose=async id=>{await page.locator('[data-new-session-launch] textarea').click();await page.locator(`[data-choice-option="${id}"]`).click();};
+  const choose=async id=>{await page.locator('[data-new-session-launch] :is(input,textarea)').click();await page.locator(`[data-choice-option="${id}"]`).click();};
   await choose('agent:dsh');
   const dshMark=page.locator('[data-new-session-launch][data-selected="agent:dsh"] [data-brand-mark="dsh"]');
   await dshMark.waitFor();const dshArtwork=await dshMark.innerHTML();
-  assert.equal(await page.locator('[data-new-session-launch] textarea').inputValue(),'DeepSeek Harness');
-  await choose('agent:fixture-acp');await page.locator('[data-acp-setup] > summary').click();await page.getByLabel('MCP servers',{exact:true}).fill('{');
+  assert.equal(await page.locator('[data-new-session-launch] :is(input,textarea)').inputValue(),'DeepSeek Harness');
+  await choose('agent:fixture-acp');await page.locator('[data-acp-setup] summary').click();await page.getByLabel('MCP servers',{exact:true}).fill('{');
   assert(await page.locator('[data-new-session-create]').isDisabled());
   await choose('khor');await page.locator('[data-new-khor-model] input').waitFor();
   const selectedKhorMark=page.locator('[data-new-session-launch][data-selected="khor"] [data-brand-mark="khor"]');
@@ -203,13 +204,13 @@ try {
   assert.equal(await page.locator('[data-new-session-machines]').getAttribute('data-machine'),'other-fixture');
   assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'C:\\projects\\b');
   assert.equal(await page.locator('[data-new-session-name]').inputValue(),'');
-  await page.locator('[data-new-session-launch] textarea').click();
+  await page.locator('[data-new-session-launch] :is(input,textarea)').click();
   assert.equal(await page.locator('[data-choice-option]').first().getAttribute('data-choice-option'),'term:codex');await page.keyboard.press('Escape');
   await pickMachine('phone');assert(await page.locator('[data-new-session-create]').isDisabled());
   assert.notEqual(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'tell');
   await page.locator('[data-new-session-unavailable]').waitFor();
   await pickMachine('fixture');assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'/changed/a');
-  assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-selected'),'agent:claude');
+  await page.locator('[data-new-session-launch][data-selected="agent:claude"]').waitFor();
   devices[0].name='fixture-renamed';await page.evaluate(()=>window.showNewWith());
   await page.locator('[data-new-session-machines][data-machine="fixture-renamed"]').waitFor();
   assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'/changed/a');
@@ -230,7 +231,7 @@ try {
    await page.setViewportSize(viewport);
    for(const theme of ['light','dark']) {
     await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
-    for(const sample of ['row','tab']) {
+    for(const sample of ['row','tab','broadcast']) {
      const glyph=page.locator(`[data-khor-mark-sample="${sample}"] [data-brand-mark="khor"]`);
      assert.equal(await glyph.count(),1,`${sample} must identify khor instead of the generic agent`);
      assert.equal(await glyph.innerHTML(),khorArtwork,`${sample} must share the new-session artwork`);
@@ -244,7 +245,7 @@ try {
      const color=await glyph.evaluate(svg=>getComputedStyle(svg).fill);
      assert(!['none','transparent','rgba(0, 0, 0, 0)'].includes(color),`${sample} must use the face's visible ink`);
     }
-    for(const sample of ['broadcast','transfer','borrow','shell','unknown','claude-row','claude-tab','codex-row','cursor-row']) {
+    for(const sample of ['transfer','borrow','shell','unknown','claude-row','claude-tab','codex-row','cursor-row']) {
      const face=page.locator(`[data-khor-mark-sample="${sample}"]`);
      assert.equal(await face.locator('[data-brand-mark="khor"]').count(),0,`${sample} must retain its own type mark`);
      const expected=await face.evaluate((_,tab)=>parseFloat(getComputedStyle(document.documentElement).getPropertyValue(tab?'--kind-mark-tab':'--kind-mark')),sample.endsWith('-tab'));

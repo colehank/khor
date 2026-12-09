@@ -25,7 +25,7 @@ writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=d
 writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
-import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';
+import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
 function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
@@ -386,7 +386,8 @@ try{
      const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
      assert.equal(await loading.evaluate(node=>getComputedStyle(node).position),'absolute');
      assert((await loading.boundingBox()).y>=(await page.locator('[data-band]').boundingBox()).y+(await page.locator('[data-band]').boundingBox()).height,'Loading feedback stays below the complete header');
-     assert.equal(await page.locator('[data-sticky-surface]').evaluate(node=>node.style.getPropertyValue('--sticky-fade-strength')),'1','An unloaded edge retains the header mask');
+     const edge=await view.evaluate(node=>parseFloat(getComputedStyle(node.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]')).height));
+     assert(edge>=(await page.locator('[data-band]').boundingBox()).height,'The SDK edge continues to cover the complete header while an unloaded page waits');
      assert.equal(await view.evaluate(node=>node.scrollHeight),height,'Loading feedback never adds a transcript row');
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Showing the loading indicator preserves the reading line');
      await page.screenshot({path:join(evidence,name+'-waiting.png')});
@@ -555,10 +556,10 @@ try{
     }
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=short');
     const scroll=page.locator('[data-chat-scroll]');await page.getByText('The latest answer.',{exact:true}).waitFor();await frame(page);
-    const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();return node.getBoundingClientRect().bottom-last.bottom;});
+    const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();const style=getComputedStyle(node);return node.getBoundingClientRect().bottom-parseFloat(style.paddingBottom)-last.bottom;});
     assert(shortGap<=32,'SHORT_TAIL_GAP: latest answer is '+shortGap+'px above the visible bottom');
     await page.evaluate(()=>window.__resize('60vh'));await frame(page);
-    const resizedGap=await scroll.evaluate(node=>node.getBoundingClientRect().bottom-node.querySelector('[data-history-key]').getBoundingClientRect().bottom);
+    const resizedGap=await scroll.evaluate(node=>node.getBoundingClientRect().bottom-parseFloat(getComputedStyle(node).paddingBottom)-node.querySelector('[data-history-key]').getBoundingClientRect().bottom);
     assert(resizedGap<=32,'Short answers follow the available viewport when it shrinks');
     await page.screenshot({path:join(evidence,name+'-short.png')});
     results.push(name+' short answers stay above the footer during viewport resize');

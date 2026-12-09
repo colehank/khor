@@ -44,6 +44,8 @@ export function installRecoveryTransport() {
     const admission = window.__attachmentLeases(cmd, args);
     if (admission.handled) return admission.value;
     if (cmd === 'chat_open') return true;
+    // This older host accepts the capability probe without enabling runtime input.
+    if (cmd === 'chat_control' && args.operation === 'input_capabilities') return null;
     if (cmd === 'chat_capture') return null;
     if (cmd === 'chat_wait' || cmd === 'chat_poll') return new Promise((resolve, reject) => wire.pending.push({resolve, reject, call, completed: false}));
     if (cmd === 'devices' || cmd === 'workspaces') return [];

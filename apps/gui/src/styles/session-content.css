@@ -138,11 +138,6 @@
 .mobile-page-identity .content-owner-identity{font-size:var(--text-body)}
 .mobile-content-overview-list{padding-top:var(--gap-in)}
 
-/* The workspace identity scrolls with its directory, rather than taking
-   a second fixed header above the mobile content. */
-.mobile-content-picker:not([data-desktop-picker]) .mobile-content-workspace [data-file-tree]{flex:none;height:auto}
-.mobile-content-picker:not([data-desktop-picker]) .mobile-content-workspace [data-files-list]{flex:none;overflow:visible}
-
 /* The pill supplies the material; its source is one quiet inline glyph. */
 .content-source-inline{display:flex;align-items:center;justify-content:center;gap:calc(var(--gap-in) / 2);flex:none;width:calc(var(--touch) + var(--gap-in));height:100%;padding-inline:calc(var(--gap-in) / 2);color:var(--muted-foreground);border-radius:var(--radius-full);background:transparent;outline-offset:calc(-1 * var(--hair))}
 .content-source-inline>svg{width:var(--nav-glyph);height:var(--nav-glyph);flex:none}

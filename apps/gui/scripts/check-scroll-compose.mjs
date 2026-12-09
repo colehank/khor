@@ -97,7 +97,7 @@ try{
           await page.setViewportSize({width,height:714});await field.fill(draft);await field.evaluate(el=>el.blur());await page.waitForTimeout(300);
           const value=await page.evaluate(name=>window.__composeFixture.snapshot(name),name);result.steps.push(value);
           assert.equal(await page.locator('[data-chat-box]').evaluate(el=>el.style.minHeight),'','Measurement restores inline minimum height');
-          if(reader){assert(value.gap>2,'Draft changes must preserve reading intent');if(width===402)assert(value.first===anchor.first&&Math.abs(value.firstOffset-anchor.firstOffset)<=2,'Draft height changes move the reading anchor');}
+          if(reader){assert.equal((await page.evaluate(()=>window.__composeFixture.intent())).following,false,'Draft and width changes must preserve reading intent even when a shorter line layout clamps at the end');if(width===402)assert(value.first===anchor.first&&Math.abs(value.firstOffset-anchor.firstOffset)<=2,'Draft height changes move the reading anchor');}
           else assert(Math.abs(value.gap)<=2,'Draft or width transition leaves the live tail');
           if(!draft)assert(value.cap<=50,'Clearing the draft restores the compact composer');
         }

@@ -7,7 +7,12 @@ export function historyComposerRoom(element: HTMLElement): number {
 export function historyReadingTop(element: HTMLElement): number {
   const view = element.getBoundingClientRect();
   const header=element.closest<HTMLElement>('[data-session-screen]')?.querySelector<HTMLElement>(':scope > [data-session-header][data-band-material=glass]');
-  const clear=Math.max(view.top,header?.getBoundingClientRect().bottom??view.top);
+  const area=element.parentElement;
+  const edge=area?.matches('.lg-scroll-area[data-bar]')?area.querySelector<HTMLElement>(':scope > .lg-scroll-edge[data-bar]'):null;
+  // The SDK owns the overlay depth even while its blur is idle at the top.
+  // Reading anchors must skip text concealed beneath that complete header.
+  const depth=edge?parseFloat(getComputedStyle(edge).height)||0:0;
+  const clear=Math.max(view.top+depth,header?.getBoundingClientRect().bottom??view.top);
   const surface = element.closest<HTMLElement>('[data-sticky-surface]');
   if (!surface) return Math.min(view.bottom,clear);
   const start = parseFloat(surface.style.getPropertyValue('--sticky-fade-start')) || 0;

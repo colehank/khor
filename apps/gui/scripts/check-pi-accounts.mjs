@@ -14,7 +14,7 @@ try {
  vite=spawn('node_modules/.bin/vite',['--port',String(port),'--strictPort'],{cwd:gui,env:{...process.env,KHOR_FACE_GATE:'1'},stdio:['ignore','pipe','pipe']});
  let ready=false;vite.stdout.on('data',b=>{ready ||=String(b).includes(`:${port}`)});
  for(let n=0;n<100&&!ready;n++)await pause(100);assert(ready,'vite startup');
- writeFileSync(entry,`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{KhorAgentSettings}from'../src/views/KhorAgent';import{TooltipProvider}from'../src/components/ui/tooltip';import '../src/styles/tokens.css';import '../src/styles/app.css';
+ writeFileSync(entry,`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{KhorAgentSettings}from'../src/views/KhorAgent';import{TooltipProvider}from'../src/components/ui/tooltip';import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
  function Gate(){const[view,setView]=useState(window.fixture);return <TooltipProvider><div className="flex h-screen flex-col p-pane"><KhorAgentSettings view={view} onChanged={setView} disabled={true}/></div></TooltipProvider>}; createRoot(document.getElementById('root')).render(<Gate/>);`);
  browser=await chromium.launch({channel:'chrome',headless:!process.env.PI_ACCOUNTS_HEADED,args:['--no-proxy-server','--disable-features=LocalNetworkAccessChecks']});
  for(const [width,theme]of [[1280,'light'],[1280,'dark'],[390,'light'],[390,'dark']]){

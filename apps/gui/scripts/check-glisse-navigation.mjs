@@ -25,7 +25,7 @@ import {ListPane} from '${gui}/src/components/ListPane';
 import {SideList} from '${gui}/src/components/SideList';
 import {IconSessions,IconDevices,IconFiles,IconBrowser,IconQuota} from '${gui}/src/components/icons';
 import {TooltipProvider} from '${gui}/src/components/ui/tooltip';
-import 'glisse/styles.css';import '${gui}/src/styles/tokens.css';import '${gui}/src/styles/app.css';
+import 'glisse/styles.css';import '${gui}/src/styles/tokens.css';import '${gui}/src/styles/app.css';import '${gui}/src/styles/glisse-theme.css';
 window.actions=[];window.refreshes=0;
 const seats=[['sessions','Sessions',IconSessions],['devices','Devices',IconDevices],['files','Files',IconFiles],['browser','Browser',IconBrowser]].map(([key,name,Glyph])=>({key,name,glyph:<Glyph/>,badge:key==='sessions'?3:undefined}));
 const more=[{key:'quota',name:'Quota',glyph:<IconQuota/>}];

@@ -884,10 +884,12 @@ export function ChatView({
     const restored = sessionDrafts.ownsEditor(draft.token);
     const next = restored ? sessionDrafts.get(`gui:${id}`) : now.text && draft.text ? `${now.text}\n\n${draft.text}` : now.text || draft.text;
     const documents = [...now.documents, ...draft.documents];
-    composer.current = {session: id, text: next, documents, attachments: [...now.attachments, ...draft.attachments]};
+    const offset=!restored&&now.text&&draft.text?now.text.length+2:0;
+    const attachments=draft.attachments.map(file=>({...file,mentions:file.mentions?.map(range=>({from:range.from+offset,to:range.to+offset}))}));
+    composer.current = {session: id, text: next, documents, attachments: [...now.attachments, ...attachments]};
     sessionDrafts.set(`gui:${id}`, next, true);
     setDocs(documents);
-    files.restore(draft.attachments);
+    files.restore(attachments);
     discardDraft(draft);
   };
   const addDraftNow = useRef(addDraft);

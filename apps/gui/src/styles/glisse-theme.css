@@ -310,3 +310,9 @@
   :is(.lg-dialog-actions,[data-slot=dialog-footer]) [data-khor-action]{min-height:var(--touch)}
   .lg-input:has(>[data-khor-field][data-field-size]),.lg-select:has(>[data-khor-field][data-field-size]){--lg-control-size:var(--touch)}
 }
+
+/* SDK Sheet exposes no footer slot. Keep declared task tools in its own
+   native reading area, bounded by the visible snap rather than the hidden
+   portion of the maximum-height panel. The SDK still owns pan and scroll. */
+.lg-sheet-body:has(>[data-khor-task-sheet-footer]){height:var(--task-sheet-visible-body);flex:none;overflow-y:auto}
+[data-khor-task-sheet-footer]{position:sticky;bottom:0;padding-top:var(--gap-row);flex:none}

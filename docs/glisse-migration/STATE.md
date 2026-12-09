@@ -966,3 +966,12 @@ User requests the edge appearance from current main7ab124171106 on the new glass
 Targeted production composer/business and navigation suites pass in Chromium and WebKit (desktop/touch, native capability fallback, retained editor and scrolling). Sixteen actual-App material/navigation cases pass across light/dark and narrow/wide: rendered masked ordinary and conic selected edges, preserved SDK tint layer, balanced body, default-on/explicit-off refraction and retained draft/geometry. Screenshots inspected. Earlier palette/native visual limitations above remain unresolved.
 
 Historical main-edge follow-up served immutable source928a5d98c on the same authenticated Aliyun entry before the hierarchy correction above. Public verification passes exact revision, actual mobile App, default retained refraction, explicit-off comparison and original stable Lab isolation. Boot/token consistency, px and pinned prefilter checks pass. Feature branch pushed; no main merge or release performed.
+
+
+## Main merge preparation — 2026-12-10
+
+The user explicitly authorized merging all work in this conversation to main. PR39 preserves the feature history and the integrated controls, navigation and overlay worker changes; the inclusion audit is stored with the local merge evidence. This supersedes earlier notes withholding main-merge authorization. Release remains separate.
+
+The complete quality run exposed obsolete browser fixtures as well as product regressions. Isolated fixtures now load the production Glisse theme and address accessible SDK controls rather than optical copies. The fixes preserve current selection focus, square quiet icon targets, visible task tools at lower Sheet snaps, native file-picker cancellation, and camera paper/permission fallbacks. Cancelled drafts rebase inline attachment positions when merged into later text. History reading coordinates now include the SDK header depth, preserving the visible paragraph during touch resizing.
+
+Local checks pass for frontend types and the complete unit suite, Chromium/WebKit cancellation and draft recovery, Chromium history at wide/narrow widths, the four live message layouts, native-camera transport simulation/pixel boundaries, settings keys, list scrolling and composer transitions. Native camera hardware and native optical appearance are not certified by browser simulations. Workspace/navigation retests pass, including narrow commit lists after removing the obsolete overflow overrides. The new exact-head CI run remains required before merge; no release has been performed.

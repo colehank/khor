@@ -105,16 +105,42 @@ function DialogContent({
   React.useLayoutEffect(() => {
     if (dialog.open) {pointerStartedHere.current = false;source.current = "gesture";}
   }, [dialog.open]);
+  // A file picker also emits a bubbling native `cancel`. Let its target
+  // finish handling that event without letting the SDK dismiss this task.
+  React.useEffect(() => {
+    if(!content)return;
+    const cancel=(event:Event)=>{if(event.target instanceof HTMLInputElement&&event.target.type==='file')event.stopPropagation();};
+    content.addEventListener('cancel',cancel);
+    return()=>content.removeEventListener('cancel',cancel);
+  },[content]);
   const [activeSnap, setActiveSnap] = React.useState<SheetSnapPoint | null>(null);
+  const measuredRest=(style as React.CSSProperties&{'--task-sheet-medium-height'?:string}|undefined)?.['--task-sheet-medium-height'];
   const points = React.useMemo<SheetSnapPoint[] | undefined>(() => {
     // Content-sized tasks use Sheet's intrinsic sizing. Numbered stops
     // belong only to tasks that asked for a viewport-height presentation.
     if (!policy.resizable || policy.initial === "fit") return undefined;
-    return policy.maximum === "medium" ? [.5] : [.5, .94];
-  }, [policy.resizable, policy.initial, policy.maximum]);
+    // SDK snap lengths exclude the panel's bottom inset; a retained task
+    // height measures the whole visible paper instead.
+    const panel=root?.querySelector<HTMLElement>('.lg-sheet-panel');
+    const inset=panel?Number.parseFloat(getComputedStyle(panel).bottom)||0:0;
+    const rest=measuredRest&&Number.parseFloat(measuredRest)>0?`${Math.max(1,Number.parseFloat(measuredRest)-inset)}px`:.5;
+    return policy.maximum === "medium" ? [rest] : [rest, .94];
+  }, [policy.resizable, policy.initial, policy.maximum, measuredRest, root]);
   React.useEffect(() => {
     if (dialog.open) setActiveSnap((policy.initial === "large" ? points?.at(-1) : points?.[0]) ?? null);
   }, [dialog.open, points, policy.initial]);
+  React.useLayoutEffect(() => {
+    if (!root || (!taskChrome?.footer&&!content?.matches('[data-join-sheet]')) || policy.presentation !== 'sheet') return;
+    const panel=content?.closest<HTMLElement>('.lg-sheet-panel')??root.querySelector<HTMLElement>('.lg-sheet-panel');
+    const reading=panel?.querySelector<HTMLElement>('.lg-sheet-body');
+    if(!panel||!reading)return;
+    let frame=0;
+    const measure=()=>{frame=0;const box=panel.getBoundingClientRect();const visible=Math.max(0,Math.min(box.bottom,root.getBoundingClientRect().bottom)-reading.getBoundingClientRect().top);const value=`${visible}px`;if(reading.style.getPropertyValue('--task-sheet-visible-body')!==value)reading.style.setProperty('--task-sheet-visible-body',value);};
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
+    const resize=new ResizeObserver(schedule);resize.observe(root);resize.observe(panel);resize.observe(reading);
+    const motion=new MutationObserver(schedule);motion.observe(panel,{attributes:true,attributeFilter:['style']});
+    measure();return()=>{cancelAnimationFrame(frame);resize.disconnect();motion.disconnect();reading.style.removeProperty('--task-sheet-visible-body');};
+  },[root,content,!!taskChrome?.footer,policy.presentation,policy.resizable]);
   const latest = React.useRef({onOpenAutoFocus, onCloseAutoFocus});
   latest.current = {onOpenAutoFocus, onCloseAutoFocus};
   const focusEvent = React.useCallback((name: string) => {
@@ -217,7 +243,7 @@ function DialogContent({
         if (policy.expandOnInput && (event.target as Element).matches('input,textarea,[contenteditable="true"]')) setActiveSnap(points?.at(-1) ?? null);
       }}><Fault name="dialog">{children}</Fault></div>
 ;
-  const view = (policy.presentation === "sheet" || policy.presentation === "actions") ? <Sheet {...common} snapPoints={points} activeSnapPoint={activeSnap} setActiveSnapPoint={setActiveSnap} title={taskChrome?.title} action={taskChrome?.action} closeButton={false} handle={policy.resizable || policy.dismissible}>{body}{taskChrome?.footer}</Sheet> : policy.task ? <Modal {...common} title={taskChrome?.title} action={taskChrome?.action} footer={taskChrome?.footer} closeButton={false} size={narrow ? "lg" : "sm"}>{body}</Modal> : <GlassDialog {...common}>{body}</GlassDialog>;
+  const view = (policy.presentation === "sheet" || policy.presentation === "actions") ? <Sheet {...common} snapPoints={points} activeSnapPoint={activeSnap} setActiveSnapPoint={setActiveSnap} title={taskChrome?.title} action={taskChrome?.action} closeButton={false} handle={policy.resizable || policy.dismissible}>{body}{taskChrome?.footer&&<div data-khor-task-sheet-footer>{taskChrome.footer}</div>}</Sheet> : policy.task ? <Modal {...common} title={taskChrome?.title} action={taskChrome?.action} footer={taskChrome?.footer} closeButton={false} size={narrow ? "lg" : "sm"}>{body}</Modal> : <GlassDialog {...common}>{body}</GlassDialog>;
   return <OverlayPortalContext.Provider value={root}>{view}</OverlayPortalContext.Provider>;
 }
 

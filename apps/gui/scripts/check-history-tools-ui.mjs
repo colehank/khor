@@ -11,7 +11,7 @@ const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPat
 const before=fingerprint();writeFileSync(join(out,'source-before.json'),JSON.stringify(before,null,2));
 const fixture=mkdtempSync(join(gui,'.history-tools-check-')),port=24918;
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
-writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';createRoot(document.getElementById('root')).render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);`);
+writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';createRoot(document.getElementById('root')).render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);`);
 function transport(){
  const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT2kAAAAASUVORK5CYII=';
  const mode=new URLSearchParams(location.search).get('mode')??'normal',total=mode==='large'?260:9;

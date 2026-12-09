@@ -21,7 +21,8 @@ import "@/styles/tokens.css";
 import "@/styles/app.css";
 
 import { CodeDiff } from "@/components/CodeDiff";
-import { CodeEditor, editorIn } from "@/components/CodeEditor";
+import { CodeEditor } from "@/components/CodeEditor";
+import { editorIn } from "@/lib/code/place";
 import { HtmlView } from "@/components/HtmlView";
 import { textBefore } from "@/lib/code/diff";
 import type { GitCommit } from "@/gen/bindings/GitCommit";

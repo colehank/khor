@@ -20,7 +20,7 @@ let refuse=false;
 try {
  writeFileSync(entry,`import React from 'react';import {createRoot} from 'react-dom/client';
 import {FileTree} from '../src/views/FileTree.tsx';import {TooltipProvider} from '../src/components/ui/tooltip.tsx';
-import {speakLang} from '../src/lang.ts';import '../src/styles/tokens.css';import '../src/styles/app.css';
+import {speakLang} from '../src/lang.ts';import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 speakLang('zh');window.moves=[];
 createRoot(document.getElementById('root')).render(<TooltipProvider><FileTree machine='fixture' root='/project' here marks={null} open={null} onOpen={()=>{}} onGone={()=>{}} onMoved={(from,to)=>window.moves.push({from,to})}/></TooltipProvider>);`);
  server=spawn(join(gui,'node_modules/.bin/vite'),['--port',String(port),'--strictPort'],{cwd:gui,env:{...process.env,KHOR_FACE_GATE:'1'},stdio:['ignore','pipe','pipe']});

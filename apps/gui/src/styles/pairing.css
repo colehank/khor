@@ -1,8 +1,13 @@
 /* Keep one sheet and one height through all pairing steps. */
+.lg-sheet-scroll:has([data-join-sheet]) { display:flex;min-height:0; }
+.lg-sheet-body:has([data-join-sheet]) { display:flex;flex-direction:column;flex:none;height:var(--task-sheet-visible-body); }
+[data-join-sheet][data-khor-glisse] { flex:1; }
 [data-join-sheet][data-slot="dialog-content"]:not([data-khor-glisse])[data-task-frame][data-overlay-presentation="dialog"][data-overlay-initial="medium"] {
   height: var(--task-sheet-medium-height, calc(var(--dialog-visible-height) * 0.6));
 }
 [data-join-sheet] > [data-slot="dialog-body"] {
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 [data-join-sheet] > [data-slot="dialog-body"] > div {
@@ -58,20 +63,23 @@ html:root[data-pairing-camera],
 html:root[data-pairing-camera] body {
   background: transparent;
 }
-html[data-pairing-camera] :is(#root, [data-scrim][style*="--pairing-camera-clip"]) {
+html[data-pairing-camera] :is(#root, [data-pairing-camera-scrim]) {
   clip-path: var(--pairing-camera-clip);
 }
-[data-join-sheet][data-camera-through][data-task-frame][data-overlay-task] {
-  background: transparent;
+[data-pairing-camera-paper][data-camera-through] {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   isolation: isolate;
 }
-[data-join-sheet][data-camera-through]::before {
-  content: "";
+[data-pairing-camera-paper][data-camera-through] > .lg-drawn { visibility: hidden; }
+[data-pairing-camera-paper-plane] {
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   background: var(--popover);
+  border-radius: inherit;
   clip-path: var(--pairing-camera-clip);
 }
 .pairing-camera[data-camera-live] {

@@ -23,7 +23,7 @@ writeFileSync(join(fixture, 'index.html'), '<div id="root"></div><script type="m
 writeFileSync(join(fixture, 'probe.tsx'), `
 import React,{useState} from 'react'; import {createRoot} from 'react-dom/client';
 import {ChatView} from '/src/views/ChatView'; import {TooltipProvider} from '/src/components/ui/tooltip';
-import {gui} from '/src/gen/catalog'; import '/src/styles/tokens.css'; import '/src/styles/app.css';
+import {gui} from '/src/gen/catalog'; import '/src/styles/tokens.css'; import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 function Probe(){const [binding,change]=useState('bind-A'),[shown,show]=useState(true),[hidden,hide]=useState(false);
 window.__probe={change,show,hide,words:()=>gui};return <TooltipProvider><div style={{height:hidden?'0px':'100vh',overflow:'hidden',display:'flex',flexDirection:'column',minHeight:0}}>{shown&&<ChatView id="observe/fixture" still binding={binding}/>}</div></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);

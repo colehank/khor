@@ -285,6 +285,7 @@ try {
     const second = page.locator("[data-reasoning-toggle]").nth(1); await second.waitFor();
     assert.equal(await second.getAttribute("aria-expanded"), "true");
     queue.push(note("tool_call", { toolCallId: "read-long", title: `Read ${longPath}`, kind: "read", status: "in_progress", rawInput: { path: longPath } }));
+    const initialActivity=page.locator("[data-chat-older-tools]");await initialActivity.waitFor();await initialActivity.click();
     const tool = page.locator("[data-chat-tool]"); await tool.waitFor();
     assert.equal(await second.getAttribute("aria-expanded"), "false", "automatic reasoning closes on next activity");
     const toggle = tool.locator("[data-tool-toggle]"); await toggle.click();
@@ -302,6 +303,7 @@ try {
     await checkDisclosureMotion(page, toggle);
     await toggle.click();
     assert.equal(await tool.locator("[data-tool-out]").count(), 0, "collapsed output is unmounted");
+    await initialActivity.click();
     queue.push(note("agent_message_chunk", { content: { type: "text", text: " \n " } }),
       note("tool_call", { toolCallId: "no-details", title: "Search project", kind: "search", status: "in_progress" }));
     const activity = page.locator("[data-chat-older-tools]");
@@ -486,8 +488,10 @@ try {
       assert(bubble && glyph && Math.abs(bubble.x + bubble.width - glyph.x - glyph.width) <= 1 && glyph.y >= bubble.y + bubble.height,
         "the visible copy glyph aligns with the right edge of the user bubble");
     }
-    await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await page.locator("[data-chat-bottom]").waitFor({ state: "hidden" });
+    const resume=page.locator('[data-chat-bottom]');
+    if(await resume.isVisible())await resume.click();
+    else await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await resume.waitFor({ state: "hidden" });
     const chatScroll = page.locator('[data-chat-scroll]');
     const bottom = page.locator('[data-chat-bottom]');
     // WebKit can report scrollTop beyond the maximum during rubber-banding.
@@ -513,6 +517,8 @@ try {
       el.scrollTop = el.scrollHeight - el.clientHeight - 1;
       el.dispatchEvent(new Event('scroll', {bubbles: true}));
     });
+    assert.equal(await bottom.count(),0,'The first pixel pauses reading without revealing a distant-return control');
+    await chatScroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-el.clientHeight,bubbles:true}));el.scrollTop=0;el.dispatchEvent(new Event('scroll',{bubbles:true}));});
     await bottom.waitFor({state: 'visible'});
     await bottom.click();
     await bottom.waitFor({state: 'hidden'});
@@ -521,6 +527,8 @@ try {
       note("tool_call", { toolCallId: "scroll-anchor", title: "Read scrolling details", kind: "read", status: "completed", rawInput: { path: "/work/scroll.txt" } }),
       note("agent_message_chunk", { content: { type: "text", text: "这是尾部阅读位置。" } }));
     const scrollTool = page.locator('[data-tool-id="scroll-anchor"]'), scrollToggle = scrollTool.locator("[data-tool-toggle]");
+    const scrollingActivity=page.locator('[data-chat-older-tools]:has([data-chat-activity-preview="scroll-anchor"])');
+    await scrollingActivity.waitFor();await scrollingActivity.click();
     await scrollToggle.waitFor();
     await scrollToggle.scrollIntoViewIfNeeded();
     await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
@@ -532,7 +540,8 @@ try {
     await page.waitForTimeout(300);
     const anchorAfter = (await scrollToggle.boundingBox()).y;
     assert(Math.abs(anchorAfter - anchorTop) <= 2, `manual disclosure keeps the chosen header in place during output updates: ${anchorTop} -> ${anchorAfter}, ${JSON.stringify(await page.locator('[data-chat-scroll]').evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight })))}`);
-    await page.locator("[data-chat-bottom]").click();
+    if(!await bottom.count())await chatScroll.evaluate(el=>{el.dispatchEvent(new WheelEvent("wheel",{deltaY:-el.clientHeight,bubbles:true}));el.scrollTop=0;el.dispatchEvent(new Event("scroll",{bubbles:true}));});
+    await bottom.click();
     await page.emulateMedia({ reducedMotion: "no-preference" });
     queue.push({ kind: "turning" }, thought(Array.from({ length: 15 }, (_, i) => `流式思考 ${i}。`).join("\n\n")));
     await page.getByText("流式思考 14。", { exact: true }).waitFor();

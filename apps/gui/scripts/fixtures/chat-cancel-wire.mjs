@@ -24,6 +24,8 @@ export function installChatCancelWire({scenario, http = false}) {
   const revoke = URL.revokeObjectURL.bind(URL), create = URL.createObjectURL.bind(URL);
   URL.revokeObjectURL = url => { wire.revoked.push(url); revoke(url); };
   URL.createObjectURL = file => { const url = create(file); wire.created.push(url); return url; };
+  document.addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.labSource='fixture';},{once:true});
+  const transferTokens=new Set();
   const editors = new Map();
   const invoke = async (cmd, args = {}, options = {}) => {
     wire.calls.push({cmd, args: cmd === 'chat_put' ? {name: options.headers?.['x-khor-name']} : args});
@@ -55,7 +57,18 @@ export function installChatCancelWire({scenario, http = false}) {
       return new Promise((resolve, reject) => wire.sends.push({args, resolve, reject}));
     }
     if (cmd === 'chat_stop' && scenario === 'stop-error') throw new Error('synthetic Stop denied');
+    if(cmd==='term_drop_stage')return '/stage/'+decodeURIComponent(options.headers?.['x-khor-name']??'file');
+    if(cmd==='file_transfer'){
+      const request=args.request;
+      if(request.operation==='begin'){window.__attachmentLeases('chat_control',{id:request.id,lease:request.lease});transferTokens.add(request.token);}
+      else if(!transferTokens.has(request.token))throw new Error('Unadmitted fixture transfer');
+      if(request.operation==='run')return request.items.map(item=>'/fixture/inbox/'+item.path.split('/').at(-1));
+      if(request.operation==='progress')return {state:'completed',progress:1};
+      return null;
+    }
     if (cmd === 'chat_put') return '/fixture/inbox/' + decodeURIComponent(options.headers?.['x-khor-name'] ?? 'file');
+    if (cmd === 'plugin:event|listen') return 0;
+    if (cmd === 'plugin:event|unlisten') return null;
     if (cmd === 'devices' || cmd === 'workspaces') return [];
     if (cmd === 'ls') return {path: args.path ?? '', entries: [], unavailable: false, unreported: []};
     return null;
@@ -70,9 +83,10 @@ export function installChatCancelWire({scenario, http = false}) {
     window.fetch = async (input, init = {}) => {
       const url = new URL(typeof input === 'string' ? input : input.url, location.href);
       const cmd = url.pathname.split('/').pop();
-      if (cmd !== 'attachment_begin' && !cmd.startsWith('chat_') && !cmd.startsWith('session_draft')) return original(input, init);
+      if (cmd !== 'attachment_begin' && !cmd.startsWith('chat_') && !cmd.startsWith('session_draft')&&cmd!=='file_transfer'&&!cmd.startsWith('term_drop')) return original(input, init);
       let value;
-      if (cmd === 'chat_put') value = await invoke(cmd, {}, {headers: {'x-khor-name': url.searchParams.get('name'),'x-khor-chat': encodeURIComponent(url.searchParams.get('id') ?? ''),'x-khor-lease': encodeURIComponent(url.searchParams.get('lease') ?? '')}});
+      if(cmd==='term_drop_stage')value='/stage/'+url.searchParams.get('name');
+      else if (cmd === 'chat_put') value = await invoke(cmd, {}, {headers: {'x-khor-name': url.searchParams.get('name'),'x-khor-chat': encodeURIComponent(url.searchParams.get('id') ?? ''),'x-khor-lease': encodeURIComponent(url.searchParams.get('lease') ?? '')}});
       else value = await invoke(cmd, JSON.parse(init.body || '{}'));
       return new Response(JSON.stringify(value), {status: 200, headers: {'content-type': 'application/json'}});
     };

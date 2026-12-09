@@ -667,7 +667,8 @@ function TicketPage({ open, machines, onClose, onJoined, onJoinHeightChange }: {
         onChange={next => {
           if (next === "join" && cameraAvailable) {
             const dialog = invitePanel.current?.closest<HTMLElement>('[data-add-machine="ticket"]');
-            const height = dialog?.offsetHeight ?? 0;
+            const paper=dialog?.closest<HTMLElement>('.lg-sheet-panel,.lg-modal-card')??dialog;
+            const height = paper?.offsetHeight ?? 0;
             setInviteHeight(height);
             onJoinHeightChange(height);
           }

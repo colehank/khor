@@ -114,7 +114,7 @@ try{
   const openMachine=async()=>{
     const chip=panel().locator('[data-files-machine-chip="audit-remote"]:visible');
     if(await chip.count())await chip.click();
-    else{await panel().locator('[data-files-machines]:visible').click();await page.locator('[data-files-machines-menu] [data-files-machine="audit-remote"]').click();}
+    else await panel().locator('[data-files-machine="audit-remote"]').click();
     await directory().locator('[data-files-select="notes.md"]').waitFor();
   };
   const previewReady=async()=>{
@@ -200,7 +200,7 @@ try{
     return {bottom,height,rows:box.__xterm.rows,cols:box.__xterm.cols};
   });
   await step('attachment-keyboard-and-size',async()=>{
-    await panel().locator('[data-files-cancel]').click();
+    await panel().locator('[data-files-done]').click();
     await sentToKeyboard();
     const attach=page.locator('[data-term-key=attach]:visible');
     const field=page.locator('[data-terminal]:visible .xterm-helper-textarea');
@@ -256,7 +256,7 @@ try{
           }),{top:544,bottom:844,screen:844},'The picker occupies the keyboard band');
         }
         assert.deepEqual(await terminalSize(),size,`Opening with inputmode=${mode} leaves the terminal in place`);
-        if(close==='cancel')await panel().locator('[data-files-cancel]').tap();
+        if(close==='cancel'){const done=panel().locator('[data-files-done]');if(await done.isVisible())await done.tap();else await attach.tap();}
         if(close==='toggle')await attach.tap();
         if(close==='send'){
           const before=staged.length;

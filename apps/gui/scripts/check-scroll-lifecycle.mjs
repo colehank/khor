@@ -102,7 +102,7 @@ async function samples(page, kind, target = null, duration = 700) {
         gap: box.scrollHeight - box.clientHeight - box.scrollTop,
         offset: element ? element.getBoundingClientRect().top - bounds.top : null,
         covered,
-        focus: active?.hasAttribute('data-commit-jump') ? 'trigger' : active?.getAttribute('data-commit-file') ?? active?.tagName,
+        focus: active?.matches('[data-commit-jump] > button') ? 'trigger' : active?.getAttribute('data-commit-file') ?? active?.tagName,
         focusInTarget: !!element && (active === element || element.contains(active)),
       });
     } while (performance.now() - from < duration || result.length < 4);
@@ -119,8 +119,8 @@ async function commitCase(page, mode, evidence) {
   const target = qualityCommitShow.files[5].path;
   await page.goto(`${base}/lab/commit.html?id=${qualityCommitShow.commit.id}`);
   await page.waitForFunction(count => document.querySelectorAll('[data-commit-diff] .cm-editor').length === count, qualityCommitShow.files.length);
-  const trigger = page.locator('[data-commit-jump]');
-  const menu = page.locator('[data-commit-jump-menu]');
+  const trigger = page.locator('[data-commit-jump] > button');
+  const menu = page.locator('[data-commit-jump] > .lg-menu-card');
   await frames(page, 5);
   evidence.before = (await samples(page, 'commit', target, 100)).at(-1);
   assert(evidence.before.offset > evidence.before.view, 'Fixture target must start below the viewport');
@@ -129,11 +129,11 @@ async function commitCase(page, mode, evidence) {
     const box = document.querySelector('[data-commit-scroll]');
     const record = event => {
       if (window.__qualityTrace.length >= 128) return;
-      const target = event.target instanceof Element ? event.target.closest('[data-commit-jump-item], [data-commit-jump]') : null;
+      const target = event.target instanceof Element ? event.target.closest('[data-commit-jump-item], [data-commit-jump] > button') : null;
       window.__qualityTrace.push({ at: performance.now(), event: event.type, top: box.scrollTop,
-        target: target?.getAttribute('data-commit-jump-item') ?? (target ? 'trigger' : null),
-        menuTop: document.querySelector('[data-menu-viewport]')?.scrollTop,
-        focus: document.activeElement?.hasAttribute('data-commit-jump') ? 'trigger' : document.activeElement?.tagName });
+        target: target?.getAttribute('data-commit-jump-item') ?? (event.target instanceof Element ? event.target.closest('.lg-menu-item')?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') : null) ?? (target ? 'trigger' : null),
+        menuTop: document.querySelector('[data-commit-jump] .lg-menu-content')?.scrollTop,
+        focus: document.activeElement?.matches('[data-commit-jump] > button') ? 'trigger' : document.activeElement?.tagName });
     };
     box.addEventListener('scroll', record);
     for (const event of ['focusin', 'pointerdown', 'pointerup', 'pointercancel', 'touchend', 'click']) document.addEventListener(event, record, true);
@@ -154,14 +154,14 @@ async function commitCase(page, mode, evidence) {
   if (mode === 'escape') {
     await page.keyboard.press('Escape');
   } else if (mode === 'keyboard') {
-    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-commit-jump-item'));
+    await page.waitForFunction(() => document.activeElement?.querySelector('[data-commit-jump-item]'));
     await page.keyboard.press('Home');
-    await page.waitForFunction(path => document.activeElement?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[0].path);
+    await page.waitForFunction(path => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[0].path);
     for (let i = 1; i <= 5; i++) {
       await page.keyboard.press('ArrowDown');
-      await page.waitForFunction(path => document.activeElement?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[i].path);
+      await page.waitForFunction(path => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[i].path);
     }
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-commit-jump-item')), target, 'keyboard selection reaches the sixth file');
+    assert.equal(await page.evaluate(() => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item')), target, 'keyboard selection reaches the sixth file');
     await page.keyboard.press('Enter');
   } else {
     const item = page.locator('[data-commit-jump-item]').nth(5);
@@ -170,9 +170,10 @@ async function commitCase(page, mode, evidence) {
         await Promise.all(menu.getAnimations({subtree: true}).map(animation => animation.finished));
       });
       await item.evaluate(item => {
-        const viewport = item.closest('[data-menu-viewport]');
+        const viewport = item.closest('.lg-menu-content');
         viewport.scrollTop += item.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom + 4;
       });
+      await item.click({trial:true});
       const bounds = await item.boundingBox();
       assert(bounds, 'scrolled menu item has a touch target');
       await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -376,6 +377,8 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       await add(1, false);
       evidence.smallStepUpdate = await samples(page, selector, null, 650);
       assert(evidence.smallStepUpdate.every(sample => Math.abs(sample.top - chosen.top) <= 2), 'A new revision must preserve even a small upward reading gesture');
+      assert.equal(await toBottom.count(),0,'A small reading gesture pauses following without prematurely showing the return control');
+      await page.mouse.wheel(0,-600);
       await toBottom.click();
       assertTail(await samples(page, selector), 'Explicit return resumes following after a small upward gesture');
       return;

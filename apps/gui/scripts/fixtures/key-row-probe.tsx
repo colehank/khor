@@ -1,11 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
-import {Terminal} from '@xterm/xterm';import {TermKeys} from '/src/views/TermKeys';import {TerminalSection} from '/src/views/more/AppearanceRows';
+import {Terminal} from '@xterm/xterm';import {KeyRowEditor,TermKeys} from '/src/views/TermKeys';import {TerminalSection} from '/src/views/more/AppearanceRows';
 import {TooltipProvider} from '/src/components/ui/tooltip';import {kittyProtocol} from '/src/lib/term-kitty';import {keyRow} from '/src/lib/term-keys';
 import {followVisualViewport,keyboardShown} from '/src/lib/viewport';
 import {followModality} from '/src/lib/modality';import {useWindowNarrow} from '/src/hooks/use-narrow';
 followModality();
 import {PopupButton} from '/src/components/ui/popup-button';import {AgentInteraction} from '/src/components/AgentInteraction';
-import '/src/styles/tokens.css';import '/src/styles/app.css';import '@xterm/xterm/css/xterm.css';
+import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';import '@xterm/xterm/css/xterm.css';
 document.documentElement.dataset.theme='light';document.documentElement.style.setProperty('--kb','320px');
 const wire=window.__keyWire={inputs:[],data:[],unknown:[],answers:[],images:[],keyRow};
 const originalFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const url=new URL(typeof input==='string'?input:input.url,location.href);if(url.pathname.startsWith('/api/')){wire.unknown.push(url.pathname);throw Error('unexpected API '+url.pathname)}return originalFetch(input,init)};
@@ -16,6 +16,7 @@ function Probe(){const narrow=useWindowNarrow();useEffect(()=>{document.document
   const original=t.input.bind(t);t.input=(value,user)=>{wire.inputs.push(value);original(value,user)};t.onData(value=>wire.data.push(value));const protocol=kittyProtocol(t,()=>{});
   wire.negotiate=value=>new Promise(done=>t.write(value,done));wire.focus=()=>t.focus();wire.lock=()=>setMods({ctrl:true,alt:true,lock:{ctrl:true,alt:true}});wire.clear=()=>{wire.inputs=[];wire.data=[]};setReady(true);
   return()=>{protocol.dispose();t.dispose();term.current=null};},[]);
+ const [editingKeys,setEditingKeys]=useState(false);
  const terminal=new URLSearchParams(location.search).has('terminal');
- return <TooltipProvider><main>{new URLSearchParams(location.search).has('choices')?<Choices/>:terminal?<><div ref={box}/><output data-key-mods>{JSON.stringify(mods)}</output>{ready&&<TermKeys term={term} mods={mods} onMods={setMods} files={{dropFiles:files=>wire.images.push(...files)}}/>}</>:<TerminalSection/>}</main></TooltipProvider>;
+ return <TooltipProvider><main>{new URLSearchParams(location.search).has('choices')?<Choices/>:terminal?<><div ref={box}/><output data-key-mods>{JSON.stringify(mods)}</output>{ready&&<TermKeys term={term} mods={mods} onMods={setMods} files={{dropFiles:files=>wire.images.push(...files)}}/>}</>:editingKeys?<KeyRowEditor open onOpenChange={setEditingKeys} presentation="settings"/>:<TerminalSection onEditKeys={()=>setEditingKeys(true)}/>}</main></TooltipProvider>;
 }createRoot(document.getElementById('root')).render(<Probe/>);

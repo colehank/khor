@@ -375,15 +375,22 @@ sys.stdin.read()
         let root = crate::testdir::TempTree::fresh("setup-native-routing");
         let node = Node::open(root.path()).unwrap();
         for (name, shim) in [("codex", "_codexagent"), ("claude", "_cagent")] {
-            assert!(node.agent(name).unwrap().is_none());
+            assert!(node.agents_loaded().unwrap().doc.get(name).is_none());
             let (command, vendor) = node.picked_agent(name).unwrap().launch().unwrap();
             let launch: Value = serde_json::from_str(&command).unwrap();
-            assert_eq!(launch["args"], json!([shim]));
             assert_eq!(vendor, name);
-            assert_eq!(
-                Path::new(launch["command"].as_str().unwrap()),
-                crate::installed_exe().unwrap()
-            );
+            if let Some(spec) = crate::agent_fleet::acp_spec(name) {
+                // Installed official adapters are now the preferred built-in
+                // route; no user registration is required to discover them.
+                assert_eq!(launch["command"], spec.command);
+                assert_eq!(launch["args"], json!(spec.args));
+            } else {
+                assert_eq!(launch["args"], json!([shim]));
+                assert_eq!(
+                    Path::new(launch["command"].as_str().unwrap()),
+                    crate::installed_exe().unwrap()
+                );
+            }
         }
         let missing = match node.picked_agent("not-registered") {
             Err(error) => error,

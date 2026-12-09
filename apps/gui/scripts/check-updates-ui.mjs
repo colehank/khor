@@ -15,7 +15,7 @@ writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{UpdateSettings}from'/src/views/more/UpdateSettings';import{MachineUpdates}from'/src/views/MachineUpdates';
 import{RuntimeCacheSettings}from'/src/views/more/RuntimeCacheSettings';
 import{followUpdatePreparation}from'/src/lib/update-lifecycle';followUpdatePreparation();
-import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';
+import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';import '/src/styles/glisse-theme.css';
 function Probe(){
  const [selected,setSelected]=useState(0);
  return <TooltipProvider><UpdateSettings/><RuntimeCacheSettings enabled={true}/>

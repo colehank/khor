@@ -24,7 +24,7 @@ import {FilePage} from '/src/views/FilePage';
 import {TooltipProvider} from '/src/components/ui/tooltip';
 import {undoDepth,redoDepth} from '@codemirror/commands';
 import '/src/styles/tokens.css';
-import '/src/styles/app.css';
+import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 document.documentElement.dataset.theme='light';
 function Probe(){
  const [path,setPath]=useState('/probe/a.md'),[machine,setMachine]=useState('history-test'),[shown,setShown]=useState(true),[generation,setGeneration]=useState(0);

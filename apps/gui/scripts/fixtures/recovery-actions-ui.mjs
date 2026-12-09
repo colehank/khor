@@ -19,7 +19,7 @@ import {tabAct} from '/src/lib/tab-acts';
 import {gui} from '/src/gen/catalog';
 import {TabStrip} from '/src/browse/TabStrip';
 import {noticesOf,useNotices} from '/src/lib/pill-notices';
-import '/src/styles/tokens.css'; import '/src/styles/app.css';
+import '/src/styles/tokens.css'; import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 document.documentElement.dataset.theme='light';
 function Probe(){
  const [shown,setShown]=useState(true),[id,setId]=useState(new URL(location.href).searchParams.get('id')||'alpha');
@@ -128,7 +128,9 @@ const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(check,description){const end=Date.now()+8000;while(!await check()){assert(Date.now()<end,description);await sleep(10);}}
 const calls = (page,cmd) => page.evaluate(cmd=>window.__recoveryWire.calls.filter(call=>call.cmd===cmd),cmd);
 async function words(page){return page.evaluate(()=>({title:window.__recoveryWords.recovery_title,resume:window.__recoveryWords.recovery_resume,join:window.__recoveryWords.recovery_join,retry:window.__recoveryWords.recovery_retry_intent,choose:window.__recoveryWords.recovery_choose_directory,newShell:window.__recoveryWords.recovery_new_shell,newTerminal:window.__recoveryWords.dial_new_terminal,act:window.__recoveryWords.region_retry}));}
+const composerActions=page=>page.locator('[data-conversation-access], [data-conversation-state]');
 async function menu(page){
+  if(await composerActions(page).getByRole('button').count()||await page.locator('[data-conversation-access][aria-busy=true], [data-conversation-state]:has([aria-busy=true])').count())return;
   if(await page.locator('[data-notice-panel=open]').count())return;
   const id=await page.evaluate(()=>window.__recoveryProbe.current());
   await until(()=>page.locator('[data-tab="'+id+'"][data-pill-signal]').count().then(n=>n>0),'relationship is visible on its original tab');
@@ -149,7 +151,8 @@ async function action(page,label){
   });
   await menu(page);
   const name=label===w.choose?w.choose:label===w.newShell||label===w.newTerminal?w.newTerminal:w.act;
-  await page.locator('[data-notice-panel=open] [data-notice-act]').filter({hasText:name}).click();
+  const composer=composerActions(page).getByRole('button',{name,exact:true});
+  if(await composer.count())await composer.click();else await page.locator('[data-notice-panel=open] [data-notice-act]').filter({hasText:name}).click();
 }
 async function closeMenu(page){await page.keyboard.press('Escape');}
 async function pendingCount(page){return page.evaluate(()=>new Promise((resolve,reject)=>{const q=indexedDB.open('khor-session-recovery',1);q.onsuccess=()=>{const db=q.result,t=db.transaction('caller'),r=t.objectStore('caller').count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);t.oncomplete=()=>db.close();};q.onerror=()=>reject(q.error);}));}
@@ -293,7 +296,7 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     assert.equal((await publicCalls('recover_session')).length,1);
     assert.equal(await page.getByRole('button',{name:(await words(page)).title,exact:true}).count(),0,'there is no independent recovery label');
     await menu(page);
-    assert.equal(await page.locator('[data-notice-compact]').count(),1,'existing pill grows into one compact row');
+    assert.equal(await page.locator('[data-conversation-access][aria-busy=true], [data-conversation-state]:has([aria-busy=true])').count(),1,'GUI recovery remains visible in its existing composer');
     assert.equal(await page.locator('[data-notice-act]').count(),0,'work in progress has no duplicate retry');
     await closeMenu(page);
     await page.evaluate(({A})=>{
@@ -315,7 +318,7 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     },{A});
     await page.clock.runFor(2000);
     assert.equal((await publicCalls('recover_session')).length,1,'a later explicit exit while viewing is never automatically restarted');
-    await until(()=>page.locator('[data-tab=alpha][data-pill-signal=unconfirmed]').count().then(n=>n>0),'later exit is not hidden by an earlier successful result');
+    await until(()=>composerActions(page).getByRole('button',{name:'重试',exact:true}).count().then(n=>n>0),'later exit remains visible in the composer after an earlier successful result');
   } else if(scenario==='offer-and-same-sid-rebind') {
     // The initial read-only offer was held before DetailPane mounted. No
     // response to it is needed to paint the canonical history below.
@@ -344,7 +347,7 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     const w=await words(page);await page.evaluate(()=>{window.__recoveryWire.replies.push({error:'controlled transport ambiguity'});});
     await action(page,w.join);await until(async()=>(await publicCalls('recover_session')).length===1,'first actual recovery payload sent');
     await closeMenu(page);await page.evaluate(()=>window.__recoveryWire.replies.push({kind:'pending',id:'alpha',attempt_epoch:'1'}));
-    await until(()=>page.locator('[data-tab=alpha][data-pill-signal=unconfirmed]').count().then(n=>n>0),'failed relationship is available on the pill');
+    await until(()=>composerActions(page).getByRole('button',{name:'重试',exact:true}).count().then(n=>n>0),'failed relationship exposes retry in the composer');
     await action(page,w.retry);await until(async()=>(await publicCalls('recover_session')).length===2,'transport retry sent');
     await closeMenu(page);await page.evaluate(()=>window.__recoveryWire.replies.push({kind:'unknown',id:'alpha',attempt_epoch:'1',reason:'controlled unknown'}));
     // Dispatch precedes the real IDB transaction and React effect that arm the retry.

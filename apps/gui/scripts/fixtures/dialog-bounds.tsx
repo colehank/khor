@@ -14,7 +14,7 @@ import {SettingsProvider} from '../../src/settings';
 import {TooltipProvider} from '../../src/components/ui/tooltip';
 import {speakLang} from '../../src/lang';
 import '../../src/styles/tokens.css';
-import '../../src/styles/app.css';
+import '../../src/styles/app.css';import '../../src/styles/glisse-theme.css';
 speakLang('zh');
 new ResizeObserver(()=>document.documentElement.toggleAttribute('data-narrow',innerWidth<760)).observe(document.documentElement);
 
@@ -77,7 +77,7 @@ function Proof(){
     <DirPicker open={directory} onOpenChange={setDirectory} machine="fixture" fixed onPick={()=>{}}/>
     <Dialog open={question} onOpenChange={setQuestion}><DialogContent><DialogTitle>删除启动方式？</DialogTitle><p>测试条目</p><DialogFooter><Button onClick={()=>setQuestion(false)}>取消</Button><Button onClick={()=>setQuestion(false)}>删除</Button></DialogFooter></DialogContent></Dialog>
     <Dialog open={pathOpen} onOpenChange={setPathOpen}><TaskOverlay purpose="edit" data-pan-form><DialogTitle>选择目录</DialogTitle><PathField machine="fixture" value={path} onValueChange={setPath}/><output data-form-pan-result>{result}</output><TaskActions cancel={<Button onClick={()=>setPathOpen(false)}>取消</Button>} tools={<Button onMouseDown={e=>e.preventDefault()} onClick={()=>{
-      const root=document.querySelector('[data-pan-form]')!, target=root.querySelector('[data-menu-viewport] button')!;
+      const root=document.querySelector('[data-pan-form]')!, target=root.closest('dialog')!.querySelector('[data-path-suggestions] [role=option]')!;
       const prevented=pan(target,false);setResult(JSON.stringify({prevented,pulling:root.hasAttribute('data-sheet-pulling'),dragged:root.hasAttribute('data-sheet-dragged'),pull:(root as HTMLElement).style.getPropertyValue('--sheet-pull')}));
     }}>下滑推荐菜单</Button>}/></TaskOverlay></Dialog>
   </main></TooltipProvider></SettingsProvider>;

@@ -24,7 +24,7 @@ const screen={ended:{exit:0},recent:[],startup_error:null,screen:{cols:80,rows:2
 writeFileSync(join(scratch,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {EndedPane} from '/src/views/TerminalPane';import {TooltipProvider} from '/src/components/ui/tooltip';
-import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';
+import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 function Probe(){const [row,setRow]=useState({id:'shell/initial',at:1});window.__endedProbe={words:gui,select:(id)=>setRow(w=>({id,at:w.at+1})),refresh:()=>setRow(w=>({...w,at:w.at+1}))};return <TooltipProvider><div style={{height:'100vh',display:'flex',flexDirection:'column',minHeight:0}}><EndedPane id={row.id} at={row.at}/></div></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);

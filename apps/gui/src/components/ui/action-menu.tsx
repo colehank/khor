@@ -172,6 +172,13 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     const target=restoreFocus.current===null?'.lg-menu-item:not(:disabled):not([data-menu-back])':`.lg-menu-item[data-index="${restoreFocus.current}"]`;
     card.current.querySelector<HTMLElement>(target)?.focus({preventScroll:true});restoreFocus.current=null;
   },[page]);
+  useLayoutEffect(()=>{
+    if(!surface||!open||!selection)return;
+    // SDK Menu's opening effect focuses its first row. A single-value
+    // picker starts on its current value after that effect has completed.
+    const frame=requestAnimationFrame(()=>surface.querySelector<HTMLElement>('.lg-menu-item[aria-checked="true"]:not(:disabled)')?.focus({preventScroll:true}));
+    return()=>cancelAnimationFrame(frame);
+  },[surface,open,selection]);
   const original=trigger.props as TriggerProps;
   const attach=useCallback((node:HTMLElement|null)=>{source.current=node;assignRef(original.ref,node);},[original.ref]);
   const sourceTrigger=cloneElement(trigger as ReactElement<TriggerProps>,{
