@@ -11,7 +11,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
  const back=()=>page.locator('[data-more-back]:visible').click();
  const api=command=>page.evaluate(async command=>(await fetch('/api/'+command,{method:'POST',body:'{}'})).json(),command);
  const showCategories=async()=>{if(mobile&&!await page.locator('[data-settings-navigation]:visible').count())await back();};
- const exitSettings=async()=>{await showCategories();await page.keyboard.press('Escape');};
+ const exitSettings=async()=>{await showCategories();await page.getByRole('tab',{name:'机器',exact:true}).click();};
  const pick=async key=>{
   await showCategories();
   const navigation=page.locator('[data-settings-navigation]:not([inert] *):visible');

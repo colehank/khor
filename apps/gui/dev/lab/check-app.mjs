@@ -144,17 +144,17 @@ async function inspect(browser, scene, size, data = {}) {
       const back=[...document.querySelectorAll('[data-ws-list-back],[data-screen-head] [data-back]')].find(el=>el.getClientRects().length);
       const search=document.querySelector('[data-ws-side-head] [data-search-open]');
       const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {left:r.left,right:r.right,center:r.left+r.width/2};};
-      return {back:box(back),search:box(search),branch:box(nav?.querySelector('[data-workspace-branch-icon] svg')),pill:box(nav?.querySelector('[data-glass-capsule]'))};
+      return {back:box(back),search:box(search),branch:box(nav?.querySelector('[data-workspace-branch-icon] svg')),pill:box(nav?.querySelector('[data-workspace-destinations]'))};
     });
     workspaceLayout.push(layout);
     assert(layout.back&&layout.search&&layout.branch&&layout.pill,'The actual workspace header and sidebar controls must be present');
     assert(Math.abs(layout.branch.center-layout.back.center)<=1,`The branch icon must align with Back: ${JSON.stringify(layout)}`);
     assert(Math.abs(layout.pill.right-layout.search.right)<=1,`The sidebar pill must align with Search: ${JSON.stringify(layout)}`);
-    assert.equal(await navigation.locator('[data-workspace-view]').count(),3,'Workspace navigation has directory, history and sessions');
+    assert.equal(await navigation.locator('[role="radio"][data-workspace-view]').count(),3,'Workspace navigation has directory, history and sessions');
     assert.equal(await page.locator('[data-ws-sessions-switch]').count(),0,'The workspace content must not retain a second sessions switch');
-    await navigation.locator('[data-workspace-view="sessions"]').click();
+    await navigation.locator('[role="radio"][data-workspace-view="sessions"]').click();
     await page.locator('[data-ws-tree] [data-ws-sessions-list]').waitFor();
-    assert.equal(await navigation.locator('[aria-pressed=true]').count(),1,'Exactly one sidebar destination is selected');
+    assert.equal(await navigation.locator('[role="radio"][aria-checked=true]').count(),1,'Exactly one sidebar destination is selected');
     assert((await page.locator('[data-ws-tree] [data-ws-sessions-list] [data-row-open]').count())>0,'The workspace sessions must appear in the left sidebar');
     assert.equal(await page.locator('[data-ws-sessions]').count(),0,'Selecting the session list must not open a separate right column');
     const sessionEdges=()=>page.evaluate(()=>{
@@ -162,10 +162,10 @@ async function inspect(browser, scene, size, data = {}) {
       const box=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width};};
       return {actions:box(document.querySelector('[data-ws-side-head] [data-glass-capsule]')),
         search:box(document.querySelector('[data-ws-side-head] [data-search-open]')),
-        pill:box(nav.querySelector('[data-glass-capsule]')),
-        items:[...nav.querySelectorAll('[data-glass-item]')].map(box)};
+        pill:box(nav.querySelector('[data-workspace-destinations]')),
+        items:[...nav.querySelectorAll('[role="radio"][data-workspace-view]')].map(box)};
     });
-    const oldWidth=await page.addStyleTag({content:'[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-glass-capsule] {width:calc(3 * var(--strip-item) + 2 * var(--glass-pad))!important}'});
+    const oldWidth=await page.addStyleTag({content:'[data-workspace-navigation][data-seat="workspace"][data-with-sessions] > [data-workspace-destinations] {width:calc(3 * var(--strip-item) + 2 * var(--glass-pad))!important}'});
     const oldEdges=await sessionEdges();
     assert(oldEdges.pill.left-oldEdges.actions.left>1,'The original intrinsic three-slot width reproduces the reported left-edge mismatch');
     await oldWidth.evaluate(el=>el.remove());
@@ -175,7 +175,7 @@ async function inspect(browser, scene, size, data = {}) {
     assert(Math.max(...aligned.items.map(item=>item.width))-Math.min(...aligned.items.map(item=>item.width))<=1,'All three destinations retain equal widths');
     assert(Math.abs(aligned.pill.left-layout.pill.left)<=1,'Switching views must not move the navigation pill');
     await page.screenshot({path:path.join(report,name+'-sessions.png')});
-    await navigation.locator('[data-workspace-view="files"]').click();
+    await navigation.locator('[role="radio"][data-workspace-view="files"]').click();
     await page.locator('[data-file-tree]').waitFor();
   }
   async function checkContentToolbar(phase) {
@@ -192,7 +192,7 @@ async function inspect(browser, scene, size, data = {}) {
       };
       const controls = toolbar ? [...toolbar.querySelectorAll('button')].filter(el => el.getClientRects().length && !el.matches(':disabled,[aria-disabled="true"]')) : [];
       const contentHead=document.querySelector('[data-session-content-head]')?.closest('[data-region-head]');
-      const groups = [...toolbar?.children ?? []].filter(el => el.getClientRects().length);
+      const groups = [...toolbar?.querySelectorAll(':scope > .session-content-location-bar > .lg-toolbar-slot') ?? []].filter(el => el.getClientRects().length);
       return {head:box(head),contentHead:box(contentHead),nested:!!head?.querySelector('[data-content-tabs]'), toolbar:box(toolbar), side:box(document.querySelector('[data-session-side]')),
         tabs:box(contentHead?.querySelector('[data-tab-capsule]')),firstGroup:box(groups[0]),lastGroup:box(groups.at(-1)),
         listNav:box(document.querySelector('[data-wide-top] [data-landing-pair]')),
@@ -240,7 +240,7 @@ async function inspect(browser, scene, size, data = {}) {
       assert(!(await settings.getAttribute('aria-label')).includes('deepseek-official'),'Opaque model routing data must not become the visible model name');
       assert(await page.locator('[data-brand-mark="dsh"]:visible').count(),'The active session must use the official Harness mark');
       await settings.click();
-      await page.getByRole('menuitemradio',{name:'DeepSeek-V4-Pro',exact:true}).click();
+      await page.locator('[data-option-value]').filter({hasText:'DeepSeek-V4-Pro'}).click();
       await page.waitForFunction(async()=>{
         const controls=await(await fetch('/api/__ai_preview/control-calls',{method:'POST',body:'{}'})).json();
         return controls.some(call=>call.operation==='set_option'&&call.payload?.option==='model');
@@ -288,13 +288,13 @@ async function inspect(browser, scene, size, data = {}) {
       const picker = page.locator('[data-content-picker]:visible');
       if (!(await picker.locator('.mobile-content-browser:not([hidden])').isVisible())) {
         await picker.locator('[data-content-scope]').tap();
-        await page.locator('[role="menuitem"][data-content-source="browser"]').tap();
+        await page.locator('[data-content-source="browser"]:visible').tap();
       }
       await picker.locator(`[data-place="http://127.0.0.1:${port}/lab/example"]`).tap();
       await page.locator('[data-content-visible="true"] .mobile-content-page').waitFor();
       await page.locator('[data-content-visible="true"] [data-content-back]').tap();
       await picker.locator('[data-content-scope]').tap();
-      await page.locator('[role="menuitem"][data-content-source="workspace"]').tap();
+      await page.locator('[data-content-source="workspace"]:visible').tap();
       await picker.locator('[data-file-path="/preview/project/README.md"]').tap();
       await page.locator('[data-content-visible="true"] .cm-editor, [data-content-visible="true"] [data-file-preview]').waitFor();
       const final = await page.evaluate(async () => (await fetch('/api/tabs_list', {method: 'POST', body: JSON.stringify({kind: 'content'})})).json());
@@ -478,7 +478,7 @@ async function inspect(browser, scene, size, data = {}) {
       assert.deepEqual(names,['docs','media','office','src','design.md','notes.md','package.json','plan.md','README.md','report.md','.config','.gitignore'],'Generated ls data must retain the real backend directory and dotfile ordering');
       const visible=await page.locator('[data-file-tree] button[data-file-path]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-file-path').split('/').pop()));
       assert.deepEqual(visible,names,'The actual file tree must display the backend order');
-      await page.locator('[data-workspace-navigation]').getByRole('button',{name:'提交历史',exact:true}).click();
+      await page.locator('[data-workspace-navigation]').getByRole('radio',{name:'提交历史',exact:true}).click();
       const commits=page.locator('[data-workspace-log-commit]');
       await commits.first().waitFor();
       const first=await commits.first().getAttribute('data-workspace-log-commit');

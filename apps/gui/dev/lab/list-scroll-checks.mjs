@@ -14,8 +14,9 @@ export async function checkListScroll(page, shot, {nativePan = true} = {}) {
       top: el.scrollTop, pulling: !!el.closest('[data-pull-host]'),
       nativeMask: css.maskImage || css.webkitMaskImage,
       visualMask: surface.maskImage || surface.webkitMaskImage,
-      visualSurface: viewport.hasAttribute('data-scroll-viewport') && viewport.hasAttribute('data-sticky-surface'),
-      strength: Number(surface.getPropertyValue('--sticky-fade-strength')),
+      visualSurface:viewport.matches('.lg-scroll')&&el.matches('.lg-scroll-view'),
+      soften:viewport.getAttribute('data-soften'),edgeCount:viewport.querySelectorAll(':scope > .lg-scroll-edge').length,
+      strength:Number(viewport.hasAttribute('data-under')),
     };
   });
   await port.evaluate((el, pan) => { el.scrollTop = pan ? 220 : 0; }, nativePan);
@@ -46,7 +47,7 @@ export async function checkListScroll(page, shot, {nativePan = true} = {}) {
       await input('touchEnd',170,boundaryTrace);
       await shot('fade-boundary',{boundaryTrace});
       assert(boundaryTrace.at(-1).top>40,'The same native gesture must cross rest and fade onset without losing scrolling');
-      assert(boundaryTrace.every(step => step.nativeMask === 'none' && step.visualSurface && step.visualMask !== 'none'), 'Only the persistent visual viewport may carry a mask at the top boundary');
+      assert(boundaryTrace.every(step => step.nativeMask === 'none' && step.visualSurface && (!step.soften&&!step.strength||step.soften==='filter'&&step.visualMask!=='none'||step.soften==='backdrop'&&step.edgeCount>0)), 'Only the persistent visual viewport may carry a mask at the top boundary');
     } finally {
       await cdp.detach();
     }
@@ -58,9 +59,9 @@ export async function checkListScroll(page, shot, {nativePan = true} = {}) {
     await port.evaluate((el,top)=>{el.scrollTop=top;},top);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const sample=await facts();fadeSamples.push(sample);
-    assert(sample.nativeMask==='none' && sample.visualSurface && sample.visualMask!=='none','Rest and fade onset must keep the native port unmasked and the visual surface present');
+    assert(sample.nativeMask==='none' && sample.visualSurface && (!sample.soften&&!sample.strength||sample.soften==='filter'&&sample.visualMask!=='none'||sample.soften==='backdrop'&&sample.edgeCount>0),'Rest and fade onset must keep the native port unmasked and the visual surface present');
   }
-  if (before.content-before.height>=3) assert(fadeSamples[1].strength>0&&fadeSamples[1].strength<fadeSamples[2].strength&&fadeSamples[2].strength<1,'The first pixels must strengthen the fade continuously');
+  if (before.content-before.height>=52)assert.equal(fadeSamples[3].strength,1,'The SDK observes scrolled content beneath the fixed header');
   await port.evaluate(el => { el.scrollTop = 0; });
   const rest = await facts();
   const touch = (type, y) => port.evaluate((el, {type,y}) => {

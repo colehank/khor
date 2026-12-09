@@ -48,7 +48,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
     return <Component ref={ref} type={asChild?undefined:type} data-slot="button" data-khor-action="" data-control-size={size} data-icon-only={iconOnly||undefined}
       data-compact-primary={compact} aria-busy={busy||undefined} {...props}
       disabled={props.disabled||busy} style={tint?{...style,color:tint}:style}
-      className={cn(buttonVariants({variant,size}),iconOnly&&["px-0",coarse&&"min-w-touch",size==="lg"?"w-ctl-lg":size==="sm"?"w-ctl-sm":"w-ctl-md"],className)}>
+      className={cn(buttonVariants({variant,size}),iconOnly&&["px-0",coarse&&"min-w-touch min-h-touch",size==="lg"?"w-ctl-lg":size==="sm"?"w-ctl-sm":"w-ctl-md"],className)}>
       {asChild?children:<>{busy?<Spinner size="sm" aria-hidden="true"/>:glyph!=null?<span data-control-icon>{glyph}</span>:null}{content}</>}
     </Component>;
   }

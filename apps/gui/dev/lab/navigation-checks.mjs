@@ -46,7 +46,9 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
       await start();await action(touch*(reach.create+.4));
       await page.locator('[data-lab-fan-new][data-active]').waitFor();
       assert.deepEqual(await snapshot(),before,'Near action only previews before release');
-      await send('touchEnd');await created();
+      await send('touchEnd');
+      if(!content){await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New opens the session form without creating a tab before confirmation');await capture('create-form');return;}
+      await created();
       await page.waitForTimeout(300);
       assert.equal(count(await snapshot()),count(before)+1,'Pointer and touch completion create exactly one tab');
       await capture('created');return;
@@ -192,16 +194,24 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     await capture('all-tabs');
     {
       const sheet=page.locator('.mobile-content-sheet:visible,[data-tab-sheet]:visible');
+      const sdk=sheet.locator('xpath=ancestor::dialog[1]');
+      if(await sdk.count()){
+        assert.equal(await sdk.locator('.lg-sheet-handle').count(),1,'The SDK owns one sheet handle outside the task content');
+        const panel=await sdk.locator('.lg-sheet-panel').boundingBox(),viewport=page.viewportSize();
+        assert(panel&&panel.x>=0&&panel.x+panel.width<=viewport.width&&Math.min(panel.y+panel.height,viewport.height)>Math.max(panel.y,0),'The SDK panel intersects its clipped visible sheet');
+        await page.waitForFunction(()=>{const node=document.querySelector('[data-tab-sheet-new]');if(!node)return false;const box=node.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;});
+      }else{
       const grab=sheet.locator('[data-place-grab],[data-sheet-grabber]');
       assert.equal(await grab.count(),1,'The actual content sheet owns its expansion handle');
       const height=await sheet.evaluate(el=>el.closest('[data-session-screen]')?.clientHeight??visualViewport?.height??innerHeight);
       if(await sheet.getAttribute('data-detent')!=='full')await grab.click();
       await page.waitForFunction(height=>[...document.querySelectorAll('.mobile-content-sheet,[data-tab-sheet]')].some(el=>el.getClientRects().length&&el.getAttribute('data-detent')==='full'&&Math.abs(el.getBoundingClientRect().height-height)<=1),height);
       assert(Math.abs((await sheet.boundingBox()).height-height)<=1,'The existing highest sheet detent fills its actual session viewport');
+      }
       await capture('full-sheet');
     }
     await rows.locator('[data-tab-sheet-new]').click();
-    await created();
+    if(content)await created();else{await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New from All opens the same uncommitted sidebar form');}
   }finally{
     await send('touchCancel').catch(()=>{});
     await session.detach();

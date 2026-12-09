@@ -17,17 +17,19 @@ export async function checkKhorAttachments(browser,{port,report,engine,width=390
   const input=picker.locator('[data-files-input]');
   const chip=page.locator('[data-composer-attachment-preview]');
   if(!mobile){
-   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});
+   await picker.locator('[data-file-picker-cancel]').click();await picker.waitFor({state:'hidden'});
    await page.locator('[data-machine-chat]:visible').evaluate(node=>{const data=new DataTransfer();data.items.add(new File(['Retained Khor attachment'],'khor-note.txt',{type:'text/plain'}));node.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));});
+   await picker.waitFor();await picker.locator('[data-file-picker-confirm]').click();
   }else{
    await input.setInputFiles({name:'khor-note.txt',mimeType:'text/plain',buffer:Buffer.from('Retained Khor attachment')});
-   await page.waitForFunction(()=>document.querySelector('[data-composer-attachment-preview]')?.getAttribute('data-composer-attachment-count')==='1');
-   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});
+   await picker.locator('[data-files-selected="khor-note.txt"]').waitFor();
+   assert.deepEqual((await api('__ai_preview/attachment-events')).filter(event=>event.operation!=='term_drop_forget'||event.paths?.length),[],'Selection stays private before Confirm');
+   await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
   }
-  await chip.waitFor();assert.equal(await picker.count(),0);
+  await chip.waitFor();await picker.waitFor({state:'hidden'});
   const events=await api('__ai_preview/attachment-events');
   observed={beforeSend:events};
-  assert.deepEqual(events,[],'Selecting a Khor attachment never stages, uploads or prompts');
+  assert.equal(events.filter(event=>event.operation==='khor_prompt').length,0,'Confirmed delivery never prompts before Send');
   await chip.click();
   const details=page.locator('[data-chat-box] [data-composer-attachment-details][data-expanded]');
   const selected=details.locator('[data-files-selected="khor-note.txt"]');
@@ -35,17 +37,18 @@ export async function checkKhorAttachments(browser,{port,report,engine,width=390
   const preview=page.locator('[data-attachment-file]:visible');await preview.locator('.cm-content').waitFor();
   assert.match(await preview.innerText(),/Retained Khor attachment/);assert.equal(await preview.locator('[data-file-more]').count(),0);
   assert.equal(await preview.evaluate(()=>!!document.activeElement?.matches('input,textarea,[contenteditable="true"]')),false);
-  await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});await selected.waitFor();
+  await preview.locator('[data-file-back]:not([aria-hidden="true"])').click();await preview.waitFor({state:'hidden'});await selected.waitFor();
   await chip.click();await details.waitFor({state:'hidden'});
   const send=page.locator('[data-chat-box] [data-chat-send]');
-  await api('__ai_preview/upload-mode',{mode:'fail'});await send.click();await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
+  await api('__ai_preview/upload-mode',{mode:'fail'});
+  await page.locator('[data-lab-add]:visible').click();await picker.locator('[data-files-input]').setInputFiles({name:'failure-note.txt',mimeType:'text/plain',buffer:Buffer.from('Controlled failed delivery')});await picker.locator('[data-file-picker-confirm]').click();await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
   assert.equal((await api('__ai_preview/attachment-events')).filter(event=>event.operation==='khor_prompt').length,0,'Failed file delivery never submits a Khor prompt');
-  await chip.click();await selected.getByRole('button',{name:'重试',exact:true}).click();
+  await api('__ai_preview/upload-mode',{mode:'ok'});await chip.click();await details.locator('[data-files-selected="failure-note.txt"]').getByRole('button',{name:'重试',exact:true}).click();
   await chip.click();await details.waitFor({state:'hidden'});
   await api('__ai_preview/upload-mode',{mode:'ok'});await send.click();await chip.waitFor({state:'hidden'});
   const sent=await api('__ai_preview/attachment-events'),prompts=sent.filter(event=>event.operation==='khor_prompt');
   assert.equal(prompts.length,1);assert.match(prompts[0].text,/khor-note.txt/);assert.match(prompts[0].text,/khor-drop/);assert(!/[0-9a-f]{64}/.test(prompts[0].text),'The attachment message shows a machine label instead of its internal ID');assert.match(prompts[0].session,/^wide\/agent-/);
-  assert(sent.some(event=>event.operation==='khor_put_paths'),'Khor attachment delivery uses the canonical conversation home');
+  assert(sent.some(event=>event.operation==='run'&&event.kind==='khor'),'The confirmed transfer uses the Khor conversation owner');
   await page.waitForFunction(()=>document.activeElement?.matches('[data-chat-composer]'));
   assert.equal(await page.locator('[data-chat-pending-file="khor-note.txt"]').count(),0);
   await page.screenshot({path:path.join(report,name+'.png')});

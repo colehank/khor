@@ -6,18 +6,20 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
   const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile});
   const page=await context.newPage();page.setDefaultTimeout(15000);
   const errors=[];page.on('pageerror',error=>errors.push(String(error)));
-  const back=()=>page.locator('[data-more-back]:visible').click();
+  const moreTrigger=()=>page.getByRole(mobile?'tab':'button',{name:'更多',exact:true});
+  const toggle=async control=>{const before=await control.getAttribute('aria-checked');await control.click();await page.waitForFunction(([node,before])=>node.getAttribute('aria-checked')!==before,[await control.elementHandle(),before]);};
+  const back=()=>page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
   const open=async()=>{
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
+    await moreTrigger().click();
     await page.locator('[data-nav-more-page]:visible').click();
     await page.locator('[data-nav-menu]').waitFor({state:'detached'});
   };
   try {
     await page.goto(`http://127.0.0.1:${port}/app/?scene=devices&machines=3`);
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').waitFor();
+    await moreTrigger().waitFor();
     const size=page.viewportSize();
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
-    assert.deepEqual(await page.locator('[data-nav-menu] [role="menuitem"]').evaluateAll(items=>items.map(item=>item.hasAttribute('data-nav-me')?'me':item.getAttribute('data-more-landing')??'more')),['me','browser','more']);
+    await moreTrigger().click();
+    assert.deepEqual(await page.locator('[data-nav-menu] [role="menuitem"]').evaluateAll(items=>items.map(item=>item.querySelector('[data-nav-me]')?'me':item.querySelector('[data-more-landing]')?.getAttribute('data-more-landing')??'more')),['me','browser','more']);
     await page.locator('[data-nav-menu]').evaluate(async node=>{
       await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));
     });
@@ -61,13 +63,13 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     if(mobile) {
       await back();
       await navigation.waitFor();
-      await page.locator('[data-nav-item="devices"]:visible').click();
+      await page.getByRole('tab',{name:'机器',exact:true}).click();
     } else {
       assert.equal(await page.locator('[data-more-close]:visible').count(),0,'More has no redundant close button');
       assert.equal(await page.locator('[data-main] [data-page-title]').count(),0,'The selected sidebar row identifies the page without an empty title');
       assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Settings own their Toolbar without a duplicate Region head');
       assert.equal(await page.locator('[data-main] [data-settings-window-head]:visible').count(),0,'The desktop category does not repeat the Sidebar title');
-      await page.locator('[data-landing="devices"]:visible').click();
+      await page.getByRole('tab',{name:'机器',exact:true}).click();
     }
     await page.waitForFunction(()=>!document.querySelector('[data-more-page="workspace"]')?.getClientRects().length);
     await open();
@@ -87,16 +89,16 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const uiAuto=page.locator('[data-setting-row-name="ui-size-system"] [role="switch"]');
     assert.equal(await uiAuto.getAttribute('aria-checked'),'true');
     assert.equal(await page.locator('[data-setting-row-name="ui-size"] input[type="range"]').count(),0,'System interface size has no manual slider');
-    await uiAuto.click();
+    await toggle(uiAuto);
     const uiRange=page.locator('[data-setting-row-name="ui-size"] input[type="range"]');await uiRange.waitFor();
     const sliderGeometry=await uiRange.evaluate(el=>({knob:parseFloat(getComputedStyle(el).getPropertyValue('--slider-knob')),hit:parseFloat(getComputedStyle(el).getPropertyValue('--hit')),height:el.getBoundingClientRect().height,coarse:matchMedia('(pointer: coarse)').matches}));
     assert.equal(sliderGeometry.knob,sliderGeometry.coarse?28:16,'Visible slider knob adapts to the pointer');
     assert.ok(sliderGeometry.height>=sliderGeometry.hit,'A smaller knob retains its independent hit area');
     await page.screenshot({path:path.join(report,`settings-interface-size-${engine}-${mobile?'mobile':'desktop'}.png`)});
     await uiRange.focus();await page.keyboard.press('ArrowRight');const savedStep=await uiRange.inputValue();
-    await uiAuto.click();assert.equal(await uiRange.count(),0);
-    await uiAuto.click();assert.equal(await uiRange.inputValue(),savedStep,'System mode preserves the custom interface step');
-    await uiAuto.click();
+    await toggle(uiAuto);await uiRange.waitFor({state:'hidden'});
+    await toggle(uiAuto);await uiRange.waitFor();assert.equal(await uiRange.inputValue(),savedStep,'System mode preserves the custom interface step');
+    await toggle(uiAuto);
     await pick('session');
     assert.equal(await page.locator('[data-settings-child="terminal"]').count(),0);
     await page.locator('[data-terminal-settings]').waitFor();
@@ -172,7 +174,9 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
 
     const cursorMenuTrigger=page.locator('[data-setting-select="term-cursor"]');await cursorMenuTrigger.click();
     const cursorChoices=page.locator('[data-popup-menu]:visible');await cursorChoices.waitFor();
-    assert.equal(await cursorChoices.locator('[data-cursor-option]').count(),3,'Cursor choices show the actual three shapes');
+    const cursorOptions=cursorChoices.getByRole('menuitemradio');
+    assert.equal(await cursorOptions.count(),3,'Cursor choices show exactly three accessible options');
+    for(const shape of ['block','bar','underline'])assert.equal(await cursorOptions.locator(`[data-cursor-option="${shape}"]`).count(),1,'Each cursor choice shows its own actual shape');
     await page.screenshot({path:path.join(report,`settings-cursor-menu-${engine}-${mobile?'mobile':'desktop'}.png`),animations:"disabled"});
     await page.keyboard.press('Escape');await cursorChoices.waitFor({state:'detached'});
 
@@ -180,7 +184,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const termAuto=page.locator('[data-setting-row-name="term-size-system"] [role="switch"]');
     assert.equal(await termAuto.getAttribute('aria-checked'),'true');
     assert.equal(await page.locator('[data-term-size-number]').count(),0,'System terminal size has no custom input or slider');
-    await termAuto.click();
+    await toggle(termAuto);
     const sizeSlider=page.locator('[data-setting-row-name="term-size"]').getByRole('slider');
     await sizeSlider.focus();await sizeSlider.press('Home');for(let step=0;step<8;step++)await sizeSlider.press('ArrowRight');
     assert.equal(await page.locator('[data-term-size-number]').count(),0,'One slider and one readout replace the number box');
@@ -188,9 +192,9 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-setting-row-name="term-size"]').scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(report,`settings-terminal-size-${engine}-${mobile?'mobile':'desktop'}.png`)});
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-value]').count(),0);
+    await toggle(termAuto);assert.equal(await page.locator('[data-term-size-value]').count(),0);
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===14);
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-value]').innerText(),'18','System mode retains custom terminal points');
+    await toggle(termAuto);assert.equal(await page.locator('[data-term-size-value]').innerText(),'18','System mode retains custom terminal points');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-term-cursor-color]').fill('#aabbcc');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.theme.cursor==='#aabbcc');
@@ -220,7 +224,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await page.locator('[data-term-theme-custom] button').count(),2,'Custom theme exposes Import and Settings only');
     await page.locator('[data-term-theme-edit]').click();
     const dialog=page.locator('[data-term-theme-editor]');await dialog.waitFor();
-    await dialog.evaluate(async el=>{await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});
+    await dialog.evaluate(async el=>{await Promise.all((el.closest('dialog')??el).getAnimations({subtree:true}).filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
     const geometry=await dialog.evaluate(el=>{
       const bounds=el.getBoundingClientRect();
       const controls=[...el.querySelectorAll('.term-theme-hex,[data-term-theme-save]')].map(node=>node.getBoundingClientRect());
@@ -255,14 +259,14 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.screenshot({path:path.join(report,`settings-key-step-menu-${engine}-${mobile?'mobile':'desktop'}.png`),animations:'disabled'});
     await page.keyboard.press('Escape');await page.locator('[data-key-step-up]').waitFor({state:'detached'});
 
-    await page.locator('[data-more-back]:visible').click();
+    await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
     await page.locator('[data-task-discard]:visible').getByRole('button',{name:'不保存',exact:true}).click();
-    await page.locator('[data-more-back]:visible').click();await page.locator('[data-key-row-settings]').waitFor({state:'detached'});
+    await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();await page.locator('[data-key-row-settings]').waitFor({state:'detached'});
 
     for(const key of ['doctor','store'])await pick(key);
     if(mobile)await back();
-    await page.locator('[data-landing="devices"]:visible').click();
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
+    await page.getByRole('tab',{name:'机器',exact:true}).click();
+    await moreTrigger().click();
     await page.locator('[data-nav-me]:visible').click();
     await page.locator('[data-nav-menu]').waitFor({state:'detached'});
     await page.locator('[data-more-page="me"][data-dial-view="map"]:visible').waitFor();
@@ -381,7 +385,7 @@ export async function checkSettingsMenus(browser,{port,report,width,engine}){
   await trigger.click();await menu.waitFor();const other=menu.locator('[role=menuitemradio]:not([aria-checked=true]):not(:disabled)').first(),value=await other.getAttribute('data-popup-option');assert(value);
   await other.click();await menu.waitFor({state:'hidden'});await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,value);
   await trigger.click();await menu.waitFor();assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),value,'Changed setting reopens checked');await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
-  if(mobile)await page.locator('[data-more-back]:visible').click();
+  if(mobile)await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
   await navigation.locator('[data-more-open="session"]').click();await page.locator('[data-more-page="session"]:visible').waitFor();
   for(const key of ['finished-notify','term-history','term-cursor']){
    const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:not([inert]):not([aria-hidden=true]):visible`);await control.scrollIntoViewIfNeeded();

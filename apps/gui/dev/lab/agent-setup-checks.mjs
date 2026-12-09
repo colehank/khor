@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 
 export async function checkAgentSetup(page,mobile,capture){
+  // This setup case explicitly advertises a Harness CLI and an extension.
+  // The ordinary Lab inventory intentionally contains only Claude and Codex.
+  await page.evaluate(()=>{
+    const original=window.fetch;
+    window.fetch=async(input,init)=>{
+      const request=new Request(input,init),url=new URL(request.url);
+      const body=url.pathname==='/api/session_import'?await request.clone().json():null;
+      const response=await original(input,init);
+      if(body?.action?.kind!=='inventory'||!response.ok)return response;
+      const reply=await response.json();
+      reply.value.agents.push(...[
+        {id:'dsh',name:'DeepSeek Harness',registry:'dsh',road:'native-acp'},
+        {id:'reviewer',name:'reviewer',registry:'reviewer-acp',road:'registry-acp'},
+      ].map(agent=>({...agent,program:'/preview/bin/'+agent.id,config:'/preview/config/'+agent.id,said:agent.name,capabilities:['run','terminal','acp']})));
+      return Response.json(reply);
+    };
+  });
   if(mobile){
     const band=page.locator('[data-session-screen] > [data-session-bar] [data-deck-band]:visible').first();
     const title=band.locator('button[data-deck-title]');
@@ -8,13 +25,14 @@ export async function checkAgentSetup(page,mobile,capture){
     await page.locator('[data-tab-sheet-new]:visible').click();
   }
   else await page.locator('[data-session-tabs] [data-tab-new]:visible').first().click();
-  const body=page.locator('[data-new-session-page]:visible');await body.waitFor();
-  const launch=body.locator('[data-new-session-launch] textarea');
+  const body=page.locator('[data-new-session-sidebar]:visible,[data-new-session-page]:visible');await body.waitFor();
+  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'对话',exact:true}).click();
+  const launch=body.locator('[data-new-session-launch] input,[data-new-session-launch] textarea');
   const select=async label=>{await launch.click();await page.getByRole('option').filter({has:page.getByText(label,{exact:true})}).click();};
   const read=async()=>{
     const setup=body.locator('[data-acp-setup]');await setup.waitFor();
-    if(!await setup.evaluate(el=>el.open))await setup.locator('summary').click();
-    await setup.getByRole('button',{name:'读取智能体能力',exact:true}).click();
+    const advanced=setup.locator('details');if(!await advanced.evaluate(el=>el.open))await advanced.locator('summary').click();
+    const retry=setup.getByRole('alert').getByRole('button',{name:'重试',exact:true});if(await retry.count())await retry.click();
     return setup;
   };
   const machine=await body.locator('[data-new-session-machines]').getAttribute('data-machine');
@@ -47,17 +65,18 @@ export async function checkAgentSetup(page,mobile,capture){
   assert.equal(await dsh.getByText('附加工作目录（每行一个，位于执行机器）',{exact:true}).count(),0);
   assert.equal(await body.locator('[data-new-session-launch] [data-brand-mark="dsh"]').count(),1);
   await capture('dsh-setup');
-  await select('Codex · 终端');assert.equal(await body.locator('[data-acp-setup]').count(),0,'Native terminal never sends ACP setup');
-  await select('Codex');
+  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'终端',exact:true}).click();await select('Codex');assert.equal(await body.locator('[data-acp-setup]').count(),0,'Native terminal never sends ACP setup');
+  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'对话',exact:true}).click();await select('Codex');
   await page.evaluate(()=>fetch('/api/__ai_preview/acp-setup',{method:'POST',body:JSON.stringify({fail:true})}));
   let setup=await read();await setup.locator('[role=alert]').waitFor();
-  assert.equal(await setup.locator('[role=alert]').innerText(),'此机器的 npm 缓存不可用，修复后重试');
+  assert.equal(await setup.locator('[role=alert] > span').innerText(),'此机器的 npm 缓存不可用，修复后重试');
   await capture('setup-failure');
   await page.evaluate(()=>fetch('/api/__ai_preview/acp-setup',{method:'POST',body:JSON.stringify({fail:false})}));
   setup=await read();await setup.locator('[data-acp-setup-ready]').waitFor();
   assert.equal(await setup.locator('[role=alert]').count(),0,'Retry clears the prior error');
   const calls=await page.evaluate(async()=>await(await fetch('/api/__ai_preview/acp-setup-calls',{method:'POST',body:'{}'})).json());
-  assert.deepEqual(calls.map(call=>call.agent),['codex','claude','reviewer-acp','dsh','codex','codex']);
+  for(const agent of ['codex','claude','reviewer-acp','dsh'])assert(calls.some(call=>call.agent===agent),'Automatic capability detection reaches '+agent);
+  assert(calls.filter(call=>call.agent==='codex').length>=3,'Codex detection, controlled failure and explicit retry reach real setup IO');
   assert(calls.every(call=>call.machine===machine&&call.operation==='acp_initialize'),'Setup follows the selected execution machine');
   assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth),'The actual new session page must fit its viewport');
   await capture('setup-ready');

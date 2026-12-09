@@ -381,7 +381,7 @@ try {
     assert.equal(await option.isDisabled(), true, "pending choice remains visible and disabled");
     await option.dispatchEvent("click");
     // On a narrow viewport the keyboard can settle between two browser calls.
-    await page.evaluate(() => document.querySelector('[data-chat-bottom]')?.click());
+    await page.evaluate(() => document.querySelector('[data-chat-bottom]:not([aria-hidden=true])')?.click());
     queue.push(note("agent_message_chunk", {content: {type: "text", text: "确认期间的补充说明。"}}));
     await page.getByText("确认期间的补充说明。", {exact: false}).waitFor();
     assert.equal(await page.locator('[data-ask-pending]').getAttribute('data-ask-phase'), 'sending', 'source body insertion keeps the in-flight permission owner');
@@ -462,9 +462,10 @@ try {
       await copy.waitFor();
       const replyBody = reply.locator("[data-md]").first();
       const assertAlignedReply = async () => {
-        const glyph = await copy.locator("svg").boundingBox(), body = await replyBody.boundingBox();
+        // Read both boxes in one frame: focus can restore a virtual reading anchor.
+        const {glyph,body}=await reply.evaluate(node=>({glyph:node.querySelector("[data-message-copy] svg")?.getBoundingClientRect().toJSON(),body:node.querySelector("[data-md]")?.getBoundingClientRect().toJSON()}));
         assert(glyph && body && Math.abs(glyph.x - body.x) <= 1 && glyph.y >= body.y + body.height,
-          "the visible copy glyph aligns with the left edge of the answer below its body");
+          "the visible copy glyph aligns with the left edge of the answer below its body: "+JSON.stringify({glyph,body}));
       };
       await assertAlignedReply();
       await copy.press("Enter");
@@ -488,12 +489,12 @@ try {
       assert(bubble && glyph && Math.abs(bubble.x + bubble.width - glyph.x - glyph.width) <= 1 && glyph.y >= bubble.y + bubble.height,
         "the visible copy glyph aligns with the right edge of the user bubble");
     }
-    const resume=page.locator('[data-chat-bottom]');
+    const resume=page.locator('[data-chat-bottom]:not([aria-hidden=true])');
     if(await resume.isVisible())await resume.click();
     else await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await resume.waitFor({ state: "hidden" });
     const chatScroll = page.locator('[data-chat-scroll]');
-    const bottom = page.locator('[data-chat-bottom]');
+    const bottom = page.locator('[data-chat-bottom]:not([aria-hidden=true])');
     // WebKit can report scrollTop beyond the maximum during rubber-banding.
     // Supply those measurements while exercising the real scroll handler.
     await chatScroll.evaluate(async el => {
@@ -532,7 +533,7 @@ try {
     await scrollToggle.waitFor();
     await scrollToggle.scrollIntoViewIfNeeded();
     await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
-    if (await page.locator("[data-chat-bottom]").count()) await page.locator("[data-chat-bottom]").click();
+    if (await page.locator("[data-chat-bottom]:not([aria-hidden=true])").count()) await page.locator("[data-chat-bottom]:not([aria-hidden=true])").click();
     const anchorTop = (await scrollToggle.boundingBox()).y;
     await scrollToggle.click();
     queue.push(note("tool_call_update", { toolCallId: "scroll-anchor", content: [{ type: "content", content: { type: "text", text: Array.from({ length: 40 }, (_, i) => `streamed output ${i}`).join("\n") } }] }));
@@ -553,6 +554,7 @@ try {
     const composer = page.locator("[data-chat-box]");
     const composerTop = (await composer.boundingBox()).y;
     const readingTop = await page.locator("[data-chat-scroll]").evaluate((el) => {
+      el.dispatchEvent(new WheelEvent("wheel",{deltaY:-el.clientHeight,bubbles:true}));
       const paragraph = [...el.querySelectorAll("p")].find((p) => p.textContent?.startsWith("阅读记录 18。"));
       const target = el.getBoundingClientRect().top + 80;
       el.scrollTop += paragraph.getBoundingClientRect().top - target;
@@ -675,7 +677,7 @@ try {
       body: document.body.innerText.slice(0,4096),
       scrollTrace: window.__chatScrollTrace,
       scroll: (() => {const el=document.querySelector('[data-chat-scroll]');return el?{top:el.scrollTop,height:el.scrollHeight,view:el.clientHeight,rect:el.getBoundingClientRect().toJSON()}:null;})(),
-      reader: {latestButton: document.querySelector('[data-chat-bottom]')?.textContent?.slice(0,256) ?? null,
+      reader: {latestButton: document.querySelector('[data-chat-bottom]:not([aria-hidden=true])')?.textContent?.slice(0,256) ?? null,
         captureError: document.querySelector('[data-chat-capture-error]')?.textContent?.slice(0,512) ?? null,
         rows: [...document.querySelectorAll('[data-history-key]')].slice(0,16).map(el=>({key:el.getAttribute('data-history-key'),text:el.textContent?.slice(0,128)})),
         buttons: [...document.querySelectorAll('[data-chat-column] button')].slice(0,32).map(el=>({text:el.textContent?.slice(0,128),disabled:el.disabled})),

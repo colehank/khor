@@ -3404,14 +3404,14 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* The session selects its completed answer before the transcript is virtualized. */
 [data-message-toolbar] {
   display: none;
-  /* Align the visible glyph; the independent transparent touch target extends
-     into the gutter without changing the button's 28px layout box. */
+  /* Align the visible glyph while the pointer target extends into the gutter. */
   --copy-edge-offset: calc((var(--icon-mark) - var(--ctl-md)) / 2);
 }
 [data-message-toolbar="start"] > [data-message-copy] { margin-inline-start: var(--copy-edge-offset); }
 [data-message-toolbar="end"] > [data-message-copy] { margin-inline-end: var(--copy-edge-offset); }
 [data-latest-reply] > [data-message-toolbar] { display: flex; }
 @media (pointer: coarse) {
+  [data-message-toolbar] { --copy-edge-offset: calc((var(--icon-mark) - var(--touch)) / 2); }
   [data-latest-reply] > [data-message-toolbar] { min-height: var(--touch); }
 }
 @media (hover: hover) and (pointer: fine) {

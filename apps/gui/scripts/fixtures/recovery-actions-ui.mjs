@@ -133,7 +133,8 @@ async function menu(page){
   if(await composerActions(page).getByRole('button').count()||await page.locator('[data-conversation-access][aria-busy=true], [data-conversation-state]:has([aria-busy=true])').count())return;
   if(await page.locator('[data-notice-panel=open]').count())return;
   const id=await page.evaluate(()=>window.__recoveryProbe.current());
-  await until(()=>page.locator('[data-tab="'+id+'"][data-pill-signal]').count().then(n=>n>0),'relationship is visible on its original tab');
+  await advanceUntil(page,async()=>await composerActions(page).getByRole('button').count()>0||await page.locator('[data-conversation-access][aria-busy=true], [data-conversation-state]:has([aria-busy=true])').count()>0||await page.locator('[data-tab="'+id+'"][data-pill-signal]').count()>0,'relationship is visible in its composer or original terminal tab');
+  if(await composerActions(page).getByRole('button').count()||await page.locator('[data-conversation-access][aria-busy=true], [data-conversation-state]:has([aria-busy=true])').count())return;
   await page.locator('[data-tab="'+id+'"]').click();await advanceRecoveryClock(page,500);
   await page.locator('[data-notice-panel=open]').waitFor();
 }

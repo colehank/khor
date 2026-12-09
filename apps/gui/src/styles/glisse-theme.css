@@ -296,6 +296,9 @@
 .lg-input:has(>[data-khor-field][data-field-size=sm]),.lg-select:has(>[data-khor-field][data-field-size=sm]){--lg-control-size:var(--glass-btn);--lg-control-font:var(--text-callout)}
 .lg-input:has(>[data-khor-field][data-field-size=lg]),.lg-select:has(>[data-khor-field][data-field-size=lg]){--lg-control-size:var(--glass-btn)}
 
+/* SDK optics retain an independent semantic pointer target. */
+.lg-slider.khor-glisse-control,.lg-slider.khor-glisse-control input{min-height:var(--hit)}
+
 @media (pointer:coarse){
   /* The visible face and the transparent touch target are separate axes. */
   [data-khor-action]::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,var(--touch));height:max(100%,var(--touch));translate:-50% -50%}

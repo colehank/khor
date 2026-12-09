@@ -17,9 +17,9 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   fill={...await geometry(),io:await stats()};
   assert(fill.items<=512,'Rendered history stays bounded');
   const currentTurn=page.locator('[data-turn-index-entry][aria-current="location"]');
-  await currentTurn.waitFor();
-  assert((await currentTurn.getAttribute('aria-label')).startsWith('第240轮'),'Opening at the tail highlights the latest turn');
-  const latestTurn=await currentTurn.getAttribute('data-turn-index-entry');
+  let latestTurn;
+  if(mobile)assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Narrow reading has no turn rail or reserved gutter');
+  else{await currentTurn.waitFor();assert((await currentTurn.getAttribute('aria-label')).startsWith('第240轮'),'Opening at the tail highlights the latest turn');latestTurn=await currentTurn.getAttribute('data-turn-index-entry');}
   await page.screenshot({path:path.join(report,name+'-initial.png')});
   const bounds=await scroller.boundingBox();await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
   for(let i=0;i<5;i++){
@@ -32,13 +32,13 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   }
   await page.waitForFunction(async before=>{const r=await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});return (await r.json()).backward>before;},fill.io.backward);
   read={...await geometry(),io:await stats()};assert(read.height-read.viewport-read.top>32,'Older loading keeps the reader away from the latest tail');
-  await page.waitForFunction(latest=>{
+  if(!mobile){await page.waitForFunction(latest=>{
    const active=document.querySelector('[data-turn-index-entry][aria-current="location"]');
    return active&&active.getAttribute('data-turn-index-entry')!==latest;
   },latestTurn);
   assert.equal(await currentTurn.count(),1,'One reading position owns the current mark');
-  assert.equal(await currentTurn.locator('[data-turn-current]').count(),1);
-  const bottom=page.locator('[data-chat-bottom]');await bottom.waitFor();assert.equal(await bottom.innerText(),'');assert.equal(await bottom.evaluate(node=>node.hasAttribute('data-glass-circle')),true);
+  assert.equal(await currentTurn.locator('[data-turn-current]').count(),1);}
+  const bottom=page.locator('[data-chat-bottom]:not([aria-hidden="true"])');await bottom.waitFor();assert.equal(await bottom.innerText(),'');assert.equal(await bottom.evaluate(node=>node.hasAttribute('data-glass-circle')),true);
   const place=await bottom.evaluate(node=>{
    const button=node.getBoundingClientRect(),composer=node.closest('[data-chat-box]').getBoundingClientRect();
    return {right:composer.right-button.right,gap:composer.top-button.bottom,expectedGap:parseFloat(getComputedStyle(node).getPropertyValue('--gap-in'))};
@@ -49,14 +49,8 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   await bottom.click();await page.waitForFunction(()=>{const e=document.querySelector('[data-chat-scroll]');return e&&Math.abs(e.scrollHeight-e.clientHeight-e.scrollTop)<2&&e.textContent.includes('第240轮');});
   atLatest={...await geometry(),io:await stats()};assert.equal(await bottom.count(),0);assert(atLatest.items<=512);
   await checkMessageActions(page,context,{mobile,engine,report,name});
-  if(mobile){
-   const tick=page.locator('[data-turn-index-entry]').last();
-   await tick.tap();
-   const preview=page.locator('[data-turn-preview-jump]:visible');
-   const prompt=await preview.locator('span').first().innerText();
-   await preview.tap();
-   await page.locator('[data-said][data-turn-flash]').filter({hasText:prompt}).waitFor();
-  } else await checkTurnRail(page,{report,name});
+  if(mobile)assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Pagination and return keep the narrow reading column free of the desktop rail');
+  else await checkTurnRail(page,{report,name});
  }catch(error){errors.push(String(error));await writeFile(path.join(report,name+'-body.txt'),(await page.locator('body').innerText()).slice(0,20000));}
  finally{await page.screenshot({path:path.join(report,name+'.png')});await writeFile(path.join(report,name+'-diagnosis.json'),JSON.stringify({fill,read,atLatest,current:await geometry().catch(()=>null),io:await stats().catch(()=>null),errors},null,2));await context.close();}
  return {name,fill,read,atLatest,errors};
@@ -161,7 +155,7 @@ export async function checkTurnRail(page,{report,name}){
  await preview.getByText(prompt,{exact:true}).waitFor();
  assert.equal(await save.getAttribute('aria-pressed'),'true','Bookmarked locations survive a reload');
  await save.click();
- await favorite.waitFor({state:'detached'});
+ await favorite.and(rail.locator('[data-bookmarked]')).waitFor({state:'detached'});
 }
 
 async function checkMessageActions(page,context,{mobile,engine,report,name}){
@@ -190,7 +184,7 @@ async function checkMessageActions(page,context,{mobile,engine,report,name}){
   const b=await menuMessage.boundingBox(),x=b.x+b.width/2,y=b.y+Math.min(b.height/2,20);
   if(mobile&&engine==='chromium'){
    const touch=await context.newCDPSession(page);await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
-   await page.locator('[data-row-menu][data-state=open] [data-menu-item="copy"]').waitFor();await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
+   await page.locator('[data-row-menu]:visible [data-menu-item="copy"]').waitFor();await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
   }else await menuMessage.click({button:'right',position:{x:b.width/2,y:Math.min(b.height/2,20)}});
  };
  if(!mobile){

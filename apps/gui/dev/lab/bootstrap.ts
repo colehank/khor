@@ -89,7 +89,7 @@ if (runtime.mode === 'frontend') {
         body.bytes=bytes.byteLength;
         if(String(body.name??body.path??'').match(/\.(txt|md|json)$/i))body.content=new TextDecoder().decode(bytes);
         const path=fixture.request(command,body);
-        if(typeof path==='string' && path.endsWith('.txt')){
+        if(typeof path==='string' && /\.(txt|md|json)$/i.test(path)){
           uploadedText.set(path,{text:new TextDecoder().decode(bytes),total:bytes.byteLength,at_ms:Date.now(),digest:crypto.randomUUID(),cut:false,binary:false});
         }
         return Response.json(path);
@@ -108,10 +108,13 @@ if (runtime.mode === 'frontend') {
       // Delivery moves a staged upload to its conversation home. Preserve the
       // original bytes there too, so a sent attachment can actually be opened.
       const delivered=command==='chat_put_paths'?{from:body.paths,to:answer}
-        :command==='khor_agent'&&body.action==='put_paths'?{from:(body.payload as {paths?:unknown})?.paths,to:(answer as {data?:unknown})?.data}:null;
+        :command==='khor_agent'&&body.action==='put_paths'?{from:(body.payload as {paths?:unknown})?.paths,to:(answer as {data?:unknown})?.data}:command==='file_transfer'&&(body.request as {operation?:string})?.operation==='run'?{from:(body.request as {items?:{path:string}[]}).items?.map(item=>item.path),to:answer}:null;
       if(delivered&&Array.isArray(delivered.from)&&Array.isArray(delivered.to)){
         const targets=delivered.to;
-        delivered.from.forEach((source,index)=>{const target=targets[index],file=uploadedText.get(String(source));if(file&&typeof target==='string')uploadedText.set(target,file);});
+        delivered.from.forEach((source,index)=>{
+          const target=targets[index];if(typeof target!=='string')return;
+          for(const [path,file] of [...uploadedText])if(path===source||path.startsWith(String(source)+'/'))uploadedText.set(target+path.slice(String(source).length),file);
+        });
       }
       // Polling fixtures must yield so production loops cannot starve rendering.
       if (['chat_wait', 'term_wait', 'term_stream', 'dirs_wait'].includes(command)) await new Promise(r => setTimeout(r, 120));

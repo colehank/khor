@@ -11,7 +11,7 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
   const activate=locator=>mobile?locator.tap():locator.click();
   const capture=part=>page.screenshot({path:path.join(report,`${name}-${part}.png`),animations:'disabled'});
   const picker=page.locator('[data-workspace-branch-picker]');
-  const menu=page.locator('[data-popup-menu][data-state="open"]');
+  const menu=page.locator('[data-popup-menu]:visible');
   const option=value=>menu.locator(`[data-popup-option="${value}"]`);
   const nav=page.locator('[data-workspace-navigation][data-seat="workspace"]');
   const choose=async value=>{await activate(picker);await activate(option(value));};
@@ -72,7 +72,7 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
       await tree.waitFor();
     }
 
-    await activate(nav.locator('[data-workspace-view="history"]'));
+    await activate(nav.locator('[role="radio"][data-workspace-view="history"]'));
     const first=page.locator('[data-workspace-log-commit]').first();
     await first.filter({hasText:'工作区分支预览 43'}).waitFor();
     assert.equal(await first.getAttribute('data-workspace-log-commit'),'b'+'a'.repeat(38)+'1');
@@ -84,7 +84,7 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
     await first.filter({hasText:'工作区分支预览 43'}).waitFor();
 
     await openTool('比较版本');
-    const comparison=page.locator('[data-git-tool="compare"]');
+    const comparison=page.locator('[data-git-tool="compare"]').locator('xpath=ancestor::dialog[1]');
     await activate(comparison.locator('[data-git-run]'));
     await comparison.locator('[data-git-compare-result]').waitFor();
     const titleLines=await comparison.getByRole('heading',{name:'比较版本',exact:true}).evaluate(title=>{
@@ -100,14 +100,14 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
     await close(comparison);
 
     await openTool('合并预演');
-    const merge=page.locator('[data-git-tool="merge"]');
+    const merge=page.locator('[data-git-tool="merge"]').locator('xpath=ancestor::dialog[1]');
     await activate(merge.locator('[data-git-run]'));
     await merge.locator('[data-git-merge-result]').getByText('README.md',{exact:true}).waitFor();
     await capture('merge');
     await close(merge);
 
     await openTool('查询远程分支');
-    const remotes=page.locator('[data-git-tool="remotes"]');
+    const remotes=page.locator('[data-git-tool="remotes"]').locator('xpath=ancestor::dialog[1]');
     await activate(remotes.locator('[data-git-remote-query]'));
     const available=remotes.locator('[data-git-live-ref="refs/heads/release"]');
     await available.waitFor();
@@ -119,11 +119,11 @@ export async function checkWorkspaceGitTools(browser,{port,report,engine,width,t
 
     await choose('');
     await first.filter({hasText:'保留工作区阅读位置'}).waitFor();
-    await activate(nav.locator('[data-workspace-view="files"]'));
+    await activate(nav.locator('[role="radio"][data-workspace-view="files"]'));
     await page.locator('[data-file-tree]').waitFor();
     assert.equal(await tree.count(),0);
     await openTool('关联工作树');
-    const worktrees=page.locator('[data-git-tool="worktrees"]');
+    const worktrees=page.locator('[data-git-tool="worktrees"]').locator('xpath=ancestor::dialog[1]');
     await worktrees.locator('[data-git-worktree="/preview/project"]').waitFor();
     assert.match(await worktrees.locator('[data-git-worktree="/preview/project"]').innerText(),/当前工作区/);
     await capture('worktrees');

@@ -382,8 +382,9 @@ sys.stdin.read()
             if let Some(spec) = crate::agent_fleet::acp_spec(name) {
                 // Installed official adapters are now the preferred built-in
                 // route; no user registration is required to discover them.
-                assert_eq!(launch["command"], spec.command);
-                assert_eq!(launch["args"], json!(spec.args));
+                let expected: Value =
+                    serde_json::from_str(&Node::agent_launch(&spec).unwrap()).unwrap();
+                assert_eq!(launch, expected);
             } else {
                 assert_eq!(launch["args"], json!([shim]));
                 assert_eq!(

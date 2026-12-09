@@ -20,8 +20,8 @@ export async function checkSessionWorkspaceBranches(browser,{port,report,engine,
   assert.equal(await field.evaluate(node=>!!node.closest('.lg-input')),false,'The path editor has no nested glass input');
   assert.equal(await field.evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
   await editor.locator('[data-content-path-machine]').click();
-  assert.equal(await editor.getByRole('textbox').evaluate(node=>!!node.closest('.lg-input')),false,'Machine search shares the existing pill');
-  await editor.getByRole('textbox').press('Escape');await panel.locator('[data-content-edit-end]').click();await editor.waitFor({state:'hidden'});
+  assert.equal(await editor.getByRole('combobox').evaluate(node=>!!node.closest('.lg-input')),false,'Machine search shares the existing pill');
+  await editor.getByRole('combobox').press('Escape');await panel.locator('[data-content-edit-end]').click();await editor.waitFor({state:'hidden'});
   const picker=side.locator('[data-workspace-branch-picker]');
   await picker.waitFor();assert.equal(await picker.count(),1,'Session workspace exposes the shared branch browser');
   const choose=async reference=>{await picker.click();const option=page.locator(`[data-popup-menu]:visible [data-popup-option="${reference}"]`);await option.click();};
@@ -37,11 +37,11 @@ export async function checkSessionWorkspaceBranches(browser,{port,report,engine,
   await page.screenshot({path:path.join(report,name+'-file.png')});
   await side.locator('[data-session-snapshot-back]').click();await tree.waitFor({state:'visible'});
   await tree.locator('[data-git-snapshot-path="docs/branch-only.md"]').waitFor({state:'visible'});
-  await side.locator('[data-workspace-view="history"]').click();
+  await side.locator('[role="radio"][data-workspace-view="history"]').click();
   const first=side.locator('[data-workspace-log-commit]').first();await first.filter({hasText:'工作区分支预览 43'}).waitFor();
   await choose('refs/tags/v0.1.0');await first.filter({hasText:'修复移动导航的松手确认'}).waitFor();
   await choose('');await first.filter({hasText:'保留工作区阅读位置'}).waitFor();
-  await side.locator('[data-workspace-view="files"]').click();await side.locator('[data-file-tree]').waitFor();
+  await side.locator('[role="radio"][data-workspace-view="files"]').click();await side.locator('[data-file-tree]').waitFor();
   await page.locator('[data-content-directory-new]:visible').waitFor();
   assert.equal(await side.locator('[data-git-snapshot-tree]').count(),0);
   await picker.click();assert.equal(await page.locator('[data-popup-menu]:visible').getByRole('menuitem',{name:/切换工作|checkout|合并预演|关联工作树/}).count(),0,'Session branch menu exposes browsing only');await page.keyboard.press('Escape');

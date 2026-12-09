@@ -18,17 +18,18 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
     {name:'first-note.txt',mimeType:'text/plain',buffer:Buffer.from('Original attachment content')},
     {name:'second-note.txt',mimeType:'text/plain',buffer:Buffer.from('Second attachment content')},
    ]);
-   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});
+   await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
    assert.equal(await chip.getAttribute('data-attachment-count'),'2');await chip.click();
    const draft=page.locator('[data-composer-attachment-details][data-expanded]');await draft.waitFor();
    assert.equal(await draft.locator('[data-attachment-remove]').count(),2,'Draft mutation actions are retained');
    await draft.locator('[data-attachment-add]').click();await picker.waitFor();await draft.waitFor({state:'hidden'});
    assert.equal(await chip.getAttribute('data-attachment-count'),'2','Continue adding retains both GUI and Khor drafts');
-   await page.locator('[data-lab-add]:visible').click();await picker.waitFor({state:'hidden'});await chip.click();await draft.waitFor();
+   await picker.locator('[data-file-picker-cancel]').click();await picker.waitFor({state:'hidden'});await chip.click();await draft.waitFor();
    await draft.locator('[data-files-selected="first-note.txt"] [data-files-open]').click();
-   const preview=page.locator('[data-attachment-file]:visible');await preview.locator('.cm-content').waitFor();assert.match(await preview.innerText(),/Original attachment content/);
-   await preview.locator('[data-file-back]').click();await preview.waitFor({state:'hidden'});await draft.waitFor();
-   await chip.click();await draft.waitFor({state:'hidden'});assert.equal(await input.inputValue(),words);
+   const preview=page.locator('[data-attachment-file]:visible');await preview.locator('.cm-content').filter({hasText:'Original attachment content'}).waitFor();
+   await preview.locator('[data-file-back]:not([aria-hidden="true"])').click();await preview.waitFor({state:'hidden'});await draft.waitFor();
+   await chip.click();await draft.waitFor({state:'hidden'});assert((await input.evaluate(node=>'value' in node?node.value:node.innerText)).startsWith(words),'The original text remains before both confirmed file references');
+   assert.match(await input.evaluate(node=>'value' in node?node.value:node.innerText),/first-note.txt/);assert.match(await input.evaluate(node=>'value' in node?node.value:node.innerText),/second-note.txt/);
    await page.locator('[data-chat-box] [data-chat-send]').click();await chip.waitFor({state:'hidden'});
    const message=page.locator('[data-chat-user-message]').filter({has:page.locator('[data-message-attachment-preview]')}).last(),sent=message.locator('[data-message-attachment-preview]');
    await sent.waitFor();assert.equal(await sent.getAttribute('data-attachment-count'),'2');assert.equal(await message.locator('[data-message-attachment-host]').count(),1);
@@ -46,11 +47,11 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
    assert(layout.box.top>=layout.top-1&&layout.box.bottom<=layout.bottom+1,'The list clears the fixed header and composer: '+JSON.stringify(layout));
    assert(layout.box.left>=0&&layout.box.right<=width+1,'The attachment list stays within the viewport');
    await page.screenshot({path:path.join(report,`sent-attachments-${engine}-${width}-${scene}-expanded.png`)});
-   await details.press('Escape');await details.waitFor({state:'hidden'});assert(await sent.evaluate(node=>node===document.activeElement),'Escape returns focus to the owning pile');
+   await details.locator('[data-chat-file]').first().press('Escape');await details.waitFor({state:'hidden'});await page.waitForFunction(node=>node===document.activeElement,await sent.elementHandle());
    await sent.press('Enter');await details.waitFor();await page.waitForFunction(()=>document.activeElement?.matches('[data-message-attachment-details] [data-chat-file]'),'Keyboard opening focuses the first file');
    const file=details.locator('[data-chat-file]').first(),source=await file.getAttribute('data-chat-file');assert.match(source,/first-note.txt$/);
    await file.click();
-   const opened=page.locator(scene==='gui'?'[data-content-visible="true"] .cm-content':'[data-file-preview] .cm-content').first();await opened.waitFor();assert.match(await opened.innerText(),/Original attachment content/,'Sent files still open through their original source controller');
+   const opened=page.locator(scene==='gui'?'[data-content-visible="true"] .cm-content':'[data-file-preview] .cm-content').filter({hasText:'Original attachment content'}).first();await opened.waitFor();assert.match(await opened.textContent(),/Original attachment content/,'Sent files still open through their original source controller');
    const heights=[];
    for(let i=0;i<4;i++){await page.waitForTimeout(200);heights.push(await opened.evaluate(node=>node.closest('.cm-scroller').scrollHeight));}
    assert(Math.max(...heights)-Math.min(...heights)<=1,'Opening sent text retains a stable reading viewport');

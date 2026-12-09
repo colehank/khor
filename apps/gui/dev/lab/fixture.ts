@@ -654,7 +654,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
       if(path==='__ai_preview/terminal-sizes')return structuredClone(terminalSizes);
       if(['chat_put','upload','term_drop_stage','term_drop_stage_into'].includes(path)){
         attachmentEvents.push({operation:path,...body});
-        const base=path.startsWith('term_drop_')?'/preview/staging/':String(body.into??'/preview/khor-drop')+'/';
+        const base=path==='term_drop_stage_into'?String(body.folder)+'/':path.startsWith('term_drop_')?'/preview/staging/':String(body.into??'/preview/khor-drop')+'/';
         return base+String(body.name??body.path??'attachment');
       }
       if(path==='term_drop_folder'){attachmentEvents.push({operation:path,...body});return '/preview/staging/'+String(body.name);}

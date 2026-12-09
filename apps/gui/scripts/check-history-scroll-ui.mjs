@@ -273,7 +273,10 @@ try{
      if(scene==='touch-gap'){
       await page.evaluate(()=>window.__scrollWire.hold=true);
       await page.evaluate(()=>window.__touchProbe.move());
-      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response waits for the fast pan');
+      // Consume any already prepared adjacent page with the same native pan
+      // before requiring another wire read; cache timing differs by engine.
+      for(let step=0;step<30&&!await page.evaluate(()=>!!window.__scrollWire.held);step++){await page.evaluate(()=>window.__touchProbe.step());await page.waitForTimeout(55);}
+      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response waits for the continuous fast pan');
       await page.evaluate(()=>window.__touchProbe.step(1100));
       await frame(page);
       const boundary=await view.evaluate(node=>{
