@@ -30,7 +30,7 @@ export function AccountUsageSetup({account,onAccount,onBusy}:{account:KhorAgentA
   }catch(reason){setError(said(reason));}finally{setBusy(false);onBusy(false);}
  };
  return <section data-account-usage className="space-y-row">
-  <h3 className="text-callout font-medium">{gui.account_usage}</h3>
+    <h3 className="text-callout font-label">{gui.account_usage}</h3>
   <div className="space-y-in text-callout text-secondary-foreground" aria-busy={loading||undefined}>
    <p>{loading?gui.agent_model_loading:sub?gui.account_subscription_source:gui.account_api_source}{row?.reading.plan?` · ${row.reading.plan}`:''}</p>
    {loading?null:row?.reading.trouble?<p>{row.reading.trouble==='usage-not-configured'?gui.account_query_connect:gui.account_usage_unavailable}</p>:<>

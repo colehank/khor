@@ -1686,7 +1686,7 @@ export function QuotaLanding({
     );
 
   const previewBody=preview?.status==='loading'?<RegionState state="loading-never"/>:preview?.status==='error'?<RegionState state="error" message={preview.error}/>:preview?<>{detail}{subDetail}</>:<EmptyState>{gui.account_preview_choose}</EmptyState>;
-  const previewReading=<ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="h-full min-h-0">{subtitle}{previewBody}</ScrollArea>;
+  const previewReading=<ScrollArea data-quota-reading bar="var(--band-h)" className="h-full min-h-0">{subtitle}{previewBody}</ScrollArea>;
   const previewIdentity={face:{machine:devices.find(device=>device.id===preview?.home)?.face??null},mark:providerKind(preview?.provider??'')};
   return (
     <section data-quota-landing aria-label={gui.accounts_tab} className="flex h-full min-h-0 min-w-0 flex-col">
@@ -1808,7 +1808,7 @@ export function QuotaLanding({
             )}
             </NarrowHead>
             )}
-            <ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="min-h-0 flex-1">
+            <ScrollArea data-quota-reading bar="var(--band-h)" className="min-h-0 flex-1">
               {detail}
               {subDetail}
             </ScrollArea>
@@ -1850,7 +1850,7 @@ export function QuotaLanding({
             caption={staleSay}
             capped
           >
-            <ScrollArea data-quota-reading bar="var(--band-h, 0px)" className="h-full min-h-0">
+            <ScrollArea data-quota-reading bar="var(--band-h)" className="h-full min-h-0">
             {subtitle}
             {detail}
             {subDetail}

@@ -34,7 +34,7 @@
 .content-sheet-surface:is([data-place-sheet],.mobile-content-sheet){--card:var(--background);--side:var(--background);--popover:var(--background);background:var(--canvas-solid);border:0;box-shadow:none;border-radius:var(--radius-xl) var(--radius-xl) 0 0}
 .content-sheet-surface[data-place-sheet]{height:var(--content-sheet-half-height);bottom:var(--content-sheet-bottom,0rem)}
 .content-sheet-surface[data-place-sheet][data-detent=full]{height:var(--content-sheet-full-height)}
-.content-sheet-surface:is([data-content-overlay],.mobile-content-sheet)[data-detent=full]{border-radius:0;padding-top:var(--safe-top)}
+.content-sheet-surface:is([data-content-overlay],.mobile-content-sheet)[data-detent=full]{border-radius:initial;padding-top:var(--safe-top)}
 [data-tab-sheet]{--task-sheet-top:0}
 [data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-tab-sheet][data-detent=full]{padding-top:calc(var(--safe-top) + var(--gap-row) + var(--grabber-h))}
 [data-narrow] [data-tab-sheet]:not([data-khor-glisse])[data-detent=full] [data-sheet-grabber]{top:var(--safe-top)}

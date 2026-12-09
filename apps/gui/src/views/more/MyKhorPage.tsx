@@ -1242,7 +1242,7 @@ function Matrix({ me, others, rows, narrow, onOpen }: {
   const via = selected?.viaId ? all.find((r) => r.id === selected.viaId) : null;
   const grid: CSSProperties = { gridTemplateColumns: `${narrow ? "calc(1.5 * var(--touch))" : "calc(3 * var(--touch))"} repeat(${all.length}, minmax(var(--touch), 1fr))` };
   return (
-    <ScrollArea data-dial-matrix viewportClassName="px-row pb-[calc(var(--glass-btn)+4*var(--gap-in)+var(--safe-bottom))]" className="absolute inset-0 min-h-0" bar="var(--band-h, 0px)">
+    <ScrollArea data-dial-matrix viewportClassName="px-row pb-[calc(var(--glass-btn)+4*var(--gap-in)+var(--safe-bottom))]" className="absolute inset-0 min-h-0" bar="var(--band-h)">
       <div className="mx-auto flex w-full min-w-0 max-w-detail flex-col gap-base pt-pane">
         <div className="overflow-x-auto">
           <div className="grid items-stretch" style={grid}>

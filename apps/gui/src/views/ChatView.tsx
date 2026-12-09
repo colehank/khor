@@ -2111,7 +2111,7 @@ export function ChatView({
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
       <ScrollArea
         ref={scroller}
-        bar="calc(var(--band-h, 0px) + var(--gap-row))"
+        bar="calc(var(--band-h) + var(--gap-row))"
         id={scrollId}
         data-global-history={globalScrollbar || undefined}
         data-scroll-before={history?.window.older ? '' : undefined}

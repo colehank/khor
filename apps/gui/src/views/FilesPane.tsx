@@ -267,7 +267,7 @@ export function FilesPane({
   // poll apart. What is left is the listing.
   return (
     <section ref={listElement} className="flex h-full min-w-0 flex-col">
-      <ScrollArea bar="var(--band-h, 0px)" data-files-list className="min-h-0 flex-1">
+      <ScrollArea bar="var(--band-h)" data-files-list className="min-h-0 flex-1">
         {error ? (
           // **The one thing this must never be is blank.** Enter in the
           // address bar says where to go; arriving is a different fact,

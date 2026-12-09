@@ -261,7 +261,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     size.unobserve(el);
     el.removeAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll');
     if (head) el.style.removeProperty("--band-pad");
-    if(head&&el.hasAttribute('data-glisse-scroll-edges'))el.parentElement?.style.setProperty('--band-h','0px');
+    if(head&&el.hasAttribute('data-glisse-scroll-edges'))el.parentElement?.style.setProperty('--band-h','0rem');
     head?.removeAttribute('data-band-sdk');
     if (owner.get(el) === b) owner.delete(el);
   };

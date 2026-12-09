@@ -117,7 +117,7 @@ export function CommitPage({
       <ScrollArea
         ref={attachScroller}
         data-commit-scroll
-        viewportClassName="min-h-0 min-w-0 flex-1 pb-in" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"
+        viewportClassName="min-h-0 min-w-0 flex-1 pb-in" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)"
       >
         <header data-sticky-body data-selectable className="flex flex-col gap-1 px-row py-in">
           <h1 data-commit-title className="text-title-sm text-foreground">

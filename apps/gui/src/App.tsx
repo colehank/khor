@@ -2927,7 +2927,7 @@ export default function App() {
         ) : machineBody === "sessions" ? (
           // The rows' hairlines end on the page's right line (W-V5): the
           // list's own 8 and its row's 12 inside, the rest here.
-          <ScrollArea bar="var(--band-h, 0px)" data-khor-glisse="machine-sessions-scroll" data-machine-sessions data-nav-clear className="min-h-0 flex-1" viewportClassName="ps-rows-inset pe-[calc(var(--page-inset)-var(--gap-in))]">
+          <ScrollArea bar="var(--band-h)" data-khor-glisse="machine-sessions-scroll" data-machine-sessions data-nav-clear className="min-h-0 flex-1" viewportClassName="ps-rows-inset pe-[calc(var(--page-inset)-var(--gap-in))]">
             <h2 className="flex min-h-touch items-end px-[calc(var(--page-inset)-var(--rows-inset))] pt-in pb-xxs text-group text-muted-foreground">
               {gui.machine_sessions}
             </h2>

@@ -1305,7 +1305,7 @@ export function WorkspacePane({
   </div>;
 
   const workspaceSessionList = (
-    <ScrollArea bar="var(--band-h, 0px)" data-ws-sessions-list className="min-h-0 flex-1">
+    <ScrollArea bar="var(--band-h)" data-ws-sessions-list className="min-h-0 flex-1">
       <SessionsList rows={mine} devices={devices} query={query} words={words} selected={picked ?? made}
         onSelect={(row) => { sessionTabs.open(row.id); showSessionDetail(true); }}
         onChildSession={(parent,child)=>{const id=delegatedSessionId(parent,child);rememberDelegatedSession(id,child);sessionTabs.open(parent.id);sessionTabs.open(id);showSessionDetail(true);}}
@@ -1774,7 +1774,7 @@ export function Hits({
   const actions = useFileObjectActions(here, dir);
   const short = (p: string) => under(dir, p);
   return (
-    <ScrollArea bar="var(--band-h, 0px)" data-tree-results className="min-h-0 flex-1">
+    <ScrollArea bar="var(--band-h)" data-tree-results className="min-h-0 flex-1">
       {error !== null && (
         // The machine's own sentence, at the size of something meant to
         // be read — `FileTree`'s rule for a branch that refused.

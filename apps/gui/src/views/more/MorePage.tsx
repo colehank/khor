@@ -162,7 +162,7 @@ export function MoreFrame({
         className="flex h-full min-h-0 flex-col bg-background"
       >
         <SettingsHead title={navigationPath.join(' / ')} path={navigationPath} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
-        <ScrollArea ref={scrollArea} data-settings-scroll data-nav-clear bar="var(--band-h, 0px)" className="min-h-0 flex-1">
+        <ScrollArea ref={scrollArea} data-settings-scroll data-nav-clear bar="var(--band-h)" className="min-h-0 flex-1">
           <div className="mx-auto flex w-full max-w-measure flex-col gap-group pt-in">
             {children}
           </div>

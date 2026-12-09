@@ -96,7 +96,7 @@ export function WorkspaceEmpty({
     );
   }
   return (
-    <ScrollArea data-ws-empty={root} viewportClassName="min-h-0 flex-1 px-pane pb-pane" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+    <ScrollArea data-ws-empty={root} viewportClassName="min-h-0 flex-1 px-pane pb-pane" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
       <div className="flex flex-col gap-[var(--gap-in)] pt-pane">
         <div className="text-caption text-muted-foreground">{gui.ws_empty_recent}</div>
         <div className="flex flex-col">

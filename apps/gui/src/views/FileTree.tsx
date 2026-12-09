@@ -828,7 +828,7 @@ export function FileTree({
         </button>
       )}
       {moveError && <div role="alert" className="px-4 py-2 text-callout text-state-failed">{moveError}</div>}
-      <ScrollArea bar="var(--band-h, 0px)" data-files-list data-khor-glisse="files-scroll" data-drop-target={dropTarget?.dir === root ? String(dropTarget.valid) : undefined}
+      <ScrollArea bar="var(--band-h)" data-files-list data-khor-glisse="files-scroll" data-drop-target={dropTarget?.dir === root ? String(dropTarget.valid) : undefined}
         className="min-h-0 flex-1">
         {rootError !== undefined ? (
           // **The one thing this must never be is blank** — the node's

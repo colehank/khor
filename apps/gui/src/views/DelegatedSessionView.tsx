@@ -100,7 +100,7 @@ export function DelegatedSessionView({ row, active, onParent }: { row: SessionRo
   const openFile = (path: string) => askOpenPath(row.home,path,false,null,row.id);
   return <section ref={root} data-chat-surface data-child-session data-child-session-readonly data-child-session-ref={row.id} className="relative flex min-h-0 flex-1 flex-col">
     <div data-scroll-viewport className="flex min-h-0 flex-1 flex-col">
-    <ScrollArea ref={scroller} data-chat-scroll data-glisse-backdrop="" onScroll={onScroll} onClickCapture={captureDisclosure} viewportClassName="min-h-0 flex-1 bg-background px-4 pb-3 [overflow-anchor:none]" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+    <ScrollArea ref={scroller} data-chat-scroll data-glisse-backdrop="" onScroll={onScroll} onClickCapture={captureDisclosure} viewportClassName="min-h-0 flex-1 bg-background px-4 pb-3 [overflow-anchor:none]" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
       <div ref={column} data-chat-column data-selectable className="mx-auto w-full max-w-measure space-y-1 break-words pt-3 text-read">
         {failure && <div role="status" className="flex items-center gap-in py-in text-callout text-muted-foreground"><span>{failure}</span><Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button></div>}
         {!readout && !failure && <p role="status" className="py-row text-callout text-muted-foreground">{gui.content_loading}</p>}

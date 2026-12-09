@@ -1049,7 +1049,7 @@ function FileBody({
               {gui.doc_empty}
             </div>
           ) : (
-            <ScrollArea viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+            <ScrollArea viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
               {/* Safe because the node escaped it: every raw HTML event
                   in the source became text before this string existed
                   (`khor_node::preview::html`, asserted by its own
@@ -1191,7 +1191,7 @@ function FileBody({
           ref={previewScroll}
           data-file-preview={renders}
           {...groundAttr(ground.ground)}
-          viewportClassName={cn("min-h-0 flex-1 ", renders === "html" && "flex flex-col")} className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)"
+          viewportClassName={cn("min-h-0 flex-1 ", renders === "html" && "flex flex-col")} className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)"
         >
           {renders === "md" ? (
             <Markdown text={body} className="prose-khor px-6 py-4" lines machine={machine} path={path} />

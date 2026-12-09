@@ -140,7 +140,7 @@ export function TermFiles({road,onClose,onSent,viewport,alignTo,id,keyboardManag
  // GUI uses the conversation canvas, including the input shadow below it.
  // Painting another opaque rectangle here cuts that shadow into a hard seam.
  return <>
- {createPortal(<div ref={panel} id={id} role="region" aria-label="附件" data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px','--band-h':'0px'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col pt-in pb-safe-bottom",terminalOverlay?"bg-background":"bg-transparent",alignTo?"px-0":"px-base",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
+ {createPortal(<div ref={panel} id={id} role="region" aria-label="附件" data-attachment-picker data-files-panel style={{height,'--attachment-panel-height':height+'px','--band-h':'0rem'} as import('react').CSSProperties} className={cn("fixed z-40 flex min-h-0 flex-col pt-in pb-safe-bottom",terminalOverlay?"bg-background":"bg-transparent",alignTo?"px-0":"px-base",(!terminalOverlay||keyboardBand>0)&&"bottom-0")} onMouseDown={event=>{
   if(!terminalOverlay||event.button!==0||!document.activeElement?.matches('.xterm-helper-textarea'))return;
   if(event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=true]'))event.preventDefault();
  }} onKeyDown={e=>{if(e.key==='Escape'&&!road.busy){e.preventDefault();finish();}}}>

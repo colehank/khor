@@ -253,13 +253,13 @@ export function RevisionView({
   return (
     <div data-file-rev={rev.id} className="flex min-h-0 flex-1 flex-col">
       {renders === "md" && preview ? (
-        <ScrollArea data-file-preview="md" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+        <ScrollArea data-file-preview="md" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
           <Markdown text={shown.text} className="prose-khor px-6 py-4" machine={machine} path={path} />
         </ScrollArea>
       ) : renders === "ipynb" && preview && !shown.cut ? (
         // A notebook's past version reads as the notebook does now: its
         // preview by default (`defaultFaceOf`).
-        <ScrollArea data-file-preview="ipynb" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+        <ScrollArea data-file-preview="ipynb" {...groundAttr(ground)} viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
           <Notebook text={shown.text} machine={machine} path={path} />
         </ScrollArea>
       ) : (

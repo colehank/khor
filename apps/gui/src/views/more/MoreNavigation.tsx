@@ -32,7 +32,7 @@ export function MoreNavigation({page,narrow,onPage}:{page:MorePage;narrow:boolea
    })}</SidebarMenu></SidebarGroupContent>
   </SidebarGroup>)}
   </div>;
- return narrow?<ScrollArea data-more-list data-settings-categories-scroll bar="var(--band-h, 0px)" className="min-h-0 flex-1"
+ return narrow?<ScrollArea data-more-list data-settings-categories-scroll bar="var(--band-h)" className="min-h-0 flex-1"
    onKeyDown={event=>walkList(event,'[data-more-open]')}>{content}</ScrollArea>
   :<><SideSeat><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat><SidebarContent data-more-list className="min-h-0">{content}</SidebarContent></>;
 }

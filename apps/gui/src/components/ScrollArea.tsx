@@ -30,6 +30,6 @@ export const ScrollArea=forwardRef<HTMLDivElement,ScrollAreaProps>(
       const release=ownGlisseScrollbar(element);
       return ()=>{release();register?.(null);};
     },[register]);
-    return <GlisseScrollArea data-glisse-scroll-edges="" data-glisse-backdrop="" {...props} style={{'--band-h':'0px',...props.style} as CSSProperties} ref={capture}/>;
+    return <GlisseScrollArea data-glisse-scroll-edges="" data-glisse-backdrop="" {...props} style={{'--band-h':'0rem',...props.style} as CSSProperties} ref={capture}/>;
   },
 );

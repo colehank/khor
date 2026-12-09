@@ -43,7 +43,7 @@ export function WorkspaceHistory({ machine, root, query, memory, active, onOpen,
   );
   const needle = query.trim().toLocaleLowerCase();
   const commits = current?.data.commits.filter(commit => `${commit.id} ${commit.subject} ${commit.author}`.toLocaleLowerCase().includes(needle)) ?? [];
-  return <ScrollArea key={place} ref={reading} bar="var(--band-h, 0px)" data-workspace-log data-files-list aria-busy={view.busy} className="min-h-0 flex-1">
+  return <ScrollArea key={place} ref={reading} bar="var(--band-h)" data-workspace-log data-files-list aria-busy={view.busy} className="min-h-0 flex-1">
     {current !== null && liveHead?.known && liveHead.id !== current.data.head && <div data-workspace-log-updated className="flex items-center justify-between gap-in px-page py-in text-caption text-muted-foreground">
       <span>{gui.git_history_updated}</span>
       <Button type="button" disabled={view.busy} onClick={() => memory.invalidate()}>{gui.file_reread}</Button>

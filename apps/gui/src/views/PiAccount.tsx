@@ -149,11 +149,11 @@ export function PiAccountForm({ account, subscription:initialSubscription, home:
       {!ready&&provider&&(!native||wantModel)&&providerId!=='newapi'&&!custom&&<Button variant="ghost" size="sm" disabled={busy} onClick={()=>setCustom(true)}>{gui.agent_base_override}</Button>}
       {!ready&&provider&&<div data-account-setup-capabilities className="space-y-group">
         <section data-account-model-setup className="space-y-row">
-          {allowUsage?<label className="flex items-center gap-in text-callout font-medium"><Checkbox data-account-enable-model checked={wantModel} disabled={busy} onCheckedChange={setWantModel}/>{gui.agent_account_inference}</label>:null}
+          {allowUsage?<label className="flex items-center gap-in text-callout font-label"><Checkbox data-account-enable-model checked={wantModel} disabled={busy} onCheckedChange={setWantModel}/>{gui.agent_account_inference}</label>:null}
           {wantModel&&<>{authField}<p className="text-caption text-secondary-foreground">{gui.account_model_access_note}</p></>}
         </section>
         {allowUsage&&<section data-account-usage-setup className="space-y-row">
-          <label className="flex items-center gap-in text-callout font-medium"><Checkbox data-account-enable-usage checked={wantUsage} disabled={busy||!supportsUsage} onCheckedChange={value=>{setWantUsage(value);if(!value)clearSubscription();}}/>{gui.account_usage}</label>
+          <label className="flex items-center gap-in text-callout font-label"><Checkbox data-account-enable-usage checked={wantUsage} disabled={busy||!supportsUsage} onCheckedChange={value=>{setWantUsage(value);if(!value)clearSubscription();}}/>{gui.account_usage}</label>
           {wantUsage&&supportsUsage&&<>
             {nativeProvider&&<div className="space-y-in"><span className="text-callout text-muted-foreground">{gui.account_query_source}</span><PopupButton look="field" label={gui.account_query_source} value={usageSource} disabled={busy||!!target.current} mark={{'data-account-usage-source':true}} onPick={value=>{clearSubscription();setUsageSource(value as 'key'|'existing');setError(null);}}
               choices={[...(supportsQuery?[{value:'key',label:gui.account_api_key}]:[]),{value:'existing',label:gui.account_existing_login}].map(item=>({...item,mark:{'data-account-query-source':item.value}}))}/></div>}
@@ -187,7 +187,7 @@ export function PiAccountForm({ account, subscription:initialSubscription, home:
     {ready&&<div data-account-capabilities className="space-y-group">
       {allowUsage&&<p className="text-callout text-secondary-foreground">{gui.account_ready}</p>}
       <section data-account-model className="space-y-row">
-        {allowUsage&&<h3 className="text-callout font-medium">{gui.agent_account_inference}</h3>}
+        {allowUsage&&<h3 className="text-callout font-label">{gui.agent_account_inference}</h3>}
         {ready.configured?<><label className="block text-callout text-muted-foreground">{gui.agent_default_model}</label><PiModelField account={ready} value={model} onChange={setModel} label={gui.agent_default_model} disabled={busy||usageBusy}/></>:<p className="text-callout text-secondary-foreground">{gui.account_model_unavailable}</p>}
         <Button variant="ghost" size="sm" data-account-model-connect disabled={busy||usageBusy} onClick={()=>{clearSubscription();setReady(undefined);setWantModel(true);setWantUsage(false);credentialReady.current=false;setState(null);setMethod(ready.auth_type??provider?.methods[0]?.id??'api_key');}}>{ready.configured?gui.agent_auth_retry:gui.agent_account_auth}</Button>
       </section>

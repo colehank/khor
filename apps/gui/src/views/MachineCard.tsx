@@ -304,7 +304,7 @@ function Body({
   const answered = load !== null || lost !== null;
   const never = !row.vitals && !answered;
   return (
-        <ScrollArea data-nav-clear viewportClassName="min-h-0 flex-1 pb-4" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h, 0px)">
+        <ScrollArea data-nav-clear viewportClassName="min-h-0 flex-1 pb-4" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
           {/* The pane's width, capped and centred (`DetailFrame`, UX-22). */}
           <DetailFrame className="flex flex-col gap-row pt-4">
             <Strip row={row} rows={rows} sayModel={sayModel} />

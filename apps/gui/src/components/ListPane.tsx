@@ -230,7 +230,7 @@ export function ListPane({
           // utility itself, and this attribute is what a probe measures
           // (第 1 条).
           <div data-scroll-viewport className="min-h-0 flex-1 overflow-hidden">
-            <ScrollArea ref={setBody} bar="var(--band-h, 0px)" data-khor-glisse="list-scroll" data-pane-body className="h-full min-h-0">
+            <ScrollArea ref={setBody} bar="var(--band-h)" data-khor-glisse="list-scroll" data-pane-body className="h-full min-h-0">
               {children}
             </ScrollArea>
           </div>

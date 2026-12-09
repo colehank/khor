@@ -3,7 +3,7 @@
   --list-row-fill: transparent;
   --list-row-line: var(--border);
   position: relative;
-  border-radius: 0;
+  border-radius: initial;
 }
 [data-list-row]:not([data-list-row-inset]) {
   background-color: var(--list-row-fill);

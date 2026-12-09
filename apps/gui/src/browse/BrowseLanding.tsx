@@ -708,7 +708,7 @@ export function BrowseLanding({
     );
 
   const tabList = (
-    <ScrollArea bar="var(--band-h, 0px)" data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
+    <ScrollArea bar="var(--band-h)" data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
       <SideList
         rows={side}
         query={query}
@@ -838,7 +838,7 @@ export function BrowseLanding({
             </GlassCircle>
           }
         />
-        <ScrollArea bar="var(--band-h, 0px)" data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
+        <ScrollArea bar="var(--band-h)" data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
           <SideList
             query={query}
             rows={side.filter((r) => mine.has(r.id))}

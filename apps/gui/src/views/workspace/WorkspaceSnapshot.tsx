@@ -19,7 +19,7 @@ export function WorkspaceSnapshotTree(props: TreeProps) {
   const narrow = useNarrow();
   return (
     <section data-git-snapshot-tree className="flex h-full min-w-0 flex-col">
-      <ScrollArea bar="var(--band-h, 0px)" data-files-list className="min-h-0 flex-1">
+      <ScrollArea bar="var(--band-h)" data-files-list className="min-h-0 flex-1">
         <SnapshotDirectory {...props} path="" depth={0} narrow={narrow} />
         <ScrollToTop />
       </ScrollArea>
