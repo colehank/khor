@@ -1059,3 +1059,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 - npm run lab-root-paths：有限 Lab 树的本机、Linux、macOS、Windows、iOS、Android 根与祖先；空路径仍为目标 home，未知路径／树外文件和写入不被放行。npm run launch-paths 检查根分隔符语法。embedded-path-ui 同时验证只输入 `/` 后出现根候选并可 Tab 进入。
 
 - CHECK_OUT=<私有证据目录> npm run composer-edge-ui：实际 Lab 的 GUI、待批与 Khor 会话，390／430／1200／1600及 Chromium／WebKit；宽屏输入框与 Sidebar 底边对齐，多行草稿底边保持固定，窄屏保留原留白并覆盖模拟键盘开关，宽屏模拟外部附件占位保留间距。观察通知落定后无 pageerror／ResizeObserver 循环警告。不替代 iPhone 的真实键盘与原生附件验收。
+
+- npm run glisse-inventory：静态 JSX 迁移清单，按组件／来源统计调用点；加 `-- --json` 输出完整位置。它不证明运行时覆盖或交互正确。
+- LAB_ORIGIN=<冻结版 Lab> LAB_REPORT=<私有证据目录> npm run legacy-deck-flow：保留迁移早期甲板新建页的历史回归，用对应冻结版本检查嵌套搜索遮挡、IME、字段和甲板几何。现行新建已进入侧栏，此历史检查不作为现行验收；当前交互使用 new-session-sidebar、content-path-combobox 和 glisse-ui 的相应检查。
