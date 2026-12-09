@@ -1,5 +1,11 @@
 # State — 2026-12-08
 
+## Root-directory completion in the finite Lab tree (2026-12-09)
+
+PathField already interprets a single slash as the root and sends that listing to the selected machine. The current Lab fixture removed the trailing slash from `/` and `C:/`, yielding an empty path or `C:`, then rejected anything above its generated home. Silent listing failure correctly produced no candidates, exposing the incomplete fixture. Lab normalization now shares settledPath, and the generated directory map includes only known ancestors of each target tree. Listing those ancestors is allowed; unknown paths, outside files and writes remain rejected. Production listing and path interpretation are unchanged.
+
+lab-root-paths first fails for all six target roots, then passes local/POSIX, Linux, macOS, Windows, iOS and Android root-to-home traversal and boundaries. launch-paths adds direct slash/drive-root splits. Actual App embedded-path-ui passes all12 combinations of390/430/1200, light/dark and Chromium/WebKit, including single-slash candidates and Tab entry, nested completion and the prior material checks. Types pass. Evidence: caches/tmp/root-completion-20261209. This is synthetic tree coverage, not a scan of the owner's filesystem or native acceptance.
+
 ## One material for embedded path completion (2026-12-09)
 
 The owner's nested address screenshot reproduces in the actual session content picker: ContentPill supplies glass, but the shared Combobox also mounts an SDK Input/Glass. The old inPill CSS tried to flatten that live surface while its finish remained. The shared extension now has an explicit embedded single-line field mode: native input/ref/events/ARIA remain under the same Combobox controller and portal menu, while the parent supplies geometry/material. PathField inPill and the path editor's machine selector use it. Standalone fields retain the installed SDK Input, and the menu retains SDK Glass. The obsolete flattening selectors are removed; no optical renderer or alternative popup controller is added.

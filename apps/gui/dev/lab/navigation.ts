@@ -5,6 +5,7 @@ import type {RecentRow} from '../../src/gen/bindings/RecentRow';
 import type {DeviceRow} from '../../src/gen/bindings/DeviceRow';
 import type {GitCommitShow} from '../../src/gen/bindings/GitCommitShow';
 import {labCommits,labDirectory,labRoot,labText,labWorkspaces} from './world';
+import {parentPath,pathLeaf,settledPath} from '../../src/lib/path-input';
 
 /** A valid transport refusal represented by the finite fixture. */
 export class FixtureRefusal extends Error {}
@@ -79,7 +80,7 @@ export function navigationFixture(devices: DeviceRow[], origin: string, seeded: 
       ...(commit.startsWith('b') ? {'docs/branch-only.md':'# 分支新增的文件\n\nOnly present on this branch.\n'} : {}),
     };
   };
-  const pathOf = (input: Record<string,unknown>) => String(input.path||labRoot(owner(input))).replace(/\\/g,'/').replace(/\/$/,'');
+  const pathOf = (input: Record<string,unknown>) => settledPath(String(input.path||labRoot(owner(input))).replace(/\\/g,'/'));
   const relative = (input: Record<string,unknown>) => {
     const path=pathOf(input),base=labRoot(owner(input));
     if(path===base)return '';
@@ -106,13 +107,19 @@ export function navigationFixture(devices: DeviceRow[], origin: string, seeded: 
       }
     };
     walk('');
+    // The finite tree must also be reachable from / or its drive root.
+    // Only derive ancestors of this target's known tree, never host files.
+    let child=base,parent=parentPath(child);
+    while(parent!==null){
+      directories.set(id+':'+parent,{entries:[{name:pathLeaf(child),dir:true,size:0,at_ms:0,from:null,received_ms:null}],truncated:false});
+      child=parent;parent=parentPath(child);
+    }
     seededDevices.add(id);
   };
   const directory = (input: Record<string,unknown>) => {
-    relative(input);
     seedFiles(input);
     const listing = directories.get(documentKey(input));
-    if (!listing) throw new FixtureRefusal('No fixture directory: '+pathOf(input));
+    if (!listing) {relative(input);throw new FixtureRefusal('No fixture directory: '+pathOf(input));}
     return listing;
   };
   const file = (input: Record<string,unknown> = {}): FileText => {
