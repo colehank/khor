@@ -1,4 +1,5 @@
 import {pickPopup} from "./popup-helpers.mjs";
+import {checkKeyTap} from './fixtures/key-tap-checks.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
@@ -12,7 +13,7 @@ const gui=fileURLToPath(new URL('..',import.meta.url));
 const evidence=process.env.KEY_ROW_CHECK_DIR||mkdtempSync(join(tmpdir(),'khor-key-row-'));
 mkdirSync(evidence,{recursive:true});
 const fixture=mkdtempSync(join(gui,'.key-row-check-'));
-const sourceFiles=['src/views/TermKeys.tsx','src/views/KeyRowEntryEditor.tsx','src/views/TerminalKeyboard.tsx','src/lib/term-keyboard-layout.ts','src/views/more/AppearanceRows.tsx','src/views/TerminalPane.tsx','src/lib/term-key-model.ts','src/lib/term-key-codec.ts','src/lib/term-keys.ts','src/lib/term-kitty.ts','src/gen/catalog.ts','src/components/ui/popup-button.tsx','src/components/ui/dropdown-menu.tsx','src/components/AgentInteraction.tsx','scripts/fixtures/key-row-probe.tsx','scripts/popup-helpers.mjs','scripts/check-key-row-ui.mjs'];
+const sourceFiles=['src/views/TermKeys.tsx','src/lib/key-tap.ts','src/lib/key-repeat.ts','scripts/fixtures/key-tap-checks.mjs','src/views/KeyRowEntryEditor.tsx','src/views/TerminalKeyboard.tsx','src/lib/term-keyboard-layout.ts','src/views/more/AppearanceRows.tsx','src/views/TerminalPane.tsx','src/lib/term-key-model.ts','src/lib/term-key-codec.ts','src/lib/term-keys.ts','src/lib/term-kitty.ts','src/gen/catalog.ts','src/components/ui/popup-button.tsx','src/components/ui/dropdown-menu.tsx','src/components/AgentInteraction.tsx','scripts/fixtures/key-row-probe.tsx','scripts/popup-helpers.mjs','scripts/check-key-row-ui.mjs'];
 const fingerprint=()=>Object.fromEntries(sourceFiles.map(file=>[file,createHash('sha256').update(readFileSync(join(gui,file))).digest('hex')]));
 const before=fingerprint(),results=[],errors=[],groupErrors=[];
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
@@ -142,6 +143,8 @@ try{
    assert.deepEqual(await page.evaluate(()=>window.__keyWire.data),[bytes]);
   }
   mark('all visible parts of Tab and Shift-Tab send the correct sequences on touch');
+  await page.goto(url+'?terminal=1&tap=1');await page.locator('[data-term-keys]').waitFor();
+  mark(await checkKeyTap(page));
  }catch(error){
   groupErrors.push({group:'tab-touch',error:String(error),stack:error.stack});
  }finally{await touch.close();}

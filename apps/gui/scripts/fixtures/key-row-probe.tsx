@@ -16,7 +16,9 @@ function Probe(){const narrow=useWindowNarrow();useEffect(()=>{document.document
   const original=t.input.bind(t);t.input=(value,user)=>{wire.inputs.push(value);original(value,user)};t.onData(value=>wire.data.push(value));const protocol=kittyProtocol(t,()=>{});
   wire.negotiate=value=>new Promise(done=>t.write(value,done));wire.focus=()=>t.focus();wire.lock=()=>setMods({ctrl:true,alt:true,lock:{ctrl:true,alt:true}});wire.clear=()=>{wire.inputs=[];wire.data=[]};setReady(true);
   return()=>{protocol.dispose();t.dispose();term.current=null};},[]);
- const [editingKeys,setEditingKeys]=useState(false);
+ const [editingKeys,setEditingKeys]=useState(false),[attachmentOpen,setAttachmentOpen]=useState(false),[attachmentEnabled,setAttachmentEnabled]=useState(true);
+ wire.attachmentEnabled=setAttachmentEnabled;
+ const tapFiles=new URLSearchParams(location.search).has('tap')?{opened:attachmentOpen,open:attachmentEnabled?()=>{wire.attachments??=[];wire.attachments.push('open');setAttachmentOpen(true);}:undefined,close:attachmentEnabled?()=>{wire.attachments??=[];wire.attachments.push('close');setAttachmentOpen(false);}:undefined}:{};
  const terminal=new URLSearchParams(location.search).has('terminal');
- return <TooltipProvider><main>{new URLSearchParams(location.search).has('choices')?<Choices/>:terminal?<><div ref={box}/><output data-key-mods>{JSON.stringify(mods)}</output>{ready&&<TermKeys term={term} mods={mods} onMods={setMods} files={{dropFiles:files=>wire.images.push(...files)}}/>}</>:editingKeys?<KeyRowEditor open onOpenChange={setEditingKeys} presentation="settings"/>:<TerminalSection onEditKeys={()=>setEditingKeys(true)}/>}</main></TooltipProvider>;
+ return <TooltipProvider><main>{new URLSearchParams(location.search).has('choices')?<Choices/>:terminal?<><div ref={box}/><output data-key-mods>{JSON.stringify(mods)}</output>{ready&&<TermKeys term={term} mods={mods} onMods={setMods} files={{...tapFiles,dropFiles:files=>wire.images.push(...files)}}/>}</>:editingKeys?<KeyRowEditor open onOpenChange={setEditingKeys} presentation="settings"/>:<TerminalSection onEditKeys={()=>setEditingKeys(true)}/>}</main></TooltipProvider>;
 }createRoot(document.getElementById('root')).render(<Probe/>);

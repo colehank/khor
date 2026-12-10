@@ -861,7 +861,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run wide-wrap-links`：`node scripts/check-wide-wrap-links.mjs`。
 - `npm run workspace-history`：`node scripts/check-workspace-history.mjs`。
 - `npm run field-dismiss`：`node scripts/check-field-dismiss.mjs`。
-- `npm run key-row-ui`：`node scripts/check-key-row-ui.mjs`。
+- `npm run key-row-ui`：`node scripts/check-key-row-ui.mjs`。 另验终端按键的有效触摸无兼容 click、取消／去重、扩大命中区和长按释放；真实 WKWebView／UIKit 由原生键盘 gate 验证。
 - `npm run session-observation`：`node scripts/check-session-observation.mjs`。
 - `npm run directory-watch`：`node scripts/check-directory-watch.mjs`。
 - `npm run file-acceptance`：`node scripts/check-file-acceptance.mjs`。
