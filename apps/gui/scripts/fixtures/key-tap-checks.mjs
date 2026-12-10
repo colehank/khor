@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-// Replay the native failure's 66 ms touch, with no compatibility click.
+// Replay the native failure's event order, with no compatibility click.
 // These are DOM event-contract checks; UIKit/WKWebView remain separate gates.
 export async function checkKeyTap(page) {
  const sent=()=>page.evaluate(()=>window.__keyWire.data);
@@ -15,25 +15,31 @@ export async function checkKeyTap(page) {
    // Supply the captured event fields explicitly for this controlled replay.
    const emit=(type,touches,changed)=>{const event=new Event(type,{bubbles:true,cancelable:true});Object.defineProperties(event,{touches:{value:touches},targetTouches:{value:touches},changedTouches:{value:changed}});return button.dispatchEvent(event);};
    if(kind!=='end'){
-    pointer('pointerdown');emit('touchstart',kind==='multi'?[touch(91),touch(92)]:[touch(91)],[touch(91)]);
+    if(kind!=='no-pointer-down')pointer('pointerdown');emit('touchstart',kind==='multi'?[touch(91),touch(92)]:[touch(91)],[touch(91)]);
     if(kind==='start')return;
    }
    const dx=kind==='drag'?30:kind==='outside'?r.width+10:kind==='leave'?7:0;
    if(dx){pointer('pointermove',dx);emit('touchmove',[touch(91,dx)],[touch(91,dx)]);}
    if(kind==='blur')window.dispatchEvent(new Event('blur'));
    if(kind==='cancel'){pointer('pointercancel');emit('touchcancel',[],[touch(91)]);}
-   else{pointer('pointerup',dx);emit('touchend',[],[touch(91,dx)]);}
+   else{if(kind!=='no-pointer-up')pointer('pointerup',dx);emit('touchend',[],[touch(91,dx)]);}
    // The failed native sequence continued with mousemove, but no mousedown/click.
    button.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:x,clientY:y}));
    if(compatibility)button.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));
   },{kind,compatibility});
  };
+ const tab=page.locator('[data-term-key="tab"]').first();await tab.scrollIntoViewIfNeeded();
+ await page.getByRole('button',{name:'Key menu: One',exact:true}).click();
+ const menu=page.locator('[data-popup-menu]:visible');await menu.waitFor();await clear();
+ await tab.tap();await menu.waitFor({state:'hidden'});
+ assert.deepEqual(await sent(),[],'the first outside touch only dismisses the production menu');
+ await tab.tap();assert.deepEqual(await sent(),['\t'],'the next touch activates the key normally');
  await page.evaluate(()=>window.__keyWire.focus());
  for(const [key,bytes] of [['tab','\t'],['backtab','\x1b[Z']]){
   await clear();await stroke(key);assert.deepEqual(await sent(),[bytes],`${key}: a complete touch sends once without a compatibility click`);
   await clear();await stroke(key,'tap',true);assert.deepEqual(await sent(),[bytes],`${key}: a later compatibility click cannot send twice`);
   await clear();await stroke(key,'floor');assert.deepEqual(await sent(),[bytes],`${key}: the enlarged touch floor stays active`);
-  for(const kind of ['drag','outside','leave','cancel','multi','blur']){
+  for(const kind of ['drag','outside','leave','cancel','multi','blur','no-pointer-down','no-pointer-up']){
    await clear();await stroke(key,kind,true);assert.deepEqual(await sent(),[],`${key}: ${kind} cancels activation and its later click`);
   }
  }

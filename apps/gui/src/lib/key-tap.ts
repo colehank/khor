@@ -10,9 +10,10 @@ export const KEY_SLOP=8;
 export function useKeyTap(activate:()=>void,onEnd?:()=>void){
  const act=useRef(activate);act.current=activate;
  const ended=useRef(onEnd);ended.current=onEnd;
- const touch=useRef<{id:number;x:number;y:number}|null>(null);
+ const contact=useRef<{pointer:number;up:boolean}|null>(null);
+ const touch=useRef<{id:number;x:number;y:number;pointer:number}|null>(null);
  const consumed=useRef(false);
- const cancel=()=>{touch.current=null;ended.current?.();};
+ const cancel=()=>{touch.current=null;contact.current=null;ended.current?.();};
  useEffect(()=>{
   const leave=()=>cancel();
   const hidden=()=>{if(document.visibilityState!=='visible')cancel();};
@@ -24,12 +25,25 @@ export function useKeyTap(activate:()=>void,onEnd?:()=>void){
  },[]);
  const disabled=(node:HTMLElement)=>node.matches(':disabled,[aria-disabled="true"]');
  return {
-  onPointerDown:(event:PointerEvent<HTMLElement>)=>{if(event.pointerType!=='touch')consumed.current=false;},
+  onPointerDown:(event:PointerEvent<HTMLElement>)=>{
+   if(event.pointerType!=='touch')consumed.current=false;
+   if(event.defaultPrevented||event.button!==0||disabled(event.currentTarget)||event.pointerType==='touch'&&!event.isPrimary){cancel();return false;}
+   contact.current=event.pointerType==='touch'?{pointer:event.pointerId,up:false}:null;
+   return true;
+  },
+  onPointerUp:(event:PointerEvent<HTMLElement>)=>{
+   if(contact.current?.pointer===event.pointerId&&!event.defaultPrevented)contact.current.up=true;
+   else contact.current=null;
+   ended.current?.();
+  },
   onPointerCancel:()=>cancel(),
   onTouchStart:(event:TouchEvent<HTMLElement>)=>{
    consumed.current=true;
-   if(event.defaultPrevented||event.touches.length!==1||disabled(event.currentTarget)){cancel();return;}
-   const point=event.touches[0];touch.current={id:point.identifier,x:point.clientX,y:point.clientY};
+   // A menu can consume pointerdown/up before they reach the button while
+   // touch events still arrive. Only an admitted contact can activate.
+   const press=contact.current;
+   if(!press||press.up||event.defaultPrevented||event.touches.length!==1||disabled(event.currentTarget)){cancel();return;}
+   const point=event.touches[0];touch.current={id:point.identifier,x:point.clientX,y:point.clientY,pointer:press.pointer};
   },
   onTouchMove:(event:TouchEvent<HTMLElement>)=>{
    const start=touch.current,point=Array.from(event.touches).find(point=>point.identifier===start?.id);
@@ -39,9 +53,9 @@ export function useKeyTap(activate:()=>void,onEnd?:()=>void){
   },
   onTouchCancel:()=>cancel(),
   onTouchEnd:(event:TouchEvent<HTMLElement>)=>{
-   const start=touch.current;touch.current=null;ended.current?.();
+   const start=touch.current,press=contact.current;touch.current=null;contact.current=null;ended.current?.();
    const point=Array.from(event.changedTouches).find(point=>point.identifier===start?.id),node=event.currentTarget;
-   if(!start||!point||event.defaultPrevented||event.touches.length||disabled(node)||!node.isConnected||Math.hypot(point.clientX-start.x,point.clientY-start.y)>KEY_SLOP)return;
+   if(!start||!press?.up||press.pointer!==start.pointer||!point||event.defaultPrevented||event.touches.length||disabled(node)||!node.isConnected||Math.hypot(point.clientX-start.x,point.clientY-start.y)>KEY_SLOP)return;
    // Hit-test the real target, including its enlarged CSS touch floor.
    const under=node.ownerDocument.elementFromPoint(point.clientX,point.clientY);
    if(!under||!node.contains(under))return;

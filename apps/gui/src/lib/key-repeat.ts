@@ -112,7 +112,7 @@ export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
   return {
     ...tap,
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      tap.onPointerDown(e);
+      if(!tap.onPointerDown(e))return;
       stop();
       swallow.current = false;
       felt("prepare");
@@ -139,7 +139,6 @@ export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
       h.heard = performance.now();
       if (!h.fired && Math.hypot(e.clientX - h.x, e.clientY - h.y) > KEY_SLOP) stop();
     },
-    onPointerUp: () => stop(),
     onLostPointerCapture: () => stop(),
     // A long press is the key held, not a menu.
     onContextMenu: (e: MouseEvent<HTMLElement>) => e.preventDefault(),
