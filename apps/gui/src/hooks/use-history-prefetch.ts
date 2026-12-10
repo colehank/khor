@@ -16,7 +16,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
  const direction=useRef<'up'|'down'|null>(null);
  useEffect(()=>{
   const element=root.current;if(!element)return;
-  let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop;
+  let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop,inputActive=false;
   let speed=0,lastInputAt=0;
   type PageLayout = {
     intent: 'up' | 'down'; cursor: string; edge: HistoryEdge; owner: typeof visit.current;
@@ -52,7 +52,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    // Warming and an active pan use the library's corrected coordinates. Once
    // input stops, wait for its queued native anchor rather than consuming a
    // cached page because the old painted edge still appears uncovered.
-   if(position.settling&&touchY===null&&!pointer&&performance.now()-lastInputAt>=200)return;
+   if(position.settling&&touchY===null&&!pointer&&(!inputActive||performance.now()-lastInputAt>=200))return;
    // Native JSONL windows can be entirely invisible (tool payloads, ignored
    // updates or incomplete records). Finish the same request for *readable*
    // history even after the gesture ended, without moving the reading line.
@@ -107,6 +107,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const now=performance.now(),elapsed=now-lastInputAt;
    speed=elapsed>0&&elapsed<180 ? speed*.65+Math.abs(distance)/elapsed*.35 : 0;
    lastInputAt=now;
+   inputActive=true;
    const next=up?'up':'down';
    // A response, resize or programmatic anchor correction cannot renew user
    // demand. Input during an in-flight read can still reverse that request.
@@ -120,6 +121,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   const pointerDown=(event:PointerEvent)=>{pointer=event.pointerType==='mouse'&&event.target===element;lastTop=element.scrollTop;};
   const pointerUp=()=>{pointer=false;};
   const touchStart=(event:TouchEvent)=>{touchY=event.touches.length===1?event.touches[0].clientY:null;};
+  const touchEnd=()=>{touchY=null;schedule();};
+  const scrollEnd=()=>{inputActive=false;schedule();};
   const touchMove=(event:TouchEvent)=>{
    if(touchY===null||event.touches.length!==1)return;
    const next=event.touches[0].clientY;
@@ -138,8 +141,9 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   element.addEventListener('scroll',scroll,{passive:true});element.addEventListener('wheel',wheel,{passive:true});
   element.addEventListener('pointerdown',pointerDown,{passive:true});document.addEventListener('pointerup',pointerUp);document.addEventListener('pointercancel',pointerUp);
   element.addEventListener('touchstart',touchStart,{passive:true});element.addEventListener('touchmove',touchMove,{passive:true});element.addEventListener('keydown',key);
+  element.addEventListener('touchend',touchEnd,{passive:true});element.addEventListener('touchcancel',touchEnd,{passive:true});element.addEventListener('scrollend',scrollEnd);
   schedule();
-  return()=>{cancelAnimationFrame(frame);observer.disconnect();askNow.current=()=>{};element.removeEventListener('scroll',scroll);element.removeEventListener('wheel',wheel);element.removeEventListener('pointerdown',pointerDown);document.removeEventListener('pointerup',pointerUp);document.removeEventListener('pointercancel',pointerUp);element.removeEventListener('touchstart',touchStart);element.removeEventListener('touchmove',touchMove);element.removeEventListener('keydown',key);};
+  return()=>{cancelAnimationFrame(frame);observer.disconnect();askNow.current=()=>{};element.removeEventListener('scroll',scroll);element.removeEventListener('wheel',wheel);element.removeEventListener('pointerdown',pointerDown);document.removeEventListener('pointerup',pointerUp);document.removeEventListener('pointercancel',pointerUp);element.removeEventListener('touchstart',touchStart);element.removeEventListener('touchmove',touchMove);element.removeEventListener('touchend',touchEnd);element.removeEventListener('touchcancel',touchEnd);element.removeEventListener('scrollend',scrollEnd);element.removeEventListener('keydown',key);};
  },[root,readingLatest]);
  useEffect(()=>{
   if(!state){direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};setBlocked(null);}

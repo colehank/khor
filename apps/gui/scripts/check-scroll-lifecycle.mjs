@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { qualityCommitShow } from "./quality-fixture.mjs";
+import {attachmentHandoff} from './fixtures/attachment-handoff.mjs';
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
 const repo = join(gui, '../..');
@@ -24,11 +25,13 @@ names.push('chat-acp-blur-restore-busy', 'chat-khor-blur-restore-busy');
 names.push('chat-acp-blur-restore-compositor', 'chat-khor-blur-restore-compositor');
 names.push('chat-acp-blur-restore-small-step', 'chat-khor-blur-restore-small-step');
 names.push('chat-acp-blur-restore-delayed', 'chat-khor-blur-restore-delayed');
+names.push('attachment-handoff');
 for (const name of engines) assert(['chrome', 'webkit'].includes(name), `Unknown engine: ${name}`);
 for (const name of only) assert(names.some(candidate => candidate === name || candidate.startsWith(`${name}-`)), `Unknown scenario: ${name}`);
 mkdirSync(out, { recursive: true });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const files = ['src/hooks/use-lock.ts', 'src/views/LockScreen.tsx', 'src/App.tsx', '../../crates/catalog/zh.toml', '../../crates/catalog/en.toml', 'src/hooks/use-chat-scroll.ts', 'src/views/CommitPage.tsx', 'scripts/check-scroll-lifecycle.mjs', 'scripts/quality-fixture.mjs', 'scripts/quality-preview.vite.ts', 'scripts/ai-elements-preview.vite.ts', 'scripts/session-navigation-preview.vite.ts', 'lab/quality.tsx', 'lab/quality.css', 'lab/quality.html'];
+files.push('src/hooks/use-attachment-panel.ts','src/lib/viewport.ts','src/lib/soft-keyboard.ts','scripts/fixtures/attachment-handoff.mjs');
 const report = {
   started: new Date().toISOString(), base, headless,
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
@@ -577,7 +580,7 @@ try {
   for (const engine of engines) {
     browser = await (engine === 'chrome' ? chromium : webkit).launch({ ...(engine === 'chrome' ? { channel: (process.env.PLAYWRIGHT_CHROMIUM_CHANNEL ?? 'chrome') || undefined } : {}), headless });
     for (const name of names.filter(name => !only.length || only.some(filter => name === filter || name.startsWith(`${filter}-`)))) {
-      const mobile = name.startsWith('lock-') || name === 'commit-touch' || name.startsWith('chat-');
+      const mobile = name.startsWith('lock-') || name === 'commit-touch' || name.startsWith('chat-') || name === 'attachment-handoff';
       // Playwright cannot send a wheel in mobile WebKit. History keeps the
       // phone viewport/coarse pointer, with desktop WebKit wheel capability.
       const mobileEmulation = mobile && !(engine === 'webkit' && (name.endsWith('-history') || name.includes('-input-') || name.includes('-blur-restore')));
@@ -588,7 +591,8 @@ try {
       report.results.push(result);
       page.on('pageerror', error => result.errors.push(error.message));
       try {
-        if (name.startsWith('lock-')) await lockCase(page, name.slice(5), result.evidence);
+        if (name === 'attachment-handoff') await attachmentHandoff(page,{gui,base,evidence:result.evidence});
+        else if (name.startsWith('lock-')) await lockCase(page, name.slice(5), result.evidence);
         else if (name.startsWith('commit-')) await commitCase(page, name.slice(7), result.evidence);
         else if (name === 'lab-acp-blur') await labBlurCase(page, result.evidence);
         else await chatCase(page, name.split('-')[1], result.evidence, name.split('-').slice(2).join('-'));

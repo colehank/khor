@@ -31,7 +31,7 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
 #endif
 
 @main
-final class KeyboardProbe: UIResponder, UIApplicationDelegate {
+final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDelegate {
     var window: UIWindow?
     private var commandTimer: Timer?
     private var lastCommand = 0
@@ -64,6 +64,7 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         #endif
         let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         controller.view = web
@@ -83,6 +84,26 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate {
             }
         }
         return true
+    }
+
+    private func recordWebFailure(_ web: WKWebView, _ message: String) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let value: [String: Any] = ["error": message, "url": web.url?.absoluteString ?? "", "loading": web.isLoading]
+        if let data = try? JSONSerialization.data(withJSONObject: value) {
+            try? data.write(to: documents.appendingPathComponent("keyboard-webview.json"), options: .atomic)
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        recordWebFailure(webView, "The WebKit content process terminated")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        recordWebFailure(webView, error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        recordWebFailure(webView, error.localizedDescription)
     }
 
     private func observe(_ web: WKWebView, in directory: URL) {

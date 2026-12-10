@@ -340,6 +340,7 @@ try{
       await view.evaluate(node=>{node.dispatchEvent(new WheelEvent('wheel',{deltaY:-node.clientHeight,bubbles:true}));node.scrollTop=0;node.dispatchEvent(new Event('scroll'));});
       await frame(page);return false;
      },'An uncached sparse page is held before the reading pan');
+     await settleWheel(view);
      let retained;
      for(let pageNumber=0;pageNumber<2;pageNumber++){
       const before=await page.evaluate(()=>window.__touchProbe.move());
@@ -357,14 +358,22 @@ try{
       }
       await page.evaluate(hold=>{window.__scrollWire.hold=hold;window.__scrollWire.held();},pageNumber===0);
       // A virtual window can admit older records without adding a mounted
-      // node. Observe the demanded response completing, then check the actual
-      // reading paragraph rather than an incidental rendered-node count.
-      await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value!=='true'),'The sparse page demand completes during a held touch');
+      // node. A short page can also immediately demand the next one without
+      // an idle frame. The next held read proves the first reply completed;
+      // the final release then waits for the complete readable-page demand.
+      if(pageNumber===0)await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent read starts after the sparse reply');
+      else await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value!=='true'),'The sparse page demand completes during a held touch');
       await frame(page);
       const after=await page.evaluate(point,before);
       assert(Math.abs(after.top-before.top)<=2,'A held touch replaced its reading paragraph on page '+pageNumber+': '+JSON.stringify({before,after,blocked:await page.evaluate(()=>window.__touchProbe.blocked)}));
       retained=after;
-      if(pageNumber===0)await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response is held before the second touch');
+      if(pageNumber===0){
+       // Finish this pan before starting the second one. Safari applies its
+       // queued anchor on release; teleporting back to native offset 80 while
+       // that same finger stays down is not a new visit to the logical edge.
+       await page.evaluate(()=>window.__touchProbe.end());await settleWheel(view);
+       await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent response is held before the second touch');
+      }
      }
      await page.evaluate(saved=>{
       const pane=document.querySelector('[data-chat-scroll]');

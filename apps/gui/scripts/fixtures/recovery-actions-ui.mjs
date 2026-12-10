@@ -378,7 +378,13 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     const newLabel=await page.evaluate(()=>window.__recoveryWords.recovery_new_shell);await action(page,newLabel);
     await until(async()=>(await publicCalls('new_shell_run')).length===1,'old cwd request completed');const first=(await publicCalls('new_shell_run'))[0].args;
     await page.evaluate(({A})=>{window.__recoveryWire.holdOfferTargets.push(JSON.stringify([A,'fresh-shell']));window.__recoveryWire.offer(A,'alpha',{action:'new_shell',execution:'ended',current_run:'alpha',next_attempt_epoch:'5',native:null});window.__recoveryWire.replies.push({kind:'opened',id:'fresh-shell',previous:'alpha'});},{A});
-    const w=await words(page);await menu(page);
+    const w=await words(page);
+    // Dispatch is observed before the final reply's IDB retirement and UI
+    // publication. Do not click the old ended notice during that transition.
+    const directoryLabel=await page.evaluate(()=>window.__recoveryWords.recovery_pill_directory);
+    await until(async()=>await composerActions(page).getByRole('button',{name:w.choose,exact:true}).count()>0
+      || await page.locator('[data-tab="alpha"] [data-notice-short]').filter({hasText:directoryLabel}).count()>0,'The directory-required action is actually presented');
+    await menu(page);
     await page.getByRole('button',{name:w.choose,exact:true}).click();const field=page.locator('[data-dir-picker-path] input, input[data-dir-picker-path]');await field.fill('/fixture/chosen');
     const take=await page.evaluate(()=>window.__recoveryWords.dir_picker_take);await page.getByRole('button',{name:take,exact:true}).click();
     await until(async()=>(await publicCalls('new_shell_run')).length===2,'confirmed new cwd sends a new intent');const second=(await publicCalls('new_shell_run'))[1].args;

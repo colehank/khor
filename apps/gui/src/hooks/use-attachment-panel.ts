@@ -15,6 +15,7 @@ export function useAttachmentPanel({field,viewport,scope,active=true,terminal=fa
   const coarse=useCoarse(),id=useId();
   const current=useRef(field);current.current=field;
   const [open,setOpen]=useState(false),[height,setHeight]=useState(0);
+  const closing=useRef(false);
   const keyboard=useRef(false),release=useRef<(()=>void)|null>(null),waiting=useRef<(()=>void)|null>(null);
   const inputMode=useRef<{field:HTMLElement;value:string|null}|null>(null);
   const releaseFoot=useCallback(()=>{
@@ -27,12 +28,13 @@ export function useAttachmentPanel({field,viewport,scope,active=true,terminal=fa
     if(saved.value===null)saved.field.removeAttribute('inputmode');else saved.field.setAttribute('inputmode',saved.value);
   },[terminal]);
   useLayoutEffect(()=>{
-    setOpen(false);keyboard.current=false;
+    setOpen(false);keyboard.current=false;closing.current=false;
     return()=>{releaseFoot();restoreMode();};
   },[scope,active,releaseFoot,restoreMode]);
   const show=useCallback((resumeKeyboard=false,reservedBand=0)=>{
     if(open||!active)return;
     releaseFoot();
+    closing.current=false;
     const element=current.current(),covered=coarse?keyboardCover():0,previous=coarse?footHeld():null;
     // An uncovered terminal is overlaid; do not invent a keyboard-sized
     // layout reservation. A handoff from the key panel keeps its real band.
@@ -52,6 +54,11 @@ export function useAttachmentPanel({field,viewport,scope,active=true,terminal=fa
     setHeight(size);setOpen(true);
   },[open,active,coarse,releaseFoot,viewport,terminal]);
   const close=useCallback((returnKeyboard=true)=>{
+    if(!open||closing.current)return;
+    // Focus/viewport events fire synchronously inside raiseKeyboard. They
+    // must not start a second close and release the same reserved band while
+    // the returning keyboard is still on its first animation frame.
+    closing.current=true;
     const element=current.current();
     if(returnKeyboard&&coarse&&keyboard.current&&element?.isConnected){
       raiseKeyboard(element);waiting.current?.();waiting.current=waitForKeyboardReturn(releaseFoot);
@@ -61,21 +68,21 @@ export function useAttachmentPanel({field,viewport,scope,active=true,terminal=fa
       if(returnKeyboard&&!coarse&&terminal&&element?.isConnected)element.focus({preventScroll:true});
     }
     keyboard.current=false;setOpen(false);
-  },[coarse,releaseFoot,restoreMode,terminal]);
+  },[open,coarse,releaseFoot,restoreMode,terminal]);
   useLayoutEffect(()=>{
     if(!open||!coarse)return;
     let lowering=keyboardCover()>0,finished=false;
     const check=()=>{
-      if(finished)return;
+      if(finished||closing.current)return;
       if(lowering){if(!keyboardCover())lowering=false;return;}
-      if(keyboardShown()&&document.activeElement===current.current()){
-        finished=true;setOpen(false);releaseFoot();restoreMode();
+      if(keyboardCover()>0&&keyboardShown()&&document.activeElement===current.current()){
+        finished=true;keyboard.current=true;close();
       }
     };
     const stop=onKeyboardChange(check);
     window.visualViewport?.addEventListener('resize',check);
     return()=>{stop();window.visualViewport?.removeEventListener('resize',check);};
-  },[open,coarse,releaseFoot,restoreMode]);
+  },[open,coarse,close]);
   useLayoutEffect(()=>{
     if(!open)return;
     const outside=(event:PointerEvent)=>{
