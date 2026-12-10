@@ -694,6 +694,10 @@ try{
     for(const actual of newerSamples)
      assert(Math.abs(actual.top-newerPoint.top)<=2,`NEWER_PAGE_JUMP: reading line moved from ${newerPoint.top} to ${actual.top}`);
     results.push(name+' automatic newer paging preserves reading position');
+    // The newer page can land within the return control's reveal distance.
+    // Leave the live tail with a real gesture before exercising that action;
+    // page arrival itself does not promise a visible return button.
+    await page.mouse.wheel(0,-bounds.height);await settleWheel(scroll);
     await page.locator('[data-chat-bottom]:not([aria-hidden=true])').click();
     await until(()=>scroll.evaluate((node,index)=>node.textContent.includes('Message '+index)&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<2,appended),'Jump returns to the actual live tail');
     await page.evaluate(()=>window.__resize('60vh'));await frame(page);
