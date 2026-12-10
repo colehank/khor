@@ -1448,7 +1448,7 @@ export function ChatView({
       const snapshot=instance.takeSnapshot();
       const drawn=instance.getVirtualItems().find(row=>snapshot.some(base=>base.key===row.key));
       const base=drawn&&snapshot.find(row=>row.key===drawn.key);
-      const settling=!!pane&&pane.scrollTop<=instance.options.scrollMargin+1&&!!base&&base.start-drawn.start>1;
+      const settling=!!base&&base.start-drawn.start>1;
       const position = {top: (instance.scrollOffset ?? pane?.scrollTop ?? 0), bottom: instance.getDistanceFromEnd(),settling};
       const last = timeline.at(-1);
       // One paragraph can retain its display key and height while a page

@@ -23,6 +23,7 @@ const names = ['lock-unavailable', 'lock-pin-failure', 'commit-mouse', 'commit-t
 names.push('chat-acp-blur-restore-busy', 'chat-khor-blur-restore-busy');
 names.push('chat-acp-blur-restore-compositor', 'chat-khor-blur-restore-compositor');
 names.push('chat-acp-blur-restore-small-step', 'chat-khor-blur-restore-small-step');
+names.push('chat-acp-blur-restore-delayed', 'chat-khor-blur-restore-delayed');
 for (const name of engines) assert(['chrome', 'webkit'].includes(name), `Unknown engine: ${name}`);
 for (const name of only) assert(names.some(candidate => candidate === name || candidate.startsWith(`${name}-`)), `Unknown scenario: ${name}`);
 mkdirSync(out, { recursive: true });
@@ -427,7 +428,14 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
         finally { delete box.scrollTop; }
       }, {once: true, capture: true, passive: true});
     });
-    await page.mouse.wheel(0, -400);
+    if (phase === 'blur-restore-delayed') {
+      // Exercise the input/scroll protocol deterministically beyond the idle
+      // lease. The sibling cases above use real browser/compositor movement.
+      await page.locator(selector).evaluate(box => {
+        box.dispatchEvent(new WheelEvent('wheel', {deltaY: -400, bubbles: true}));
+        setTimeout(() => { box.scrollTop -= 400; }, 350);
+      });
+    } else await page.mouse.wheel(0, -400);
     evidence.blurReader = await samples(page, selector, null, 800);
     evidence.blurWheel = await page.evaluate(() => window.__qualityBlurWheel);
     evidence.blurScrollEvents = await page.evaluate(() => window.__qualityBlurScroll);
@@ -435,7 +443,8 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       evidence.compositorWrites = await page.evaluate(() => window.__qualityCompositorWrites);
       assert.deepEqual(evidence.compositorWrites, [], 'An unchanged scroll position must not interrupt the pending native wheel');
     }
-    assert(evidence.blurWheel?.trusted, 'A real wheel takes reading ownership after composer blur');
+    assert.equal(evidence.blurWheel?.trusted, phase !== 'blur-restore-delayed',
+      'Physical wheel cases stay trusted; only the delayed protocol probe is synthetic');
     assert(evidence.blurReader.at(-1).top < beforeReader.top - 200, 'Composer ownership cannot undo a reader moving to history');
 
     await page.getByRole('button', { name: '返回', exact: true }).first().focus();

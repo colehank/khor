@@ -189,11 +189,29 @@ async function checkMessageActions(page,context,{mobile,engine,report,name}){
   // that old Copy item for the result of the next physical long press.
   await page.locator('[data-row-menu]').waitFor({state:'detached'});
   await menuMessage.scrollIntoViewIfNeeded();
+  await menuMessage.evaluate(async node=>{
+   const view=node.closest('[data-chat-scroll]');
+   let previous='',since=performance.now();
+   const started=since;
+   while(performance.now()-started<3000){
+    await new Promise(requestAnimationFrame);
+    const state=[view.scrollTop,view.scrollHeight,node.getBoundingClientRect().top].join('/');
+    if(state!==previous){previous=state;since=performance.now();}
+    else if(performance.now()-since>=200)return;
+   }
+   throw new Error('The message must finish scrolling before its context menu opens');
+  });
   const b=await menuMessage.boundingBox(),x=b.x+b.width/2,y=b.y+Math.min(b.height/2,20);
   if(mobile&&engine==='chromium'){
    const touch=await context.newCDPSession(page);await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
    await page.locator('[data-row-menu]:visible [data-menu-item="copy"]').waitFor();await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
   }else await menuMessage.click({button:'right',position:{x:b.width/2,y:Math.min(b.height/2,20)}});
+  // The SDK's spring clips unpainted rows. A stable bounding box alone does
+  // not mean the requested row has entered the painted, clickable surface.
+  await page.waitForFunction(()=>{
+   const content=document.querySelector('[data-row-menu][data-phase="open"] .lg-menu-content');
+   return content&&getComputedStyle(content).clipPath==='none';
+  });
  };
  if(!mobile){
   await message.hover();await tool.waitFor();await tool.click();

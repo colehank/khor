@@ -10,6 +10,18 @@ const BOTTOM_TOLERANCE = 1;
 const bottomOf = (el: HTMLDivElement) => Math.max(0, el.scrollHeight - el.clientHeight);
 const scrollOffset = (el: HTMLDivElement) => Math.max(0, Math.min(el.scrollTop, bottomOf(el)));
 const atBottom = (el: HTMLDivElement) => bottomOf(el) - scrollOffset(el) <= BOTTOM_TOLERANCE;
+/** A nested code/output scroller consumes its own wheel, including a contained
+ * boundary. Only a wheel that can move this transcript grants its next scroll. */
+function wheelMovesTranscript(el: HTMLDivElement, target: Element | null, delta: number) {
+  if (!delta) return false;
+  for (let node = target; node && node !== el; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (!/^(auto|scroll)$/.test(style.overflowY)) continue;
+    if (/^(contain|none)$/.test(style.overscrollBehaviorY)
+      || (delta < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1)) return false;
+  }
+  return delta < 0 ? scrollOffset(el) > 0 : scrollOffset(el) < bottomOf(el);
+}
 
 /** Reader intent, end-follow policy, disclosures and viewport changes.
  * TanStack owns virtual row geometry; the nonvirtual face retains a DOM anchor.
@@ -22,6 +34,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const layoutFrame = useRef(0), readerUntil = useRef(0), positionRevision = useRef(0);
   const layoutUntil = useRef(0);
   const readerFrame = useRef(0);
+  const pendingWheel = useRef<{top: number; direction: number} | null>(null);
   const composerHadFocus = useRef(false);
   const viewportReading = useRef<{top: number; until: number} | null>(null);
   const position = useRef({ top: 0, height: 0, viewport: 0 });
@@ -55,6 +68,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     cancelAnimationFrame(readerFrame.current);
     readerFrame.current = 0;
     readerUntil.current = 0;
+    pendingWheel.current = null;
   }, []);
   const readPosition = useCallback(() => {
     const el = scroller.current;
@@ -77,7 +91,12 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   }, [remember, updateReturnControl]);
   const acceptReaderScroll = useCallback(() => {
     const el = scroller.current;
-    if (!el || (!readerFrame.current && performance.now() > readerUntil.current) || Math.abs(scrollOffset(el) - position.current.top) < 0.5) return false;
+    if (!el) return false;
+    const top = scrollOffset(el), wheel = pendingWheel.current;
+    const wheelMoved = wheel && (top - wheel.top) * wheel.direction > 0.5;
+    if ((!wheelMoved && !readerFrame.current && performance.now() > readerUntil.current)
+      || Math.abs(top - position.current.top) < 0.5) return false;
+    pendingWheel.current = null;
     // Inertia extends ownership; an input that never scrolls expires on its own.
     cancelAnimationFrame(readerFrame.current);
     readerFrame.current = 0;
@@ -138,6 +157,11 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
         // gestures over the same control still take ownership below.
         if (target?.closest("button, [role=button], a, input, textarea, select, [contenteditable=true]")) return;
       }
+      // Browser/compositor delivery can outlast the inertia idle interval.
+      // Keep one directional movement grant, rather than extending a timer.
+      // A wheel past the end or consumed by a nested scroller gets no grant.
+      pendingWheel.current = event instanceof WheelEvent && wheelMovesTranscript(el, target, event.deltaY)
+        ? {top: scrollOffset(el), direction: Math.sign(event.deltaY)} : null;
       viewportReading.current = null;
       positionRevision.current++;
       readerUntil.current = performance.now() + SCROLL_IDLE_MS;
@@ -151,6 +175,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     };
     const focusChanged = () => {
       composerHadFocus.current = document.activeElement?.matches("[data-composer-text]") ?? false;
+      if (document.activeElement !== document.body && !composerHadFocus.current) pendingWheel.current = null;
     };
     const viewportChanged = () => {
       const now = performance.now();

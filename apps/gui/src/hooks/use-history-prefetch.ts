@@ -49,6 +49,10 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    setBlocked(position.settling?'older':loading===edge||uncoveredTop?edge:null);
    if(state.busy)return;
    current.current.prefetch?.(direction.current==='down'?'newer':'older');
+   // Warming and an active pan use the library's corrected coordinates. Once
+   // input stops, wait for its queued native anchor rather than consuming a
+   // cached page because the old painted edge still appears uncovered.
+   if(position.settling&&touchY===null&&!pointer&&performance.now()-lastInputAt>=200)return;
    // Native JSONL windows can be entirely invisible (tool payloads, ignored
    // updates or incomplete records). Finish the same request for *readable*
    // history even after the gesture ended, without moving the reading line.
