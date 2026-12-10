@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { qualityCommitShow } from "./quality-fixture.mjs";
 import {attachmentHandoff} from './fixtures/attachment-handoff.mjs';
+import {historyIdlePrefetch} from './fixtures/history-idle-prefetch.mjs';
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
 const repo = join(gui, '../..');
@@ -26,12 +27,14 @@ names.push('chat-acp-blur-restore-compositor', 'chat-khor-blur-restore-composito
 names.push('chat-acp-blur-restore-small-step', 'chat-khor-blur-restore-small-step');
 names.push('chat-acp-blur-restore-delayed', 'chat-khor-blur-restore-delayed');
 names.push('attachment-handoff');
+names.push('history-idle-prefetch');
 for (const name of engines) assert(['chrome', 'webkit'].includes(name), `Unknown engine: ${name}`);
 for (const name of only) assert(names.some(candidate => candidate === name || candidate.startsWith(`${name}-`)), `Unknown scenario: ${name}`);
 mkdirSync(out, { recursive: true });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const files = ['src/hooks/use-lock.ts', 'src/views/LockScreen.tsx', 'src/App.tsx', '../../crates/catalog/zh.toml', '../../crates/catalog/en.toml', 'src/hooks/use-chat-scroll.ts', 'src/views/CommitPage.tsx', 'scripts/check-scroll-lifecycle.mjs', 'scripts/quality-fixture.mjs', 'scripts/quality-preview.vite.ts', 'scripts/ai-elements-preview.vite.ts', 'scripts/session-navigation-preview.vite.ts', 'lab/quality.tsx', 'lab/quality.css', 'lab/quality.html'];
 files.push('src/hooks/use-attachment-panel.ts','src/lib/viewport.ts','src/lib/soft-keyboard.ts','scripts/fixtures/attachment-handoff.mjs');
+files.push('src/hooks/use-history-prefetch.ts','src/lib/history-window.ts','scripts/fixtures/history-idle-prefetch.mjs');
 const report = {
   started: new Date().toISOString(), base, headless,
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
@@ -592,6 +595,7 @@ try {
       page.on('pageerror', error => result.errors.push(error.message));
       try {
         if (name === 'attachment-handoff') await attachmentHandoff(page,{gui,base,evidence:result.evidence});
+        else if (name === 'history-idle-prefetch') await historyIdlePrefetch(page,{gui,base,evidence:result.evidence});
         else if (name.startsWith('lock-')) await lockCase(page, name.slice(5), result.evidence);
         else if (name.startsWith('commit-')) await commitCase(page, name.slice(7), result.evidence);
         else if (name === 'lab-acp-blur') await labBlurCase(page, result.evidence);
