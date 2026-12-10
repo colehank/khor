@@ -2,6 +2,7 @@ import type { OfficeFormat } from "@/components/OfficePreview";
 import type { OfficeCommentAnchor, OfficeNavigation, OfficePages, OfficeThread, WordReviewEntry, WordReviewPoint, WordReviewSource } from "@/components/office/types";
 import { gui } from "@/gen/catalog";
 import { visiblePageOwner } from "@/lib/native-page-yield";
+import { workbookCommentNavigation } from "@/lib/office-comment-navigation";
 import { anchorSurface, surfaceAt, type BeginPreviewPinch, type PreviewPoint } from "@/lib/preview-pinch";
 import type { PptxComment, PptxPresentation } from "@silurus/ooxml/pptx";
 import type { DefinedName } from "@silurus/ooxml/xlsx";
@@ -366,6 +367,7 @@ export async function loadOfficeReader(
         },
       });
       viewer = sheets;
+      const jumpComment = workbookCommentNavigation(sheets, signal);
       // Keep the vendor tabs and their sheet list. Replace the primary
       // action of the two tab-strip arrows with worksheet navigation.
       const arrows = [...host.querySelectorAll<HTMLButtonElement>("[data-xlsx-tab-nav]")].map(button => {
@@ -433,7 +435,7 @@ export async function loadOfficeReader(
           const sheet = sheets.sheetIndex;
           return sheets.getComments().map((comment, i) => ({
             ...comment, key: comment.id ?? String(i), location: comment.cellRef,
-            jump: () => sheets.goToComment(sheet, comment.cellRef),
+            jump: () => jumpComment(sheet, comment.cellRef),
           }));
         },
       };

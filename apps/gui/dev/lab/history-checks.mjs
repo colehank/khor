@@ -47,6 +47,13 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   assert(Math.abs(place.gap-place.expectedGap)<1,'Return glass floats above the composer');
   await page.screenshot({path:path.join(report,name+'-older.png')});
   await bottom.click();await page.waitForFunction(()=>{const e=document.querySelector('[data-chat-scroll]');return e&&Math.abs(e.scrollHeight-e.clientHeight-e.scrollTop)<2&&e.textContent.includes('第240轮');});
+  // The live tail fills two viewports of readable history, sometimes across
+  // many tiny pages. Context menus intentionally dismiss on scroll, so finish
+  // that automatic preparation before testing their interactions.
+  await page.waitForFunction(()=>{
+   const view=document.querySelector('[data-chat-scroll]'),column=document.querySelector('[data-chat-column]');
+   return view&&column?.getAttribute('aria-busy')!=='true'&&view.scrollTop>view.clientHeight*2+1;
+  },null,{timeout:30000});
   atLatest={...await geometry(),io:await stats()};assert.equal(await bottom.count(),0);assert(atLatest.items<=512);
   await checkMessageActions(page,context,{mobile,engine,report,name});
   if(mobile)assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Pagination and return keep the narrow reading column free of the desktop rail');
