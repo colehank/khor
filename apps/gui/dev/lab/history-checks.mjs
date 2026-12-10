@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {waitForPreparedHistoryTail} from './history-readiness.mjs';
 
 export async function checkLongHistory(browser,{port,report,mobile=false,short=false,engine='chromium'}){
  const name=`long-history-${engine}-${mobile?'mobile':'desktop'}-${short?'small-pages':'normal-pages'}`;
@@ -8,10 +9,6 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
  const page=await context.newPage(),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(String(e)));
  const stats=()=>page.evaluate(async()=>{const response=await fetch('/api/__ai_preview/history-stats',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});return response.json();});
  const geometry=()=>page.locator('[data-chat-scroll]').evaluate(el=>({top:el.scrollTop,height:el.scrollHeight,viewport:el.clientHeight,items:el.querySelectorAll('[data-history-key]').length}));
- const preparedTail=()=>page.waitForFunction(()=>{
-  const view=document.querySelector('[data-chat-scroll]'),column=document.querySelector('[data-chat-column]');
-  return view&&column?.getAttribute('aria-busy')!=='true'&&view.scrollTop>view.clientHeight*2+1;
- },null,{timeout:30000});
  let fill,read,atLatest;
  try{
   await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&machines=3&history=long${short?'&short-pages=1':''}`);
@@ -19,7 +16,7 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   await page.waitForFunction(()=>document.querySelector('[data-chat-column]')?.textContent.includes('第240轮'),null,{timeout:15000});
   // Tiny wire pages may reveal text before the initial readable viewport is
   // prepared. Start the gesture at the same ready tail required after Return.
-  await preparedTail();
+  await waitForPreparedHistoryTail(page);
   fill={...await geometry(),io:await stats()};
   assert(fill.items<=512,'Rendered history stays bounded');
   const currentTurn=page.locator('[data-turn-index-entry][aria-current="location"]');
@@ -56,7 +53,7 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
   // The live tail fills two viewports of readable history, sometimes across
   // many tiny pages. Context menus intentionally dismiss on scroll, so finish
   // that automatic preparation before testing their interactions.
-  await preparedTail();
+  await waitForPreparedHistoryTail(page);
   atLatest={...await geometry(),io:await stats()};assert.equal(await bottom.count(),0);assert(atLatest.items<=512);
   await checkMessageActions(page,context,{mobile,engine,report,name});
   if(mobile)assert.equal(await page.locator('[data-chat-turn-index],[data-turn-index-empty]').count(),0,'Pagination and return keep the narrow reading column free of the desktop rail');

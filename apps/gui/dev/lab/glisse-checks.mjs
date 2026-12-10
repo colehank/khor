@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {checkGlassReadability} from './glass-readability-checks.mjs';
+import {waitForPreparedHistoryTail} from './history-readiness.mjs';
 
 function readingPoint(element,saved){
   const rect=element.getBoundingClientRect();
@@ -18,6 +19,7 @@ export async function checkComparison(browser,{port,report,engine,theme='dark'})
     const field=page.locator('[data-chat-input]:visible'),scroll=page.locator('[data-chat-scroll]:visible');
     await field.fill('切换材质时保留的草稿');const editor=await field.elementHandle();
     await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
+    await waitForPreparedHistoryTail(page);
     await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-1000,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-2*el.clientHeight)});
     await page.locator('[data-scroll-to-bottom]:not([aria-hidden=true]):not([inert]):visible').waitFor();
     const returnBox=await page.locator('[data-scroll-to-bottom]:not([aria-hidden=true]):not([inert]):visible').boundingBox(),composerBox=await page.locator('[data-chat-box]').boundingBox();
@@ -95,6 +97,7 @@ async function checkRegularReadability(browser,{port,report,name,theme}){
     await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&history=long&theme=${theme}&glass-compare=1`);
     await page.locator('[data-chat-input]:visible').fill('标准材质可读性对照');
     await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
+    await waitForPreparedHistoryTail(page);
     await page.locator('[data-lab-glass-choice]').click();await page.locator('[data-popup-option="regular"]').click();
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-session-glass-material]')].filter(el=>!el.closest('[inert]')).every(el=>el.dataset.labGlassMaterial==='regular'&&!el.hasAttribute('data-glisse-refraction')));
     return{material:'regular',...await checkGlassReadability(page,{report,name:name+'-regular'})};
@@ -131,6 +134,7 @@ export async function checkLiquidGlass(browser,{port,report,engine,widths=[1280,
       assert((await box.boundingBox()).height>initial.height,'A long draft still grows the existing composer');
       await field.fill('保留这份草稿');
       await page.locator('[data-chat-column] [data-history-key]').first().waitFor();
+      await waitForPreparedHistoryTail(page);
       await scroll.evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));el.scrollTop=Math.max(0,el.scrollHeight-el.clientHeight-180)});
       await page.waitForTimeout(250);
       const before=await scroll.evaluate(el=>({top:el.scrollTop,height:el.clientHeight})),anchor=await scroll.evaluate(readingPoint);
