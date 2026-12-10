@@ -59,7 +59,32 @@ async function checkCameraPaint(page) {
   }
 }
 
+/** Each camera scenario replaces a live app document. Stop only its polling
+ * timers at beforeunload, before WebKit starts the replacement. Otherwise an
+ * obsolete poll can start in the provisional frame and WebKit reports even a
+ * caught same-origin cancellation as an access-control pageerror (PW #43120).
+ * All scenario assertions and the strict pageerror collector remain active. */
+export function disposePairingPollsOnUnload() {
+  const intervals = new Set();
+  const start = window.setInterval.bind(window);
+  const stop = window.clearInterval.bind(window);
+  window.setInterval = (...args) => {
+    const id = start(...args);
+    intervals.add(id);
+    return id;
+  };
+  window.clearInterval = id => {
+    intervals.delete(id);
+    stop(id);
+  };
+  addEventListener("beforeunload", () => {
+    for (const id of intervals) stop(id);
+    intervals.clear();
+  }, { once: true });
+}
+
 export async function checkPairingCamera(page, url, openDevices) {
+  await page.addInitScript(disposePairingPollsOnUnload);
   let mobile = false;
   const pairs = [];
   const scanner = route => route.fulfill({ json: mobile });

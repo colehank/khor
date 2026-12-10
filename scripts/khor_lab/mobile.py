@@ -10,6 +10,22 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 
+def wait_for_appium(server, request, timeout=60):
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        if server.poll() is not None:
+            raise ValueError('Appium stopped before accepting the simulator session')
+        try:
+            if request('GET', '/status', timeout=min(2, remaining))['ready']:
+                return
+        except OSError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(.2, remaining))
+    raise ValueError(f'Appium was not ready within {timeout}s; simulator session was not created')
+
+
 def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_documents=None, paste_text=None):
     tools = cache / 'mobile-tools/appium-3.9.0-xcuitest-12.12.4'
     binary = tools / 'node_modules/.bin/appium'
@@ -38,14 +54,7 @@ def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_docu
         server = subprocess.Popen([str(binary), '--address', '127.0.0.1', '--port', '4727',
                                    '--log-no-colors', '--log-level', 'info'], env=environment, stdout=log, stderr=subprocess.STDOUT)
         try:
-            for _ in range(100):
-                if server.poll() is not None:
-                    raise ValueError('Appium stopped before accepting the simulator session')
-                try:
-                    if request('GET', '/status', timeout=2)['ready']:
-                        break
-                except OSError:
-                    time.sleep(.2)
+            wait_for_appium(server, request)
             capabilities = {
                 'platformName':'iOS', 'appium:automationName':'XCUITest', 'appium:udid':simulator,
                 'appium:bundleId':identifier, 'appium:noReset':True,
@@ -307,18 +316,22 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         print(f'Terminal fixture ready {time.monotonic() - started:.1f}s after Appium was ready')
         samples['down'] = down
         evaluate("""window.__keyboardTouchTrace=[];
+          const nodes=new WeakMap();let nextNode=0;
+          const identity=node=>{if(!node)return null;if(!nodes.has(node))nodes.set(node,++nextNode);return nodes.get(node);};
           const record=(event,phase)=>{
             const field=document.querySelector('[data-terminal] .xterm-helper-textarea');
             const key=document.querySelector('[data-term-key="attach"]');
             const target=event.target instanceof Element?event.target.closest('[data-term-key],button,input,textarea'):null;
             window.__keyboardTouchTrace.push({event:event.type,phase,trusted:event.isTrusted,
+              stamp:event.timeStamp,now:performance.now(),prevented:event.defaultPrevented,
+              targetId:identity(event.target),keyId:identity(key),connected:event.target?.isConnected,
               target:target?.getAttribute('data-term-key')??target?.tagName,
               expanded:key?.getAttribute('aria-expanded'),disabled:key?.disabled,
               panel:!!document.querySelector('[data-files-panel]'),mode:field?.inputMode,
               focused:document.activeElement===field,visible:visualViewport.height});
             if(window.__keyboardTouchTrace.length>160)window.__keyboardTouchTrace.shift();
           };
-          for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','click','focusin','focusout'])
+          for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','mousemove','click','focusin','focusout'])
             document.addEventListener(type,event=>{record(event,'capture');setTimeout(()=>record(event,'after'),0);},true);""")
         tap("""const term=document.querySelector('[data-terminal]')?.__xterm;
           if(!term) return null;
@@ -404,13 +417,13 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
     except Exception:
         with suppress(ValueError):
             samples['after_error'] = evaluate(state, timeout=3)
-        with suppress(ValueError):
-            samples['touch_events'] = evaluate('return window.__keyboardTouchTrace ?? [];', timeout=3)
         with suppress(subprocess.TimeoutExpired):
             subprocess.run(['xcrun','simctl','io',simulator,'screenshot',str(report/'terminal-keyboard.png')],
                            check=False, timeout=30)
         raise
     finally:
+        with suppress(ValueError):
+            samples['touch_events'] = evaluate('return window.__keyboardTouchTrace ?? [];', timeout=3)
         (report / 'terminal-keyboard-samples.json').write_text(json.dumps(samples, indent=2))
         diagnostic = documents / 'keyboard-webview.json'
         if diagnostic.is_file():

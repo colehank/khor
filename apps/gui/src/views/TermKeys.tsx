@@ -62,6 +62,7 @@ import { KEY_ROW_LIMITS, type CustomKeyEntry, type KeyRowEntry } from "@/lib/ter
 import { keyPanelGone, toggleKeyPanel, useKeyPanel, useKeyPanelKind, type PanelKind } from "@/lib/key-panel";
 import { keyboardUp, lowerKeyboard, onKeyboardChange, raiseKeyboard } from "@/lib/soft-keyboard";
 import { useHeldKey } from "@/lib/key-repeat";
+import {useKeyTap} from '@/lib/key-tap';
 import { applyPaste, readKeyPaste } from "@/lib/term-paste";
 import { setTermOptionMeta, useTermOptionMeta } from "@/lib/term-option-meta";
 import { setTermWake, useTermWake, WAKES, type Wake } from "@/lib/term-tap";
@@ -221,6 +222,7 @@ function panelKey(term: RefObject<Terminal | null>, want: PanelKind) {
  * row, scrolled with the rest and never lit.
  */
 function AttachKey({onOpen,onClose,on=false}:{onOpen?:()=>void;onClose?:()=>void;on?:boolean}) {
+  const tap=useKeyTap(()=>{(on?onClose:onOpen)?.();});
   return (
     <button
       type="button"
@@ -230,7 +232,7 @@ function AttachKey({onOpen,onClose,on=false}:{onOpen?:()=>void;onClose?:()=>void
       aria-expanded={on}
       onMouseDown={(e) => e.preventDefault()}
       disabled={on ? !onClose : !onOpen}
-      onClick={on ? onClose : onOpen}
+      {...tap}
       className={CAP_BOX}
     >
       <span className={capFace(on, on)}>

@@ -7,10 +7,11 @@
 // repeat at the default delay, then up to ~30 a second. Here the rate stays
 // at 6 a second for the first second and 12 after it, because every key is
 // a write across the network to a far terminal.
-import { useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
+import { useRef, type MouseEvent, type PointerEvent } from "react";
 
 import { inApp, joyHaptic } from "@/api";
 import { termJoyHaptic } from "@/lib/term-joy-haptic";
+import {KEY_SLOP,useKeyTap} from '@/lib/key-tap';
 
 /** Held this long, a key (or the stick's arrow) repeats (ms). */
 export const PAD_HOLD_MS = 400;
@@ -23,9 +24,6 @@ export const PAD_RAMP_MS = 1000;
 /** With no pointer event this long and no finger on the glass, a repeat
     is over whatever else was or was not heard (ms). */
 export const PAD_WATCHDOG_MS = 600;
-/** A finger that travels this far before the hold is scrolling the row,
-    not holding a key (px). */
-const KEY_SLOP = 8;
 
 /**
  * **A repeat, felt** (item 23): a selection tick for each key a repeat
@@ -69,9 +67,9 @@ export function beatMs(from: number): number {
 }
 
 /**
- * **A cap that repeats while held.** A tap sends once, at the click, as
- * every cap does — so a finger that scrolls the row sideways sends
- * nothing. Held still for `PAD_HOLD_MS`, the key goes out and then
+ * **A cap that repeats while held.** A touch sends once at a valid lift;
+ * mouse and keyboard use their click. A sideways scroll sends nothing.
+ * Held still for `PAD_HOLD_MS`, the key goes out and then
  * repeats at `PAD_RATE`, `PAD_RATE_FAST` after `PAD_RAMP_MS`, with a tick
  * each time; the click that ends a hold sends nothing more. `send` is told
  * whether this is the gesture's first key, so the latches it went out
@@ -81,7 +79,7 @@ export function beatMs(from: number): number {
  * lost capture, travel past the slop before it began, the window losing
  * focus, the page hidden, the cap leaving the screen, and on the
  * watchdog (`letGo`) for anything none of those catches. `repeats` false
- * (Esc, the latches, paste) gives the plain click.
+ * (Esc, the latches, paste) uses the same tap without a repeat timer.
  */
 export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
   const hold = useRef<{ pointer: number; x: number; y: number; heard: number; timer: number; from: number; fired: boolean; sent: number } | null>(null);
@@ -98,19 +96,10 @@ export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
   };
   const stopRef = useRef(stop);
   stopRef.current = stop;
-  useEffect(() => {
-    const over = () => stopRef.current();
-    const hidden = () => {
-      if (document.visibilityState !== "visible") stopRef.current();
-    };
-    window.addEventListener("blur", over);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      window.removeEventListener("blur", over);
-      document.removeEventListener("visibilitychange", hidden);
-      stopRef.current();
-    };
-  }, []);
+  const tap=useKeyTap(()=>{
+    if(swallow.current){swallow.current=false;return;}
+    sendRef.current(true);
+  },()=>stopRef.current());
   const beat = (h: NonNullable<typeof hold.current>) => {
     if (hold.current !== h) return;
     if (letGo(h.heard)) return stop();
@@ -119,9 +108,11 @@ export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
     h.sent += 1;
     h.timer = window.setTimeout(() => beat(h), beatMs(h.from));
   };
-  if (!repeats) return { onClick: () => send(true) };
+  if (!repeats) return tap;
   return {
+    ...tap,
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      if(!tap.onPointerDown(e))return;
       stop();
       swallow.current = false;
       felt("prepare");
@@ -148,17 +139,8 @@ export function useHeldKey(send: (first: boolean) => void, repeats: boolean) {
       h.heard = performance.now();
       if (!h.fired && Math.hypot(e.clientX - h.x, e.clientY - h.y) > KEY_SLOP) stop();
     },
-    onPointerUp: () => stop(),
-    onPointerCancel: () => stop(),
     onLostPointerCapture: () => stop(),
     // A long press is the key held, not a menu.
     onContextMenu: (e: MouseEvent<HTMLElement>) => e.preventDefault(),
-    onClick: () => {
-      if (swallow.current) {
-        swallow.current = false;
-        return;
-      }
-      send(true);
-    },
   };
 }
