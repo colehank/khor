@@ -30,7 +30,7 @@
  */
 import { useFileHandoff, type FileHandoffControl } from "@/hooks/use-file-handoff";
 import { FileHandoffStatus } from "@/components/FileHandoff";
-import { useEffect, useLayoutEffect, useRef, useState, Fragment, type ReactNode, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 
 import { launchOn, pullTemp, reveal } from "@/api";
 import type { CodeWindow } from "@/components/CodeWindow";
@@ -38,6 +38,7 @@ import { caretCoveredAt, editorIn, hasSymbolsIn, placeLine, topLineOf } from "@/
 import type { EditorHistorySlot } from "@/lib/code/history";
 import { preloadEditor } from "@/components/CodeEditor.lazy";
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
+import { GlassSurface } from "@/components/GlassSurface";
 import { officeFormat } from "@/components/OfficePreview";
 import {ContentPill} from '@/components/ContentDeck';
 import { DeckBand, TabSheet } from "@/components/SessionBar";
@@ -45,13 +46,7 @@ import type { TabFace } from "@/browse/TabStrip";
 import { IconBack, IconBranch, IconCheck, IconEye, IconFiles, IconMore, IconReload } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {ActionMenu,type ActionMenuEntry} from '@/components/ui/action-menu';
 import { gui } from "@/gen/catalog";
 import type { GitCommit } from "@/gen/bindings/GitCommit";
 import { useCoarse } from "@/hooks/use-coarse";
@@ -223,20 +218,15 @@ function useFileVerbs({
   const afterClose=useRef<FileMenuAction | null>(null);
   useLayoutEffect(() => () => { afterClose.current=null; }, [machine,path]);
   const MoreButton = faceToggle || readingTools ? GlassItem : GlassCircle;
-  const moreMenu: ReactNode = (
-    <DropdownMenu onOpenChange={(o) => o && setHasSymbols(hasSymbolsIn(path))}>
-      <DropdownMenuTrigger asChild>
-        <MoreButton aria-label={gui.rail_more} data-file-more tip={!coarse && gui.rail_more}>
-          <IconMore />
-        </MoreButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent onCloseAutoFocus={e=>{const action=afterClose.current;afterClose.current=null;if(action){if(action.key==='locate')e.preventDefault();action.run();}}} align="end" side="top" sideOffset={8} data-file-more-menu className="min-w-nav-menu">
-        {menu.map((m, i) => (
-          <Fragment key={m.key}>
-            {i > 0 && ["symbols", "history", "blame", "code"].includes(m.key) && !["symbols", "history", "blame", "code"].includes(menu[i-1].key) && <DropdownMenuSeparator />}
-            <DropdownMenuItem data-file-more-item={m.key} onSelect={()=>{if(m.afterClose)afterClose.current=m;else m.run();}}>{m.label}</DropdownMenuItem>
-          </Fragment>
-        ))}
+  const moreMenu:ReactNode=<ActionMenu label={gui.rail_more} side="top" align="end"
+    onOpenChange={open=>{if(open)setHasSymbols(hasSymbolsIn(path));}}
+    trigger={<MoreButton aria-label={gui.rail_more} data-file-more tip={!coarse&&gui.rail_more}><IconMore/></MoreButton>}
+    contentProps={{'data-file-more-menu':true,className:'min-w-nav-menu'}}
+    onCloseAutoFocus={event=>{const action=afterClose.current;afterClose.current=null;if(action){if(action.key==='locate')event.preventDefault();action.run();}}}
+    items={menu.flatMap((item,index):ActionMenuEntry[]=>[
+      ...(index>0&&['symbols','history','blame','code'].includes(item.key)&&!['symbols','history','blame','code'].includes(menu[index-1].key)?['separator' as const]:[]),
+      {label:item.label,mark:{'data-file-more-item':item.key},onSelect:()=>{if(item.afterClose)afterClose.current=item;else item.run();}},
+    ])} footer={<>
         {/* 字号, for what reads (text, rendered or not); a picture or a
             PDF has no type to size. Two keys on one row, kept open. */}
         {(textKind || previewKind) && kind !== "image" && kind !== "svg" && kind !== "pdf" && previewing !== false && (
@@ -274,16 +264,15 @@ function useFileVerbs({
                 aria-pressed={ground.ground === g}
                 data-preview-ground-key={g}
                 onClick={() => ground.set(g)}
-                className={cn(ground.ground === g && "glass-sel text-[var(--rail-on-ink)]")}
+                tint={ground.ground === g ? "var(--rail-on-ink)" : undefined}
               >
                 {g === "auto" ? gui.preview_ground_auto : g === "light" ? gui.preview_ground_light : gui.preview_ground_dark}
               </Button>
             ))}
           </div>
         )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+    </>}/>;
+
   const dialogs = (
     <>
       <SymbolsSheet open={symbolsOpen} onOpenChange={setSymbolsOpen} path={path} />
@@ -350,9 +339,13 @@ export function FilePage({
   editorHistory,
   more = true,
   localFile,
+  onAnnotationStaged,
+  imageFit=false,
 }: {
+  imageFit?:boolean;
   more?: boolean;
   localFile?: File;
+  onAnnotationStaged?: () => void;
   /** Owned by the open file/tab, not by its temporary source view. */
   editorHistory?: EditorHistorySlot;
   /** A retained host owns both the current face and changes to it. */
@@ -441,7 +434,8 @@ export function FilePage({
   const controlledFace = faceControl !== undefined;
   const handoff = useFileHandoff(machine,path,!localFile);
   const [readingToolsSeat, setReadingToolsSeat] = useState<HTMLDivElement | null>(null);
-  const previewReadingTools = !!embeddedToolbar && rev === null && officeFormat(path) !== null;
+  const imageTools = kindOf(path) === 'image' || kindOf(path) === 'svg';
+  const previewReadingTools = rev === null && (imageTools || !!embeddedToolbar && officeFormat(path) !== null);
   const verbs = useFileVerbs({
     more,
     machine,
@@ -575,6 +569,7 @@ export function FilePage({
     <div
       ref={handoff.owner}
       data-file-page={embedded || contentDeck ? "contained" : "standalone"}
+      data-file-bottom-deck={!embedded || undefined}
       data-file-face={face}
       data-folded={!embedded && folded || undefined}
       // **预览背景 covers the page, not only the text** (round UX-4): the
@@ -619,9 +614,11 @@ export function FilePage({
           <RevisionView machine={machine} path={path} rev={rev} compare={compare} face={face} narrow />
         ) : (
         <FileView
+          imageFit={imageFit}
           handoff={handoff}
           readingToolsSeat={previewReadingTools ? readingToolsSeat : null}
           localFile={localFile}
+          onAnnotationStaged={onAnnotationStaged}
           editorHistory={editorHistory ?? localHistory.current}
           key={`${machine} ${path}`}
           machine={machine}
@@ -649,23 +646,23 @@ export function FilePage({
         className="pointer-events-none absolute inset-x-0 bottom-[var(--dock-safe-bottom)] flex flex-col items-stretch"
       >
         {verbs.said && (
-          <span data-file-said className="glass pointer-events-auto mx-auto mb-in rounded-full px-row py-1 text-callout text-muted-foreground">
+          <GlassSurface data-file-said className="pointer-events-auto mx-auto mb-in rounded-full px-row py-1 text-callout text-muted-foreground">
             {verbs.said}
-          </span>
+          </GlassSurface>
         )}
         {folded ? (
           // **Safari's capsule** (UX-29): the name alone, centred, on glass
           // over the file, its ink from the ground behind it. ⚠️ 墓碑
           // (UX-13/14): a 24-pt strip across the width.
-          <button
+          <GlassSurface asChild><button
             type="button"
             data-deck-strip
             data-deck-ink={ink}
             onClick={() => { scrollIntent.current.reset(); setFolded(false); }}
-            className="glass pointer-events-auto mx-auto mb-in flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] flex-none animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
+            className="pointer-events-auto mx-auto mb-in flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] flex-none animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
           >
             <span className="min-w-0 truncate">{contentDeck?.folded ?? name}</span>
-          </button>
+          </button></GlassSurface>
         ) : (
           <div className="pointer-events-auto flex h-[calc(var(--glass-btn)+2*var(--gap-in))] flex-none items-center gap-in px-row">
             {<GlassCircle
@@ -694,10 +691,9 @@ export function FilePage({
               {rev !== null ? (
                 <GlassItem
                   aria-label={compare ? gui.file_rev_alone : gui.file_rev_compare}
-                  aria-pressed={compare}
+                  on={compare}
                   data-file-rev-compare
                   onClick={() => setCompare(!compare)}
-                  className={cn(compare && "glass-sel text-[var(--rail-on-ink)]")}
                 >
                   <IconBranch />
                 </GlassItem>
@@ -731,7 +727,7 @@ export function FilePage({
                 data-file-face-toggle={face}
                 tip={!coarse && gui.file_face_preview}
                 onClick={turn}
-                className={cn(face === "preview" && "glass-sel text-[var(--rail-on-ink)]")}
+                tint={face === "preview" ? "var(--rail-on-ink)" : undefined}
               >
                 <IconEye />
               </GlassCircle>

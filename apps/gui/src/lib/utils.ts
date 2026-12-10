@@ -57,6 +57,7 @@ import { extendTailwindMerge } from "tailwind-merge";
 const OWN_SIZES = [
   "tab",
   "nav-label",
+  "menu",
   "title-lg",
   "title-md",
   "title-sm",

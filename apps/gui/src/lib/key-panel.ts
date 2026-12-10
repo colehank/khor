@@ -69,6 +69,14 @@ export function keyPanelUp(): boolean {
   return up;
 }
 
+/** Handoffs between the attachment and key pages retain keyboard intent. */
+export function keyPanelReplaced(): boolean { return replaced; }
+export function openKeyPanel(field:HTMLElement,want:PanelKind='keys',resumeKeyboard=false){
+  kind=want;
+  if(!up)raise(field);else changed();
+  replaced ||= resumeKeyboard;
+}
+
 export function useKeyPanel(): boolean {
   return useSyncExternalStore(
     (run) => {

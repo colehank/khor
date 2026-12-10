@@ -98,7 +98,7 @@ try{
   return bar;
  };
 
- await picker().getByText('notes.md',{exact:true}).waitFor();await settle();assert.equal(await picker().locator('[data-content-scope-segmented]').count(),0,'mobile keeps compact source control');assert.equal(await picker().locator('[data-content-scope] svg').count(),2,'mobile source icon keeps its disclosure chevron');
+ await picker().getByText('notes.md',{exact:true}).waitFor();await settle();assert.equal(await picker().locator('[data-content-scope-segmented]').count(),0,'mobile keeps compact source control');assert.equal(await picker().locator('[data-content-scope] button[aria-haspopup=menu] svg').count(),1,'mobile source uses the SDK icon menu trigger');
  assert.equal(await picker().locator('input:visible').count(),0);assert.equal((await picker().locator('[data-band-seg=cur]').innerText()).trim(),word('content-new'));assert.equal(await picker().locator('[data-band-seg=cur] [data-side-mark=new-tab]').count(),1);
  const align=await picker().locator('[data-band-seg=cur] .content-new-identity').evaluate(el=>{const a=el.querySelector('.content-owner-face').getBoundingClientRect(),t=el.querySelector('.content-new-title').getBoundingClientRect(),g=el.querySelector('[data-side-mark] svg').getBoundingClientRect();return {delta:Math.abs(a.y+a.height/2-t.y-t.height/2),glyph:g.width,face:a.width};});assert(align.delta<.5&&align.glyph<align.face,'new tab identity alignment');
  const panel=page.locator('[data-content-panel]'),before=await panel.boundingBox();await picker().locator('[data-content-directory-search]').click();await picker().getByRole('searchbox').fill('notes');await settle();assert(Math.abs((await panel.boundingBox()).height-before.height)<1,'search expanded sheet');

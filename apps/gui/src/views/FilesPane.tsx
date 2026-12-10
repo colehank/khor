@@ -29,6 +29,7 @@ import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconBack, IconFiles, IconCheck, IconPreview } from "@/components/icons";
 import { RowMenu } from "@/components/RowMenu";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 import { Button } from "@/components/ui/button";
 import { cli, gui } from "@/gen/catalog";
 import { pathDrag } from "@/lib/path-drag";
@@ -69,10 +70,17 @@ export function FilesPane({
   onMoved,
   onGone,
   selection,
+  readOnly=false,
+  directoriesOnly=false,
+  onReady,
   sourceListing,
   filter = "",
 }: {
   sourceListing?: DirListing;
+  readOnly?: boolean;
+  directoriesOnly?:boolean;
+  /** Reports only a successfully loaded current directory, never the requested path. */
+  onReady?:(path:string|null)=>void;
   filter?: string;
   selection?: { state:(path:string,dir:boolean)=>{selected:boolean;disabled:boolean}; toggle:(path:string,dir:boolean,size:number)=>void; open:(path:string,dir:boolean)=>void; filesOnly?:boolean };
   /** The machine's name — what the node resolves. */
@@ -131,6 +139,7 @@ export function FilesPane({
   const [listing, setListing] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  useEffect(()=>{onReady?.(listing?.path===path&&!error?listing.path:null);},[listing,path,error,onReady]);
   const objectActions = useFileObjectActions(here, listing?.path ?? path);
   const { took, take, takes } = useTake(machine);
   /** Bumped when this pane changed the directory under itself, which is
@@ -258,7 +267,7 @@ export function FilesPane({
   // poll apart. What is left is the listing.
   return (
     <section ref={listElement} className="flex h-full min-w-0 flex-col">
-      <div data-files-list className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea bar="var(--band-h)" data-files-list className="min-h-0 flex-1">
         {error ? (
           // **The one thing this must never be is blank.** Enter in the
           // address bar says where to go; arriving is a different fact,
@@ -302,12 +311,12 @@ export function FilesPane({
                 </span>
               </button>
             )}
-            {listing.entries.length === 0 && (
+            {listing.entries.filter(entry=>!directoriesOnly||entry.dir).length === 0 && (
               <EmptyState data-empty>{gui.empty_dir}</EmptyState>
             )}
-            {listing.entries.filter(e=>!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())).map((e) => {
+            {listing.entries.filter(e=>(!directoriesOnly||e.dir)&&(!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map((e) => {
               const full = `${listing.path === "/" ? "" : listing.path}/${e.name}`;
-              if(selection){const state=selection.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state.selected} disabled={state.disabled||!!(selection.filesOnly&&e.dir)} onChoose={()=>selection.toggle(full,e.dir,e.size)} onEnter={()=>e.dir?onPath(full):selection.toggle(full,false,e.size)} onOpen={!e.dir?()=>selection.open(full,false):undefined}/>;}
+              if(selection||readOnly){const state=selection?.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state?.selected??false} disabled={state?.disabled||!!(selection?.filesOnly&&e.dir)} onChoose={selection?()=>selection.toggle(full,e.dir,e.size):undefined} onEnter={()=>e.dir?onPath(full):selection?selection.toggle(full,false,e.size):onFile(full)} onOpen={!e.dir?()=>selection?selection.open(full,false):onFile(full):undefined}/>;}
               const faded = e.name.startsWith(".");
               return e.dir ? (
                 <div
@@ -505,7 +514,7 @@ export function FilesPane({
                         // own. The width floor is here so that a shorter
                         // word in the catalog cannot quietly take the
                         // target back under.
-                        className="min-h-touch min-w-touch flex-none"
+                        className="flex-none"
                         onClick={() => take(full)}
                       >
                         {gui.take_file}
@@ -548,20 +557,21 @@ export function FilesPane({
           </>
         )}
         <ScrollToTop />
-      </div>
+      </ScrollArea>
     </section>
   );
 }
 
 
 /** Machine browsing and attachment selection share one file row geometry. */
-export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,onEnter,onOpen}:{name:string;dir:boolean;size:number|null;detail?:string;selected:boolean;disabled?:boolean;onChoose:()=>void;onEnter:()=>void;onOpen?:()=>void}){
- return <div data-files-entry={dir?"dir":"file"} data-files-name={name} className={cn("flex min-h-touch min-w-0 items-center gap-in border-b px-row text-callout",selected&&"bg-fill-strong")}>
-  <button type="button" disabled={disabled&&!dir} onClick={onEnter} className="flex min-h-touch min-w-0 flex-1 items-center gap-in text-left">
-   <span data-files-kind className="grid size-5 flex-none place-items-center [&>svg]:size-5">{dir?<IconFiles className="size-5"/>:<FileKindIcon name={name} className="size-5"/>}</span>
-   <span className="min-w-0 flex-1"><span className="block truncate text-body">{name}</span>{(detail||size!==null)&&<span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground">{size!==null&&<span data-files-size className="flex-none tabular-nums">{sizeWord(size)}</span>}{size!==null&&detail&&<span aria-hidden="true">·</span>}{detail&&<span className="min-w-0 truncate">{detail}</span>}</span>}</span>
+export function FileChoiceRow({name,dir,size,detail,selected,disabled,onChoose,onEnter,onOpen,compact=false,active=false,option}:{name:string;dir:boolean;size:number|null;detail?:string;selected:boolean;disabled?:boolean;onChoose?:()=>void;onEnter:()=>void;onOpen?:()=>void;compact?:boolean;active?:boolean;option?:{id:string;value:string}}){
+ const action=compact?'grid min-h-[var(--tree-row)] w-[var(--tree-row)] flex-none place-items-center':'grid min-h-touch min-w-touch flex-none place-items-center';
+ return <div data-files-entry={dir?"dir":"file"} data-files-name={name} data-file-reference-row={compact||undefined} data-on={compact?active:undefined} className={cn("flex min-w-0 items-center gap-in text-callout",compact?'min-h-[var(--tree-row)] rounded-sm px-in hover:bg-fill':'min-h-touch border-b px-row', (compact?active:selected)&&"bg-fill-strong")}>
+  <button type="button" tabIndex={compact?-1:undefined} id={option?.id} role={option?'option':undefined} aria-selected={option?active:undefined} data-slash-item={option?.value} aria-label={option?`${name}${dir?'，目录':''}`:undefined} disabled={disabled&&!dir} onClick={onEnter} className={cn("flex min-w-0 flex-1 items-center gap-in self-stretch text-left",compact?'min-h-[var(--tree-row)]':'min-h-touch')}>
+   <span data-files-kind className={cn('grid flex-none place-items-center',compact?'size-4 [&>svg]:size-full':'size-5 [&>svg]:size-5')}>{dir?<IconFiles/>:<FileKindIcon name={name}/>}</span>
+   <span className="min-w-0 flex-1"><span className={cn('block truncate',!compact&&'text-body')}>{name}</span>{(detail||size!==null)&&<span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground">{size!==null&&<span data-files-size className="flex-none tabular-nums">{sizeWord(size)}</span>}{size!==null&&detail&&<span aria-hidden="true">·</span>}{detail&&<span className="min-w-0 truncate">{detail}</span>}</span>}</span>
   </button>
-  {onOpen&&<button type="button" data-files-open aria-label={`预览 ${name}`} title="预览" onClick={onOpen} className="grid min-h-touch min-w-touch flex-none place-items-center"><IconPreview className="size-6"/></button>}
-  <button type="button" data-files-select={name} aria-label={`${selected?gui.files_deselect:gui.files_select} ${name}`} aria-pressed={selected} disabled={disabled} onClick={onChoose} className="grid min-h-touch min-w-touch flex-none place-items-center disabled:opacity-40"><span className={cn("grid size-5 place-items-center rounded-full border",selected&&"border-brand-strong bg-brand-strong text-on-brand")}>{selected&&<IconCheck className="size-3.5"/>}</span></button>
+  {onOpen&&<button type="button" tabIndex={compact?-1:undefined} data-files-open aria-label={`预览 ${name}`} title="预览" onClick={onOpen} className={action}><IconPreview className={compact?'size-4':'size-6'}/></button>}
+  {onChoose&&<button type="button" tabIndex={compact?-1:undefined} data-files-select={name} aria-label={`${selected?gui.files_deselect:gui.files_select} ${name}`} aria-pressed={selected} disabled={disabled} onClick={onChoose} className={cn(action,'disabled:opacity-40')}><span className={cn("grid place-items-center rounded-full border",compact?'size-4':'size-5',selected&&"border-brand-strong bg-brand-strong text-on-brand")}>{selected&&<IconCheck className={compact?'size-3':'size-3.5'}/>}</span></button>}
  </div>;
 }

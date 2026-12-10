@@ -85,7 +85,7 @@ try{
    });results.push({name:'file first line clears original toolbar',passed:layout.line.top>=layout.head.bottom&&layout.order,layout});
    await page.screenshot({path:join(output,'review-file.png')});
    await page.evaluate(()=>window.__workspaceProbe.navigation.browse('session'));
-   await picker.getByRole('button',{name:'提交历史',exact:true}).click();await picker.locator('[data-workspace-log-commit]').first().click();
+   await picker.locator('[data-workspace-view="history"]').click();await picker.locator('[data-workspace-log-commit]').first().click();
    const scroller=page.locator('[data-content-visible="true"] [data-commit-scroll]');await scroller.locator('.cm-editor').waitFor();
    await scroller.evaluate(el=>{el.scrollTop=el.querySelector('[data-commit-file]').offsetTop+150;});
    await page.waitForTimeout(150);
@@ -102,18 +102,21 @@ try{
    await page.screenshot({path:join(output,'review-commit.png')});
    console.log(JSON.stringify(results));assert(results.every(r=>r.passed),'review regressions reproduced');
  } else {
- const box=await picker.locator('[data-workspace-navigation]').evaluate(nav=>{const b=nav.querySelector('button:last-child').getBoundingClientRect(),close=nav.closest('[data-content-picker]').querySelector('[data-content-close]')?.getBoundingClientRect();const first=nav.querySelector('button').getBoundingClientRect();return {history:b.x+b.width/2,close:close?close.x+close.width/2:null,widths:[first.width,b.width],heights:[first.height,b.height]};});
- assert.equal(box.history,box.close,`The history and Close glyphs must share a center: ${JSON.stringify(box)}`);assert.equal(box.widths[0],box.widths[1]);assert.equal(box.heights[0],box.heights[1]);
+ const box=await picker.locator('[data-workspace-navigation]').evaluate(nav=>{const buttons=[...nav.querySelectorAll('[data-workspace-view]')].map(button=>button.getBoundingClientRect());return {widths:buttons.map(b=>b.width),heights:buttons.map(b=>b.height)};});
+ assert.equal(await picker.locator('[data-content-close]').count(),0,'the tab strip owns the only Close action');assert(box.widths.every(width=>width>0),'all workspace navigation targets remain visible');assert.equal(box.heights[0],box.heights[1]);
  const source=await page.evaluate(()=>window.__workspaceProbe.content.tabs[0].id);
  const browse=()=>page.locator('[data-tab-open="session"]').click();
  const browseHistory=async()=>{
    await browse();
-   await picker.getByRole('button',{name:'提交历史',exact:true}).click();
+   await picker.locator('[data-workspace-view="history"]').click();
    const port=picker.locator('[data-workspace-log]');
    await port.locator('[data-workspace-log-commit]').first().waitFor();
+   // Complete the retained place restoration before setting up a new choice.
+   await until(()=>port.evaluate(el=>el.style.overflowAnchor!=='none'));
    await port.evaluate(el=>{el.scrollTop=0;});
+   await port.locator(`[data-workspace-log-commit="${second}"]`).waitFor();
  };
- await picker.getByRole('button',{name:'提交历史',exact:true}).click();
+ await picker.locator('[data-workspace-view="history"]').click();
  await picker.locator('[data-workspace-log-commit]').first().waitFor();
  await picker.locator('[data-workspace-log-older]').click();await picker.locator('[data-workspace-log-commit]').filter({hasText:'Commit 41'}).waitFor();
  await picker.locator('[data-workspace-log-newer]').click();
@@ -127,7 +130,7 @@ try{
  await until(()=>tabs.tabs.find(t=>t.id===source)?.view==='commit');assert.equal(tabs.tabs.length,1,'first commit replaces the starting tab');
  const commitToolbar=page.locator('[data-content-visible="true"] [data-content-toolbar="commit"]');
  assert.equal(await commitToolbar.locator('[data-content-back]').count(),1,'session commit needs the workspace Back');
- const commitOrder=await commitToolbar.evaluate(head=>{const a=head.querySelector('[data-content-scope]').getBoundingClientRect(),b=head.querySelector('[data-content-back]').getBoundingClientRect(),c=head.querySelector('[data-content-location-layer]').getBoundingClientRect();return a.right<=b.left&&b.right<=c.left;});assert(commitOrder,'commit Back belongs between source and content pill');
+ const commitOrder=await commitToolbar.evaluate(head=>{const a=head.querySelector('[data-content-scope]').getBoundingClientRect(),b=head.querySelector('[data-content-back]').getBoundingClientRect(),c=head.querySelector('[data-content-location-layer]').getBoundingClientRect();return a.right<=c.left&&b.left>=c.left&&b.right<=c.right;});assert(commitOrder,'commit Back stays inside the content pill after the source');
  const commitPort=page.locator('[data-content-visible="true"] [data-commit-scroll]');await commitPort.locator('.cm-editor').waitFor();
  await commitPort.evaluate(el=>{el.scrollTop=el.scrollHeight;});await page.waitForTimeout(60);
  const heldTop=await commitPort.locator('[data-commit-file-bar]').first().evaluate(el=>el.getBoundingClientRect().top),toolbarBottom=await commitToolbar.evaluate(el=>el.getBoundingClientRect().bottom);
@@ -149,7 +152,7 @@ try{
  assert.equal(await page.locator('[data-content-visible="true"] [data-commit-collapse]').getAttribute('aria-expanded'),'true');
  await browseHistory();await picker.locator(`[data-workspace-log-commit="${first}"]`).click();await page.locator(`[data-content-visible="true"] [data-commit-page="${first}"]`).waitFor();
  assert.equal(await page.locator('[data-content-visible="true"] [data-commit-collapse]').getAttribute('aria-expanded'),'false','revisiting a commit preserves its state inside the tab');
- await commitToolbar.locator('[data-content-back]').click();await picker.getByRole('button',{name:'文件树',exact:true}).click();await picker.locator('[data-file-tree]').waitFor();
+ await commitToolbar.locator('[data-content-back]').click();await picker.locator('[data-workspace-view="files"]').click();await picker.locator('[data-file-tree]').waitFor();
  await page.screenshot({path:join(output,'session-workspace.png')});results.push({name:'commit Back and in-tab history navigation preserve one tab and reading state',passed:true,alignment:box});
  await picker.locator('[data-file-path="/fixture/a.md"]').click();
  const editor=page.locator('[data-content-visible="true"] .cm-content[contenteditable=true]');
@@ -175,7 +178,7 @@ try{
  assert.equal(await sourceTab.locator('[data-tab-name]').innerText(),'a.md','reopening content restores its current document title');
  results.push({name:'only explicit New creates a sibling, with independent draft and identity',passed:true});
  await page.goto(url+'?workspace=1&theme=light');await page.locator('[data-workspace-navigation]').waitFor();await page.screenshot({path:join(output,'workspace-light.png')});
- await page.locator('[data-workspace-navigation]').getByRole('button',{name:'提交历史',exact:true}).click();await page.locator('[data-workspace-log-commit]').first().waitFor();await page.locator('[data-workspace-log-commit]').first().click();await page.locator('[data-commit-page]').waitFor();await page.screenshot({path:join(output,'workspace-commit.png')});
+ await page.locator('[data-workspace-navigation]').locator('[data-workspace-view="history"]').click();await page.locator('[data-workspace-log-commit]').first().waitFor();await page.locator('[data-workspace-log-commit]').first().click();await page.locator('[data-commit-page]').waitFor();await page.screenshot({path:join(output,'workspace-commit.png')});
  const standalone=page.locator('[data-ws-mid]');
  assert.equal(await standalone.locator('[data-tab][data-on="true"] [data-tab-name]').evaluate(el=>getComputedStyle(el).fontStyle),'italic','standalone single-click preview remains italic');
  await page.locator('[data-workspace-log-commit]').nth(1).click();
@@ -206,8 +209,8 @@ try{
    results.push({name:'two-line/narrow title typography preserves subtitle, unread and unsaved marks',passed:true});
  }
  const phone=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
- phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url+'?mobile=1');await phone.waitForFunction(()=>window.__workspaceProbe?.content.ready);await phone.locator('[data-content-visible="true"]').waitFor();await phone.evaluate(()=>window.__workspaceProbe.navigation.browse('session'));const mobilePicker=phone.locator('[data-content-picker]:visible');
- await mobilePicker.locator('[data-workspace-navigation]').waitFor();await mobilePicker.getByRole('button',{name:'提交历史',exact:true}).click();
+ phone.on('pageerror',e=>{errors.push(e.message);console.error('mobile page error',e.message);});await phone.goto(url+'?mobile=1');await phone.waitForFunction(()=>window.__workspaceProbe?.content.ready);await phone.locator('[data-content-visible="true"]').waitFor();await phone.evaluate(()=>window.__workspaceProbe.navigation.browse('session'));const mobilePicker=phone.locator('[data-content-picker]:visible');
+ await mobilePicker.locator('[data-workspace-navigation]').waitFor();await mobilePicker.locator('[data-workspace-view="history"]').click();
  await mobilePicker.locator('[data-workspace-log-commit]').first().click();await phone.locator('[data-content-visible="true"] [data-commit-page]').waitFor();
  await phone.locator('[data-content-visible="true"] [data-content-deck]').waitFor();await phone.screenshot({path:join(output,'mobile-commit.png')});
  await phone.locator('[data-content-visible="true"] [data-content-deck]').getByRole('button',{name:'返回',exact:true}).click();await mobilePicker.locator('[data-workspace-navigation]').waitFor();

@@ -320,6 +320,9 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
             binding: binding.clone(),
             request,
             cursor: None,
+            messages: false,
+            directory: false,
+            activity: None,
             newer: false,
         },
         false,
@@ -380,6 +383,9 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
                 binding: binding.clone(),
                 request: bad,
                 cursor: None,
+                messages: false,
+                directory: false,
+                activity: None,
                 newer: false
             }
         )
@@ -408,6 +414,9 @@ async fn independent_process_budget_releases_a_reply_without_caller_eof_or_manua
                 binding,
                 request: extra,
                 cursor: None,
+                messages: false,
+                directory: false,
+                activity: None,
                 newer: false
             }
         )

@@ -15,7 +15,7 @@ writeFileSync(join(fixture, 'probe.tsx'), `
 import React,{useState} from 'react';import {flushSync} from 'react-dom';import {createRoot} from 'react-dom/client';
 import {ListPane} from '/src/components/ListPane';import {SideList} from '/src/components/SideList';
 import {TooltipProvider} from '/src/components/ui/tooltip';import {band,followScrollEdge} from '/src/lib/scroll-edge';
-import '/src/styles/tokens.css';import '/src/styles/app.css';
+import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 window.refreshes=0;window.actions=[];followScrollEdge();
 const virtual=new URLSearchParams(location.search).has("virtual");
 const rows=Array.from({length:virtual?1000:50},(_,i)=>({id:'session-'+i,group:i<8?'pin':'',pinned:i<8,face:{art:<span>k</span>},title:'Session '+i,sub:'Latest message '+i,find:'Session '+i,
@@ -116,11 +116,12 @@ try {
       other.scrollTop = 100;
     });
     await returnTop.waitFor();
+    await page.mouse.move(0,0);
     const measureReturn = () => returnTop.evaluate(async button => {
       await new Promise(requestAnimationFrame);
       await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
       const style = getComputedStyle(button);
-      const glyph = getComputedStyle(button.querySelector('svg')).stroke;
+      const glyph = getComputedStyle(button.querySelector('[data-control-icon] svg')).stroke;
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 1;
       const ctx = canvas.getContext('2d', {willReadFrequently:true});
@@ -135,22 +136,25 @@ try {
       const luminance = rgb => rgb.slice(0, 3).map(value => value / 255)
         .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
         .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
-      const contrasts = ['black', 'white'].map(backdrop => {
+      // The SDK finish/refraction is covered by material checks. This flat
+      // compositing assertion uses the app's actual allowed canvas bases.
+      const contrasts = ['--background','--canvas-solid'].map(name=>style.getPropertyValue(name).trim()).map(backdrop => {
         const surface = luminance(pixel(backdrop, style.backgroundColor));
         const ink = luminance(pixel(backdrop, style.backgroundColor, glyph));
         return (Math.max(ink, surface) + .05) / (Math.min(ink, surface) + .05);
       });
       return {
         alpha: pixel(style.backgroundColor)[3] / 255,
+        expectedAlpha: pixel(style.getPropertyValue('--glass-control-medium-fill'))[3] / 255,
         rim: pixel(getComputedStyle(button, '::before').backgroundColor)[3],
         contrast: Math.min(...contrasts),
         blur: style.backdropFilter || style.webkitBackdropFilter,
       };
     });
-    for (const [theme, alpha] of [['light', .92], ['dark', .88]]) {
+    for (const theme of ['light', 'dark']) {
       await page.evaluate(scheme => { document.documentElement.dataset.theme = scheme; }, theme);
       const material = await measureReturn();
-      assert(Math.abs(material.alpha - alpha) < 1 / 255, `${theme} scrolling control uses dense glass: ${JSON.stringify(material)}`);
+      assert(Math.abs(material.alpha - material.expectedAlpha) < 1 / 255, `${theme} scrolling control shares the global balanced glass: ${JSON.stringify(material)}`);
       assert(material.rim > 0 && material.contrast >= 4.5, `${theme} rim and arrow must stay legible: ${JSON.stringify(material)}`);
     }
     if (name === 'chromium') {

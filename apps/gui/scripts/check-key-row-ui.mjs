@@ -34,7 +34,7 @@ try{
  await choicesPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='gamma');
  assert.equal(await menu.locator('[data-popup-option="gamma"]').getAttribute('aria-checked'),'true');
  assert.equal(await menu.locator('[data-popup-option="beta"]').getAttribute('data-disabled')!==null,true);
- assert.equal(await menu.locator('[data-slot="dropdown-menu-label"]').count(),2);
+ assert.equal(await menu.locator('[data-menu-heading]').count(),2);
  assert(await menu.locator('[data-popup-option="gamma"]').innerText().then(text=>text.includes('Rich choice detail')));
  const font=await menu.evaluate(el=>({menu:getComputedStyle(el).fontFamily,body:getComputedStyle(document.body).fontFamily}));assert.equal(font.menu,font.body);
  await choicesPage.keyboard.press('ArrowUp');await choicesPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='alpha');await choicesPage.keyboard.press('Enter');await menu.waitFor({state:'detached'});assert.equal(await choicesPage.locator('[data-choice-value]').textContent(),'alpha');
@@ -58,42 +58,42 @@ try{
  try{
  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
  page.setDefaultTimeout(10000);await page.goto(url);
- const editor=page.locator('[data-key-row-editor]');
+ const editor=page.locator('[data-more-page]');
  const row=async()=>page.evaluate(()=>JSON.parse(localStorage.getItem('khor.term-key-row')));
  const custom=async()=>{const value=await row();return value.entries.find(entry=>entry.kind!=='builtin')};
- const add=async()=>{await editor.locator('[data-key-row-add]').click();await editor.locator('[data-key-entry-name]').waitFor()};
+ const add=async()=>{await page.locator('[data-key-row-add]').click();await editor.locator('[data-key-entry-name]').waitFor()};
  assert.equal(await page.evaluate(()=>matchMedia('(pointer: coarse)').matches),false);assert.equal(await page.locator('[data-term-keys]').count(),0);
  // Shared Khor choice menu: rich cursor shapes and keyboard dismissal.
  const cursor=page.locator('[data-setting-select="term-cursor"]');await cursor.click();
- const cursorMenu=page.locator('[data-popup-menu]:visible');assert.equal(await cursorMenu.locator('[data-cursor-option]').count(),3);
+ const cursorMenu=page.locator('[data-popup-menu]:visible');assert.equal(await cursorMenu.locator('[data-cursor-option]').count(),4);
  await page.keyboard.press('Escape');await cursorMenu.waitFor({state:'detached'});assert.equal(await cursor.evaluate(el=>document.activeElement===el),true);
  await pickPopup(cursor,'bar');assert.equal(await cursor.getAttribute('value'),'bar');
- await open(page);await add();assert.equal(await editor.locator('[data-key-entry-save]').isDisabled(),true);
+ await open(page);await add();assert.equal(await page.locator('[data-key-entry-save]:not([aria-hidden=true])').isDisabled(),true);
  assert.equal(await editor.locator('[data-key-entry-name]').evaluate(el=>document.activeElement===el),false);
  const key=()=>editor.locator('[data-setting-select="key-entry-base"]');
  const modifier=async(name,on)=>{const toggle=editor.locator(`[data-setting-row-name="key-entry-${name}"] [role="switch"]`);if((await toggle.getAttribute('aria-checked')==='true')!==on)await toggle.click();};
  await pickPopup(key(),'ArrowLeft');await modifier('shift',true);assert.match(await editor.locator('[data-key-entry-preview]').innerText(),/⇧←/);
- await editor.locator('[data-key-entry-clear]').click();assert.equal(await editor.locator('[data-key-entry-save]').isDisabled(),true);
- await pickPopup(key(),'ArrowLeft');await editor.locator('[data-key-entry-save]').click();const first=await custom();assert.equal(first.label,'');assert.equal(first.kind,'chord');
+ await editor.locator('[data-key-entry-clear]').click();assert.equal(await page.locator('[data-key-entry-save]:not([aria-hidden=true])').isDisabled(),true);
+ await pickPopup(key(),'ArrowLeft');await page.locator('[data-key-entry-save]:not([aria-hidden=true])').click();const first=await custom();assert.equal(first.label,'');assert.equal(first.kind,'chord');
  mark('empty draft, no forced keyboard, clearable primary, modifiers and rich Khor menu');
- await editor.locator(`[data-key-row-edit="${first.id}"]`).click();await editor.locator('[data-key-entry-name]').fill('discarded');await editor.locator('[data-key-entry-cancel-visible]').click();assert.equal((await custom()).label,'');
+ await editor.locator(`[data-key-row-edit="${first.id}"]`).click();await editor.locator('[data-key-entry-name]').fill('discarded');await editor.locator('[data-more-back]').click();await page.locator('[data-task-discard]').getByRole('button',{name:'不保存',exact:true}).click();assert.equal((await custom()).label,'');
  await editor.locator(`[data-key-row-edit="${first.id}"]`).click();await editor.locator('[data-key-entry-name]').fill('下一窗');
  await pickPopup(key(),'KeyB');await modifier('shift',false);await modifier('ctrl',true);
  await editor.locator('[data-key-step-add]').click();await pickPopup(key(),'KeyN');
  await editor.locator('[data-key-step-add]').click();await pickPopup(key(),'KeyC');
  assert.equal(await editor.locator('[data-key-entry-steps] [data-key-step-remove],[data-key-entry-steps] [data-key-step-up],[data-key-entry-steps] [data-key-step-down]').count(),0,'Steps remain plain selectable keys');await editor.locator('[data-key-step-menu]').click();await page.locator('[data-key-step-up]').click();await page.locator('[data-key-step-up]').waitFor({state:'detached'});assert.match(await editor.locator('[data-key-step-select="1"]').innerText(),/C/);
  await editor.locator('[data-key-step-menu]').click();await page.locator('[data-key-step-remove]').click();await page.locator('[data-key-step-remove]').waitFor({state:'detached'});
- await editor.locator('[data-key-entry-save]').click();assert.deepEqual((await custom()).steps.map(step=>step.key),['KeyB','KeyN']);
+ await page.locator('[data-key-entry-save]:not([aria-hidden=true])').click();assert.deepEqual((await custom()).steps.map(step=>step.key),['KeyB','KeyN']);
  mark('single-key editing, reversible draft and ordered sequence');
  const seat=editor.locator(`[data-key-row-seat="${first.id}"]`);await seat.getByRole('switch').click();assert.equal((await custom()).on,false);await seat.getByRole('switch').click();
  await seat.locator('[data-key-row-grip]').focus();await page.keyboard.press('ArrowUp');const ordered=(await row()).entries.map(entry=>entry.id);
- await editor.locator('[data-key-row-done]').click();await page.reload();await open(page);assert.deepEqual((await row()).entries.map(entry=>entry.id),ordered);
+ await editor.locator('[data-more-back]').click();await page.reload();await open(page);assert.deepEqual((await row()).entries.map(entry=>entry.id),ordered);
  mark('visibility, order and persistence');
  const other=await context.newPage();other.on('pageerror',error=>errors.push(error.message));await other.goto(url);await open(other);
- await editor.locator(`[data-key-row-edit="${first.id}"]`).click();await editor.locator('[data-key-entry-name]').fill('同步按键');await editor.locator('[data-key-entry-save]').click();
+ await editor.locator(`[data-key-row-edit="${first.id}"]`).click();await editor.locator('[data-key-entry-name]').fill('同步按键');await page.locator('[data-key-entry-save]:not([aria-hidden=true])').click();
  await other.locator(`[data-key-row-edit="${first.id}"]`).filter({hasText:'同步按键'}).waitFor();await other.close();mark('second-window update');
- await add();await pickPopup(key(),'ArrowLeft');await modifier('shift',true);await editor.locator('[data-key-entry-save]').click();
- const shift=(await row()).entries.find(entry=>entry.kind==='chord'&&entry.stroke.key==='ArrowLeft');await editor.locator('[data-key-row-done]').click();
+ await add();await pickPopup(key(),'ArrowLeft');await modifier('shift',true);await page.locator('[data-key-entry-save]:not([aria-hidden=true])').click();
+ const shift=(await row()).entries.find(entry=>entry.kind==='chord'&&entry.stroke.key==='ArrowLeft');await editor.locator('[data-more-back]').click();
  await page.goto(url+'?terminal=1');await page.locator('[data-term-keys]').waitFor();
  await page.evaluate(()=>window.__keyWire.focus());const focus=await page.evaluate(()=>document.activeElement?.className);
  await page.evaluate(()=>window.__keyWire.lock());await page.locator(`[data-term-key="${shift.id}"]`).click();
@@ -107,7 +107,7 @@ try{
  await page.evaluate(()=>window.__keyWire.clear());const tab=page.locator('[data-term-key="tab"]');await tab.scrollIntoViewIfNeeded();const tabBox=await tab.boundingBox();assert(tabBox);await page.mouse.move(tabBox.x+tabBox.width/2,tabBox.y+tabBox.height/2);await page.mouse.down();await page.clock.runFor(900);await page.mouse.up();assert((await page.evaluate(()=>window.__keyWire.inputs.length))>1,'the existing builtin Tab still repeats');
  assert.deepEqual(await page.evaluate(()=>window.__keyWire.unknown),[]);mark('actual xterm input, modifier isolation, negotiated mode, focus, custom no-repeat and builtin repeat');
 
- await page.goto(url);await open(page);await add();await pickPopup(key(),'KeyN');await modifier('shift',true);await editor.locator('[data-key-step-add]').click();await pickPopup(key(),'Digit1');await modifier('ctrl',true);await editor.locator('[data-key-entry-name]').fill('unsupported');await editor.locator('[data-key-entry-save]').click();const bad=(await row()).entries.find(entry=>entry.label==='unsupported');assert(bad);await editor.locator('[data-key-row-done]').click();await page.goto(url+'?terminal=1');await page.locator('[data-term-keys]').waitFor();await page.locator(`[data-term-key="${bad.id}"]`).click();await page.getByRole('alert').waitFor();assert.equal(await page.evaluate(()=>window.__keyWire.inputs.length),0);mark('unsupported sequence does not send a partial prefix');
+ await page.goto(url);await open(page);await add();await pickPopup(key(),'KeyN');await modifier('shift',true);await editor.locator('[data-key-step-add]').click();await pickPopup(key(),'Digit1');await modifier('ctrl',true);await editor.locator('[data-key-entry-name]').fill('unsupported');await page.locator('[data-key-entry-save]:not([aria-hidden=true])').click();const bad=(await row()).entries.find(entry=>entry.label==='unsupported');assert(bad);await editor.locator('[data-more-back]').click();await page.goto(url+'?terminal=1');await page.locator('[data-term-keys]').waitFor();await page.locator(`[data-term-key="${bad.id}"]`).click();await page.getByRole('alert').waitFor();assert.equal(await page.evaluate(()=>window.__keyWire.inputs.length),0);mark('unsupported sequence does not send a partial prefix');
  }catch(error){groupErrors.push({group:'desktop-editor',error:String(error),stack:error.stack});for(const [index,page] of context.pages().entries())await page.screenshot({path:join(evidence,`desktop-editor-failure-${index}.png`),fullPage:true}).catch(()=>{});}
  finally{await context.close();}
  const touch=await browser.newContext({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
@@ -208,9 +208,9 @@ try{
   try{
   await small.goto(url);await open(small);await small.locator('[data-key-row-add]').click();
   assert.equal(await small.locator('[data-key-entry-name]').evaluate(el=>document.activeElement===el),false);
-  assert.equal(await small.locator('[data-key-entry-save]').isDisabled(),true);
+  assert.equal(await small.locator('[data-key-entry-save]:not([aria-hidden=true])').isDisabled(),true);
   assert.equal(await small.locator('[data-key-show-keyboard]').getAttribute('aria-expanded'),'true');await small.locator('[data-terminal-keyboard]').waitFor();
-  await small.locator('button[data-skbtn="{ArrowLeft}"]').click();await small.locator('button[data-skbtn="{ArrowLeft}"]').click();assert.equal(await small.locator('[data-key-entry-save]').isDisabled(),true);
+  await small.locator('button[data-skbtn="{ArrowLeft}"]').click();await small.locator('button[data-skbtn="{ArrowLeft}"]').click();assert.equal(await small.locator('[data-key-entry-save]:not([aria-hidden=true])').isDisabled(),true);
   await small.locator('[data-setting-row-name="key-entry-ctrl"] [role="switch"]').click();
   await small.getByRole('radio',{name:'字母',exact:true}).click();await small.locator('button[data-skbtn="{KeyC}"]').click();
   assert.match(await small.locator('[data-key-entry-preview]').innerText(),/⌃C/);
@@ -220,11 +220,11 @@ try{
   for(let index=0;index<5;index++){await small.locator('[data-key-step-add]').click();await small.locator('button[data-skbtn="{KeyC}"]').click();}
   const strip=await small.locator('[data-key-entry-steps]').evaluate(el=>({height:el.getBoundingClientRect().height,client:el.clientWidth,scroll:el.scrollWidth}));
   assert.ok(strip.height<=60&&strip.scroll>strip.client,'Many steps scroll horizontally and leave the mobile editor available');
-  const addBounds=await small.locator('[data-key-step-add]').boundingBox();assert.ok(addBounds&&addBounds.x>=0&&addBounds.x+addBounds.width<=width&&addBounds.width>=44,'Add stays visible beside the step strip');assert.ok(Math.abs(addBounds.x-firstAddBounds.x)<1,'Adding steps keeps the Add target in the same place');
-  const save=await small.locator('[data-key-entry-save]').boundingBox();assert.ok(save&&save.x>=0&&save.x+save.width<=width,'Save remains in the fixed header');
+  const addBounds=await small.locator('[data-key-step-add]').boundingBox();assert.ok(addBounds&&addBounds.x>=0&&addBounds.x+addBounds.width<=width&&Math.round(addBounds.width)===Math.round(addBounds.height)&&addBounds.height>=40,'Add stays visible beside the step strip at the public SDK touch size: '+JSON.stringify(addBounds));assert.ok(Math.abs(addBounds.x-firstAddBounds.x)<1,'Adding steps keeps the Add target in the same place');
+  const save=await small.locator('[data-key-entry-save]:not([aria-hidden=true])').boundingBox();assert.ok(save&&save.x>=0&&save.x+save.width<=width,'Save remains in the fixed header');
   await small.screenshot({path:join(evidence,`mobile-key-editor-${width}.png`),fullPage:true});
   await small.locator('[data-key-entry-name]').fill('手机组合');await small.evaluate(()=>window.__keyWire.keyboard());await small.waitForFunction(()=>window.__keyWire.shown());
-  await small.locator('[data-key-entry-save]').click();assert.equal(await small.evaluate(()=>JSON.parse(localStorage.getItem('khor.term-key-row')).entries.filter(entry=>entry.label==='手机组合').length),1);
+  await small.locator('[data-key-entry-save]:not([aria-hidden=true])').click();assert.equal(await small.evaluate(()=>JSON.parse(localStorage.getItem('khor.term-key-row')).entries.filter(entry=>entry.label==='手机组合').length),1);
   assert.equal(await small.evaluate(()=>window.__keyWire.inputs.length),0);mark(`mobile ${width}: reversible selection, modifiers, compact keyboard, fixed save and keyboard viewport`);
   }catch(error){groupErrors.push({group:`mobile-${width}`,error:String(error),stack:error.stack});await small.screenshot({path:join(evidence,`mobile-${width}-failure.png`),fullPage:true}).catch(()=>{});}
   finally{await narrow.close();}

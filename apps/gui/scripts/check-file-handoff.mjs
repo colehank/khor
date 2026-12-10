@@ -17,7 +17,7 @@ let vite,browser,page;const errors=[];
 const sample=office?readFileSync(join(gui,'dev/lab/data/workspace/office/项目周报.docx')):null;
 try {
  writeFileSync(entry,`import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
-import {FilePage} from '../src/views/FilePage.tsx';import {AttachmentFile} from '../src/views/AttachmentFile.tsx';import {FilePreview} from '../src/views/chat-files.tsx';import {TooltipProvider} from '../src/components/ui/tooltip.tsx';import {speakLang} from '../src/lang.ts';import {NARROW_QUERY} from '../src/hooks/use-narrow.ts';import '../src/styles/tokens.css';import '../src/styles/app.css';
+import {FilePage} from '../src/views/FilePage.tsx';import {AttachmentFile} from '../src/views/AttachmentFile.tsx';import {FilePreview} from '../src/views/chat-files.tsx';import {TooltipProvider} from '../src/components/ui/tooltip.tsx';import {speakLang} from '../src/lang.ts';import {NARROW_QUERY} from '../src/hooks/use-narrow.ts';import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 speakLang('zh');document.documentElement.toggleAttribute('data-narrow',matchMedia(NARROW_QUERY).matches);
 const root=createRoot(document.getElementById('root'));const no=()=>{};
 window.showFile=(path='/project/large.pptx',hidden=false,here=false)=>flushSync(()=>root.render(<TooltipProvider><section className='relative flex min-h-0 flex-1 flex-col' aria-hidden={hidden||undefined} inert={hidden||undefined}><FilePage machine='remote' path={path} here={here} onBack={no} onGone={no} onMoved={no}/></section></TooltipProvider>));

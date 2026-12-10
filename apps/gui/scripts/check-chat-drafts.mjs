@@ -72,6 +72,20 @@ await test('switching an open session keeps its snapshot and another session can
   assert.equal(saved('alpha').length, 1); assert.equal(saved('beta').length, 0);
   assert.equal(settleCurrent('beta', 'token', 'cancelled').text, 'beta');
 });
+await test('runtime queue retains payload across view switches and only an insertion receipt consumes it',()=>{
+  retain(['alpha']);const kept=remember({...draft('alpha','queued'),delivery:'queue'});
+  store.queuedChatDraft('alpha','queued',owner('alpha'));
+  assert.equal(saved('alpha')[0].reason,'queued');assert.equal(saved('alpha')[0].draft,kept);
+  assert.equal(store.runtimeChatDraftPending('alpha','queued',owner('alpha')),true);assert.equal(store.runtimeChatDraftPending('alpha','queued',owner('beta')),false);
+  retain(['alpha']);assert.equal(saved('alpha')[0].draft.images[0][1],'synthetic base64');
+  completeCurrent('alpha','queued');assert.equal(saved('alpha').length,0);assert.equal(store.chatDraftsAtRisk(),false);
+});
+await test('editing queued input restores its original payload; close cannot retarget it',()=>{
+  retain(['alpha']);remember({...draft('alpha','edit'),delivery:'queue'});store.queuedChatDraft('alpha','edit',owner('alpha'));
+  assert.equal(settleCurrent('alpha','edit','cancelled').documents[0][1],'block');
+  assert.equal(saved('alpha')[0].reason,'cancelled');const old=owner('alpha');retain([]);retain(['alpha']);
+  store.queuedChatDraft('alpha','edit',old);assert.equal(saved('alpha').length,0);
+});
 await test('close releases pending/saved data and refuses late registration or receipts', () => {
   retain(['alpha', 'beta']); const late = draft('alpha', 'late'); remember(late);
   remember(draft('alpha', 'saved')); settleCurrent('alpha', 'saved', 'cancelled'); retain(['beta']);

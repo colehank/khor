@@ -2,6 +2,11 @@
 
 Files khor's interface ships that were made by others, with their licences.
 
+## Glisse
+
+- Floating conversation controls use `glisse` 1.0.2.
+- Licence: MIT, Copyright (c) Kelvin Zhang — `licenses/glisse/LICENSE`.
+
 ## Nerd Fonts — Symbols Only (mono face)
 
 - File: `src/assets/fonts/SymbolsNerdFontMono-Regular.ttf`, from the
@@ -55,3 +60,14 @@ Files khor's interface ships that were made by others, with their licences.
   `@tanstack/virtual-core` 3.19.16.
 - Licence: MIT, Copyright (c) 2021-present Tanner Linsley.
   The app ships the notice in `licenses/tanstack-virtual/LICENSE`.
+
+## marker.js 3
+
+- `@markerjs/markerjs3` 3.10.0 provides the image annotation engine, loaded on demand.
+- Licence: marker.js 3 Linkware License, Copyright (c) 2024 Alan Mendelevich.
+  The notice ships in `licenses/markerjs/LICENSE`.
+- The free edition's built-in editor logo and its link to
+  [markerjs.com](https://markerjs.com/) are retained. No commercial licence is included.
+- The complete toolbars, property panels and icons come from
+  `@markerjs/markerjs-ui` 1.1.0, MIT, Copyright (c) 2025 Alan Mendelevich;
+  see `licenses/markerjs/UI-LICENSE`. These remain scoped to the annotation editor.

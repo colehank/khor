@@ -115,6 +115,169 @@ fn next_note(conn: &mut TcpStream) -> GuiNote {
 }
 
 #[test]
+fn runtime_input_keeps_the_foreground_owner_and_drains_queue_after_its_actual_end() {
+    use khor_node::gui_host::{FollowUp, InputDelivery};
+    let root = std::env::temp_dir().join(format!(
+        "khor-runtime-input-{}",
+        khor_node::link::fresh_hex().unwrap()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let ready = root.join("ready");
+    let command=serde_json::json!({"command":std::env::var("KHOR_ACP_TEST_PYTHON").unwrap_or_else(|_|"python3".into()),"args":[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/runtime_input.py")]}).to_string();
+    let host = {
+        let root = root.clone();
+        let ready = ready.clone();
+        std::thread::spawn(move || gui_host_main(root, ready, "runtime".into(), vec![command]))
+    };
+    let id = wait_for_ready(&ready);
+    let live = LiveKind::new(root.clone(), DeviceId([1; 32]));
+    let hf = read_host_file(&live.dir_of(&id).unwrap()).unwrap();
+    let mut conn = TcpStream::connect(("127.0.0.1", hf.port)).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    write_frame(
+        &mut conn,
+        &Hello {
+            control: false,
+            cookie: hf.cookie,
+            cols: 0,
+            rows: 0,
+        },
+    )
+    .unwrap();
+    let _: Welcome = read_frame(&mut conn).unwrap();
+    write_frame(&mut conn, &GuiOp::Say("first".into())).unwrap();
+    loop {
+        if let GuiNote::Note(note) = next_note(&mut conn) {
+            if note.contains("started:first") {
+                break;
+            }
+        }
+    }
+    write_frame(
+        &mut conn,
+        &GuiOp::SetOption {
+            id: "model".into(),
+            value: Choice::Value("second".into()),
+        },
+    )
+    .unwrap();
+    loop {
+        match next_note(&mut conn) {
+            GuiNote::Settings(value) if value.contains("second") => break,
+            GuiNote::Turn(_) => panic!("setting ended foreground work"),
+            _ => {}
+        }
+    }
+    let input = |token: &str, text: &str, delivery| GuiOp::FollowUp {
+        input: FollowUp {
+            token: token.into(),
+            text: text.into(),
+            images: vec![],
+            files: vec![],
+        },
+        delivery,
+    };
+    let receipt = |conn: &mut TcpStream, token: &str, status: &str| loop {
+        if let GuiNote::ControlResult {
+            token: got,
+            operation,
+            data,
+            ..
+        } = next_note(conn)
+        {
+            if got == token && operation == "input" {
+                let data: serde_json::Value = serde_json::from_str(&data.unwrap()).unwrap();
+                assert_eq!(data["status"], status);
+                break;
+            }
+        }
+    };
+    write_frame(&mut conn, &input("steer", "adjust", InputDelivery::Steer)).unwrap();
+    receipt(&mut conn, "steer", "injected");
+    write_frame(
+        &mut conn,
+        &input("edit", "keep draft", InputDelivery::Queue),
+    )
+    .unwrap();
+    receipt(&mut conn, "edit", "queued");
+    write_frame(
+        &mut conn,
+        &GuiOp::Control {
+            token: "edit-request".into(),
+            operation: "input_edit".into(),
+            payload: "{\"token\":\"edit\"}".into(),
+        },
+    )
+    .unwrap();
+    receipt(&mut conn, "edit", "editing");
+    write_frame(&mut conn, &input("next", "second", InputDelivery::Queue)).unwrap();
+    receipt(&mut conn, "next", "queued");
+    write_frame(
+        &mut conn,
+        &input("release", "release", InputDelivery::Steer),
+    )
+    .unwrap();
+    receipt(&mut conn, "release", "injected");
+    receipt(&mut conn, "next", "sent");
+    loop {
+        if matches!(next_note(&mut conn), GuiNote::Turn(_)) {
+            break;
+        }
+    }
+    write_frame(&mut conn, &GuiOp::Say("first".into())).unwrap();
+    loop {
+        if let GuiNote::Note(note) = next_note(&mut conn) {
+            if note.contains("started:first") {
+                break;
+            }
+        }
+    }
+    write_frame(
+        &mut conn,
+        &input("stop-queue", "must not run", InputDelivery::Queue),
+    )
+    .unwrap();
+    receipt(&mut conn, "stop-queue", "queued");
+    write_frame(&mut conn, &GuiOp::Stop).unwrap();
+    receipt(&mut conn, "stop-queue", "cancelled");
+    loop {
+        if matches!(next_note(&mut conn), GuiNote::Turn(_)) {
+            break;
+        }
+    }
+    write_frame(&mut conn, &GuiOp::Say("blocked".into())).unwrap();
+    let ask = loop {
+        if let GuiNote::Ask { ask, .. } = next_note(&mut conn) {
+            break ask;
+        }
+    };
+    write_frame(
+        &mut conn,
+        &input("after-approval", "after approval", InputDelivery::Steer),
+    )
+    .unwrap();
+    receipt(&mut conn, "after-approval", "queued");
+    write_frame(
+        &mut conn,
+        &GuiOp::Answer {
+            ask,
+            option: Some("allow".into()),
+        },
+    )
+    .unwrap();
+    receipt(&mut conn, "after-approval", "sent");
+    loop {
+        if matches!(next_note(&mut conn), GuiNote::Turn(_)) {
+            break;
+        }
+    }
+    write_frame(&mut conn, &GuiOp::Close).unwrap();
+    host.join().unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_complete_empty_option_list_removes_the_previous_controls() {
     let root = std::env::temp_dir().join(format!(
         "khor-gui-empty-settings-{}",

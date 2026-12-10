@@ -1,7 +1,9 @@
 // One shared DOM candidate list. Native webpages yield to this UI; no
 // khor menu is presented over an external webpage. MenuFace remains for
 // the retained platform adapter, but browser fields never open it.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Ref } from "react";
+
+import { Glass } from "glisse";
 
 import { hear, menuPick, menuRows, sizeMenu, type NativeMenuState } from "@/api";
 import type { Avatar } from "@/gen/bindings/Avatar";
@@ -85,6 +87,13 @@ export type MenuRows = { groups: OmniAxis[]; at: number };
  * The rows themselves. Nothing here knows which of the two places it is
  * being drawn in — the caller passes the box it lives in.
  */
+const subscribeVisibility = (listener: () => void) => {
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+};
+const menuVisible = () => !document.hidden;
+const hiddenOnServer = () => false;
+
 export function OmniMenu({
   menuRef,
   rows,
@@ -98,16 +107,16 @@ export function OmniMenu({
   className?: string;
   style?: CSSProperties;
 }) {
+  // Ordinary callers unmount closed menus. The dormant native presenter
+  // can retain its rows while hidden; then retain only a bare layout node.
+  const visible = useSyncExternalStore(subscribeVisibility, menuVisible, hiddenOnServer);
+  const Surface = visible ? Glass : "div";
   const flat = rows.groups.flatMap((a) => a.candidates);
   return (
-    <div
-      ref={menuRef}
-      data-omni-menu
-      data-menu-frame
-      style={style}
-      // The one menu's material (the audit fix plan F1.6 / F3.4).
-      className={cn("glass overflow-hidden rounded-menu border-0 bg-glass-menu shadow-[var(--glass-in),var(--glass-shadow)]", className)}
-    >
+    <Surface ref={menuRef} data-omni-menu data-menu-frame
+      data-khor-glisse={visible ? "" : undefined} data-khor-native={visible ? undefined : "hidden-menu"}
+      style={{...style,borderRadius:"var(--radius-menu)"}}
+      className={cn("overflow-hidden", visible && "khor-glisse-control", className)}>
       <MenuViewport key={flat.map(c=>c.key).join("\0")} active={rows.at} room={style?.maxHeight}>
       {rows.groups.map((a) => (
         <div key={a.key}>
@@ -200,7 +209,7 @@ export function OmniMenu({
         </div>
       ))}
       </MenuViewport>
-    </div>
+    </Surface>
   );
 }
 

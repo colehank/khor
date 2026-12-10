@@ -18,11 +18,11 @@ import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
-export function FormGrid({ className, children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+export function FormGrid({ className, children, stacked=false, ...rest }: HTMLAttributes<HTMLDivElement>&{stacked?:boolean}) {
   return (
     <div
       {...rest}
-      data-form-grid
+      data-form-grid data-form-stacked={stacked||undefined}
       // The question column keeps one width whatever questions are drawn
       // (the audit fix plan F4.5; N12: changing the kind moved every
       // control 28 left). Narrow, one column — label over control

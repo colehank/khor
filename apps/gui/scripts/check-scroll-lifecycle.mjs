@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { qualityCommitShow } from "./quality-fixture.mjs";
+import {attachmentHandoff} from './fixtures/attachment-handoff.mjs';
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
 const repo = join(gui, '../..');
@@ -23,11 +24,14 @@ const names = ['lock-unavailable', 'lock-pin-failure', 'commit-mouse', 'commit-t
 names.push('chat-acp-blur-restore-busy', 'chat-khor-blur-restore-busy');
 names.push('chat-acp-blur-restore-compositor', 'chat-khor-blur-restore-compositor');
 names.push('chat-acp-blur-restore-small-step', 'chat-khor-blur-restore-small-step');
+names.push('chat-acp-blur-restore-delayed', 'chat-khor-blur-restore-delayed');
+names.push('attachment-handoff');
 for (const name of engines) assert(['chrome', 'webkit'].includes(name), `Unknown engine: ${name}`);
 for (const name of only) assert(names.some(candidate => candidate === name || candidate.startsWith(`${name}-`)), `Unknown scenario: ${name}`);
 mkdirSync(out, { recursive: true });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const files = ['src/hooks/use-lock.ts', 'src/views/LockScreen.tsx', 'src/App.tsx', '../../crates/catalog/zh.toml', '../../crates/catalog/en.toml', 'src/hooks/use-chat-scroll.ts', 'src/views/CommitPage.tsx', 'scripts/check-scroll-lifecycle.mjs', 'scripts/quality-fixture.mjs', 'scripts/quality-preview.vite.ts', 'scripts/ai-elements-preview.vite.ts', 'scripts/session-navigation-preview.vite.ts', 'lab/quality.tsx', 'lab/quality.css', 'lab/quality.html'];
+files.push('src/hooks/use-attachment-panel.ts','src/lib/viewport.ts','src/lib/soft-keyboard.ts','scripts/fixtures/attachment-handoff.mjs');
 const report = {
   started: new Date().toISOString(), base, headless,
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
@@ -102,7 +106,7 @@ async function samples(page, kind, target = null, duration = 700) {
         gap: box.scrollHeight - box.clientHeight - box.scrollTop,
         offset: element ? element.getBoundingClientRect().top - bounds.top : null,
         covered,
-        focus: active?.hasAttribute('data-commit-jump') ? 'trigger' : active?.getAttribute('data-commit-file') ?? active?.tagName,
+        focus: active?.matches('[data-commit-jump] > button') ? 'trigger' : active?.getAttribute('data-commit-file') ?? active?.tagName,
         focusInTarget: !!element && (active === element || element.contains(active)),
       });
     } while (performance.now() - from < duration || result.length < 4);
@@ -119,8 +123,8 @@ async function commitCase(page, mode, evidence) {
   const target = qualityCommitShow.files[5].path;
   await page.goto(`${base}/lab/commit.html?id=${qualityCommitShow.commit.id}`);
   await page.waitForFunction(count => document.querySelectorAll('[data-commit-diff] .cm-editor').length === count, qualityCommitShow.files.length);
-  const trigger = page.locator('[data-commit-jump]');
-  const menu = page.locator('[data-commit-jump-menu]');
+  const trigger = page.locator('[data-commit-jump] > button');
+  const menu = page.locator('[data-commit-jump] > .lg-menu-card');
   await frames(page, 5);
   evidence.before = (await samples(page, 'commit', target, 100)).at(-1);
   assert(evidence.before.offset > evidence.before.view, 'Fixture target must start below the viewport');
@@ -129,11 +133,11 @@ async function commitCase(page, mode, evidence) {
     const box = document.querySelector('[data-commit-scroll]');
     const record = event => {
       if (window.__qualityTrace.length >= 128) return;
-      const target = event.target instanceof Element ? event.target.closest('[data-commit-jump-item], [data-commit-jump]') : null;
+      const target = event.target instanceof Element ? event.target.closest('[data-commit-jump-item], [data-commit-jump] > button') : null;
       window.__qualityTrace.push({ at: performance.now(), event: event.type, top: box.scrollTop,
-        target: target?.getAttribute('data-commit-jump-item') ?? (target ? 'trigger' : null),
-        menuTop: document.querySelector('[data-menu-viewport]')?.scrollTop,
-        focus: document.activeElement?.hasAttribute('data-commit-jump') ? 'trigger' : document.activeElement?.tagName });
+        target: target?.getAttribute('data-commit-jump-item') ?? (event.target instanceof Element ? event.target.closest('.lg-menu-item')?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') : null) ?? (target ? 'trigger' : null),
+        menuTop: document.querySelector('[data-commit-jump] .lg-menu-content')?.scrollTop,
+        focus: document.activeElement?.matches('[data-commit-jump] > button') ? 'trigger' : document.activeElement?.tagName });
     };
     box.addEventListener('scroll', record);
     for (const event of ['focusin', 'pointerdown', 'pointerup', 'pointercancel', 'touchend', 'click']) document.addEventListener(event, record, true);
@@ -154,14 +158,14 @@ async function commitCase(page, mode, evidence) {
   if (mode === 'escape') {
     await page.keyboard.press('Escape');
   } else if (mode === 'keyboard') {
-    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-commit-jump-item'));
+    await page.waitForFunction(() => document.activeElement?.querySelector('[data-commit-jump-item]'));
     await page.keyboard.press('Home');
-    await page.waitForFunction(path => document.activeElement?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[0].path);
+    await page.waitForFunction(path => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[0].path);
     for (let i = 1; i <= 5; i++) {
       await page.keyboard.press('ArrowDown');
-      await page.waitForFunction(path => document.activeElement?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[i].path);
+      await page.waitForFunction(path => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item') === path, qualityCommitShow.files[i].path);
     }
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-commit-jump-item')), target, 'keyboard selection reaches the sixth file');
+    assert.equal(await page.evaluate(() => document.activeElement?.querySelector('[data-commit-jump-item]')?.getAttribute('data-commit-jump-item')), target, 'keyboard selection reaches the sixth file');
     await page.keyboard.press('Enter');
   } else {
     const item = page.locator('[data-commit-jump-item]').nth(5);
@@ -170,9 +174,10 @@ async function commitCase(page, mode, evidence) {
         await Promise.all(menu.getAnimations({subtree: true}).map(animation => animation.finished));
       });
       await item.evaluate(item => {
-        const viewport = item.closest('[data-menu-viewport]');
+        const viewport = item.closest('.lg-menu-content');
         viewport.scrollTop += item.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom + 4;
       });
+      await item.click({trial:true});
       const bounds = await item.boundingBox();
       assert(bounds, 'scrolled menu item has a touch target');
       await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -208,7 +213,7 @@ async function labBlurCase(page, evidence) {
   assert(frame, 'The real Lab must have its embedded App');
   const selector = '[data-chat-scroll]';
   await frame.getByText('长回复结束 · 检查这句话是否仍在输入框上方。', { exact: true }).waitFor({ state: 'attached' });
-  const bottom = frame.locator('[data-chat-bottom]');
+  const bottom = frame.locator('[data-chat-bottom]:not([aria-hidden=true])');
   if (await bottom.isVisible()) await bottom.click();
   await frame.waitForFunction(() => {
     const box = document.querySelector('[data-chat-scroll]');
@@ -300,7 +305,7 @@ async function inputDuringResize(page, selector, evidence) {
 async function chatCase(page, kind, evidence, phase = 'tail') {
   const session = kind === 'acp' ? 'gui/ai-elements-review' : 'wide/all';
   const selector = kind === 'acp' ? '[data-chat-scroll]' : '[data-machine-chat-scroll]';
-  const bottom = kind === 'acp' ? '[data-chat-bottom]' : '[data-machine-chat-bottom]';
+  const bottom = kind === 'acp' ? '[data-chat-bottom]:not([aria-hidden=true])' : '[data-machine-chat-bottom]:not([aria-hidden=true])';
   const rows = [];
   let next = 0;
   const add = async (count, waitForBody = true) => {
@@ -376,6 +381,8 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       await add(1, false);
       evidence.smallStepUpdate = await samples(page, selector, null, 650);
       assert(evidence.smallStepUpdate.every(sample => Math.abs(sample.top - chosen.top) <= 2), 'A new revision must preserve even a small upward reading gesture');
+      assert.equal(await toBottom.count(),0,'A small reading gesture pauses following without prematurely showing the return control');
+      await page.mouse.wheel(0,-600);
       await toBottom.click();
       assertTail(await samples(page, selector), 'Explicit return resumes following after a small upward gesture');
       return;
@@ -424,7 +431,14 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
         finally { delete box.scrollTop; }
       }, {once: true, capture: true, passive: true});
     });
-    await page.mouse.wheel(0, -400);
+    if (phase === 'blur-restore-delayed') {
+      // Exercise the input/scroll protocol deterministically beyond the idle
+      // lease. The sibling cases above use real browser/compositor movement.
+      await page.locator(selector).evaluate(box => {
+        box.dispatchEvent(new WheelEvent('wheel', {deltaY: -400, bubbles: true}));
+        setTimeout(() => { box.scrollTop -= 400; }, 350);
+      });
+    } else await page.mouse.wheel(0, -400);
     evidence.blurReader = await samples(page, selector, null, 800);
     evidence.blurWheel = await page.evaluate(() => window.__qualityBlurWheel);
     evidence.blurScrollEvents = await page.evaluate(() => window.__qualityBlurScroll);
@@ -432,7 +446,8 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       evidence.compositorWrites = await page.evaluate(() => window.__qualityCompositorWrites);
       assert.deepEqual(evidence.compositorWrites, [], 'An unchanged scroll position must not interrupt the pending native wheel');
     }
-    assert(evidence.blurWheel?.trusted, 'A real wheel takes reading ownership after composer blur');
+    assert.equal(evidence.blurWheel?.trusted, phase !== 'blur-restore-delayed',
+      'Physical wheel cases stay trusted; only the delayed protocol probe is synthetic');
     assert(evidence.blurReader.at(-1).top < beforeReader.top - 200, 'Composer ownership cannot undo a reader moving to history');
 
     await page.getByRole('button', { name: '返回', exact: true }).first().focus();
@@ -565,7 +580,7 @@ try {
   for (const engine of engines) {
     browser = await (engine === 'chrome' ? chromium : webkit).launch({ ...(engine === 'chrome' ? { channel: (process.env.PLAYWRIGHT_CHROMIUM_CHANNEL ?? 'chrome') || undefined } : {}), headless });
     for (const name of names.filter(name => !only.length || only.some(filter => name === filter || name.startsWith(`${filter}-`)))) {
-      const mobile = name.startsWith('lock-') || name === 'commit-touch' || name.startsWith('chat-');
+      const mobile = name.startsWith('lock-') || name === 'commit-touch' || name.startsWith('chat-') || name === 'attachment-handoff';
       // Playwright cannot send a wheel in mobile WebKit. History keeps the
       // phone viewport/coarse pointer, with desktop WebKit wheel capability.
       const mobileEmulation = mobile && !(engine === 'webkit' && (name.endsWith('-history') || name.includes('-input-') || name.includes('-blur-restore')));
@@ -576,7 +591,8 @@ try {
       report.results.push(result);
       page.on('pageerror', error => result.errors.push(error.message));
       try {
-        if (name.startsWith('lock-')) await lockCase(page, name.slice(5), result.evidence);
+        if (name === 'attachment-handoff') await attachmentHandoff(page,{gui,base,evidence:result.evidence});
+        else if (name.startsWith('lock-')) await lockCase(page, name.slice(5), result.evidence);
         else if (name.startsWith('commit-')) await commitCase(page, name.slice(7), result.evidence);
         else if (name === 'lab-acp-blur') await labBlurCase(page, result.evidence);
         else await chatCase(page, name.split('-')[1], result.evidence, name.split('-').slice(2).join('-'));

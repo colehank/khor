@@ -41,26 +41,39 @@ export async function checkSessionAttention(browser, { port, report, engine, wid
     await page.mouse.up();
     await page.waitForFunction(({one}) => document.querySelectorAll('[data-list] [data-side-row]')[1]?.getAttribute('data-side-row')===one,{one});
     await page.screenshot({path:path.join(report,`attention-${engine}-${width}.png`)});
-    // Exercise the real producer boundary, not just the editor model: upload
-    // preparation yields while the user continues typing into this composer.
+    // Confirm starts delivery while editing remains live; it must not send
+    // a turn. Then hold the send receipt to test a newer editor revision.
     await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&items=3&machines=1`);
-    const input = page.locator('[data-chat-input]:visible'); await input.waitFor();
-    await input.fill('message before upload');
-    await api('__ai_preview/upload-mode',{mode:'delay'});
-    await page.locator('input[type=file]').last().setInputFiles({name:'attention-race.bin',mimeType:'application/octet-stream',buffer:Buffer.from('isolated upload race')});
-    await page.waitForFunction(()=>{const send=document.querySelector('[data-chat-send]');return send&&!send.disabled;});
-    await page.locator('[data-chat-send]').click();
-    await input.fill('draft typed while uploading');
+    const input=page.locator('[data-chat-input]:visible'),send=page.locator('[data-chat-send]:not([aria-hidden=true])');await input.waitFor();
+    const text=()=>input.evaluate(node=>'value' in node?node.value:node.innerText);
+    await input.fill('message before upload');await api('__ai_preview/upload-mode',{mode:'delay'});
+    await page.locator('[data-lab-add]:visible').click();const picker=page.locator('[data-attachment-picker]:visible');await picker.waitFor();
+    await picker.locator('[data-files-input]').setInputFiles({name:'attention-race.bin',mimeType:'application/octet-stream',buffer:Buffer.from('isolated upload race')});
+    await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
+    assert(await send.isDisabled(),'An incomplete confirmed transfer blocks sending');
+    await input.press('End');await page.keyboard.insertText(' draft typed while uploading');
+    await page.waitForFunction(()=>{const send=document.querySelector('[data-chat-send]:not([aria-hidden=true])');return send&&!send.disabled;});
+    assert.match(await text(),/draft typed while uploading/,'Delivery never clears edits made while transferring');
+    assert.equal((await api('__ai_preview/says')).length,0,'Finishing the transfer never submits a turn');
+    await page.evaluate(()=>{
+      const original=window.fetch;window.fetch=async(input,init)=>{
+        const request=new Request(input,init),response=await original(input,init);
+        if(new URL(request.url).pathname.startsWith('/api/chat_say'))await new Promise(resolve=>{window.__attentionAck=resolve;});
+        return response;
+      };
+    });
+    await send.click();await page.waitForFunction(()=>typeof window.__attentionAck==='function');
+    await input.fill('draft typed while sending');await page.evaluate(()=>window.__attentionAck());
     await page.waitForFunction(async()=>{
       const calls=await(await fetch('/api/__ai_preview/says',{method:'POST',body:'{}'})).json();
-      return calls.some(call=>String(call.text).startsWith('message before upload'));
+      return calls.some(call=>String(call.text).startsWith('message before upload')&&String(call.text).includes('draft typed while uploading'));
     });
-    assert.equal(await input.inputValue(),'draft typed while uploading','The old send never clears text entered during attachment preparation');
+    assert.equal(await text(),'draft typed while sending','An older send receipt never clears the newer draft');
     await page.waitForFunction(async()=>{
       const drafts=await(await fetch('/api/session_drafts',{method:'POST',body:'{}'})).json();
-      return drafts.some(draft=>draft.text==='draft typed while uploading')&&!drafts.some(draft=>draft.text==='message before upload');
+      return drafts.some(draft=>draft.text==='draft typed while sending')&&!drafts.some(draft=>draft.text.startsWith('message before upload'));
     });
-    assert.equal(await input.inputValue(),'draft typed while uploading','A commit receipt preserves the newer editor revision');
+    assert.equal(await text(),'draft typed while sending','The durable commit preserves the newer editor revision');
     await page.screenshot({path:path.join(report,`attention-upload-${engine}-${width}.png`)});
     assert.deepEqual(errors,[]);
     return {name:`${engine} ${width}: draft preview, shared attention, held-pointer stability and upload/commit race`,passed:true,errors};

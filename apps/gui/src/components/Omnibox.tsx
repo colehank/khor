@@ -25,17 +25,19 @@
 // the box, and the same composition guard first of all — mid-组词 the
 // Enter that picks a candidate belongs to the IME, and a box that read it
 // would eat the choice and commit a half-typed word.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { MachineAvatar } from "@/components/Avatar";
 import { IconClose, IconSearch } from "@/components/icons";
 import { OmniMenu, useFloatedMenu, type Candidate, type MenuRows, type OmniAxis } from "@/components/OmniMenu";
-import { Button } from "@/components/ui/button";
+import { Glass } from "glisse";
 import { gui } from "@/gen/catalog";
 import { useCoarse } from "@/hooks/use-coarse";
 import { cn } from "@/lib/utils";
 import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { imeKey } from "@/lib/ime";
+import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
+import {OverlayPortal} from '@/components/ui/overlay-portal';
 
 // **The rows live with the rows.** A menu is drawn in two places now — in
 // this page, and in a small window of the app's own when a browsing tab's
@@ -65,36 +67,19 @@ export function OmniChip({
   return (
     <span
       data-chip={candidate.key}
-      // **No vertical padding of its own any more.** The remove inside
-      // it now stands at the finger's floor (tokens.css `--touch`), and
-      // that is what a chip is as tall as: padding on top of it would
-      // only push the box that holds it further past what the tallest
-      // thing in it needs. The chip is a token either way — what
-      // changed is that it is a token you can hit.
+      // Tokens keep one shared surface; their remove action is internal.
       className="flex flex-none items-center gap-1 rounded-sm bg-secondary pr-0.5 pl-1.5 text-callout"
     >
       {candidate.face !== undefined && candidate.face !== null && (
         <MachineAvatar face={candidate.face} className="size-kind-mark" />
       )}
       <span data-chip-label>{candidate.label}</span>
-      <Button
-        size="icon"
-        variant="ghost"
-        data-chip-remove={candidate.key}
-        aria-label={`${gui.remove} ${candidate.label}`}
-        // A floor rather than a size: `cn()` cannot lift `h-ctl-md` off
-        // the icon variant (button.tsx has the measurement), and
-        // `min-*` beats a height without needing to remove it. The
-        // glyph does not grow — the box does, and the ghost wash paints
-        // that box.
-        className="min-h-touch min-w-touch"
-        // The box must not lose focus to the press — where there is a
-        // box. Harmless where there is not.
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onRemove}
-      >
+      <button type="button" data-khor-native="token-action"
+        data-chip-remove={candidate.key} aria-label={`${gui.remove} ${candidate.label}`}
+        className="grid size-glass-btn flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-current focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring active:opacity-60"
+        onPointerDown={event => event.preventDefault()} onClick={onRemove}>
         <IconClose className="size-affordance" />
-      </Button>
+      </button>
     </span>
   );
 }
@@ -187,7 +172,11 @@ export function Omnibox({
   // is the control, and a completion list narrower than the box it
   // completes reads as belonging to something else.
   const strip = useRef<HTMLDivElement>(null);
-  useFieldDismiss(open, () => [strip.current], () => {
+  useLayoutEffect(()=>{
+    // Keep the caret reachable after adding a token; only this lane scrolls.
+    if(field&&document.activeElement===box.current){const lane=box.current?.parentElement;if(lane)lane.scrollLeft=lane.scrollWidth;}
+  },[field,chosen]);
+  useFieldDismiss(open, () => [strip.current,suggestions.panel], () => {
     if (document.activeElement === box.current) box.current?.blur();
     else { setOpen(false); onLeave?.(); }
   });
@@ -279,6 +268,7 @@ export function Omnibox({
     {onDismiss: () => { if (document.activeElement === box.current) box.current?.blur(); else { setOpen(false); onLeave?.(); } }},
   );
 
+  const suggestions=useSuggestionPlacement(strip,shown&&!floated,()=>setOpen(false));
   const chips = chosen
     .map((key) => {
       for (const a of axes) {
@@ -295,26 +285,16 @@ export function Omnibox({
 
   return (
     <div ref={strip} className="relative min-w-0 flex-1">
-      <div
+      <Glass
+        data-khor-glisse=""
         data-omnibox
         data-search-field={field ? "" : undefined}
-        className={cn(
-          // The strip is as tall as the floor and no taller: the box
-          // inside it is the thing a finger lands on, so the padding
-          // that used to sit above and below it would now only be
-          // distance between the field's edge and the target — bought
-          // at the cost of every bar this control rides in. Wrapped
-          // chips still have `gap-1` between rows.
-          "flex min-h-touch w-full flex-wrap items-center gap-xxs rounded-sm bg-fill px-2",
-          // The text field's focus ring (components/TextField,
-          // 2026-09-28): 2 px of `ring` flush outside the strip — it was
-          // a half-strength glow here and nothing on the plain box.
-          "focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring",
-        )}
+        className={cn("khor-glisse-control flex min-h-glass-btn w-full items-center gap-xxs px-in focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring",field?"flex-nowrap":"flex-wrap")}
+        style={{borderRadius:"var(--radius-glass-btn)"}}
         // A click anywhere on the strip lands in the box — the chips do
         // not take focus, so the whole thing behaves as one field.
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
+          if (e.target === e.currentTarget||(e.target instanceof HTMLElement&&e.target.hasAttribute('data-search-tokens'))) {
             e.preventDefault();
             box.current?.focus();
             setOpen(true);
@@ -322,6 +302,7 @@ export function Omnibox({
         }}
       >
         {lead ?? <IconSearch className="pointer-events-none flex-none text-tertiary" />}
+        <div data-search-tokens={field?"":undefined} className={field?"flex min-w-0 flex-1 items-center gap-xxs overflow-x-auto":"contents"}>
         {chips.map((c) => (
           <OmniChip key={c.key} candidate={c} onRemove={() => onToggle(c.key)} />
         ))}
@@ -335,16 +316,11 @@ export function Omnibox({
           aria-label={label}
           placeholder={chips.length === 0 ? label : ""}
           value={query}
-          // **The one target on a browsing landing that is the landing**
-          // — where you are and where you go — and it measured 18 tall,
-          // the height of its own line of text. An `<input>` has no
-          // pseudo-elements to hang a bigger hit area on, so its box is
-          // its target and the box takes the floor (tokens.css
-          // `--touch`). The strip above sheds its padding in exchange,
-          // which is why the bar this rides in grows by four and not by
-          // fourteen.
+          // Native token editing and IME stay on one field, using the
+          // same pointer height as the surrounding SDK search controls.
           className={cn(
-            "min-h-touch min-w-0 flex-1 bg-transparent text-body outline-none",
+            "min-h-glass-btn flex-1 appearance-none border-0 bg-transparent p-0 text-body outline-none",
+            field ? "min-w-glass-btn" : "min-w-0",
             field ? "placeholder:text-tertiary" : "placeholder:text-muted-foreground md:text-callout",
           )}
           onFocus={() => setOpen(true)}
@@ -442,44 +418,46 @@ export function Omnibox({
             }
           }}
         />
+        </div>
         {/* **A clear button inside the field** (F3.4; N20), once there is
-            something to clear: the × beside the field leaves search,
+            something to clear: Cancel beside the field leaves search,
             this empties it. */}
         {field && (query !== "" || chosen.length > 0) && (
           <button
             type="button"
             data-search-clear
+            data-khor-native="token-clear"
             aria-label={gui.search_clear}
-            onMouseDown={(e) => e.preventDefault()}
+            onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
               onQuery("");
               for (const k of chosen) onToggle(k);
               box.current?.focus();
             }}
-            className="grid size-6 flex-none place-items-center rounded-full bg-fill-strong text-muted-foreground"
+            className="grid size-glass-btn flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring active:opacity-60"
           >
             <IconClose className="size-affordance" />
           </button>
         )}
         {trail}
-      </div>
+      </Glass>
       {/* **Here only when it is not floating.** The floated one is the
           same component in the app's own small window, put there by
           `useFloatedMenu` above — one menu, two places to draw it. */}
-      {shown && !floated && (
+      {shown && !floated && <OverlayPortal>
         <OmniMenu
+          menuRef={suggestions.ref}
           // **Nothing is picked in advance under a finger** (F3.4; N20):
           // a highlighted first row is the keyboard's promise of what
           // Enter does, and a finger has no Enter.
           rows={{ groups: offered, at: coarse && !walked ? -1 : at }}
           onPick={press}
-          className="absolute top-full z-20 mt-2"
-          // From the list column's edge where the box is seated in the
-          // left block's first row, from the box's own edge anywhere
-          // else (tokens.css `--menu-inset`).
-          style={{ left: "var(--menu-inset)", width: "calc(100% - var(--menu-inset))" }}
+          className="z-50"
+          // Adjacent to the field, independently constrained to the visible
+          // viewport; the native completion window retains its own geometry.
+          style={suggestions.style}
         />
-      )}
+      </OverlayPortal>}
     </div>
   );
 }

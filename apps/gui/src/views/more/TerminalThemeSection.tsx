@@ -33,7 +33,7 @@ function ColorField({ name, value, onChange }: { name: ColorKey; value: string; 
   return <div data-theme-color={name} className="flex min-w-0 items-center gap-in rounded-sm bg-fill p-in">
     <label htmlFor={`theme-${name}`} className="min-w-0 flex-1 text-body">{label}</label>
     <input type="color" aria-label={gui.term_color_pick(label)} value={shown.slice(0, 7)} onChange={e => onChange(e.target.value + (alpha && shown.length === 9 ? shown.slice(7) : ""))} className="term-theme-well" />
-    <Input id={`theme-${name}`} aria-label={gui.term_color_hex(label)} aria-invalid={!hex} value={value} onChange={e => onChange(e.target.value)} spellCheck={false} maxLength={alpha ? 9 : 7} className="term-theme-hex h-ctl-md font-mono text-callout tabular-nums" />
+    <Input id={`theme-${name}`} aria-label={gui.term_color_hex(label)} aria-invalid={!hex} value={value} onChange={e => onChange(e.target.value)} spellCheck={false} maxLength={alpha ? 9 : 7} className="term-theme-hex font-mono tabular-nums" />
   </div>;
 }
 
@@ -93,7 +93,7 @@ export function TerminalThemeSection() {
   return <>
     <div ref={sectionRef} data-setting-row="popup" data-setting-row-name="term-theme" className="flex items-center gap-row px-row py-in">
       <span className="min-w-0 flex-1 text-body">{gui.term_theme_title}</span>
-      <PopupButton label={gui.term_theme_title} value={making?"custom":choice.selected} choices={names}
+      <PopupButton look="settings" label={gui.term_theme_title} value={making?"custom":choice.selected} choices={names}
         onPick={selected=>{
           setNotice(null);setError(null);
           if(selected==="custom"){setMaking(true);return;}
@@ -109,7 +109,7 @@ export function TerminalThemeSection() {
     <input ref={fileRef} data-term-theme-file type="file" accept=".json,application/json" className="hidden" onChange={event=>{void importFile(event.target.files?.[0]);event.target.value="";}}/>
     {(error || notice) && <p role="status" className={`px-row py-in text-callout ${error?"text-destructive":"text-muted-foreground"}`}>{error??notice}</p>}
     <Dialog open={editor !== null} onOpenChange={open => { if (!open) setEditor(null); }}>
-      <TaskOverlay purpose="edit" initialHeight="large" maxHeight="large" scrollable data-term-theme-editor className="term-theme-editor w-(--theme-editor-w)">
+      <TaskOverlay purpose="edit" initialHeight="large" maxHeight="large" scrollable data-term-theme-editor className="term-theme-editor w-full max-w-(--theme-editor-w)">
         <DialogTitle>{gui.term_theme_customize_title}</DialogTitle>
         {editor && <>
           <DialogBody>
@@ -137,7 +137,7 @@ export function TerminalReadabilityRow() {
   return <>
     <div data-setting-row="popup" data-setting-row-name="term-contrast" className="flex items-center gap-row px-row py-in">
       <span className="min-w-0 flex-1 text-body">{gui.term_theme_readability}</span>
-      <PopupButton label={gui.term_theme_readability} value={String(choice.contrast??DEFAULT_CONTRAST)} choices={[
+      <PopupButton look="settings" label={gui.term_theme_readability} value={String(choice.contrast??DEFAULT_CONTRAST)} choices={[
         {value:"1",label:config.off},{value:"3",label:gui.term_theme_protect_light},
         {value:"4.5",label:gui.term_theme_protect_standard},{value:"7",label:gui.term_theme_protect_strong},
       ]} onPick={value=>setError(!setTermTheme({...choice,contrast:Number(value)}))}

@@ -1,21 +1,30 @@
+import {fileTransferring} from '@/lib/composer-files';
+import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
+import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
+import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
+import {useHistoryTools} from '@/hooks/use-history-tools';
+import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
+import {HistoricalTool} from '@/components/history/HistoricalTool';
+import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
 import { cssTimeMs } from "@/lib/css-time";
 import { DraftAlternatives } from "@/components/DraftAlternatives";
-import {pathAttachment,type Attachment} from "@/lib/term-attachments";
-import {agentPresentation} from '@/lib/acp-session';
-import {AttachmentPicker,AttachmentDestination} from "@/views/TermFiles";
+import {type Attachment} from "@/lib/term-attachments";
+import {agentPresentation,sessionConfiguration} from '@/lib/acp-session';
+import {AttachmentDestination} from "@/views/TermFiles";
+import {ComposerAttachmentPicker} from "@/views/ComposerAttachmentPicker";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {ReadFreshness} from '@/lib/read-freshness';
 import {useConfirmedSetting} from '@/hooks/use-confirmed-setting';
-import {MessageActions} from '@/components/MessageActions';
 import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
+import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
 import { listenNativeDragDrop } from "@/lib/native-events";
-import { awaitChatDraftReceipt, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
+import { awaitChatDraftReceipt, runtimeChatDraftPending, queuedChatDraft, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
 import {sessionDrafts, syncSessionDrafts, useSessionDraft} from '@/hooks/use-session-draft';
 import {useUpdateBlocker} from '@/lib/update-readiness';
-import {unifiedSession,AcpHeader,SessionAdd} from "@/views/SessionPreferences";
+import {unifiedSession,AcpHeader,SessionAdd,AcpReadonlyPermission,AcpReadonlyModel} from "@/views/SessionPreferences";
 import {AgentInteraction,type InteractionRequest} from "@/components/AgentInteraction";
 import {chatAttachment} from "@/api";
 import {configOptions,configValueName,type AgentProtocol} from "@/lib/acp-session";
@@ -23,7 +32,7 @@ import { useReadingSession, type SessionReading } from "@/hooks/use-session-atte
 import { offerTabAct } from "@/lib/tab-acts";
 import { failedNotice, offerNotice, rejoinNotice, type PillNotice } from "@/lib/pill-notices";
 import { takeHandOff, askOpenPath, askOpenUrl } from "@/lib/composer-handoff";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   inApp,
@@ -31,42 +40,49 @@ import {
   type Miss,
 } from "@/api";
 import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
-import { Bubble, BubbleContent } from "@/components/ui/ai/bubble";
-import { IconSearch } from "@/components/icons";
 import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
-import { Markdown } from "@/components/Markdown";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
 import { gui } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { useKeysTo } from "@/hooks/use-keys-to";
+import { useNarrow } from "@/hooks/use-narrow";
 import { useCoarse } from "@/hooks/use-coarse";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
-import { BarSeat } from "@/components/SessionBar";
+import {ConversationComposer} from "@/components/ConversationComposer";
+import {ConversationState,ConversationAccessNotice} from '@/components/ConversationAccess';
+import {ScrollArea} from "@/components/ScrollArea";
+import {useComposerFilePicker} from '@/hooks/use-composer-file-picker';
 import { sessionMark } from "@/components/BrandIcons";
-import { ComposerAttachments, FileCard, usePendingFiles } from "@/views/chat-files";
+import {UserChatMessage} from "@/views/UserChatMessage";
+import { ComposerAttachments, ComposerFilePreview, pendingFileSources, usePendingFiles } from "@/views/chat-files";
 import { LinkHomeProvider, useKnownFiles, useLinkHome, type LinkHome } from "@/views/linkHome";
 import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
 import { SessionStatusLine } from "@/components/ai-elements/SessionStatusLine";
 import { imeKey } from "@/lib/ime";
 import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
+import {FollowUpDelivery} from "@/components/FollowUpDelivery";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
-import {agentCommandUpdate, matchingAgentCommands, type AgentCommand} from '@/lib/agent-commands';
+import {agentCommandUpdate, type AgentCommand} from '@/lib/agent-commands';
+import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
 
 import { historyApi } from '@/lib/history-api';
 import { HistorySearch } from '@/components/history/HistorySearch';
 import { HistoryScrollbar } from '@/components/history/HistoryScrollbar';
 import { HistoryTurnRail } from '@/components/history/HistoryTurnRail';
-import type { TurnLocation } from '@/lib/history-turns';
+import { turnUsesRecord, type TurnLocation } from '@/lib/history-turns';
 import { useHistoryExport } from '@/hooks/use-history-export';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
-import { HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
-import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem } from '@/lib/history-paint';
+import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
+import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem, type HistoryIdentity } from '@/lib/history-paint';
+import {HistoryMessageText} from '@/components/history/HistoryMessageText';
+import {historyReadingTop} from '@/lib/history-viewport';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
-import {historyRecordSlots} from '@/lib/history-record-presentation';
+import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
+import {emptyHistoryRecords,historyRecordSlots} from '@/lib/history-record-presentation';
 import {useRecordTools,recordToolKey} from '@/hooks/use-record-tools';
 
 /** Live control/state waits stay responsive while idle polling backs off. */
@@ -99,7 +115,7 @@ type Item = (
       answer: string | null;
     }
   | SessionDiagnostic
-  | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
+  | { who: "seal" }) & { atMs?: number; historyRecords?:HistoryItem["historyRecords"]; message?:HistoryItem["message"];historyKey?: string; historyEntries?: string[]; displayKey?: string };
 
 /** Canonical pages own all body content. Live paint holds only current
  * optimistic inputs and bounded control notices; unresolved permissions remain actionable. */
@@ -613,6 +629,7 @@ function absorb(paint: Painting, frames: ChatFrame[]): Painting {
   return {...paint, live: boundedLive(live)};
 }
 
+
 /** Every session reads bounded canonical pages; hosted sessions also keep a control attachment. */
 export function ChatView({
   id,
@@ -623,9 +640,17 @@ export function ChatView({
   category = null,
   machine = null,
   home = null,
+  cwd = null,
   onReading,
+  readOnlyDetail,
+  hideComposer = false,
+  reportedConfiguration,
 }: {
   id: string;
+  readOnlyDetail?: ReactNode;
+  /** The temporary import preview is a reader, with no composer surface. */
+  hideComposer?: boolean;
+  reportedConfiguration?: unknown;
   onReading?: SessionReading;
   watch?: boolean;
   /** Ended live hosts do not attach. Stored content uses the read-only branch. */
@@ -633,6 +658,7 @@ export function ChatView({
   /** The machine this conversation runs on, by the name a person reads
       (`SessionRow::home`) — what a file's caption says it is on. */
   home?: string | null;
+  cwd?: string | null;
   /** The far machine this conversation lives on — `null` for one held
       here. What a long wait names. */
   machine?: string | null;
@@ -641,7 +667,8 @@ export function ChatView({
   category?: string | null;
 } & ({ still: true; binding: string } | { still?: false; binding?: never })) {
   const still = recorded;
-  const [paint, setPaint] = useState<Painting>(BLANK);
+  const annotationHome=useImageAnnotationTarget();
+  const [basePaint, setPaint] = useState<Painting>(BLANK);
   const [history, setHistory] = useState<HistoryReaderState | null>(null);
   const historyView = useRef<ReturnType<typeof historyReader> | null>(null);
   const scrollId = useId();
@@ -656,22 +683,26 @@ export function ChatView({
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [historyBinding, setHistoryBinding] = useState<{ id: string; binding: string } | null>(null);
   const sourceBinding = historyBinding?.id === id && (!still || historyBinding.binding === binding) ? historyBinding.binding : null;
+  const rangesSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
+  const resolvedTools=useHistoryToolRanges(id,sourceBinding,historyEpoch,basePaint.projection,rangesSnapshot,history?.window.pages.at(-1)?.source_bytes);
+  const paint=useMemo(()=>resolvedTools?acceptHistory(basePaint,resolvedTools.entries,resolvedTools.references,false):basePaint,[basePaint,resolvedTools]);
   const historyExport = useHistoryExport(id, sourceBinding);
   const [findingHistory, setFindingHistory] = useState(false);
   const stopHistorySearch = useRef<(() => void) | null>(null);
   const historyMatch = useRef<Pick<FindHit, "entry" | "before"> | null>(null);
   const [matchedEntry, setMatchedEntry] = useState<string | null>(null);
   const [turnArrival, setTurnArrival] = useState<{ location: TurnLocation; phase: "seek" | "flash" } | null>(null);
+  const [turnRecord, setTurnRecord] = useState<HTMLDivElement | null>(null);
   const [turnBubble, setTurnBubble] = useState<HTMLDivElement | null>(null);
   const animatedTurn = useRef<typeof turnArrival>(null);
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
-  const historyAnchor = useRef<{ key: string; ticket: number; top: number; point: HistoryTextPoint | null } | null>(null);
+  const historyAnchor = useRef<{ key: string; ticket: number; point: HistoryTextPoint | null } | null>(null);
   const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
   /** The agent's own commands, as of the last frame that carried a set. */
-  const [commands, setCommands] = useState<AgentCommand[]>([]);
+  const [commands, setCommands] = useState<{session: string; list: AgentCommand[]} | null>(null);
   const [gone, setGone] = useState(false);
   // **Why it never opened, in the node's own words, and a way to try
   // again** (round NET-FIX, audit/net.md F9): a machine that cannot be
@@ -702,9 +733,18 @@ export function ChatView({
   const [mode, setMode] = useState<string | null>(null);
   /** What the session can be set to, as the host last told it —
       `null` until a `settings` frame, which most agents never send. */
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [controlSettings, setSettings] = useState<Settings | null>(null);
+  const configuration=useMemo(()=>sessionConfiguration(reportedConfiguration),[reportedConfiguration]);
+  const settings=still?settingsIn({kind:'settings',settings:configuration?.settings}):controlSettings;
   const measuredModel=useRef<string|null>(null);
   const [protocol,setProtocol]=useState<AgentProtocol|null>(null);
+  const [inputDelivery,setInputDelivery]=useState<'steer'|'queue'>('steer');
+  const [queuedInputs,setQueuedInputs]=useState<{token:string;text:string;attachments:number}[]>([]);
+  const inputCapabilityToken=useRef<string|null>(null);
+  const [inputSupport,setInputSupport]=useState(false);
+  const runtimeInput=inputSupport&&protocol?.khor?.inputDelivery===true;
+  const immediateInput=runtimeInput&&protocol?.khor?.steering===true;
+
   const [interactions,setInteractions]=useState<{ask:number;request:InteractionRequest}[]>([]);
   const [notice,setNotice]=useState<{title:string;message?:string;severity?:string}|null>(null);
   const settingReceipt=useRef<(token:string,error:string|null)=>void>(()=>{});
@@ -721,14 +761,12 @@ export function ChatView({
       agent's capabilities; every file is now a path on the machine, and
       a picture also rides inline where the agent takes pictures. */
   const files = usePendingFiles({
-    put: (file, target) => withChat(view => view.put(file, target)),
-    putPaths: (paths, target) => withChat(view => view.putPaths(paths, target)),
+    owner:{id,kind:'chat'},beginTransfer:(token,target)=>withChat(view=>view.beginFileTransfer(token,target)),
   }, into, id,machine);
   // The picker edits the same retained draft as the composer. Reopening
   // it must show every already-selected file, not a second empty queue.
-  const attachmentSources=files.items.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,machine,home??machine??'会话所在机器')]:[]);
-  const pendingKeyFor=(entry:Attachment)=>files.items.find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
-  const [attachmentsOpen,setAttachmentsOpen]=useState(false);
+  const attachmentSources=pendingFileSources(files.items,machine,home??machine??'会话所在机器');
+  const pendingKeyFor=(entry:Attachment)=>files.fileFor(entry)?.key;
   const sendingDraft=useRef(false);
   /** A terminal block handed to the next conversation (roadmap 2.3), as
       `[name, text]`: it rides as the prompt's own text, there being no
@@ -767,7 +805,7 @@ export function ChatView({
   // back does — and a single flag would have to pick one of those to
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
-  const { scroller, column: chatColumn, away, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
+  const { scroller, column: chatColumn, away, showReturn, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
   const rememberReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
@@ -787,13 +825,27 @@ export function ChatView({
       windowEnd: history.window.newer, entry, top: node.getBoundingClientRect().top - top, point });
     while(readingPlaces.size>64)readingPlaces.delete(readingPlaces.keys().next().value!);
   };
+  const preserveTouchReading=()=>{
+    const element=scroller.current;
+    if(!sourceBinding||!element||!history?.loaded)return;
+    const view=element.getBoundingClientRect(),clear=historyReadingTop(element);
+    const visible=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].filter(node=>{
+      const box=node.getBoundingClientRect();return box.bottom>clear&&box.top<view.bottom;
+    });
+    const node=visible.find(node=>{
+      const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node.dataset.historyKey);
+      return item&&(item.who==='agent'||item.who==='thought'||item.who==='user');
+    })??visible[0];
+    if(node){const ticket=capturePositionTicket();virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===ticket);}
+  };
   // A page read keeps its last confirmed window while busy. Record that
   // window even if the final scroll happened during the read, and capture
   // once before React detaches this session's DOM on a tab switch.
   const rememberReadingNow=useRef(rememberReading);rememberReadingNow.current=rememberReading;
   useLayoutEffect(()=>()=>rememberReadingNow.current(),[id]);
-  const box = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<ComposerInputHandle>(null);
   const coarse = useCoarse();
+  const narrow = useNarrow();
   // The box takes the keys the moment this pane opens, and any key
   // typed at a button afterwards (`useKeysTo`). Off while there is no
   // box to take them: a recorded conversation has nowhere to speak
@@ -832,10 +884,12 @@ export function ChatView({
     const restored = sessionDrafts.ownsEditor(draft.token);
     const next = restored ? sessionDrafts.get(`gui:${id}`) : now.text && draft.text ? `${now.text}\n\n${draft.text}` : now.text || draft.text;
     const documents = [...now.documents, ...draft.documents];
-    composer.current = {session: id, text: next, documents, attachments: [...now.attachments, ...draft.attachments]};
+    const offset=!restored&&now.text&&draft.text?now.text.length+2:0;
+    const attachments=draft.attachments.map(file=>({...file,mentions:file.mentions?.map(range=>({from:range.from+offset,to:range.to+offset}))}));
+    composer.current = {session: id, text: next, documents, attachments: [...now.attachments, ...attachments]};
     sessionDrafts.set(`gui:${id}`, next, true);
     setDocs(documents);
-    files.restore(draft.attachments);
+    files.restore(attachments);
     discardDraft(draft);
   };
   const addDraftNow = useRef(addDraft);
@@ -887,7 +941,7 @@ export function ChatView({
     setHistoryBinding(null); setFindingHistory(false); setMatchedEntry(null); historyMatch.current = null;
     setTurnArrival(null);
     setLoaded(false);
-    setInteractions([]);setProtocol(null);setNotice(null);setControlError(null);setSettings(null);setUsage(null);
+    setInteractions([]);setProtocol(null);setNotice(null);setControlError(null);setSettings(null);setUsage(null);setCommands(null);setPick(0);
     let cursor = 0;
     if (ended && !still) {
       // Over, and no record to read: nothing to open and nothing to retry.
@@ -908,8 +962,9 @@ export function ChatView({
       resumeReading.current=saved?{saved,ticket:capturePositionTicket()}:null;
       if(saved){following.current=false;readingLatest.current=false;}
       setHistoryBinding({ id, binding: readBinding });
-      const source = historyApi(id, readBinding);
+      const source = historyApi(id, readBinding,true);
       let previousPages: HistoryReaderState['window']['pages'] | null = null;
+      let previousBusy = false;
       const element = scroller.current;
       const style = element ? getComputedStyle(element) : null;
       // Padding remains even when flex has no space for readable content.
@@ -918,6 +973,8 @@ export function ChatView({
         ? Math.max(0, element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) : 0;
       const view = historyReader(source, state => {
         if (stopped || disposed) return;
+        const wasBusy = previousBusy;
+        previousBusy = state.busy;
         setHistory(state); setLoaded(state.loaded);
         if (previousPages !== state.window.pages) {
           previousPages = state.window.pages;
@@ -928,7 +985,7 @@ export function ChatView({
             historyAnchor.current = null;resumeReading.current=null;readingPlaces.delete(readingKey(id,readBinding));
             setHistoryEpoch(epoch => epoch + 1); setOpen(new Set()); toBottom();
           }
-        } else if (!state.busy) historyAnchor.current = null;
+        } else if (wasBusy && !state.busy) historyAnchor.current = null;
       }, state => !document.hidden && contentHeight > 0 && (readingLatest.current
         ||state.window.latest&&historyWindowHasRoom(state.window)), {
         schedule: (run, delay) => window.setTimeout(run, delay), cancel: timer => window.clearTimeout(timer),
@@ -1059,12 +1116,35 @@ export function ChatView({
               syncSessionDrafts();
             }
             if (frame.kind === "send_cancelled" || frame.kind === "unsent") {
+              if((frame.kind==='unsent'||frame.reconnect)&&runtimeChatDraftPending(id,frame.token,draftOwner)){
+                awaitChatDraftReceipt(id,frame.token!,draftOwner!,0);continue;
+              }
               const phase = frame.kind === "send_cancelled" ? "cancelled" : "failed";
               const draft = settleChatDraft(id, frame.token, phase, draftOwner, receiptReader);
               const token = draft?.token ?? frame.token;
               if (token) sessionDrafts.failed(token, phase, !!draft);
               if (draft) recovered.set(draft.token, draft);
             }
+          }
+          for(const frame of batch.frames){
+            if(frame.kind!=='control_result'||!draftOwner)continue;
+            if(frame.operation==='input_queue'&&Array.isArray(frame.data))for(const item of frame.data){
+              if(item&&typeof item.token==='string')queuedChatDraft(id,item.token,draftOwner);
+            }
+            if(frame.operation!=='input'||!frame.data||typeof frame.data!=='object')continue;
+            const status=(frame.data as {status?:string}).status;
+            if(status==='queued')queuedChatDraft(id,frame.token,draftOwner);
+            if(status==='injected'||status==='sent'||status==='discarded'){
+              completeChatDraft(id,frame.token,draftOwner);sessionDrafts.committed(frame.token);syncSessionDrafts();
+            }
+            if(status==='editing'||status==='cancelled'||status==='failed'){
+              const draft=settleChatDraft(id,frame.token,status==='failed'?'failed':'cancelled',draftOwner);
+              if(draft){
+                sessionDrafts.failed(frame.token,status==='failed'?'failed':'cancelled',true);
+                if(status==='editing'&&!inactive)addDraftNow.current(draft);
+              }
+            }
+            if(status==='unconfirmed')awaitChatDraftReceipt(id,frame.token,draftOwner,0);
           }
           if (batch.lost || retired) unconfirmedChatDrafts(id, draftOwner, inactive ? {reader: reading} : undefined);
           if (inactive) return;
@@ -1169,13 +1249,22 @@ export function ChatView({
               if(f.kind==='elicit')setInteractions(now=>now.some(v=>v.ask===f.ask)?now:[...now,{ask:f.ask,request:f.request as InteractionRequest}]);
               if(f.kind==='elicit_answered')setInteractions(now=>now.filter(v=>v.ask!==f.ask));
               if(f.kind==='gone'){setInteractions([]);setNotice(null);}
-              if(f.kind==='control_result'){if(f.operation==='set_mode'||f.operation==='set_option')settingReceipt.current(f.token,f.error);else setControlError(f.error);}
+              if(f.kind==='control_result'){
+                if(f.operation==='set_mode'||f.operation==='set_option')settingReceipt.current(f.token,f.error);
+                else if(f.operation==='input_capabilities'){if(f.token===inputCapabilityToken.current)setInputSupport(!f.error&&(f.data as {inputDelivery?:boolean}|null)?.inputDelivery===true);}
+                else if(f.operation==='input_queue'&&Array.isArray(f.data))setQueuedInputs(f.data);
+                else if(f.operation==='input'){
+                  const status=f.data as {status?:string;error?:string}|null;
+                  if(status?.error)setControlError(status.status==='unconfirmed'?'未能确认追加消息是否送达，已保留草稿':'未能加入发送队列，已保留草稿');
+                  if(status?.status==='sent'||status?.status==='injected')refreshHistory=true;
+                }else setControlError(f.error);
+              }
               if(f.kind==='note'){
                 const u=(f.update as {update?:{sessionUpdate?:string;title?:string;description?:string;severity?:string}})?.update;
                 if(u?.sessionUpdate==='notice')setNotice({title:u.title??'',message:u.description,severity:u.severity});
               }
               const list = agentCommandUpdate(updateOf(f));
-              if (list) setCommands(list);
+              if (list) setCommands({session: id, list});
               const u = usageIn(f);
               if (u) setUsage(u);
               const pl = planIn(f);
@@ -1221,6 +1310,7 @@ export function ChatView({
     // An unreachable host is an over conversation, not an error of this
     // pane's own: the host holds the agent, so no host means no one to
     // talk to (`gui_host` — the host file's pids are one process).
+    setProtocol(null);setInputSupport(false);inputCapabilityToken.current=null;setQueuedInputs([]);
     setGone(false);
     setOpenWhy(null);
     setOpenedAt(Date.now());
@@ -1238,6 +1328,10 @@ export function ChatView({
             setSending(null);
           }
         }
+        const inputToken=crypto.randomUUID();inputCapabilityToken.current=inputToken;
+        // An old core rejects this operation before it can silently ignore
+        // chat_say.delivery. Do not offer runtime sends without its receipt.
+        void attachment.control(inputToken,'input_capabilities',{}).catch(()=>{});
         capture();
         tick();
       })
@@ -1297,7 +1391,7 @@ export function ChatView({
     historyAnchor.current = null;
     setTurnArrival(null);
     historyMatch.current = hit; setMatchedEntry(hit.entry);
-    void historyView.current?.at(hit.before);
+    if(!items.some(item=>item.historyEntries?.includes(hit.entry)))void historyView.current?.around(hit.before);
   };
 
   const loadHistoryPage = (direction: 'older' | 'newer', preserveLatest: boolean, stillWanted: () => boolean) => {
@@ -1310,15 +1404,16 @@ export function ChatView({
         // initiating gesture may already have moved on by several lines.
         const ticket = beginPageLayout();
         const view = element.getBoundingClientRect();
+        const clear = historyReadingTop(element);
         const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')];
-        const first = nodes.find(node => node.getBoundingClientRect().bottom > view.top);
+        const first = nodes.find(node => node.getBoundingClientRect().bottom > clear);
         if (first?.dataset.historyKey) {
           virtualRows.preserveReadingRow(first, () => capturePositionTicket() === ticket);
-          historyAnchor.current = { key: first.dataset.historyKey, ticket, top: first.getBoundingClientRect().top - view.top, point: null };
+          historyAnchor.current = { key: first.dataset.historyKey, ticket, point: null };
         }
         const firstBottom = first?.getBoundingClientRect().bottom ?? view.bottom;
-        const middle = Math.min(view.top + view.height / 2, firstBottom - 1);
-        for (const y of [middle, ...[.35, .65, .2, .8].map(f => view.top + view.height * f)]) {
+        const middle = Math.min(clear + (view.bottom - clear) / 2, firstBottom - 1);
+        for (const y of [middle, ...[.35, .65, .2, .8].map(f => clear + (view.bottom - clear) * f)]) {
           const node = nodes.find(candidate => {
             const bounds = candidate.getBoundingClientRect();
             return bounds.top <= y && bounds.bottom > y;
@@ -1329,7 +1424,11 @@ export function ChatView({
           const point = captureHistoryTextPoint(node, element, item, y);
           if (!point) continue;
           if (point.contribution || !historyAnchor.current?.point) {
-            historyAnchor.current = { key, ticket, top: node.getBoundingClientRect().top - view.top, point };
+            // The text point may belong to a later message than the first
+            // visible tool row. Keep one reading row for both text and size
+            // compensation when that preceding activity finishes measuring.
+            virtualRows.preserveReadingRow(node, () => capturePositionTicket() === ticket);
+            historyAnchor.current = { key, ticket, point };
           }
           if (point.contribution) break;
         }
@@ -1343,14 +1442,21 @@ export function ChatView({
 
   // A short positioned page can expose both edges. Let the selected bubble
   // arrive and finish its highlight before either edge requests another page.
-  const resetHistoryPrefetch = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
+  const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
-      const pane = scroller.current;
-      const position = virtualRows.flow && pane
-        ? {top: pane.scrollTop, bottom: pane.scrollHeight - pane.clientHeight - pane.scrollTop}
-        : {top: virtualRows.virtualizer.scrollOffset ?? pane?.scrollTop ?? 0, bottom: virtualRows.virtualizer.getDistanceFromEnd()};
-      return {...position, firstRow: timeline[0]?.key, lastRow: timeline.at(-1)?.key};
-    });
+      const instance=virtualRows.virtualizer, pane=scroller.current;
+      const snapshot=instance.takeSnapshot();
+      const drawn=instance.getVirtualItems().find(row=>snapshot.some(base=>base.key===row.key));
+      const base=drawn&&snapshot.find(row=>row.key===drawn.key);
+      const settling=!!base&&base.start-drawn.start>1;
+      const position = {top: (instance.scrollOffset ?? pane?.scrollTop ?? 0), bottom: instance.getDistanceFromEnd(),settling};
+      const last = timeline.at(-1);
+      // One paragraph can retain its display key and height while a page
+      // adds an older prefix and evicts its tail. Source entries still prove
+      // that readable content arrived, so that response cannot buy more pages.
+      return {...position, firstRow: readingRows[0] ?? timeline[0]?.key,
+        lastRow: last?.reference ? last.key : last ? items[last.i].historyEntries?.at(-1) ?? last.key : undefined};
+    },direction=>historyView.current?.prefetch(direction));
 
   const latestBody = useMemo(() => history
     ? latestHistoryBody(paint.past, historyEntries(history.window)) : null, [paint.past, history?.window]);
@@ -1376,6 +1482,7 @@ export function ChatView({
   const canConfirm = !still && !gone;
   const pendingAsks = useMemo(() => paint.live.filter(item => item.who === "ask" && item.answer === null), [paint.live]);
   const awaitingConfirmation = canConfirm && (pendingAsks.length > 0 || interactions.length > 0);
+  const delivery=(immediateInput&&inputDelivery==='steer'&&!awaitingConfirmation&&!text.trimStart().startsWith('/'))?'steer':'queue';
 
   /** A paste: the files on the clipboard go along with the line. */
   const takePaste = (e: React.ClipboardEvent) => {
@@ -1418,7 +1525,9 @@ export function ChatView({
     };
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
   const openFile = (abs: string) => chatHome.open(abs, null);
-  const dropBox = useRef<HTMLDivElement>(null);
+  const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
+  const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:watch});
+  useEffect(()=>{if(files.items.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[files.items,attachmentPanel.open,attachmentPanel.show]);
   const [dropping, setDropping] = useState(false);
   // **In the app a drop is tauri's**, which hands over the real paths
   // (the HTML5 drop never fires with anything useful there; the terminal
@@ -1468,7 +1577,7 @@ export function ChatView({
           name: o.name,
           note: o.description ?? null,
           on: o.currentValue === true,
-          onToggle: () => settingRequest.request({key:o.id,value:o.currentValue!==true,name:o.name,run:token=>requestOption(token,o.id,o.currentValue!==true)}),
+          onToggle: () => settingRequest.request({correlated:settings?.correlatedSettings,key:o.id,value:o.currentValue!==true,name:o.name,run:token=>requestOption(token,o.id,o.currentValue!==true)}),
         }
       : {
           kind: "values",
@@ -1483,7 +1592,7 @@ export function ChatView({
             note: v.value.description ?? null,
             heading: v.heading,
           })),
-          onPick: (v) => settingRequest.request({key:o.id,value:v,name:o.name,run:token=>requestOption(token,o.id,v)}),
+          onPick: (v) => settingRequest.request({correlated:settings?.correlatedSettings,key:o.id,value:v,name:o.name,run:token=>requestOption(token,o.id,v)}),
         },
   );
   /** Who is answering, for the capsule's who seat. */
@@ -1497,7 +1606,7 @@ export function ChatView({
   /** The mode: a menu where the agent offers modes; the word alone where
       it only reports one that is not the ordinary one; nothing else. */
   const configMode = addOptions.find((o): o is Extract<AddOption,{kind:'values'}> => o.kind==='values' && o.category==='mode');
-  const settingsLocked = inTurn || awaitingConfirmation || settingRequest.pending;
+  const settingsLocked = gone || still || settingRequest.pending;
   const legacyModes=settings?.modes;
   const modeId=configMode?.current ?? legacyModes?.currentModeId ?? mode;
   const provider=agentPresentation((category || protocol?.agentInfo?.name || facts?.name || '').replace(/^@agentclientprotocol\//,'')).name;
@@ -1525,19 +1634,20 @@ export function ChatView({
   const modeSeat = currentPermission && (legacyModes || configMode || modeSaid(currentPermission.id)) ? (
     <ModeSeat current={currentPermission.id} word={currentPermission.name} currentNote={currentPermission.note} disabled={settingsLocked}
       choices={advertisedModes.map(m=>permissionChoice(m.id))}
-      onPick={configMode?.onPick ?? (legacyModes ? v=>settingRequest.request({key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)}) : undefined)}/>
+      onPick={configMode?.onPick ?? (legacyModes ? v=>settingRequest.request({correlated:settings?.correlatedSettings,key:"mode:",value:v,name:"执行权限",run:token=>requestMode(token,v)}) : undefined)}/>
   ) : null;
 
   const issueDraft = (draft: ChatDraft) => {
-    withChat(view => view.id === draft.session ? view.say(draft.full, [...draft.images], [...draft.documents], draft.token) : Promise.reject(new Error("draft belongs to another session"))).catch(() => {
+    withChat(view => view.id === draft.session ? view.say(draft.full, [...draft.images], [...draft.documents], draft.token, draft.delivery) : Promise.reject(new Error("draft belongs to another session"))).catch(() => {
       awaitChatDraftReceipt(draft.session, draft.token, draft.owner);
-      if (mounted.current && currentSession.current === draft.session && reader.current === draft.reader && lastSay.current?.token === draft.token) setInTurn(false);
+      if (mounted.current && currentSession.current === draft.session && reader.current === draft.reader && lastSay.current?.token === draft.token && !draft.delivery) setInTurn(false);
     });
   };
   const hasComposerContent=!!text.trim()||files.items.length>0||docs.length>0;
-  const canSend=hasComposerContent&&!inTurn&&!gone&&!awaitingConfirmation&&files.ready&&facts!==null&&!facts.needsLogin;
+  const canSend=hasComposerContent&&!still&&!gone&&(!inTurn&&!awaitingConfirmation||runtimeInput)&&files.ready&&facts!==null&&!facts.needsLogin;
   const say = async () => {
     const line = text.trim();
+    const followUp=inTurn||awaitingConfirmation;
     if (!canSend||sendingDraft.current) return false;
     sendingDraft.current=true;setControlError(null);
     const reading=reader.current;
@@ -1554,18 +1664,21 @@ export function ChatView({
     const placed = prepared.filter(file => file.path !== null);
     const full = withAttachments(line, placed.map(file => file.path as string));
     const images = facts?.images ? placed.flatMap(file => file.inline ? [file.inline] : []) : [];
-    const draft = rememberChatDraft({owner, reader: reader.current, session: id, token, text, full, images, documents: docs, attachments: prepared});
+    const draft = rememberChatDraft({owner, reader: reader.current, session: id, token, text, full, images, documents: docs, attachments: prepared, ...(followUp?{delivery}:{})});
     if (!draft) {sessionDrafts.failed(token);return false;}
-    if (placed.length > 0 && box.current) raiseKeyboard(box.current);
+    if (placed.length > 0 && box.current?.element) raiseKeyboard(box.current.element);
     composer.current = {session: id, text: sessionDrafts.get(`gui:${id}`),
       documents: composer.current.documents.filter(document=>!docs.includes(document)),
       attachments: composer.current.attachments.filter(item=>!prepared.some(sent=>sent.key===item.key))};
-    setInTurn(true);
+    if(!followUp)setInTurn(true);
     for(const item of prepared)files.remove(item.key);
     setDocs(current=>current.filter(document=>!docs.includes(document)));
+    if(!followUp){
     setPaint(previous => ({...previous, live: boundedLive([...previous.live, {who: "user", text: full, token: draft.token, atMs: Date.now()}])}));
     sent.current = line;
     lastSay.current = draft;
+    }
+    else awaitChatDraftReceipt(id,draft.token,owner,60000);
     setUnsent(null);
     issueDraft(draft);
     return true;
@@ -1586,17 +1699,19 @@ export function ChatView({
     issueDraft(draft);
   };
 
-  // The "/" menu: the agent's own commands, filtered by what has been
-  // typed so far. Open only while the box holds a single slash-word —
-  // a space means the command is chosen and what follows is its
-  // argument, which is the agent's business and not this menu's.
+  // Announced slash commands and explicit skill names share the same editor.
   const commandMenuId=useId();
-  const menu = awaitingConfirmation ? [] : matchingAgentCommands(commands, text);
+  const commandCompletion = useAgentCommandCompletion({scope: id,
+    commands: commands?.session === id ? commands.list : [], text, onChange: setText, input: box,
+    enabled: !awaitingConfirmation || runtimeInput,
+    references: canAttach && !files.busy && !attachmentPanel.open ? {machine: machine ?? '', root: cwd ?? '', from: machine,
+      shown: home ?? machine ?? '会话所在机器', selected: attachmentSources,fileFor:files.fileFor, onChoose: (entry, replaced) => {
+        for (const child of replaced) {const key = pendingKeyFor(child); if (key) files.remove(key);}
+        return files.addSources([entry])[0];
+      },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)files.remove(key);}} : undefined});
+  const menu = commandCompletion.choices;
   const complete = (name: string) => {
-    // A trailing space: it closes the menu and leaves room for an
-    // argument, and `say` trims it back off for a command that takes
-    // none.
-    setText(`/${name} `);
+    commandCompletion.choose(name);
     setPick(0);
   };
 
@@ -1604,17 +1719,38 @@ export function ChatView({
   // only when the picture actually moved — `absorb` answers the same
   // object otherwise, so a poll that brought nothing paintable stops
   // here rather than walking the list again.
-  const items = useMemo(
+  const rawItems = useMemo(
     () =>
       [...paint.past, ...paint.live].filter(
         (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal" && !(canConfirm && i.who === "ask" && i.answer === null),
       ),
     [paint, canConfirm],
   );
-  const sourceReferences=useMemo(()=>history?historyReferences(history.window):[],[history?.window]);
+  const sourceReferences=useMemo(()=>paint.projection?.references??[],[paint.projection]);
   const recordOwner=JSON.stringify([id,sourceBinding,historyEpoch]);
+  const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
+  const toolSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
+  const {tools:toolIndex,unavailable:toolIndexUnavailable}=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
+  const items=useMemo(()=>rawItems.map(item=>{
+    if(item.who!=='tool'||!item.historyRecords?.length)return item;
+    const patched={...item,...recordTools.patches.get(item.id)};
+    const ref=toolReferences(item).at(-1),sourceTool=(ref&&toolIndex.get(toolPositionKey(toolPosition(ref))))??patched.sourceTool;
+    return sourceTool?{...patched,sourceTool,title:sourceTool.summary.title,kind:sourceTool.summary.kind,status:sourceTool.summary.status}:patched;
+  }),[rawItems,toolIndex,recordTools.patches]);
+  const attachments=useMemo(()=>messageAttachments(items),[items]);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
+  const previousActivityRows=useRef<{epoch:number;rows:HistoryIdentity[]}>({epoch:historyEpoch,rows:[]});
+  const activityRows=useMemo(()=>retainHistoryIdentity(
+    previousActivityRows.current.epoch===historyEpoch?previousActivityRows.current.rows:[],
+    [...activity.groups].map(([index,group])=>{
+      const members=group.indices.map(i=>{
+        const item=items[i];return item.who==='tool'?`tool:${item.id}`:item.who==='ask'?`ask:${item.ask}`:item.historyKey??`live:${i}`;
+      });
+      return {index,who:group.kind,historyKey:`${group.kind}:${members[0]}`,historyEntries:members};
+    })),[activity,items,historyEpoch]);
+  useLayoutEffect(()=>{previousActivityRows.current={epoch:historyEpoch,rows:activityRows};},[activityRows,historyEpoch]);
+  const activityRowKeys=useMemo(()=>new Map(activityRows.map(row=>[row.index,row.displayKey])),[activityRows]);
   const awaitingReply = inTurn && !still && history?.window.latest === true;
   const { processKeys, latestReplyKey } = useMemo(() => {
     const { process, latest } = agentReplies(paint.projection?.steps ?? paint.past, awaitingReply);
@@ -1624,6 +1760,8 @@ export function ChatView({
     };
   }, [paint.projection, paint.past, awaitingReply]);
   const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const completeToolWindow=toolIndexUnavailable&&!!history?.loaded&&!history.window.older&&history.window.latest&&sourceReferences.length===0;
+  const existingMedia=useMemo(()=>items.flatMap(item=>item.who==='resource'?[item]:[]),[items]);
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -1639,26 +1777,56 @@ export function ChatView({
       const first = indices[0];
       const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
       const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
-      // Keep the active reading position when a live turn seals in the background.
-      if (!openedWork.has(key) && !includesEntry(matchedEntry) && includesEntry(readingEntry)) continue;
+      const retainedTools = indices.some(index => {
+        const item = items[index];
+        if (item.who !== 'tool') return false;
+        const activityKey = `${historyEpoch}:${activityRowKeys.get(activity.owner.get(index) ?? index)}`;
+        return openedActivities.has(activityKey) || open.has(item.id);
+      });
+      // Keep the live row and disclosure owners while the reader is inspecting
+      // tools. Moving them into an archive on completion loses local state and
+      // the scroll anchor even if the new archive defaults to expanded.
+      if (!openedWork.has(key) && !includesEntry(matchedEntry) && (retainedTools || includesEntry(readingEntry))) continue;
       groups.set(first, {indices, elapsed: work.elapsed});
       for (const index of indices) owner.set(index, first);
     }
     return {groups, owner};
-  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch]);
-  const timeline = useMemo(() => items.flatMap((item, i) => {
-    const first = completed.owner.get(i) ?? activity.owner.get(i);
-    if (first !== undefined && first !== i && !recordSlots[i]?.length) return [];
-    const key = item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
-    return [{ i, key: `${historyEpoch}:${key}` }];
-  }).concat(recordSlots[items.length]?.length ? [{ i: items.length, key: `${historyEpoch}:records` }] : []),
-  [items, activity, completed, recordSlots, historyEpoch, paint.past.length]);
+  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
+  const timeline = useMemo(() => {
+    const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
+    for (const [i, records] of recordSlots.entries()) {
+      for (const reference of records) rows.push({ i, key: `${historyEpoch}:record:${recordToolKey(reference)}`, reference });
+      if (i === items.length) break;
+      const first = completed.owner.get(i) ?? activity.owner.get(i) ?? attachments.owner.get(i);
+      if (first !== undefined && first !== i) continue;
+      const item = items[i];
+      const key = !completed.groups.has(i)&&activityRowKeys.has(i)?activityRowKeys.get(i)!
+        : item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
+      rows.push({ i, key: `${historyEpoch}:${key}` });
+    }
+    return rows;
+  }, [items, activity, activityRowKeys, completed, attachments, recordSlots, historyEpoch, paint.past.length]);
+  const readingRows = useMemo(() => timeline.map(row => row.reference
+    ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
+  const rowFacts=useMemo(()=>timeline.map(row=>{
+    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i];
+    const records=row.reference?[row.reference]:indices.flatMap(index=>{
+      const item=items[index];return [...(item?.historyRecords?.flatMap(part=>part.record?[part.record]:[])??[]),
+        ...(item?.message?[{start:item.message.from,end:item.message.range.block_end}]:[])];
+    });
+    return {'data-history-row':'','data-history-entry':row.reference?`${row.reference.start}:${row.reference.item??0}`:items[row.i]?.historyEntries?.[0],
+      'data-history-start':records.length?Math.min(...records.map(record=>record.start)):undefined,
+      'data-history-end':records.length?Math.max(...records.map(record=>record.end)):undefined};
+  }),[timeline,completed,activity,attachments,items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
-    ? timeline.findIndex(row => row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? searchItem)) : -1;
+    ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? attachments.owner.get(searchItem) ?? searchItem)) : -1;
   const turnItem = turnArrival ? items.findIndex(item => item.historyEntries?.includes(turnArrival.location.entry)) : -1;
-  const turnIndex = turnItem < 0 ? -1 : timeline.findIndex(row => row.i === turnItem);
-  const virtualRows = useVirtualRows(timeline, row => row.key, 68, {
+  const turnIndex = turnArrival ? timeline.findIndex(row => row.reference
+    ? turnItem < 0 && turnUsesRecord(turnArrival.location.entry, row.reference)
+    : row.i === (attachments.owner.get(turnItem)??turnItem)) : -1;
+  const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
+  const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
     retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
@@ -1671,8 +1839,9 @@ export function ChatView({
     historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;
     setMatchedEntry(null);
     setTurnArrival({ location: turn, phase: "seek" });
-    if (history?.busy || !items.some(item => item.historyEntries?.includes(turn.entry)))
-      void historyView.current?.at(turn.before);
+    if (history?.busy || (!items.some(item => item.historyEntries?.includes(turn.entry)) &&
+      !sourceReferences.some(record => turnUsesRecord(turn.entry, record))))
+      void historyView.current?.around(turn.before);
   };
   const turnScroll = virtualRows.virtualizer.scrollElement;
   useLayoutEffect(() => {
@@ -1681,10 +1850,19 @@ export function ChatView({
       setTurnArrival(null);
       return;
     }
-    virtualRows.virtualizer.scrollToIndex(turnIndex, { align: "center", behavior: "instant" });
+    virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(turnIndex), { align: "center", behavior: "instant" });
+    if (turnItem < 0) {
+      // Center the selected record when its virtual row mounts.
+      if (turnRecord) {
+        const rect = turnRecord.getBoundingClientRect(), viewport = turnScroll.getBoundingClientRect();
+        turnScroll.scrollTop += rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2);
+        setTurnArrival(null);
+      }
+      return;
+    }
     const item = items[turnItem];
-    if (item.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
-  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, items, turnScroll, virtualRows.virtualizer]);
+    if (item?.who !== "user" || !splitAttachments(item.text).words) setTurnArrival(null);
+  }, [turnArrival, history?.busy, history?.error, turnIndex, turnItem, turnRecord, items, turnScroll, virtualRows.virtualizer]);
   useLayoutEffect(() => {
     if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll || !turnBubble) return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -1723,17 +1901,13 @@ export function ChatView({
       // the contents of the SAME paragraph needs source-relative text restore.
       const changed = point && item && (point.entries.length !== item.historyEntries.length
         || point.entries.some((key, index) => key !== item.historyEntries[index]));
-      if (virtualRows.flow || changed)
+      if (changed)
         acceptRestoredPosition(anchor.ticket, () => {
-          if (changed && restoreHistoryTextPoint(node, element, point, item)) return;
-          if (virtualRows.flow && !changed) {
-            const delta = node.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.top;
-            if (Math.abs(delta) > .5) element.scrollTop += delta;
-          }
+          restoreHistoryTextPoint(node, element, point, item);
         });
     }
     historyAnchor.current = null;
-  }, [paint, acceptRestoredPosition, virtualRows.flow]);
+  }, [paint, acceptRestoredPosition]);
 
   useLayoutEffect(() => {
     const match = historyMatch.current;
@@ -1748,8 +1922,8 @@ export function ChatView({
         .find(node => node.dataset.historyKey === (item.displayKey ?? item.historyKey));
       if (element && target) {
         element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - element.clientHeight / 2;
-      } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
-    } else virtualRows.virtualizer.scrollToIndex(searchIndex, { align: "center" });
+      } else virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(searchIndex), { align: "center" });
+    } else virtualRows.virtualizer.scrollToIndex(virtualRows.indexOfItem(searchIndex), { align: "center" });
     historyMatch.current = null;
   });
   const returningLatest = useRef(false);
@@ -1762,47 +1936,27 @@ export function ChatView({
     toBottom();
     historyView.current?.wake();
   });
-  const recordContent=(slot:number)=>sourceBinding&&recordSlots[slot]?.map(reference=><HistoryRecordContent
-    key={`${historyEpoch}:${reference.start}:${reference.item??'record'}`} id={id} binding={sourceBinding}
-    reference={reference} exporter={historyExport} onOpenFile={openFile} owner={recordOwner}
-    existingTools={originalToolIds} onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>);
-  const renderItem = (original: typeof items[number], index: number) => {
+  const renderItem = (original: typeof items[number], index: number, fullText?: string): ReactNode => {
+    if (fullText === undefined && original.message && sourceBinding && 'text' in original) {
+      return <HistoryMessageText key={original.displayKey ?? original.historyKey} id={id} binding={sourceBinding}
+        coverage={original.message} text={original.text}>{text => renderItem(original,index,text)}</HistoryMessageText>;
+    }
     const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;
     const item=original.who==='tool'&&patch?{...original,...patch,
       title:patch.title&&patch.title!==original.id?patch.title:original.title,
       kind:patch.kind&&patch.kind!=='other'?patch.kind:original.kind,
       raw:patch.raw===undefined?original.raw:patch.raw,
       where:patch.where?.length?patch.where:original.where}:original;
-    const content = item.who === "user" ? (
-      // **The files a line carried are cards under it** (round CHAT
-      // item 2), not the `@<path>` lines the agent was told them
-      // in (`lib/paths`).
-      (() => {
-        const { words, paths } = splitAttachments(item.text);
-        return (
-          <div role="article" aria-label="你" key={item.displayKey ?? item.historyKey ?? index} className="flex flex-col items-end gap-in py-row">
-            {words && <MessageActions text={words} atMs={item.atMs} align="end"><div className="flex justify-end">
-              <Bubble align="end" variant="muted"><BubbleContent data-said className="text-read"
-                ref={index === turnItem ? setTurnBubble : undefined}
-                data-turn-flash={index === turnItem && turnArrival?.phase === "flash" ? "" : undefined}>
-                <Markdown text={words} />
-                {index === turnItem && turnArrival?.phase === "flash" && <span data-turn-flash-layer aria-hidden="true"/>}
-              </BubbleContent></Bubble>
-            </div></MessageActions>}
-            {paths.map((p, j) => (
-              <FileCard
-                key={`${j} ${p}`}
-                machine={home ?? ""}
-                shown={home ?? ""}
-                path={p}
-                onOpen={() => openFile(p)}
-              />
-            ))}
-          </div>
-        );
-      })()
+    const attached=attachments.groups.get(index);
+    const userTurn=index===turnItem||!!attached?.indices.includes(turnItem);
+    const content = item.who === "user" || attached ? (
+      <UserChatMessage key={item.displayKey??item.historyKey??index} text={attached?messageAttachmentText(items,attached,fullText===undefined?undefined:{index,text:fullText}):item.who==='user'?fullText??item.text:''} resources={attached?.resources} machine={home??""} shown={home??""}
+        atMs={item.atMs} onOpenFile={openFile} contentRef={userTurn?setTurnBubble:undefined}
+        flash={userTurn&&turnArrival?.phase==='flash'}/>
     ) : item.who === "agent" || item.who === "thought" || item.who === "tool" || item.who === "compaction" || item.who === "resource" || item.who === "plan" ? (
-      <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={item}
+      item.who==='tool'&&item.deferred&&sourceBinding?<HistoricalTool key={item.displayKey??item.historyKey??item.id} active={inTurn} id={id} binding={sourceBinding} tool={item}
+        references={item.historyRecords?toolReferences(item):[]} open={open.has(item.id)} onOpenChange={shown=>setOpen(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={openFile} exporter={historyExport}/>:
+      <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={fullText !== undefined && 'text' in item ? {...item,text:fullText} : item}
         streaming={awaitingReply && item === latestBody} process={item.historyKey !== undefined && processKeys.has(item.historyKey)}
         active={inTurn} atMs={item.atMs}
         latestReply={history?.window.latest && latestReplyKey !== undefined && item.historyKey === latestReplyKey}
@@ -1862,6 +2016,8 @@ export function ChatView({
       historyMatch.current = null;
       setMatchedEntry(null);
       setTurnArrival(null);
+      // A fraction names the far edge of a source page, rather than a
+      // message id. Keep that edge in view while preparing preceding room.
       await view.at(before, () => {
         if (!current()) return false;
         scrollArrival.current = { ticket, atStart: fraction === 0, reads: 0 };
@@ -1894,20 +2050,24 @@ export function ChatView({
     scrollArrival.current = null;
     acceptRestoredPosition(arrival.ticket, () => {
       const view = scroller.current;
-      if (view) view.scrollTop = arrival.atStart ? 0 : view.scrollHeight;
+      if (view) {
+        if (arrival.atStart) virtualRows.virtualizer.scrollToOffset(0, {behavior:'instant'});
+        else virtualRows.virtualizer.scrollToEnd({behavior:'instant'});
+      }
     });
   }, [history, scroller, acceptRestoredPosition, capturePositionTicket, timeline]);
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
-  const returnToBottom = (away || (history?.loaded && !history.window.latest)) && (
-    <ScrollToBottom data-chat-bottom fresh={fresh} placement={still || gone ? "viewport" : "composer"}
+  const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
+    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement={hideComposer?'viewport':'composer'}
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
   );
   return (
-    <LinkHomeProvider value={chatHome}>
+    <ImageAnnotationTarget value={still?annotationHome:{id,kind:'gui',title:'当前会话'}}><LinkHomeProvider value={chatHome}>
     <div
       ref={dropBox}
+      data-chat-surface
       data-chat-drop={dropping || undefined}
       data-chat-searchable
       onKeyDownCapture={event => {
@@ -1941,14 +2101,24 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} exporter={historyExport} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
-      {sourceBinding && history?.loaded && paint.projection && <HistoryTurnRail
-        key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history.window}
-        steps={paint.projection.steps} onJump={jumpHistoryTurn}/>}
-      <div
+      {historyEdgeLoading && <div data-history-edge-loading={historyEdgeLoading}
+        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-[calc(var(--band-h,0rem)+var(--gap-pane)+var(--gap-in))]':'bottom-in'}`}>
+        <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
+          <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
+          {gui.history_loading}
+        </span>
+      </div>}
+      {sourceBinding && !narrow && <HistoryTurnRail
+        key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
+        steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
+      <ScrollArea
         ref={scroller}
+        bar="calc(var(--band-h) + var(--gap-row))"
         id={scrollId}
         data-global-history={globalScrollbar || undefined}
+        data-scroll-before={history?.window.older ? '' : undefined}
         data-chat-scroll
+        onTouchMove={preserveTouchReading}
         onScroll={() => {
           const wasReadingLatest = readingLatest.current;
           onScroll();
@@ -1964,7 +2134,7 @@ export function ChatView({
           }
         }}
         onClickCapture={captureDisclosure}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
+        className="min-h-0 min-w-0 flex-1"
       >
         {/* **The reading column, and the one place it is set.** The pane
             is as wide as the window lets it be; a line of prose is not.
@@ -2033,8 +2203,12 @@ export function ChatView({
             {gui.chat_empty}
           </div>
         )}
-        <VirtualRows items={timeline} rows={virtualRows} rowClassName="pb-1">{({i, key}) => {
-          if (i === items.length) return recordContent(i);
+        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
+          if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
+            owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
+            onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
+            exporter={historyExport} onOpenFile={openFile} existingTools={originalToolIds}
+            onTools={recordTools.offer} requested={recordTools.requested.has(recordToolKey(reference))}/>;
           const original = items[i];
           const work = completed.groups.get(i);
           if (work) {
@@ -2044,23 +2218,25 @@ export function ChatView({
               const item = items[index];
               return item.who === "tool" && open.has(item.id);
             }));
-            return <CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
+            return <><CompletedTurnActivity elapsed={work.elapsed} open={expanded} onOpenChange={next => {
               if (matched && !next) setMatchedEntry(null);
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
               <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
+                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
+                  open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open} exporter={historyExport}>{indices.map(offset=>renderItem(items[work.indices[offset]],work.indices[offset]))}</HistoricalToolGroup>:undefined}
                 renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
                 groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
                 onGroupOpenChange={(toolId, next) =>
                   setOpenedActivities(previous => new Map(previous).set(JSON.stringify([key, toolId]), next))}
                 matchedIndex={matchedIndex} onClearMatch={() => setMatchedEntry(null)} />
-            </CompletedTurnActivity>;
+            </CompletedTurnActivity>
+              {sourceBinding&&<HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={work.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>}
+            </>;
           }
           const group = activity.groups.get(i);
-          const owner = activity.owner.get(i);
-          if (owner !== undefined && owner !== i) return recordContent(i);
           if (!group || (group.kind === "permissions" && group.indices.length === 1))
-            return <>{recordContent(i)}{renderItem(original, i)}</>;
+            return renderItem(original, i);
           const tools = group.kind === "tools";
           const single = group.indices.length === 1;
           const latest = tools ? items[group.indices.at(-1)!] : undefined;
@@ -2069,8 +2245,13 @@ export function ChatView({
             const tool = items[index];
             return tool.who === "tool" && open.has(tool.id);
           })));
+          if(tools&&sourceBinding&&group.indices.every(index=>!!items[index].historyKey))return <div data-chat-activity>
+            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
+              open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
+              onOpenFile={openFile} openTools={open} exporter={historyExport}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
+            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
+          </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
-            {recordContent(i)}
             <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
               latest={latest?.who === "tool" ? latest : undefined} active={inTurn}
               onOpenChange={next => {
@@ -2083,72 +2264,49 @@ export function ChatView({
         }}</VirtualRows>
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
-        {savedDrafts.map(({draft, reason}) => (
+        {savedDrafts.filter(item=>item.reason!=="queued").map(({draft, reason}) => (
           <div key={draft.token} data-chat-cancelled-draft={draft.token} data-reason={reason} className="flex min-w-0 flex-wrap items-center gap-in py-in text-callout">
             <div className="min-w-0 flex-1">
-              <p className="text-muted-foreground">{reason === "unconfirmed" ? gui.chat_send_unconfirmed : reason === "failed" ? gui.notice_say_failed_short(home ?? machine ?? gui.machine_here) : gui.chat_cancelled_draft}</p>
+              <p className="text-muted-foreground">{reason === "unconfirmed" ? gui.chat_send_unconfirmed : reason === "failed" ? gui.notice_say_failed_short(home ?? machine ?? gui.machine_here) : draft.delivery ? "未发送的草稿" : gui.chat_cancelled_draft}</p>
               <p className="truncate">{(draft.text || [...draft.attachments.map(file => file.name), ...draft.documents.map(([name]) => name)].join(" · ")).slice(0, 160)}</p>
             </div>
-            {reason !== "unconfirmed" && <Button size="sm" data-chat-draft-add onClick={() => addDraft(draft)} className="min-h-touch pointer-fine:min-h-ctl-md">{gui.chat_add_draft}</Button>}
-            <Button size="sm" variant="ghost" data-chat-draft-drop onClick={() => discardDraft(draft)} className="min-h-touch pointer-fine:min-h-ctl-md">{gui.chat_discard_draft}</Button>
+            {reason !== "unconfirmed" && <Button size="sm" data-chat-draft-add onClick={() => addDraft(draft)}>{gui.chat_add_draft}</Button>}
+            <Button size="sm" variant="ghost" data-chat-draft-drop onClick={() => discardDraft(draft)}>{gui.chat_discard_draft}</Button>
           </div>
         ))}
         </div>
-      </div>
+      </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
         history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
+      {hideComposer&&returnToBottom}
       </div>
-      {(still || gone) && returnToBottom}
       </div>
       {/* **On the narrow face the footer is the session bar's second
           row** (`components/SessionBar`, 2026-10-02: 「where a terminal
           has its row of accessory keys, a chat has its input box」) —
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
-      <DraftAlternatives draftKey={`gui:${id}`} />
-      <BarSeat at="above">{unifiedSession && (still || gone) && <AcpHeader {...sessionPreferences}/>}
+      {!hideComposer&&<><DraftAlternatives draftKey={`gui:${id}`} />
+      <ConversationComposer readingViewport={scroller}>
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
       {settingRequest.error&&<div role="alert" className="flex items-center gap-in px-row text-caption text-destructive">未能确认{settingRequest.name}，保留当前设置<Button size="sm" variant="ghost" onClick={settingRequest.retry}>重试</Button></div>}
-      {/* A recorded past has no channel to speak into: no input, and
-          the only thing its footer can say is that the record is
-          missing. */}
-      {still ? (
-        // The read-only face says so where the input would be — without
-        // this line, "no input" reads as a bug, not as the 接管 ruling
-        // (a live TUI is the one mouth).
-        //
-        // **The 接管 offer used to stand here and no longer does.** It
-        // changes what the session *is*, and the acts that do that now
-        // live together on the row's own menu (`SessionsList`, 转成对话)
-        // rather than one of them growing a button inside the pane that
-        // merely looks at it.
-        <div className="flex-none px-row pt-xxs pb-in">
-          <div className="flex items-center gap-2 px-2 py-1.5 text-callout">
-            <span data-chat-readonly className="min-w-0 flex-1 text-muted-foreground">
-              {ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly}
-            </span>
-            {sourceBinding && <Button data-history-find-open size="icon" variant="ghost" aria-label={gui.history_find} onClick={() => setFindingHistory(true)}><IconSearch /></Button>}
-            {gone && openWhy && !ended && (
-              <Button data-chat-retry size="sm" onClick={() => setAttempt((n) => n + 1)}>
-                {gui.region_retry}
-              </Button>
-            )}
-          </div>
-        </div>
+      {still || gone ? (
+        <ConversationState floating={returnToBottom} title={still ? ended ? gui.chat_over : gone ? (openWhy ?? gui.chat_no_record) : gui.chat_readonly : (openWhy ?? gui.chat_over)}
+          lead={<AcpReadonlyPermission mode={modeSeat} source={still?configuration?.sources.mode:undefined}/>}
+          preferences={<AcpReadonlyModel model={who.model} options={addOptions} source={still?configuration?.sources.model:undefined} effortSource={still?configuration?.sources.thought_level:undefined}/>}
+          detail={readOnlyDetail} retry={gone&&openWhy&&!ended&&<Button data-chat-retry size="sm" onClick={()=>setAttempt(n=>n+1)}>{gui.region_retry}</Button>}/>
       ) : (
-      <div className="flex-none px-row pt-xxs pb-in">
-        {/* The composer stands in the column the conversation is read in.
-            At the pane's full width it would be a control several times
-            wider than the text it writes into, and the eye would have to
-            cross that gap to find what it just said.
-
-            The rule stays on the outer element so the conversation is
-            still divided from the composer by a line across the pane —
-            it separates two regions, and half a line would say the
-            column ends rather than that the reading does. The measure
-            and `text-read` ride together here for the reason they do
-            above. */}
-        <div className="mx-auto w-full max-w-measure text-read">
+      <div className="flex-none px-row pt-xxs">
+        {/* Keep the same reading measure and centre as the transcript, with
+            the glass padding outside its left and right text edges. */}
+        <div ref={composerColumn} data-composer-column className="mx-auto w-full text-read">
+        {queuedInputs.length>0&&<div data-chat-input-queue className="mb-in grid gap-in text-callout">
+          {queuedInputs.map(input=><div key={input.token} data-queued-input={input.token} className="flex min-w-0 items-center gap-in">
+            <div className="min-w-0 flex-1"><span className="text-muted-foreground">本轮结束后发送</span><p className="truncate">{input.text||`${input.attachments} 个附件`}</p></div>
+            {savedDrafts.some(item=>item.reason==='queued'&&item.draft.token===input.token)&&<Button size="sm" onClick={()=>control('input_edit',{token:input.token})}>编辑</Button>}
+            <Button size="sm" onClick={()=>control('input_cancel',{token:input.token})}>取消</Button>
+          </div>)}
+        </div>}
         {/* **The conversation's own context, above the box it fills.**
             Placed here and not in the header because it is consulted
             *before typing* — the decision it feeds is "keep going or
@@ -2178,33 +2336,6 @@ export function ChatView({
             share is the dial in the capsule's who seat now (`WhoSeat`),
             and the cost is gone from the composer (the owner: 「右边不写
             美元」). */}
-        {gone ? (
-          // Never opened is not the same as over: the node's sentence
-          // (a machine that cannot be reached, say) and 重试 — only a
-          // conversation that really ended reads 对话已结束.
-          openWhy ? (
-            <div className="flex items-center gap-2 px-2 py-1.5 text-callout">
-              <span data-chat-unopened className="min-w-0 flex-1 text-muted-foreground">
-                {openWhy}
-              </span>
-              <Button data-chat-retry size="sm" onClick={() => setAttempt((n) => n + 1)}>
-                {gui.region_retry}
-              </Button>
-            </div>
-          ) : (
-            <div className="px-2 py-1.5 text-callout text-muted-foreground">{gui.chat_over}</div>
-          )
-        ) : (
-          // While a turn runs the send is refused and the way out sits
-          // next to it: a turn that never ends used to leave 关闭 the
-          // session as the only exit, which throws the conversation
-          // away to get rid of one stuck line (found live — an agent's
-          // request to its own API never came back, and the row read
-          // 忙碌 for as long as anyone waited).
-          //
-          // Bottom-aligned, not centred: the box is the only thing in
-          // this row that changes height, and centring would walk the
-          // two buttons up the screen line by line as somebody typed.
           <>
           {/* **What is going to be sent, before it is sent.** A paste
               that vanished into state with nothing on screen is a
@@ -2218,18 +2349,20 @@ export function ChatView({
           {/* Where a file put from here lands on the conversation's
               machine, and the way to choose another directory there
               (STORE-BRIEF phase 2) — the 留言's line, the same component. */}
-          <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
-            machine:machine??null,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,
-            add:files.addSources,
-            remove:item=>{const key=pendingKeyFor(item);if(key)files.remove(key);},
-            replace:(item,file)=>{const key=pendingKeyFor(item);if(key)files.replace(key,file);},
-            dropFiles:files.addFiles,busy:files.busy,progress:null}}/>
+          <ComposerAttachmentPicker id={attachmentPanel.id} open={attachmentPanel.open} machine={machine??null}
+            initial={files.items.filter(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting')).flatMap(file=>file.source?[file.source]:[])}
+            existing={pendingFileSources(files.items.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),machine,home??machine??'会话所在机器')}
+            into={into} onInto={setInto} destinationBusy={files.items.some(fileTransferring)} onCancel={()=>{files.discardUnconfirmed();attachmentPanel.close();}}
+            onConfirm={entries=>{const confirmed=files.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
           <div className="relative flex items-end">
             {/* The agent's own commands, above the box that will carry
                 them. Absolute so opening it does not push the
                 conversation up — a list that moves the text you are
                 reading is worse than no list. */}
-            <AgentCommandMenu id={commandMenuId} commands={menu} pick={pick} onPick={complete} />
+            <AgentCommandMenu id={commandMenuId} commands={menu} files={commandCompletion.files} pick={pick} onPick={complete}
+              fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
+              onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
+            <ComposerFilePreview entry={commandCompletion.preview} items={files.items} onClose={commandCompletion.closePreview}/>
             {/* ＋'s picker: any file, into the same path a paste takes. */}
             {canAttach && (
               <input
@@ -2246,17 +2379,19 @@ export function ChatView({
               />
             )}
             <Composer stacked
+              inputDuringConfirmation={runtimeInput}
               floating={returnToBottom}
               attachmentPreview={<ComposerAttachments key={id} items={files.items} documents={docs}
+                onAdd={canAttach&&!files.busy ? attachmentPanel.show : undefined}
                 onRemoveDocument={index=>setDocs(now=>now.filter((_, i)=>i!==index))}
                 onRemove={key=>{files.remove(key);if(files.items.find(item=>item.key===key)?.error)setControlError(null);}}
                 onRetry={key=>{files.retry(key);setControlError(null);}}
                 busy={files.busy} machine={home ?? machine ?? ""} here={machine === null}
-                destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy}/>}
+                destination={home !== null && <AttachmentDestination showLabel className="border-0" machine={machine??null} into={into} onInto={setInto} busy={files.busy||files.items.some(fileTransferring)}/>}
               />}
-              attachments={sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
+              attachments={<><ConversationAccessNotice/>{sending && <div data-chat-sending className="px-in text-caption tabular-nums text-muted-foreground">
                   {gui.chat_sending((sending[0] / 1e6).toFixed(1), (sending[1] / 1e6).toFixed(1))}
-                </div>}
+                </div>}</>}
               confirmation={awaitingConfirmation ? <>
                 {pendingAsks.map(item => item.who === "ask" && <AgentConfirmation key={`${id}:${item.ask}`}
                   title={item.title} options={item.options} answer={null} canAnswer embedded
@@ -2265,21 +2400,20 @@ export function ChatView({
                   embedded onAnswer={response => withChat(view => view.respond(ask,response))}/>)}
               </> : null}
               lead={<>
-                <SessionAdd onAttach={canAttach&&!awaitingConfirmation&&!files.busy ? () => setAttachmentsOpen(true) : undefined}/>
+                <SessionAdd open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()} onAttach={canAttach&&!files.busy ? attachmentPanel.show : undefined}/>
                 {modeSeat}
               </>}
               trail={
                 <>
                   {unifiedSession && <AcpHeader {...sessionPreferences} composer/>}
                   {!unifiedSession && <WhoSeat who={who} tip={!coarse} />}
-                  {/* Send only while there is something to send and the
-                      agent can take it; during a turn the interrupt
-                      stands in its seat. At rest with an empty box,
-                      neither: the mode is the capsule's last thing. */}
-                  {!inTurn && !awaitingConfirmation && hasComposerContent && (
+                  {/* Runtime input uses negotiated delivery. Without a
+                      draft, the running turn retains its Stop control. */}
+                  {(inTurn||awaitingConfirmation)&&runtimeInput&&hasComposerContent&&<FollowUpDelivery value={delivery} immediate={immediateInput&&!awaitingConfirmation&&!text.trimStart().startsWith('/')} onChange={setInputDelivery}/>}
+                  {(!inTurn&&!awaitingConfirmation||runtimeInput) && hasComposerContent && (
                     <SendSeat onSend={say} disabled={!canSend} busy={files.busy} keepFocus={files.items.length > 0} />
                   )}
-                  {inTurn && (
+                  {inTurn && (!hasComposerContent||!runtimeInput) && (
                     <StopSeat
                       tip={!coarse}
                       onStop={() => {
@@ -2304,15 +2438,18 @@ export function ChatView({
             {/* The box is never closed while the conversation is alive.
                 It used to be `disabled` for the length of a turn, which
                 threw away the one thing there is to do while waiting:
-                write the next line. What a running turn takes away is
-                the *sending*. */}
-            <Textarea
+                write the next line. Runtime delivery is negotiated independently of ordinary prompts. */}
+            <ComposerInput key={id}
               ref={box}
+              files={files.items} onReferencesChange={files.syncReferences} onPreview={commandCompletion.previewSource}
               data-chat-input
                 readOnly={files.busy}
               aria-label="消息"
-              aria-controls={menu.length?commandMenuId:undefined}
-              aria-expanded={menu.length>0}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-controls={commandCompletion.open?commandMenuId:undefined}
+              aria-expanded={commandCompletion.open}
               aria-activedescendant={menu.length?`${commandMenuId}-${Math.min(pick,menu.length-1)}`:undefined}
               onPaste={takePaste}
               rows={1}
@@ -2322,10 +2459,14 @@ export function ChatView({
               // it sends (Shift+Enter, on a keyboard that has one, breaks
               // the line).
               enterKeyHint="send"
-              onChange={(e) => {
-                setText(e.target.value);
+              onChange={(selection) => {
+                setText(selection.value);
+                commandCompletion.track(selection);
                 setPick(0);
               }}
+              onSelect={selection => {if(commandCompletion.track(selection))setPick(0);}}
+              onFocus={commandCompletion.focus}
+              onBlur={commandCompletion.blur}
               onKeyDown={(e) => {
                 // Composition first, and before every branch below: mid-
                 // 组词 the Enter that picks a candidate is the IME's, and
@@ -2334,6 +2475,13 @@ export function ChatView({
                 // 229, because WebKit hands the input method's keys over
                 // with 229 while `isComposing` is still false (`lib/ime`).
                 if (imeKey(e)) return;
+                if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                  if (commandCompletion.tab(menu[Math.min(pick, menu.length - 1)]?.name, e.shiftKey)) {e.preventDefault();setPick(0);}
+                  return;
+                }
+                if (commandCompletion.open && e.key === 'Escape') {
+                  e.preventDefault(); commandCompletion.dismiss(); return;
+                }
                 if (menu.length > 0) {
                   // While the menu is open the keys belong to it: Enter
                   // chooses rather than sends, because a half-typed
@@ -2344,17 +2492,9 @@ export function ChatView({
                     setPick((p) => (p + step) % menu.length);
                     return;
                   }
-                  if (e.key === "Enter" || e.key === "Tab") {
+                  if (e.key === "Enter") {
                     e.preventDefault();
                     complete(menu[Math.min(pick, menu.length - 1)].name);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    // Escape leaves the text alone and closes the menu
-                    // the only way it can be closed: by no longer being
-                    // a bare slash-word.
-                    e.preventDefault();
-                    setText(`${text} `);
                     return;
                   }
                 }
@@ -2369,21 +2509,20 @@ export function ChatView({
                 }
               }}
               data-composer-text
-              className={`${COMPOSER_TEXT} flex-none px-in`}
+              className={`${COMPOSER_TEXT} flex-none`}
             />
             </Composer>
           </div>
           </>
-        )}
         </div>
       </div>
       )}
-      </BarSeat>
+      </ConversationComposer></>}
       <span className="sr-only" role="status">{awaitingConfirmation ? gui.chat_confirmation : turnStatus}</span>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}
     </div>
-    </LinkHomeProvider>
+    </LinkHomeProvider></ImageAnnotationTarget>
   );
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {join} from 'node:path';
 
 const credential = Buffer.from(JSON.stringify({
   id: "1".repeat(64), name: "Mac server", direct: [], relays: [], token: "lab-camera-test",
@@ -9,7 +10,7 @@ async function checkCameraPaint(page) {
   const expectedPaper = [20, 60, 100, 255];
   const samples = await page.evaluate(async paper => {
     const camera = document.querySelector("[data-camera-live]");
-    const sheet = camera.closest("[data-join-sheet]");
+    const sheet = camera.closest("[data-pairing-camera-paper]");
     await Promise.all(sheet.getAnimations().map(animation => animation.finished));
     sheet.style.setProperty("--popover", `rgb(${paper.slice(0, 3).join(",")})`);
     document.body.style.backgroundColor = "rgb(230, 30, 146)";
@@ -24,11 +25,12 @@ async function checkCameraPaint(page) {
     return {
       inside: [x, Math.floor((box.top + box.height / 2) * scale)],
       below: [x, Math.ceil(box.bottom * scale)],
-      safeArea: [x, Math.floor((innerHeight - 5) * scale)],
+      paperBottom: [x, Math.floor((Math.min(sheet.getBoundingClientRect().bottom,innerHeight) - 5) * scale)],
     };
   }, expectedPaper);
   try {
     const shot = await page.screenshot({ scale: "device" });
+    if(process.env.FACE_SHOTS){mkdirSync(process.env.FACE_SHOTS,{recursive:true});writeFileSync(join(process.env.FACE_SHOTS,'pairing-camera-paint.png'),shot);writeFileSync(join(process.env.FACE_SHOTS,'pairing-camera-samples.json'),JSON.stringify(samples));}
     const pixels = await page.evaluate(async ({ png, samples }) => {
       const image = new Image();
       image.src = `data:image/png;base64,${png}`;
@@ -41,13 +43,17 @@ async function checkCameraPaint(page) {
       return Object.fromEntries(Object.entries(samples).map(([name, [x, y]]) =>
         [name, Array.from(context.getImageData(x, y, 1, 1).data)]));
     }, { png: shot.toString("base64"), samples });
+    if(pixels.inside.some((value,i)=>value!==[230,30,146,255][i]))console.error('camera paint geometry',await page.evaluate(()=>{
+      const rows=[];for(let el=document.querySelector('[data-camera-live]');el;el=el.parentElement){const s=getComputedStyle(el);rows.push({tag:el.tagName,classes:el.className,rect:el.getBoundingClientRect().toJSON(),display:s.display,flex:s.flex,height:s.height,visibleBody:s.getPropertyValue('--task-sheet-visible-body'),bodyHeight:s.getPropertyValue('--pairing-camera-body-height'),backdrop:getComputedStyle(el,'::backdrop').backgroundColor});}return rows;
+    }));
     assert.deepEqual(pixels.inside, [230, 30, 146, 255], "picker exposes the camera within the rounded opening");
+    if(pixels.below.some((value,i)=>value!==expectedPaper[i]))console.error('camera paper style',await page.evaluate(()=>{const node=document.querySelector('[data-pairing-camera-paper]');return [...[node,node.querySelector('[data-pairing-camera-paper-plane]'),document.querySelector('[data-camera-live]'),document.getElementById('root'),document.querySelector('[data-pairing-camera-scrim]')]].map(el=>{const s=getComputedStyle(el);return{tag:el.tagName,classes:el.className,rect:el.getBoundingClientRect().toJSON(),clip:s.clipPath,background:s.background,z:s.zIndex,transform:s.transform};});}));
     assert.deepEqual(pixels.below, expectedPaper, "sheet paper covers the first pixel below the camera");
-    assert.deepEqual(pixels.safeArea, expectedPaper, "sheet paper covers the bottom safe area");
+    assert.deepEqual(pixels.paperBottom, expectedPaper, "sheet paper covers its lower edge inside the floating panel");
   } finally {
     await page.evaluate(() => {
       document.querySelector("[data-pairing-paint-probe]").remove();
-      document.querySelector("[data-join-sheet]").style.removeProperty("--popover");
+      document.querySelector("[data-pairing-camera-paper]").style.removeProperty("--popover");
       document.body.style.removeProperty("background-color");
     });
   }
@@ -102,12 +108,26 @@ export async function checkPairingCamera(page, url, openDevices) {
   });
 
   const sheet = page.locator('[data-add-machine="ticket"]');
+  const task = page.getByRole('dialog').filter({has:sheet});
   const camera = sheet.locator('[data-join-camera="scan"]');
   const input = sheet.locator("[data-ticket-input]");
   const calls = () => page.evaluate(() => window.__pairingScanner.calls.map(call => call.name));
   const standardViewport = { width: 1400, height: 900 };
   const acts = () => sheet.locator("[data-pairing-mode]");
+  const height=()=>sheet.evaluate(el=>{const rect=(el.closest('.lg-sheet-panel,.lg-modal-card')??el).getBoundingClientRect();return Math.round(Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0));});
+  const retainedHeight=async expected=>{
+    try{await page.waitForFunction(expected=>{const el=document.querySelector('[data-add-machine="ticket"]');if(!el)return false;const rect=(el.closest('.lg-sheet-panel,.lg-modal-card')??el).getBoundingClientRect();return Math.abs(Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0)-expected)<=1;},expected);}
+    catch(error){console.error('pairing panel geometry',await sheet.evaluate((el,expected)=>{const panel=el.closest('.lg-sheet-panel,.lg-modal-card')??el;return{expected,viewport:innerHeight,panel:panel.getBoundingClientRect().toJSON(),body:el.getBoundingClientRect().toJSON(),bottom:getComputedStyle(panel).bottom,transform:panel.style.transform,measured:el.style.getPropertyValue('--task-sheet-medium-height')};},expected));throw error;}
+    assert(Math.abs(await height()-expected)<=1,'the visible pairing panel retains its invitation height');
+  };
   const enter = async (scenario, viewport = { width: 390, height: 844 }) => {
+    // End the previous native task before replacing its document. Its focus
+    // restoration otherwise starts background reads in a document WebKit is
+    // already discarding, outside the next camera scenario's transport.
+    if(await sheet.isVisible()){
+      await task.locator('[data-dialog-cancel]').click();
+      await sheet.waitFor({state:'hidden'});
+    }
     if (page.url() !== "about:blank") await page.evaluate(() => localStorage.clear());
     await page.setViewportSize(viewport);
     await page.waitForLoadState("networkidle");
@@ -119,7 +139,8 @@ export async function checkPairingCamera(page, url, openDevices) {
     await page.locator("[data-side-head] [data-pane-new]:visible").first().click();
     await page.locator('[data-new-item="khor"]:visible').click();
     await sheet.locator("[data-ticket-window]").waitFor();
-    const inviteHeight = await sheet.evaluate(el => el.offsetHeight);
+    await acts().getByRole("radio", { name: "加入网络", exact: true }).click({trial:true});
+    const inviteHeight = await height();
     await acts().getByRole("radio", { name: "加入网络", exact: true }).click();
     return inviteHeight;
   };
@@ -137,7 +158,7 @@ export async function checkPairingCamera(page, url, openDevices) {
     assert.equal(await camera.count(), 0);
     assert.deepEqual(await calls(), []);
     await input.fill(credential);
-    await sheet.locator("[data-join]").click();
+    await task.locator("[data-join]").click();
     await sheet.locator("[data-dialog-error]").waitFor();
     assert.deepEqual(pairs.splice(0), [credential]);
 
@@ -145,17 +166,18 @@ export async function checkPairingCamera(page, url, openDevices) {
     const inviteHeight = await enter("granted");
     await page.locator("html[data-pairing-camera]").waitFor({ state: "attached" });
     assert.equal(await acts().isVisible(), true);
-    assert.equal(await sheet.evaluate(el => el.offsetHeight), inviteHeight);
+    await retainedHeight(inviteHeight);
+    await page.locator('[data-pairing-camera-paper]').click({trial:true,position:{x:40,y:60}});
     const cameraState = await page.evaluate(() => {
       const finder = document.querySelector("[data-camera-live]");
       const root = document.getElementById("root");
-      const sheet = finder.closest("[data-join-sheet]");
-      const scrim = sheet.previousElementSibling;
+      const sheet = finder.closest("[data-pairing-camera-paper]");
+      const scrim = document.querySelector('[data-pairing-camera-scrim]');
       const scan = window.__pairingScanner.calls.find(value => value.name === "scan");
       return {
         app: getComputedStyle(root).clipPath,
         scrim: getComputedStyle(scrim).clipPath,
-        paper: getComputedStyle(sheet, "::before").clipPath,
+        paper: getComputedStyle(sheet.querySelector('[data-pairing-camera-paper-plane]')).clipPath,
         camera: getComputedStyle(finder).backgroundColor,
         body: getComputedStyle(document.body).backgroundColor,
         options: scan?.args,
@@ -169,27 +191,31 @@ export async function checkPairingCamera(page, url, openDevices) {
     await page.evaluate(ticket => window.__pairingScanner.release(ticket), credential);
     const confirm = sheet.locator("[data-join-confirm]");
     await confirm.getByText("加入 Mac server 的网络？", { exact: true }).waitFor();
-    assert.equal(await sheet.evaluate(el => el.offsetHeight), inviteHeight);
+    await retainedHeight(inviteHeight);
     assert.deepEqual(pairs, []);
     await confirm.getByRole("button", { name: "凭据已填入" }).click();
     assert.equal(await input.inputValue(), credential);
-    await sheet.locator("[data-join]").click();
+    await task.locator("[data-join]").click();
     await confirm.getByRole("alert").waitFor();
     assert.deepEqual(pairs.splice(0), [credential]);
-    await sheet.getByRole("button", { name: "返回", exact: true }).click();
+    await task.getByRole("button", { name: "返回", exact: true }).click();
     await page.locator("html[data-pairing-camera]").waitFor({ state: "attached" });
 
+    const beforePhoto=await calls();
+    const scansBefore=beforePhoto.filter(name=>name==='scan').length;
+    const cancelsBefore=beforePhoto.filter(name=>name==='cancel').length;
     let chooser = page.waitForEvent("filechooser");
     await camera.locator("[data-join-photos]").click();
     await chooser;
+    await camera.getByRole('status').waitFor();
     await camera.locator("[data-join-photo-file]").dispatchEvent("cancel");
-    await page.waitForFunction(() => window.__pairingScanner.calls.filter(call => call.name === "scan").length === 3);
+    await page.waitForFunction(previous => window.__pairingScanner.calls.filter(call => call.name === "scan").length === previous+1,scansBefore);
     chooser = page.waitForEvent("filechooser");
     await camera.locator("[data-join-photos]").click();
     await (await chooser).setFiles({ name: "pairing.png", mimeType: "image/png", buffer: photo });
     await confirm.getByText("加入 Mac server 的网络？", { exact: true }).waitFor();
     assert.deepEqual(pairs, []);
-    assert.equal((await calls()).filter(name => name === "cancel").length, 2);
+    assert.equal((await calls()).filter(name => name === "cancel").length, cancelsBefore+2);
     await outside();
 
     for (const scenario of ["denied", "prompt", "unavailable"]) {

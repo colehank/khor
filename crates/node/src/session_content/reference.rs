@@ -151,7 +151,18 @@ impl ContentReference {
                     native_id: self.native_id.clone(),
                 },
             )
-            .map(|source| source.map(ContentSource::Journal))
+            .and_then(|source| match source {
+                Some(source) => Ok(Some(ContentSource::Journal(source))),
+                None => journal::Source::find(
+                    &crate::observation_read::cache_root(root),
+                    journal::Identity {
+                        home: self.home,
+                        agent: self.agent.clone(),
+                        native_id: self.native_id.clone(),
+                    },
+                )
+                .map(|source| source.map(ContentSource::Observed)),
+            })
             .map_err(|_| Unavailable::Unreadable),
         }
     }
@@ -255,6 +266,11 @@ pub struct ReadBinding {
     /// native ID. Absence keeps pre-change bindings on legacy current/.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     journal_generation: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    observed_cache: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 impl ReadBinding {
     pub fn new(view: SessionId, reference: ContentReference) -> Result<Self, String> {
@@ -263,6 +279,7 @@ impl ReadBinding {
             view,
             reference,
             journal_generation: None,
+            observed_cache: false,
         };
         binding.validate()?;
         Ok(binding)
@@ -287,8 +304,14 @@ impl ReadBinding {
             return Err(super::Unavailable::RemoteNotConnected);
         }
         if self.reference.namespace == ObservationNamespace::Acp {
+            let cache_root = crate::observation_read::cache_root(root);
+            let source_root = if self.observed_cache {
+                cache_root.as_path()
+            } else {
+                root
+            };
             return super::journal::Source::find_generation(
-                root,
+                source_root,
                 super::journal::Identity {
                     home,
                     agent: self.reference.agent.clone(),
@@ -296,7 +319,15 @@ impl ReadBinding {
                 },
                 self.journal_generation.as_deref(),
             )
-            .map(|source| source.map(super::ContentSource::Journal))
+            .map(|source| {
+                source.map(|source| {
+                    if self.observed_cache {
+                        super::ContentSource::Observed(source)
+                    } else {
+                        super::ContentSource::Journal(source)
+                    }
+                })
+            })
             .map_err(|_| super::Unavailable::Unreadable);
         }
         self.reference.resolve(root, home)
@@ -323,6 +354,17 @@ impl ReadBinding {
         &self.view
     }
     pub fn source_id(&self) -> String {
+        if self.observed_cache {
+            let bytes = serde_json::to_vec(&(
+                3u8,
+                "observation",
+                &self.view,
+                &self.reference,
+                &self.journal_generation,
+            ))
+            .expect("validated observation identity serializes");
+            return format!("content:3:{}", blake3::hash(&bytes).to_hex());
+        }
         if let Some(generation) = &self.journal_generation {
             let bytes =
                 serde_json::to_vec(&(2u8, "content", &self.view, &self.reference, generation))
@@ -333,7 +375,21 @@ impl ReadBinding {
             .expect("validated content identity serializes");
         format!("content:1:{}", blake3::hash(&bytes).to_hex())
     }
+    pub fn refreshes_observation(&self) -> bool {
+        self.observed_cache
+    }
     pub fn validate(&self) -> Result<(), String> {
+        if self.observed_cache {
+            if self.version != 3 || self.reference.namespace != ObservationNamespace::Acp {
+                return Err("unsupported observation-cache binding".into());
+            }
+            if let Some(generation) = &self.journal_generation {
+                super::journal::validate_generation(generation)?;
+            }
+            identifier(&self.view.0)?;
+            self.reference.validate()?;
+            return encode(self).map(|_| ());
+        }
         match (self.version, self.journal_generation.as_deref()) {
             (VERSION, None) => {}
             (2, Some(generation)) if self.reference.namespace == ObservationNamespace::Acp => {
@@ -344,6 +400,17 @@ impl ReadBinding {
         identifier(&self.view.0)?;
         self.reference.validate()?;
         encode(self).map(|_| ())
+    }
+}
+
+impl ReadBinding {
+    pub(crate) fn with_observation_cache(mut self, observed: bool) -> Result<Self, String> {
+        self.observed_cache = observed;
+        if observed {
+            self.version = 3;
+        }
+        self.validate()?;
+        Ok(self)
     }
 }
 

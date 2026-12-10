@@ -26,6 +26,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -134,7 +135,7 @@ export function RemoveDialog({
         onOpenChange(o);
       }}
     >
-      <DialogContent data-remove-dialog>
+      <DialogContent data-remove-dialog purpose="confirmation">
         <DialogHeader>
           <DialogTitle>{gui.delete_named(name)}</DialogTitle>
         </DialogHeader>
@@ -144,17 +145,7 @@ export function RemoveDialog({
         {/* Not drawn where being wrong is permanent (file head). */}
         {kind !== "gone" && (
           <label className="flex items-center gap-2 text-callout text-muted-foreground">
-            <input
-              data-remove-never-ask
-              type="checkbox"
-              checked={never}
-              onChange={(e) => setNever(e.target.checked)}
-              // The finger floor on the box itself, so what lights up
-              // under a thumb is what is pressable (tokens.css
-              // `--touch`); the label beside it is part of the target
-              // because a `label` wrapping its own input already is.
-              className="size-4 min-h-touch min-w-touch"
-            />
+            <Checkbox data-remove-never-ask aria-label={gui.never_ask} checked={never} onCheckedChange={setNever}/>
             {gui.never_ask}
           </label>
         )}

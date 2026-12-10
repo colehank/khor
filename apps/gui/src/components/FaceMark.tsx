@@ -74,6 +74,8 @@ export type KindMark = {
  */
 export const SIZES = {
   row: { face: "size-list-face", on: "size-kind-mark", frame: "size-kind-mark", glyph: "size-kind-mark-glyph" },
+  // A path-field identity follows the shared mouse/touch field height.
+  field: { face: "size-(--glass-btn)", on: "size-kind-mark", frame: "size-kind-mark", glyph: "size-kind-mark-glyph" },
   head: { face: "size-head-ctl", on: "size-kind-mark", frame: "size-kind-mark", glyph: "size-kind-mark-glyph" },
   tab: { face: "size-tab-face", on: "size-kind-mark-tab", frame: "size-kind-mark-tab", glyph: "size-kind-mark-tab-glyph" },
   // The 我的 khor dial's seats (UX-26): a machine's 40 and this machine's

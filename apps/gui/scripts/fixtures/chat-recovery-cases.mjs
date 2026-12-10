@@ -44,6 +44,8 @@ export function installRecoveryTransport() {
     const admission = window.__attachmentLeases(cmd, args);
     if (admission.handled) return admission.value;
     if (cmd === 'chat_open') return true;
+    // This older host accepts the capability probe without enabling runtime input.
+    if (cmd === 'chat_control' && args.operation === 'input_capabilities') return null;
     if (cmd === 'chat_capture') return null;
     if (cmd === 'chat_wait' || cmd === 'chat_poll') return new Promise((resolve, reject) => wire.pending.push({resolve, reject, call, completed: false}));
     if (cmd === 'devices' || cmd === 'workspaces') return [];
@@ -59,7 +61,7 @@ export function installRecoveryTransport() {
       if (job) {job.stopped = true;if (!job.claimed) jobs.delete(args.requestKey);}
       return null;
     }
-    if (cmd === 'history_page') {
+    if (cmd === 'history_page' || cmd === 'history_turns') {
       const job = jobs.get(args.requestKey);
       if (!job || job.claimed || job.stopped || job.binding !== args.binding) throw new Error('invalid or reused read lease');
       job.claimed = true;
@@ -68,6 +70,11 @@ export function installRecoveryTransport() {
         if (!selected) throw new Error('unknown canonical source');
         const [source, offset] = args.cursor === null ? [args.binding, selected.length] : JSON.parse(args.cursor);
         if (source !== args.binding || !Number.isInteger(offset) || offset < 0 || offset > selected.length) throw new Error('invalid source cursor');
+        if (cmd === 'history_turns') {
+          // All fixture records are assistant chunks, so the frozen source has no user turns.
+          if (args.before !== null) throw new Error('empty turn directory has no earlier page');
+          return {state: 'ready', snapshot: cursor(source, offset), turns: [], older: null};
+        }
         const texts = args.newer ? selected.slice(offset) : selected.slice(0, offset);
         const start = args.newer ? offset : 0;
         const answer = {entries: texts.map((text, index) => entry(args.binding, start + index, text)), references: [], older: null,

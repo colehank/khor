@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { gui } from "@/gen/catalog";
 import { sizeWord } from "@/views/FilesPane";
 import type { FileHandoffControl } from "@/hooks/use-file-handoff";
@@ -10,8 +11,8 @@ export function FileHandoffAction({ handoff, preview = false }: Props & {preview
   const busy = handoff.progress.phase === "downloading" || handoff.progress.phase === "opening";
   return (
     <div className="flex flex-wrap items-center justify-center gap-in">
-    {preview && handoff.previewSupported && <Button data-file-native-preview className="min-h-touch min-w-touch" disabled={busy} onClick={handoff.preview}>{gui.file_face_preview}</Button>}
-    {handoff.supported && <Button data-file-open-other className="min-h-touch min-w-touch" disabled={busy} onClick={handoff.open}>
+    {preview && handoff.previewSupported && <Button data-file-native-preview disabled={busy} onClick={handoff.preview}>{gui.file_face_preview}</Button>}
+    {handoff.supported && <Button data-file-open-other disabled={busy} onClick={handoff.open}>
       {gui.file_open_other}
     </Button>}
     </div>
@@ -34,20 +35,18 @@ export function FileHandoffStatus({ handoff }: Props) {
               <span className="whitespace-nowrap tabular-nums text-muted-foreground">
                 {sizeWord(p.moved)}{p.total > 0 ? ` / ${sizeWord(p.total)}` : ""}
               </span>
-              <Button size="sm" className="min-h-touch" onClick={handoff.cancel}>{gui.delete_keep}</Button>
+              <Button size="sm" onClick={handoff.cancel}>{gui.delete_keep}</Button>
             </>
           )}
           {p.phase === "error" && (
             <>
-              <Button size="sm" className="min-h-touch" onClick={handoff.retry}>{gui.region_retry}</Button>
-              <Button size="sm" className="min-h-touch" onClick={handoff.cancel}>{gui.delete_keep}</Button>
+              <Button size="sm" onClick={handoff.retry}>{gui.region_retry}</Button>
+              <Button size="sm" onClick={handoff.cancel}>{gui.delete_keep}</Button>
             </>
           )}
         </div>
         {p.phase === "downloading" && p.total > 0 && (
-          <div role="progressbar" aria-label={gui.file_open_preparing} aria-valuenow={p.moved} aria-valuemin={0} aria-valuemax={p.total} className="h-progress-h overflow-hidden rounded-full bg-fill">
-            <div className="h-full bg-foreground" style={{ width: `${Math.min(100, p.moved / p.total * 100)}%` }} />
-          </div>
+          <Progress aria-label={gui.file_open_preparing} value={p.moved} max={p.total}/>
         )}
       </div>
     </div>

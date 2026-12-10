@@ -1,55 +1,38 @@
-import type {ComponentType, ReactNode} from "react";
-import {IconAppearance, IconChevronRight, IconFiles, IconInfo, IconNetwork, IconPulse, IconSessions, IconShield, IconStore} from "@/components/icons";
-import {NarrowHead,SideSeat} from "@/components/SideHead";
-import type {MorePage} from "@/lib/more-navigation";
-import {walkList} from "@/lib/shortcuts";
-import {cn} from "@/lib/utils";
-import {menu} from "@/gen/catalog";
-import {moreName} from "./MorePage";
+import type {ComponentType} from 'react';
+import {SidebarContent,SidebarGroup,SidebarGroupContent,SidebarMenu,SidebarMenuButton,SidebarMenuItem} from 'glisse';
+import {IconAppearance,IconChevronRight,IconFiles,IconInfo,IconNetwork,IconPulse,IconSessions,IconShield,IconStore} from '@/components/icons';
+import type {MorePage} from '@/lib/more-navigation';
+import {moreName} from './MorePage';
+import {SideSeat} from '@/components/SideHead';
+import {ScrollArea} from '@/components/ScrollArea';
+import {menu} from '@/gen/catalog';
+import {walkList} from '@/lib/shortcuts';
+import {cn} from '@/lib/utils';
 
-type NavigationPage = Exclude<MorePage,"me"|"terminal">;
-const glyphs:Record<NavigationPage,ComponentType<{className?:string}>> = {
-  appearance:IconAppearance,session:IconSessions,workspace:IconFiles,
-  connection:IconNetwork,security:IconShield,about:IconInfo,
-  store:IconStore,doctor:IconPulse,
+type NavigationPage=Exclude<MorePage,'me'|'terminal'>;
+const glyphs:Record<NavigationPage,ComponentType<{className?:string}>>={
+ appearance:IconAppearance,session:IconSessions,workspace:IconFiles,connection:IconNetwork,
+ security:IconShield,about:IconInfo,store:IconStore,doctor:IconPulse,
 };
-const groups = [["session","workspace","appearance"],["connection","security","store","doctor"],["about"]] as const;
+const groups=[['session','workspace','appearance'],['connection','security','store','doctor'],['about']] as const;
 
-/** The same grouped navigation stays beside every More page. */
-export function MoreNavigation({page,narrow,onPage}: {
-  page:MorePage|null;narrow:boolean;
-  onPage:(page:MorePage)=>void;
-}) {
-  const selected = narrow ? null : page === "terminal" ? "session" : page;
-  const tabStop = selected ?? groups[0][0];
-  const row = (key:NavigationPage) => {
-    const Glyph = glyphs[key];
-    return <button key={key} type="button" data-setting-row="nav" data-more-open={key}
-      data-on={selected === key}
-      aria-current={selected === key ? "page" : undefined} tabIndex={tabStop === key ? 0 : -1}
-      onClick={()=>onPage(key)}
-      className={cn("flex min-h-touch min-w-0 items-center gap-in text-start focus-visible:-outline-offset-2",
-        narrow ? "px-row text-body" : "mx-in rounded-md px-3 text-headline",
-        selected === key ? "bg-fill-strong" : "hover:bg-fill")}
-    >
-      <span data-more-glyph={key} className="flex w-nav-glyph flex-none items-center justify-center text-rail-ink [&>svg]:size-nav-glyph">
-        <Glyph/>
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col py-1">
-        <span className="truncate">{moreName(key)}</span>
-      </span>
-      {narrow && <IconChevronRight className="size-affordance flex-none text-tertiary"/>}
-    </button>;
-  };
-  const group = (children:ReactNode) => <div data-more-card data-settings-card={narrow ? "" : undefined}
-    className={cn("flex min-w-0 flex-col",narrow ? "mx-page" : "gap-px")}>{children}</div>;
-  return <nav data-more-list aria-label={menu.settings}
-    onKeyDown={event=>walkList(event,"[data-more-open]")}
-    className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto bg-side py-1",narrow && "pb-[var(--nav-room)]")}>
-    {narrow ? <NarrowHead>{()=><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1>}</NarrowHead>
-      : <SideSeat><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat>}
-    <div data-settings-navigation className="flex min-w-0 flex-col gap-group pb-pane">
-      {groups.map((items,index)=><section key={index} data-more-group={index}>{group(items.map(row))}</section>)}
-    </div>
-  </nav>;
+/** Categories belong to the Sidebar; the active page owns its Toolbar. */
+export function MoreNavigation({page,narrow,onPage}:{page:MorePage;narrow:boolean;onPage:(page:MorePage)=>void}){
+ const selected=narrow?null:page==='terminal'?'session':page;
+ const content=<div data-settings-navigation data-settings-narrow={narrow||undefined} className={cn("flex min-w-0 flex-col gap-group",narrow&&"mx-auto w-full max-w-[calc(var(--measure)+2*var(--page-inset))] px-page pt-in pb-[var(--nav-room)]")}>
+  {groups.map((items,index)=><SidebarGroup key={index} data-more-group={index} className={narrow?"p-0":undefined}>
+   <SidebarGroupContent><SidebarMenu data-more-card data-settings-card={narrow?"":undefined} className={narrow?"gap-0":undefined}>{items.map(key=>{
+    const Glyph=glyphs[key];
+    return <SidebarMenuItem key={key} data-setting-row={narrow?"nav":undefined}><SidebarMenuButton value={key} data-more-open={key}
+      className={narrow?"w-full rounded-none px-row":undefined}
+      data-on={selected===key} isActive={selected===key} size={narrow?'lg':'default'} onClick={()=>onPage(key)}>
+     <span data-more-glyph={key}><Glyph/></span><span className="min-w-0 flex-1 truncate">{moreName(key)}</span>
+     {narrow&&<IconChevronRight/>}
+    </SidebarMenuButton></SidebarMenuItem>;
+   })}</SidebarMenu></SidebarGroupContent>
+  </SidebarGroup>)}
+  </div>;
+ return narrow?<ScrollArea data-more-list data-settings-categories-scroll bar="var(--band-h)" className="min-h-0 flex-1"
+   onKeyDown={event=>walkList(event,'[data-more-open]')}>{content}</ScrollArea>
+  :<><SideSeat><h1 data-list-title className="min-w-0 flex-1 truncate text-title-lg">{menu.settings}</h1></SideSeat><SidebarContent data-more-list className="min-h-0">{content}</SidebarContent></>;
 }

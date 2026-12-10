@@ -1,5 +1,8 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import {useComposeLayout} from '@/hooks/use-compose-layout';
 import {useComposeNavigation} from '@/components/SessionBar';
+import {GlassSurface} from "@/components/GlassSurface";
+import {ConversationGlass, useConversationGlass} from '@/components/ConversationGlass';
 /**
  * **The conversation's input: one glass capsule** (the redesign,
  * 2026-10-02, the owner after Gemini's: 「gui 的 session 会话, 输入栏现在
@@ -17,24 +20,15 @@ import {useComposeNavigation} from '@/components/SessionBar';
  * Agent conversations use two rows: the writing or confirmation
  * surface, then the controls. Machine notes keep the inline variant.
  */
-import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
+
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { IconChevronRight, IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
+import { IconChevronUp, IconPermission, IconPlus } from "@/components/icons";
 import { arc, ARC0, SPAN } from "@/components/Face";
-import { Switch } from "@/components/settings/Switch";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {ActionMenu,type ActionMenuEntry} from '@/components/ui/action-menu';
 import { gui } from "@/gen/catalog";
 // `82K`, `1.2M`: a token count a person reads at a glance (K / M / B, UX-50).
 import { tokensShort as compact } from "@/lib/tokens";
@@ -44,10 +38,7 @@ import { gaugeColor } from "@/lib/vitals";
 /** Our glass menu (`FloatNav`'s 更多, the page field's machines). */
 /** Our glass menu, as a popover wears it (the who panel): the one menu's
     material and geometry (`ui/dropdown-menu`). */
-const MENU = "glass rounded-menu border-0 bg-glass-menu p-menu-inset text-foreground shadow-[var(--glass-in),var(--glass-shadow)]";
-/** A button standing inside the capsule: one control's height less the
-    rim's 6 above and below. */
-const SEAT = "grid size-composer-item flex-none place-items-center rounded-full [&_svg]:size-ctl-glyph";
+const MENU = "rounded-menu p-menu-inset text-foreground";
 
 /** What the text keeps while typing before the who seat gives way. */
 const TEXT_FLOOR_SEAT = 120;
@@ -70,6 +61,7 @@ export function Composer({
   attachments,
   attachmentPreview,
   confirmation,
+  inputDuringConfirmation = false,
   floating,
 }: {
   lead?: ReactNode;
@@ -80,9 +72,12 @@ export function Composer({
   attachments?: ReactNode;
   attachmentPreview?: ReactNode;
   confirmation?: ReactNode;
+  inputDuringConfirmation?: boolean;
   floating?: ReactNode;
 }) {
   const cap = useRef<HTMLDivElement>(null);
+  const glass = useConversationGlass();
+  const Surface = glass ? ConversationGlass : GlassSurface;
   const composeNavigation=useComposeNavigation();
   useComposeLayout(cap,composeNavigation,stacked);
   const [seatGone, setSeatGone] = useState(false);
@@ -98,7 +93,7 @@ export function Composer({
     if (seat && seat.offsetWidth > 0) seatW.current = seat.offsetWidth;
     // Controls that take space beside the text.
     const others = [...el.children].filter(
-      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && k.offsetWidth > 0,
+      (k): k is HTMLElement => k instanceof HTMLElement && !k.matches("[data-composer-text], [data-scroll-return], [data-composer-attachment-preview], [data-composer-attachment-details]") && !['absolute','fixed'].includes(getComputedStyle(k).position) && k.offsetWidth > 0,
     );
     const free = inner - others.reduce((n, k) => n + k.offsetWidth + gap, 0);
     // With the seat back in, what the text would keep.
@@ -116,23 +111,24 @@ export function Composer({
     return () => ro.disconnect();
   }, [stacked]);
   return (
-    <div
+    <Surface
       ref={cap}
       data-chat-box
+      data-session-glass={glass||undefined}
       data-lab-compose-input={composeNavigation||undefined}
       data-seat-gone={seatGone || undefined}
       data-chat-compose-stacked={stacked || undefined}
-      className={cn("glass relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
+      className={cn("relative flex min-h-composer min-w-0 flex-1 gap-1 rounded-composer p-1.5 data-[seat-gone]:[&_[data-composer-seat]]:hidden",
         stacked ? "flex-col items-stretch" : "items-end")}
     >
-      {!confirmation && attachmentPreview}
+      {(!confirmation || inputDuringConfirmation) && attachmentPreview}
       {stacked ? <>
-        <div className={confirmation ? "hidden" : "flex min-w-0 flex-col gap-xxs"}>
+        {confirmation && <ScrollArea data-chat-turn-progress="confirmation"
+          viewportClassName="overscroll-contain px-in" className="min-h-0 max-h-[min(40dvh,var(--chat-box))]">{confirmation}</ScrollArea>}
+        <div className={confirmation && !inputDuringConfirmation ? "hidden" : "flex min-w-0 flex-col gap-xxs"}>
           {attachments}
           {children}
         </div>
-        {confirmation && <div data-chat-turn-progress="confirmation"
-          className="max-h-[min(40dvh,var(--chat-box))] overflow-y-auto overscroll-contain px-in">{confirmation}</div>}
         <div data-composer-actions className="flex min-w-0 items-center gap-xxs">
           {lead}
           <span className="min-w-0 flex-1"/>
@@ -140,13 +136,13 @@ export function Composer({
         </div>
       </> : <>{lead}{children}{trail}</>}
       {floating}
-    </div>
+    </Surface>
   );
 }
 
 /** The text starts at the controls' height and scrolls once it reaches its cap. */
 export const COMPOSER_TEXT =
-  "min-h-composer-item min-w-0 resize-none self-center border-0 bg-transparent px-1 py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
+  "min-h-composer-item min-w-0 resize-none self-center border-0 bg-transparent px-in py-[calc((var(--composer-item)-1lh)/2)] outline-none shadow-none placeholder:text-muted-foreground focus-visible:ring-0";
 
 /** **A glyph-only seat names itself** (W-V7): its word as a tooltip,
     wrapped around whatever trigger it already is. */
@@ -160,18 +156,18 @@ export function Tip({ label, children }: { label: string; children: ReactNode })
 }
 
 /** ＋ as a plain glyph button (the menu or the picker hangs off it). */
-export function PlusSeat(props: React.ComponentProps<"button">) {
+export function PlusSeat({expanded=false,...props}: React.ComponentProps<"button">&{expanded?:boolean}) {
   return (
-    <button
+    <Button
       type="button"
       data-slot="button"
       aria-label={gui.chat_add}
       {...props}
       data-glass-hit
-      className={cn(SEAT, "text-foreground data-[state=open]:glass-sel aria-busy:animate-pulse motion-reduce:aria-busy:animate-none", props.className)}
-    >
-      <IconPlus />
-    </button>
+      variant="ghost" size="auto" data-composer-action
+      icon={<IconPlus className={cn('transition-transform',expanded&&'rotate-45')}/>}
+      className={cn("composer-icon-action flex-none text-foreground", props.className)}
+    />
   );
 }
 
@@ -191,7 +187,7 @@ export function SendSeat({
   keepFocus?: boolean;
 }) {
   return (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-chat-send
@@ -199,11 +195,12 @@ export function SendSeat({
       disabled={disabled}
       onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
       onClick={onSend}
-      aria-busy={busy||undefined}
-      className={cn(SEAT, disabled?"bg-fill text-muted-foreground":"bg-brand-strong text-on-brand", "aria-busy:animate-pulse motion-reduce:aria-busy:animate-none")}
-    >
-      <IconChevronUp />
-    </button>
+      loading={busy}
+      variant="primary"
+      size="auto" data-composer-action
+      icon={<IconChevronUp />}
+      className="composer-icon-action flex-none"
+    />
   );
 }
 
@@ -212,16 +209,16 @@ export function SendSeat({
     reader's). */
 export function StopSeat({ onStop, tip }: { onStop: () => void; tip: boolean }) {
   const button = (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-chat-stop
       aria-label={gui.chat_stop}
       onClick={onStop}
-      className={cn(SEAT, "bg-fill-strong text-foreground")}
-    >
-      <span aria-hidden className="size-[calc(var(--composer-item)/3)] rounded-(--stop-corner) bg-current" />
-    </button>
+      size="auto" variant="secondary" data-composer-action
+      icon={<span aria-hidden className="size-[calc(var(--composer-item)/3)] rounded-(--stop-corner) bg-current" />}
+      className="composer-icon-action flex-none"
+    />
   );
   return tip ? (
     <Tooltip>
@@ -280,37 +277,30 @@ export function ModeSeat({current,word,currentNote,choices,onPick,disabled=false
   onPick?: (id: string) => void;
   disabled?: boolean;
 }) {
-  const ink = permissionSymbol(current) === "full" ? "text-destructive" : "text-muted-foreground";
-  const label = <PermissionLabel mode={current} compact>{word}</PermissionLabel>;
-  const triggerClass = cn("composer-inline-trigger flex min-w-0 items-center text-callout", ink);
+  const quiet=useConversationGlass();
+  const triggerClass = "composer-inline-trigger min-w-0";
+  const triggerIcon = <IconPermission symbol={permissionSymbol(current)}/>;
+  const tint = !quiet && permissionSymbol(current) === "full" ? "var(--destructive)" : undefined;
   const accessibleName = gui.chat_access_current(word);
   if (!choices?.some(choice=>!choice.fixed) || !onPick) {
     if (currentNote) return (
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass}>{label}</button>
+          <Button variant="ghost" data-chat-mode data-mode-id={current} aria-label={accessibleName} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>
         </PopoverTrigger>
         <PopoverContent align="start" side="top" aria-label={word} className="text-callout">{currentNote}</PopoverContent>
       </Popover>
     );
-    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-callout", ink)}>{label}</span>;
+    return <span data-chat-mode data-mode-id={current} className={cn("flex min-w-0 items-center px-in text-body",!quiet&&permissionSymbol(current)==='full'?'text-destructive':'text-muted-foreground')}><PermissionLabel mode={current} compact>{word}</PermissionLabel></span>;
   }
   const visibleChoices = choices.some(choice=>choice.id===current) ? choices : [{id:current,name:word,note:currentNote??null,fixed:true}, ...choices];
-  return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <button type="button" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName}
-        disabled={disabled} className={triggerClass}>{label}</button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent side="top" align="start" sideOffset={8} data-chat-mode-list className="w-(--mode-menu-w)">
-      <DropdownMenuRadioGroup aria-label="执行权限" value={current} onValueChange={id=>{if(!disabled && id!==current)onPick(id);}}>
-        {visibleChoices.map(choice=><DropdownMenuRadioItem key={choice.id} value={choice.id} disabled={disabled || choice.fixed}
-          indicator="check" aria-label={choice.name} aria-description={choice.note ?? undefined} data-mode-option={choice.id} data-full-access={permissionSymbol(choice.id)==='full'||undefined} data-mode-fixed={choice.fixed || undefined}
-          data-on={choice.id===current || undefined} className="composer-lab-choice">
-          <PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>
-        </DropdownMenuRadioItem>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  return <ActionMenu label={accessibleName} presentation="selection" side="top" align="start" width="var(--menu-wide)"
+    trigger={<Button variant="ghost" data-chat-mode-menu data-mode-id={current} aria-label={accessibleName} disabled={disabled} className={triggerClass} icon={triggerIcon} tint={tint}>{word}</Button>}
+    contentProps={{'data-chat-mode-list':true}}
+    items={visibleChoices.map(choice=>({label:<PermissionLabel mode={choice.id} note={choice.note}>{choice.name}</PermissionLabel>,disabled:disabled||choice.fixed,
+      checked:choice.id===current,role:'menuitemradio',description:choice.note??undefined,className:choice.note?'composer-lab-choice':undefined,
+      mark:{'data-mode-option':choice.id,'data-full-access':permissionSymbol(choice.id)==='full'||undefined,'data-mode-fixed':choice.fixed||undefined,'data-on':choice.id===current||undefined},
+      onSelect:()=>{if(!disabled&&choice.id!==current)onPick(choice.id);}}))}/>;
 }
 
 /** One of the agent's own settings, as the ＋ menu draws it. */
@@ -353,86 +343,19 @@ export function AddSeat({
         <PlusSeat data-chat-add onClick={onAttach} />
       </Tip>
     );
-  return (
-    <DropdownMenu>
-      <Tip label={gui.chat_add}>
-        <DropdownMenuTrigger asChild>
-          <PlusSeat data-chat-add />
-        </DropdownMenuTrigger>
-      </Tip>
-      <DropdownMenuContent
-        side="top"
-        align="start"
-        alignOffset={-6}
-        sideOffset={16}
-        data-chat-add-menu
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        className="min-w-nav-menu"
-      >
-        {onAttach && (
-          <DropdownMenuItem data-chat-attach onSelect={onAttach}>
-            {gui.chat_attach}
-          </DropdownMenuItem>
-        )}
-        {onAttachMachine && (
-          <DropdownMenuItem data-chat-attach-machine onSelect={onAttachMachine.pick}>
-            {onAttachMachine.label}
-          </DropdownMenuItem>
-        )}
-        {(onAttach || onAttachMachine) && options.length > 0 && <DropdownMenuSeparator />}
-        {options.map((o) =>
-          o.kind === "switch" ? (
-            <DropdownMenuItem
-              key={o.id}
-              title={o.note ?? undefined}
-              // The row is the switch's label: pressing anywhere on it
-              // toggles, and the menu stays open on the answer.
-              onSelect={(e) => {
-                e.preventDefault();
-                o.onToggle();
-              }}
-              className="justify-between"
-            >
-              <span>{o.name}</span>
-              <Switch on={o.on} label={o.name} onToggle={o.onToggle} mark={{ "data-chat-option": o.id }} className="-my-3" />
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuPrimitive.Sub key={o.id}>
-              <DropdownMenuPrimitive.SubTrigger
-                data-chat-option={o.id}
-                data-value={o.current}
-                title={o.note ?? undefined}
-                className="relative flex min-h-menu-item cursor-default items-center gap-row rounded-menu-item px-row text-body outline-hidden select-none data-[highlighted]:glass-sel data-[state=open]:glass-sel"
-              >
-                <span className="min-w-0 flex-1">{o.name}</span>
-                <span className="text-muted-foreground">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
-                <IconChevronRight className="size-affordance text-muted-foreground" />
-              </DropdownMenuPrimitive.SubTrigger>
-              <DropdownMenuPrimitive.Portal>
-                <DropdownMenuPrimitive.SubContent sideOffset={8} className={cn(MENU, "z-50 min-w-nav-menu")}>
-                  {o.values.map((v, i) => (
-                    <div key={v.value}>
-                      {v.heading && v.heading !== o.values[i - 1]?.heading && (
-                        <DropdownMenuLabel className="px-row text-caption text-muted-foreground">{v.heading}</DropdownMenuLabel>
-                      )}
-                      <DropdownMenuItem
-                        data-option-value={v.value}
-                        title={v.note ?? undefined}
-                        onSelect={() => o.onPick(v.value)}
-                        className={cn(v.value === o.current && "glass-sel")}
-                      >
-                        {v.name}
-                      </DropdownMenuItem>
-                    </div>
-                  ))}
-                </DropdownMenuPrimitive.SubContent>
-              </DropdownMenuPrimitive.Portal>
-            </DropdownMenuPrimitive.Sub>
-          ),
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const entries:ActionMenuEntry[]=[
+    ...(onAttach?[{label:gui.chat_attach,mark:{'data-chat-attach':true},onSelect:onAttach}]:[]),
+    ...(onAttachMachine?[{label:onAttachMachine.label,mark:{'data-chat-attach-machine':true},onSelect:onAttachMachine.pick}]:[]),
+    ...((onAttach||onAttachMachine)&&options.length?['separator' as const]:[]),
+    ...options.map((option):ActionMenuEntry=>option.kind==='switch'
+      ?{label:option.name,title:option.note??undefined,checked:option.on,role:'menuitemcheckbox',keepOpen:true,mark:{'data-chat-option':option.id},onSelect:option.onToggle}
+      :{label:<><span className="min-w-0 flex-1">{option.name}</span><span className="text-muted-foreground">{option.values.find(v=>v.value===option.current)?.name??option.current}</span></>,title:option.note??undefined,mark:{'data-chat-option':option.id,'data-value':option.current},
+        items:option.values.flatMap((value,index):ActionMenuEntry[]=>[
+          ...(value.heading&&value.heading!==option.values[index-1]?.heading?[{label:value.heading,heading:true}]:[]),
+          {label:value.name,title:value.note??undefined,checked:value.value===option.current,role:'menuitemradio',mark:{'data-option-value':value.value},onSelect:()=>option.onPick(value.value)},
+        ])}),
+  ];
+  return <ActionMenu trigger={<PlusSeat data-chat-add title={gui.chat_add}/>} label={gui.chat_add} side="top" align="start" contentProps={{'data-chat-add-menu':true}} onCloseAutoFocus={event=>event.preventDefault()} items={entries}/>;
 }
 
 /** Who is answering: the agent's mark and name, the model it runs on,
@@ -535,7 +458,7 @@ export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
   const pct = who.usage ? Math.round((who.usage.used / who.usage.size) * 100) : null;
   const rows = whoRows(who);
   const seat = (
-    <button
+    <Button
       type="button"
       data-slot="button"
       data-composer-seat
@@ -545,12 +468,10 @@ export function WhoSeat({ who, tip }: { who: Who; tip: boolean }) {
       data-usage-used={who.usage?.used}
       data-usage-size={who.usage?.size}
       aria-label={pct === null ? gui.chat_who : `${gui.chat_who}: ${gui.chat_context(String(pct))}`}
-      className={cn(
-        "grid size-composer-item flex-none place-items-center rounded-full text-muted-foreground data-[state=open]:glass-sel",
-      )}
-    >
-      {pct === null ? <who.Mark className="size-[calc(var(--composer-item)*0.55)]" /> : <CtxDial pct={pct} />}
-    </button>
+      size="auto" variant="ghost" data-composer-action
+      icon={pct === null ? <who.Mark /> : <CtxDial pct={pct} />}
+      className="composer-icon-action flex-none text-muted-foreground"
+    />
   );
   return (
     <Popover open={open} onOpenChange={setOpen}>

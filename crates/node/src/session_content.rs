@@ -10,6 +10,8 @@ use std::{
 #[path = "session_content/reference.rs"]
 mod reference;
 pub use reference::{ContentLocator, ContentReference, ReadBinding};
+mod configuration;
+pub use configuration::read_bound_configuration;
 #[path = "session_content/remote.rs"]
 pub mod remote;
 #[path = "session_content/requests.rs"]
@@ -17,8 +19,13 @@ pub(crate) mod requests;
 
 #[path = "session_content/journal.rs"]
 pub(crate) mod journal;
+pub(crate) mod message_store;
+#[cfg(test)]
+#[path = "session_content/message_wire_tests.rs"]
+mod message_wire_tests;
 #[path = "session_content/observations.rs"]
 mod observations;
+pub mod turn_directory;
 pub use observations::refuse_control;
 pub(crate) use observations::{ListedCandidate, Observation, ObservationKind};
 
@@ -143,7 +150,7 @@ impl Provider {
     }
 }
 const METADATA_BYTES: u64 = 16 * 1024;
-fn read_metadata(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_metadata(path: &Path) -> Result<Option<Vec<u8>>, String> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -192,7 +199,7 @@ pub(crate) struct ObservationBinding {
     provider: Provider,
     native_id: String,
 }
-fn write_metadata(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_metadata(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() as u64 > METADATA_BYTES {
         return Err("observation metadata exceeds its byte budget".into());
     }
@@ -403,12 +410,13 @@ impl NativeTranscript {
 pub(crate) enum ContentSource {
     Native(NativeTranscript),
     Journal(journal::Source),
+    Observed(journal::Source),
 }
 impl ContentSource {
     pub(crate) fn journal_generation(&self) -> Option<&str> {
         match self {
             Self::Native(_) => None,
-            Self::Journal(source) => source.generation(),
+            Self::Journal(source) | Self::Observed(source) => source.generation(),
         }
     }
     pub fn observation_identity(&self) -> (khor_core::ObservationNamespace, &str, &str) {
@@ -422,7 +430,7 @@ impl ContentSource {
                 };
                 (khor_core::ObservationNamespace::Native, agent, native)
             }
-            Self::Journal(source) => {
+            Self::Journal(source) | Self::Observed(source) => {
                 let identity = source.identity();
                 (
                     khor_core::ObservationNamespace::Acp,
@@ -436,11 +444,23 @@ impl ContentSource {
         match self {
             Self::Native(source) => source.source_id(home, id),
             Self::Journal(source) => source.source_id(id),
+            Self::Observed(source) => {
+                blake3::hash(format!("observed:{}", source.source_id(id)).as_bytes())
+                    .to_hex()
+                    .to_string()
+            }
         }
     }
     pub fn availability(&self) -> Availability {
         match self {
             Self::Native(source) => source.availability(),
+            Self::Observed(source) => match source.open() {
+                Ok(_) => Availability::Available {
+                    following: true,
+                    capture: None,
+                },
+                Err(_) => Availability::Unavailable(Unavailable::Unreadable),
+            },
             Self::Journal(source) => match source.open() {
                 Ok(_) => Availability::Available {
                     following: source.following(),
@@ -457,7 +477,9 @@ impl ContentSource {
                 let parse = source.provider.content_parser();
                 Ok((file, parse))
             }
-            Self::Journal(source) => Ok((source.open()?, journal::parse_record)),
+            Self::Journal(source) | Self::Observed(source) => {
+                Ok((source.open()?, journal::parse_record))
+            }
         }
     }
 }

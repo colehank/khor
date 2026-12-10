@@ -9,10 +9,7 @@ import { GlassItem } from "@/components/Glass";
 import { PreviewZoom } from "@/components/PreviewZoom";
 import { RegionState } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {ActionMenu} from '@/components/ui/action-menu';
 import { Input } from "@/components/ui/input";
 import { OfficeAnnotations, OfficeComments, OfficeThumbnails } from "@/components/office/OfficePanels";
 import { WordReview } from "@/components/office/WordReview";
@@ -52,7 +49,7 @@ async function documentBytes(source: string | File): Promise<ArrayBuffer> {
 type Lock = "encrypted" | "invalid-password" | "unsupported-encryption";
 function OfficeTool({ className, ...props }: ComponentProps<typeof Button>) {
   return <Button variant="ghost" size="sm" type="button" title={props["aria-label"]} {...props}
-    className={cn("min-h-(--hit) min-w-(--hit) shrink-0 gap-in aria-pressed:bg-fill-strong aria-pressed:text-foreground [&_svg]:size-affordance", className)}/>;
+    className={cn("shrink-0 gap-in", className)}/>;
 }
 
 function OfficeGlassTool({ className, ...props }: ComponentProps<"button">) {
@@ -302,9 +299,9 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
           {query.trim() && <span data-office-find-count role="status" className="text-caption tabular-nums text-muted-foreground">
             {matches === null ? gui.office_searching : matches.total ? (matches.index + 1) + " / " + matches.total : gui.no_matches}
           </span>}
-          <Button size="icon" variant="ghost" aria-label={gui.match_prev} disabled={!matches?.total} onClick={() => nextMatch(-1)}><IconBack/></Button>
-          <Button size="icon" variant="ghost" aria-label={gui.match_next} disabled={!matches?.total} onClick={() => nextMatch(1)}><IconForward/></Button>
-          <Button size="icon" variant="ghost" aria-label={gui.close} onClick={closeFind}><IconClose/></Button>
+          <Button size="icon" variant="ghost" aria-label={gui.match_prev} disabled={!matches?.total} onClick={() => nextMatch(-1)} icon={<IconBack/>} />
+          <Button size="icon" variant="ghost" aria-label={gui.match_next} disabled={!matches?.total} onClick={() => nextMatch(1)} icon={<IconForward/>} />
+          <Button size="icon" variant="ghost" aria-label={gui.close} onClick={closeFind} icon={<IconClose/>} />
         </div>
       </div>;
   const tools = reader && <div className={cn("items-center", toolbarSeat ? "hidden @lg/reading:flex" : "flex gap-xxs")}>
@@ -326,18 +323,11 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
       <div data-office-toolbar role="toolbar" aria-label={gui.file_actions} className="flex items-center">
         {tools}
         <div className="@lg/reading:hidden">
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <OfficeGlassTool data-office-compact-tools aria-label={gui.file_actions}><IconFilter/></OfficeGlassTool>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (finding) event.preventDefault(); }}>
-              <DropdownMenuItem data-office-compact-find onSelect={() => setFinding(true)}><IconSearch/>{gui.search_file}</DropdownMenuItem>
-              <DropdownMenuSeparator/>
-              {documentTools.map(({key, text, on, toggle}) =>
-                <DropdownMenuCheckboxItem key={key} checked={on} onCheckedChange={toggle}>{text}</DropdownMenuCheckboxItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ActionMenu label={gui.file_actions} trigger={<OfficeGlassTool data-office-compact-tools aria-label={gui.file_actions}><IconFilter/></OfficeGlassTool>}
+            onCloseAutoFocus={event=>{if(finding)event.preventDefault();}}
+            items={[{label:gui.search_file,icon:<IconSearch/>,mark:{'data-office-compact-find':true},onSelect:()=>setFinding(true)},'separator',
+              ...documentTools.map(({text,on,toggle})=>({label:text,checked:on,role:'menuitemcheckbox' as const,onSelect:toggle}))]}/>
+
         </div>
       </div>,
       toolbarSeat,
@@ -348,7 +338,7 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
     {toolbarSeat && reader && finding && (locationSeat ? createPortal(
       <div data-content-reader-find className="flex min-w-0 flex-1">{findBar}</div>, locationSeat,
     ) : <div data-workspace-reader-find
-      className="absolute end-in top-in z-20 flex h-glass-btn w-(--dialog-w) max-w-[calc(100%-var(--gap-row))] items-center rounded-full border bg-popover shadow-(--shadow-float)">
+      className="absolute end-in top-in z-20 flex h-glass-btn w-(--dialog-w) max-w-[calc(100%-var(--gap-row))] items-center">
       {findBar}
     </div>)}
     <div className="flex min-h-0 flex-1 flex-col">
@@ -413,19 +403,15 @@ export function OfficePreview({ format, source, onFallback, toolbarSeat }: {
       </div>, anchor.surface,
     )}
     {format === "pptx" && reader && page && pages && <div className="flex flex-none items-center justify-center gap-in border-t px-3 text-callout">
-      <Button size="icon" variant="ghost" className="min-h-touch min-w-touch" aria-label={gui.page_back} disabled={page.index <= 0}
-        onClick={() => run(() => pages.go(page.index - 1))}>
-        <IconBack className="size-affordance"/>
-      </Button>
+      <Button size="icon" variant="ghost" aria-label={gui.page_back} disabled={page.index <= 0}
+        onClick={() => run(() => pages.go(page.index - 1))} icon={<IconBack />} />
       <span aria-live="polite" className="tabular-nums">{page.index + 1} / {page.count}</span>
-      <Button size="icon" variant="ghost" className="min-h-touch min-w-touch" aria-label={gui.page_forward} disabled={page.index + 1 >= page.count}
-        onClick={() => run(() => pages.go(page.index + 1))}>
-        <IconForward className="size-affordance"/>
-      </Button>
+      <Button size="icon" variant="ghost" aria-label={gui.page_forward} disabled={page.index + 1 >= page.count}
+        onClick={() => run(() => pages.go(page.index + 1))} icon={<IconForward />} />
     </div>}
     {notice && <div role="status" className="flex flex-none items-center justify-between gap-in border-t px-row text-callout text-muted-foreground">
       <span>{notice}</span>
-      <Button size="icon" variant="ghost" aria-label={gui.close} onClick={() => setNotice(null)}><IconClose/></Button>
+      <Button size="icon" variant="ghost" aria-label={gui.close} onClick={() => setNotice(null)} icon={<IconClose/>} />
     </div>}
   </div>;
 }

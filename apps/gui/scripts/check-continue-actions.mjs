@@ -21,6 +21,7 @@ const repo = (...parts) => readFileSync(join(here, "..", "..", "..", ...parts), 
 
 const list = read("src", "views", "SessionsList.tsx");
 const detail = read("src", "views", "DetailPane.tsx");
+const chat = read("src", "views", "ChatView.tsx");
 const driver = repo("crates", "node", "src", "agent_driver.rs");
 const zh = repo("crates", "catalog", "zh.toml");
 const en = repo("crates", "catalog", "en.toml");
@@ -52,21 +53,24 @@ assert.ok(
   "no vendor is named in the gate any more — that was the bug",
 );
 
-// ── 2. A read-only record says who holds it, where it is read ─────────
+// ── 2. Ownership remains visible in the shared read-only composer ────
+// The owner moved this note out of the transcript on 2026-12-07.
 assert.match(
   detail,
-  /row\.kind === "observe" \? \(/,
+  /row\.kind==='observe'&&<p>\{gui\.session_observation_note\}/,
   "the note is drawn for observed rows",
 );
 assert.match(detail, /gui\.session_observation_note/, "and it is the catalog's sentence");
-assert.match(detail, /data-readonly-note/, "with a hook a check can find");
+assert.doesNotMatch(detail, /data-readonly-note/, "no second ownership banner above the transcript");
 assert.match(
   detail,
-  /if \(!content\.capture\) return <>\{readonlyNote\}\{history\}<\/>;/,
-  "the note rides above the transcript too, not only above the failure",
+  /<ChatView[^;]+readOnlyDetail=\{detail\}/,
+  "available read-only histories carry their ownership detail into the shared reader",
 );
-assert.match(zh, /^session_observation_note = "这段记录由厂商自己的工具持有/m, "zh text");
-assert.match(en, /^session_observation_note = "This record is held by the vendor/m, "en text");
+assert.match(chat, /<ConversationState[\s\S]*?detail=\{readOnlyDetail\}/, "the shared read-only composer displays that detail");
+assert.match(detail, /<ConversationState title=\{gui\.chat_readonly\} detail=\{reason\}/, "unavailable histories retain a read-only explanation too");
+assert.match(zh, /^session_observation_note = "当前以观看方式连接此会话；接管后可在 khor 中继续交互。"$/m, "zh viewing/control distinction");
+assert.match(en, /^session_observation_note = "You are viewing this session\. After taking control, you can continue interacting in khor\."$/m, "en viewing/control distinction");
 
 // ── 3. The list dispatches; it does not merely report ────────────────
 assert.match(zh, /^empty-sessions = "还没有派发过任务"$/m, "empty means 'nothing dispatched yet'");
@@ -74,4 +78,4 @@ assert.match(zh, /^no-matches = "没有匹配项"$/m, "and a filter that hides r
 assert.match(en, /^empty-sessions = "No work dispatched yet"$/m, "en empty state");
 assert.match(en, /^no-matches = "No matches"$/m, "en filtered state");
 
-console.log("Continue actions: every resumable vendor, and the read-only note — passed");
+console.log("Continue actions: every resumable vendor and shared read-only ownership detail — passed");

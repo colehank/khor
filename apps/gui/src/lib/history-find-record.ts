@@ -41,9 +41,10 @@ export function recordSegments(text: string, ranges: RecordStringRange[]): Segme
   return parts;
 }
 
-/** At most one original chunk is cached. All scans, including a second
+/** Searches cache one original chunk; bounded media previews can reuse more.
+ * All scans, including a second
  * string pass, count toward the same 256KiB cooperative scheduling budget. */
-function recordReader(io: IO, ref: HistoryRecordRef) {
+function recordReader(io: IO, ref: HistoryRecordRef, mediaPreview=false) {
   let cached: { offset: number; bytes: Uint8Array } | null = null;
   let scheduledBytes = 0;
   const account = (bytes: number): Promise<void> | null => {
@@ -52,9 +53,31 @@ function recordReader(io: IO, ref: HistoryRecordRef) {
     scheduledBytes = 0;
     return new Promise(resolve => setTimeout(resolve, 0));
   };
+  // Media alone may reuse a bounded original record across scaffold and field
+  // passes. Searches keep their existing one-chunk working set.
+  const buffered=new Map<number,Promise<Uint8Array>>();
+  const fetch=(from:number)=>{
+    let job=buffered.get(from);if(job)return job;
+    job=(async()=>{
+      const chunk=await io.record(ref.cursor,from);
+      if(!chunk||chunk.offset!==from||typeof chunk.data!=='string'||chunk.data.length>4*Math.ceil(CHUNK_BYTES/3))throw new Error('invalid media record chunk');
+      const raw=atob(chunk.data),next=from+raw.length;
+      if(!raw.length||raw.length>CHUNK_BYTES||next>ref.end||chunk.next!==(next<ref.end?next:null))throw new Error('invalid media record continuation');
+      return Uint8Array.from(raw,char=>char.charCodeAt(0));
+    })();
+    buffered.set(from,job);void job.catch(()=>{});return job;
+  };
   return {
     account,
     async read(from: number, end: number) {
+      if(mediaPreview){
+        const offset=ref.start+Math.floor((from-ref.start)/CHUNK_BYTES)*CHUNK_BYTES;
+        for(let i=0;i<4&&offset+i*CHUNK_BYTES<ref.end;i++)fetch(offset+i*CHUNK_BYTES);
+        const buffer=await fetch(offset);
+        if(from>=offset+buffer.length)throw new Error('media record chunk did not cover its range');
+        const bytes=buffer.subarray(from-offset,Math.min(end-offset,buffer.length));
+        const pause=account(bytes.length);if(pause)await pause;return bytes;
+      }
       if (!(cached && from >= cached.offset && from < cached.offset + cached.bytes.length)) {
         const chunk = await io.record(ref.cursor, from);
         if (!chunk) throw new Error('history search read was cancelled');
@@ -80,7 +103,7 @@ function recordReader(io: IO, ref: HistoryRecordRef) {
 /** A single record search is resumable at each hit. No complete raw JSON,
  * decoded body, or unbounded hit list is assembled in the worker. */
 export type RecordTextPart = { who:string; entry: string; part: number; before: string; record: HistoryRecordRef; complete: boolean; text: AsyncIterable<string> };
-export async function projectRecord(ref: HistoryRecordRef, before: string, io: IO, purpose: 'search' | 'preview' = 'search') {
+export async function projectRecord(ref: HistoryRecordRef, before: string, io: IO, purpose: 'search' | 'preview' = 'search', mediaPreview=false) {
   if (!Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) || ref.start < 0 || ref.end <= ref.start
     || utf8.encode(ref.cursor).length > 4096 || utf8.encode(before).length > 4096)
     throw new Error('invalid history search record range');
@@ -89,7 +112,7 @@ export async function projectRecord(ref: HistoryRecordRef, before: string, io: I
   if (joined.record.start !== ref.start || joined.record.end !== ref.end || utf8.encode(joined.record.cursor).length > 4096)
     throw new Error('history search projection changed its requested range');
   const record = { ...joined.record, item: ref.item };
-  const { read, account } = recordReader(io, record);
+  const { read, account } = recordReader(io, record,mediaPreview);
   const unprojectable = (error: unknown) => {
     if (purpose === 'preview' && error instanceof HistoryPreviewLimit) throw error;
     return null;

@@ -3,7 +3,6 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {NewSessionPage} from '../../src/views/NewSessionPage';
 import {TerminalThemeSection} from '../../src/views/more/TerminalThemeSection';
-import {ImportDialog} from '../../src/views/ImportDialog';
 import {Dialog, DialogContent, TaskOverlay, DialogBody, DialogTitle, DialogFooter, TaskActions} from '../../src/components/ui/dialog';
 import {Button} from '../../src/components/ui/button';
 import {Input} from '../../src/components/ui/input';
@@ -15,7 +14,7 @@ import {SettingsProvider} from '../../src/settings';
 import {TooltipProvider} from '../../src/components/ui/tooltip';
 import {speakLang} from '../../src/lang';
 import '../../src/styles/tokens.css';
-import '../../src/styles/app.css';
+import '../../src/styles/app.css';import '../../src/styles/glisse-theme.css';
 speakLang('zh');
 new ResizeObserver(()=>document.documentElement.toggleAttribute('data-narrow',innerWidth<760)).observe(document.documentElement);
 
@@ -69,17 +68,16 @@ function DraftTask({onClose}:{onClose:()=>void}) {
 }
 function Proof(){
   const[draft,setDraft]=useState(false);
-  const[mode,setMode]=useState('new'),[question,setQuestion]=useState(false),[imports,setImports]=useState(false),[pathOpen,setPathOpen]=useState(false),[path,setPath]=useState('~/'),[result,setResult]=useState(''),[directory,setDirectory]=useState(false),[task,setTask]=useState(false);
+  const[mode,setMode]=useState('new'),[question,setQuestion]=useState(false),[pathOpen,setPathOpen]=useState(false),[path,setPath]=useState('~/'),[result,setResult]=useState(''),[directory,setDirectory]=useState(false),[task,setTask]=useState(false);
   return <SettingsProvider value={null}><TooltipProvider><main style={{height:'100dvh',padding:'var(--gap-pane)',color:'var(--foreground)'}}>
-    <nav style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button onClick={()=>setDraft(true)}>草稿任务</Button><Button onClick={()=>setMode('new')}>新建页面</Button><Button onClick={()=>setImports(true)}>导入会话</Button><Button onClick={()=>setQuestion(true)}>确认弹窗</Button><Button onClick={()=>setPathOpen(true)}>路径表单</Button><Button onClick={()=>setMode('pan')}>手势检查</Button><Button onClick={()=>setMode('theme')}>终端配色</Button><Button onClick={()=>setDirectory(true)}>目录选择</Button><Button onClick={()=>setTask(true)}>任务手势</Button></nav>
+    <nav style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button onClick={()=>setDraft(true)}>草稿任务</Button><Button onClick={()=>setMode('new')}>新建页面</Button><Button onClick={()=>setQuestion(true)}>确认弹窗</Button><Button onClick={()=>setPathOpen(true)}>路径表单</Button><Button onClick={()=>setMode('pan')}>手势检查</Button><Button onClick={()=>setMode('theme')}>终端配色</Button><Button onClick={()=>setDirectory(true)}>目录选择</Button><Button onClick={()=>setTask(true)}>任务手势</Button></nav>
     {mode==='new'?<NewSessionPage dir="~/" onCancel={()=>{}} onOpened={()=>{}}/>:mode==='theme'?<TerminalThemeSection/>:<ContentPan/>}
     {draft&&<DraftTask onClose={()=>setDraft(false)}/>}
     <TaskPan open={task} onClose={()=>setTask(false)}/>
     <DirPicker open={directory} onOpenChange={setDirectory} machine="fixture" fixed onPick={()=>{}}/>
-    <ImportDialog open={imports} onOpenChange={setImports} onImported={()=>{}}/>
     <Dialog open={question} onOpenChange={setQuestion}><DialogContent><DialogTitle>删除启动方式？</DialogTitle><p>测试条目</p><DialogFooter><Button onClick={()=>setQuestion(false)}>取消</Button><Button onClick={()=>setQuestion(false)}>删除</Button></DialogFooter></DialogContent></Dialog>
     <Dialog open={pathOpen} onOpenChange={setPathOpen}><TaskOverlay purpose="edit" data-pan-form><DialogTitle>选择目录</DialogTitle><PathField machine="fixture" value={path} onValueChange={setPath}/><output data-form-pan-result>{result}</output><TaskActions cancel={<Button onClick={()=>setPathOpen(false)}>取消</Button>} tools={<Button onMouseDown={e=>e.preventDefault()} onClick={()=>{
-      const root=document.querySelector('[data-pan-form]')!, target=root.querySelector('[data-menu-viewport] button')!;
+      const root=document.querySelector('[data-pan-form]')!, target=root.closest('dialog')!.querySelector('[data-path-suggestions] [role=option]')!;
       const prevented=pan(target,false);setResult(JSON.stringify({prevented,pulling:root.hasAttribute('data-sheet-pulling'),dragged:root.hasAttribute('data-sheet-dragged'),pull:(root as HTMLElement).style.getPropertyValue('--sheet-pull')}));
     }}>下滑推荐菜单</Button>}/></TaskOverlay></Dialog>
   </main></TooltipProvider></SettingsProvider>;

@@ -1,3 +1,8 @@
+import {fileTransferring} from '@/lib/composer-files';
+import {ScrollArea} from '@/components/ScrollArea';
+import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
+import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
+import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
 import {hasTranscriptReply} from '@/lib/acp-view';
@@ -27,26 +32,31 @@ import {
   type SessionRow,
 } from "@/api";
 import { PathCut } from "@/components/PathCut";
-import { ComposerAttachments, FilePreview } from "@/views/chat-files";
+import { ComposerAttachments, ComposerFilePreview, pendingFileSources, FilePreview } from "@/views/chat-files";
 import {useKhorFiles} from '@/views/khor-files';
-import {AttachmentPicker,AttachmentDestination} from '@/views/TermFiles';
+import {AttachmentDestination} from '@/views/TermFiles';
+import {ComposerAttachmentPicker} from '@/views/ComposerAttachmentPicker';
 import {pathAttachment,type Attachment} from '@/lib/term-attachments';
 import {listenNativeDragDrop} from '@/lib/native-events';
 import { takeDraft } from "@/lib/composer-handoff";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { cli, gui } from "@/gen/catalog";
 import { cn } from "@/lib/utils";
 import { YIELD_MS } from "@/lib/tempo";
-import { BarSeat } from "@/components/SessionBar";
+import {ConversationComposer} from "@/components/ConversationComposer";
 import { Composer, COMPOSER_TEXT, ModeSeat } from "@/views/Composer";
 import { imeKey } from "@/lib/ime";
 import { IconShield } from "@/components/icons";
 import { ConsoleResult } from "@/views/Console";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
-import {agentCommands, matchingAgentCommands} from '@/lib/agent-commands';
+import {agentCommands} from '@/lib/agent-commands';
+import {useAgentCommandCompletion} from '@/hooks/use-agent-command-completion';
+import {sessionCwd} from '@/lib/session-cwd';
 import { useHidden } from "@/hooks/use-hidden";
 import { useChatScroll } from "@/hooks/use-chat-scroll";
+import {useComposerFilePicker} from '@/hooks/use-composer-file-picker';
 
 /** The rows' beat, borrowed: this pane is a face on the same CRDT the
     list reads, and two different clocks would show two conversations. */
@@ -86,11 +96,11 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
     }
   }, [log?.messages]);
   const agentUpdates=log?.messages.flatMap(m=>{const a=m.command?.agent;return a&&a.model===agent?.config?.model?a.updates:[];})??[];
-  const { scroller, column, following: stickToEnd, away, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
+  const { scroller, column, following: stickToEnd, away, showReturn, onScroll, captureDisclosure, toBottom } = useChatScroll(log);
   const atEnd = !away;
   const seenMessages = useRef(new Set<string>());
   /** The box, for the keyboard's switch (`TermKeys`). */
-  const box = useRef<HTMLTextAreaElement | null>(null);
+  const box = useRef<ComposerInputHandle | null>(null);
   // As tall as its lines, up to the capsule's ceiling (V05).
 
   const refresh = useCallback(() => {
@@ -167,17 +177,19 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   }, []);
 
   // The same retained draft and picker as ACP, with a Khor-owned transport.
-  const [into,setInto]=useState<string|null>(null),[attachmentsOpen,setAttachmentsOpen]=useState(false),[dropping,setDropping]=useState(false);
-  useEffect(()=>{setInto(null);setAttachmentsOpen(false);},[id]);
+  const [into,setInto]=useState<string|null>(null),[dropping,setDropping]=useState(false);
+  useEffect(()=>{setInto(null);},[id]);
   const home=machines.find(row=>row.id===agent?.config?.home);
   const attachmentMachine=id==='wide/all'||home?.me?null:home?.name??agent?.config?.home??null;
   const attachments=useKhorFiles(id,into,attachmentMachine);
   const pendingFiles=composerFiles('khor:'+id),pending=attachments.items;
   useUpdateBlocker("attachments",pending.length>0);
-  const dropBox=useRef<HTMLDivElement>(null),sendLock=useRef(false);
-  const attachmentSources=pending.flatMap(item=>item.source?[item.source]:item.path?[pathAttachment(item.path,null,landsOn)]:[]);
-  const pendingKeyFor=(entry:Attachment)=>pendingFiles.snapshot().find(item=>item.source?.key===entry.key||(!item.source&&item.path===entry.path))?.key;
-  const attach=()=>{setRefused(null);setAttachmentsOpen(true);};
+  const dropBox=useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null),sendLock=useRef(false);
+  const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:active&&!hidden});
+  const attachmentSources=pendingFileSources(pending,attachmentMachine,landsOn);
+  const pendingKeyFor=(entry:Attachment)=>attachments.fileFor(entry)?.key;
+  const attach=()=>{setRefused(null);attachmentPanel.show();};
+  useEffect(()=>{if(pending.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[pending,attachmentPanel.open,attachmentPanel.show]);
   useEffect(()=>{
     if(!inApp||!active||hidden)return;
     return listenNativeDragDrop(event=>{
@@ -194,17 +206,21 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   },[id,active,hidden,attachmentMachine]);
 
   const commandMenuId=useId();
-  const [pick, setPick] = useState(0), [dismissed, setDismissed] = useState<string | null>(null);
+  const [pick, setPick] = useState(0);
   const commands = agentCommands((agent?.data as {commands?: unknown} | null)?.commands);
-  const choices = dismissed === draft ? [] : matchingAgentCommands(commands, draft);
-  const pickerOpen = choices.length > 0;
+  const commandCompletion = useAgentCommandCompletion({scope: id, commands, text: draft, onChange: setDraft, input: box,
+    enabled: active && !hidden,
+    references: agent?.config && !attachments.busy && !sending && !attachmentPanel.open ? {
+      machine: agent.config.home, root: sessionCwd(sessions.find(row=>row.id===id)) ?? '', from: attachmentMachine,
+      shown: home?.shown ?? home?.name ?? '会话所在机器', selected: attachmentSources,fileFor:attachments.fileFor, onChoose: (entry, replaced) => {
+        for (const child of replaced) {const key = pendingKeyFor(child); if (key) attachments.remove(key);}
+        return attachments.addSources([entry])[0];
+      },onRemove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
+    } : undefined});
+  const choices = commandCompletion.choices;
+  const pickerOpen = commandCompletion.open;
   const choose = (name: string) => {
-    const line = `/${name} `;
-    setDraft(line); setPick(0);
-    requestAnimationFrame(() => {
-      box.current?.focus();
-      box.current?.setSelectionRange(line.length, line.length);
-    });
+    commandCompletion.choose(name); setPick(0);
   };
 
   const send = async ():Promise<boolean> => {
@@ -223,7 +239,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       for(const item of chosen)if(!item.source&&item.path)pendingFiles.patch(item.key,{source:pathAttachment(item.path,null,landsOn),reference:false});
       const prepared=await attachments.prepare(),paths=prepared.flatMap(item=>item.path?[item.path]:[]);
       // A label arriving later cannot change a retried prompt or its receipt.
-      const agentInput=paths.length===0?text:[text,`Attached files on ${JSON.stringify(home?.shown??'会话所在机器')}:`,...paths.map(path=>JSON.stringify(path))].filter(Boolean).join('\n');
+      const agentInput=withNamedAttachments(text,paths,home?.shown??'会话所在机器');
       const identity=JSON.stringify([text,paths,agent?.config?.home??null]);
       if(agentPrompt&&khorPendingRuns.get(id)?.identity!==identity)khorPendingRuns.set(id,{identity,input:agentInput,token:crypto.randomUUID()});
       const issued=khorPendingRuns.get(id);
@@ -231,7 +247,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
       sessionDrafts.committed(editorToken);syncSessionDrafts();
       for(const key of went)pendingFiles.remove(key);
       if(khorPendingRuns.get(id)===issued)khorPendingRuns.delete(id);
-      if(currentId.current===id){setDismissed(null);toBottom();refresh();if(chosen.length&&box.current)requestAnimationFrame(()=>{if(box.current)raiseKeyboard(box.current);});}
+      if(currentId.current===id){toBottom();refresh();if(chosen.length&&box.current?.element)requestAnimationFrame(()=>{if(box.current?.element)raiseKeyboard(box.current.element);});}
       return true;
     }catch(error){sessionDrafts.failed(editorToken);if(currentId.current===id)setRefused(said(error));return false;}
     finally{sendLock.current=false;if(currentId.current===id)setSending(false);}
@@ -239,20 +255,21 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const ready = draft.trim()!==""||pending.length>0;
 
   return (
-    <div ref={dropBox} data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
+    <ImageAnnotationTarget value={{id,kind:'khor',title:sessions.find(row=>row.id===id)?.title??'当前会话'}}><div ref={dropBox} data-chat-surface data-machine-chat className={cn("flex min-h-0 flex-1 flex-col",dropping&&"ring-2 ring-inset ring-ring")}
       onDragOver={event=>{if(!active||!event.dataTransfer.types.includes('Files'))return;event.preventDefault();setDropping(true);}}
       onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropping(false);}}
       onDrop={event=>{setDropping(false);if(!active||!event.dataTransfer.files.length)return;event.preventDefault();try{attachments.addFiles([...event.dataTransfer.files]);setRefused(null);}catch(error){setRefused(said(error));}}}>
       <div data-scroll-viewport className="relative flex min-h-0 flex-1 flex-col">
-      <div
+      <ScrollArea
         ref={scroller}
         // The deck folds while the messages are read (UX-13, `lib/deck-fold`).
         data-machine-chat-scroll
+        data-glisse-backdrop=""
         onScroll={onScroll}
         onClickCapture={captureDisclosure}
         // The messages are read and copied (app.css 选字与手).
         data-selectable
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
+        viewportClassName="min-h-0 flex-1 bg-background px-4 pb-3 [overflow-anchor:none]" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)"
       >
         {/* The same reading column the agent conversation is set in
             (`ChatView`), and it is here because of 两端对齐的是事实
@@ -262,7 +279,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             face's controls — this one has its own.
 
             The measure is an em, so it and `text-read` ride together. */}
-        <div ref={column} data-chat-column className="mx-auto w-full max-w-measure space-y-2 text-read">
+        <div ref={column} data-chat-column className="mx-auto w-full max-w-measure space-y-2 pt-3 text-read">
         {log && log.broken > 0 && (
           <div data-chat-broken className="text-center text-caption text-muted-foreground">
             {cli.broken_blocks(log.broken)}
@@ -292,7 +309,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           />
         ))}
         </div>
-      </div>
+      </ScrollArea>
       </div>
       {/* The node's refusal, where the act was started (the pin's rule):
           a target not reachable names the machine, and nothing was sent. */}
@@ -301,36 +318,37 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           {refused}
         </div>
       )}
-      {/* The rule spans the pane, the controls stand in the column — the
-          same split as the agent conversation's composer, and for the
-          same reason: the line divides two regions, the column is where
-          the writing is. On the narrow face it sits above the deck
-          (`components/SessionBar`, 2026-10-13), like the agent composer. */}
+      {/* Share the transcript's text edges, including when the composer
+          moves into the session deck. Glass extends outside those edges. */}
       <DraftAlternatives draftKey={`khor:${id}`} />
-      <BarSeat at="above">
-      <div className="flex-none px-row pt-in pb-in">
-      <div className="relative mx-auto flex w-full max-w-measure flex-col text-read">
-        <AgentCommandMenu id={commandMenuId} commands={choices} pick={pick} onPick={choose} />
-        <AttachmentPicker viewport={dropBox} open={attachmentsOpen} onClose={()=>setAttachmentsOpen(false)} onSent={()=>setAttachmentsOpen(false)} road={{
-          machine:attachmentMachine,cwd:null,into,onInto:setInto,filesOnly:true,selected:attachmentSources,add:attachments.addSources,
-          remove:entry=>{const key=pendingKeyFor(entry);if(key)attachments.remove(key);},
-          replace:(entry,file)=>{const key=pendingKeyFor(entry);if(key)attachments.replace(key,file);},
-          dropFiles:attachments.addFiles,busy:sending||attachments.busy,progress:null}}/>
+      <ConversationComposer readingViewport={scroller}>
+      <div className="flex-none px-row pt-in">
+      <div ref={composerColumn} data-composer-column className="relative mx-auto flex w-full flex-col text-read">
+        <AgentCommandMenu id={commandMenuId} commands={choices} files={commandCompletion.files} pick={pick} onPick={choose}
+          fileState={commandCompletion.fileState} onFileToggle={commandCompletion.toggleFile} onFilePreview={commandCompletion.previewFile}
+          onEnter={name=>{commandCompletion.enter(name);setPick(0);}} canGoUp={commandCompletion.canGoUp} onUp={()=>{commandCompletion.up();setPick(0);}} />
+        <ComposerFilePreview entry={commandCompletion.preview} items={pending} onClose={commandCompletion.closePreview}/>
+        <ComposerAttachmentPicker id={attachmentPanel.id} open={attachmentPanel.open} machine={attachmentMachine}
+          initial={pending.filter(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting')).flatMap(file=>file.source?[file.source]:[])}
+          existing={pendingFileSources(pending.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),attachmentMachine,landsOn)}
+          into={into} onInto={setInto} destinationBusy={attachments.items.some(fileTransferring)} onCancel={()=>{attachments.discardUnconfirmed();attachmentPanel.close();}}
+          onConfirm={entries=>{const confirmed=attachments.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
         {runningAgent?.status === "blocked" && (
           <div data-chat-turn-progress="confirmation" className="flex items-center gap-in pb-xxs text-caption text-state-blocked">
             <IconShield className="size-4" />{gui.chat_confirmation}
           </div>
         )}
         <Composer stacked
-          floating={away && <ScrollToBottom data-machine-chat-bottom placement="composer" onClick={toBottom}/>}
+          floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer" onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}
+            onAdd={sending||attachments.busy ? undefined : attach}
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
             onRetry={key=>{attachments.retry(key);setRefused(null);}} busy={sending||attachments.busy}
             machine={home?.name??landsOn} here={attachmentMachine===null}
-            destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy}/>}
+            destination={<AttachmentDestination showLabel className="border-0" machine={attachmentMachine} into={into} onInto={setInto} busy={sending||attachments.busy||attachments.items.some(fileTransferring)}/>}
           />}
           lead={<>
-            <SessionAdd onAttach={attach} />
+            <SessionAdd onAttach={attach} open={attachmentPanel.open} controls={attachmentPanel.id} onClose={()=>attachmentPanel.close()}/>
             <ModeSeat current="per-tool" word={gui.chat_access_per_tool} currentNote={gui.chat_access_per_tool_note}/>
           </>}
           trail={
@@ -340,12 +358,16 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             </>
           }
         >
-        <textarea
+        <ComposerInput key={id}
           ref={box}
+          files={pending} onReferencesChange={attachments.syncReferences} onPreview={commandCompletion.previewSource}
           data-chat-composer
           onPaste={event=>{const files=[...event.clipboardData.files];if(!files.length)return;event.preventDefault();try{attachments.addFiles(files);setRefused(null);}catch(error){setRefused(said(error));}}}
           aria-label={gui.message_text}
-          aria-controls={choices.length?commandMenuId:undefined}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-controls={pickerOpen?commandMenuId:undefined}
           aria-activedescendant={choices.length?`${commandMenuId}-${Math.min(pick,choices.length-1)}`:undefined}
           aria-expanded={pickerOpen}
           // The same word the agent conversation's capsule wears: one
@@ -360,12 +382,20 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           spellCheck={false}
           value={draft}
           rows={1}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setPick(0); setDismissed(null);
+          onChange={(selection) => {
+            setDraft(selection.value);
+            commandCompletion.track(selection);
+            setPick(0);
           }}
+          onSelect={selection => {if(commandCompletion.track(selection))setPick(0);}}
+          onFocus={commandCompletion.focus}
+          onBlur={commandCompletion.blur}
           onKeyDown={(e) => {
             if (imeKey(e)) return;
+            if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+              if (commandCompletion.tab(choices[Math.min(pick, choices.length - 1)]?.name, e.shiftKey)) {e.preventDefault();setPick(0);}
+              return;
+            }
             if (pickerOpen && choices.length > 0) {
               // While the picker is open the keys belong to it: Enter
               // chooses rather than sends.
@@ -375,7 +405,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
                 setPick((p) => (p + step) % choices.length);
                 return;
               }
-              if (e.key === "Enter" || e.key === "Tab") {
+              if (e.key === "Enter") {
                 e.preventDefault();
                 choose(choices[Math.min(pick, choices.length - 1)].name);
                 return;
@@ -383,7 +413,7 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             }
             if (pickerOpen && e.key === "Escape") {
               e.preventDefault();
-              setDismissed(draft);
+              commandCompletion.dismiss();
               return;
             }
             if (e.key === "Enter" && !e.shiftKey) {
@@ -401,11 +431,11 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
 
       </div>
       </div>
-      </BarSeat>
+      </ConversationComposer>
       {/* ⚠️ 墓碑 (round UX-3): the keyboard switch in the bar. The box raises
           the keyboard and a drag down over the content lowers it
           (`SessionScreen`); a third way was a second door. */}
-    </div>
+    </div></ImageAnnotationTarget>
   );
 }
 
@@ -632,16 +662,12 @@ function FileChip({
       )}
       {moving && (
         <div className="flex items-center gap-2">
-          <div
+          <Progress
             data-file-progress={pct}
-            role="progressbar"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-fill"
-          >
-            <div className="h-full bg-foreground/40" style={{ width: `${pct}%` }} />
-          </div>
+            aria-label={gui.bcast_taking}
+            value={pct} max={100}
+            className="min-w-0 flex-1"
+          />
           <span className="flex-none text-caption tabular-nums text-muted-foreground">
             {fmtSize(m.moved)} / {fmtSize(size)}
           </span>

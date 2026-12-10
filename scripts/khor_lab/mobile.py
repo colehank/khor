@@ -220,7 +220,9 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
       const box = document.querySelector('[data-terminal]');
       const term = box?.__xterm;
       if (!ready || !term || !term.rows)
-        return {ready, page:location.pathname, document:document.readyState, rows:0, prompt:false};
+        return {ready, page:location.pathname, document:document.readyState, rows:0, prompt:false,
+          rootChildren:document.querySelector('#root')?.childElementCount,
+          text:document.body?.innerText.slice(0,300)};
       const r = box.getBoundingClientRect(), picker = document.querySelector('[data-files-panel]');
       const buffer = term.buffer.active;
       const prompt = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true).trimEnd() === 'preview %';
@@ -293,8 +295,10 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
                 opened_fixture = evaluate("""if (document.querySelector('[data-session-screen]')) return false;
                   const row = document.querySelector('[data-row="shell/layout-lab"] [data-row-open]');
                   if (!row?.getClientRects().length) return false;
-                  row.click();
-                  return true;""")
+                  // A cold terminal mount can synchronously render in the
+                  // click. Acknowledge this observation before opening it.
+                  setTimeout(() => row.click(), 0);
+                  return true;""", timeout=max(0, started + startup_timeout - time.monotonic()))
             return observation
 
         down = wait_for(read_startup, lambda s: s and s['ready'] and s['rows'] > 10 and s['prompt'],
@@ -332,7 +336,12 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
                   selected.items.add(new File(['keyboard'], 'keyboard.txt'));
                   input.files=selected.files;
                   input.dispatchEvent(new Event('change',{bubbles:true}));""")
-            tap(attach if close == 'toggle' else button(f'[data-files-{close}]'), keyboard=True)
+            # A keyboard-band picker exits through the attachment key; its
+            # standalone close icon is only present in the uncovered overlay.
+            cancel = button('[data-files-done]')
+            target = attach if close == 'toggle' or close == 'cancel' and not evaluate(cancel) else (
+                cancel if close == 'cancel' else button('[data-files-send]'))
+            tap(target, keyboard=True)
             returned = wait_for(lambda:evaluate(state), lambda s:s and not s['panel'] and
                                 abs(s['visible']-up['visible'])<=1, 'Original keyboard did not return')
             if grid(returned) != grid(up) or sizes() != resized:
@@ -384,3 +393,6 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         raise
     finally:
         (report / 'terminal-keyboard-samples.json').write_text(json.dumps(samples, indent=2))
+        diagnostic = documents / 'keyboard-webview.json'
+        if diagnostic.is_file():
+            (report / diagnostic.name).write_bytes(diagnostic.read_bytes())

@@ -6963,7 +6963,10 @@ impl Node {
     ) -> Result<khor_core::session_import::SessionImportReply, String> {
         let actual = match &value {
             khor_core::session_import::SessionImportReply::Catalog { value } => &value.home,
-            khor_core::session_import::SessionImportReply::Imported { home, .. } => home,
+            khor_core::session_import::SessionImportReply::Imported { home, .. }
+            | khor_core::session_import::SessionImportReply::Observed { home, .. }
+            | khor_core::session_import::SessionImportReply::Previewed { home, .. }
+            | khor_core::session_import::SessionImportReply::Inventory { home, .. } => home,
         };
         if *actual != home.hex() {
             return Err("Import reply names another source home".into());
@@ -8242,6 +8245,10 @@ impl Node {
             other => return Err(msg::peer_non_answer(format_args!("{other:?}"))),
         };
         match (&action, &answer) {
+            (
+                crate::subscriptions::Action::Preview { provider, .. },
+                crate::subscriptions::Answer::Previewed { reading },
+            ) if reading.home == home.hex() && reading.provider == *provider => {}
             (
                 crate::subscriptions::Action::Discover,
                 crate::subscriptions::Answer::Candidates { .. },

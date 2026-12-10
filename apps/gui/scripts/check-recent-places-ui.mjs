@@ -16,7 +16,7 @@ writeFileSync(join(fixture,'index.html'),'<link rel="icon" href="data:,"><div id
 writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import{createRoot}from'react-dom/client';
 import{NewTabPage}from'/src/browse/NewTabPage';import{PAGES}from'/src/views/PagesKind';
-import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';
+import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';import '/src/styles/glisse-theme.css';
 const original=[
  {device:'a',name:'Mac-mini-长机器名称-Developer-Machine',place:'https://very-long-subdomain.example.com/a/very/long/document?query=long',at_ms:Date.now()-60000},
  {device:'b',name:'工作站-with-a-long-name',place:'/Users/developer/very-long-project-name/深层目录/README-with-a-long-name.md',at_ms:Date.now()-86400000},

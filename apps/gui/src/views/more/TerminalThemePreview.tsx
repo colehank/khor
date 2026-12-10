@@ -45,7 +45,7 @@ export function TerminalThemePreview({theme}: {theme?:Palette}) {
     // Pointer settings and native colour pickers must retain their own focus.
     if(term.textarea){term.textarea.tabIndex=-1;term.textarea.disabled=true;}
     const marks=trackMarks(term),stopProtection=protectTerminal(term);
-    let alive=true,generation=0,layoutKey="",frame=0,finishFrame=0;
+    let alive=true,writing=false,needsFinish=false,layoutKey="",frame=0;
     let blocks:ReturnType<typeof drawBlocks>|undefined;
     let cursorDecoration:IDecoration|undefined,cursorMarker:IMarker|undefined;
     let cursorElement:HTMLElement|undefined,blink:Animation|undefined,blinkKey="";
@@ -89,26 +89,36 @@ export function TerminalThemePreview({theme}: {theme?:Palette}) {
       el.dataset.previewRows=String(occupied);
       showCursor();decorate();term.refresh(0,term.rows-1);
     };
+    const schedule=()=>{
+      if(!alive||frame)return;
+      frame=requestAnimationFrame(()=>{frame=0;paint();});
+    };
     const paint=()=>{
-      if(!alive)return;
+      // xterm writes asynchronously. A second reset cannot cancel bytes
+      // already queued by the first sample: wait for parsing, then read the
+      // latest preferences before publishing a height or writing again.
+      if(!alive||writing||!el.clientWidth)return;
       term.options=options();
       const palette=term.options.theme;
       if(palette?.cursor)el.style.setProperty("--term-preview-cursor-color",palette.cursor);
       if(palette?.yellow)el.style.setProperty("--term-preview-bell-color",palette.yellow);
       decorate();
       const dimensions=fit.proposeDimensions();
-      if(!dimensions||!el.clientWidth)return;
+      if(!dimensions)return;
       const cols=Math.max(2,dimensions.cols),key=`${cols}/${current.current.font}/${current.current.size}`;
-      if(key===layoutKey){term.refresh(0,term.rows-1);return;}
-      layoutKey=key;const ticket=++generation;
+      if(key===layoutKey){
+        if(needsFinish){needsFinish=false;finish();}
+        else term.refresh(0,term.rows-1);
+        return;
+      }
+      layoutKey=key;writing=true;needsFinish=true;
       // Only this isolated sample is regenerated on font/width changes.
       // Leave enough rows while parsing so wrapping cannot discard its start.
       blocks?.dispose();blocks=undefined;cursorDecoration?.dispose();cursorMarker?.dispose();blink?.cancel();cursorElement=undefined;
       term.resize(cols,64);term.reset();
       term.write(SAMPLE,()=>{
-        if(!alive||ticket!==generation)return;
-        cancelAnimationFrame(finishFrame);
-        finishFrame=requestAnimationFrame(()=>{if(alive&&ticket===generation)finish();});
+        if(!alive)return;
+        writing=false;schedule();
       });
     };
     const rung=term.onBell(()=>{
@@ -118,13 +128,19 @@ export function TerminalThemePreview({theme}: {theme?:Palette}) {
       clearTimeout(bellTimer);bellTimer=setTimeout(()=>{delete el.dataset.previewBell;},TERM_BELL_MS);
     });
     activate.current=()=>{if(alive&&termBell())term.write("\x07");};
-    repaint.current=paint;
-    const stopTheme=onTermTheme(paint);
-    const resized=new ResizeObserver(()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(paint);});resized.observe(el);
-    motion.addEventListener("change",paint);paint();
+    repaint.current=schedule;
+    const stopTheme=onTermTheme(schedule);
+    // The preview owns its height. Reacting to that same height sends its
+    // own completed layout back through the renderer and the outer scroller.
+    let width=0;
+    const resized=new ResizeObserver(([entry])=>{
+      if(entry.contentRect.width===width)return;
+      width=entry.contentRect.width;schedule();
+    });resized.observe(el);
+    motion.addEventListener("change",schedule);schedule();
     return()=>{
-      alive=false;generation++;cancelAnimationFrame(frame);cancelAnimationFrame(finishFrame);clearTimeout(bellTimer);
-      repaint.current=null;activate.current=null;resized.disconnect();motion.removeEventListener("change",paint);
+      alive=false;cancelAnimationFrame(frame);clearTimeout(bellTimer);
+      repaint.current=null;activate.current=null;resized.disconnect();motion.removeEventListener("change",schedule);
       stopTheme();rung.dispose();blink?.cancel();cursorDecoration?.dispose();cursorMarker?.dispose();blocks?.dispose();marks.dispose();stopProtection();
       delete marked.__xterm;term.dispose();
     };

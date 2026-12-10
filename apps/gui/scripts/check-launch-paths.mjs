@@ -15,6 +15,8 @@ assert.equal(settledPath(' /home/alice/ '), '/home/alice');
 assert.equal(settledPath('C:\\Users\\Alice\\'), 'C:\\Users\\Alice');
 assert.equal(settledPath('~/'), '~');
 assert.deepEqual(splitPath('/home/alice/wo'), {parent:'/home/alice/',leaf:'wo'});
+assert.deepEqual(splitPath('/'), {parent:'/',leaf:''});
+assert.deepEqual(splitPath('C:\\'), {parent:'C:\\',leaf:''});
 assert.deepEqual(splitPath('C:\\Users\\Alice\\wo'), {parent:'C:\\Users\\Alice\\',leaf:'wo'});
 assert.deepEqual(splitPath('C:/Users/Alice/wo'), {parent:'C:/Users/Alice/',leaf:'wo'});
 assert.deepEqual(splitPath('\\\\server\\share\\wo'), {parent:'\\\\server\\share\\',leaf:'wo'});

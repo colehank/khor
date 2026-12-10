@@ -46,6 +46,11 @@ export function withAttachments(text: string, paths: string[]): string {
   return text.trim() === "" ? tail : `${text}\n\n${tail}`;
 }
 
+/** Khor names the execution home in its prompt; keep its persisted spelling. */
+export function withNamedAttachments(text:string,paths:string[],shown:string):string {
+  return paths.length===0?text:[text,`Attached files on ${JSON.stringify(shown)}:`,...paths.map(path=>JSON.stringify(path))].filter(Boolean).join('\n');
+}
+
 /** A sent line, split back into the words and the files it carried:
     the trailing run of attachment lines, in order. Text with none is
     all words. */
@@ -57,6 +62,20 @@ export function splitAttachments(text: string): { words: string; paths: string[]
     if (!hit) break;
     paths.unshift(hit[1]);
     lines.pop();
+  }
+  // Existing Khor runs use a labelled, JSON-quoted tail. Only consume that
+  // complete envelope, never an ordinary quoted path in someone's prose.
+  if(paths.length===0){
+    const named:string[]=[];let start=lines.length;
+    while(start>0){
+      let value:unknown;try{value=JSON.parse(lines[start-1]);}catch{break;}
+      if(typeof value!=='string'||!/^(?:\/|~\/).+/.test(value))break;
+      named.unshift(value);start--;
+    }
+    const header=start>0?/^Attached files on (".*"):$/.exec(lines[start-1]):null;
+    if(named.length&&header){
+      try{if(typeof JSON.parse(header[1])==='string'){paths.push(...named);lines.splice(start-1);}}catch{/* Preserve malformed envelopes as prose. */}
+    }
   }
   return { words: lines.join("\n").replace(/\s+$/, ""), paths };
 }

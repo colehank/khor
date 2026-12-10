@@ -34,6 +34,8 @@ export function dropHandOff() {
 }
 
 /** Asks the app to open the new-session wizard (`App`'s listener). */
+export const IMPORT_SESSION_EVENT = "khor:import-sessions";
+export const askImportSessions = () => window.dispatchEvent(new Event(IMPORT_SESSION_EVENT));
 export const NEW_SESSION_EVENT = "khor:new-session";
 /**
  * **Open this session in a tab**, for an action that created one outside

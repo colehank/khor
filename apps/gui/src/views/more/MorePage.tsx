@@ -1,14 +1,19 @@
-// More is one main-app destination with stable navigation. Its page bodies
-// share the existing Region on desktop and list/detail navigation on mobile.
+// Settings keeps the main app Sidebar. Page headers and nested editors share
+// the detail area's single title/action seat.
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+import {Toolbar,ToolbarTitle} from "glisse";
+import {createPortal} from "react-dom";
+import {SettingsChrome,type SettingsLeave} from "./settings-chrome";
 
 import { MidName } from "@/browse/TabStrip";
 import { IconBack, IconChevronRight } from "@/components/icons";
-import { PageAction, PageSubtitle } from "@/components/Region";
 import { NarrowHead } from "@/components/SideHead";
+import {ScrollArea} from '@/components/ScrollArea';
+import {band} from '@/lib/scroll-edge';
+import {useNarrow} from '@/hooks/use-narrow';
 import { GlassCircle } from "@/components/Glass";
 import { cn } from "@/lib/utils";
-import { useNarrow } from "@/hooks/use-narrow";
 import {SectionHeading} from "@/components/settings/SectionHeading";
 export {SectionHeading as MoreSectionHeading} from "@/components/settings/SectionHeading";
 import { config, gui } from "@/gen/catalog";
@@ -66,15 +71,50 @@ export const moreName = (page: MorePage): string =>
     a section named after their page. */
 const PageName = createContext<string | null>(null);
 
-/** More shares the main window. Desktop selection names the page in the
- * sidebar; mobile retains its own title and back button. Page actions still
- * use the existing Region action slot on desktop. */
+/** The same SDK toolbar labels categories and nested settings on both faces. */
+export function SettingsToolbar({title,subtitle,onBack,actions,hideTitle=false,path}: {
+  title:string;subtitle?:ReactNode;onBack?:()=>void;actions?:ReactNode;hideTitle?:boolean;path?:string[];
+}) {
+  return <Toolbar data-settings-toolbar aria-label={title} className="min-w-0 flex-1 gap-row self-stretch"
+    items={[
+      ...(onBack ? [<GlassCircle key="back" aria-label={gui.back} data-more-back onClick={onBack}><IconBack/></GlassCircle>] : []),
+      <ToolbarTitle key="title" title={hideTitle?null:<h1 title={title} className="flex min-w-0 items-center gap-xxs text-title-sm font-title">
+        {path&&path.length>1?<><span data-settings-title-ancestors className="min-w-0 truncate font-body text-muted-foreground">{path.slice(0,-1).join(' / ')}</span><span className="flex-none text-muted-foreground">/</span><span data-settings-title-current className="min-w-0 max-w-full flex-none truncate">{path.at(-1)}</span></>:<span className="min-w-0 truncate">{title}</span>}
+      </h1>} subtitle={subtitle}/>,
+      "spacer",
+      ...(actions ? [<div key="actions" data-page-actions className="flex flex-none items-center gap-in">{actions}</div>] : []),
+    ]}/>;
+}
+
+/** Keep the same responsive head owner for reading and browsing settings. */
+export function SettingsHead({title,subtitle,onClose,nested=false,actions,beforeLeave,path}: {
+  title:string;subtitle?:ReactNode;onClose:()=>void;nested?:boolean;actions?:ReactNode;beforeLeave?:SettingsLeave;path?:string[];
+}) {
+  const chrome=useContext(SettingsChrome);
+  const narrow=useNarrow();
+  const back=nested ? onClose : narrow ? chrome?.exit ?? onClose : undefined;
+  const showHeader=narrow||nested||!!actions||!!subtitle;
+  useLayoutEffect(()=>chrome?.register(back??chrome.exit,beforeLeave,showHeader),[chrome,back,beforeLeave,showHeader]);
+  if(chrome)return chrome.seat ? createPortal(<SettingsToolbar title={title} subtitle={subtitle} onBack={back} actions={actions} hideTitle={!narrow&&!nested} path={path}/>,chrome.seat) : null;
+  return <NarrowHead>
+    {seated => seated
+      ? <SettingsToolbar title={title} onBack={onClose} actions={actions} path={path}/>
+      : <header ref={band} data-band data-band-reach={narrow||undefined} data-settings-head className="mx-auto flex min-h-pane-head w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none items-center px-(--page-inset)">
+          <SettingsToolbar title={title} subtitle={subtitle} onBack={nested ? onClose : undefined} actions={actions} path={path}/>
+        </header>}
+  </NarrowHead>;
+}
+
+/** Settings retain one Toolbar and reading column; nested pages use the same
+ * navigation on both faces. No second Region header or editing overlay. */
 export function MoreFrame({
   page,
   onClose,
   actions,
   subtitle,
   detailTitle,
+  ancestorTitles=[],
+  beforeLeave,
   children,
 }: {
   page: MorePage;
@@ -82,23 +122,15 @@ export function MoreFrame({
       wide face, one screen back to 更多's list on the narrow one (the
       shell decides which, `App` `leaveMorePage`). */
   onClose: () => void;
-  /** The page's own buttons (D9) — verbs on what the page is about, never
-      an act that makes something new (those are a landing's ＋, 2026-09-30;
-      网络's 邀请设备… / 加入网络… left on that day): 安全's 立即锁定.
-      **One mechanism on both faces** (`PageAction`): at R0's
-      right end on the wide face, at the end of the page's head in the
-      window's first row on the narrow one (`NarrowHead`). */
+  /** Page verbs share the Toolbar's trailing action slot on both faces. */
   actions?: ReactNode;
-  /** **R0's second line** (2026-09-30, the A pages 「和工作区看齐」):
-      the fact this page has already asked for that says where the thing
-      it is about stands — which khor, whether the network is talking,
-      whether the lock is on. **Absent where the page asks nothing**
-      (外观: its rows are the settings themselves) — no second line
-      rather than an invented one. Wide only: the narrow head is one
-      line, the name. */
+  /** A known page fact, such as the installed version; wide only. */
   subtitle?: ReactNode;
   /** Name of a detail shown within the selected settings category. */
   detailTitle?: string;
+  /** Intermediate settings pages between the category and this editor. */
+  ancestorTitles?:string[];
+  beforeLeave?: SettingsLeave;
   // ⚠️ 墓碑 (2026-09-28): `bleed` stood here — the body filling the frame
   // instead of a reading column, for the one page that was a picture
   // (网络, 「网络就搞成地图」). 网络 is rows now and the map lives on the
@@ -110,8 +142,9 @@ export function MoreFrame({
   children?: ReactNode;
 }) {
   const title = detailTitle ?? moreName(page);
-  const narrow = useNarrow();
   const scrollArea = useRef<HTMLDivElement>(null);
+  const nested = detailTitle !== undefined;
+  const navigationPath=nested?[moreName(page),...ancestorTitles,title]:[title];
   useLayoutEffect(() => {
     if (scrollArea.current) scrollArea.current.scrollTop = 0;
   }, [detailTitle]);
@@ -128,60 +161,12 @@ export function MoreFrame({
         // window's grey, like System Settings.
         className="flex h-full min-h-0 flex-col bg-background"
       >
-        {subtitle && (
-          <PageSubtitle>
-            <span
-              data-more-head-sub
-              className="min-w-0 truncate text-callout text-muted-foreground tabular-nums"
-            >
-              {subtitle}
-            </span>
-          </PageSubtitle>
-        )}
-        {/* Only mobile needs a page title and a way back to the list. */}
-        <NarrowHead>
-          {(seated) =>
-            seated ? (
-              <header data-more-head className="flex min-w-0 flex-1 items-center gap-in self-stretch">
-                {/* The canvas's settings head (the redesign): the way back as
-                    a glass circle, the page's name centred on the row. */}
-                <GlassCircle aria-label={gui.back} data-more-back onClick={onClose}>
-                  <IconBack />
-                </GlassCircle>
-                <h1 className={cn("min-w-0 flex-1 truncate text-center text-title-sm font-title", !actions && "pr-glass-btn")}>
-                  {title}
-                </h1>
-                {/* No R0 on this face: `PageAction` leaves them here,
-                    in the one place a page's buttons are — the end of its
-                    head row, the same slot R0's `data-page-actions` is. */}
-                {actions && (
-                  <div data-page-actions className="flex flex-none items-center gap-in">
-                    <PageAction>{actions}</PageAction>
-                  </div>
-                )}
-              </header>
-            ) : (
-              actions && <PageAction>{actions}</PageAction>
-            )
-          }
-        </NarrowHead>
-        <div ref={scrollArea} data-nav-clear className="min-h-0 flex-1 overflow-y-auto p-pane">
-          {/* Capped at a reading measure and centred: these pages are
-              prose and rows rather than a table, and a settings row
-              stretched across a 1400 window puts its label and its
-              control at opposite ends of the screen. */}
-          <div className="mx-auto flex w-full max-w-measure flex-col gap-group">
-            {detailTitle && !narrow && (
-              <div className="flex items-center gap-row">
-                <GlassCircle aria-label={gui.back} data-more-back onClick={onClose}>
-                  <IconBack />
-                </GlassCircle>
-                <h1 className="text-title-sm font-title">{detailTitle}</h1>
-              </div>
-            )}
+        <SettingsHead title={navigationPath.join(' / ')} path={navigationPath} subtitle={subtitle} onClose={onClose} nested={nested} actions={actions} beforeLeave={beforeLeave}/>
+        <ScrollArea ref={scrollArea} data-settings-scroll data-nav-clear bar="var(--band-h)" className="min-h-0 flex-1">
+          <div className="mx-auto flex w-full max-w-measure flex-col gap-group pt-in">
             {children}
           </div>
-        </div>
+        </ScrollArea>
       </section>
     </PageName.Provider>
   );

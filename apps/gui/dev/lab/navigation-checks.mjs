@@ -1,6 +1,18 @@
 import {DECK_ACTION_REACH,DECK_HANDOFF} from '../../src/lib/deck-intent.ts';
 import assert from 'node:assert/strict';
 
+/** Prefer the header Back action; edge navigation supports buttonless frames. */
+export async function backFromConversation(page){
+  const back=page.locator('[data-lab-model-back]:not([inert]):visible').first();
+  if(await back.count()){await back.click();return;}
+  await page.locator('[data-session-header]:not([inert],[inert] *):visible').evaluate(async header=>{
+    const host=header.closest('[data-swipe-host]');if(!host)throw new Error('Conversation has no back-gesture owner');
+    const bounds=host.getBoundingClientRect(),start=bounds.left+4,end=bounds.left+bounds.width*.7,y=bounds.top+Math.min(200,bounds.height/2);
+    const send=(type,x)=>{const point=new Touch({identifier:1,target:host,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y});host.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:type==='touchend'?[]:[point],changedTouches:[point]}));};
+    send('touchstart',start);await new Promise(requestAnimationFrame);send('touchmove',end);await new Promise(requestAnimationFrame);send('touchend',end);
+  });
+}
+
 export async function checkMobileNavigation(page,scene,items,capture,operation='browse') {
   const content=scene==='content';
   const reach=DECK_ACTION_REACH.bottom;
@@ -34,7 +46,9 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
       await start();await action(touch*(reach.create+.4));
       await page.locator('[data-lab-fan-new][data-active]').waitFor();
       assert.deepEqual(await snapshot(),before,'Near action only previews before release');
-      await send('touchEnd');await created();
+      await send('touchEnd');
+      if(!content){await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New opens the session form without creating a tab before confirmation');await capture('create-form');return;}
+      await created();
       await page.waitForTimeout(300);
       assert.equal(count(await snapshot()),count(before)+1,'Pointer and touch completion create exactly one tab');
       await capture('created');return;
@@ -180,16 +194,24 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     await capture('all-tabs');
     {
       const sheet=page.locator('.mobile-content-sheet:visible,[data-tab-sheet]:visible');
+      const sdk=sheet.locator('xpath=ancestor::dialog[1]');
+      if(await sdk.count()){
+        assert.equal(await sdk.locator('.lg-sheet-handle').count(),1,'The SDK owns one sheet handle outside the task content');
+        const panel=await sdk.locator('.lg-sheet-panel').boundingBox(),viewport=page.viewportSize();
+        assert(panel&&panel.x>=0&&panel.x+panel.width<=viewport.width&&Math.min(panel.y+panel.height,viewport.height)>Math.max(panel.y,0),'The SDK panel intersects its clipped visible sheet');
+        await page.waitForFunction(()=>{const node=document.querySelector('[data-tab-sheet-new]');if(!node)return false;const box=node.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;});
+      }else{
       const grab=sheet.locator('[data-place-grab],[data-sheet-grabber]');
       assert.equal(await grab.count(),1,'The actual content sheet owns its expansion handle');
       const height=await sheet.evaluate(el=>el.closest('[data-session-screen]')?.clientHeight??visualViewport?.height??innerHeight);
       if(await sheet.getAttribute('data-detent')!=='full')await grab.click();
       await page.waitForFunction(height=>[...document.querySelectorAll('.mobile-content-sheet,[data-tab-sheet]')].some(el=>el.getClientRects().length&&el.getAttribute('data-detent')==='full'&&Math.abs(el.getBoundingClientRect().height-height)<=1),height);
       assert(Math.abs((await sheet.boundingBox()).height-height)<=1,'The existing highest sheet detent fills its actual session viewport');
+      }
       await capture('full-sheet');
     }
     await rows.locator('[data-tab-sheet-new]').click();
-    await created();
+    if(content)await created();else{await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New from All opens the same uncommitted sidebar form');}
   }finally{
     await send('touchCancel').catch(()=>{});
     await session.detach();

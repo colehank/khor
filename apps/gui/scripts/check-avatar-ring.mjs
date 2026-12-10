@@ -20,7 +20,7 @@ import {TabStrip} from '../src/browse/TabStrip';
 import {SessionFace} from '../src/components/SessionFace';
 import {SettingsProvider} from '../src/settings';
 import {TooltipProvider} from '../src/components/ui/tooltip';
-import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/session-content.css';
+import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';import '../src/styles/session-content.css';
 const face={canvas:80,background:'#e03030',radius_ratio:.5,mark:{ink:'dark',veil:0},paint:{variant:'bauhaus',shapes:[]}};
 const states=['busy','blocked','done','errored','failed','idle'];
 const faces=states.map(word=>({id:word,label:word,path:'',face,session:{word,kind:'agent',category:'codex'}}));

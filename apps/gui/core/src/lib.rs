@@ -20,6 +20,7 @@ mod connection;
 pub mod console;
 pub mod console_complete;
 pub mod file_handoff;
+pub mod file_transfer;
 pub mod files;
 pub mod git;
 pub mod history_export;
@@ -1258,10 +1259,8 @@ pub struct AccountRing {
 /// named.
 pub async fn quota_board(root: &Path) -> Result<Vec<AccountRing>, String> {
     let n = open_async(root).await?;
-    // This machine's own login joins the list as a registration the
-    // first time it is found (`Node::adopt_subscriptions`). A failure
-    // here is not the board's: the list is still the list.
-    let _ = n.adopt_subscriptions();
+    // Discovery and opening the board are read-only. Only explicit Import
+    // admits a newly found login; reading must not pre-empt that choice.
     let me = n.device_str().to_owned();
     let names: std::collections::HashMap<String, String> =
         n.devices()?.into_iter().map(|d| (d.id, d.name)).collect();
@@ -3005,10 +3004,11 @@ pub async fn open_shell(
     size: Option<(u16, u16)>,
     token: &str,
     shell: Option<khor_node::shell_start::WindowsShell>,
+    argv: Option<Vec<String>>,
 ) -> Result<String, String> {
     let size = size.unwrap_or((80, 24));
     let start = khor_node::shell_start::ShellStart {
-        argv: None,
+        argv,
         shell,
         token: token.into(),
         title: title.into(),

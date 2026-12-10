@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 /**
  * 最近, the 附栏's first seat and its landing (UX-30 §3): one list, types
  * mixed, newest first — files, workspaces, pages — each row with the
@@ -121,7 +122,7 @@ export function SideRecent({
           The find row, with no ＋: nothing is made here (UX-40 §1); while
           it holds words, 过去24小时 steps aside and the rows narrow. */}
       <SideFind label={gui.search_recent} query={query} onQuery={setQuery} />
-      <div data-nav-clear className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea data-nav-clear viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1">
         {query.trim() === "" && today}
         <SideList
           rows={rows}
@@ -131,7 +132,7 @@ export function SideRecent({
           empty={gui.side_recent_here_none}
           mark={{ "data-list": "recent", "data-recent-slice": "here" }}
         />
-      </div>
+      </ScrollArea>
     </div>
   );
 }

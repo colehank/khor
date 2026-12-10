@@ -1,4 +1,8 @@
 import {Button} from "@/components/ui/button";
+import {SearchField} from "@/components/ui/input";
+import {GlassSurface} from "@/components/GlassSurface";
+import {PointContextMenu} from "@/components/ui/context-menu";
+import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogFooter} from "@/components/ui/dialog";
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {linkIntent,canActivateTerminalLink,type LinkIntent} from "@/lib/content-link-intent";
 import {claimTerminalLinkClicks} from "@/lib/term-link-gesture";
@@ -136,8 +140,9 @@ import { notesFirstTouch } from "@/lib/term-first-touch";
 import { swipeFolds, swipeLowers } from "@/lib/term-swipe";
 import { KHOR_ANSI, terminalTheme, terminalAppearance, onTermTheme } from "@/lib/term-theme";
 import { windowOpacity, onWindowSurface } from "@/lib/window-surface";
-import { keyPanelUp, lowerKeyPanel } from "@/lib/key-panel";
-import { footHeld, holdFoot, keyboardCover, keyboardShown, viewportMoving, waitForKeyboardReturn } from "@/lib/viewport";
+import { keyPanelUp, lowerKeyPanel, keyPanelGone, keyPanelReplaced, openKeyPanel } from "@/lib/key-panel";
+import { footHeld, keyboardShown, viewportMoving } from "@/lib/viewport";
+import {useAttachmentPanel} from '@/hooks/use-attachment-panel';
 import { softDeletes } from "@/lib/term-soft-delete";
 import { nativeSelects, selectionHolds, selectionUp, type MenuBox, type Picked, type Selects } from "@/lib/term-select";
 import { hideEditMenuAt, offerEditMenu, showEditMenuAt, type EditItem } from "@/lib/edit-menu";
@@ -1296,6 +1301,9 @@ export function TerminalPane({
   const [stallSince, setStallSince] = useState(0);
   const rejoining = stall !== null;
   const inBar = useInBar();
+  // The deck already owns the glass; wide standalone verbs keep their surface.
+  const LeadControl = inBar ? GlassItem : GlassCircle;
+  const leadControlStyle = inBar ? {width:'var(--glass-btn)',height:'var(--glass-btn)'} : undefined;
   // **The drops that did not get there** (NOTICE-BRIEF): each stays on
   // the session's pill until 重试 or 取消, its failure in parts
   // (`failedNotice`). ⚠️ 墓碑: `dropWhy`, the backend's whole sentence in
@@ -1391,23 +1399,12 @@ export function TerminalPane({
     setModsShown(m);
   };
 
-  // The block menu goes away on a press anywhere else, Esc, or a scroll.
-  useEffect(() => {
-    if (!blockMenu) return;
-    const away = () => setBlockMenu(null);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") away();
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc, true);
-    const scroller = scrollerRef.current;
-    scroller?.addEventListener("scroll", away, { passive: true });
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc, true);
-      scroller?.removeEventListener("scroll", away);
-    };
-  }, [blockMenu]);
+  // Glisse owns outside press and Escape; terminal scrolling invalidates
+  // a block's point without changing its action model.
+  useEffect(()=>{
+    if(!blockMenu)return;const scroll=scrollerRef.current,away=()=>setBlockMenu(null);
+    scroll?.addEventListener('scroll',away,{passive:true});return()=>scroll?.removeEventListener('scroll',away);
+  },[blockMenu]);
 
   useLayoutEffect(() => {
     const box = boxRef.current;
@@ -3019,58 +3016,21 @@ export function TerminalPane({
   }, []);
   useEffect(() => { notifyRecovery(); }, [joining, opening, dropShare, dropNames]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [attachmentOpen,setAttachmentOpen]=useState(false);
   const [attachmentInto,setAttachmentInto]=useState<string|null>(null);
-  const [attachmentBand, setAttachmentBand] = useState(0);
-  const attachmentKeyboard = useRef(false);
-  const releaseAttachmentFoot = useRef<(() => void) | null>(null);
-  const stopKeyboardWait = useRef<(() => void) | null>(null);
-  const releaseFoot = useCallback(() => {
-    stopKeyboardWait.current?.();
-    stopKeyboardWait.current = null;
-    releaseAttachmentFoot.current?.();
-    releaseAttachmentFoot.current = null;
-  }, []);
-  useLayoutEffect(() => {
-    if (!active) {
-      attachmentKeyboard.current = false;
-      setAttachmentOpen(false);
-    }
-    return releaseFoot;
-  }, [active, releaseFoot]);
+  const attachmentPanel=useAttachmentPanel({field:()=>termRef.current?.textarea,viewport:boxRef,scope:id,active,terminal:true});
+  const {open:attachmentOpen,height:attachmentBand,keyboard:attachmentKeyboard}=attachmentPanel;
   const openAttachment = useCallback(() => {
     if (attachmentOpen || dropping.current) return;
-    releaseFoot();
-    const field = termRef.current?.textarea;
-    const covered = coarse ? keyboardCover() : 0;
-    const previousHold = coarse ? footHeld() : null;
-    attachmentKeyboard.current = covered > 0 && !!field;
-    if (covered > 0) {
-      const height = Math.max(covered, previousHold ?? 0);
-      holdFoot(height);
-      releaseAttachmentFoot.current = () => {
-        if (footHeld() === height) holdFoot(previousHold);
-      };
-      if (field) lowerKeyboard(field);
-    }
-    setAttachmentBand(Math.max(covered, previousHold ?? 0));
-    setAttachmentOpen(true);
-  }, [attachmentOpen, coarse, releaseFoot]);
-  const closeAttachment = useCallback(() => {
-    const field = termRef.current?.textarea;
-    if (attachmentKeyboard.current && field?.isConnected) {
-      raiseKeyboard(field);
-      stopKeyboardWait.current = waitForKeyboardReturn(releaseFoot);
-    } else {
-      releaseFoot();
-      if (field?.isConnected) {
-        if (!coarse) field.focus({ preventScroll: true });
-        else if (document.activeElement !== field || field.inputMode !== "none") lowerKeyboard(field);
-      }
-    }
-    attachmentKeyboard.current = false;
-    setAttachmentOpen(false);
-  }, [coarse, releaseFoot]);
+    const resume=keyPanelReplaced(),reservedBand=footHeld()??0;
+    keyPanelGone();
+    attachmentPanel.show(resume,reservedBand);
+  }, [attachmentOpen, attachmentPanel.show]);
+  const closeAttachment=useCallback(()=>attachmentPanel.close(),[attachmentPanel.close]);
+  const attachmentKeys=()=>{
+    const resume=attachmentKeyboard.current,field=termRef.current?.textarea;
+    attachmentPanel.close(false);
+    if(field)openKeyPanel(field,'keys',resume);
+  };
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const changeAttachments = useCallback((next: Attachment[]) => {
@@ -3319,13 +3279,14 @@ export function TerminalPane({
         screen's top-right corner. */}
     {finding && (
       <div data-term-find-row className="flex flex-none justify-end px-page pt-[var(--day-over)] pb-xxs">
-        <div data-term-find className="glass flex h-glass-btn min-w-0 items-center gap-1 rounded-full ps-3 pe-glass-pad">
-          <input
+        <div data-term-find className="flex min-w-0 items-center gap-1">
+          <SearchField
             data-term-find-input
             autoFocus
             value={query}
             placeholder={gui.search_terminal}
-            onChange={(e) => look(e.target.value)}
+            onValueChange={look}
+            aria-label={gui.search_terminal}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -3341,7 +3302,7 @@ export function TerminalPane({
                 }
               }
             }}
-            className="min-w-0 w-48 bg-transparent text-callout outline-none placeholder:text-tertiary"
+            className="min-w-0 w-48"
           />
           <span data-term-find-hits className="min-w-12 text-right text-caption tabular-nums text-muted-foreground">
             {hitsText}
@@ -3454,19 +3415,16 @@ export function TerminalPane({
         <div data-term-room ref={roomRef} aria-hidden />
       </div>
       {asking && (
-        <div
-          data-term-ask
-          role="alertdialog"
-          className="glass absolute inset-x-2 bottom-2 z-20 flex flex-col gap-in rounded-lg p-3 font-sans"
-        >
-          <span className="text-body">{asking.text}</span>
+        <Dialog open={active&&!hidden} onOpenChange={open=>{if(!open){asking.stop();setAsking(null);}}}>
+        <DialogContent data-term-ask>
+          <DialogHeader><DialogTitle>{asking.text}</DialogTitle></DialogHeader>
           {asking.detail && (
             <span data-term-ask-detail className="truncate text-callout text-muted-foreground" style={{ fontFamily: "var(--font-term)" }}>
               {asking.detail}
             </span>
           )}
-          <span className="flex justify-end gap-in">
-            <button
+          <DialogFooter>
+            <Button
               type="button"
               data-term-ask-no
               onMouseDown={(e) => e.preventDefault()}
@@ -3474,11 +3432,10 @@ export function TerminalPane({
                 asking.stop();
                 setAsking(null);
               }}
-              className="min-h-touch rounded-md px-3 text-body hover:bg-fill"
             >
               {asking.no}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-term-ask-yes
               onMouseDown={(e) => e.preventDefault()}
@@ -3486,22 +3443,23 @@ export function TerminalPane({
                 asking.go();
                 setAsking(null);
               }}
-              className="min-h-touch rounded-md bg-fill-strong px-3 text-body"
+              variant="primary"
             >
               {asking.yes}
-            </button>
-          </span>
-        </div>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+        </Dialog>
       )}
       {composingText && (
-        <div
+        <GlassSurface
           data-term-composing
           aria-hidden
-          className="glass pointer-events-none absolute inset-x-2 bottom-2 z-10 truncate rounded-md px-3 py-1 text-[length:var(--text-term)]"
+          className="pointer-events-none absolute inset-x-2 bottom-2 z-10 truncate rounded-md px-3 py-1 text-[length:var(--text-term)]"
           style={{ fontFamily: "var(--font-term)", marginBottom: composeLift }}
         >
           {composingText}
-        </div>
+        </GlassSurface>
       )}
       {peek && (
         // **A picture, opened whole** (roadmap 3.3): over the pane, fitted,
@@ -3569,35 +3527,10 @@ export function TerminalPane({
           </GlassCircle>
         </div>
       )}
-      {blockMenu && (
-        <div
-          data-term-block-menu
-          role="menu"
-          className="glass absolute z-20 flex min-w-44 flex-col rounded-lg p-1"
-          style={{
-            left: Math.max(8, Math.min(blockMenu.x, (boxRef.current?.clientWidth ?? 0) - 192)),
-            top: Math.max(8, Math.min(blockMenu.y, (boxRef.current?.clientHeight ?? 0) - 48 * blockMenu.acts.length)),
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {blockMenu.acts.map((a) => (
-            <button
-              key={a.name}
-              type="button"
-              role="menuitem"
-              data-term-block-act={a.name}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setBlockMenu(null);
-                a.run();
-              }}
-              className="min-h-touch rounded-md px-3 text-left text-body hover:bg-fill"
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {blockMenu&&<PointContextMenu label={gui.rail_more}
+        point={{x:(boxRef.current?.getBoundingClientRect().left??0)+blockMenu.x,y:(boxRef.current?.getBoundingClientRect().top??0)+blockMenu.y}}
+        contentProps={{'data-term-block-menu':true}} onClose={()=>setBlockMenu(null)}
+        items={blockMenu.acts.map(action=>({label:action.label,mark:{'data-term-block-act':action.name},onSelect:action.run}))}/>}
       {/* The way back down, and the only sign that anything arrived
           while the reader was up in history. Two sentences on one
           control: "something came in" and "you are simply not at the
@@ -3663,7 +3596,7 @@ export function TerminalPane({
         </div>
       )}
     </div>
-    {active&&!attachmentOpen&&attachments.length>0&&<div className="pointer-events-none absolute bottom-0 right-0 z-10 p-row"><Button data-term-attachment-resume className="pointer-events-auto min-h-touch" onMouseDown={event=>event.preventDefault()} onClick={openAttachment}>待发送 · {attachments.length} 项</Button></div>}
+    {active&&!attachmentOpen&&attachments.length>0&&<div className="pointer-events-none absolute bottom-0 right-0 z-10 p-row"><Button data-term-attachment-resume className="pointer-events-auto" onMouseDown={event=>event.preventDefault()} onClick={openAttachment}>待发送 · {attachments.length} 项</Button></div>}
     {/* **Under a finger, the keys a soft keyboard lacks and the switch
         for the keyboard** (`TermKeys`, 2026-10-02). On the narrow face
         they go to the session bar (row 2, and row 1's right end); where
@@ -3678,14 +3611,15 @@ export function TerminalPane({
         2026-10-07 12:50), as a page's reload is its stop while it loads. */}
     {active && dropNames !== null && (
     <BarSeat at="lead">
-      <GlassCircle
+      <LeadControl
         data-term-drop-stop
+        style={leadControlStyle}
         aria-label={gui.term_drop_stop}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => dropCancel.current()}
       >
         <IconClose />
-      </GlassCircle>
+      </LeadControl>
     </BarSeat>
     )}
     {/* **The pill's room is the notice's** (NOTICE-BRIEF): while
@@ -3693,15 +3627,16 @@ export function TerminalPane({
         立即重试 / 重试 are in the grown view — no reload beside it. */}
     {active && dropNames === null && !(inBar && (missed.length > 0 || rejoining)) && (
     <BarSeat at="lead">
-      <GlassCircle
+      <LeadControl
         data-term-reload
+        style={leadControlStyle}
         data-joining={joining || undefined}
         aria-label={gui.term_reload}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void reopenRef.current?.()}
       >
         <IconReload className={cn(joining && "animate-spin motion-reduce:animate-none")} />
-      </GlassCircle>
+      </LeadControl>
     </BarSeat>
     )}
     {/* **The join runs the pill's line** (UX-31): the slot under the pill
@@ -3733,14 +3668,14 @@ export function TerminalPane({
         </KeyRowSeats>
       </>
     )}
-    {active&&<AttachmentPicker viewport={boxRef} terminalOverlay keyboardBand={attachmentBand} open={attachmentOpen}
+    {active&&<AttachmentPicker viewport={boxRef} id={attachmentPanel.id} keyboardManaged terminalOverlay keyboardBand={coarse?attachmentBand:0} open={attachmentOpen}
       onClose={closeAttachment} onSent={closeAttachment}
       onBeforeSend={() => {
         // iOS needs the send press to return the keyboard. The pending
         // transfer stays on the session pill and a failed draft can reopen.
         if (attachmentKeyboard.current) closeAttachment();
       }}
-      road={{machine:machine??null,cwd:doing?.cwd??null,selected:attachments,into:attachmentInto,onInto:setAttachmentInto,
+      road={{machine:machine??null,cwd:doing?.cwd??null,selected:attachments,into:attachmentInto,onInto:setAttachmentInto,onKeys:attachmentKeys,
        add:items=>changeAttachments(addAttachments(attachmentsRef.current,items)),
        replace:(entry,file)=>changeAttachments(attachmentsRef.current.flatMap(item=>item.key===entry.key?deviceAttachments([file],false,gui.machine_here):[item])),
        remove:entry=>changeAttachments(attachmentsRef.current.filter(item=>item.key!==entry.key)),

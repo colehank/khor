@@ -16,6 +16,8 @@ let vite,browser;
 try {
  const api=put(`scripts/${prefix}-api.ts`, `
 export const inApp=true,calls=[];const pages=new Map(),destinations=new Map(),opening=new Set(),pending=[];let hold=false,moveHold=false;const moving=[];
+// Shared Glass observes the native window capability without invoking it.
+export const isMenuFace=false,windowAppearanceSupport=()=>Promise.resolve({supported:false,blur:false}),setWindowAppearance=()=>Promise.resolve();
 export const openPage=(tab,machine,url,at)=>{calls.push({cmd:'open',tab,machine,url,at});if(opening.has(tab)){calls.push({cmd:'label-conflict',tab});return Promise.reject(Error('webview label already exists'));}opening.add(tab);const run=()=>{opening.delete(tab);destinations.set(tab,{machine,url});if(!pages.has(tab))pages.set(tab,{visible:true,scroll:417,form:'kept'});else pages.get(tab).visible=true;return {addr:'',session:''};};return hold?new Promise(done=>pending.push(()=>done(run()))):Promise.resolve(run());};
 export const movePage=(tab,at)=>{calls.push({cmd:'move',tab,at});return moveHold?new Promise(done=>moving.push(done)):Promise.resolve();};
 export const hidePage=tab=>{calls.push({cmd:'hide',tab});if(pages.has(tab))pages.get(tab).visible=false;return Promise.resolve();};
@@ -29,7 +31,7 @@ export const hideMenu=id=>{calls.push({cmd:'hide-menu',id});return Promise.resol
 window.nativeFixture={calls,state:tab=>pages.get(tab),target:tab=>destinations.get(tab),hold:value=>hold=value,settle:()=>pending.splice(0).forEach(run=>run()),holdMoves:value=>moveHold=value,settleMoves:()=>moving.splice(0).forEach(done=>done())};`);
  put(`scripts/${prefix}.tsx`, `import {StrictMode,useRef,useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
 import {BrowserPane,normalize} from '../src/views/BrowserPane';import {PageField} from '../src/browse/PageField';import {OmniMenu,useFloatedMenu} from '../src/components/OmniMenu';import {TooltipProvider,Tooltip,TooltipTrigger,TooltipContent} from '../src/components/ui/tooltip';
-import '../src/styles/tokens.css';import '../src/styles/app.css';
+import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const root=createRoot(document.getElementById('root')),no=()=>{};
 const machine={id:'local',name:'local',shown:'Local',me:true,hop:'direct',paused:false,face:null};
 function Fixture({tab='page',suspended=false,hidden=false,owner='a',width=800,url='https://example.test',exit='local',here=true}){const anchor=useRef(null),[rows,setRows]=useState(null);const floated=useFloatedMenu(anchor,rows,no,true,{onDismiss:()=>setRows(null)});window.showSharedMenu=()=>setRows({groups:[{key:'g',label:'',candidates:[{key:'one',label:'One'}]}],at:0});return <TooltipProvider delayDuration={0}><div><PageField tab={tab} machine={machine} devices={[machine]} at='https://example.test' steps={false} suggestAddresses={false} onGo={no}/><button data-outside>Outside</button><button ref={anchor} data-shared-anchor>Shared menu</button>{rows&&!floated&&<OmniMenu rows={rows} onPick={no}/>}</div><div style={{position:'absolute',left:0,top:100,width,height:600}} aria-hidden={hidden||undefined} inert={hidden||undefined}><BrowserPane retentionOwner="fixture" key={owner} tab={tab} machine={exit} device={exit} url={url} here={here} suspended={suspended} onOpened={no} onWent={no} onPopped={no} onTitle={no}/></div><Tooltip><TooltipTrigger asChild><button data-tooltip-trigger style={{position:'absolute',left:300,top:70}}>Hover</button></TooltipTrigger><TooltipContent side='bottom'>Safe tooltip</TooltipContent></Tooltip></TooltipProvider>;}
@@ -43,7 +45,9 @@ window.fixture={normalize,render:props=>flushSync(()=>root.render(<Fixture {...p
  while(!ready&&Date.now()<deadline){try{ready=(await fetch(`http://localhost:${port}/${prefix}.html`,{signal:AbortSignal.timeout(1000)})).ok;}catch{}if(!ready)await pause(100);}
  assert(ready,log||'Vite did not serve the fixture');
  browser=await chromium.launch({channel:'chrome',headless:process.env.BROWSER_YIELD_HEADED!=='1'});const page=await browser.newPage({viewport:{width:1100,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(`http://localhost:${port}/${prefix}.html`);await page.waitForFunction(()=>window.nativeFixture?.state('page')?.visible);
+ await page.goto(`http://localhost:${port}/${prefix}.html`);await page.waitForFunction(()=>window.nativeFixture?.state('page')?.visible).catch(async error=>{
+  console.error({errors,body:await page.locator('body').innerText(),vite:log});throw error;
+ });
  for(const [address,want] of [['127.0.0.1:8924','http://127.0.0.1:8924/'],['localhost:8924/path?q=1','http://localhost:8924/path?q=1'],['LOCALHOST.:8924','http://localhost.:8924/'],['[::1]:8924','http://[::1]:8924/'],['127.1:8924','http://127.0.0.1:8924/'],['example.com','https://example.com'],['localhost.example.com','https://localhost.example.com'],['127.example.com','https://127.example.com'],['127.0.0.1.evil.example','https://127.0.0.1.evil.example'],['localhost@evil.example','https://localhost@evil.example'],['https://localhost:8924','https://localhost:8924'],['http://example.com','http://example.com'],['  ','']]) {
   assert.equal(await page.evaluate(value=>fixture.normalize(value),address),want||null,`wrong scheme for ${address}`);
  }

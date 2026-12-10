@@ -32,7 +32,73 @@ fn main() {
                 if mode != "no-fork" {
                     caps["sessionCapabilities"]["fork"] = json!({});
                 }
-                json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}})
+                if mode == "config-load" {
+                    caps["sessionCapabilities"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("resume");
+                }
+                let mut hello = json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}});
+                if mode.starts_with("read-") && mode != "read-unsupported" {
+                    hello["_meta"] = json!({"sessionRead":{"supported":true}});
+                }
+                if mode.starts_with("steering-") {
+                    hello["agentCapabilities"]["promptCapabilities"] =
+                        json!({"image":true,"embeddedContext":true});
+                    hello["agentInfo"] =
+                        json!({"name":"@agentclientprotocol/codex-acp","version":"2.13.0"});
+                    hello["_meta"] = json!({"steering":{"supported":mode!="steering-unsupported"}});
+                    if mode == "steering-old" {
+                        hello["agentInfo"]["version"] = json!("2.12.0");
+                    }
+                    if mode == "steering-unrecognized" {
+                        hello["agentInfo"]["name"] = json!("unknown-provider");
+                    }
+                }
+                hello
+            }
+            "_session/read" => {
+                if mode == "read-unsupported" {
+                    panic!("An unadvertised read must never be sent");
+                }
+                let session = request["params"]["sessionId"].as_str().unwrap();
+                let cursor = request["params"]["replayFrom"]["type"] == "cursor";
+                if mode == "read-large" {
+                    let text = "x".repeat(16 * 1024);
+                    for _ in 0..5000 {
+                        println!(
+                            "{}",
+                            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+                        );
+                    }
+                }
+                // This prefix must disappear if an invalid cursor retries or
+                // the source refuses the read after emitting some updates.
+                println!(
+                    "{}",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId": if mode == "read-foreign" { "foreign" } else {session},
+                        "update":{"sessionUpdate":"tool_call","toolCallId":if cursor {"suffix"}else{"base"},"kind":"read","title":"Reading configuration","rawInput":{"path":"config.json"},"_meta":{"provider":{"action":"read"}}}
+                    }})
+                );
+                if mode == "read-error" || mode == "read-invalid" && cursor {
+                    println!(
+                        "{}",
+                        json!({"jsonrpc":"2.0","id":request["id"],"error":{
+                            "code":if mode=="read-invalid" {-32602}else{-32603},"message":"fixture refusal",
+                            "data":{"reason":if mode=="read-invalid" {"invalid_cursor"}else{"history_read_failed"}}
+                        }})
+                    );
+                    std::io::stdout().flush().unwrap();
+                    continue;
+                }
+                if mode == "read-settings" {
+                    json!({"cursorId":"next-read","_meta":{"modelId":"read-model"},"modes":{"currentModeId":"ask","availableModes":[]}})
+                } else if mode == "read-legacy" {
+                    json!({})
+                } else {
+                    json!({"cursorId":"next-read"})
+                }
             }
             "session/list" => {
                 if request["params"]["cursor"].is_null() {
@@ -44,6 +110,14 @@ fn main() {
                     json!({"sessions":[{"sessionId":"original-a","cwd":directory,"title":"same title"},{"sessionId":"original-b","cwd":directory,"title":"same title"}]})
                 }
             }
+            "session/new" | "session/load" | "session/resume" => configuration(
+                mode,
+                if method == "session/new" {
+                    json!("owned-session")
+                } else {
+                    request["params"]["sessionId"].clone()
+                },
+            ),
             "session/fork" => {
                 if mode == "no-fork" {
                     panic!("An unadvertised fork must never be sent");
@@ -53,7 +127,20 @@ fn main() {
                 } else {
                     json!("independent-branch")
                 };
-                json!({"sessionId":id})
+                configuration(mode, id)
+            }
+            "_session/steering" => {
+                assert_eq!(
+                    request["params"]["_meta"]["steering"]["idleBehavior"],
+                    "promptRequired"
+                );
+                assert_eq!(request["params"]["sessionId"], "owned-session");
+                match mode {
+                    "steering-injected" => json!({"outcome":"injected"}),
+                    "steering-idle" => json!({"outcome":"promptRequired","reason":"noRunningTurn"}),
+                    "steering-unknown" => json!({"outcome":"something-new"}),
+                    _ => panic!("Unadvertised steering must not be requested"),
+                }
             }
             "session/prompt" => json!({"stopReason":"end_turn"}),
             "session/cancel" => continue,
@@ -65,4 +152,19 @@ fn main() {
         );
         std::io::stdout().flush().unwrap();
     }
+}
+
+fn configuration(mode: &str, id: Value) -> Value {
+    let mut value = json!({"sessionId":id});
+    if mode == "config-options" {
+        value["configOptions"] = json!([
+            {"id":"selected-provider-model","name":"Model","category":"model","type":"select","currentValue":"provider-model","options":[{"value":"provider-model","name":"Provider model"}]},
+            {"id":"mode","name":"Permissions","category":"mode","type":"select","currentValue":"ask","options":[{"value":"ask","name":"Ask"}]}
+        ]);
+    } else if mode == "config-meta" {
+        value["_meta"] = json!({"modelId":"metadata-model"});
+    } else if mode.starts_with("config-") {
+        value["models"] = json!({"currentModelId":"legacy-model"});
+    }
+    value
 }

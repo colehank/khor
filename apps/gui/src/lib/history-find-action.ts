@@ -1,5 +1,6 @@
 import type { historySource } from './history-source';
 import { historyText, historyPartComplete, type FindHit } from './history-find-model';
+import { historyDisplayPage } from './history-window';
 import { paintHistory } from './history-paint';
 import { recordText } from './history-find-record';
 import { historyReplayText, HistoryReplaySourceChanged } from './history-find-stream';
@@ -56,7 +57,8 @@ export async function historyFindAction(action: HistoryFindAction, hit: FindHit,
     if (page.reset) throw new HistoryActionFailure('source_changed');
     if (page.entries.length > 128 || page.encoded_bytes > 512 * 1024 || utf8.encode(JSON.stringify(page)).length > 512 * 1024)
       throw new Error('history text page exceeds its byte budget');
-    let items = paintHistory(page.entries, page.references);
+    page = historyDisplayPage(page);
+    const items = paintHistory(page.entries, page.references);
     let index = items.findIndex(item => item.historyEntries.includes(hit.entry));
     if (index < 0) throw new HistoryActionFailure('incomplete');
     let body = historyText(items[index]);

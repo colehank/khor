@@ -99,6 +99,11 @@ macro_rules! roots {
         $visit!(khor_core::Load);
         $visit!(khor_gui_core::QuotaAnswer);
         $visit!(khor_gui_core::chat::ChatBatch);
+        $visit!(khor_gui_core::chat::HistoryTurn);
+        $visit!(khor_gui_core::chat::HistoryTurns);
+        $visit!(khor_gui_core::chat::HistoryActivity);
+        $visit!(khor_gui_core::chat::HistoryTool);
+        $visit!(khor_node::session_content::turn_directory::activity::ActivityQuery);
         $visit!(khor_gui_core::chat::HistoryPage);
         $visit!(khor_gui_core::chat::HistoryRecordChunk);
         $visit!(khor_gui_core::chat::HistoryProjection);

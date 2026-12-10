@@ -1113,6 +1113,9 @@ impl LiveKind {
         self.discover()
             .rows
             .into_iter()
+            // Fresh crash sightings remain discoverable, but their dead
+            // writer is not another running host. Absence still stays Unknown.
+            .filter(|found| found.sighting.word != State::Failed)
             .map(|found| found.sighting.vendor_session_id)
             .collect()
     }

@@ -9,6 +9,12 @@
 
 ## 一、什么必须走 token
 
+`node scripts/check-lab-local-reads.mjs` 验证可选本机只读 Lab 数据源的读取白名单、凭据隔离、并发合并、缓存、进程查询范围及错误，不连接真实账号；已纳入 unit 入口。真实数据仅由可信 runtime 开启，普通夹具验收保持隔离。
+
+`node scripts/check-attachment-paths.mjs` 检查 GUI 与 Khor 持久附件路径格式的往返及普通正文保留；已纳入 unit 入口。`LAB_CHECKS=sent-attachments node dev/lab/check-app.mjs` 使用既有 `LAB_BUNDLE`／`LAB_REPORT` 检查真实发送、叠片归属、展开位置、键盘、草稿预览与原文件打开，默认完整 App 检查也运行。开发阶段只针对本次附件链路冒烟。
+
+完整 App Lab 的 `LAB_CHECKS=streaming-disclosures node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE`／`LAB_REPORT`，默认完整检查也运行。它检查 ACP 与 Khor 流式结束时用户选定的工具展开状态、原 DOM、正文锚点及工具内滚动位置保留；用户未操作的过程仍正常归档，完成后主动收起仍有效。开发迭代只运行该 helper 的针对性检查，完整浏览器矩阵留待批次验收。
+
 字号、行高、字重、圆角、间距、像素尺寸、动效时长——组件里出现这几类的
 字面量就是在 tokens.css 之外新开了一个出处。写法上:
 
@@ -590,6 +596,8 @@ press handler on any stop`——**那不是坏消息,那是「债还了,删行�
 
 - `npm run scroll-surfaces`：启动隔离 Vite／Chromium，点击同一 `lab/scroll-surfaces.html` 检查按钮，验证共享 band／正式 PaneBar 的三类标题 × 明暗 × 实色／透明 × 0／45／100 共 36 项。标题无分割线／独立调色底且文字满值，正文渐隐起点对齐标题顶端、终点覆盖标题下沿；首行、范围与 180 的阅读位置跨材质保持。Chrome 图案背景只能验证 CSS 合成，不代替原生透明／毛玻璃。原生 Mac、Windows、Linux 多列表滚动另验。
 - `npm run sticky-fade`：不启动浏览器，执行正式 scroll-edge owner 的 14 项受控几何／observer 检查，包含局部口不改布局、显式 DOM 正文／原生空端及 overlap 清理、先注册 owner 保持、静止／held、flush 收口、普通兄弟正文、边框／既有内边距／sticky top 及卸载清理。并非真实 CSS／原生叠层验收。
+- `npm run glisse-scroll-area`：使用 `LAB_ORIGIN` 指定隔离的完整前端 Lab；在 Chromium／WebKit、390／1280及浅深主题检查 ScrollArea 的真实标题深度、只有一个滚动边缘、没有无 bar 的额外染色带、单份顶部内边距及搜索取消后保留阅读位置。`LAB_REPORT` 保存截图与几何；iPhone 合成和手势仍需实机验收。
+- `SCROLL_AREA_EVIDENCE=<私有目录> npm run scroll-area-ui`：快速 Chromium 桌面回归，使用正式 ListPane、SideList、Glisse ScrollArea 和 TanStack。千行虚拟列表从30000px一次平滑回到真实顶部，检查辅助滚动条输入、正文滚动、追加时阅读位置、减少动态效果与键盘焦点。Glisse1.0.2的异步滚动条回写在修复前只移动约8px；共用接入层只允许来自滚动条的输入驱动正文，不增加动画或测量循环。完整历史分页仍由 `history-scroll-ui` 验证。
 - `npm run commit-sticky-jump`：不启动浏览器，执行正式 CommitPage 跳文件回调的 4 项检查，覆盖实际 scroll-padding、局部口零偏移、重复跳转和缺失目标。宽窄回切、首行不遮挡及阅读布局由正式 CommitPage Lab 实测。
 - 固定标题正式组件隔离页：`lab/sticky-fade.html` 明暗 × 三外观 × 宽窄、动态标题、二级 sticky 和减少透明；`lab/sticky-consumers.html` 宽窄回切／跳文件／静止与小幅滚动；`lab/sticky-machine.html` 既有列轨、页面滚动、排序、窄屏卡片／裁剪。2026-10-29 实测收据在第二轮 G 任务卡；原先 2026-10-19 的 36 项是旧布局历史，不替代新契约验收。
 - `npm run scroll-health`：不启动浏览器的生产计时模型与被动事件监听生命周期测试，纳入默认前端检查。增加的是下一次卡顿的限频诊断，不是已确认修复；iPhone 上须复现后读取该设备的诊断记录，不能用 Mac 的 face-notes 代替。
@@ -638,7 +646,7 @@ press handler on any stop`——**那不是坏消息,那是「债还了,删行�
 
 ### 新建会话的可选名称与对齐（2026-10-20）
 
-`npm run new-session`：真实 App、私有节点与系统 Chrome；拦截创建请求，验证最后一行名称、首尾空白、Shell／对话传参、留空默认、预设名被手动名称覆盖、重试令牌与改名后的新意图、IME 确认不误创建。测启动框标签居中、窄屏输入不溢出。测试只关闭自己的私有会话与服务，不使用真实 home；原生输入法另列真机验收。产物可用 `CONTENT_CHECK_DIR` 放到外部磁盘，端口用 `CONTENT_VITE_PORT`／`CONTENT_BRIDGE_PORT`。
+`npm run new-session`：真实 App、私有节点与系统 Chrome；拦截创建请求，验证侧栏表单、创建位于最后一行、名称首尾空白、Shell／对话传参、留空默认、预设名被手动名称覆盖、重试令牌与改名后的新意图、IME 确认不误创建。测窄屏输入不溢出；自动能力读取在此 harness 中隔离，不下载适配器。测试只关闭自己的私有会话与服务，不使用真实 home；原生输入法另列真机验收。产物可用 `CONTENT_CHECK_DIR` 放到外部磁盘，端口用 `CONTENT_VITE_PORT`／`CONTENT_BRIDGE_PORT`。
 
 
 ### 工作区目录树的刷新（2026-10-21）
@@ -749,7 +757,7 @@ CodeBlock 等组件；Lucide 只允许集中适配文件导入，应用导航仍
 ### 会话输入与导航（2026-10-25）
 
 - `npm run session-navigation`：直接运行正式会话扇形状态机与几何；首项即时预选、三档容差、循环、回中、取消、过冲刹车、边缘起手、紧凑布局和标题边界。
-- `npm run session-navigation-ui`：仅替换数据源的正式 App；GUI 输入与模型菜单、右下头像、终端／展开药丸、鼠标／浏览器触摸、取消与回中、草稿隔离、窄宽屏和键盘布局。浏览器模拟不代替 iPhone 握姿与系统键盘验收。
+- `npm run session-navigation-ui`：仅替换数据源的正式 App；GUI 浮动玻璃输入、顶栏标签胶囊与正文端点留白、模型菜单、头像、终端／展开药丸、鼠标／浏览器触摸、取消与回中、草稿隔离、窄宽屏和键盘布局。浏览器模拟不代替 iPhone 握姿与系统键盘验收。
 
 
 ### 代码治理首批回归（2026-10-25）
@@ -830,6 +838,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run directory-watch-consumers`：`node scripts/check-directory-watch-consumers.mjs`。
 - `npm run history-search-ui`：`node scripts/check-history-search-ui.mjs`。
 - `HISTORY_SCROLL_UI_EVIDENCE=<私有验收目录> npm run history-scroll-ui`：正式 ChatView、分页读取与 TanStack 动态测量；Chromium / WebKit、宽窄屏分别检查分组回答和整条回答跨页，覆盖连续双向分页跨过缓存淘汰、逐帧文字锚点、真正末尾的流式跟随和视口缩高。只模拟有界历史 IO，不宣称替代 iPhone 原生键盘与触摸验收。
+- `HISTORY_TOOLS_EVIDENCE=<私有验收目录> npm run history-tools-ui`：正式 ChatView 的历史工具摘要、按需目录与单项详情。Chromium / WebKit、宽窄屏检查局部装入时完整计数、折叠及展开目录不读取正文、详情重试和取消、独立重访缓存、媒体在滚离及前后台切换时连续读取、旧节点回退和 260 项目录分页；执行前后核对源文件指纹。
 - `npm run history-reader`：`node scripts/check-history-reader.mjs`。
 - `npm run page-loading-hook`：`node scripts/check-page-loading-hook.mjs`。
 - `npm run attachment-view`：`node scripts/check-attachment-view.mjs`。
@@ -867,7 +876,13 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run new-session-choices`：新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
 
-- `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、前缀匹配和非法数据；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
+- `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、`/`与`$`精确调用、正文中光标替换／保留后文、选区与非法数据；另验文件查询的邮件隔离、路径语法、引号与字面值；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
+
+- `CHECK_OUT=<私有证据目录> npm run agent-commands-ui`：现有本地 App Lab 的显式 `data=fixture`，在1200/390/320检查输入 `/`／`$` 后的首批命令公告、前缀过滤、键盘与点击补全、正文光标替换、不变文本的光标恢复、Escape保留草稿／编辑重开、不自动发送、带参数经普通 prompt、列表替换／清空、宽屏切换会话及重连、不同智能体公告隔离、待批时补全不代答问题、候选视口边界；显式`@`文件回退还检查失焦／重开、同父目录只读取一次、光标与引号路径、重复与父子去重、迟到／失败读取、原文与既有附件链路。还将75项候选截为50，在420px短视口检查菜单内部滚动与可见边界；文件项必须单行、文件／目录图标同尺寸、行高跟随tree-row。另验Tab进目录、Shift+Tab上一级、Enter引用、关闭／根目录归还焦点、多层空目录／失败路径／引号光标，以及目录箭头的鼠标／触摸进入和返回。文件系统边界使用隔离元数据，不遍历用户目录。Lab仅发布明确标记为示例的命令，不调用真实智能体或仿造其完整命令集。支持 `ACP_RUNNING_BASE` 指定本地入口；不自起构建，不进入快速迭代的全量测试。
+
+- `COMMAND_COMPLETION_ONLY=1 KHOR_TEST_CHROME=1 npm run khor-conversations-ui`：只运行正式MachineChat的已公告`/`／`$`候选、显式`@`文件回退、正文光标替换、Escape／失焦不改草稿、编辑重开、不自动发送及原文prompt路由。额外检查远端机器身份、切换会话时旧home请求不继续列子目录、带空格文件名、目录替换已选子文件、迟到／失败请求、附件源引用不复制；不运行无关的新建／头像矩阵。
+
+- `CHECK_OUT=<私有证据目录> ACP_LIVE_ADAPTERS=<JSON数组> npm run acp-live`：显式指定已安装的适配器`{label,command,args,expectedVersion,skillPrefix,env?}`，只在新建隔离工作目录和新会话中检查命令公告、临时技能、生产解析／补全及完整配置回执。`skillPrefix`对Codex为`$`、Claude为空串。默认不发prompt；另设`ACP_LIVE_PROMPT=1`才发一次短验证调用，会使用当前已配置的提供方。不会自动下载安装、读取／接管已有会话或加入默认门。私有回执含真实命令元数据，不提交仓库。会话支持close/delete时只清理本次新会话，进程只清理本次启动的组。它不替代运行中变更或原生App验收。
 
 ### Desktop update settings (R6)
 
@@ -956,3 +971,94 @@ macOS job 编译 macOS / iOS catalog、保留资源清单，并导出 Default / 
 
 
 `npm run ended-terminal`：正式 EndedPane 的真实浏览器验收，覆盖初次读取骨架、读取失败与重试、无保存内容、命令账本、终端快照、启动错误、刷新保留内容和迟到应答隔离。加入 test:interaction。`npm run chat-recovery` 的 `retained-remote-ended-shell` 场景另查远端 shell 从存活变为结束且本机没有结束元数据时仍保留原终端和最终输出，以及冷开的已结束 mux 不会重新附着。传输夹具不代替真实远端节点和原生 App 的运行验证。
+
+
+### 会话液态玻璃（2026-12-04）
+
+完整 App Lab 的 `LAB_CHECKS=liquid-glass node dev/lab/check-app.mjs` 沿用 `LAB_BUNDLE` 与 `LAB_REPORT`，默认完整检查也运行该组。`dev/lab/glisse-checks.mjs` 检查 Glisse 的实际控件、圆角边缘、草稿增高、材质重拟合时阅读锚点和视口不变、流式输出及降低透明度的聚焦态。窄屏中心像素检查覆盖黑底、白色代码块、密集中文和图片，测量三类前景文字的合成对比度、背景细节抑制与保留的颜色响应。先运行独立背景滤镜对照，不绘制滤镜的无头渲染器明确标记不支持像素验收。原生 iPhone / Android 的触摸、键盘、GPU 帧率和耗电，以及桌面各系统 WebView 的材质合成另行验收。
+
+### Whole-App Glisse migration (2026-12-04)
+
+The existing App Lab runner supports `LAB_CHECKS=settings-menus` for a focused1280/390px settings flow. It verifies actual Glisse Menu entries for plain config choices, notification threshold, terminal history and rich cursor previews, checked current values, current-value cancellation without saving, changed values persisting, Escape/focus and retained labels/descriptions. The f1abe200d baseline fails the native SELECT versus Menu assertion. Native OS pickers and full interaction matrices remain separate.
+
+`node scripts/check-glisse-overlays.mjs --menus` selects the focused native-dialog menu portion: SDK/context-menu switches, rich choices, multi-select, subpages, visible SeatBar entries and destination focus. It leaves the later persistent-deck, general-sheet and full touch matrix for batch acceptance. `--webkit` chooses the available WebKit runner; Chromium automation does not certify native Safari.
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run menu-placement` checks source-relative menus in the actual frontend App. It refuses non-loopback hosts and verifies the Lab marker. Chromium/WebKit ×390/760/1280 cover SDK branch/permission in-place selection with checked current values, current-value cancellation, reopened selection, resting/content-sized menu widths, visible viewport edges, actual SDK action menus, model/permission/effort navigation, resize following, Escape focus return and retained drafts/transcript scroll. Nested native-dialog menu behavior also runs through `glisse-ui`'s overlay fixture; compact submenus stay on the parent menu's position with a Back action. The former source-coverage assertion is superseded by the2026-12-07 entry-preserving policy.
+
+`npm run glisse-ui` checks actual SDK control and business facades, form/IME/ref/clear semantics, real native overlays and focus/cancel ownership, desktop/touch navigation and true scroll refs. Its Sidebar check verifies persisted resizing, controlled collapse, inert/focus and hidden-rendering gates, retained editors/scroll, unclipped menus and native-window fallback. Tooltip coverage verifies native overlay ownership and dismissal; browser-yield separately checks suppression over a native webpage. `npm run glisse-optics` preserves the historical sparse/resolved WebKit DOM-lens experiment at DPR1/2/3 in isolated in-memory builds, including guarded ESM/CJS patch fixtures. Its Safari regression covers the former opaque-color/hidden-action defects and whole-face versus rim ownership. Neither check requires or modifies a patched installed SDK; installation and Vite use the published package. The opt-in `KHOR_GLISSE_HEADFUL=1` runs the optical probe in a headed browser; no native iPhone acceptance is inferred. Findings and native limits are in `docs/glisse-migration/WEBKIT.md`.
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run glisse-native` verifies unified C in the actual frontend App: Chromium/WebKit ×390/DPR3 and1280/DPR1 ×light/dark ×conversation/long workspace list. Native blur and the rim remain, no drawing canvases or SVG displacement filters appear, old Lab URL flags cannot re-enable refraction, and scrolling/portaled menus retain the editor and draft. The conversation fixture must contain successfully loaded images. The old default fails this gate before the policy change. Headless checks do not certify native iPhone pixels or gesture performance.
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run glisse-hierarchy` checks the actual pinned frontend App (or the standard Lab preview on23918 when origin is omitted). It refuses non-loopback hosts and verifies the frontend Lab marker before interacting. Chromium/WebKit ×390/760/980/1280 cover quiet action ownership, one shared group material, icon/control/touch geometry, retained drafts and intermediate-width content-toolbar collision/containment. Workspace coverage also checks the branch's glass, left edge/control scale/Back axis, both rows' outside edges, equal destination seats and consistent glyph scale. Build/serve the isolated frontend Lab using the existing source-only route first; this command never starts a native host or connects to live devices. Baseline928a5d98c fails the quiet-copy assertion in all four widths;008ad21f2 fails the added branch-glass assertion. Corrected-source evidence is recorded in the migration state.
+
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run search-layout` checks search in the actual frontend App (loopback and Lab-marker guarded). Chromium/WebKit at390/760/1280 verify title/list geometry, aligned textual Cancel, conditional clear/focus, candidate selection by pointer/keyboard, IME Escape, multiple tokens staying on one row, reachable caret, cancellation focus return and viewport/dock avoidance with internal suggestion scrolling. The8de4db682 baseline fails all3 Chromium widths because the computed suggestion position is relative. `menu-placement` now requires complete source containment on all four edges, with the source boundary taking precedence when it is closer to the viewport than the preferred margin.
+
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run menu-expansion` verifies adjacent entry-preserving menus in the actual frontend App (loopback and Lab marker required). Chromium/WebKit at390/760/1280 cover visible controls, repeated-trigger cancellation, outside gestures not activating content, menu switches, menu width caps, stable layout, SDK/clipped-sidebar menus, independent Back/composer and Escape focus return. The31792fc42 baseline fails the390px adjacency assertion before the implementation change. `WIDTHS=390,1280 ENGINE=chromium` selects a focused iteration.
+
+`LAB_ORIGIN=http://127.0.0.1:<port> LAB_REPORT=<private-report> npm run menu-interaction` verifies the shared menu font, pointer/touch row heights and corner scale, frame-by-frame root-menu paint counts during SDK→rich switches, visible entries, dismiss-only outside clicks, one-tap explicit navigation, rapid physical pointer reactivation, renewed focus/Escape and the actual machine/session/quota header menus. The2833c59ea baseline fails font/row/corner checks and paints both the old exiting SDK menu and the new rich menu. Native overlay checks additionally exercise SDK and rich context menus in the owning dialog, SeatBar adjacent entry visibility and destination focus. Existing placement/search/hierarchy checks remain required for these shared components.
+
+The local expansion gate also hit-tests every New row against adjacent header controls; the narrow working baseline fails because a later workspace band covers its second item. Navigation checks open More then activate a peer tab with one physical click, require the menu to close and retain the new tab's focus, and keep the existing Escape-return/native-chrome paths.
+
+`glisse-hierarchy` 的桌面浏览器回归通过 `dev/lab/browser-sidebar-checks.mjs` 操作真实 App：无网页时再次选择浏览器仍保留共享顶栏／空态和恢复入口，打开新页后折叠只影响侧栏，原标签宿主与地址区继续可见。该检查沿用当前命令，不另启一个 gate。
+
+同一检查使用 `dev/lab/navigation-selection-checks.mjs` 验主导航品牌色。桌面在 GUI 页头比较主导航与内容标签的顶边、高度、有效圆角、均衡底色及选中底；手机在工作区列表读取实际可见的底部导航。SDK 的可访问标签在静止选中时有意透明，检查必须读取真正绘制的着色副本，并避开预热用的隐藏副本。
+
+### 图片标注的定向验收（2026-12-06）
+
+`LAB_CHECKS=image-annotation node dev/lab/check-app.mjs`：真实 App 的宽屏预览 Modal／窄屏全屏看图、标题旁／右下角的图标操作、预览保存的原始字节、宽屏编辑 Modal／窄屏不增加弹层的原位编辑、未修改时直接取消、官方26种工具入口、单一取消/完成动作与独立下载、属性提交、撤销/重做、双指缩放、导出、草稿附件重开、原图保持、会话草稿和显式发送，以及工作区到 Khor 会话的交接。它是开发迭代的定向检查，不要求每次运行完整 UI/原生矩阵。
+
+`LAB_CHECKS=annotation-transfer node dev/lab/check-app.mjs` 定向检查加入草稿后的预览关闭、自动回到接收会话、原图的干净入口、独立标注副本和会话文件底栏收起。
+
+
+`MESSAGE_ATTACHMENTS_EVIDENCE=<私有目录> npm run message-attachments-ui` 使用正式UserChatMessage、AgentTranscript、附件入口和资源查看器，隔离API夹具，在1200／390宽度验证含正文的单个资源和路径点击直接预览、多个及混合附件先展开、无正文的单个附件直接显示内容、目录未列出的已知图片通过文件元数据回退读取、ACP文字与图片共用消息、关闭与页面错误。现有unit中的 `node scripts/check-message-authors.mjs` 同时验证消息ID、完整源记录及不跨消息／缺失片段合并。开发只运行相关检查；不替代原生文件选择器、Safari和完整发布矩阵。
+
+
+`LAB_CHECKS=settings-layout node dev/lab/check-app.mjs`（沿用 LAB_BUNDLE / LAB_REPORT）定向检查设置宽窄屏、浅深色、原位快捷键子页、保存／舍弃／返回、Toolbar、目录文案及本机存储。`LAB_CHECKS=file-insets node dev/lab/check-app.mjs` 定向检查三种真实 Office 在会话顶部工具栏下共用底边，两者也已纳入完整 App Lab。迭代时可直接调用相应 helper 对实时 Lab 验证，不要求构建或跑完整矩阵。
+
+
+2026-12-08 最新：既有 `settings-layout` 验证设置复用主侧栏、更多高亮、根页无多余返回、窄屏层级、快捷键保存／舍弃、分类切换确认及搜索 Escape；`destination-segments` helper 同时验证品牌选中墨和 SDK 原有镜片。迭代仍只调用定向 helper，不运行完整矩阵。
+
+## ACP v1 运行中输入（2026-12-08）
+
+`CHECK_OUT=<私有证据目录> ACP_RUNNING_BASE=<本地 App Lab> npm run acp-running` 使用正式 App 和显式 `data=fixture`，检查宽屏及390/320触屏下的运行中配置与完整回执、立即追加、斜杠命令排队、编辑／取消、切换页面保留、正常结束后发送、未知回执不重试、待批输入与旧宿主降级。它不启动真实智能体、不接管会话、不自起构建，也不进入快速迭代的全量测试。
+
+`chat-drafts` 同时验证排队草稿的内容、附件、窗口所有者和回执归属；Rust 的 ACP configuration、GUI runtime-input wire 与 core chat::io_tests 验证真实协议、宿主和传输。原生 native_io 参数同源转发，原生编译／平台矩阵另验。
+
+
+- `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求、错误来源拒绝，以及消息摘要排除思考／工具内容并遵循实际消息边界。
+- `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的侧栏导入，在1200/390/320宽度与深浅主题验证进入不新建任务标签、机器选择、All／当前智能体及菜单底部计数一致、第三行独立刷新、图标分段与搜索、按目录折叠／最近平铺、同名条目、唯一只读预览且无输入区、不导入或接管、窄屏返回保留查询、跨筛选批量选择、导入转换当前预览标签、运行中只读且不隐式分支、失败反馈、离线不展示旧发现、2000条会话虚拟滚动和实际控件的 branch 同款材质。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。
+
+- `CHECK_OUT=<私有证据目录> npm run new-session-sidebar`：使用现有本地 App Lab 的隔离夹具，验证侧栏配置不创建空标签、取消保留原标签、标题行图标分段、机器／目录／启动／名称／高级／创建的顺序、名称传参与重试令牌、空名称和预设回退、IME 不误提交、GUI／Terminal 启动方式分组、MCP 校验及仅当前智能体读取能力。验证机器菜单左侧固定勾选栏与右侧元数据、操作组无勾选缩进、GUI 仅可用检测项且无命令管理、地址栏同高的字段、深浅主题的补全菜单厚磨砂和 portaled 目录选择、成功后才打开正式身份。fixture 只生成内存回执与隔离终端，不执行真实命令；不能替代下个 RC 的真机创建／登录验证。
+
+- `CHECK_OUT=<私有证据目录> npm run machine-add-ui`：实际 App Lab 的1200／390机器添加页面。SSH 主机可见、宽于端口、无横向溢出，数字端口过滤及认证切换后表单保留；本机配对字段只读且只有框内复制、复制后勾选并恢复、加入网络仍可输入。剪贴板为浏览器内测试替身，不覆盖系统剪贴板；不提交 SSH 连接或安装任务。
+- `CHECK_OUT=<私有证据目录> npm run subscription-discovery-ui`：现有 App Lab 的1200／390／320宽度下，额度 ＋ 直接显示识别到的订阅；验证默认本机及具体机器筛选、机器＋厂商头像、搜索与手动连接后返回的筛选保持、机器／刷新／搜索／登记同高、独立动作居中、刷新／搜索的实际 SVG 与会话导入逐档等大、搜索展开／聚焦／Escape 清空收起、未登记默认名称及识别／登记共用表单字段、唯一滚动所有者、重新识别、失败不假装零结果、切换机器后的迟到回复隔离、选择及保存前返回零写入、保存失败保留／重试、已添加只读打开和同 ID 重复导入、不新增任务标签／Modal。仅隔离夹具，不读取实际订阅凭据；完整原生验证留到 RC。
+- `CHECK_OUT=<私有证据目录> npm run quota-register-ui`：额度 ＋ 在原侧栏显示发现页，经「连接账户」进入统一表单，不再有互斥类型选择，无 Modal 或新增任务标签；1200／390宽度下验证唯一滚动所有者、模型后补查询和查询后补模型保留同一 ID、订阅 mock 的发现／保存前零写入／保存导入／重复导入及额度窗口、模型／查询独立多选、认证菜单不含用途或查询来源、New API 按产品名搜索／地址必填／同密钥复用、OAuth 不作 API Key 复用、独立 admin 查询、第二阶段失败重试不重复账户或认证、已有登录与模型认证保持同 ID、查询空值提示、提交时返回禁用、拒绝后重试与选定远程凭据归属。过滤候选在收起时不闪出其他提供商。所有写入落在隔离内存夹具，不发送真实密钥或创建真实账户。完整原生与真实提供商验证仍留给 RC。
+
+- `CHECK_OUT=<私有证据目录> npm run choice-presentation-ui`：在现有隔离 App Lab 的1200／390宽度验证 Menu 与 Combobox 主字体一致、短菜单无滚动条预留且左右 inset 相等，并按帧检查普通选择／权限菜单的高亮移动、内容宽度、scrollHeight 与阅读位置；不代替真机 GPU／触摸延迟验收。
+- `CHECK_OUT=<私有证据目录> npm run content-path-combobox`：以真实 ContentPathField／PathField／Combobox 和目录 IO 夹具验证 portaled 目录、机器候选不触发外部关闭，目录 Enter 与机器切换沿原调用边界，真正点击外部才退出。未使用的懒加载目录选择器在此隔离；其真实浏览由 new-session-sidebar 覆盖。
+
+`new-session-sidebar` 另覆盖 Khor 账户／模型在桌面窄侧栏与触屏的纵向排列；带头像 Combo 的实际垂直中心与统一字段材质继续由 `new-session-sidebar` 覆盖。
+
+- `CHECK_OUT=<私有证据目录> npm run field-glass-ui`：实际 Lab 中390／1200 × 浅深主题的输入框、Combobox、选择器入口、返回及主页玻璃共用底色／SDK finish；模拟不支持透明度媒体特性时仍保持基线；菜单独立模糊、减少透明度停止模糊及高对比描边保留。原否定媒体查询在390深色先红。模拟兼容性，不宣称 WebKit 或真 iPhone 已验收。
+
+
+- CHECK_OUT=<私有证据目录> npm run account-batch-ui：1200／390／320 实际 Lab 中，内嵌登记不提交、预览不提交、明确导入后才新增账户。
+- CHECK_OUT=<私有证据目录> npm run account-batch-flow：同列表混合多选、识别组折叠、失败后保留勾选、模型成功后取消／重试沿用 ID、共享密钥、跨机器筛选和实际保存位置、发现失败、退出丢弃及迟到预览。quota-register-ui／subscription-discovery-ui 共用此新版流程。原生单元及 peer preview 用例为下个 RC 的必验项，浏览器夹具不代替它。
+
+
+- CHECK_OUT=<私有证据目录> npm run focused-navigation-ui：实际 App 的390／430下，额度折叠／预览返回满宽，额度导入／会话导入／新建的无导航及返回恢复，真实主页搜索字段的焦点与模拟软键盘隐藏／关闭恢复、阅读留白及捏合缩放区分。此门不替代真实 iPhone 键盘、原生 contentOffset 与中文候选验收。
+
+- CHECK_OUT=<私有证据目录> npm run page-address-actions：既有 App Lab 的会话／独立浏览器地址编辑，390／430、Chromium／WebKit检查框内清空与光标、焦点移至清空按钮后的键盘激活、外侧取消及再次编辑的原地址；通过既有 viewport 模拟键盘几何，不代替 iPhone 原生触摸。browser-yield 检查编辑期间原网页隐藏／恢复及原生句柄保留。
+
+- CHECK_OUT=<私有证据目录> npm run embedded-path-ui：实际 App 的390／430／1200、浅深色及 Chromium／WebKit。位置药丸内的路径和机器选择无第二层 SDK Input／Glass，内层无底色／阴影／模糊，输入高度跟随药丸；路径补全保持编辑，门户候选保留菜单材质，独立表单的 PathField 仍有 SDK Input。content-path-combobox 继续检查目录／机器候选不被当作点外部。
+
+  同时检查路径框右侧可编辑空白的实际 input 命中、文字光标及点击聚焦，长文本给下拉按钮留位；无下拉的机器输入也没有无效边距空条。不能用外壳光标样式代替原生输入命中。
+
+- npm run lab-root-paths：有限 Lab 树的本机、Linux、macOS、Windows、iOS、Android 根与祖先；空路径仍为目标 home，未知路径／树外文件和写入不被放行。npm run launch-paths 检查根分隔符语法。embedded-path-ui 同时验证只输入 `/` 后出现根候选并可 Tab 进入。
+
+- CHECK_OUT=<私有证据目录> npm run composer-edge-ui：实际 Lab 的 GUI、待批与 Khor 会话，390／430／1200／1600及 Chromium／WebKit；宽屏输入框与 Sidebar 底边对齐，多行草稿底边保持固定，窄屏保留原留白并覆盖模拟键盘开关，宽屏模拟外部附件占位保留间距。观察通知落定后无 pageerror／ResizeObserver 循环警告。不替代 iPhone 的真实键盘与原生附件验收。
+
+- npm run glisse-inventory：静态 JSX 迁移清单，按组件／来源统计调用点；加 `-- --json` 输出完整位置。它不证明运行时覆盖或交互正确。
+- LAB_ORIGIN=<冻结版 Lab> LAB_REPORT=<私有证据目录> npm run legacy-deck-flow：保留迁移早期甲板新建页的历史回归，用对应冻结版本检查嵌套搜索遮挡、IME、字段和甲板几何。现行新建已进入侧栏，此历史检查不作为现行验收；当前交互使用 new-session-sidebar、content-path-combobox 和 glisse-ui 的相应检查。

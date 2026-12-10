@@ -87,9 +87,8 @@ export function ActionRow({
         onClick={onPress}
         data-setting-trail
         {...mark}
-        // Both axes of the finger floor: a two-character act (显示,
-        // 修复) at `sm` is under it on the axis nobody thinks to check.
-        className={cn("min-h-touch min-w-touch flex-none", danger && "text-destructive")}
+        tint={danger ? "var(--destructive)" : undefined}
+        className="flex-none"
       >
         {actionLabel}
       </Button>

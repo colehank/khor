@@ -52,6 +52,11 @@ export async function checkWorkspaceBranches(browser, {port,report,engine,width}
     await first.filter({hasText:'工作区分支预览 43'}).waitFor();
     assert.equal(await label.textContent(),'feat/workspace-preview');
     assert((await first.getAttribute('data-workspace-log-commit')).startsWith('b'));
+    const longBranch=await picker.evaluate(button=>{
+      const box=button.getBoundingClientRect(),group=button.closest('[data-workspace-navigation]').querySelector('[data-workspace-destinations]').getBoundingClientRect();
+      return {right:box.right,next:group.left,gap:parseFloat(getComputedStyle(button).getPropertyValue('--gap-in'))};
+    });
+    assert(longBranch.right<=longBranch.next-longBranch.gap+1,'A long branch truncates before the destination controls');
     await page.screenshot({path:path.join(report,name+'-history.png')});
     await activate(page.locator('[data-workspace-log-older]'));
     await first.filter({hasText:'工作区分支预览 3'}).waitFor();

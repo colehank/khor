@@ -39,22 +39,20 @@ import { CodeButton, useCodeWindow } from "@/components/CodeWindow";
 import { FileKindIcon } from "@/components/FileKindIcon";
 import { IconBack, IconBranch, IconHistory, IconMore, IconEye } from "@/components/icons";
 import { GlassCapsule, GlassCircle } from "@/components/Glass";
+import { GlassSurface } from "@/components/GlassSurface";
 import { DeeperHeads, NarrowHead, SideSeat } from "@/components/SideHead";
+import {HeaderTypeAvatar} from '@/components/HeaderIdentity';
 import { ListPane } from "@/components/ListPane";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { ScrollArea } from "@/components/ScrollArea";
 import { PaneBar, type ArrangeOption } from "@/components/PaneBar";
 import { PathCrumbs } from "@/components/PathCrumbs";
 import { RegionLead } from "@/components/Region";
 import { WINDOW_DRAG } from "@/components/shell";
 import { RowMenu, type RowAction } from "@/components/RowMenu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import {AppMenu} from "@/components/ui/dropdown-menu";
 import { stalestTab, useTabsLimit } from "@/browse/tab-limit";
-import { type TabFace } from "@/browse/TabStrip";
+import { MidName, type TabFace } from "@/browse/TabStrip";
 import { fileKind } from "@/components/SessionFace";
 import type { GitCommitSummary } from "@/gen/bindings/GitCommitSummary";
 import type { Avatar } from "@/gen/bindings/Avatar";
@@ -88,7 +86,7 @@ import { SessionsList } from "@/views/SessionsList";
 import { FilesPane } from "@/views/FilesPane";
 import { FileTree } from "@/views/FileTree";
 import { heavier, IGNORED } from "@/views/fileRow";
-import { beginEditing, defaultFaceOf, FileView, rendererOf, type Draft } from "@/views/FileView";
+import { beginEditing, defaultFaceOf, FileView, kindOf, rendererOf, type Draft } from "@/views/FileView";
 import { officeFormat } from "@/components/OfficePreview";
 import { DiffView, diffLabel } from "@/views/DiffView";
 import { RevisionView, revisionRenders, shortId } from "@/views/FileHistory";
@@ -328,7 +326,7 @@ export function WorkspacePane({
   const mid = useRef<HTMLDivElement>(null);
   const handoff = useFileHandoff(machine, file ?? "", file !== null, mid);
   const [readingToolsSeat, setReadingToolsSeat] = useState<HTMLDivElement | null>(null);
-  const previewReadingTools = !narrow && file !== null && rev === null && officeFormat(file) !== null;
+  const previewReadingTools = file !== null && rev === null && (kindOf(file) === 'image' || kindOf(file) === 'svg' || !narrow && officeFormat(file) !== null);
   /** Where to put the reader once the face has changed (a source line). */
   const restore = useRef<number | null>(null);
   /** A ✓ waiting on its save before the face goes back to reading. */
@@ -1224,7 +1222,7 @@ export function WorkspacePane({
     setFace("preview");
   };
   const shortcuts = root !== "" && codeWin.offered ? <GlassCapsule size="head" data-ws-code-control>
-    <CodeButton code={codeWin} className="h-head-item-h w-head-item-h rounded-full data-[on=true]:glass-sel" />
+    <CodeButton code={codeWin} className="flex-none" />
   </GlassCapsule> : null;
   const workspaceActions = [
     ...(!narrow ? [{ key: "tree", label: gui.workspace_tree, run: () => side?.set(!tree) }] : []),
@@ -1240,9 +1238,9 @@ export function WorkspacePane({
       // the file as it is, and the compare switch.
       <div data-ws-file-tail className="flex flex-none items-center gap-in px-2">
         {/* Which revision this is, where the phone's name pill says it. */}
-        <span data-file-rev-chip title={`${rev.author} · ${rev.subject}`} className="glass rounded-full px-row py-1 font-mono text-callout text-foreground">
+        <GlassSurface data-file-rev-chip title={`${rev.author} · ${rev.subject}`} className="rounded-full px-row py-1 font-mono text-callout text-foreground">
           {shortId(rev)}
-        </span>
+        </GlassSurface>
         <GlassCircle aria-label={gui.file_rev_back} tip={gui.file_rev_back} data-file-rev-back onClick={() => { setRev(null); setFace(defaultFaceOf(file)); }}>
           <IconBack />
         </GlassCircle>
@@ -1253,7 +1251,7 @@ export function WorkspacePane({
             tip={gui.file_face_preview}
             data-file-face-toggle={face}
             onClick={() => setFace((f) => f === "preview" ? "source" : "preview")}
-            className={cn(face === "preview" && "glass-sel text-[var(--rail-on-ink)]")}
+            tint={face === "preview" ? "var(--rail-on-ink)" : undefined}
           >
             <IconEye />
           </GlassCircle>
@@ -1264,7 +1262,7 @@ export function WorkspacePane({
           tip={revCompare ? gui.file_rev_alone : gui.file_rev_compare}
           data-file-rev-compare
           onClick={() => setRevCompare(!revCompare)}
-          className={cn(revCompare && "glass-sel text-[var(--rail-on-ink)]")}
+          tint={revCompare ? "var(--rail-on-ink)" : undefined}
         >
           <IconBranch />
         </GlassCircle>
@@ -1301,26 +1299,34 @@ export function WorkspacePane({
   const switches = <div data-ws-switches className="flex flex-none items-center gap-in">
     {status && <span data-region-caption className="min-w-0 truncate text-caption text-tertiary">{status}</span>}
     {file !== null && diffOf(file) === null && rev === null ? fileTail : <>{fileTail}{shortcuts}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><GlassCircle aria-label={gui.rail_more} data-ws-more><IconMore /></GlassCircle></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">{workspaceActions.map(action => <DropdownMenuItem key={action.key} onSelect={action.run}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent>
-      </DropdownMenu>
+      <AppMenu aria-label={gui.rail_more} data-ws-more icon={<IconMore/>} align="end"
+        items={workspaceActions.map(action => ({label:action.label,onSelect:action.run}))}/>
     </>}
   </div>;
 
   const workspaceSessionList = (
-    <div data-ws-sessions-list className="min-h-0 flex-1 overflow-y-auto">
+    <ScrollArea bar="var(--band-h)" data-ws-sessions-list className="min-h-0 flex-1">
       <SessionsList rows={mine} devices={devices} query={query} words={words} selected={picked ?? made}
         onSelect={(row) => { sessionTabs.open(row.id); showSessionDetail(true); }}
         onChildSession={(parent,child)=>{const id=delegatedSessionId(parent,child);rememberDelegatedSession(id,child);sessionTabs.open(parent.id);sessionTabs.open(id);showSessionDetail(true);}}
         onPin={onPin} onClose={onClose} pinFailed={pinFailed} closeRefused={closeRefused} showVia={false} />
-    </div>
+    </ScrollArea>
   );
 
   const workspaceTitle = (
     <div data-ws-side-head className="flex min-w-0 items-center gap-in">
       {!narrow && <GlassCircle aria-label={gui.back} data-ws-list-back onClick={onBack}><IconBack /></GlassCircle>}
       <PaneBar inline seat="side" title={root === "" ? machine : basename(root)}
+        titleAvatar={<HeaderTypeAvatar kind={repository?'branch':'workspaces'} face={machineFace}/>}
+        titleSubtitle={root !== "" && <span data-ws-head-caption title={`${machine} · ${root}`} className="flex max-h-(--text-callout--line-height) min-w-0 flex-wrap items-center overflow-hidden text-callout text-muted-foreground">
+          <span data-ws-head-machine className="min-w-0 max-w-full flex-none truncate">{machine}</span>
+          {/* A path with no useful room wraps out of the one visible line,
+              leaving the machine intact instead of clipping both values. */}
+          <span className="flex min-w-0 grow basis-1/3 items-center">
+            <span aria-hidden className="flex-none whitespace-pre">{" · "}</span>
+            <span data-ws-head-path className="min-w-0 flex-1"><MidName text={root} even/></span>
+          </span>
+        </span>}
         searchLabel={sidebarView === "sessions" ? gui.search_sessions : historyOpen ? gui.git_history_search_page : browsingFiles ? undefined : gui.tree_search}
         query={sidebarView === "sessions" ? query : historyOpen ? historyQuery : hunt}
         onQuery={sidebarView === "sessions" ? setQuery : historyOpen ? setHistoryQuery : setHunt}
@@ -1460,6 +1466,7 @@ export function WorkspacePane({
             // buttons now — R0's right end, and on narrow the first
             // row's (`NarrowHead`), which every screen has.
             head={workspaceMetadata}
+            headInSidebar
           >
             {/* **Two trees, one ruling apart** (工作区批⑦). A project
                 gets `FileTree`: rooted, expandable, with no way above
@@ -1767,7 +1774,7 @@ export function Hits({
   const actions = useFileObjectActions(here, dir);
   const short = (p: string) => under(dir, p);
   return (
-    <div data-tree-results className="min-h-0 flex-1 overflow-y-auto">
+    <ScrollArea bar="var(--band-h)" data-tree-results className="min-h-0 flex-1">
       {error !== null && (
         // The machine's own sentence, at the size of something meant to
         // be read — `FileTree`'s rule for a branch that refused.
@@ -1824,7 +1831,7 @@ export function Hits({
         </div>
       )}
       <ScrollToTop />
-    </div>
+    </ScrollArea>
   );
 }
 

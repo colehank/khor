@@ -79,3 +79,9 @@ assert.deepEqual(
 );
 assert.equal(KHOR_OWN_AGENT, 'pi');
 console.log('Preferred launch: Pi when it can answer, builtin next, a terminal when nothing can, terminal form unchanged — passed');
+
+const installed={kind:'shell',command:'cursor',argv:['C:\\Program Files\\Cursor\\cursor-agent.exe']};
+const exact=rememberNewSessionChoice(readNewSessionChoices(storage),'remote-windows',{launch:installed},storage);
+assert.deepEqual(readNewSessionChoices(storage).machines['remote-windows'].launch,installed,'Installed program argv survives persistence without shell quoting on the viewer');
+assert.equal(launchId(installed),'term:cursor');
+assert.deepEqual(preferredLaunch(false,[{id:'qwen',road:'registry-acp'}]),{kind:'agent',agent:'qwen'},'An installed upstream adapter can be the default GUI');

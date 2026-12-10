@@ -21,7 +21,7 @@ import {FileTree} from '../src/views/FileTree.tsx'; import {FilesPane} from '../
 import {requestFileLocation,pendingFileLocation} from '../src/lib/file-location.ts';
 import {TooltipProvider} from '../src/components/ui/tooltip.tsx'; import {speakLang} from '../src/lang.ts';
 import {gui} from '../src/gen/catalog.ts';
-import {NARROW_QUERY} from '../src/hooks/use-narrow.ts'; import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import {NARROW_QUERY} from '../src/hooks/use-narrow.ts'; import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const root=createRoot(document.getElementById('root')); const no=()=>{};
 const posture=()=>document.documentElement.toggleAttribute('data-narrow',matchMedia(NARROW_QUERY).matches); posture();addEventListener('resize',posture);speakLang('zh');
 window.copyFailed=gui.copy_failed;window.located=[]; window.toggled=0; window.locate=path=>requestFileLocation('fixture',path); window.pending=()=>pendingFileLocation('fixture');

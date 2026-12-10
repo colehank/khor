@@ -556,6 +556,27 @@ async fn import_subscription(machine: String, provider: String) -> Result<String
     khor_gui_core::subscriptions::import(&Node::root_from_env(), &machine, &provider).await
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn preview_account(
+    machine: String,
+    provider: String,
+    name: String,
+    kind: String,
+    base_url: Option<String>,
+    key: Option<String>,
+) -> Result<khor_gui_core::AccountRing, String> {
+    khor_gui_core::subscriptions::preview(
+        &Node::root_from_env(),
+        &machine,
+        provider,
+        name,
+        kind,
+        base_url,
+        key,
+    )
+    .await
+}
+
 /// Its arguments are named as the face and the bridge name them
 /// (`snake_case`): tauri reads a command's arguments as camelCase unless
 /// told otherwise, and this one's multi-word argument then never arrived.
@@ -1075,6 +1096,43 @@ async fn history_begin(id: String, binding: String) -> Result<String, String> {
 async fn history_cancel(id: String, binding: String, request_key: String) -> Result<(), String> {
     khor_gui_core::chat::history_cancel(&Node::root_from_env(), &id, &binding, &request_key).await
 }
+#[tauri::command]
+async fn history_activity(
+    id: String,
+    binding: String,
+    cursor: String,
+    query: khor_node::session_content::turn_directory::activity::ActivityQuery,
+    request_key: String,
+) -> Result<khor_gui_core::chat::HistoryActivity, String> {
+    khor_gui_core::chat::history_activity(
+        &Node::root_from_env(),
+        &id,
+        &binding,
+        &cursor,
+        query,
+        &request_key,
+    )
+    .await
+}
+#[tauri::command]
+async fn history_turns(
+    id: String,
+    binding: String,
+    cursor: Option<String>,
+    before: Option<String>,
+    request_key: String,
+) -> Result<khor_gui_core::chat::HistoryTurns, String> {
+    khor_gui_core::chat::history_turns(
+        &Node::root_from_env(),
+        &id,
+        &binding,
+        cursor.as_deref(),
+        before.as_deref(),
+        &request_key,
+    )
+    .await
+}
+
 #[tauri::command]
 async fn history_seek(
     id: String,
@@ -3997,6 +4055,7 @@ async fn open_shell(
     rows: Option<u16>,
     token: String,
     shell: Option<khor_node::shell_start::WindowsShell>,
+    argv: Option<Vec<String>>,
 ) -> Result<String, String> {
     khor_gui_core::open_shell(
         &Node::root_from_env(),
@@ -4007,6 +4066,7 @@ async fn open_shell(
         cols.zip(rows),
         &token,
         shell,
+        argv,
     )
     .await
 }
@@ -4206,6 +4266,11 @@ async fn chat_put_paths(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn file_transfer(request: serde_json::Value) -> Result<serde_json::Value, String> {
+    off_main(move || khor_gui_core::file_transfer::request(&Node::root_from_env(), &request)).await
 }
 
 /// A conversation file sent again after it failed or was cancelled —
@@ -4410,6 +4475,14 @@ async fn session_import(
     action: khor_gui_core::import::SessionImportAction,
 ) -> Result<khor_gui_core::import::SessionImportReply, String> {
     khor_gui_core::import::session_import(&Node::root_from_env(), &home, action).await
+}
+
+#[tauri::command]
+async fn follow_observation(
+    id: String,
+    binding: String,
+) -> Result<khor_gui_core::import::SessionImportReply, String> {
+    khor_gui_core::import::follow_observation(&Node::root_from_env(), &id, &binding).await
 }
 
 #[tauri::command]
@@ -6128,6 +6201,7 @@ pub fn run() {
             quota_board,
             subscription_candidates,
             import_subscription,
+            preview_account,
             register_account,
             pin_account,
             rename_account,
@@ -6186,6 +6260,8 @@ pub fn run() {
             history_cancel,
             history_page,
             history_seek,
+            history_activity,
+            history_turns,
             history_record,
             history_projection,
             ls,
@@ -6257,6 +6333,7 @@ pub fn run() {
             pick_paths,
             chat_put,
             chat_put_paths,
+            file_transfer,
             term_drop_stage,
             term_drop_stage_into,
             term_drop_folder,
@@ -6285,6 +6362,7 @@ pub fn run() {
             window_close,
             import_candidates,
             session_import,
+            follow_observation,
             import_sessions,
             takeover,
             takeover_term,

@@ -16,7 +16,7 @@ function keepComposeHeight(root: HTMLElement, measure: () => void) {
 export function useComposeLayout(ref: RefObject<HTMLDivElement | null>, deck: boolean, stacked: boolean) {
   const measure = useCallback(() => {
     const root = ref.current;
-    const field = root?.querySelector<HTMLTextAreaElement>('[data-composer-text]');
+    const field = root?.querySelector<HTMLTextAreaElement>('textarea[data-composer-text]');
     if (!root || !field || field.offsetWidth === 0) return;
     keepComposeHeight(root, () => {
       if (deck && !stacked) root.removeAttribute('data-lab-compose-expanded');

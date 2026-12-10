@@ -1,3 +1,5 @@
+import {ScrollArea} from '@/components/ScrollArea';
+import {ImagePreview,type ImageViewerActions} from '@/components/ImagePreview';
 import {useDraftCount} from "@/hooks/use-draft-count";
 // One file, read (工作区批2). What the middle column of a workspace
 // shows when a file is picked out of the tree.
@@ -55,12 +57,13 @@ import type { EditorHistorySlot } from "@/lib/code/history";
 import { useKeptScrollRef } from "@/hooks/use-kept-scroll";
 import {ResourcePreview} from "@/components/ResourcePreview";
 import { OFFICE_PREVIEW_LIMIT, OfficePreview, officeFormat, type OfficeFailure } from "@/components/OfficePreview";
-import { PreviewZoom, PreviewZoomIntroScope } from "@/components/PreviewZoom";
+import { PreviewZoomIntroScope } from "@/components/PreviewZoom";
 import { RegionState } from "@/components/RegionState";
 import { HtmlView } from "@/components/HtmlView";
 import { Notebook, preloadNotebook } from "@/components/Notebook.lazy";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { GlassSurface } from "@/components/GlassSurface";
 import { IconClose } from "@/components/icons";
 import { cli, gui, msg } from "@/gen/catalog";
 import { parseDelimited } from "@/lib/csv";
@@ -83,7 +86,6 @@ import {
   useRoad,
   write,
 } from "@/lib/save-road";
-import { usePinch } from "@/hooks/use-pinch";
 import { needsOf } from "@/lib/md/blocks";
 import { prepare } from "@/lib/md/extras";
 import { cn } from "@/lib/utils";
@@ -259,7 +261,7 @@ function Away({
       {word && <span className="text-callout text-muted-foreground">{word}</span>}
       <FileHandoffAction handoff={handoff} preview={preview}/>
       {takes && !handoff.supported && (
-        <Button size="sm" data-file-take onClick={onTake} className="mt-1 min-h-touch min-w-touch">
+        <Button size="sm" data-file-take onClick={onTake} className="mt-1">
           {gui.file_take}
         </Button>
       )}
@@ -320,9 +322,15 @@ function FileBody({
   editorHistory,
   localFile,
   readingToolsSeat,
+  imageFit,
+  imageViewerActions,
+  onAnnotationStaged,
 }: {
   localFile?: File;
+  onAnnotationStaged?: () => void;
   readingToolsSeat?: HTMLElement | null;
+  imageFit?: boolean;
+  imageViewerActions?: ImageViewerActions;
   handoff: FileHandoffControl;
   /** An open-tab owner may retain this across the file view's remount. */
   editorHistory?: EditorHistorySlot;
@@ -529,8 +537,6 @@ function FileBody({
   // not a checkout is drawn — **nothing** — and the state it was held
   // in is gone with the row that read it.
   /** A picture zooms under two fingers (`usePinch`). */
-  const imageZoom = useRef<((factor: number) => void) | null>(null);
-  const pinch = usePinch(imageZoom);
   /** Bumped to ask the diff again. **A counter rather than a boolean**:
       two saves in a row have to be two questions, and a flag that was
       already true would answer the second one with the first one's
@@ -984,11 +990,11 @@ function FileBody({
   const previewSurface = (children: ReactNode) => <div data-file-preview className="relative flex min-h-0 flex-1 flex-col">
     {children}
     {lookError !== null && <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-2">
-      <div role="alert" data-file-preview-error className="pointer-events-auto flex max-w-full items-center gap-3 rounded-lg border bg-popover px-3 py-1.5 text-callout text-muted-foreground shadow-(--shadow-float)">
+      <GlassSurface role="alert" data-file-preview-error className="pointer-events-auto flex max-w-full items-center gap-3 rounded-lg px-3 py-1.5 text-callout text-muted-foreground">
         <span className="min-w-0 break-words">{lookError}</span>
-        <Button size="sm" onClick={() => setReread(n => n + 1)} className="min-h-touch">{gui.region_retry}</Button>
-        <button type="button" aria-label={gui.close} onClick={() => setLookFailure(null)} className="grid min-h-touch min-w-touch place-items-center"><IconClose className="size-affordance" /></button>
-      </div>
+        <Button size="sm" onClick={() => setReread(n => n + 1)}>{gui.region_retry}</Button>
+        <Button aria-label={gui.close} onClick={() => setLookFailure(null)} icon={<IconClose />} />
+      </GlassSurface>
     </div>}
   </div>;
   if (kind === "video" || kind === "audio") return localFile&&!localUrl?<div/>:previewSurface(<ResourcePreview machine={machine} path={path} media={kind} sourceUrl={localUrl}/>);
@@ -1024,18 +1030,7 @@ function FileBody({
       // document it would run them, and khor would owe itself a
       // sanitiser. An image element renders the same drawing and runs
       // nothing — the browser's own rule, not khor's.
-      return previewSurface(
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
-          <img
-            ref={pinch}
-            data-look={look.kind}
-            src={`data:${look.media};base64,${look.data}`}
-            alt=""
-            className="max-h-full max-w-full object-contain data-[image-pan=ready]:cursor-grab data-[image-pan=dragging]:cursor-grabbing"
-          />
-          <PreviewZoom onZoom={step => imageZoom.current?.(step > 0 ? 1.25 : 0.8)}/>
-        </div>
-      );
+      return previewSurface(<ImagePreview key={path} source={`data:${look.media};base64,${look.data}`} name={path.split('/').pop()||'图片'} kind={look.kind} toolbarSeat={readingToolsSeat} viewerActions={imageViewerActions} fit={imageFit} onStaged={onAnnotationStaged}/>);
     }
     if (look.kind === "pdf" && pdfAt !== null) {
       const fallback = navigator.pdfViewerEnabled ? <iframe data-pdf-frame src={pdfAt}
@@ -1054,7 +1049,7 @@ function FileBody({
               {gui.doc_empty}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto">
+            <ScrollArea viewportClassName="min-h-0 flex-1 " className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
               {/* Safe because the node escaped it: every raw HTML event
                   in the source became text before this string existed
                   (`khor_node::preview::html`, asserted by its own
@@ -1065,7 +1060,7 @@ function FileBody({
                 className="prose-khor px-6 py-4"
                 dangerouslySetInnerHTML={{ __html: look.html }}
               />
-            </div>
+            </ScrollArea>
           )}
           {/* Older backends can return a PDF's extracted text. Identify
               that fallback under the document. */}
@@ -1192,11 +1187,11 @@ function FileBody({
           exactly as it was — and typing into a preview is not possible,
           because there is nothing there to focus. */}
       {(face ?? defaultFaceOf(path)) === "preview" && renders !== null ? (
-        <div
+        <ScrollArea
           ref={previewScroll}
           data-file-preview={renders}
           {...groundAttr(ground.ground)}
-          className={cn("min-h-0 flex-1 overflow-auto", renders === "html" && "flex flex-col")}
+          viewportClassName={cn("min-h-0 flex-1 ", renders === "html" && "flex flex-col")} className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)"
         >
           {renders === "md" ? (
             <Markdown text={body} className="prose-khor px-6 py-4" lines machine={machine} path={path} />
@@ -1209,7 +1204,7 @@ function FileBody({
           ) : (
             <Table text={body} sep={path.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
           )}
-        </div>
+        </ScrollArea>
       ) : (
         // **The file in CodeMirror** (CM-BRIEF, cm-a): numbers, folding,
         // the change gutter and its peek, the overview ruler over the
@@ -1273,7 +1268,7 @@ function FileBody({
           {/* Floating over the file, so the one floating language
               (20-states 浮层, 2026-09-28): it was the board's `card`
               under a shadow of Tailwind's scale. */}
-          <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-1.5 text-callout text-muted-foreground shadow-(--shadow-float)">
+          <GlassSurface className="pointer-events-auto flex max-w-full flex-wrap items-center gap-3 rounded-lg px-3 py-1.5 text-callout text-muted-foreground">
             {/* **Which trouble, from the disk and not from the words**
                 (`lib/save-road`): the far machine's refusal is in its
                 own language; what decides is what the file holds now. */}
@@ -1307,7 +1302,6 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={theirs}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_take_theirs}
                 </Button>
@@ -1317,7 +1311,6 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={merge}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_merge}
                 </Button>
@@ -1327,13 +1320,12 @@ function FileBody({
                   disabled={working}
                   aria-busy={working || undefined}
                   onClick={mine}
-                  className="min-h-touch min-w-touch"
                 >
                   {gui.file_keep_mine}
                 </Button>
               </span>
             )}
-          </div>
+          </GlassSurface>
         </div>
       )}
     </div>

@@ -7,7 +7,7 @@ const file = ts.createSourceFile(path.pathname, source, ts.ScriptTarget.Latest, 
 assert.equal(file.parseDiagnostics.length, 0, 'real detail view has valid TSX syntax');
 const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ObservedSession');
 assert(declaration, 'real observation component exists');
-const compiled = ts.transpile(declaration.getText(file), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React });
+const compiled = ts.transpile(declaration.getText(file).replace(/^export /,''), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React });
 
 const terminalDeclaration = file.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
   .find(node => node.name.getText(file) === 'isTerminal');
@@ -49,12 +49,12 @@ function findBusyEffect(node) {
 }
 findBusyEffect(workspaceFile); assert(busyEffect, 'real workspace refresh effect exists');
 const busySource = ts.transpile(`const effect = ${busyEffect.getText(workspaceFile)};`, {target: ts.ScriptTarget.ES2022});
-const importPath = new URL('../src/views/ImportDialog.tsx', import.meta.url);
+const importPath = new URL('../src/lib/session-import-source.ts', import.meta.url);
 const importSource = ts.createSourceFile(importPath.pathname, readFileSync(importPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const markDeclaration = importSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'importCatalogFrom');
+const markDeclaration = importSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'readImportCatalog');
 assert(markDeclaration);
 const markSource = ts.transpile(markDeclaration.getText(importSource).replace(/^export /,''), {target: ts.ScriptTarget.ES2022});
-const catalogFrom = Function('gui',markSource + '\nreturn importCatalogFrom;')({import_source_changed:'source changed'});
+const catalogFrom = (home,reply)=>Function('gui','sessionImport',markSource + '\nreturn readImportCatalog;')({import_source_changed:'source changed'},async()=>reply)(home);
 
 const deferred = () => {
   let resolve, reject;
@@ -62,11 +62,17 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function fixture(row = {}) {
+function fixture(row = {}, preview = false) {
   const values = [], dependencies = [], cleanups = [], effects = [], requests = [], calls = [];
-  let stateIndex = 0, effectIndex = 0, updates = 0;
+  let stateIndex = 0, effectIndex = 0, updates = 0, serial=0, follows=0;
+  const timers=new Map();
   let currentRow = {id: 'tui/session', home: 'local', content_locator: 'locator:local', word: 'idle', category: 'custom-acp-agent', ...row};
   const bindings = {
+    document:{hidden:false},
+    setTimeout:run=>{const key=++serial;timers.set(key,run);return key;},
+    clearTimeout:key=>timers.delete(key),
+    followObservation:async()=>{follows++;return {kind:'observed',changed:false};},
+    useRef:initial=>({current:initial}),
     useState(initial) {
       const index = stateIndex++;
       if (!(index in values)) values[index] = initial;
@@ -88,16 +94,18 @@ function fixture(row = {}) {
       Fragment: Symbol('fragment'),
       createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     },
-    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button',
+    ChatView: 'real-chat-view', StatusWord: 'status-word', Button: 'button', EmptyState:'empty-state', ConversationComposer:'composer', ConversationState:'composer-state',
     gui: new Proxy({}, { get: (_, name) => name }),
   };
   const component = Function(...Object.keys(bindings), compiled + '\nreturn ObservedSession;')(...Object.values(bindings));
   return {
-    requests, calls, updates: () => updates,
+    requests, calls, updates: () => updates, follows:()=>follows,
+    async tick(){const next=timers.entries().next().value;if(next){timers.delete(next[0]);await next[1]();}},
+    timers:()=>timers.size,
     updateRow: next => { currentRow = {...currentRow, ...next}; },
     render() {
       stateIndex = 0; effectIndex = 0;
-      const result = component({ row: currentRow });
+      const result = component({ row: currentRow, preview });
       for (const effect of effects.splice(0)) effect();
       return result;
     },
@@ -114,7 +122,7 @@ function findElement(node, predicate) {
     return null;
   }
   if (predicate(node)) return node;
-  return findElement(node.children, predicate);
+  return findElement(node.children, predicate)??findElement(node.props?.actions,predicate)??findElement(node.props?.retry,predicate);
 }
 const findReader = node => findElement(node, child => child.type === 'real-chat-view');
 const findButton = node => findElement(node, child => child.type === 'button');
@@ -148,11 +156,13 @@ const cases = [
     f.requests[0].resolve({kind: 'available', binding: 'binding:local',following:true,capture:{opening:'resume',gaps:2}});
     await flush();
     const tree=f.render();
-    const header = findElement(tree, child => child.props?.['data-history-capture']);
     const reader = findReader(tree);
-    assert(findElement(tree, child => child.props?.['data-readonly-note']), 'observed history explains its read-only state');
+    const detail=reader.props.readOnlyDetail;
+    const header = findElement(detail, child => child.props?.['data-history-capture']);
+    assert(findElement(detail, child => child.children?.includes('session_observation_note')), 'observation explanation is passed into the composer');
+    assert.equal(findElement(tree, child => child.props?.['data-history-capture']),null,'capture metadata does not consume a transcript header');
     assert.equal(header.props['data-history-capture'],true);
-    assert.equal(header.children[0].children[0],'history_capture_scope');
+    assert.equal(header.children[0],'history_capture_scope');
     assert.equal(header.children.length,1,'the header does not freeze a once-queried interval count as a current total');
     assert.equal(reader.type,'real-chat-view');
     assert.equal(reader.props.still,true);
@@ -194,9 +204,9 @@ const cases = [
   }],
   ['source-owned ACP catalogs never apply to another execution home', async () => {
     const value={home:'A',agents:[],rows:[]};
-    assert.equal(catalogFrom('A',{kind:'catalog',value}),value);
-    for(const home of ['B',null,undefined])assert.throws(()=>catalogFrom('A',{kind:'catalog',value:{...value,home}}),/source changed/);
-    assert.throws(()=>catalogFrom('A',{kind:'imported',home:'A',id:'one',intent:'import'}),/source changed/);
+    assert.equal(await catalogFrom('A',{kind:'catalog',value}),value);
+    for(const home of ['B',null,undefined])await assert.rejects(catalogFrom('A',{kind:'catalog',value:{...value,home}}),/source changed/);
+    await assert.rejects(catalogFrom('A',{kind:'imported',home:'A',id:'one',intent:'import'}),/source changed/);
   }],
   ['foreign agent multiplexers cannot bypass read-only routing', async () => {
     assert.equal(isTerminal({kind: 'tui', mux: true, attachable: true, can_control: false}), false);
@@ -228,6 +238,10 @@ const cases = [
     f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: true}); await flush();
     const view = findReader(f.render()); assert(view); assert.equal(view.props.still, true);
     assert.equal(view.props.category, 'custom-acp-agent'); assert.equal(view.props.watch, true); assert.deepEqual(f.calls, [['tui/session', 'locator:local']]);
+  }],
+  ['a preview uses the same rich reader without following, importing or sending',async()=>{
+    const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
+    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,false);assert.equal(view.props.hideComposer,true);assert.equal(f.timers(),0);assert.equal(f.follows(),0);f.dispose();
   }],
   ['snapshot source renders existing content without claiming a follow capability', async () => {
     const f = fixture(); f.render(); f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: false}); await flush();
@@ -269,6 +283,21 @@ const cases = [
   ['leaving during probe rejects late state without starting live control', async () => {
     const f = fixture(); f.render(); f.dispose(); const updates = f.updates();
     f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: true}); await flush(); assert.equal(f.updates(), updates);
+  }],
+  ['metadata-only updates reach the same bound reader without another writer',async()=>{
+    const f=fixture({kind:'observe',can_control:false});f.render();
+    f.requests[0].resolve({kind:'available',binding:'same',following:true,read_refresh:true,configuration:{settings:{model:'first'},sources:{model:'acp'}}});await flush();
+    assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'first');
+    const tick=f.tick();await flush();assert.equal(f.follows(),1);assert.equal(f.requests.length,2);
+    f.requests[1].resolve({kind:'available',binding:'same',following:true,read_refresh:true,configuration:{settings:{model:'second'},sources:{model:'acp'}}});await tick;
+    const reader=findReader(f.render());assert.equal(reader.props.binding,'same');assert.equal(reader.props.reportedConfiguration.settings.model,'second');f.dispose();
+  }],
+  ['recorded configuration refreshes without sending an ACP follow operation',async()=>{
+    const f=fixture({can_control:false});f.render();
+    f.requests[0].resolve({kind:'available',binding:'native',following:true,configuration:{settings:{model:'recorded'},sources:{model:'recorded'}}});await flush();f.render();
+    const tick=f.tick();await flush();assert.equal(f.follows(),0);assert.equal(f.requests.length,2);
+    f.requests[1].reject(Error('temporary metadata error'));await tick;
+    assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'recorded','last good configuration survives a failed refresh');f.dispose();
   }],
   ['query failure is visible and remains retryable', async () => {
     const f = fixture(); f.render(); f.requests[0].reject(new Error('home unavailable')); await flush();

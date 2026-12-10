@@ -33,11 +33,12 @@ import {
   type Ticket,
 } from "@/api";
 import { MachineAvatar } from "@/components/Avatar";
-import { IconCheck, IconChevronRight, IconClose } from "@/components/icons";
+import { IconCheck, IconCopy, IconChevronRight, IconClose } from "@/components/icons";
 import { Switch } from "@/components/settings/Switch";
 import { Button } from "@/components/ui/button";
 import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Input, FieldIconButton } from "@/components/ui/input";
+import {Combobox} from '@/components/ui/combobox';
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { AddRun } from "@/gen/bindings/AddRun";
 import type { AddStep } from "@/gen/bindings/AddStep";
@@ -76,7 +77,6 @@ const portOf = (f: Form) => (f.port ? Number(f.port) : null);
 
 /** How long the ssh config's hosts stay after the host field lets go
     (`HostRow`): longer than a press, shorter than a glance. */
-const SUGGEST_LINGER_MS = 250;
 
 /** How often a running add is read (`add_read`). */
 const READ_EVERY_MS = 500;
@@ -106,9 +106,9 @@ const KEPT = {
  */
 function Group({ head, foot, children, mark }: { head?: string; foot?: ReactNode; children: ReactNode; mark?: string }) {
   return (
-    <section data-add-group={mark} className="flex flex-col gap-xxs">
+    <section data-add-group={mark} className="flex min-w-0 flex-col gap-xxs">
       {head && <h3 className="text-group text-tertiary">{head}</h3>}
-      <div className="-mx-row flex flex-col [&>*:first-child_[data-row-body]]:border-t-0">{children}</div>
+      <div className="flex min-w-0 flex-col [&>*:first-child_[data-row-body]]:border-t-0">{children}</div>
       {foot && (
         <div data-add-group-foot className="text-callout text-muted-foreground">
           {foot}
@@ -160,11 +160,11 @@ function Row({
         {children ?? (
           <>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className={cn("text-body", dim ? "text-muted-foreground" : "text-foreground")}>{title}</span>
+              <span className={cn("break-words text-body", dim ? "text-muted-foreground" : "text-foreground")}>{title}</span>
               {note && <span className="text-callout text-muted-foreground">{note}</span>}
             </span>
             {value !== undefined && (
-              <span className="min-w-0 flex-none truncate text-body text-muted-foreground tabular-nums">{value}</span>
+              <span className="min-w-0 max-w-1/2 flex-none truncate text-body text-muted-foreground tabular-nums">{value}</span>
             )}
           </>
         )}
@@ -258,28 +258,13 @@ function Failure({ text }: { text: string | null }) {
 }
 
 /** A copy button that says for a beat what the copy did. */
-function CopyButton({ text, label, accessibleLabel }: { text: string; label: string; accessibleLabel?: string }) {
+function CopyButton({ text, label, accessibleLabel, inline=false }: { text: string; label: string; accessibleLabel?: string;inline?:boolean }) {
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(null), YIELD_MS);
-    return () => window.clearTimeout(t);
-  }, [copied]);
-  return (
-    <Button
-      aria-label={copied ? undefined : accessibleLabel}
-      className="flex-none"
-      data-said={copied ?? undefined}
-      onClick={() =>
-        navigator.clipboard.writeText(text).then(
-          () => setCopied("copied"),
-          () => setCopied("failed"),
-        )
-      }
-    >
-      {copied === "copied" ? gui.copied : copied === "failed" ? gui.copy_failed : label}
-    </Button>
-  );
+  useEffect(() => {if(!copied)return;const timer=window.setTimeout(()=>setCopied(null),YIELD_MS);return()=>window.clearTimeout(timer);},[copied]);
+  const name=copied==='copied'?gui.copied:copied==='failed'?gui.copy_failed:accessibleLabel??label;
+  const copy=async()=>{try{await navigator.clipboard.writeText(text);setCopied('copied');}catch{setCopied('failed');}};
+  if(inline)return <FieldIconButton data-ticket-copy data-said={copied??undefined} aria-label={name} title={name} onClick={()=>void copy()}>{copied==='copied'?<IconCheck/>:<IconCopy/>}</FieldIconButton>;
+  return <Button className="flex-none" data-said={copied??undefined} aria-label={copied?undefined:accessibleLabel} onClick={()=>void copy()}>{copied==='copied'?gui.copied:copied==='failed'?gui.copy_failed:label}</Button>;
 }
 
 // ---- the dialog ---------------------------------------------------------------
@@ -682,7 +667,8 @@ function TicketPage({ open, machines, onClose, onJoined, onJoinHeightChange }: {
         onChange={next => {
           if (next === "join" && cameraAvailable) {
             const dialog = invitePanel.current?.closest<HTMLElement>('[data-add-machine="ticket"]');
-            const height = dialog?.offsetHeight ?? 0;
+            const paper=dialog?.closest<HTMLElement>('.lg-sheet-panel,.lg-modal-card')??dialog;
+            const height = paper?.offsetHeight ?? 0;
             setInviteHeight(height);
             onJoinHeightChange(height);
           }
@@ -711,11 +697,10 @@ function TicketPage({ open, machines, onClose, onJoined, onJoinHeightChange }: {
             </svg> : !ticket && !inviteError && <div aria-hidden className="mx-auto size-60 max-w-full flex-none" />}
             {ticket && <div className="flex min-w-0 flex-col gap-in">
               <label htmlFor="pair-local-ticket" className="text-callout text-muted-foreground">{gui.pair_local_ticket}</label>
-              <div className="flex min-w-0 items-center gap-in rounded-lg bg-fill px-row py-in">
+              <div className="flex min-w-0 items-center gap-in">
                 <Input id="pair-local-ticket" data-ticket aria-label={gui.pair_local_ticket}
                   readOnly value={ticket.token} onFocus={event => event.currentTarget.select()}
-                  className={cn(bare, "min-w-0 flex-1 font-mono text-mono")} />
-                <CopyButton text={ticket.token} label={gui.copy_text} accessibleLabel={gui.pair_copy_ticket} />
+                  className="min-w-0 flex-1 font-mono text-mono" trailing={<CopyButton inline text={ticket.token} label={gui.copy_text} accessibleLabel={gui.pair_copy_ticket}/>}/>
               </div>
               <span data-ticket-window className="text-caption text-muted-foreground">{cli.invite_window(ticket.minutes)}</span>
             </div>}
@@ -754,83 +739,22 @@ function HostRow({
   hosts: string[];
   onEnter: () => void;
 }) {
-  const [focused, setFocused] = useState(false);
-  // **The list lingers a beat after the field lets go.** On the phone's
-  // sheet the list is in the flow and the sheet stands on the bottom
-  // edge, so the list going at blur moved the sheet's head — and 添加 in
-  // it — between the press and the release, and the press did nothing.
-  const linger = useRef(0);
-  const typed = form.host.split("@").pop() ?? "";
-  const hits = hosts.filter((h) => h.startsWith(typed) && h !== typed);
-  // The ssh config's hosts, offered while the field is focused —
-  // `PathField`'s list: floats on the wide face, in the flow on the
-  // phone's sheet. Nothing to offer, nothing drawn.
-  const open = focused && hits.length > 0;
-  return (
-    <div className="relative">
-      <Row mark="host">
-        <label htmlFor="add-host" className="flex-none text-body text-foreground">
-          {gui.add_host}
-        </label>
-        <Input
-          id="add-host"
-          role="combobox"
-          aria-expanded={open}
-          autoFocus
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          value={form.host}
-          onChange={(e) => set({ host: e.target.value })}
-          onFocus={() => {
-            window.clearTimeout(linger.current);
-            setFocused(true);
-          }}
-          onBlur={() => {
-            linger.current = window.setTimeout(() => setFocused(false), SUGGEST_LINGER_MS);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && onEnter()}
-          placeholder={gui.add_host_hint}
-          className={cn(bare, "flex-1 text-right")}
-        />
-        <span aria-hidden className="h-ctl-sm w-px flex-none bg-border" />
-        <Input
-          data-add-port
-          aria-label={gui.add_port}
-          inputMode="numeric"
-          placeholder="22"
-          value={form.port}
-          onChange={(e) => set({ port: e.target.value.replace(/\D/g, "").slice(0, 5) })}
-          className={cn(bare, "w-[5ch] flex-none text-right tabular-nums")}
-        />
-      </Row>
-      {open && (
-        <ul
-          role="listbox"
-          data-ssh-config-hosts
-          className="absolute inset-x-0 top-full z-20 flex flex-col rounded-lg border bg-popover p-xxs shadow-(--shadow-float) [[data-narrow]_&]:static [[data-narrow]_&]:rounded-none [[data-narrow]_&]:border-0 [[data-narrow]_&]:border-t [[data-narrow]_&]:bg-transparent [[data-narrow]_&]:px-0 [[data-narrow]_&]:shadow-none"
-        >
-          <li className="px-in pt-xxs pb-xxs text-group text-tertiary [[data-narrow]_&]:px-row">{gui.add_config_hosts}</li>
-          {hits.slice(0, 5).map((h) => (
-            <li key={h}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={false}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  set({ host: h });
-                }}
-                className="flex min-h-touch w-full items-center rounded-sm px-in text-left text-body hover:bg-fill [[data-narrow]_&]:px-row"
-              >
-                {h}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+  return <Row mark="host"><div className="flex min-w-0 flex-1 items-end gap-row">
+   <div data-add-host-field className="flex min-w-0 flex-1 flex-col gap-in">
+    <label htmlFor="add-host" className="text-callout text-muted-foreground">{gui.add_host}</label>
+    <Combobox id="add-host" autoFocus autoCapitalize="off" spellCheck={false} allowCustom value={null}
+     inputValue={form.host} onInputValueChange={host=>set({host})} onItemSelect={host=>set({host})}
+     items={hosts.map(host=>({value:host}))} empty={null} listNote={gui.add_config_hosts}
+     filter={(item,text)=>{const typed=text.split('@').pop()??'';return item.value.startsWith(typed)&&item.value!==typed;}}
+     onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing&&!event.currentTarget.getAttribute('aria-activedescendant'))onEnter();}}
+     placeholder={gui.add_host_hint}/>
+   </div>
+   <div data-add-port-field className="flex w-[calc(6*var(--text-body))] flex-none flex-col gap-in">
+    <label htmlFor="add-port" className="text-callout text-muted-foreground">{gui.add_port}</label>
+    <Input id="add-port" data-add-port aria-label={gui.add_port} inputMode="numeric" placeholder="22" value={form.port}
+     onChange={event=>set({port:event.target.value.replace(/\D/g,'').slice(0,5)})} className="tabular-nums"/>
+   </div>
+  </div></Row>;
 }
 
 /** 跳板机: one page of choices, a check on the one in use. */

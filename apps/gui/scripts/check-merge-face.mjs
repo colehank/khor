@@ -83,7 +83,7 @@ writeFileSync(
   entry,
   `import React from 'react'; import {createRoot} from 'react-dom/client'; import {flushSync} from 'react-dom';
 import {CodeEditor} from '../src/components/CodeEditor.tsx';
-import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const root=createRoot(document.getElementById('root'));
 window.show=(theme)=>flushSync(()=>root.render(
   <div className="flex h-screen flex-col" style={{width:'900px'}}>

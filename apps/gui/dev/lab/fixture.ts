@@ -1,7 +1,9 @@
+import {accountFixture} from './account-fixture';
 import {sessionImportFixture} from './session-import-fixture';
 import labMedia from './data/media.generated.json';
 import {noticeFixture} from './notice-fixture';
 import {longHistoryFrames} from './long-history';
+import {projectFixtureTurns} from './history-turns';
 // Data-only fixture for the complete production App; never imported by its normal entry.
 import {navigationFixture,FixtureRefusal} from './navigation';
 import {officeFixturePreview,officeFixtures,visualFixturePreview,visualFixtures} from './preview-fixtures';
@@ -181,14 +183,19 @@ function sample(index: number): Frame[] {
   ];
 }
 
-export function createLabFixture(terminal = true, options: {origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
+export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
   const ids = defaultIds.map((id,index)=>index===4 ? options.khorSession??id : index===3&&options.dsh?'gui/dsh-review':id);
-  const devices = labDevices(device,options.machines ?? 3);
+  const devices = options.deviceRows?structuredClone(options.deviceRows):labDevices(device,options.machines ?? 3);
   if (options.relayPaths) {
     if (devices[2]) devices[2].relay = "shared-relay.example.org";
     if (devices[4]) Object.assign(devices[4], {hop:"relay", relay:"peer-advertised.example.org", rtt_ms:82});
     if (devices[5]) Object.assign(devices[5], {hop:"forwarded", via:devices[1].shown, paused:false, rtt_ms:33});
   }
+  // Sidebar creation stays isolated: receipts and rows are synthetic; no CLI runs.
+  const createdSessions=new Map<string,{id:string;kind:'shell'|'gui';title:string;cwd:string;home:DeviceRow;agent:string;at_ms:number}>();
+  const creationReceipts=new Map<string,string>();
+  const creationCalls:Record<string,unknown>[]=[];
+  const savedLaunches=new Map<string,{id:string;name:string;command:string}>();
   const importFrames=new Map<string,Frame[]>();
   const snapshotReaders=new Map<string,ReturnType<typeof canonicalChatFixture>>();
   const imports = sessionImportFixture(devices.map(device=>device.id));
@@ -299,15 +306,37 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     ];
     const claudeCode=options.claudeCode&&i===0;
     const source=claudeCode?providerSample("claude"):sample(i);if(options.longHistory&&i===0)return [source[0],{kind:'settings',settings:preferences[i]},...longHistoryFrames(240,labMedia.image)];return [source[0],...(i===0&&!claudeCode?[update('user_message_chunk',{content:{type:'image',mimeType:'image/png',name:'设备协作示例.png',data:labMedia.image}})]:[]),{kind:'settings',settings:preferences[i]},...source.slice(1), ...(options.content ? [update('agent_message_chunk', text('Open Lab file: /preview/project/README.md\n\n[Open Lab page](' + options.origin + '/lab/example' + (options.page ? '' : '?from=message') + ')'))] : [])];};
-  let frames = ids.map((_, i) => sampleWithSettings(i));
-  const historyStats={pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
-  const makeCanonical = () => canonicalChatFixture({pageSize:options.pageSize??128,ids: ids.slice(0, 4),
+  const runtimeCapability=()=>({kind:'capabilities',capabilities:{protocolVersion:1,khor:{inputDelivery:true,steering:true}}} as Frame);
+  // Synthetic announcements, not a cross-agent command catalog. Replay the last
+  // complete publication on attachment, just as the real GUI host does.
+  const initialCommandUpdates=ids.map((_,i)=>update('available_commands_update',{availableCommands:
+    options.dsh&&i===3?[]:i===3?[
+      {name:'review',description:'示例：审阅代码'},
+      {name:'$build',description:'示例：构建技能'},
+      {name:'$deploy',description:'示例：部署技能'},
+    ]:[
+      {name:'compact',description:'示例：压缩上下文',input:{hint:'可选说明'}},
+      {name:'review',description:'示例：审阅代码',input:{hint:'文件或范围'}},
+    ]}));
+  let commandUpdates=structuredClone(initialCommandUpdates);
+  let frames = ids.map((_, i) => [runtimeCapability(),...sampleWithSettings(i)]);
+  type RuntimeInput={token:string;text:string;images?:unknown[];files?:unknown[]};
+  const runtimeQueues=new Map<number,RuntimeInput[]>();
+  let holdRuntime=false;
+  let runtimeOutcome='injected';
+  let clampSettings=false;
+  const inputReceipt=(index:number,token:string,status:string)=>frames[index].push({kind:'control_result',token,operation:'input',data:{status},error:null});
+  const inputSnapshot=(index:number)=>frames[index].push({kind:'control_result',token:'',operation:'input_queue',data:(runtimeQueues.get(index)??[]).map(input=>({token:input.token,text:input.text,attachments:(input.images?.length??0)+(input.files?.length??0)})),error:null});
+  const insertRuntime=(index:number,input:RuntimeInput,status:string)=>{frames[index].push(update('user_message_chunk',text(input.text)));inputReceipt(index,input.token,status);};
+
+  const historyStats={turnPages:0,pages:0,backward:0,forward:0,last:[] as {cursor:unknown;newer:boolean}[]};
+  const makeCanonical = () => canonicalChatFixture({projectTurns:projectFixtureTurns,pageSize:options.pageSize??128,ids: ids.slice(0, 4),
     takeFrames: (id: string) => {
       const index = ids.indexOf(id);
       return frames[index].splice(0).filter(frame => frame.kind !== 'turning' || streaming.has(index))
         .map(frame => frame.kind === "note" && frame.at_ms === undefined ? { ...frame, at_ms: Date.now() } : frame);
     },
-    onOpen: (id: string) => {const index = ids.indexOf(id);if (index === 2 && generation[index] === 0) run(index, "claude");},
+    onOpen: (id: string) => {const index = ids.indexOf(id);frames[index].push(runtimeCapability(),structuredClone(commandUpdates[index]));inputSnapshot(index);if (index === 2 && generation[index] === 0) run(index, "claude");},
   });
   let canonical = makeCanonical();
   const streaming = new Set<number>();
@@ -323,11 +352,8 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
     { sessionUpdate: "agent_message_chunk", ...text("\n\n这是隔离示例，不连接实际设备或执行命令。") },
   ].map(event => JSON.stringify(event));
   let khorUpdates = [...khorReplay];
-  const account = { id: "fixture", name: "示例模型账户", home: device.id, home_name: device.name, provider: "anthropic", default_model: "claude-sonnet-4-6", configured: true, base_url: null, auth_type: "api_key" };
-  const modelAccounts = [account,...quota.filter(row=>['deepseek','openrouter'].includes(row.reading.provider)).map(row=>({
-    ...account,id:row.reading.account,name:row.reading.name,home:row.reading.home,home_name:row.home_name,
-    provider:row.reading.provider,default_model:row.reading.provider==='deepseek' ? 'deepseek-chat' : 'openai/gpt-5.4',
-  }))];
+  const accountWorld=accountFixture(devices,quota),modelAccounts=accountWorld.models;
+  const account=modelAccounts.find(account=>account.id==='fixture')??{id:'fixture',name:'Khor',home:device.id,home_name:device.name,provider:'anthropic',base_url:null,auth_type:null,default_model:'',configured:false};
   let modelConfig = { home: device.id, account: account.id, model: account.default_model, options:{thought_level:"medium",auto_compaction:true} };
   let khorRunning=false,khorPrompt='看看网络里的设备与会话。';
   let khorEpoch=0,khorStartedAt=Date.now()-2000,khorEndedAt=Date.now(),khorModel=modelConfig.model;
@@ -368,7 +394,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           ...khorUpdates.map(receipt=>({kind:'note',update:{update:JSON.parse(receipt)}})),
           ...(!khorRunning ? [{kind:'turn',stop:'EndTurn',at_ms:khorEndedAt}] : []),
         ];
-        snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>snapshot.splice(0)}));
+        snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>snapshot.splice(0)}));
       }
       return view({id,binding:'import-fixture:'+id});
     }
@@ -445,17 +471,16 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       jobs.set(id, { status: "done", result: { models } });
       return view({ job: id, status: "running" });
     }
+    if (p.operation === "usage_configure") return view(accountWorld.configure(body.machine??device.id,p));
     if (p.operation === "login") {
       const id = `login-${++jobCounter}`;
-      jobs.set(id, { setup: p, status: "waiting", ask: 1, prompt: { type: p.authType === "oauth" ? "manual_code" : "secret", message: "隔离示例：请输入任意测试文字，不要输入真实凭据" } });
+      jobs.set(id, { setup: {...p,home:body.machine??device.id}, status: "waiting", ask: 1, prompt: { type: p.authType === "oauth" ? "manual_code" : "secret", message: "隔离示例：请输入任意测试文字，不要输入真实凭据" } });
       return view({ job: id, status: "running" });
     }
     if (p.operation === "poll") { const { setup, ...safe } = jobs.get(p.job) ?? { status: "failed", error: "示例已结束" }; return view(safe); }
     if (p.operation === "reply") {
       const job = jobs.get(p.job); if (!job) return view({ status: "failed", error: "示例已结束" });
-      const setup = job.setup, id = setup.account ?? `preview-${++jobCounter}`;
-      const next = { ...account, id, name: setup.name, provider: setup.provider, base_url: setup.baseUrl || null, auth_type: setup.authType, default_model: "" };
-      const index = modelAccounts.findIndex((a) => a.id === id); if (index >= 0) modelAccounts[index] = next; else modelAccounts.push(next);
+      const setup=job.setup,next=accountWorld.login(setup.home??device.id,setup),id=next.id;
       // Submitted values are deliberately discarded by this isolated boundary.
       jobs.set(p.job, { status: "done", account: id, accountInfo: next }); return view({ status: "running" });
     }
@@ -474,15 +499,19 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
   const later = (fn: () => void, ms: number) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms); timers.add(timer);
   };
+  function finishRuntime(index:number,provider?:Provider){
+    frames[index].push({ kind: 'turn', stop: 'EndTurn', at_ms: Date.now() });streaming.delete(index);
+    const next=runtimeQueues.get(index)?.shift();
+    if(next){insertRuntime(index,next,'sent');inputSnapshot(index);run(index,provider);}
+  }
   function run(index: number, provider?: Provider) {
     if (streaming.has(index)) return;
     streaming.add(index); frames[index].push({ kind: "turning" });
     const revision = ++generation[index];
     const publish = (frame: Frame) => { if (generation[index] === revision) frames[index].push(frame); };
     const finish = () => {
-      if (generation[index] !== revision) return;
-      publish({ kind: "turn", stop: "EndTurn", at_ms: Date.now() });
-      streaming.delete(index);
+      if (generation[index] !== revision||holdRuntime) return;
+      finishRuntime(index,provider);
     };
     if (provider) {
       const streamText = index === 2;
@@ -510,6 +539,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
   const resourcePreviews=new Map<string,string>();let resourceSequence=0;
   let updateMode='current';
   const attachmentEvents:Record<string,unknown>[]=[];
+  const fileTransfers=new Map<string,{owner:string;into:string;state:string;progress:number;paths:string[]}>();let holdTransfers=false;
   const terminalSizes:Record<string,unknown>[]=[];
   let pollMode='ok';let uploadMode='ok';const sentPrompts:unknown[]=[];
   const controlCalls:Record<string,unknown>[]=[];
@@ -518,26 +548,68 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
   return {
     dispose() { for(const url of resourcePreviews.values())URL.revokeObjectURL(url);resourcePreviews.clear();for (const timer of timers) clearTimeout(timer); timers.clear(); },
     request(path: string, body: Record<string, any> = {}): unknown {
+      if(path==='__ai_preview/transfer-hold'){holdTransfers=body.hold===true;return true;}
+      if(path==='__ai_preview/transfer-progress'){for(const job of fileTransfers.values())if(job.state==='transferring')job.progress=Number(body.fraction);return true;}
+      if(path==='file_transfer'){
+        const request=body.request,owner=String(request.kind)+':'+String(request.id),token=String(request.token);
+        attachmentEvents.push({operation:'file_transfer',...request});
+        if(request.operation==='begin'){
+          if(fileTransfers.has(token)&&fileTransfers.get(token)!.owner!==owner)throw new Error('Fixture transfer owner mismatch');
+          fileTransfers.set(token,{owner,into:request.into??'/preview/khor-drop',state:'queued',progress:0,paths:[]});return null;
+        }
+        const job=fileTransfers.get(token);if(!job||job.owner!==owner)throw new Error('Unknown fixture file transfer');
+        if(request.operation==='cancel'){job.state='cancelled';return null;}
+        if(request.operation==='progress')return {state:job.state,progress:job.progress};
+        if(request.operation==='run'){
+          if(job.state==='cancelled')throw new Error('Fixture transfer cancelled');
+          job.state='transferring';job.paths=request.items.map((item:{path:string})=>job.into+'/'+item.path.split(/[\\/]/).pop());
+          return new Promise((resolve,reject)=>{
+            const tick=()=>{if(job.state==='cancelled'){reject(new Error('Fixture transfer cancelled'));return;}if(!holdTransfers)job.progress=Math.min(1,job.progress+.25);if(job.progress>=1){job.state='completed';resolve(job.paths);return;}const timer=setTimeout(()=>{timers.delete(timer);tick();},250);timers.add(timer);};tick();
+          });
+        }
+        throw new Error('Unknown fixture transfer operation');
+      }
+      if(path==='__ai_preview/new-session-calls')return structuredClone(creationCalls);
+      if(path==='open_shell'||path==='open_session'){
+        creationCalls.push({operation:path,...structuredClone(body)});
+        const receipt=body.token&&creationReceipts.get(String(body.token));if(receipt)return receipt;
+        const home=devices.find(device=>device.name===body.machine||device.id===body.machine)||(!body.machine?devices.find(device=>device.me):undefined);
+        if(!home?.hosts||home.paused)throw new FixtureRefusal('Machine unavailable');
+        const cwd=String(path==='open_shell'?body.cwd:body.dir);if(!cwd||cwd==='undefined')throw new FixtureRefusal('Directory required');
+        const kind=path==='open_shell'?'shell':'gui',id=kind+'/lab-created-'+(createdSessions.size+1);
+        createdSessions.set(id,{id,kind,title:String(body.title||cwd.split(/[\\/]/).filter(Boolean).pop()||'Shell'),cwd,home,agent:String(body.agent||'shell'),at_ms:Date.now()});
+        if(body.token)creationReceipts.set(String(body.token),id);
+        if(kind==='gui'){
+          importFrames.set(id,[boot()]);
+          snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+        }
+        return id;
+      }
+      if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
-        if(reply.kind==='imported'&&!snapshotReaders.has(reply.id)){
+        if((reply.kind==='imported'||reply.kind==='observed'||reply.kind==='previewed')&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
-          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(reply.intent==='fork'?'这是从原会话创建的独立分支。后续消息只写入此分支。':'这是导入的历史会话。尚未启动智能体。'))]);
-          snapshotReaders.set(id,canonicalChatFixture({ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+          const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。'};
+          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(messages[body.action.native_id]??'已加载自定义智能体上下文。'))]);
+          snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
         return reply;
       }
       if(snapshotReaders.has(String(body.id))){
         const id=String(body.id);
-        if(path==='session_content')return {kind:'available',binding:'import-fixture:'+id,following:false,capture:null};
+        if(path==='session_content'){const observing=imports.rows().some(row=>row.id===id&&row.intent==='observe');return {kind:'available',binding:'import-fixture:'+id,following:observing,read_refresh:observing||undefined,capture:null};}
         if(path==='chat_say'){importFrames.get(id)?.push(update('user_message_chunk',text(String(body.text))),update('agent_message_chunk',text('此回复只属于新分支。')));return null;}
         const projected=snapshotReaders.get(id)!.answer(path,body);
         if(projected){try{return structuredClone(projected.value);}finally{projected.finish?.();}}
       }
+      const accountAnswer=accountWorld.route(path,body);if(accountAnswer)return accountAnswer.answer;
       if(path==='__ai_preview/import-calls')return imports.calls;
       if (path === '__ai_preview/reset') {
           // Server-backed Lab uses one fixture across isolated browser contexts.
           // Reset the synthetic backend as well as the client-facing settings.
+          for(const id of createdSessions.keys()){importFrames.delete(id);snapshotReaders.delete(id);}
+          createdSessions.clear();creationReceipts.clear();creationCalls.length=0;savedLaunches.clear();
           editorRevisions.clear();
           editorReceipts.clear();
           readVersions.clear();
@@ -546,6 +618,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
             localStorage.removeItem(editorDiskKey);
             localStorage.removeItem('khor.lab.read-server');
           } catch { /* Server fixture has no browser storage. */ }
+          accountWorld.reset();jobs.clear();
           network = networkSettingsFixture();
           settingsValues={...settingsProfile};try { localStorage.removeItem(settingsKey); } catch { /* Server fixture has no browser storage. */ }
           holdSettings=false;refuseSetting=false;pendingSettings.length=0;
@@ -553,6 +626,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           controlCalls.length=0;
           for (const timer of timers) clearTimeout(timer); timers.clear(); streaming.clear(); khorRunning=false; khorApproval=null; khorAnswers.length=0; generation.fill(0);
           preferences.splice(0,preferences.length,...structuredClone(initialPreferences));
+          commandUpdates=structuredClone(initialCommandUpdates);
           modelConfig={home:device.id,account:account.id,model:account.default_model,options:{thought_level:"medium",auto_compaction:true}};
           frames = ids.map((_, i) => sampleWithSettings(i));
           canonical = makeCanonical();
@@ -563,6 +637,10 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       if(path==='__ai_preview/poll-state')return pollMode;
       if(path==='__ai_preview/upload-mode'){uploadMode=String(body.mode??'ok');return uploadMode;}
       if(path==='__ai_preview/upload-state')return uploadMode;
+      if(path==='__ai_preview/runtime-hold'){holdRuntime=body.hold===true;return true;}
+      if(path==='__ai_preview/settings-clamp'){clampSettings=body.clamp===true;return true;}
+      if(path==='__ai_preview/runtime-finish'){const index=ids.indexOf(String(body.id));generation[index]++;finishRuntime(index);return true;}
+      if(path==='__ai_preview/input-outcome'){runtimeOutcome=String(body.outcome);return true;}
       if(path==='__ai_preview/says')return structuredClone(sentPrompts);
       if(path==='__ai_preview/control-calls')return structuredClone(controlCalls);
       if(path==='__ai_preview/settings-hold'){
@@ -576,11 +654,11 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       if(path==='__ai_preview/terminal-sizes')return structuredClone(terminalSizes);
       if(['chat_put','upload','term_drop_stage','term_drop_stage_into'].includes(path)){
         attachmentEvents.push({operation:path,...body});
-        const base=path.startsWith('term_drop_')?'/preview/staging/':String(body.into??'/preview/khor-drop')+'/';
+        const base=path==='term_drop_stage_into'?String(body.folder)+'/':path.startsWith('term_drop_')?'/preview/staging/':String(body.into??'/preview/khor-drop')+'/';
         return base+String(body.name??body.path??'attachment');
       }
-      if(path==='term_drop_folder')return '/preview/staging/'+String(body.name);
-      if(path==='term_drop_forget')return null;
+      if(path==='term_drop_folder'){attachmentEvents.push({operation:path,...body});return '/preview/staging/'+String(body.name);}
+      if(path==='term_drop_forget'){attachmentEvents.push({operation:path,...body});return null;}
       if(path==='chat_put_paths'){
         attachmentEvents.push({operation:path,...body});
         return body.paths.map((path:string)=>String(body.into??'/preview/khor-drop')+'/'+path.split('/').pop());
@@ -616,12 +694,12 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
       }
       if (navigation.handles(path)) return structuredClone(navigation.request(path, body));
       if (path === 'face_note') return null;
-      if (terminal && body.id === 'shell/layout-lab' && path === 'attachment_begin' && body.kind === 'terminal') {
+      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path === 'attachment_begin' && body.kind === 'terminal') {
         const lease = 'terminal-fixture-' + ++terminalLeaseNumber;
         terminalLeases.add(lease);
         return lease;
       }
-      if (terminal && String(body.id) === 'shell/layout-lab' && path.startsWith('term_')) {
+      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path.startsWith('term_')) {
         if (path === 'term_ended') return null;
         if (!terminalLeases.has(body.lease)) throw new Error('Unknown fixture terminal attachment');
         if (path === 'term_leave') terminalLeases.delete(body.lease);
@@ -636,6 +714,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
         return path === 'term_attach' ? {bytes: btoa(screen), seq: 1}
           : ['term_stream', 'term_wait'].includes(path) ? {bytes: '', seq: 1, gone: false, reset: false, stall: null} : null;
       }
+      if(path==='history_turns')historyStats.turnPages++;
       if(path==='history_page'){
         historyStats.pages++;if(body.newer)historyStats.forward++;else historyStats.backward++;
         historyStats.last=[...historyStats.last,{cursor:body.cursor,newer:!!body.newer}].slice(-16);
@@ -653,17 +732,26 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "__ai_preview/khor-approval":khorEpoch++;khorRunning=body.pending!==false;khorApproval=body.pending===false?null:{id:`approval-${++jobCounter}`,tool:"close",arguments:JSON.stringify({session:"fixture-session",machine:"临时测试设备"})};answer=khorApproval;break;
           case "__ai_preview/khor-long": khorUpdates = [...khorReplay, JSON.stringify({ sessionUpdate: "agent_message_chunk", ...text(String(body.text ?? "")) })]; answer = true; break;
           case "__ai_preview/khor-answers":answer=khorAnswers;break;
-          case "__ai_preview/acp": frames[index].push(...(Array.isArray(body.frames)?body.frames:[]));answer=true;break;
+          case "__ai_preview/acp": {
+            const incoming=Array.isArray(body.frames)?body.frames:[];
+            for(const frame of incoming)if(frame.kind==='note'&&frame.update?.update?.sessionUpdate==='available_commands_update')commandUpdates[index]=structuredClone(frame);
+            frames[index].push(...incoming);answer=true;break;
+          }
           case "__ai_preview/answers":answer=interactionAnswers;break;
           case "chat_respond":interactionAnswers.push(body);frames[index].push({kind:'elicit_answered',ask:body.ask,response:{action:'accept'}});break;
           case "chat_control":{
             controlCalls.push(structuredClone(body));
-            if(body.operation==='set_option'||body.operation==='set_mode'){
+            if(body.operation==='input_capabilities'){frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:{inputDelivery:true,steering:true},error:null});}
+            else if(body.operation==='input_cancel'||body.operation==='input_edit'){
+              const queue=runtimeQueues.get(index)??[],at=queue.findIndex(input=>input.token===body.payload?.token);
+              if(at>=0){const [input]=queue.splice(at,1);inputReceipt(index,input.token,body.operation==='input_edit'?'editing':'discarded');inputSnapshot(index);}
+              else frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:null,error:'This input is no longer queued'});
+            }else if(body.operation==='set_option'||body.operation==='set_mode'){
               const refused=refuseSetting;
               applySetting(()=>{
                 if(!refused){const payload=body.payload??{};
                   if(body.operation==='set_mode')preferences[index].modes.currentModeId=String(payload.mode);
-                  else applyOption(index,payload.option,payload.value);
+                  else if(!clampSettings)applyOption(index,payload.option,payload.value);
                   frames[index].push({kind:'settings',settings:structuredClone(sessionSettings(index))});
                 }
                 frames[index].push({kind:'control_result',token:body.token,operation:body.operation,data:null,error:refused?'setting-refused':null});
@@ -695,7 +783,8 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
-            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const session of createdSessions.values())rows.push({...rows[0],id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});
             const visible = notices.snapshot(devices.length ? rows : []);
             for (const row of visible) {
               Object.assign(row, sessionOverrides.get(row.id) ?? {});
@@ -731,7 +820,9 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "machine_log": answer = { messages: [khorReceipt()], broken: 0 }; break;
           case "khor_agent": answer = agentAction(body); break;
           case "console_catalog": answer = []; break;
-          case "launch_presets": answer = []; break;
+          case "launch_presets": answer = [...savedLaunches.values()]; break;
+          case "launch_preset_save": savedLaunches.set(body.preset.id,structuredClone(body.preset));answer=[...savedLaunches.values()];break;
+          case "launch_preset_delete": savedLaunches.delete(body.id);answer=[...savedLaunches.values()];break;
           case "chat_set_mode": applySetting(()=>{preferences[index].modes.currentModeId=String(body.mode);frames[index].push({kind:'settings',settings:structuredClone(preferences[index])});});break;
           case "chat_set_option": {
             applySetting(()=>{
@@ -741,6 +832,14 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
           case "chat_answer": later(() => frames[index].push({ kind: "answered", ask: body.ask, option: body.option }, update("agent_message_chunk", text(body.option === "deny" ? "已取消。这次预览没有执行任何系统操作。" : "已确认。此处仅演示确认状态，不执行系统操作。"))), 900); break;
           case "chat_say": {
             sentPrompts.push(structuredClone(body));
+            if(body.delivery){
+              if(typeof body.token!=='string'||typeof body.text!=='string')throw new FixtureRefusal('Runtime input requires a token and text');
+              const input:RuntimeInput={...structuredClone(body),token:body.token,text:body.text};
+              if(body.delivery==='steer'&&runtimeOutcome==='unconfirmed'){inputReceipt(index,body.token,'unconfirmed');break;}
+              if(body.delivery==='steer'&&runtimeOutcome==='injected'&&streaming.has(index)&&!String(body.text).trimStart().startsWith('/'))insertRuntime(index,input,'injected');
+              else {const queue=runtimeQueues.get(index)??[];queue.push(input);runtimeQueues.set(index,queue);inputReceipt(index,body.token,'queued');inputSnapshot(index);}
+              break;
+            }
             const provider = index === 3 && !options.dsh ? "codex"
               : index === 2 || (index === 0 && options.claudeCode) ? "claude" : undefined;
             if (provider && !streaming.has(index)) {
@@ -761,7 +860,7 @@ export function createLabFixture(terminal = true, options: {origin?: string; con
             run(index, provider);
             break;
           }
-          case "chat_stop": generation[index]++; streaming.delete(index); frames[index].push({ kind: "turn", stop: "Cancelled" }); break;
+          case "chat_stop": generation[index]++; streaming.delete(index);for(const input of runtimeQueues.get(index)??[])inputReceipt(index,input.token,'cancelled');runtimeQueues.delete(index);inputSnapshot(index);frames[index].push({ kind: "turn", stop: "Cancelled" }); break;
           // Explicit no-PIN fixture facts; a failed read never unlocks production.
           case "lock_state": answer = {on: false, has_pin: false, timeout_min: 0, timeouts: [0, 1, 5, 15, 60], pin_min: 6, system_door: false}; break;
           case "quota_board": answer = quota; break;

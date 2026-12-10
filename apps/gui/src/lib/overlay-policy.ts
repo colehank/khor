@@ -7,6 +7,8 @@ export type OverlayHeight = 'fit' | 'medium' | 'large';
 export type OverlayDismiss = 'standard' | 'outside' | 'explicit';
 export type OverlayOptions = {
   purpose: OverlayPurpose;
+  /** Image tasks can opt out of the default narrow Sheet presentation. */
+  presentation?: 'modal' | 'fullscreen';
   initialHeight?: OverlayHeight;
   maxHeight?: OverlayHeight;
   dismiss?: OverlayDismiss;
@@ -19,14 +21,14 @@ export function overlayPolicy(options: OverlayOptions, narrow: boolean) {
   const maximum = options.maxHeight ?? (options.purpose === 'confirmation' || options.purpose === 'edit' ? 'fit' : 'large');
   return {
     task,
-    presentation: task && narrow ? 'sheet' as const : options.purpose === 'actions' && narrow ? 'actions' as const : 'dialog' as const,
+    presentation: options.presentation ?? (task && narrow ? 'sheet' as const : options.purpose === 'actions' && narrow ? 'actions' as const : 'dialog' as const),
     width: options.purpose === 'preview' ? 'wide' : task ? 'task' : 'compact',
     initial,
     maximum,
-    resizable: task && maximum !== 'fit',
+    resizable: task && !options.presentation && maximum !== 'fit',
     outside: options.dismiss === 'outside' || (options.dismiss !== 'explicit' && (options.purpose !== 'edit' || narrow)),
     dismissible: options.dismiss !== 'explicit',
-    expandOnInput: options.expandOnInput ?? (task && narrow && maximum === "large"),
+    expandOnInput: options.expandOnInput ?? (task && !options.presentation && narrow && maximum === "large"),
     focus: !(narrow && (options.purpose === 'selection' || options.purpose === 'preview')),
   };
 }

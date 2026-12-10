@@ -21,6 +21,7 @@ import { useState, type ReactNode } from "react";
 
 import { setConfig, type ConfigRow } from "@/api";
 import { PopupRow } from "@/components/settings/PopupRow";
+import { Stepper } from "@/components/ui/stepper";
 import { SwitchRow } from "@/components/settings/SwitchRow";
 import { gui } from "@/gen/catalog";
 import { RegionState } from "@/components/RegionState";
@@ -77,8 +78,8 @@ function Row({
   const numeric = row.choices.length > 12 && row.choices.filter((c) => !/^-?\d+$/.test(c.value)).length <= 1;
   if (numeric) {
     const at = row.choices.findIndex((c) => c.value === row.value);
-    const go = (by: number) => {
-      const next = row.choices[Math.min(row.choices.length - 1, Math.max(0, at + by))];
+    const pick = (index: number) => {
+      const next = row.choices[index];
       if (next && next.value !== row.value) onPick(row.name, next.value);
     };
     return (
@@ -87,18 +88,9 @@ function Row({
           <span className="text-body">{row.label}</span>
           {row.note && <span data-setting-note className="text-callout text-muted-foreground">{row.note}</span>}
         </div>
-        <div data-setting-trail className="flex flex-none items-center gap-xxs rounded-full bg-fill p-0.5">
-          {at > 0 && (
-            <button type="button" data-step="down" aria-label={`${row.label} −`} onClick={() => go(-1)} className="grid h-(--stepper-h) w-8 place-items-center rounded-full text-body hover:bg-fill-strong">
-              −
-            </button>
-          )}
-          <span className="min-w-[3ch] text-center text-body tabular-nums">{row.choices[at]?.label ?? row.value}</span>
-          {at < row.choices.length - 1 && (
-            <button type="button" data-step="up" aria-label={`${row.label} +`} onClick={() => go(1)} className="grid h-(--stepper-h) w-8 place-items-center rounded-full text-body hover:bg-fill-strong">
-              +
-            </button>
-          )}
+        <div data-setting-trail className="flex flex-none items-center gap-in">
+          <span aria-live="polite" className="min-w-[3ch] text-center text-body tabular-nums">{row.choices[at]?.label ?? row.value}</span>
+          <Stepper aria-label={row.label} value={at} min={Math.min(0, at)} max={row.choices.length - 1} step={1} onValueChange={pick} />
         </div>
       </div>
     );

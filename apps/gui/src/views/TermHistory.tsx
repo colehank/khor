@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // **A machine's commands, searched** (roadmap 2.6): every session's
 // finished commands on the terminal's machine (`khor_node::commands::
 // search_history`, read where they ran), by words, by the directory the
@@ -20,6 +21,7 @@ import { shortDir } from "@/components/DoingLine";
 import { GlassCircle } from "@/components/Glass";
 import { IconClose } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/input";
 import type { HistoryRow } from "@/gen/bindings/HistoryRow";
 import { gui } from "@/gen/catalog";
 import { TMUX_ZSHRC } from "@/lib/term-shell-tmux";
@@ -64,7 +66,7 @@ function Unmarked({ onClose }: { onClose: () => void }) {
         onClose();
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
+      <ScrollArea viewportClassName="flex min-h-0 flex-1 flex-col justify-end " className="h-full min-h-0 min-w-0 flex-1">
         <div className="flex flex-col gap-in p-4">
           <span className="text-body">{gui.term_tmux_marks}</span>
           <span className="text-callout text-muted-foreground">{gui.term_tmux_marks_note}</span>
@@ -72,12 +74,11 @@ function Unmarked({ onClose }: { onClose: () => void }) {
             {TMUX_ZSHRC}
           </code>
         </div>
-      </div>
+      </ScrollArea>
       <div className="flex flex-none items-center justify-end gap-in border-t border-border p-2">
         <Button
           autoFocus
           data-term-tmux-copy
-          className="min-h-touch min-w-touch"
           onClick={() =>
             void navigator.clipboard.writeText(TMUX_ZSHRC).then(
               () => setCopied("copied"),
@@ -188,16 +189,17 @@ function Search({
         ))}
       </div>
       <div className="flex flex-none items-center gap-in border-t border-border p-2">
-        <input
+        <SearchField
           data-term-history-field
           autoFocus={!window.matchMedia("(pointer: coarse)").matches}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onValueChange={setText}
+          aria-label={gui.command_history_search}
           placeholder={gui.command_history_search}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="min-h-touch min-w-0 flex-1 rounded-full bg-fill px-3 text-body outline-none"
+          className="min-w-0 flex-1"
           style={{ fontFamily: "var(--font-term)" }}
         />
         {cwd && (

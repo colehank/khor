@@ -83,6 +83,7 @@ import type { ConfigChoice } from "./gen/bindings/ConfigChoice";
 import type { Usage } from "./gen/bindings/Usage";
 import type { Strain } from "./gen/bindings/Strain";
 import type { ChatBatch } from "./gen/bindings/ChatBatch";
+import type { HistoryTurns } from "./gen/bindings/HistoryTurns";
 import type { HistoryPage } from "./gen/bindings/HistoryPage";
 import type { HistoryProjection } from "./gen/bindings/HistoryProjection";
 import type { ChatFrame } from "./gen/bindings/ChatFrame";
@@ -790,6 +791,8 @@ export const fetchSubscriptionCandidates = (machine: string) =>
   call<import("./gen/bindings/SubscriptionCandidate").SubscriptionCandidate[]>("subscription_candidates", { machine });
 export const importSubscription = (machine: string, provider: string) =>
   call<string>("import_subscription", { machine, provider });
+export type AccountPreviewRequest={provider:string;name:string;kind:'sub'|'bill';base_url?:string|null;key?:string|null};
+export const previewAccount=(machine:string,request:AccountPreviewRequest)=>call<AccountRing>("preview_account",{machine,...request});
 /** 登记 an account **on this machine**: a key is written here and never
     leaves; the description replicates. `provider` is the word the form
     offers (newapi / claude / openai); the node refuses an unknown one
@@ -951,7 +954,12 @@ export const agentsKnown = () => call<KnownAgent[]>("agents_known");
     it stays on the list, which is the only place "install this" can be
     said. No store is opened and nothing is started, so this answers on a
     machine whose store refuses. */
-export const agentFleet = () => call<AgentFleet>("agent_fleet");
+export const agentFleet = async (home?:string):Promise<AgentFleet> => {
+  if(!home)return call<AgentFleet>("agent_fleet");
+  const reply=await sessionImport(home,{kind:'inventory'});
+  if(reply.kind!=='inventory'||reply.home!==home)throw new Error('Agent inventory source changed');
+  return reply.value;
+};
 export type { AgentFleet, FleetAgent };
 /** **The conversations DSH already has on this machine**, newest first
     (`khor agents dsh`). Header lines only: id, the directory each was
@@ -1057,6 +1065,7 @@ import type { SessionImportAction } from "./gen/bindings/SessionImportAction";
 import type { SessionImportReply } from "./gen/bindings/SessionImportReply";
 export type { SessionImportReply } from "./gen/bindings/SessionImportReply";
 export const sessionImport = (home:string,action:SessionImportAction) => call<SessionImportReply>("session_import",{home,action});
+export const followObservation = (id:string,binding:string) => call<SessionImportReply>("follow_observation",{id,binding});
 /** Brings these onto the list, in order; answers their session ids.
     Stops at the first refusal and says it. */
 export const importSessions = (ids: string[]) => call<string[]>("import_sessions", { ids });
@@ -1093,8 +1102,8 @@ export type { LaunchPreset } from './gen/bindings/LaunchPreset';
 export const launchPresets = () => call<LaunchPreset[]>('launch_presets');
 export const saveLaunchPreset = (preset: LaunchPreset) => call<LaunchPreset[]>('launch_preset_save', { preset });
 export const deleteLaunchPreset = (id: string) => call<LaunchPreset[]>('launch_preset_delete', { id });
-export const openShell = (machine: string, cwd: string, command: string, title: string, token: string, shell?: WindowsShell) =>
-  call<string>('open_shell', { machine, cwd, command, title, token, shell, ...termSizeHint() });
+export const openShell = (machine: string, cwd: string, command: string, title: string, token: string, shell?: WindowsShell, argv?:readonly string[]) =>
+  call<string>('open_shell', { machine, cwd, command, title, token, shell, argv, ...termSizeHint() });
 
 /** 接管 (批C): end the session's terminal side; the conversation continues here. */
 export const takeover = (id: string) => call<null>("takeover", { id });
@@ -1560,10 +1569,12 @@ export const chatSay = (
   images: [string, string][] = [],
   files: [string, string][] = [],
   token?: string,
+  delivery?: "steer"|"queue",
 ) =>
   call<null>("chat_say", {
     id, lease,
     text,
+    ...(delivery?{delivery}:{}),
     ...(images.length ? { images } : {}),
     ...(files.length ? { files } : {}),
     ...(token === undefined ? {} : { token }),
@@ -1610,12 +1621,16 @@ export const fetchSessionContent = (id: string, locator: string) =>
 export const beginHistoryRequest = (id: string, binding: string) => call<string>("history_begin", { id, binding });
 export const cancelHistoryRequest = (id: string, binding: string, requestKey: string) =>
   call<null>("history_cancel", { id, binding, requestKey });
+export const fetchHistoryActivity = (id:string,binding:string,requestKey:string,cursor:string,query:import('@/gen/bindings/ActivityQuery').ActivityQuery) =>
+  call<import('@/gen/bindings/HistoryActivity').HistoryActivity>("history_activity",{id,binding,requestKey,cursor,query});
+export const fetchHistoryTurns = (id: string, binding: string, requestKey: string, cursor: string | null, before: string | null) =>
+  call<HistoryTurns>("history_turns", { id, binding, requestKey, cursor, before });
 export const fetchHistorySeek = (id: string, binding: string, requestKey: string, cursor: string, fraction: number) =>
   call<string>("history_seek", { id, binding, requestKey, cursor, fraction });
 export const fetchHistoryRecord = (id: string, binding: string, requestKey: string, cursor: string, from: number) =>
   call<HistoryRecordChunk>("history_record", { id, binding, requestKey, cursor, from });
-export const fetchHistoryPage = (id: string, binding: string, requestKey: string, cursor: string | null = null, newer = false) =>
-  call<HistoryPage>("history_page", { id, binding, cursor, newer, requestKey });
+export const fetchHistoryPage = (id: string, binding: string, requestKey: string, cursor: string | null = null, newer = false,toolSummaries=false) =>
+  call<HistoryPage>("history_page", { id, binding, cursor, newer, requestKey,toolSummaries });
 export const fetchHistoryProjection = (id: string, binding: string, requestKey: string, cursor: string,
   start: number, end: number, scaffold: string | null = null) =>
   call<HistoryProjection>("history_projection", { id, binding, requestKey, cursor, start, end, scaffold });
@@ -2299,24 +2314,51 @@ export const termDropCancel = (id: string, lease: string, staged: string[] = [])
     3), put where this machine's node serves it by path, for `termDrop`
     with `from` null. Answers its path here. The bytes ride raw, as
     `chatPut`'s do. */
-export const termDropStage = (file: File): Promise<string> => stageBytes("term_drop_stage", { name: file.name }, file);
-export const termDropStageInto = (folder: string, path: string, file: File): Promise<string> => stageBytes("term_drop_stage_into", { folder, path }, file);
-async function stageBytes(command: string, fields: Record<string, string>, file: File): Promise<string> {
+export type FileUploadOptions={signal?:AbortSignal;onProgress?:(fraction:number)=>void};
+export const termDropStage = (file: File,options?:FileUploadOptions): Promise<string> => stageBytes("term_drop_stage", { name: file.name }, file,options);
+export type FileTransferOwner={id:string;kind:'chat'|'khor';lease?:string};
+export type FileTransferProgress={state:'queued'|'transferring'|'completed'|'failed'|'cancelled';progress:number|null};
+export function fileTransfer<T>(owner:FileTransferOwner,token:string,operation:'begin'|'run'|'progress'|'cancel',payload:Record<string,unknown>={}){
+ return call<T>('file_transfer',{request:{...owner,token,operation,...payload}});
+}
+export const termDropStageInto = (folder: string, path: string, file: File,options?:FileUploadOptions): Promise<string> => stageBytes("term_drop_stage_into", { folder, path }, file,options);
+async function stageBytes(command: string, fields: Record<string, string>, file: File,options:FileUploadOptions={}): Promise<string> {
+  options.signal?.throwIfAborted();
+  const staged=async(path:string)=>{if(options.signal?.aborted){await termDropForget([path]).catch(()=>{});options.signal.throwIfAborted();}options.onProgress?.(1);return path;};
   if (inApp && !bridge) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<string>(command, new Uint8Array(await file.arrayBuffer()), {
+    return staged(await invoke<string>(command, new Uint8Array(await file.arrayBuffer()), {
       headers: Object.fromEntries(Object.entries(fields).map(([k, v]) => [`x-khor-${k}`, encodeURIComponent(v)])),
-    });
+    }));
   }
   const q = new URLSearchParams(fields);
   const url = bridge ? `${bridge}/${command}?${q}` : `/api/${command}?${q}`;
+  // Real browser uploads expose their actual byte progress. Explicit fixture
+  // mode keeps the Lab's fetch-owned synthetic transport, with no real upload.
+  if(options.onProgress&&document.documentElement.dataset.labSource!=='fixture'){
+    return new Promise<string>((resolve,reject)=>{
+      const xhr=new XMLHttpRequest(),abort=()=>xhr.abort();
+      const finish=()=>options.signal?.removeEventListener('abort',abort);
+      xhr.open('POST',url);
+      const headers=bridge?bridgeHeaders():webKey===null?{}:{authorization:`Bearer ${webKey}`};
+      for(const [name,value]of Object.entries(headers))xhr.setRequestHeader(name,String(value));
+      xhr.upload.onprogress=event=>{if(event.lengthComputable)options.onProgress?.(event.loaded/event.total);};
+      xhr.onerror=()=>{finish();reject(new Error('文件上传连接中断'));};
+      xhr.onabort=()=>{finish();reject(new DOMException('已取消传输','AbortError'));};
+      xhr.onload=()=>{finish();if(xhr.status<200||xhr.status>=300){reject(new Error(unwrap(xhr.responseText)));return;}void answer<string>(new Response(xhr.responseText)).then(staged).then(resolve,reject);};
+      options.signal?.addEventListener('abort',abort,{once:true});
+      if(options.signal?.aborted){finish();reject(new DOMException('已取消传输','AbortError'));return;}
+      xhr.send(file);
+    });
+  }
   const r = await reach(url, {
     method: "POST",
     headers: bridge ? bridgeHeaders() : webKey === null ? {} : { authorization: `Bearer ${webKey}` },
     body: file,
+    signal:options.signal,
   });
   if (!r.ok) throw new Error(unwrap(await r.text()));
-  return answer<string>(r);
+  return staged(await answer<string>(r));
 }
 export const termDropItems = (id: string, lease: string, items: DropItem[], into: string | null) => call<DropEnd>("term_drop_items", { id, lease, items, into });
 export const termDropFolder = (name: string, dirs: string[]) => call<string>("term_drop_folder", { name, dirs });
@@ -2368,8 +2410,8 @@ export function chatAttachment(id: string) {
     open: () => owner.open(lease => chatOpen(id, lease)),
     poll: (since: number) => owner.run(lease => chatPoll(id, lease, since)),
     wait: (since: number, ms: number) => owner.run(lease => chatWait(id, lease, since, ms)),
-    say: (text: string, images: [string, string][], files: [string, string][], token?: string) =>
-      owner.run(lease => chatSay(id, lease, text, images, files, token)),
+    say: (text: string, images: [string, string][], files: [string, string][], token?: string, delivery?: "steer"|"queue") =>
+      owner.run(lease => chatSay(id, lease, text, images, files, token, delivery)),
     answer: (ask: number, option: string | null) => owner.run(lease => chatAnswer(id, lease, ask, option)),
     respond: (ask: number, response: unknown) => owner.run(lease => chatRespond(id, lease, ask, response)),
     control: (token: string, operation: string, payload: Record<string, unknown>) =>
@@ -2380,6 +2422,7 @@ export function chatAttachment(id: string) {
     stop: () => owner.run(lease => chatStop(id, lease)),
     put: (file: File, into: string | null) => owner.run(lease => chatPut(id, lease, file, into)),
     putPaths: (paths: string[], into: string | null) => owner.run(lease => chatPutPaths(id, lease, paths, into)),
+    beginFileTransfer:(token:string,into:string|null)=>owner.run(lease=>fileTransfer<null>({id,kind:'chat',lease},token,'begin',{into})),
     dispose: owner.dispose,
   };
 }

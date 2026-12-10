@@ -35,7 +35,7 @@ import {createRoot} from 'react-dom/client';
 import {ChatView} from '/src/views/ChatView';
 import {TooltipProvider} from '/src/components/ui/tooltip';
 import {tabAct} from '/src/lib/tab-acts';
-import '/src/styles/tokens.css'; import '/src/styles/app.css';
+import '/src/styles/tokens.css'; import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 document.documentElement.dataset.theme='light';
 function Probe(){
  const [shown,setShown]=useState(true),[id,setId]=useState('alpha');

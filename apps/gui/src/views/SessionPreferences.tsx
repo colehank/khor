@@ -2,16 +2,16 @@ import {KhorAgentSettings} from '@/views/KhorAgent';
 import {gui} from '@/gen/catalog';
 import {useSessionSettingsSeat} from '@/components/SessionFrame';
 /** Shared model, permissions, context and attachment controls for GUI sessions. */
-import {useEffect,useLayoutEffect,useRef,useState,isValidElement,Fragment,type ReactNode,type ComponentProps} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,isValidElement,type ReactNode,type ComponentProps} from 'react';
 import {createPortal} from 'react-dom';
 import {BarSeat,useComposeNavigation,useInBar} from '@/components/SessionBar';
-import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuCheckboxItem,DropdownMenuRadioGroup,DropdownMenuRadioItem} from '@/components/ui/dropdown-menu';
-import {IconBack,IconChevronDown,IconChevronRight} from '@/components/icons';
+import {ActionMenu,type ActionMenuEntry,type ActionMenuItem} from '@/components/ui/action-menu';
+import {IconBack,IconChevronDown} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogTitle,DialogBody,DialogFooter} from '@/components/ui/dialog';
 import {PlusSeat,SendSeat,StopSeat,ModeSeat,PermissionLabel,type AddOption,type Who} from '@/views/Composer';
 import {piJob} from '@/lib/pi-accounts';
-import type {AgentProtocol,SessionConfigOption} from '@/lib/acp-session';
+import type {AgentProtocol,SessionConfigOption,ConfigurationSource} from '@/lib/acp-session';
 import {khorAgent,type KhorAgentView} from '@/api';
 import type {CommandRecord} from '@/gen/bindings/CommandRecord';
 import '@/styles/session-preferences.css';
@@ -35,33 +35,47 @@ export function HeaderSeat({children}:{children:ReactNode}){
 type ValueOption = Extract<AddOption, {kind:'values'}>;
 const effortLabels: Record<string,string> = {off:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'超高',standard:'标准',deep:'深入',default:'默认',auto:'自动'};
 
-function OptionRows({option, disabled, agent, effort = false}: {
-  option: ValueOption; disabled: boolean; agent?: string; effort?: boolean;
-}) {
-  return <DropdownMenuRadioGroup aria-label={effort ? '推理强度' : option.name} data-session-choice={option.id}
-    value={option.current} onValueChange={value => { if (!disabled && value !== option.current) option.onPick(value); }}>
-    {option.values.map((v,i) => {
-      const label = effort ? effortLabels[v.value] ?? v.name : v.name;
-      const note = v.note || agent;
-      return <Fragment key={v.value}>
-        {v.heading && v.heading !== option.values[i-1]?.heading && <DropdownMenuLabel>{v.heading}</DropdownMenuLabel>}
-        <DropdownMenuRadioItem value={v.value} disabled={disabled} indicator="check" aria-label={label} aria-description={v.note ?? undefined}
-          data-option-value={v.value} className="composer-lab-choice">
-          {option.category==='mode' ? <PermissionLabel mode={v.value} note={note}>{label}</PermissionLabel> :
-            <><span>{label}</span>{note && <small>{note}</small>}</>}
-        </DropdownMenuRadioItem>
-      </Fragment>;
-    })}
-  </DropdownMenuRadioGroup>;
+function preferenceValues(model:string|null,options:AddOption[]){
+  const selects=options.filter((option):option is ValueOption=>option.kind==='values');
+  const models=selects.find(o=>o.category==='model')??selects.find(o=>!o.category&&o.id==='model');
+  const thought=selects.find(o=>o.category==='thought_level')??selects.find(o=>!o.category&&['thought_level','reasoning_effort'].includes(o.id));
+  const effort=thought&&(effortLabels[thought.current]??thought.values.find(v=>v.value===thought.current)?.name??thought.current);
+  return {selects,models,thought,effort,summary:shortModel(models?.values.find(v=>v.value===models.current)?.name??model??models?.current??null)};
 }
 
-function Preferences({model,agent,mode,options,disabled=false,children,danger,open,onOpen,composer=false}:{model:string|null;agent:string;mode?:ReactNode;options:AddOption[];disabled?:boolean;children:ReactNode;danger?:ReactNode;open:boolean;onOpen:(open:boolean)=>void;composer?:boolean}){
+/** Read permission controls as facts; observation never inherits write handlers. */
+export function AcpReadonlyPermission({mode,source}:{mode:ReactNode;source?:ConfigurationSource}){
+  const reported=isValidElement(mode)?mode.props as ComponentProps<typeof ModeSeat>:null;
+  return <span data-session-readonly-permission data-known={!!reported} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
+    title={reported?[reported.currentNote,source==='recorded'?'来自会话记录':source==='acp'?'ACP 上报':undefined].filter(Boolean).join(' · '):'当前连接未提供权限信息'}>
+    {reported?<PermissionLabel mode={reported.current} compact>{reported.word}</PermissionLabel>:'权限未知'}
+  </span>;
+}
+
+export function AcpReadonlyModel({model,options,source,effortSource}:{model:string|null;options:AddOption[];source?:ConfigurationSource;effortSource?:ConfigurationSource}){
+  const {models,summary,effort}=preferenceValues(model,options),known=!!(models?.current||model);
+  return <span data-session-readonly-model data-known={known} className="composer-inline-trigger min-w-0 px-in text-muted-foreground"
+    title={known?[models?.current??model,source==='recorded'||effortSource==='recorded'?'来自会话记录':source==='acp'?'ACP 上报':undefined].filter(Boolean).join(' · '):'当前连接未提供模型信息'}>
+    <span className="lab-model-summary"><span>{known?summary:'模型未知'}</span>{effort&&<span data-lab-effort>{effort}</span>}</span>
+  </span>;
+}
+
+function optionRows({option,disabled,agent,effort=false}:{option:ValueOption;disabled:boolean;agent?:string;effort?:boolean}):ActionMenuEntry[]{
+  return option.values.flatMap((value,index):ActionMenuEntry[]=>{
+    const label=effort?effortLabels[value.value]??value.name:value.name,note=value.note||agent;
+    return [
+      ...(value.heading&&value.heading!==option.values[index-1]?.heading?[{label:value.heading,heading:true}]:[]),
+      {label:option.category==='mode'?<PermissionLabel mode={value.value} note={note}>{label}</PermissionLabel>:<><span>{label}</span>{note&&<small>{note}</small>}</>,
+        disabled,checked:value.value===option.current,role:'menuitemradio',description:value.note??undefined,className:note?'composer-lab-choice':undefined,
+        mark:{'data-option-value':value.value,'data-session-choice':option.id},onSelect:()=>{if(!disabled&&value.value!==option.current)option.onPick(value.value);}},
+    ];
+  });
+}
+
+function Preferences({model,agent,mode,options,disabled=false,children,danger,open,onOpen,composer=false}:{model:string|null;agent:string;mode?:ReactNode;options:AddOption[];disabled?:boolean;children:ActionMenuEntry[];danger?:ActionMenuItem;open:boolean;onOpen:(open:boolean)=>void;composer?:boolean}){
   const conversation=useComposeNavigation(),inBar=useInBar();
   const docked=composer || conversation,modelBar=inBar && !docked;
-  const selects=options.filter((option): option is ValueOption => option.kind==='values');
-  const models=selects.find(o=>o.category==='model') ?? selects.find(o=>!o.category && o.id==='model');
-  const thought=selects.find(o=>o.category==='thought_level') ?? selects.find(o=>!o.category && ['thought_level','reasoning_effort'].includes(o.id));
-  const effort=thought && (effortLabels[thought.current] ?? thought.values.find(v=>v.value===thought.current)?.name ?? thought.current);
+  const {selects,models,thought,effort,summary}=preferenceValues(model,options);
   const otherOptions=options.filter(o=>o!==models && o!==thought);
   const [page,setPage]=useState<string|null>(null),panel=useRef<HTMLDivElement>(null);
   const restore=useRef<string|null>(null);
@@ -81,48 +95,44 @@ function Preferences({model,agent,mode,options,disabled=false,children,danger,op
     });
     return()=>cancelAnimationFrame(frame);
   },[page,open]);
-  const summary=shortModel(models?.values.find(v=>v.value===models.current)?.name ?? model);
-  const menu=<DropdownMenu open={open} onOpenChange={value=>{if(value){restore.current=null;setPage(null);}onOpen(value);}}>
-    <DropdownMenuTrigger asChild><button type="button" data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
-      aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger text-callout${docked?' composer-inline-trigger':''}`}>
-      <span className="lab-model-summary"><span>{summary}</span>
-        {effort && <span data-lab-effort className="text-muted-foreground">{effort}</span>}
-        {!effort && !modelBar && !docked && mode && <span data-lab-execution-badge>{mode}</span>}
-      </span>{!docked && <IconChevronDown/>}
-    </button></DropdownMenuTrigger>
-    <DropdownMenuContent ref={panel} side={docked?'top':'bottom'} align="end" sideOffset={8} data-lab-preferences className="min-w-nav-menu composer-lab-menu" onKeyDown={e=>{if(e.key==='ArrowLeft'&&page){e.preventDefault();back();}}}>
-      {page && <><DropdownMenuItem data-session-menu-back onSelect={e=>{e.preventDefault();back();}}><IconBack className="size-affordance"/>返回</DropdownMenuItem><DropdownMenuSeparator/></>}
-      {page === null ? <>
-        {models?.values.length ? <OptionRows option={models} disabled={disabled} agent={agent}/> :
-          model && <DropdownMenuLabel>{summary}</DropdownMenuLabel>}
-        {(models?.values.length || model) ? <DropdownMenuSeparator/> : null}
-        <DropdownMenuItem data-session-more-settings onSelect={e=>{e.preventDefault();setPage('settings');}}>
-          <span className="flex-1">会话设置</span><IconChevronRight className="size-affordance text-muted-foreground"/>
-        </DropdownMenuItem>
-        {thought && <DropdownMenuItem data-session-effort data-lab-option={thought.id} disabled={disabled} onSelect={e=>{e.preventDefault();setPage(`option:${thought.id}`);}}>
-          <span className="flex-1">推理强度</span><span className="composer-lab-menu-value">{effort}</span><IconChevronRight className="size-affordance"/>
-        </DropdownMenuItem>}
-      </> : page==='settings' ? <>
-        <DropdownMenuLabel>{agent} · 会话设置</DropdownMenuLabel>
-        {otherOptions.map(option=>option.kind==='switch'
-          ?<DropdownMenuCheckboxItem key={option.id} disabled={disabled} checked={option.on} data-lab-option={option.id} onCheckedChange={()=>option.onToggle()} onSelect={e=>e.preventDefault()}>{option.name}</DropdownMenuCheckboxItem>
-          :<DropdownMenuItem key={option.id} disabled={disabled} data-lab-option={option.id} onSelect={e=>{e.preventDefault();setPage(`option:${option.id}`);}}><span className="min-w-0 flex-1">{option.name}</span><span className="composer-lab-menu-value">{option.values.find(v=>v.value===option.current)?.name??option.current}</span><IconChevronRight className="size-affordance text-muted-foreground"/></DropdownMenuItem>)}
-        {children}
-        <DropdownMenuSeparator/>
-        <DropdownMenuItem data-session-model-details onSelect={e=>{e.preventDefault();setPage('model-details');}}>模型详情<IconChevronRight className="ml-auto size-affordance text-muted-foreground"/></DropdownMenuItem>
-        {danger&&<><DropdownMenuSeparator/>{danger}</>}
-      </> : choice ? <>
-        <DropdownMenuLabel className={choice===thought || choice.category==='mode' ? 'text-body' : undefined}>{choice===thought?'推理强度':choice.name}</DropdownMenuLabel>
-        {choice.note&&<DropdownMenuLabel className="composer-lab-menu-note">{choice.note}</DropdownMenuLabel>}
-        <OptionRows option={choice} disabled={disabled} effort={choice===thought}/>
-      </> : page==='model-details'?<><DropdownMenuLabel>模型详情 · {agent}</DropdownMenuLabel><DropdownMenuLabel><code data-lab-model-id className="composer-lab-model-id">{models?.current ?? model ?? '宿主未报告模型'}</code></DropdownMenuLabel></>:<DropdownMenuLabel>此设置已由智能体移除</DropdownMenuLabel>}
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  const entries:ActionMenuEntry[]=[
+    ...(page?[{label:'返回',icon:<IconBack/>,back:true,mark:{'data-session-menu-back':true},keepOpen:true,onSelect:back},'separator' as const]:[]),
+    ...(page===null?[
+      ...(models?.values.length?optionRows({option:models,disabled,agent}):model?[{label:summary,heading:true}]:[]),
+      ...((models?.values.length||model)?['separator' as const]:[]),
+      {label:<span className="flex-1">会话设置</span>,mark:{'data-session-more-settings':true},disclosure:true,keepOpen:true,onSelect:()=>setPage('settings')},
+      ...(thought?[{label:<><span className="flex-1">推理强度</span><span className="composer-lab-menu-value">{effort}</span></>,mark:{'data-session-effort':true,'data-lab-option':thought.id},disabled,disclosure:true,keepOpen:true,onSelect:()=>setPage(`option:${thought.id}`)}]:[]),
+    ]:page==='settings'?[
+      {label:`${agent} · 会话设置`,heading:true},
+      ...otherOptions.map((option):ActionMenuEntry=>option.kind==='switch'
+        ?{label:option.name,disabled,checked:option.on,role:'menuitemcheckbox',mark:{'data-lab-option':option.id},keepOpen:true,onSelect:option.onToggle}
+        :{label:<><span className="min-w-0 flex-1">{option.name}</span><span className="composer-lab-menu-value">{option.values.find(v=>v.value===option.current)?.name??option.current}</span></>,disabled,mark:{'data-lab-option':option.id},disclosure:true,keepOpen:true,onSelect:()=>setPage(`option:${option.id}`)}),
+      ...children,'separator' as const,
+      {label:'模型详情',mark:{'data-session-model-details':true},disclosure:true,keepOpen:true,onSelect:()=>setPage('model-details')},
+      ...(danger?['separator' as const,danger]:[]),
+    ]:choice?[
+      {label:choice===thought?'推理强度':choice.name,heading:true},
+      ...(choice.note?[{label:choice.note,note:true,className:'composer-lab-menu-note'}]:[]),
+      ...optionRows({option:choice,disabled,effort:choice===thought}),
+    ]:page==='model-details'?[
+      {label:`模型详情 · ${agent}`,heading:true},
+      {label:<code data-lab-model-id className="composer-lab-model-id">{models?.current??model??'宿主未报告模型'}</code>,note:true},
+    ]:[{label:'此设置已由智能体移除',note:true}]),
+  ];
+  const menu=<ActionMenu label={`选择模型：${summary}${effort?' · '+effort:''}`} open={open}
+    onOpenChange={value=>{if(value){restore.current=null;setPage(null);}onOpen(value);}}
+    trigger={<Button variant="ghost" data-lab-session-settings data-lab-dock-settings={docked||undefined} data-lab-model-trigger={modelBar||undefined}
+      aria-label={`选择模型：${summary}${effort?' · '+effort:''}`} className={`composer-lab-trigger${docked?' composer-inline-trigger':''}`} icon={!docked?<IconChevronDown/>:undefined}>
+      <span className="lab-model-summary"><span>{summary}</span>{effort&&<span data-lab-effort className="text-muted-foreground">{effort}</span>}{!effort&&!modelBar&&!docked&&mode&&<span data-lab-execution-badge>{mode}</span>}</span>
+    </Button>}
+    contentRef={panel} presentation={models?.values.length?'selection':'adjacent'} side={docked?'top':'bottom'} align="end" items={entries}
+    contentProps={{'data-lab-preferences':true,className:'min-w-nav-menu composer-lab-menu',onKeyDown:event=>{if(event.key==='ArrowLeft'&&page){event.preventDefault();back();}}}}/>;
   return docked?menu:<HeaderSeat>{menu}</HeaderSeat>;
 }
-function Fact({name,children}:{name:string;children:ReactNode}){
-  return <DropdownMenuLabel className={name==='执行权限'?'composer-lab-fact text-body':'composer-lab-fact'}><span>{name}</span><span>{children}</span></DropdownMenuLabel>;
+function fact(name:string,value:ReactNode):ActionMenuItem{
+  return {label:<><span>{name}</span><span>{value}</span></>,note:true,className:name==='执行权限'?'composer-lab-fact text-body':'composer-lab-fact'};
 }
+
 export function AcpHeader({who,mode,options,protocol,onControl,disabled=false,pending=false,composer=false}:{who:Who;mode:ReactNode;options:AddOption[];protocol?:AgentProtocol|null;onControl?:(operation:string,payload?:Record<string,unknown>)=>unknown;disabled?:boolean;pending?:boolean;composer?:boolean}){
   const [open,setOpen]=useState(false),[deleting,setDeleting]=useState(false);
   const m=isValidElement(mode)?mode.props as ComponentProps<typeof ModeSeat>:null;
@@ -130,14 +140,16 @@ export function AcpHeader({who,mode,options,protocol,onControl,disabled=false,pe
   let permissionId='execution-permission';while(options.some(o=>o.id===permissionId))permissionId+='-';
   const permissions:AddOption[]=!composer && m?.choices?.some(v=>!v.fixed)&&m.onPick?[{kind:'values',id:permissionId,category:'mode',name:'执行权限',note:null,current:m.current,values:m.choices.filter(v=>!v.fixed).map(v=>({value:v.id,name:v.name,note:v.note??null,heading:null})),onPick:value=>m.onPick?.(value)}]:[];
   return <><Preferences model={who.model} agent={who.name??'智能体'} mode={automatic?<PermissionLabel mode={m.current} compact>{m.word}</PermissionLabel>:undefined} options={[...options,...permissions]} disabled={disabled} open={open} onOpen={setOpen} composer={composer}
-    danger={protocol?.capabilities?.sessionCapabilities?.delete!=null&&<DropdownMenuItem className="text-destructive" disabled={disabled} onSelect={()=>{setOpen(false);setDeleting(true);}}>删除会话记录</DropdownMenuItem>}>
-    {disabled&&options.length>0&&<DropdownMenuLabel className="composer-lab-menu-note">{pending?"正在应用设置":"本轮结束后可修改模型设置"}</DropdownMenuLabel>}
-    {!composer&&m&&!permissions.length&&<Fact name="执行权限"><PermissionLabel mode={m.current} compact>{m.word}</PermissionLabel></Fact>}
-    {who.usage&&<Fact name="上下文">{Math.round(who.usage.used/who.usage.size*100)}%</Fact>}
-    {protocol?.authMethods?.filter(method=>!method.type||method.type==='agent').map(method=><DropdownMenuItem key={method.id} disabled={disabled} onSelect={()=>onControl?.('authenticate',{methodId:method.id})}>{method.name}</DropdownMenuItem>)}
-    {protocol?.capabilities?.auth?.logout!=null&&<DropdownMenuItem disabled={disabled} onSelect={()=>onControl?.('logout')}>退出登录</DropdownMenuItem>}
-    {protocol?.capabilities?.sessionCapabilities?.close!=null&&<DropdownMenuItem disabled={disabled} onSelect={()=>onControl?.('close')}>结束会话</DropdownMenuItem>}
-    {!options.length&&!m&&<DropdownMenuLabel className="composer-lab-menu-note">此会话由宿主管理模型与执行权限</DropdownMenuLabel>}
+    danger={protocol?.capabilities?.sessionCapabilities?.delete!=null?{label:'删除会话记录',destructive:true,disabled,onSelect:()=>{setOpen(false);setDeleting(true);}}:undefined}>
+    {[
+      ...(disabled&&options.length>0?[{label:pending?'正在应用设置':'本轮结束后可修改模型设置',note:true,className:'composer-lab-menu-note'}]:[]),
+      ...(!composer&&m&&!permissions.length?[fact('执行权限',<PermissionLabel mode={m.current} compact>{m.word}</PermissionLabel>)]:[]),
+      ...(who.usage?[fact('上下文',`${Math.round(who.usage.used/who.usage.size*100)}%`)]:[]),
+      ...(protocol?.authMethods?.filter(method=>!method.type||method.type==='agent').map(method=>({label:method.name,disabled,onSelect:()=>onControl?.('authenticate',{methodId:method.id})}))??[]),
+      ...(protocol?.capabilities?.auth?.logout!=null?[{label:'退出登录',disabled,onSelect:()=>onControl?.('logout')}]:[]),
+      ...(protocol?.capabilities?.sessionCapabilities?.close!=null?[{label:'结束会话',disabled,onSelect:()=>onControl?.('close')}]:[]),
+      ...(!options.length&&!m?[{label:'此会话由宿主管理模型与执行权限',note:true,className:'composer-lab-menu-note'}]:[]),
+    ]}
   </Preferences><Dialog open={deleting} onOpenChange={setDeleting}><DialogContent purpose="confirmation"><DialogTitle>删除会话记录？</DialogTitle><DialogBody>由智能体删除这段会话的记录。删除后无法从这里恢复。</DialogBody><DialogFooter><Button onClick={()=>setDeleting(false)}>取消</Button><Button variant="destructive" onClick={()=>{setDeleting(false);onControl?.('delete');}}>删除记录</Button></DialogFooter></DialogContent></Dialog></>;
 }
 export function KhorHeader({view,onChanged,disabled,updates=[],session="wide/all"}:{session?:string;view:KhorAgentView|null;onChanged:(view:KhorAgentView)=>void;disabled:boolean;updates?:readonly string[]}){
@@ -159,19 +171,20 @@ export function KhorHeader({view,onChanged,disabled,updates=[],session="wide/all
   const ui=options.flatMap((o):AddOption[]=>o.type==='boolean'?[{kind:'switch',id:o.id,name:o.name,note:o.description??null,on:o.currentValue===true,onToggle:()=>void pick(o.id,o.currentValue!==true)}]:o.type==='select'?[{kind:'values',id:o.id,name:o.name,note:o.description??null,current:String(o.currentValue??''),values:(o.options??[]).flatMap(v=>'group' in v?v.options.map(x=>({...x,heading:v.name,note:x.description??null})):[{...v,heading:"",note:v.description??null}]),onPick:v=>void pick(o.id,v)}]:[]).map(o=>({...o,category:options.find(source=>source.id===o.id)?.category}));
   const usage=updates.reduce<{used:number;size:number}|null>((last,encoded)=>{try{const u=JSON.parse(encoded);if(u.sessionUpdate==='compaction_update')return null;return u.sessionUpdate==='usage_update'&&Number.isFinite(u.used)&&u.size>0?u:last;}catch{return last;}},null);
   return <><Preferences composer model={model} agent="khor" options={ui} disabled={saving} open={open} onOpen={setOpen}>
-    {!options.length&&account&&!error&&<DropdownMenuLabel role="status">读取会话设置…</DropdownMenuLabel>}
-    <DropdownMenuSeparator/>
-    {usage&&<Fact name="上下文">{Math.round(usage.used/usage.size*100)}% · {usage.used.toLocaleString()} / {usage.size.toLocaleString()}</Fact>}
-    <DropdownMenuItem disabled={!view} onSelect={()=>{setOpen(false);setConfigure(n=>n+1);}}>{gui.agent_model_session}</DropdownMenuItem>
-    <Fact name="账户">{account?.name??'未配置'}</Fact>
-    <Fact name="运行于">{account?.home_name??'—'}</Fact>
-    {disabled&&<DropdownMenuLabel className="composer-lab-menu-note">设置从下一轮生效</DropdownMenuLabel>}
-    {error&&<DropdownMenuLabel role="alert" className="composer-lab-menu-note text-state-failed">{error}</DropdownMenuLabel>}
+    {[
+      ...(!options.length&&account&&!error?[{label:'读取会话设置…',note:true}]:[]),'separator',
+      ...(usage?[fact('上下文',`${Math.round(usage.used/usage.size*100)}% · ${usage.used.toLocaleString()} / ${usage.size.toLocaleString()}`)]:[]),
+      {label:gui.agent_model_session,disabled:!view,onSelect:()=>{setOpen(false);setConfigure(n=>n+1);}},
+      fact('账户',account?.name??'未配置'),fact('运行于',account?.home_name??'—'),
+      ...(disabled?[{label:'设置从下一轮生效',note:true,className:'composer-lab-menu-note'}]:[]),
+      ...(error?[{label:error,note:true,className:'composer-lab-menu-note text-state-failed'}]:[]),
+    ]}
   </Preferences><KhorAgentSettings session={session} view={view} onChanged={onChanged} disabled={disabled} openRequest={configure} hideTrigger/></>;
 }
 /** The composer plus has one job: enter the shared attachment draft. */
-export function SessionAdd({onAttach}:{onAttach?:()=>void}){
-  return onAttach?<PlusSeat data-lab-add aria-label="添加附件" onClick={onAttach}/>:null;
+export function SessionAdd({onAttach,onClose,open=false,controls}:{onAttach?:()=>void;onClose?:()=>void;open?:boolean;controls?:string}){
+  return onAttach||open?<PlusSeat data-lab-add expanded={open} aria-expanded={open} aria-controls={controls} aria-label={open?'关闭附件':'添加附件'}
+    onMouseDown={event=>event.preventDefault()} onClick={()=>open?onClose?.():onAttach?.()}/>:null;
 }
 export function KhorSend({record,onStopped,ready,sending,onSend,blocked=false,session="wide/all"}:{session?:string;record:CommandRecord|null;onStopped:()=>void;ready:boolean;sending:boolean;onSend:()=>void;blocked?:boolean}){
   if(record)return <StopSeat tip={false} onStop={()=>{void khorAgent('stop',record.owner,{run:record.id,session}).then(onStopped);}}/>;

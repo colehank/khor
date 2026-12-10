@@ -73,7 +73,7 @@ const ON_TOP = [
     slide a keyboard over the screen. */
 const FINE_POINTER = "(hover: hover) and (pointer: fine)";
 
-export function useKeysTo(field: RefObject<HTMLElement | null>, on: boolean) {
+export function useKeysTo(field: RefObject<Pick<HTMLElement,'focus'> | null>, on: boolean) {
   useEffect(() => {
     if (!on || !window.matchMedia(FINE_POINTER).matches) return;
     field.current?.focus({ preventScroll: true });
@@ -91,7 +91,7 @@ export function useKeysTo(field: RefObject<HTMLElement | null>, on: boolean) {
       if (takesText(active)) return;
       if (active?.closest(ON_TOP) || document.querySelector(ON_TOP)) return;
       const box = field.current;
-      if (!box || box === active) return;
+      if (!box || active instanceof HTMLElement && box === active) return;
       box.focus({ preventScroll: true });
     };
     document.addEventListener("keydown", onKey);

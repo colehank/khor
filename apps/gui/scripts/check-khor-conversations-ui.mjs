@@ -5,6 +5,8 @@ import {join,basename} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright-core';
+import {confirmedAttachmentChecks} from './fixtures/confirmed-attachment-checks.mjs';
+import {fileReferenceChecks} from './fixtures/file-reference-checks.mjs';
 
 const gui=fileURLToPath(new URL('..',import.meta.url));
 const fixture=mkdtempSync(join(gui,'.khor-conversations-check-'));
@@ -16,7 +18,9 @@ writeFileSync(join(fixture,'probe.tsx'),`
 import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
 import{NewSessionPage}from'/src/views/NewSessionPage';import{MachineChat}from'/src/views/MachineChat';
 import{SessionFace}from'/src/components/SessionFace';
-import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';
+import{TooltipProvider}from'/src/components/ui/tooltip';import'/src/styles/tokens.css';import'/src/styles/app.css';import'/src/styles/glisse-theme.css';import'/src/styles/session-content.css';
+// Match the production root's material policy as well as its components.
+document.documentElement.dataset.glisseRefraction='off';
 const root=createRoot(document.getElementById('root'));let serial=0;
 const render=element=>flushSync(()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}>{element}</main></TooltipProvider>));
 window.showChat=id=>render(<MachineChat key={id} id={id} active sessions={[]}/>);
@@ -43,6 +47,7 @@ try {
   const account={id:config.account,name:'Fixture account',home,home_name:'fixture',provider:'anthropic',default_model:config.model,configured:true,base_url:null,auth_type:'api_key'};
   const accounts=[account,{...account,id:'billing-only',name:'Organization billing',configured:false},{...account,id:'other-home',name:'Other machine account',home:'d'.repeat(64)}];
   let commands=[{name:'session',description:'Conversation statistics'},{name:'compact',description:'Compact context',input:{hint:'optional instructions'}}];
+  let holdListing=false,releaseListing;
   const devices=[{id:home,name:'fixture',shown:'Fixture',me:true,sponsor:null,hosts:true,pinned:false,paused:false,vitals:null,seat:{left:0,top:0},roads:[]}];
   devices.push({...devices[0],id:'d'.repeat(64),name:'other-fixture',shown:'Other machine',me:false},{...devices[0],id:'e'.repeat(64),name:'phone',shown:'Phone',me:false,hosts:false});
   const record=(id,line,agent=false)=>({id,at_ms:Date.now(),text:null,from:'fixture',from_me:true,to:[],files:null,note:null,unknown:null,retracted:false,
@@ -60,8 +65,12 @@ try {
    else if(cmd==='session_drafts')result=[...editors.values()];
    else if(cmd==='devices')result=devices;
    else if(cmd==='agents')result=[{name:'fixture-acp'}];
+   else if(cmd==='session_import'&&args.action.kind==='inventory')result={kind:'inventory',home:args.home,value:{runner:null,agents:[{id:'dsh',name:'DeepSeek Harness',program:'/fixture/bin/dsh',config:null,road:'builtin',said:null,capabilities:[],registry:null},...['claude','codex'].map(id=>({id,name:id,program:'/fixture/bin/'+id,config:null,road:'native-acp',said:null,capabilities:[],registry:null})),{id:'fixture-acp',name:'fixture-acp',program:'/fixture/bin/acp',config:null,road:'native-acp',said:null,capabilities:[],registry:null}]}};
    else if(cmd==='launch_presets')result=[];
-   else if(cmd==='ls')result={path:'/fixture',entries:[],truncated:false};
+   else if(cmd==='ls'){
+    if(holdListing){holdListing=false;await new Promise(resolve=>{releaseListing=resolve;});}
+    result={path:'/fixture',entries:[],truncated:false};
+   }
    else if(cmd==='machine_log')result={messages:histories.get(args.id)??[],broken:0};
    else if(cmd==='khor_agent') {
     const {action,payload}=args;result={config,accounts,run:null,data:{conversation:{home},commands}};
@@ -87,12 +96,39 @@ try {
   });
   // The page and API share one server; bridge POSTs are intercepted above.
   await page.goto(`http://localhost:${port}/${basename(fixture)}/index.html?bridge=${port}`);
-  const choose=async id=>{await page.locator('[data-new-session-launch] textarea').click();await page.locator(`[data-choice-option="${id}"]`).click();};
+  if(process.env.COMMAND_COMPLETION_ONLY==='1'){
+   commands=[{name:'help',description:'Slash command fixture'},{name:'$build',description:'Advertised skill fixture'}];
+   await page.evaluate(A=>window.showChat(A),A);const input=page.locator('[data-chat-composer]');
+   await input.fill('/');await page.locator('[data-slash-item="help"]').waitFor();assert.equal(await page.locator('[data-slash-menu] [role=option]').count(),1);
+   await input.fill('$bu');await page.locator('[data-slash-item="$build"]').waitFor();await input.press('Tab');assert.equal(await input.inputValue(),'$build ');
+   await input.fill('先用 $bu 再检查');await input.evaluate(el=>el.setSelectionRange(5,5));await input.press('ArrowRight');await page.locator('[data-slash-item="$build"]').click();
+   assert.equal(await input.inputValue(),'先用 $build 再检查');assert.equal(await input.evaluate(el=>el.selectionStart),10);
+   assert(!calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'),'completion must not send');
+   await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();await input.press('Escape');assert.equal(await input.inputValue(),'$bu');await page.locator('[data-slash-menu]').waitFor({state:'detached'});
+   await input.fill('@browser');assert.equal(await input.inputValue(),'@browser');
+   await input.fill('$bu');await page.locator('[data-slash-menu]').waitFor();
+   await input.fill('$build 检查构建');await input.press('Enter');await page.locator('[data-khor-agent-turn=task-a]').waitFor();
+   assert(calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='prompt'&&c.args.payload.text==='$build 检查构建'),'skill invocation is sent unchanged');
+   holdListing=true;const oldListing=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/ls');
+   await input.fill('@src/');const abandonedListing=await oldListing;
+   config.home='d'.repeat(64);await page.evaluate(B=>window.showChat(B),B);await input.waitFor();await input.fill('@src/');
+   await page.locator('[data-file-reference-menu] [role=status]').filter({hasText:'没有匹配'}).waitFor();
+   const lateResponse=page.waitForResponse(response=>response.request()===abandonedListing);releaseListing();await lateResponse;
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   assert(!calls.some(c=>c.cmd==='ls'&&c.args.machine===home&&c.args.path==='/fixture/src'),'an abandoned home lookup must not start another request or enter the new machine cache');
+   await input.fill('');
+   assert.equal(await page.locator('[data-composer-attachment-count]').count(),0,'a different session starts without the previous draft files');
+   await fileReferenceChecks(page,input,{machine:config.home,root:'',screenshot:join(out,`${name}-remote-file-references.png`)});
+   const transferProof=await confirmedAttachmentChecks(page,input,{machine:config.home,screenshot:join(out,`${name}-confirmed-transfer.png`),send:false});
+   await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
+   results.push({engine:name,commandCompletion:true,transferProof,passed:true});await browser.close();browser=null;continue;
+  }
+  const choose=async id=>{await page.locator('[data-new-session-launch] :is(input,textarea)').click();await page.locator(`[data-choice-option="${id}"]`).click();};
   await choose('agent:dsh');
   const dshMark=page.locator('[data-new-session-launch][data-selected="agent:dsh"] [data-brand-mark="dsh"]');
   await dshMark.waitFor();const dshArtwork=await dshMark.innerHTML();
-  assert.equal(await page.locator('[data-new-session-launch] textarea').inputValue(),'DeepSeek Harness');
-  await choose('agent:fixture-acp');await page.locator('[data-acp-setup] > summary').click();await page.getByLabel('MCP servers',{exact:true}).fill('{');
+  assert.equal(await page.locator('[data-new-session-launch] :is(input,textarea)').inputValue(),'DeepSeek Harness');
+  await choose('agent:fixture-acp');await page.locator('[data-acp-setup] summary').click();await page.getByLabel('MCP servers',{exact:true}).fill('{');
   assert(await page.locator('[data-new-session-create]').isDisabled());
   await choose('khor');await page.locator('[data-new-khor-model] input').waitFor();
   const selectedKhorMark=page.locator('[data-new-session-launch][data-selected="khor"] [data-brand-mark="khor"]');
@@ -168,13 +204,13 @@ try {
   assert.equal(await page.locator('[data-new-session-machines]').getAttribute('data-machine'),'other-fixture');
   assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'C:\\projects\\b');
   assert.equal(await page.locator('[data-new-session-name]').inputValue(),'');
-  await page.locator('[data-new-session-launch] textarea').click();
+  await page.locator('[data-new-session-launch] :is(input,textarea)').click();
   assert.equal(await page.locator('[data-choice-option]').first().getAttribute('data-choice-option'),'term:codex');await page.keyboard.press('Escape');
   await pickMachine('phone');assert(await page.locator('[data-new-session-create]').isDisabled());
   assert.notEqual(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'tell');
   await page.locator('[data-new-session-unavailable]').waitFor();
   await pickMachine('fixture');assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'/changed/a');
-  assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-selected'),'agent:claude');
+  await page.locator('[data-new-session-launch][data-selected="agent:claude"]').waitFor();
   devices[0].name='fixture-renamed';await page.evaluate(()=>window.showNewWith());
   await page.locator('[data-new-session-machines][data-machine="fixture-renamed"]').waitFor();
   assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'/changed/a');
@@ -195,7 +231,7 @@ try {
    await page.setViewportSize(viewport);
    for(const theme of ['light','dark']) {
     await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
-    for(const sample of ['row','tab']) {
+    for(const sample of ['row','tab','broadcast']) {
      const glyph=page.locator(`[data-khor-mark-sample="${sample}"] [data-brand-mark="khor"]`);
      assert.equal(await glyph.count(),1,`${sample} must identify khor instead of the generic agent`);
      assert.equal(await glyph.innerHTML(),khorArtwork,`${sample} must share the new-session artwork`);
@@ -209,7 +245,7 @@ try {
      const color=await glyph.evaluate(svg=>getComputedStyle(svg).fill);
      assert(!['none','transparent','rgba(0, 0, 0, 0)'].includes(color),`${sample} must use the face's visible ink`);
     }
-    for(const sample of ['broadcast','transfer','borrow','shell','unknown','claude-row','claude-tab','codex-row','cursor-row']) {
+    for(const sample of ['transfer','borrow','shell','unknown','claude-row','claude-tab','codex-row','cursor-row']) {
      const face=page.locator(`[data-khor-mark-sample="${sample}"]`);
      assert.equal(await face.locator('[data-brand-mark="khor"]').count(),0,`${sample} must retain its own type mark`);
      const expected=await face.evaluate((_,tab)=>parseFloat(getComputedStyle(document.documentElement).getPropertyValue(tab?'--kind-mark-tab':'--kind-mark')),sample.endsWith('-tab'));
@@ -221,6 +257,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log('Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}

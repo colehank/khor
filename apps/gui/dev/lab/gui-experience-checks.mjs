@@ -1,3 +1,5 @@
+import {assertComposerAlignment} from './composer-alignment-checks.mjs';
+import {backFromConversation} from './navigation-checks.mjs';
 import {checkCommandTab} from './child-command-checks.mjs';
 import {writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -9,7 +11,7 @@ export async function checkGuiExperience(browser,{port,report,engine}){
  const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
  try{
   await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&items=3&machines=1&short-pages&handoff`);
-  const input=page.locator('[data-chat-input]:visible');await input.waitFor();
+  const input=page.locator('[data-chat-input]:visible');await input.waitFor();await assertComposerAlignment(page);
   const attachments=page.locator('[data-composer-attachment-preview]');
   const details=page.locator('[data-composer-attachment-details][data-expanded]');
   await attachments.waitFor();
@@ -24,20 +26,23 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   for(const selector of ['[data-chat-mode-menu]','[data-lab-dock-settings]']){
    assert.equal(await actions.locator(selector).evaluate(button=>getComputedStyle(button).backgroundColor),'rgba(0, 0, 0, 0)');
   }
-  assert.equal(await input.inputValue(),'','A document alone offers Send without dummy text');
+  assert.equal(await input.evaluate(node=>'value' in node?node.value:node.innerText),'','A document alone offers Send without dummy text');
   await input.fill('Draft belongs to the original session');
   await api('__ai_preview/upload-mode',{mode:'fail'});
-  await page.locator('input[type=file]').last().setInputFiles({name:'failed.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic attachment')});
-  await page.locator('[data-chat-send]').click();
+  await page.locator('[data-lab-add]').click();
+  const picker=page.locator('[data-attachment-picker]:visible');
+  await picker.locator('[data-files-input]').setInputFiles({name:'failed.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic attachment')});
+  await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
+  // Confirmed transfers fail before Send and keep the whole draft blocked.
   await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
-  assert.match(await attachments.innerText(),/发送失败/);
+  assert.match(await attachments.innerText(),/失败/);
   assert.equal(await page.locator('[data-chat-send]').isDisabled(),true,'An upload failure blocks the entire send, including keyboard Enter');
   await input.press('Enter');assert.equal((await api('__ai_preview/says')).length,0);
   const original='gui/ai-elements-review',other='gui/ai-elements-plan';
   await page.locator(`[data-session-tabs] [data-tab-open="${other}"]`).click();
   await page.locator(`[data-session-tabs] [data-tab-open="${original}"]`).click();
   await page.locator('[data-composer-attachment-preview][data-attachment-failed]').waitFor();
-  assert.equal(await input.inputValue(),'Draft belongs to the original session');
+  assert.match(await input.evaluate(node=>'value' in node?node.value:node.innerText),/^Draft belongs to the original session/);assert.match(await input.evaluate(node=>'value' in node?node.value:node.innerText),/failed.txt/);
   assert.equal(await details.count(),0);
   const composer=page.locator('[data-chat-box]');
   const collapsed=await composer.boundingBox();
@@ -62,8 +67,8 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   assert.equal(unfolded.x,collapsed.x,'Attachment details align to the left edge of the composer');
   assert(unfolded.y+unfolded.height<collapsed.y,'Attachment details unfold above the composer');
   assert.equal(await page.getByRole('dialog').count(),0,'Expanding the attachments keeps the conversation interactive');
-  const rows=details.getByRole('list',{name:'已选附件'}).getByRole('listitem');
-  assert.equal(await rows.count(),2);
+  const rows=details.getByRole('list',{name:'已选附件'}).locator('[data-attachment-row]:not(:has([data-attachment-add]))');
+  assert.equal(await rows.count(),2);assert.equal(await details.locator('[data-attachment-add]').count(),1);
   const firstRow=await rows.first().boundingBox(),secondRow=await rows.last().boundingBox();
   const destination=details.locator('[data-attachment-save-location]');
   assert.equal(firstRow.x,secondRow.x);
@@ -72,7 +77,7 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   assert.match(await destination.innerText(),/发送到/);
   const failed=details.locator('[data-chat-pending-file="failed.txt"]');
   assert.match(await failed.innerText(),/20 B/);
-  await failed.getByRole('button',{name:'重试',exact:true}).waitFor();assert.match(await failed.innerText(),/发送失败/);
+  await failed.getByRole('button',{name:'重试',exact:true}).waitFor();assert.match(await failed.innerText(),/失败/);
   await details.locator('[data-chat-doc]').waitFor();
   await failed.locator('[data-files-select]').click();
   await input.click();await details.waitFor({state:'hidden'});
@@ -133,12 +138,12 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await page.keyboard.press('Escape');
   await api('__ai_preview/poll-mode',{mode:'fail'});
   await page.locator('[data-session-tabs] [data-tab-notice="rejoin"]').waitFor();
-  assert.equal(await input.inputValue(),'Draft belongs to the original session');
+  assert.match(await input.evaluate(node=>'value' in node?node.value:node.innerText),/^Draft belongs to the original session/);
   await api('__ai_preview/poll-mode',{mode:'ok'});
   await page.locator('[data-session-tabs] [data-tab-notice="rejoin"]').waitFor({state:'detached'});
   assert.equal((await api('__ai_preview/says')).length,0,'Reconnect only resumes reads; it never resends a prompt');
   await api('__ai_preview/upload-mode',{mode:'ok'});
-  await page.locator('input[type=file]').last().setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('This selected file can be previewed.')});
+  await page.locator('[data-lab-add]').click();await picker.waitFor();await picker.locator('[data-files-input]').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('This selected file can be previewed.')});await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
   await attachments.click();
   const card=details.locator('[data-chat-pending-file="notes.txt"]');
   await card.waitFor();assert.equal((await api('__ai_preview/attachment-events')).filter(event=>event.operation==='chat_put'&&event.name==='notes.txt').length,0,'A picked file remains local until explicit Send');
@@ -147,7 +152,7 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   await file.waitFor();
   await file.locator('.cm-content').waitFor();
   assert.equal(await file.locator('.cm-content').innerText(),'This selected file can be previewed.');
-  await file.locator('[data-file-back]').click();
+  await file.locator('[data-file-back]:not([aria-hidden="true"])').click();
   await file.waitFor({state:'hidden'});
   await card.waitFor();
   await attachments.click();await details.waitFor({state:'hidden'});
@@ -173,11 +178,11 @@ export async function checkWorkspaceSessions(browser,{port,report,engine,mobile=
   await page.goto(`http://127.0.0.1:${port}/app/?scene=workspace&items=3&machines=1`);
   if(mobile){await page.locator('[data-ws-mid] [data-session-bar] [data-back]:visible').waitFor();await page.locator('[data-ws-mid] [data-session-bar] [data-back]:visible').click();}
   const nav=page.locator('[data-workspace-navigation][data-seat="workspace"]');await nav.waitFor();
-  await nav.locator('[data-workspace-view="sessions"]').click();
+  await nav.locator('[role="radio"][data-workspace-view="sessions"]').click();
   const rows=page.locator('[data-ws-sessions-list] [data-row-open]');if(khor)await page.locator('[data-ws-sessions-list] [data-row="wide/all"] [data-row-open]').click();else await rows.first().click();
   if(khor){
    await page.locator('[data-ws-sessions] [data-machine-chat-scroll]:visible').waitFor();
-   if(mobile)await page.locator('[data-ws-sessions] [data-lab-model-back]:visible').click();
+   if(mobile)await backFromConversation(page);
    await page.locator('[data-ws-sessions-list] [data-side-disclosure="wide/all"]').click();
    await page.locator('[data-ws-sessions-list] [data-child-task-row="fixture-run/fixture-child-0"]').click();
    const child=page.locator('[data-ws-sessions] [data-child-session]:visible');
@@ -198,7 +203,7 @@ export async function checkWorkspaceSessions(browser,{port,report,engine,mobile=
    await child.waitFor({state:'detached'});
    await page.locator('[data-ws-sessions] [data-machine-chat-scroll]:visible').waitFor();
    if(mobile){
-    await page.locator('[data-ws-sessions] [data-lab-model-back]:visible').click();
+    await backFromConversation(page);
     await page.locator('[data-ws-sessions-list] [data-side-disclosure="wide/all"]').click();
    }
    await checkCommandTab(page,{report,name:`workspace-${mobile?'mobile':'desktop'}-${engine}`,mobile,workspace:true});

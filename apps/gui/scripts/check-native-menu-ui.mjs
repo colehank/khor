@@ -41,7 +41,7 @@ window.nativeFixture={calls,emit:(name,payload)=>{for(const fn of bus.get(name)|
  put(`scripts/${prefix}.tsx`, `import {useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
 import {OmniMenu,MenuFace,useFloatedMenu} from '../src/components/OmniMenu';
 import {nativeMenuSnapshot} from '../src/lib/native-menu-snapshot';
-import '../src/styles/tokens.css';import '../src/styles/app.css';
+import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const face={canvas:80,background:'#e03030',radius_ratio:.5,mark:{ink:'dark',veil:0},paint:{variant:'bauhaus',shapes:[]}};
 const rows={groups:[{key:'machines',label:'机器',candidates:Array.from({length:30},(_,i)=>({key:i===0?'m:local':i===1?'m:remote':'row:'+i,label:'机器 '+i+' <script>alert(1)</script>',face}))}],at:0};
 const picks=[];
@@ -99,7 +99,9 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
  assert(await snapshot.locator('svg').count()>0,'actual shared SVG avatars must survive');
  const snapshotRims=await snapshot.locator('[data-omni-menu]').evaluate((menu,properties)=>[menu,menu.querySelector('[data-on="true"]')].map(el=>{const rim=el.querySelector(':scope > [data-native-menu-pseudo="before"]');return rim?Object.fromEntries(properties.map(key=>[key,getComputedStyle(rim).getPropertyValue(key)])):null;}),rimProperties);
  assert.deepEqual(snapshotRims,sourceRims,'menu and selected-row glass rims preserve the source pseudo-element styles');
- assert.equal(await snapshot.locator('[data-native-menu-pseudo][aria-hidden="true"]').count(),2,'decorative spans stay inert and outside accessibility content');
+ assert.ok(await snapshot.locator('[data-native-menu-pseudo]').count()>=2,'menu and selected row retain their decorative paint');
+ assert.equal(await snapshot.locator('[data-native-menu-pseudo]:not([aria-hidden="true"])').count(),0,'all decorative spans stay outside accessibility content');
+ assert.ok(await snapshot.locator('[data-native-menu-pseudo]').evaluateAll(nodes=>nodes.every(el=>getComputedStyle(el).pointerEvents==='none')),'decorative paint stays inert');
  assert.deepEqual(outgoing,[],'private document must not load app or network resources');
  await snapshot.screenshot({path:join(artifact,'snapshot.png')});
  // Sanitization is checked against actual DOM, including styles with URLs.

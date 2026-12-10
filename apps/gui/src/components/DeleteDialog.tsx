@@ -13,19 +13,14 @@
 // the file tree's `RemoveDialog`, whose tick is a habit one browser keeps
 // and which never silences an act that cannot be undone.
 //
-// **On a phone it is an action sheet** (UX-10; ux-9 I8 and B4). A delete
-// a person chose from a row's swipe or its menu is confirmed the way iOS
-// confirms an intentional destructive act: from the bottom, a one-line
-// title and the consequence, the red 删除 on top and 取消 on its own
-// below (HIG Action sheets: 「to offer choices related to an intentional
-// action」; destructive first, Cancel last). No 不再提醒 there — iOS has
-// no checkbox in a confirmation; 设置 → 安全 turns the asking off. A Mac,
-// a wide window and an iPad keep the alert, whose suppression box is
-// AppKit's own convention.
+// Short destructive confirmations use the shared Glisse Dialog on every
+// viewport (owner review2026-12-06). The former phone action-sheet branch
+// is retired; suppression remains a desktop preference.
 import { useState } from "react";
 
 import { setConfig } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { gui } from "@/gen/catalog";
 import { useCoarse } from "@/hooks/use-coarse";
@@ -52,7 +47,7 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
   const reread = useSettingsReread();
   const narrow = useNarrow();
   const coarse = useCoarse();
-  const sheet = narrow && coarse;
+  const compact = narrow && coarse;
   const reset = () => {
     setNever(false);
     setGoing(false);
@@ -84,51 +79,6 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
     reset();
     onDone();
   };
-  if (sheet) {
-    return (
-      <Dialog open={pending !== null} onOpenChange={(o) => !o && keep()}>
-        <DialogContent
-          data-delete-dialog
-          data-action-sheet
-          purpose="actions"
-        >
-          <div className="flex flex-col overflow-hidden rounded-lg bg-popover">
-            <DialogHeader className="items-center gap-xxs px-pane pt-base pb-in text-center">
-              <DialogTitle className="text-callout font-title text-muted-foreground">
-                {pending?.name ? gui.delete_named(pending.name) : gui.delete}
-              </DialogTitle>
-              <div data-delete-says className="text-callout text-muted-foreground">
-                {pending?.says}
-              </div>
-              {refused !== null && (
-                <div data-delete-refused className="text-callout text-destructive">
-                  {refused}
-                </div>
-              )}
-            </DialogHeader>
-            <button
-              type="button"
-              data-delete-go
-              disabled={going}
-              aria-busy={going || undefined}
-              onClick={press}
-              className="min-h-touch border-t text-title-sm text-destructive"
-            >
-              {gui.delete}
-            </button>
-          </div>
-          <button
-            type="button"
-            data-delete-keep
-            onClick={keep}
-            className="min-h-touch rounded-lg bg-popover text-title-sm font-title"
-          >
-            {gui.delete_keep}
-          </button>
-        </DialogContent>
-      </Dialog>
-    );
-  }
   return (
     <Dialog
       open={pending !== null}
@@ -136,24 +86,17 @@ export function DeleteDialog({ pending, onDone }: { pending: Pending | null; onD
         if (!o) keep();
       }}
     >
-      <DialogContent data-delete-dialog>
+      <DialogContent data-delete-dialog purpose="confirmation">
         <DialogHeader>
           <DialogTitle>{pending?.name ? gui.delete_named(pending.name) : gui.delete}</DialogTitle>
         </DialogHeader>
         <div data-delete-says className="text-body text-muted-foreground">
           {pending?.says}
         </div>
-        <label className="flex items-center gap-2 text-callout text-muted-foreground">
-          <input
-            data-delete-never-ask
-            type="checkbox"
-            checked={never}
-            onChange={(e) => setNever(e.target.checked)}
-            // The finger floor on the box itself (tokens.css `--touch`).
-            className="size-4 min-h-touch min-w-touch"
-          />
+        {!compact && <label className="flex items-center gap-2 text-callout text-muted-foreground">
+          <Checkbox data-delete-never-ask aria-label={gui.never_ask} checked={never} onCheckedChange={setNever}/>
           {gui.never_ask}
-        </label>
+        </label>}
         {refused !== null && (
           <div data-delete-refused className="text-callout text-destructive">
             {refused}

@@ -39,6 +39,7 @@ import { walkList } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { gui } from "@/gen/catalog";
 import { useSetting } from "@/settings";
+import './list-row.css';
 
 type Data = Record<string, string | number | boolean | null | undefined>;
 
@@ -453,10 +454,10 @@ export function SideList({
         </span>
         <span
           data-side-text
+          data-list-row-separator
           className={cn(
             "flex min-w-0 flex-1 items-center gap-row border-b py-1",
             narrow ? "pe-group" : "pe-row",
-            picked && "border-transparent",
           )}
         >
         <span className="min-w-0 flex-1">
@@ -518,26 +519,15 @@ export function SideList({
             actions={swipeOf(r)}
             full={r.swipe !== undefined}
             data-side-row={r.id}
+            data-list-row
             data-side-pinned={r.pinned}
             data-side-in={r.group}
             data-side-menu={r.menu.length > 0}
             data-selected={picked}
             data-dim={dim || undefined}
             {...r.rowData}
-            // **Selected is painted by `app.css`, keyed on
-            // `data-selected`** (第十五轮 第 2 条, D6): the brand's solid
-            // green with its own ink while the window is in front, grey
-            // with the ordinary ink when it is not — two states and an
-            // ink that changes with them, which a class here could not
-            // say without knowing about the window.
-            // A picked row is a rounded grey block on the wide face and
-            // nothing on the narrow one, where the list is a screen of its
-            // own and the picked thing is the next screen (the redesign).
-            className={cn(
-              "relative flex w-full items-center",
-              !narrow && "rounded-lg",
-              !picked && !narrow && "hover:bg-fill",
-            )}
+            // The interaction surface is shared with the file tree.
+            className="relative flex w-full items-center"
           >
             {/* **The menu's trigger is the button, not the strip around
                 it**: the trigger carries the long press's

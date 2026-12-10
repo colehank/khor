@@ -37,17 +37,21 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {Button as GlassButton} from 'glisse';
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { createPortal } from "react-dom";
 
 import { find as findAll, type FindHit } from "@/api";
 import { Fault } from "@/components/Fault";
-import { IconClose, IconSearch } from "@/components/icons";
-import { Input } from "@/components/ui/input";
+import { IconSearch } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/input";
 import { gui } from "@/gen/catalog";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import {MenuViewport} from "@/components/ui/menu-viewport";
-import { GlassCircle } from "@/components/Glass";
+import {useSuggestionPlacement} from '@/components/ui/suggestion-placement';
+import {OverlayPortal} from '@/components/ui/overlay-portal';
 
 /**
  * Where a landing's head and its list column go: two seats the shell
@@ -93,6 +97,13 @@ export function useSideSeats() {
 }
 
 export const SideSeatsProvider = SeatsContext.Provider;
+
+/** SDK Sidebar clips its moving panel. Only menus actually seated there
+ * need the existing portalled controller rather than an in-place card. */
+export function useSideMenuPortal(){
+  const seats=useContext(SeatsContext);
+  return !!seats?.head?.closest('[data-app-sidebar]');
+}
 
 /**
  * A landing's head, seated in the first row. **Written where the head
@@ -263,6 +274,8 @@ export function SideHead({
   const [at, setAt] = useState(0);
   const box = useRef<HTMLInputElement>(null);
   const seat = useRef<HTMLDivElement>(null);
+  const searchAnchor=useRef<HTMLDivElement>(null);
+  const suggestions=useSuggestionPlacement(searchAnchor,open&&word.trim()!=='',()=>setOpen(false));
 
   /** What held focus before ⌘K, given it back on close (F3.7; W20). */
   const before = useRef<HTMLElement | null>(null);
@@ -321,11 +334,11 @@ export function SideHead({
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (seat.current && !seat.current.contains(e.target as Node)) setOpen(false);
+      if (seat.current && !seat.current.contains(e.target as Node)&&!suggestions.panel?.contains(e.target as Node)) setOpen(false);
     };
     window.addEventListener("pointerdown", away);
     return () => window.removeEventListener("pointerdown", away);
-  }, [open]);
+  }, [open,suggestions.panel]);
 
   useEffect(() => {
     if (!open) {
@@ -408,18 +421,19 @@ export function SideHead({
         // **The one search field** (the audit fix plan F3.4; W06): the
         // list's glass capsule, never a fourth look.
         <div data-search-glass className="@container/bar flex min-w-0 flex-1 items-center">
-          <button
-            type="button"
+          <GlassButton
+            data-khor-glisse="global-search-trigger"
+            size="lg"
+            icon={<IconSearch/>}
             data-global-search
             data-search-field
             aria-label={gui.find_everything}
             onClick={() => widen("")}
-            className="flex min-w-0 flex-1 items-center gap-in rounded-full px-3 text-left text-tertiary"
+            className="min-w-0 flex-1 text-left"
           >
-            <IconSearch className="flex-none" />
             <span className="min-w-0 flex-1 truncate text-body">{gui.find_everything}</span>
             {!narrow && <SearchHint />}
-          </button>
+          </GlassButton>
         </div>
       )}
       {open && (
@@ -432,7 +446,7 @@ export function SideHead({
         // which is zero exactly where this floor is needed.
         // **The same field the list's search circle opens, in the same
         // place** (the audit fix plan F3.4; W06): the title row's glass
-        // capsule and its close circle, the wider range said by the
+        // capsule and its Cancel action, the wider range said by the
         // placeholder. It ends on the column's right line, where the
         // title row's controls do, and never past it. ⚠️ 墓碑: a 28-high
         // rectangle with a 2px ring and a 「搜全部」 key word, from the
@@ -447,9 +461,9 @@ export function SideHead({
           )}
           style={{ left: narrow ? START : "var(--gap-group)", right: 0 }}
         >
-          <div data-search-wrap className="relative flex min-w-0 flex-1 items-center">
-            <IconSearch className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-tertiary" />
-            <Input
+          <div ref={searchAnchor} data-search-wrap data-khor-glisse="search-layout" className="relative flex min-w-0 flex-1 items-center">
+            <SearchField
+              size="lg"
               ref={box}
               data-search-box
               data-search-field
@@ -462,8 +476,7 @@ export function SideHead({
               role="combobox"
               aria-expanded={shown.length > 0}
               aria-controls="khor-search-rows"
-              className="rounded-full bg-transparent pr-3 pl-9"
-              onChange={(e) => setWord(e.target.value)}
+              onValueChange={setWord}
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -485,8 +498,9 @@ export function SideHead({
             {/* Hung from the box, not from the page: the row is the
                 anchor, and what is under it stays under it however the
                 window moves. */}
-            {word.trim() !== "" && (
-              <div
+            {word.trim() !== "" && <OverlayPortal>
+              <NavigationGlass
+                ref={suggestions.ref}
                 id="khor-search-rows"
                 data-search-rows
                 data-menu-frame
@@ -496,25 +510,21 @@ export function SideHead({
                 // it hangs over — `card` was the board's own colour.
                 // One menu's material (F1.6): the glass, its radius and
                 // inset, the chosen piece for the picked hit.
-                className="glass absolute top-full right-0 z-50 mt-2 flex flex-col overflow-hidden rounded-menu border-0 bg-glass-menu shadow-[var(--glass-in),var(--glass-shadow)]"
-                // From the list column's edge, not the box's: hung
-                // straight down they would lie over the rail's glyphs
-                // (tokens.css `--seat-menu-inset`).
-                style={{ left: "var(--seat-menu-inset)" }}
+                className="z-50 flex flex-col overflow-hidden rounded-menu"
+                // The same field-relative viewport policy as local search.
+                style={suggestions.style}
               >
                 {/* A hit that fails to draw takes the hits down with it,
                     never the window (`components/Fault`). */}
-                <MenuViewport active={at}>
+                <MenuViewport active={at} room={suggestions.style.maxHeight}>
                 <Fault name="find" reset={word} className="h-auto flex-none p-row">
                   <Hits shown={shown} at={at} go={go} />
                 </Fault>
                 </MenuViewport>
-              </div>
-            )}
+              </NavigationGlass>
+            </OverlayPortal>}
           </div>
-          <GlassCircle aria-label={gui.search_close} data-search-close onClick={() => setOpen(false)}>
-            <IconClose />
-          </GlassCircle>
+          <Button variant="ghost" size="lg" data-search-close onClick={() => setOpen(false)}>{gui.delete_keep}</Button>
         </div>
       )}
     </div>

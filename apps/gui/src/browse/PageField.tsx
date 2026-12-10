@@ -42,6 +42,7 @@ import { useNativePageYield } from "@/lib/native-page-yield";
 
 import { fetchRecents, type DeviceRow, type RecentRow } from "@/api";
 import { MachineAvatar } from "@/components/Avatar";
+import {NavigationGlass} from '@/components/NavigationGlass';
 import { GlassCapsule } from "@/components/Glass";
 import { IconClose } from "@/components/icons";
 import { OmniMenu, type MenuRows } from "@/components/OmniMenu";
@@ -319,7 +320,7 @@ export function PageField({
   /** Out of the field: its blur puts it to rest (`onBlur`). */
   const leave = () => {
     if (input.current && document.activeElement === input.current) input.current.blur();
-    else rest();
+    else { rest(); onLeave?.(); }
   };
   useFieldDismiss(editing, () => [field.current, menu.current], leave);
   const go = (raw: string) => {
@@ -391,7 +392,7 @@ export function PageField({
   const history=usePageSteps(tab,open&&steps);
   const shell = inPill
     ? "flex h-full min-w-0 flex-1 items-center rounded-full"
-    : "glass flex h-glass-btn min-w-0 flex-1 items-center rounded-full";
+    : "relative isolate flex h-glass-btn min-w-0 flex-1 items-center rounded-full";
   return (
     <div data-page-field-row className="flex min-w-0 flex-1 items-center gap-in">
       {open && steps && (
@@ -401,13 +402,26 @@ export function PageField({
         <label
           ref={field}
           data-page-field
+          data-sheet-hold
           data-state={editing ? "editing" : token ? "set" : "empty"}
           // **A label for the address**: a press anywhere on the glass is
           // a press on the address, by the platform's own rule (the face
           // and the × are buttons of their own, which a label leaves be).
           htmlFor={inputId}
           className={cn(shell, "gap-in pe-row", token ? "ps-1" : "ps-row")}
+          onBlur={(event) => {
+            // Moving to the machine/clear action is still editing this
+            // field. Do not remove that action before it can activate.
+            const next=event.relatedTarget;
+            if(next instanceof Node&&(field.current?.contains(next)||menu.current?.contains(next)))return;
+            rest();
+            onLeave?.();
+            requestAnimationFrame(() => {
+              if (input.current) input.current.scrollLeft = 0;
+            });
+          }}
         >
+          {!inPill&&<NavigationGlass data-page-field-material aria-hidden="true" style={{position:'absolute',inset:0,zIndex:-1,borderRadius:'inherit',pointerEvents:'none'}}/>}
           {token &&
             (still ? (
               <span data-page-machine-face title={token.shown} className="grid size-glass-item-h flex-none place-items-center">
@@ -470,15 +484,6 @@ export function PageField({
                 requestAnimationFrame(() => el.select());
               }
             }}
-            onBlur={() => {
-              rest();
-              onLeave?.();
-              // At rest the address reads from its host; the field kept
-              // the scroll the typing left it at.
-              requestAnimationFrame(() => {
-                if (input.current) input.current.scrollLeft = 0;
-              });
-            }}
             onChange={(e) => {
               draft(e.target.value);
               setSwitching(false);
@@ -537,7 +542,6 @@ export function PageField({
               data-page-address-clear
               aria-label={gui.search_clear}
               // The caret stays in the field.
-              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 draft("");

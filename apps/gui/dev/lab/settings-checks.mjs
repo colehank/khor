@@ -6,18 +6,20 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
   const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile});
   const page=await context.newPage();page.setDefaultTimeout(15000);
   const errors=[];page.on('pageerror',error=>errors.push(String(error)));
-  const back=()=>page.locator('[data-side-l0] [data-more-back]:visible').click();
+  const moreTrigger=()=>page.getByRole(mobile?'tab':'button',{name:'更多',exact:true});
+  const toggle=async control=>{const before=await control.getAttribute('aria-checked');await control.click();await page.waitForFunction(([node,before])=>node.getAttribute('aria-checked')!==before,[await control.elementHandle(),before]);};
+  const back=()=>page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
   const open=async()=>{
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
+    await moreTrigger().click();
     await page.locator('[data-nav-more-page]:visible').click();
     await page.locator('[data-nav-menu]').waitFor({state:'detached'});
   };
   try {
     await page.goto(`http://127.0.0.1:${port}/app/?scene=devices&machines=3`);
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').waitFor();
+    await moreTrigger().waitFor();
     const size=page.viewportSize();
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
-    assert.deepEqual(await page.locator('[data-nav-menu] [role="menuitem"]').evaluateAll(items=>items.map(item=>item.hasAttribute('data-nav-me')?'me':item.getAttribute('data-more-landing')??'more')),['me','browser','more']);
+    await moreTrigger().click();
+    assert.deepEqual(await page.locator('[data-nav-menu] [role="menuitem"]').evaluateAll(items=>items.map(item=>item.querySelector('[data-nav-me]')?'me':item.querySelector('[data-more-landing]')?.getAttribute('data-more-landing')??'more')),['me','browser','more']);
     await page.locator('[data-nav-menu]').evaluate(async node=>{
       await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));
     });
@@ -37,7 +39,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const inventory=()=>more.locator('[data-more-open]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-more-open')));
     const navigation=page.locator('[data-settings-navigation]:visible');
     await navigation.waitFor();
-    if(mobile)assert.equal(await navigation.locator('[aria-current="page"],[data-on="true"]').count(),0,'Entering More on a phone does not preselect a page');
+    if(mobile)assert.equal(await navigation.locator('[data-on="true"]').count(),0,'The phone root has neutral category entries');
     if(mobile)await page.screenshot({path:path.join(report,`settings-navigation-${engine}-mobile.png`),animations:'disabled'});
     assert.equal(await navigation.locator('[data-more-open]').count(),8,'More has the exact grouped destinations without a separate Terminal or Notifications entry');
     assert.equal(await more.locator('[data-more-open="me"]').count(),0,'My Khor belongs only to the overflow chooser');
@@ -57,22 +59,23 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.ok(chosen,'The Lab exposes real configurable Khor choices');
     await pickPopup(picker,chosen);
     await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,chosen);
-    if(!mobile)assert.equal(await navigation.locator('[data-more-open="workspace"]').getAttribute('aria-current'),'page');
+    if(!mobile)assert.equal(await navigation.locator('[data-more-open="workspace"]').getAttribute('data-on'),'true');
     if(mobile) {
       await back();
       await navigation.waitFor();
-      await page.locator('[data-nav-item="devices"]:visible').click();
+      await page.getByRole('tab',{name:'机器',exact:true}).click();
     } else {
       assert.equal(await page.locator('[data-more-close]:visible').count(),0,'More has no redundant close button');
       assert.equal(await page.locator('[data-main] [data-page-title]').count(),0,'The selected sidebar row identifies the page without an empty title');
-      assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Headerless More does not reserve an empty toolbar');
-      await page.locator('[data-landing="devices"]:visible').click();
+      assert.equal(await page.locator('[data-main] [data-region-head]').count(),0,'Settings own their Toolbar without a duplicate Region head');
+      assert.equal(await page.locator('[data-main] [data-settings-window-head]:visible').count(),0,'The desktop category does not repeat the Sidebar title');
+      await page.getByRole('tab',{name:'机器',exact:true}).click();
     }
     await page.waitForFunction(()=>!document.querySelector('[data-more-page="workspace"]')?.getClientRects().length);
     await open();
     if(mobile) {
       await navigation.waitFor();
-      assert.equal(await navigation.locator('[aria-current="page"],[data-on="true"]').count(),0,'A narrow navigation list has no selected detail until entered');
+      assert.equal(await navigation.locator('[data-on="true"]').count(),0,'A narrow navigation list navigates without preselection');
       await navigation.locator('[data-more-open="workspace"]').click();
     }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
@@ -86,16 +89,16 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const uiAuto=page.locator('[data-setting-row-name="ui-size-system"] [role="switch"]');
     assert.equal(await uiAuto.getAttribute('aria-checked'),'true');
     assert.equal(await page.locator('[data-setting-row-name="ui-size"] input[type="range"]').count(),0,'System interface size has no manual slider');
-    await uiAuto.click();
+    await toggle(uiAuto);
     const uiRange=page.locator('[data-setting-row-name="ui-size"] input[type="range"]');await uiRange.waitFor();
     const sliderGeometry=await uiRange.evaluate(el=>({knob:parseFloat(getComputedStyle(el).getPropertyValue('--slider-knob')),hit:parseFloat(getComputedStyle(el).getPropertyValue('--hit')),height:el.getBoundingClientRect().height,coarse:matchMedia('(pointer: coarse)').matches}));
     assert.equal(sliderGeometry.knob,sliderGeometry.coarse?28:16,'Visible slider knob adapts to the pointer');
     assert.ok(sliderGeometry.height>=sliderGeometry.hit,'A smaller knob retains its independent hit area');
     await page.screenshot({path:path.join(report,`settings-interface-size-${engine}-${mobile?'mobile':'desktop'}.png`)});
     await uiRange.focus();await page.keyboard.press('ArrowRight');const savedStep=await uiRange.inputValue();
-    await uiAuto.click();assert.equal(await uiRange.count(),0);
-    await uiAuto.click();assert.equal(await uiRange.inputValue(),savedStep,'System mode preserves the custom interface step');
-    await uiAuto.click();
+    await toggle(uiAuto);await uiRange.waitFor({state:'hidden'});
+    await toggle(uiAuto);await uiRange.waitFor();assert.equal(await uiRange.inputValue(),savedStep,'System mode preserves the custom interface step');
+    await toggle(uiAuto);
     await pick('session');
     assert.equal(await page.locator('[data-settings-child="terminal"]').count(),0);
     await page.locator('[data-terminal-settings]').waitFor();
@@ -171,7 +174,9 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
 
     const cursorMenuTrigger=page.locator('[data-setting-select="term-cursor"]');await cursorMenuTrigger.click();
     const cursorChoices=page.locator('[data-popup-menu]:visible');await cursorChoices.waitFor();
-    assert.equal(await cursorChoices.locator('[data-cursor-option]').count(),3,'Cursor choices show the actual three shapes');
+    const cursorOptions=cursorChoices.getByRole('menuitemradio');
+    assert.equal(await cursorOptions.count(),3,'Cursor choices show exactly three accessible options');
+    for(const shape of ['block','bar','underline'])assert.equal(await cursorOptions.locator(`[data-cursor-option="${shape}"]`).count(),1,'Each cursor choice shows its own actual shape');
     await page.screenshot({path:path.join(report,`settings-cursor-menu-${engine}-${mobile?'mobile':'desktop'}.png`),animations:"disabled"});
     await page.keyboard.press('Escape');await cursorChoices.waitFor({state:'detached'});
 
@@ -179,15 +184,17 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     const termAuto=page.locator('[data-setting-row-name="term-size-system"] [role="switch"]');
     assert.equal(await termAuto.getAttribute('aria-checked'),'true');
     assert.equal(await page.locator('[data-term-size-number]').count(),0,'System terminal size has no custom input or slider');
-    await termAuto.click();
-    await page.locator('[data-term-size-number]').fill('18');
-    await page.locator('[data-term-size-number]').blur();
+    await toggle(termAuto);
+    const sizeSlider=page.locator('[data-setting-row-name="term-size"]').getByRole('slider');
+    await sizeSlider.focus();await sizeSlider.press('Home');for(let step=0;step<8;step++)await sizeSlider.press('ArrowRight');
+    assert.equal(await page.locator('[data-term-size-number]').count(),0,'One slider and one readout replace the number box');
+    assert.equal(await page.locator('[data-term-size-value]').innerText(),'18');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-setting-row-name="term-size"]').scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(report,`settings-terminal-size-${engine}-${mobile?'mobile':'desktop'}.png`)});
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-number]').count(),0);
+    await toggle(termAuto);assert.equal(await page.locator('[data-term-size-value]').count(),0);
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===14);
-    await termAuto.click();assert.equal(await page.locator('[data-term-size-number]').inputValue(),'18','System mode retains custom terminal points');
+    await toggle(termAuto);assert.equal(await page.locator('[data-term-size-value]').innerText(),'18','System mode retains custom terminal points');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.fontSize===18);
     await page.locator('[data-term-cursor-color]').fill('#aabbcc');
     await page.waitForFunction(()=>document.querySelector('[data-terminal-appearance-preview] [data-term-theme-preview]')?.__xterm?.options.theme.cursor==='#aabbcc');
@@ -217,7 +224,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await page.locator('[data-term-theme-custom] button').count(),2,'Custom theme exposes Import and Settings only');
     await page.locator('[data-term-theme-edit]').click();
     const dialog=page.locator('[data-term-theme-editor]');await dialog.waitFor();
-    await dialog.evaluate(async el=>{await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});
+    await dialog.evaluate(async el=>{await Promise.all((el.closest('dialog')??el).getAnimations({subtree:true}).filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
     const geometry=await dialog.evaluate(el=>{
       const bounds=el.getBoundingClientRect();
       const controls=[...el.querySelectorAll('.term-theme-hex,[data-term-theme-save]')].map(node=>node.getBoundingClientRect());
@@ -237,8 +244,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
 
     // The actual application entry shares the editor used by the terminal panel.
     await page.locator('[data-setting-row-name="term-key-row"]').click();
-    const keyEditor=page.locator('[data-key-row-editor]');await keyEditor.waitFor();await keyEditor.locator('[data-key-row-add]').click();
-    assert.equal(await keyEditor.locator('[data-key-entry-save]').isDisabled(),true);
+    const keyEditor=page.locator('[data-more-page="session"]');await keyEditor.waitFor();await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').click();
+    assert.equal(await page.locator('[data-key-entry-save]:visible').isDisabled(),true);
     assert.equal(await keyEditor.locator('[data-key-entry-name]').evaluate(el=>document.activeElement===el),false);
     await pickPopup(keyEditor.locator('[data-setting-select="key-entry-base"]'),'KeyC');
     await keyEditor.locator('[data-setting-row-name="key-entry-ctrl"] [role="switch"]').click();
@@ -252,12 +259,14 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.screenshot({path:path.join(report,`settings-key-step-menu-${engine}-${mobile?'mobile':'desktop'}.png`),animations:'disabled'});
     await page.keyboard.press('Escape');await page.locator('[data-key-step-up]').waitFor({state:'detached'});
 
-    await keyEditor.locator('[data-key-entry-cancel-visible]').click();await keyEditor.locator('[data-key-row-done]').click();await keyEditor.waitFor({state:'detached'});
+    await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
+    await page.locator('[data-task-discard]:visible').getByRole('button',{name:'不保存',exact:true}).click();
+    await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();await page.locator('[data-key-row-settings]').waitFor({state:'detached'});
 
     for(const key of ['doctor','store'])await pick(key);
     if(mobile)await back();
-    await page.locator('[data-landing="devices"]:visible').click();
-    await page.locator('[data-rail-more]:visible,[data-nav-more]:visible').click();
+    await page.getByRole('tab',{name:'机器',exact:true}).click();
+    await moreTrigger().click();
     await page.locator('[data-nav-me]:visible').click();
     await page.locator('[data-nav-menu]').waitFor({state:'detached'});
     await page.locator('[data-more-page="me"][data-dial-view="map"]:visible').waitFor();
@@ -279,7 +288,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
       // Mobile cold start intentionally restores the landing, not a pushed page.
       await open();
       await navigation.waitFor();
-      assert.equal(await navigation.locator('[aria-current="page"],[data-on="true"]').count(),0,'A narrow navigation list has no selected detail until entered');
+      assert.equal(await navigation.locator('[data-on="true"]').count(),0,'A narrow navigation list navigates without preselection');
       await navigation.locator('[data-more-open="workspace"]').click();
     }
     await page.locator('[data-more-page="workspace"]:visible').waitFor();
@@ -338,4 +347,54 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     await page.screenshot({path:path.join(report,`settings-failure-${engine}-${mobile?'mobile':'desktop'}.png`)}).catch(()=>{});
     throw error;
   } finally {await context.close();}
+}
+
+// Focused iteration: production settings use the shared SDK in-place Menu.
+export async function checkSettingsMenus(browser,{port,report,width,engine}){
+ const mobile=width<500,context=await browser.newContext({viewport:{width,height:900},isMobile:mobile,hasTouch:mobile}),page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+ const name=`settings-menus-${engine}-${width}`;
+ try{
+  await page.goto(`http://127.0.0.1:${port}/?scene=devices&data=fixture&machines=3`);
+  await page.locator('[data-rail-more][aria-haspopup=menu]:not([aria-hidden=true]):not([inert]):visible,[data-rail-more]>button:not([aria-hidden=true]):not([inert]):visible,[data-float-nav] [role=tab]:has([data-nav-more])').first().click();
+  await page.locator('[data-nav-more-page]:visible').click();
+  const navigation=page.locator('[data-settings-navigation]:visible');await navigation.waitFor();
+  const colours=await navigation.locator('[data-more-open]').evaluateAll(rows=>{
+   const probe=document.createElement('span');document.body.append(probe);
+   const ink=value=>{probe.style.color=value;return getComputedStyle(probe).color;};
+   const brand=ink('var(--rail-on-ink)'),neutral=ink('var(--muted-foreground)');probe.remove();
+   return rows.map(row=>({colour:getComputedStyle(row.querySelector('svg')).color,expected:row.hasAttribute('data-active')?brand:neutral}));
+  });assert(colours.every(row=>row.colour===row.expected),'Only selected settings glyphs use brand ink');
+  await navigation.locator('[data-more-open="workspace"]').click();
+  const row=page.locator('[data-more-page="workspace"] [data-setting-row-name="files-click"]:visible'),trigger=row.locator('[data-setting-select="files-click"]:not([inert]):not([aria-hidden=true])');
+  await trigger.scrollIntoViewIfNeeded();assert.equal(await trigger.evaluate(el=>el.tagName),'BUTTON','Simple settings use Glisse Menu rather than a native select');
+  assert.equal(await trigger.locator('[data-setting-trail] svg').count(),2,'Settings share the font picker chevron pair');
+  const description=await row.locator(':scope > div').first().innerText(),at=await trigger.boundingBox(),saved=await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values'));
+  await trigger.click();const menu=page.locator('[data-popup-menu]:visible');await menu.waitFor();
+  assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation!=='selection'),'Settings menus stay adjacent to their entries');
+  await menu.evaluate(async el=>{await Promise.allSettled(el.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+  assert.equal(await trigger.evaluate(el=>getComputedStyle(el).opacity),'1','The value entry stays visible while its menu opens');
+  const current=menu.locator('[role=menuitemradio][aria-checked=true]');assert.equal(await current.count(),1);
+  const box=await menu.boundingBox();assert(box.y>=at.y+at.height-1||box.y+box.height<=at.y+1,'Settings menu never covers its value entry');
+  assert(box.x>=-1&&box.x+box.width<=width+1,'Settings menu fits the visible width');
+  await page.screenshot({path:path.join(report,name+'.png')});
+  await current.click();await menu.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>localStorage.getItem('khor.lab.settings-values')),saved,'Current value cancels without resaving');
+  assert.equal(await row.locator(':scope > div').first().innerText(),description,'Setting name and description stay intact');
+  await trigger.focus();await page.keyboard.press('ArrowDown');await menu.waitFor();await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  assert(await trigger.evaluate(el=>el===document.activeElement),'Escape restores the settings value entry');
+  await trigger.click();await menu.waitFor();const other=menu.locator('[role=menuitemradio]:not([aria-checked=true]):not(:disabled)').first(),value=await other.getAttribute('data-popup-option');assert(value);
+  await other.click();await menu.waitFor({state:'hidden'});await page.waitForFunction(value=>JSON.parse(localStorage.getItem('khor.lab.settings-values')??'{}')['files-click']===value,value);
+  await trigger.click();await menu.waitFor();assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),value,'Changed setting reopens checked');await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  if(mobile)await page.locator('[data-more-back]:not([aria-hidden="true"]):visible').click();
+  await navigation.locator('[data-more-open="session"]').click();await page.locator('[data-more-page="session"]:visible').waitFor();
+  for(const key of ['finished-notify','term-history','term-cursor']){
+   const control=page.locator(`[data-more-page="session"] [data-setting-select="${key}"]:not([inert]):not([aria-hidden=true]):visible`);await control.scrollIntoViewIfNeeded();
+   assert.equal(await control.evaluate(el=>el.tagName),'BUTTON',key+' shares the same settings Menu');
+   const previous=await control.getAttribute('value');await control.click();await menu.waitFor();
+   assert(await menu.evaluate(el=>el.parentElement?.dataset.menuPresentation!=='selection'),key+' uses the shared adjacent settings menu');
+   assert.equal(await menu.locator('[aria-checked=true]').getAttribute('data-popup-option'),previous,key+' marks its actual current value');
+   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});assert.equal(await control.getAttribute('value'),previous,'Cancel keeps '+key);
+  }
+  assert.deepEqual(errors,[]);return{name,width,errors};
+ }finally{await context.close();}
 }

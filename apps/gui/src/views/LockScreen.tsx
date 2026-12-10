@@ -110,7 +110,7 @@ export function LockScreen({
           <p role="status" data-lock-unavailable className="text-callout text-muted-foreground">
             {gui.lock_unavailable}
           </p>
-          <Button type="button" data-lock-retry onClick={retry} className="min-h-touch w-full">
+          <Button type="button" data-lock-retry onClick={retry} className="w-full">
             {gui.region_retry}
           </Button>
         </div>
@@ -140,7 +140,7 @@ export function LockScreen({
             setNeed(false);
             setVerificationFailed(false);
           }}
-          className="min-h-touch w-full text-center"
+          className="w-full text-center"
         />
         {wrong && (
           <div data-lock-wrong className="text-callout text-destructive">
@@ -157,7 +157,7 @@ export function LockScreen({
             {gui.need_pin}
           </div>
         )}
-        <Button type="submit" data-lock-open disabled={asking} aria-busy={asking || undefined} className="min-h-touch w-full">
+        <Button type="submit" data-lock-open disabled={asking} aria-busy={asking || undefined} className="w-full">
           {gui.lock_open}
         </Button>
         {systemUnlock && (
@@ -166,7 +166,7 @@ export function LockScreen({
             variant="ghost"
             data-lock-system
             onClick={systemUnlock}
-            className="min-h-touch w-full"
+            className="w-full"
           >
             {gui.lock_system}
           </Button>

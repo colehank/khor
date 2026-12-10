@@ -1,3 +1,4 @@
+import {backFromConversation} from '../dev/lab/navigation-checks.mjs';
 // Production App, controlled transport and platform insets; no user data.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -42,9 +43,11 @@ try {
       const composerBox = await composer.boundingBox();
       assert(Math.abs(height-composerBox.y-composerBox.height-wanted)<1, "GUI composer diverged from deck baseline");
       await page.screenshot({ animations: "disabled", path: `${shots}/gui-session.png` });
-      await page.locator("[data-lab-model-back]").click();
+      await backFromConversation(page);
       await page.getByRole("button", { name: /^终端 · 布局试验 / }).click();
       const back = page.locator("[data-session-deck] [data-back]"); await back.waitFor();
+      const reload=page.locator('[data-deck-pill] [data-term-reload]');await reload.waitFor();
+      assert(await reload.evaluate(el=>!el.classList.contains('lg-glass')&&el.hasAttribute('data-glass-item')),'Terminal reload shares the pill material instead of adding a glass circle');
       let box = await back.boundingBox(); assert(Math.abs(height-box.y-box.height-wanted)<1, `session bottom ${height-box.y-box.height}`);
       await page.screenshot({ animations: "disabled", path: `${shots}/session.png` });
       await page.evaluate(() => { Object.defineProperty(window.visualViewport, "height", { configurable: true, get: () => 550 }); window.visualViewport.dispatchEvent(new Event("resize")); });

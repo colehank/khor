@@ -16,7 +16,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
     if(workspace) {
       const back=page.locator('[data-ws-mid] [data-session-bar] [data-back]:visible');
       await back.waitFor();await back.click();
-      await page.locator('[data-workspace-navigation][data-seat="workspace"] [data-workspace-view="sessions"]').click();
+      await page.locator('[data-workspace-navigation][data-seat="workspace"] [role="radio"][data-workspace-view="sessions"]').click();
       await page.locator(`[data-ws-sessions-list] [data-row="${khor?independentKhorSession:'gui/ai-elements-review'}"] [data-row-open]`)
         .getByText(khor?'khor · 网络任务':'AI Elements · 组件总览',{exact:true}).click();
     }
@@ -24,27 +24,27 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
     await frame.locator(khor?'[data-machine-chat-scroll]':'[data-chat-scroll]').waitFor();
     await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
     assert.equal(await frame.locator('[data-session-header]:visible').count(),1,`${name}: every conversation has its conversation header`);
-    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back][data-glass-circle]').count(),1,'The conversation uses the terminal Back button in the same scroll band as the outer list');
+    assert.equal(await frame.locator('[data-session-header][data-band-reach] [data-lab-model-back][data-glass-circle]').count(),1,'The conversation header provides the shared Back control alongside edge navigation');
     assert.equal(await frame.locator('[data-session-header] [data-lab-session-settings]').count(),0);
     await frame.locator('[data-chat-box] [data-lab-dock-settings]:visible').waitFor();
     assert.equal(await frame.locator('[data-deck-pill-row]:visible').count(),0,'A conversation must not fall back to the terminal bottom deck');
     const headerFace = frame.locator('[data-session-avatar] [data-side-face]');
     await headerFace.waitFor();
-    assert.deepEqual(await headerFace.evaluate(face => [face.offsetWidth,face.offsetHeight]),[26,26],
-      'The narrow touch header uses a 26 px avatar');
+    assert.deepEqual(await headerFace.evaluate(face => [face.offsetWidth,face.offsetHeight]),[36,36],
+      'The narrow touch header face and external halo occupy44px');
     const measure=()=>frame.evaluate(root=>{
       const box=element=>{if(!element)return null;const r=element.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right};};
       const header=root.querySelector('[data-session-header]');
       const capsule=root.querySelector('[data-chat-box]'),avatar=root.querySelector('[data-session-avatar]');
       return {header:box(header),identity:box(header.querySelector('[data-session-identity]')),scroll:box(root.querySelector('[data-band-scroll]')),padding:parseFloat(getComputedStyle(root.querySelector('[data-machine-chat-scroll],[data-chat-scroll]')).paddingTop),capsule:box(capsule),avatar:box(avatar),height:innerHeight,
-        title:box(header?.querySelector('[data-session-header-title]')),sameTitle:avatar?.closest('button')===header.querySelector('[data-session-header-title]')?.closest('button')&&avatar?.closest('button')?.getAttribute('aria-label')==='打开会话底栏：'+header?.querySelector('[data-session-header-title]')?.textContent,back:box(header?.querySelector('[data-lab-model-back]')),newSession:box(header?.querySelector('[data-lab-new-session]'))};
+        title:box(header?.querySelector('[data-session-header-title]')),sameTitle:avatar?.closest('button')===header.querySelector('[data-session-header-title]')?.closest('button')&&avatar?.closest('button')?.getAttribute('aria-label')==='打开会话底栏：'+header?.querySelector('[data-session-header-title]')?.textContent,back:box(header?.querySelector('[data-lab-model-back]:not([inert])')),newSession:box(header?.querySelector('[data-session-new]'))};
     });
     const check=async phase=>{
       const g=await measure();geometry.push({phase,...g});
       assert(g.header&&g.scroll&&g.capsule&&g.avatar,'The actual thread, header, composer and avatar must be mounted');
       assert(Math.abs(g.header.top-g.scroll.top)<=1 && g.scroll.top+g.padding>=g.header.bottom-1,'The transcript scrolls beneath the header and the first message clears it');
       assert(g.sameTitle&&g.title,'Avatar and title identify the same session');
-      assert(g.back && !g.newSession && g.back.right<=g.identity.left && g.identity.left<=g.avatar.left && g.avatar.right<=g.title.left && g.title.right<=g.identity.right+1,'Back precedes the combined left-aligned identity');
+      assert(g.back && g.newSession && g.back.right<=g.identity.left && g.identity.left<=g.avatar.left && g.avatar.right<=g.title.left && g.title.right<=g.identity.right+1 && g.identity.right<=g.newSession.left,'Back precedes the identity and the single New action');
       assert(g.avatar.top>=g.header.top&&g.avatar.bottom<=g.header.bottom&&Math.abs(g.avatar.top+g.avatar.bottom-g.title.top-g.title.bottom)<2,'Avatar and title are vertically centered');
       assert(g.capsule.bottom<=g.height+1&&g.header.top>=0,'Controls stay inside the visible viewport');
       await page.screenshot({path:path.join(report,`${name}-${phase}.png`)});
@@ -87,7 +87,7 @@ export async function checkConversationNavigation(browser,{port,report,engine,wo
       await page.keyboard.press('Escape');
       await info.waitFor({state:'hidden'});
     }else{
-      const sizes=await controls.evaluate(row=>['[data-permission-label] .truncate','.lab-model-summary > span','[data-lab-effort]'].map(selector=>getComputedStyle(row.querySelector(selector)).fontSize));
+      const sizes=await controls.evaluate(row=>['[data-chat-mode-menu]','.lab-model-summary > span','[data-lab-effort]'].map(selector=>getComputedStyle(row.querySelector(selector)??(()=>{throw new Error('Missing composer label '+selector)})()).fontSize));
       assert.equal(new Set(sizes).size,1,'Permission, model and reasoning use the same font size');
       const permissions=controls.locator('[data-chat-mode-menu]');
       await permissions.click();

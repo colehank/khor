@@ -10,7 +10,7 @@ import {createServer} from 'vite';
 import {chromium, webkit} from 'playwright-core';
 
 import {installChatCancelWire} from './fixtures/chat-cancel-wire.mjs';
-import {draftContents, extraCancelCases, exerciseCancellation} from './fixtures/chat-cancel-cases.mjs';
+import {composerText, draftContents, extraCancelCases, exerciseCancellation} from './fixtures/chat-cancel-cases.mjs';
 const known = ['stop-error', 'restore-empty', 'legacy-reconnect', 'old-receipt', 'legacy-receipt-first', ...extraCancelCases];
 const scenarios = process.env.CHAT_CANCEL_SCENARIOS?.split(',').filter(Boolean) ?? known;
 assert(scenarios.length && new Set(scenarios).size === scenarios.length, 'Select nonempty, distinct cancellation scenarios');
@@ -28,7 +28,7 @@ const until = async (check, what) => {
 const files = ['src/lib/attachment-view.ts', 'scripts/fixtures/attachment-leases.mjs', 'src/views/ChatView.tsx', 'src/views/chat-files.tsx', 'src/api.ts', 'src/App.tsx', 'src/lib/chat-drafts.ts', 'src/gen/bindings/ChatFrame.ts', '../../crates/catalog/zh.toml', '../../crates/catalog/en.toml', 'scripts/check-chat-cancel.mjs', 'scripts/fixtures/chat-cancel-cases.mjs', 'scripts/fixtures/chat-cancel-wire.mjs', 'scripts/quality-preview.vite.ts', 'scripts/session-navigation-preview.vite.ts', 'scripts/ai-elements-preview.vite.ts'];
 const fingerprint = () => Object.fromEntries(files.map(file => [file, createHash('sha256').update(readFileSync(join(gui, file))).digest('hex')]));
 const sources = fingerprint(), results = [];
-writeFileSync(join(fixture, 'index.html'), '<div id="root"></div><script type="module" src="./probe.tsx"></script>');
+writeFileSync(join(fixture, 'index.html'), '<link rel="icon" href="data:,"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 writeFileSync(join(fixture, 'probe.tsx'), `
 import React,{useState} from 'react'; import {createRoot} from 'react-dom/client';
 import {ChatView} from '/src/views/ChatView'; import {TooltipProvider} from '/src/components/ui/tooltip';
@@ -37,7 +37,7 @@ import {retainCancelledChatDrafts} from '/src/lib/chat-drafts';
 import {noticesOf} from '/src/lib/pill-notices';
 import {tabAct} from '/src/lib/tab-acts';
 retainCancelledChatDrafts(['alpha','beta']);
-import '/src/styles/tokens.css'; import '/src/styles/app.css';
+import '/src/styles/tokens.css'; import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 document.documentElement.dataset.theme='light'; handOff('terminal.txt','synthetic terminal block');
 function Probe(){const [id,setId]=useState('alpha');window.__cancelReact={switch:()=>setId('beta'),back:()=>setId('alpha'),reload:()=>tabAct(id)?.run(),retry:()=>noticesOf(id).flatMap(n=>n.acts).find(a=>a.key==='retry')?.run()};return <TooltipProvider><div style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView key={id} id={id}/></div></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
@@ -62,7 +62,10 @@ async function run(engine, name) {
       const uploads = await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length);
       await page.locator('[data-chat-file-input]').setInputFiles(selected);
       await until(async () => await attachmentCount() === before + selected.length, 'selected files stay in the retained draft');
-      assert.equal(await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length),uploads,'Selection does not upload before explicit Send');
+      assert.equal(await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length),uploads,'Selection does not upload before picker confirmation');
+      await page.locator('[data-attachment-picker] [data-file-picker-confirm]').click();
+      await page.locator('[data-attachment-picker]').waitFor({state:'hidden'});
+      await until(()=>page.locator('[data-chat-send]').isEnabled(),'confirmed transfers make the draft ready');
     };
     const emit = async (frames, gone = false, change = {}) => {
       await until(() => page.evaluate(id => window.__cancelWire.polls.some(p => !p.done && p.id === id), session), 'a real poll is waiting for this receipt');
@@ -77,12 +80,15 @@ async function run(engine, name) {
       const address = app ? `http://127.0.0.1:${port}/?bridge=${port}&labSession=${session}&labTabs=${session},gui/ai-elements-plan${scenario === 'app-narrow' ? '&phone=1' : ''}` : `http://127.0.0.1:${port}/${fixture.split('/').pop()}/index.html`;
       await page.goto(address);
       await until(() => page.evaluate(id => window.__cancelWire?.polls.some(p => !p.done && p.id === id), session), 'actual ChatView is ready and holding a wait');
-      const draft = '  original draft\nwith whitespace  ';
+      let draft = '  original draft\nwith whitespace  ';
       await page.locator('[data-chat-input]').fill(draft);
       await attach([
         {name: 'tiny.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nJ0AAAAASUVORK5CYII=', 'base64')},
         {name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic file')},
       ]);
+      draft=await composerText(page.locator('[data-chat-input]'));
+      assert(draft.startsWith('  original draft\nwith whitespace  '),'file selection preserves the literal draft');
+      assert(draft.includes('[tiny.png]')&&draft.includes('[notes.txt]'),'confirmed files attach inline fields');
       assert.deepEqual(await draftContents(page), {files:2,documents:app?0:1},'Both files are retained before sending');
       await page.locator('[data-chat-send]').click();
       await until(() => page.evaluate(() => window.__cancelWire.sends.length === 1), 'real send reached production API');
@@ -94,9 +100,9 @@ async function run(engine, name) {
       } else if (scenario === 'legacy-receipt-first') {
         await emit([{kind: 'send_cancelled', token: sent.token, reconnect: true}], false);
         await page.locator('[data-chat-retry]').waitFor();
-        assert((await page.locator('[data-chat-unopened]').innerText()).includes('上传已停止'));
+        assert((await page.locator('[data-conversation-state]').innerText()).includes('上传已停止'));
         await page.locator('[data-chat-retry]').click();
-        await until(async () => await page.locator('[data-chat-input]').inputValue() === draft, 'retirement receipt is sufficient to reconnect even before batch gone catches up');
+        await until(async () => await composerText(page.locator('[data-chat-input]')) === draft, 'retirement receipt is sufficient to reconnect even before batch gone catches up');
       } else if (extraCancelCases.includes(scenario)) {
         const context = {page, draft, sent, session, emit, cancel, until, attach, evidence, engine: name};
         await exerciseCancellation(scenario, context);
@@ -111,8 +117,8 @@ async function run(engine, name) {
         const second = await page.evaluate(() => window.__cancelWire.sends[1].args);
         assert.equal(second.text, sent.text); assert.notEqual(second.token, sent.token);
         await page.evaluate(() => window.__cancelWire.cancel(0));
-        await until(async () => await page.locator('[data-chat-cancelled-draft]').count() === 1 || await page.locator('[data-chat-input]').inputValue() !== '', 'old receipt was processed');
-        assert.equal(await page.locator('[data-chat-input]').inputValue(), '', 'an old cancellation must not change the newer turn composer');
+        await until(async () => await page.locator('[data-chat-cancelled-draft]').count() === 1 || await composerText(page.locator('[data-chat-input]')) !== '', 'old receipt was processed');
+        assert.equal(await composerText(page.locator('[data-chat-input]')), '', 'an old cancellation must not change the newer turn composer');
         assert.equal(await page.locator('[data-chat-stop]').count(), 1, 'the newer turn remains running');
         assert.equal(await page.locator('[data-chat-cancelled-draft]').count(), 1, 'the old draft remains explicitly recoverable');
         assert.equal(await page.locator('[data-slot=bubble][data-align=end]').count(), 1, 'only the original token bubble is removed');
@@ -121,10 +127,10 @@ async function run(engine, name) {
         await page.evaluate(reconnect => window.__cancelWire.cancel(0, reconnect), scenario === 'legacy-reconnect');
         if (scenario === 'legacy-reconnect') {
           await page.locator('[data-chat-retry]').waitFor();
-          assert((await page.locator('[data-chat-unopened]').innerText()).includes('上传已停止'));
+          assert((await page.locator('[data-conversation-state]').innerText()).includes('上传已停止'));
           await page.locator('[data-chat-retry]').click();
         }
-        await until(async () => await page.locator('[data-chat-input]').inputValue() === draft, 'cancelled upload restores the exact original input');
+        await until(async () => await composerText(page.locator('[data-chat-input]')) === draft, 'cancelled upload restores the exact original input');
         assert.deepEqual(await draftContents(page), {files:2,documents:1});
         const restored=await page.evaluate(async session=>(await import('/src/lib/composer-files.ts')).composerFiles(session).snapshot().map(item=>item.path),session);
         assert.deepEqual(restored,['/fixture/inbox/tiny.png','/fixture/inbox/notes.txt'],'Cancellation restores both landed paths in the real session draft');

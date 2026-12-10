@@ -27,13 +27,16 @@
 //            every landing with a column can put it away, because the
 //            rail toggles `pane` and every pane has one).
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {ScrollArea} from '@/components/ScrollArea';
+import {ListReadingContext,ListReadingRegistrationContext} from '@/hooks/use-list-reading';
 import { createPortal } from "react-dom";
 
 import { IconReload } from "@/components/icons";
 import { gui } from "@/gen/catalog";
 import { PULL_HOLD, usePullRefresh, type PullState } from "@/hooks/use-pull-refresh";
 
-import { SideListSeat } from "@/components/SideHead";
+import { SideListSeat, useSideMenuPortal } from "@/components/SideHead";
+import {SidebarHeadExtension} from '@/components/SidebarHeadExtension';
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +49,7 @@ export function ListPane({
   seam,
   mountSeamFirst = false,
   head,
+  headInSidebar = false,
   scroll = true,
   seat,
   ground,
@@ -87,6 +91,8 @@ export function ListPane({
   mountSeamFirst?: boolean;
   /** The top row — a `PaneBar`, or a head a landing built itself. */
   head?: ReactNode;
+  /** Include this sub-navigation in the desktop sidebar's measured header. */
+  headInSidebar?: boolean;
   /**
    * Whether the shell is the scroller. False where the body is not one
    * list: the file tree holds its own scroller under a sticky head of
@@ -119,6 +125,7 @@ export function ListPane({
   // worth keeping through a collapse. Narrow keeps the class-driven
   // flow: there the pane is the whole screen.
   const away = pane !== null && pane.collapsed;
+  const glassSeat = useSideMenuPortal();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const pull = usePullRefresh(body, onRefresh);
   const pulling = !!onRefresh && (pull.state !== "idle" || pull.pull > 0);
@@ -199,7 +206,7 @@ export function ListPane({
         className={cn(
           "flex h-full min-h-0 flex-col overflow-hidden",
           onRefresh && "relative",
-          onSide || ground === "side" ? "bg-side" : "bg-card",
+          onSide && !narrow && glassSeat ? "bg-transparent" : onSide || ground === "side" ? "bg-side" : "bg-card",
           !narrow && !away && !onSide && (side === "left" ? "border-r" : "border-l"),
           // **The sidebar beside the rail takes the block's width, and
           // sets none of its own** (docs/SHELL.md 第十五轮 第 4 条): the
@@ -216,16 +223,16 @@ export function ListPane({
       >
         {onRefresh &&
           (host ? above && createPortal(<PullSpinner {...pull} at={above} />, document.body) : <PullSpinner {...pull} />)}
-        {head}
+        {headInSidebar&&onSide&&!narrow?<SidebarHeadExtension>{head}</SidebarHeadExtension>:head}
         {scroll ? (
           // **Named so the shell's scroll rule has something to point
           // at** — `app.css` keys the containment off the overflow
           // utility itself, and this attribute is what a probe measures
           // (第 1 条).
           <div data-scroll-viewport className="min-h-0 flex-1 overflow-hidden">
-            <div ref={setBody} data-pane-body className="h-full overflow-y-auto">
+            <ScrollArea ref={setBody} bar="var(--band-h)" data-khor-glisse="list-scroll" data-pane-body className="h-full min-h-0">
               {children}
-            </div>
+            </ScrollArea>
           </div>
         ) : (
           children
@@ -234,7 +241,7 @@ export function ListPane({
       {!mountSeamFirst && rule}
     </>
   );
-  return onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_;
+  return <ListReadingContext.Provider value={body}><ListReadingRegistrationContext.Provider value={scroll?null:setBody}>{onSide && !narrow ? <SideListSeat>{pane_}</SideListSeat> : pane_}</ListReadingRegistrationContext.Provider></ListReadingContext.Provider>;
 }
 
 /**

@@ -1,9 +1,9 @@
 import type { SessionReading } from "@/hooks/use-session-attention";
-import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { programOf, shortDir } from "@/components/DoingLine";
 import type { Doing } from "@/gen/bindings/Doing";
-import { fetchSessionContent, type SessionRow } from "@/api";
+import { fetchSessionContent, followObservation, type SessionRow } from "@/api";
 import type { SessionContent } from "@/gen/bindings/SessionContent";
 import { StatusWord } from "@/components/StatusWord";
 import { SessionFace } from "@/components/SessionFace";
@@ -25,8 +25,12 @@ import { DelegatedSessionView } from "@/views/DelegatedSessionView";
 import { delegatedSessionRef } from "@/lib/delegated-sessions";
 import { RecoveryActions } from "@/views/RecoveryActions";
 import type { TerminalRecoveryOwner } from "@/views/TerminalPane";
+import {ConversationAccessProvider,ConversationState} from '@/components/ConversationAccess';
+import {ConversationComposer} from '@/components/ConversationComposer';
+import {sessionCwd} from '@/lib/session-cwd';
 
-function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: SessionReading }) {
+export function ObservedSession({ row, onReading, preview=false }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean }) {
+  const viewport=useRef<HTMLDivElement|null>(null);
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
   const [fault, setFault] = useState<{key: string; message: string} | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -46,25 +50,38 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
-  // **Who holds this record, and where the way forward is.** The row already
-  // says 只读记录; on its own that reads like khor refusing. One line says the
-  // vendor holds it and the row's menu is how to carry on there (T0-4).
-  const readonlyNote = row.kind === "observe" ? (
-    <p data-readonly-note className="px-row py-in text-caption text-muted-foreground" role="note">
-      {gui.session_observation_note}
-    </p>
-  ) : null;
+  const readBinding=!preview&&content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
+  const readRefresh=content?.kind==='available'&&!!content.read_refresh;
+  useEffect(()=>{
+    if(!readBinding||!locator)return;
+    let stopped=false,asking=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const tick=async()=>{
+      if(stopped||asking)return;
+      if(document.hidden){timer=setTimeout(tick,4000);return;}
+      asking=true;
+      try{
+        if(readRefresh)await followObservation(row.id,readBinding);
+        if(stopped)return;
+        // Configuration may change without a transcript chunk. The source's
+        // bounded metadata cache makes unchanged refreshes a stat-only read.
+        const next=await fetchSessionContent(row.id,locator);
+        if(!stopped)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
+        if(!stopped)setFault(null);
+      }catch(error){if(!stopped)setFault({key:queryKey,message:String(error)});}
+      finally{asking=false;if(!stopped)timer=setTimeout(tick,1600);}
+    };
+    timer=setTimeout(tick,800);
+    return()=>{stopped=true;if(timer)clearTimeout(timer);};
+  },[row.id,locator,queryKey,readBinding,readRefresh]);
+  const detail=preview?<p>{gui.import_preview_note}</p>:(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
+    {row.kind==='observe'&&<p>{gui.session_observation_note}</p>}
+    {content?.kind==='available'&&content.capture&&<p data-history-capture>{gui.history_capture_scope}</p>}
+    {failure&&content?.kind==='available'&&<p>{gui.session_follow_failed}</p>}
+  </>:undefined;
   if (content?.kind === 'available') {
-    const history=<ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} />;
-    if (!content.capture) return <>{readonlyNote}{history}</>;
-    return <>
-      <div data-history-capture className="px-row py-in text-caption text-muted-foreground" role="status">
-        <p>{gui.history_capture_scope}</p>
-      </div>
-      {readonlyNote}
-      {history}
-    </>;
+    return <ChatView id={row.id} still binding={content.binding} watch={!preview&&content.following} category={row.category}
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,
@@ -72,12 +89,13 @@ function ObservedSession({ row, onReading }: { row: SessionRow; onReading?: Sess
     remote_not_connected: gui.content_remote_not_connected,
     ambiguous_source: gui.content_ambiguous_source,
   }[content.reason] : failure ?? gui.content_loading;
-  return <div className="grid min-h-0 flex-1 place-items-center p-row text-center text-callout text-muted-foreground" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>
-    <div className="space-y-in">
-      <StatusWord word={row.word} absent={row.kind === "observe" ? gui.session_observation : undefined} />
-      <p>{reason}</p>
-      {(content || failure) && <Button size="sm" onClick={() => setAttempt(value => value + 1)}>{gui.region_retry}</Button>}
-    </div>
+  if(preview)return <div data-chat-surface data-session-content={content?.kind??(failure?'failed':'loading')} className="flex min-h-0 flex-1 flex-col">
+    <EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>
+  </div>;
+  return <div data-chat-surface className="flex min-h-0 flex-1 flex-col" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>
+    <div ref={viewport} className="min-h-0 flex-1"/>
+    <ConversationComposer readingViewport={viewport}><ConversationState title={gui.chat_readonly} detail={reason}
+      retry={(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}/></ConversationComposer>
   </div>;
 }
 
@@ -198,10 +216,8 @@ export function CopyId({
       variant={variant}
       data-copy-id
       data-said={said ?? undefined}
-      // `min-h-touch` — the finger floor (tokens.css `--touch`). The
-      // `sm` look stays; the box it is pressed in grows to 44, and the
-      // ghost wash paints that box.
-      className="min-h-touch flex-none data-[said=failed]:text-state-failed"
+      tint={said === "failed" ? "var(--state-failed)" : undefined}
+      className="flex-none"
       onClick={copy}
     >
       {said === "copied" ? gui.copied : said === "failed" ? gui.copy_failed : gui.copy_id}
@@ -435,7 +451,7 @@ export function DetailPane({
     // session — its row, while it is up, and nothing while it is not —
     // which the session's own top-corner floats (the terminal's find bar
     // and title) step under, so the two never overprint.
-    <section
+    <ConversationAccessProvider id={row?.id??''}><section
       data-detail-pane
       className={cn(
         "flex h-full min-w-0 flex-col [--day-under:var(--card)]",
@@ -620,6 +636,7 @@ export function DetailPane({
       {active && row && ["gui", "tui", "observe", "shell"].includes(row.kind) && <RecoveryActions
         key={JSON.stringify([row.id, row.execution_home])}
         row={row}
+        inComposer={!terminalShown&&(isObserved(row)||row.kind==='gui'||row.kind==='tui')}
         onOpened={opened => {
           if (opened.id === row.id) {
             if (terminalShown) setTerminalRejoin({ id: row.id, home: row.execution_home });
@@ -658,6 +675,7 @@ export function DetailPane({
           category={row.category}
           machine={row.source ? row.home : null}
           home={row.home}
+          cwd={sessionCwd(row)}
           // 失败 is a host that is over (`State::Failed`): nothing to attach
           // to, and the conversation opens as ended (UX-4).
           ended={row.word === "failed"}
@@ -703,7 +721,7 @@ export function DetailPane({
             <EmptyState
               action={
                 onNew && (
-                  <Button size="sm" variant="secondary" data-empty-new className="min-h-touch" onClick={onNew}>
+                  <Button size="sm" variant="secondary" data-empty-new onClick={onNew}>
                     {gui.new_session}
                   </Button>
                 )
@@ -730,6 +748,7 @@ export function DetailPane({
           <div
             key={JSON.stringify([t.id, t.home, t.generation])}
             data-kept-terminal={t.id}
+            data-glisse-refraction={on?undefined:"off"}
             data-active={on || undefined}
             className={on ? "contents" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
             aria-hidden={on ? undefined : true}
@@ -760,6 +779,6 @@ export function DetailPane({
           over the session's last lines, from the pill's press
           (2026-10-02). The pill opens the session's sheet now, and the
           day is its ruler (`DayRuler`, `SessionPlaceSheet`). */}
-    </section>
+    </section></ConversationAccessProvider>
   );
 }

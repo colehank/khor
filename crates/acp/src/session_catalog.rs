@@ -12,6 +12,8 @@ pub struct CatalogCapabilities {
     pub resume: bool,
     pub fork: bool,
     pub archive: bool,
+    #[serde(default)]
+    pub read: bool,
 }
 impl CatalogCapabilities {
     pub fn from_initialize(hello: &Value) -> Result<Self, Refusal> {
@@ -26,6 +28,7 @@ impl CatalogCapabilities {
             resume: session["resume"].is_object(),
             fork: session["fork"].is_object(),
             archive: session["archive"].is_object(),
+            read: hello["_meta"]["sessionRead"]["supported"].as_bool() == Some(true),
         })
     }
 }

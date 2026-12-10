@@ -327,9 +327,12 @@ const lentNow = () => snapshot;
 
 // ── the shell's half ───────────────────────────────────────────────────
 
-/** Anything **open** on top of the page (`use-keys-to`'s reading: a
-    closing Radix content keeps `data-state="closed"` for its exit). */
-const ON_TOP = '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
+/** Native dialogs stay mounted while closed. Their actual `open` state
+ * owns modality; legacy ARIA overlays use presence/state plus visibility. */
+function hasOpenOverlay(): boolean {
+  return [...document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"]:not(dialog):not([data-state="closed"]), [role="alertdialog"]:not(dialog):not([data-state="closed"])')]
+    .some(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden");
+}
 
 /** What the shell itself answers for. */
 export type ShellActs = {
@@ -372,7 +375,7 @@ export function useShortcuts(acts: ShellActs) {
       const { acts, now: lender } = live.current;
       const now = { tabs: lender.tabs?.() ?? null, new: lender.new?.() ?? null };
       if (acts.locked) return false;
-      if (act !== "lock" && document.querySelector(ON_TOP)) return false;
+      if (act !== "lock" && hasOpenOverlay()) return false;
       if (act.startsWith("landing-")) {
         acts.go(Number(act.slice(-1)) - 1);
         return true;

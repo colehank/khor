@@ -409,72 +409,10 @@ pub fn native_send(
 
 /// One agent on this machine, as a screen shows it.
 ///
-/// The node's [`khor_node::agent_fleet::FleetRow`] carries `&'static str`
-/// for the fixed words; a screen needs owned strings, so this is the
-/// conversion rather than the judgment — every field means exactly what
-/// the node's own explanation says it means.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct FleetAgent {
-    pub id: String,
-    pub name: String,
-    /// Absolute path of the program, when this machine has it.
-    pub program: Option<String>,
-    /// The configuration directory that exists, when one does.
-    pub config: Option<String>,
-    /// `builtin` | `native-acp` | `registry-acp` | `terminal`.
-    pub road: Option<String>,
-    /// The argv that road runs, placeholders in `<angle>`.
-    pub said: Option<String>,
-    /// `acp`, `run`, `list`, `read`, `resume`, `send`, `needs-runner`,
-    /// `terminal` — strongest claim first.
-    pub capabilities: Vec<String>,
-    /// The ACP registry id, when the row came from that table.
-    pub registry: Option<String>,
-}
-
-/// The machine's roster, plus the fact that decides how much of it works.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct AgentFleet {
-    /// `npx` or `pnpm dlx` when a package runner is here. `None` closes
-    /// every `registry-acp` road on this machine, and the row says so
-    /// instead of failing at spawn time.
-    pub runner: Option<String>,
-    pub agents: Vec<FleetAgent>,
-}
-
-/// What this machine actually has (`khor agents fleet` asks the same).
-///
-/// **No store is opened and nothing is started**: this is the lookup the
-/// node's own module describes, and a page that opened to a store it had
-/// to repair would fail exactly when somebody is trying to find out why
-/// the store is broken.
+pub use khor_core::session_import::{AgentFleet, FleetAgent};
+/// A local lookup remains available even before a node store is opened.
 pub fn agent_fleet() -> AgentFleet {
-    let roster = khor_node::agent_fleet::fleet();
-    AgentFleet {
-        runner: roster.runner.map(str::to_owned),
-        agents: roster
-            .agents
-            .into_iter()
-            .map(|row| {
-                let (road, said) = match row.launch {
-                    Some(launch) => (Some(launch.road.to_owned()), Some(launch.said)),
-                    None => (None, None),
-                };
-                FleetAgent {
-                    id: row.id,
-                    name: row.name,
-                    program: row.program,
-                    config: row.config,
-                    road,
-                    said,
-                    capabilities: row.capabilities.iter().map(|c| (*c).to_owned()).collect(),
-                    registry: row.registry.map(str::to_owned),
-                }
-            })
-            .collect(),
-    }
+    khor_node::agent_fleet::inventory()
 }
 
 #[cfg(test)]

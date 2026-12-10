@@ -1,15 +1,15 @@
-import {useRef,useState,type ReactNode} from "react";
+import {useRef,useState} from "react";
 import {IconChevronDown,IconChevronUp,IconClose} from "@/components/icons";
-import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuTrigger} from "@/components/ui/dropdown-menu";
+import {ActionMenu,type ActionMenuItem} from "@/components/ui/action-menu";
 import {FONT_MAX_MB,addFontFile,fontsHere,removeFont,setTermFont,stackOf,useTermFont} from "@/lib/term-font";
 import {gui} from "@/gen/catalog";
-import {cn} from "@/lib/utils";
 const ROW="flex items-center gap-row px-row py-in";
 
 export function TerminalFontRow() {
   const f=useTermFont();
   const [here]=useState(()=>fontsHere());
   const [refused,setRefused]=useState<string|null>(null);
+  const [open,setOpen]=useState(false);
   const picker=useRef<HTMLInputElement>(null);
   const name=f.choice||gui.term_font_system;
   const pick = (file: File | undefined) => {
@@ -20,26 +20,14 @@ export function TerminalFontRow() {
       else if (why === "bad") setRefused(gui.term_font_bad(file.name));
     });
   };
-  const item = (family: string, label: string, after?: ReactNode) => (
-    <DropdownMenuItem
-      key={family || "system"}
-      data-term-font-option={family || "system"}
-      data-on={f.choice === family || undefined}
-      onSelect={() => setTermFont(family)}
-      className={cn(f.choice === family && "glass-sel")}
-    >
-      <span className="min-w-0 flex-1 truncate" style={{ fontFamily: stackOf(family) }}>
-        {label}
-      </span>
-      {after}
-    </DropdownMenuItem>
-  );
+  const item=(family:string,label:string):ActionMenuItem=>({
+    label:<span className="min-w-0 flex-1 truncate" style={{fontFamily:stackOf(family)}}>{label}</span>,
+    checked:f.choice===family,role:'menuitemradio',mark:{'data-term-font-option':family||'system','data-on':f.choice===family||undefined},onSelect:()=>setTermFont(family),
+  });
   return <>
         <div data-setting-row="popup" data-setting-row-name="term-font" className={ROW}>
           <span className="min-w-0 flex-1 text-body">{gui.term_font}</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
+          <ActionMenu label={gui.term_font} open={open} onOpenChange={setOpen} trigger={<button
                 type="button"
                 data-term-font
                 aria-label={`${gui.term_font}: ${name}`}
@@ -53,44 +41,18 @@ export function TerminalFontRow() {
                   <IconChevronUp centred className="-mb-(--chevron-pair) size-2.5" />
                   <IconChevronDown centred className="size-2.5" />
                 </span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" data-term-font-menu className="max-h-[60vh] min-w-56 overflow-y-auto">
-              {item("", gui.term_font_system)}
-              {here.map((n) => item(n, n))}
-              {f.added.length > 0 && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel>{gui.term_font_added}</DropdownMenuLabel>
-                  {f.added.map((a) =>
-                    item(
-                      a.family,
-                      a.family,
-                      <button
-                        type="button"
-                        data-term-font-remove={a.family}
-                        aria-label={`${gui.remove} ${a.family}`}
-                        title={gui.remove}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          void removeFont(a.family);
-                        }}
-                        className="grid size-6 flex-none place-items-center rounded-full text-muted-foreground hover:bg-fill-strong"
-                      >
-                        <IconClose className="size-3.5" />
-                      </button>,
-                    ),
-                  )}
-                </>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem data-term-font-add onSelect={() => picker.current?.click()}>
-                {gui.term_font_add}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </button>} contentProps={{'data-term-font-menu':true}}
+            items={[item('',gui.term_font_system),...here.map(name=>item(name,name))]}
+            footer={<>
+              {!!f.added.length&&<div className="border-t border-border pt-xxs"><div className="px-row py-xxs text-caption text-muted-foreground">{gui.term_font_added}</div>
+                {f.added.map(font=><div key={font.family} className="flex items-center gap-in px-row">
+                  <button type="button" role="menuitemradio" aria-checked={f.choice===font.family} data-term-font-option={font.family} className="min-h-menu-item min-w-0 flex-1 text-start" style={{fontFamily:stackOf(font.family)}} onClick={()=>{setTermFont(font.family);setOpen(false);}}>{font.family}</button>
+                  <button type="button" data-term-font-remove={font.family} aria-label={`${gui.remove} ${font.family}`} title={gui.remove} onClick={()=>void removeFont(font.family)} className="grid size-6 flex-none place-items-center rounded-full text-muted-foreground hover:bg-fill-strong"><IconClose className="size-3.5"/></button>
+                </div>)}
+              </div>}
+              <button type="button" data-term-font-add className="flex min-h-menu-item w-full items-center border-t border-border px-row text-start" onClick={()=>{setOpen(false);picker.current?.click();}}>{gui.term_font_add}</button>
+            </>}/>
+
           <input
             ref={picker}
             type="file"

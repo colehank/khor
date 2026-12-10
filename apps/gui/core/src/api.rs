@@ -74,6 +74,10 @@ pub fn answer(
             .ok_or_else(|| format!("missing number arg: {name}"))
     };
     match cmd {
+        "file_transfer" => to_json(&crate::file_transfer::request(
+            root,
+            args.get("request").ok_or("missing file transfer request")?,
+        )?),
         "khor_agent" => to_json(&rt.block_on(crate::khor_agent(
             root,
             &arg("machine")?,
@@ -427,6 +431,15 @@ pub fn answer(
             &arg("machine")?,
             &arg("provider")?,
         ))?),
+        "preview_account" => to_json(&rt.block_on(crate::subscriptions::preview(
+            root,
+            &arg("machine")?,
+            arg("provider")?,
+            arg("name")?,
+            arg("kind")?,
+            opt_str("base_url")?,
+            opt_str("key")?,
+        ))?),
         "register_account" => {
             // `budget` absent is "no budget"; present and not a number
             // is refused, the `restyle` rule (a malformed value quietly
@@ -693,6 +706,25 @@ pub fn answer(
             ))?;
             Ok("null".to_owned())
         }
+        "history_activity" => to_json(
+            &rt.block_on(crate::chat::history_activity(
+                root,
+                &arg("id")?,
+                &arg("binding")?,
+                &arg("cursor")?,
+                serde_json::from_value(args.get("query").cloned().ok_or("missing activity query")?)
+                    .map_err(|e| format!("invalid activity query: {e}"))?,
+                &arg("requestKey")?,
+            ))?,
+        ),
+        "history_turns" => to_json(&rt.block_on(crate::chat::history_turns(
+            root,
+            &arg("id")?,
+            &arg("binding")?,
+            args.get("cursor").and_then(serde_json::Value::as_str),
+            args.get("before").and_then(serde_json::Value::as_str),
+            &arg("requestKey")?,
+        ))?),
         "history_seek" => to_json(
             &rt.block_on(crate::chat::history_seek(
                 root,
@@ -733,7 +765,7 @@ pub fn answer(
             opt_str("scaffold")?,
         ))?),
         "history_page" => to_json(
-            &rt.block_on(crate::chat::history_page(
+            &rt.block_on(crate::chat::history_page_view(
                 root,
                 &arg("id")?,
                 &arg("binding")?,
@@ -742,6 +774,9 @@ pub fn answer(
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
                 &arg("requestKey")?,
+                args.get("toolSummaries")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
             ))?,
         ),
         "chat_poll" => to_json(&crate::chat::chat_poll(
@@ -819,7 +854,14 @@ pub fn answer(
                 Some(serde_json::Value::String(token)) => Some(token.clone()),
                 _ => return Err("token must be a string or null".into()),
             };
-            let pending = crate::chat::submit_say_with_token(
+            let delivery = match args.get("delivery") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => Some(
+                    serde_json::from_value::<khor_node::gui_host::InputDelivery>(value.clone())
+                        .map_err(|_| "Invalid input delivery")?,
+                ),
+            };
+            let pending = crate::chat::submit_input(
                 root,
                 &id,
                 &arg("lease")?,
@@ -827,6 +869,7 @@ pub fn answer(
                 images,
                 files,
                 token,
+                delivery,
             )?;
             std::thread::spawn(move || {
                 let _ = pending.wait();
@@ -1296,6 +1339,8 @@ pub fn answer(
                 &arg("token")?,
                 serde_json::from_value(args.get("shell").cloned().unwrap_or_default())
                     .map_err(|error| error.to_string())?,
+                serde_json::from_value(args.get("argv").cloned().unwrap_or_default())
+                    .map_err(|e| e.to_string())?,
             ))?,
         ),
         "open_on" => to_json(&rt.block_on(crate::open_term_on(
@@ -1361,6 +1406,11 @@ pub fn answer(
                     .map_err(|error| error.to_string())?,
             ))?,
         ),
+        "follow_observation" => to_json(&rt.block_on(crate::import::follow_observation(
+            root,
+            &arg("id")?,
+            &arg("binding")?,
+        ))?),
         "import_candidates" => to_json(&crate::import::import_candidates(root)?),
         "import_sessions" => {
             let ids: Vec<String> = args

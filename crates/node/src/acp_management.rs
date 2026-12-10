@@ -312,11 +312,15 @@ mod tests {
         for name in ["codex", "claude"] {
             let started =
                 manage(&node, &json!({"operation":"acp_initialize","agent":name})).unwrap();
-            // The unit-test executable is not a vendor shim. This case checks
-            // admission and cleanup; real installed shims have separate probes.
+            // Admission and cancellation must not depend on npm downloads
+            // or a vendor adapter's handshake; real adapters have IO probes.
             let id = started["job"].as_str().unwrap();
-            let state = settled(&node, id);
-            assert!(matches!(state["status"].as_str(), Some("done" | "failed")));
+            let state = manage(&node, &json!({"operation":"acp_cancel","job":id})).unwrap();
+            assert!(matches!(
+                state["status"].as_str(),
+                Some("done" | "failed" | "cancelled")
+            ));
+            assert_eq!(settled(&node, id)["status"], state["status"]);
         }
     }
 
@@ -375,15 +379,23 @@ sys.stdin.read()
         let root = crate::testdir::TempTree::fresh("setup-native-routing");
         let node = Node::open(root.path()).unwrap();
         for (name, shim) in [("codex", "_codexagent"), ("claude", "_cagent")] {
-            assert!(node.agent(name).unwrap().is_none());
+            assert!(node.agents_loaded().unwrap().doc.get(name).is_none());
             let (command, vendor) = node.picked_agent(name).unwrap().launch().unwrap();
             let launch: Value = serde_json::from_str(&command).unwrap();
-            assert_eq!(launch["args"], json!([shim]));
             assert_eq!(vendor, name);
-            assert_eq!(
-                Path::new(launch["command"].as_str().unwrap()),
-                crate::installed_exe().unwrap()
-            );
+            if let Some(spec) = crate::agent_fleet::acp_spec(name) {
+                // Installed official adapters are now the preferred built-in
+                // route; no user registration is required to discover them.
+                let expected: Value =
+                    serde_json::from_str(&Node::agent_launch(&spec).unwrap()).unwrap();
+                assert_eq!(launch, expected);
+            } else {
+                assert_eq!(launch["args"], json!([shim]));
+                assert_eq!(
+                    Path::new(launch["command"].as_str().unwrap()),
+                    crate::installed_exe().unwrap()
+                );
+            }
         }
         let missing = match node.picked_agent("not-registered") {
             Err(error) => error,

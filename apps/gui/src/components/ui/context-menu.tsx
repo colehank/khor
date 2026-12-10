@@ -1,107 +1,39 @@
-// shadcn/ui context-menu (new-york) over Radix, vendored the same way
-// `dropdown-menu.tsx` was and departing from stock in the same places:
-// imports name the individual `@radix-ui/react-*` package, motion rides
-// our tokens, and the parts this app has no use for (submenus, checkbox
-// and radio items, shortcut) are left out rather than vendored unused.
-//
-// **Why a second menu primitive at all**, when the dropdown is already
-// here: the trigger is the whole difference. A dropdown opens from a
-// button you can see; this one opens from `contextmenu` — and, on a
-// touch screen, from a 700ms press with the callout suppressed, which
-// is the half a dropdown has no answer for. Both sit on the same
-// `@radix-ui/react-menu` underneath, so the menu itself — roving focus,
-// typeahead, escape, dismiss, collision flipping — is one implementation
-// wearing two triggers, not two.
-import * as React from "react";
-import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
+import * as React from 'react';
+import {ContextMenu as GlassContextMenu,type ContextMenuProps} from 'glisse';
+import {sdkMenuItems,decorateMenu,type ActionMenuEntry} from './action-menu';
+import {assignRef} from './menu-placement';
+import {retireSdkMenu,useMenuDismiss,useMenuOwner} from './menu-owner';
 
-import { cn } from "@/lib/utils";
-import {MenuViewport} from "./menu-viewport";
+type Props=Omit<ContextMenuProps,'items'>&{items:ActionMenuEntry[];contentProps?:React.HTMLAttributes<HTMLDivElement>&Record<`data-${string}`,unknown>;onAfterClose?:()=>void};
+export const AppContextMenu = React.forwardRef<HTMLDivElement, Props>(function AppContextMenu({items,contentProps,onAfterClose,...props}, ref) {
+  const source=React.useRef<HTMLDivElement|null>(null),[surface,setSurface]=React.useState<HTMLElement|null>(null);
+  const card=React.useMemo(()=>({current:surface}),[surface]);
+  const bind=React.useCallback((node:HTMLDivElement|null)=>{source.current=node;assignRef(ref,node);},[ref]);
+  useMenuOwner(!!surface,source,()=>retireSdkMenu(surface));
+  useMenuDismiss(!!surface,source,card,()=>surface?.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'})),undefined,false);
+  React.useEffect(()=>{
+    if(!surface?.parentElement)return;
+    const watch=new MutationObserver(()=>{if(!surface.isConnected){setSurface(old=>old===surface?null:old);onAfterClose?.();}});
+    watch.observe(surface.parentElement,{childList:true});return()=>watch.disconnect();
+  },[surface,onAfterClose]);
+  React.useLayoutEffect(()=>{if(!surface)return;decorateMenu(surface,items);for(const [key,value] of Object.entries(contentProps??{}))if(!key.startsWith('on')&&key!=='className'&&value!==undefined)surface.setAttribute(key,String(value));},[surface,items,contentProps]);
+  return <GlassContextMenu ref={bind} items={sdkMenuItems(items)} data-slot="app-context-menu" data-khor-glisse data-glisse-component="context-menu" {...props}
+    onClickCapture={event=>{
+      props.onClickCapture?.(event);if(event.isPropagationStopped())return;
+      const row=(event.target as HTMLElement).closest<HTMLElement>('.lg-menu-item');if(!row)return;
+      const item=items[Number(row.dataset.index)];if(!item||item==='separator'||item.disabled||item.heading||item.note||!item.keepOpen)return;
+      event.stopPropagation();const result=item.onSelect?.();if(item.closeOnResolve&&result instanceof Promise)void result.then(()=>retireSdkMenu(surface),()=>{});
+    }}
+    onFocusCapture={event=>{props.onFocusCapture?.(event);const card=(event.target as HTMLElement).closest<HTMLElement>('.lg-context-menu-card');if(card)setSurface(card);}}
+    onOpenChange={next=>{if(next)queueMicrotask(()=>{const card=Array.from(source.current?.ownerDocument.querySelectorAll<HTMLElement>('.lg-context-menu-card[data-phase=open]')??[]).filter(card=>card.getAttribute('aria-label')===props['aria-label']).at(-1);if(card)setSurface(card);});props.onOpenChange?.(next);}}/>;
+});
 
-function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
+/** Terminal renderers report a secondary-click point instead of a DOM row.
+ * Dispatch that existing input to the same SDK context controller. */
+export function PointContextMenu({point,label,items,contentProps,onClose}:{point:{x:number;y:number};label:string;items:ActionMenuEntry[];contentProps?:Props['contentProps'];onClose:()=>void}){
+  const anchor=React.useRef<HTMLSpanElement|null>(null);
+  React.useLayoutEffect(()=>{anchor.current?.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:point.x,clientY:point.y}));},[point.x,point.y]);
+  return <AppContextMenu aria-label={label} items={items} className="contents" contentProps={contentProps} onAfterClose={onClose}>
+    <span ref={anchor} aria-hidden style={{position:'fixed',left:point.x,top:point.y,width:'var(--hair)',height:'var(--hair)',pointerEvents:'none'}}/>
+  </AppContextMenu>;
 }
-
-function ContextMenuTrigger({
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>) {
-  return <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />;
-}
-
-function ContextMenuContent({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
-  return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content
-        data-slot="context-menu-content"
-        data-menu-frame
-        className={cn(
-          "max-w-64 min-w-40 origin-(--radix-context-menu-content-transform-origin) overflow-hidden",
-          "glass z-50 rounded-menu border-0 bg-glass-menu text-foreground shadow-[var(--glass-in),var(--glass-shadow)]",
-          "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className,
-        )}
-        {...props}
-      ><MenuViewport room="var(--radix-context-menu-content-available-height, 100dvh)">{children}</MenuViewport></ContextMenuPrimitive.Content>
-    </ContextMenuPrimitive.Portal>
-  );
-}
-
-function ContextMenuItem({
-  className,
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Item>) {
-  return (
-    <ContextMenuPrimitive.Item
-      data-slot="context-menu-item"
-      className={cn(
-        "relative flex min-h-menu-item cursor-default items-center gap-row rounded-menu-item px-row text-body outline-hidden select-none focus:glass-sel focus:text-foreground data-[highlighted]:glass-sel data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function ContextMenuLabel({
-  className,
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Label>) {
-  return (
-    <ContextMenuPrimitive.Label
-      data-slot="context-menu-label"
-      // Departs from stock in two places, both because this label carries
-      // a sentence rather than a heading: no weight of its own (a heading
-      // is what stock uses it for), and it wraps — a warning truncated to
-      // one line is a warning nobody reads.
-      className={cn("px-2 py-1.5 text-callout whitespace-normal", className)}
-      {...props}
-    />
-  );
-}
-
-function ContextMenuSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Separator>) {
-  return (
-    <ContextMenuPrimitive.Separator
-      data-slot="context-menu-separator"
-      className={cn("mx-row my-[5px] h-px bg-border", className)}
-      {...props}
-    />
-  );
-}
-
-export {
-  ContextMenu,
-  ContextMenuTrigger,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuSeparator,
-};

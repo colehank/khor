@@ -2,7 +2,7 @@
 export type SessionConfigValue={value:string;name:string;description?:string|null};
 export type SessionConfigGroup={group:string;name:string;options:SessionConfigValue[]};
 export type SessionConfigOption={id:string;name:string;description?:string|null;category?:string|null;type:string;currentValue?:string|boolean;options?:(SessionConfigValue|SessionConfigGroup)[]};
-export type AgentProtocol={agentInfo?:{name:string;title?:string;version?:string};capabilities?:{sessionCapabilities?:Record<string,unknown>;auth?:{logout?:unknown}};authMethods?:{id:string;name:string;type?:string;description?:string}[]};
+export type AgentProtocol={khor?:{inputDelivery?:boolean;steering?:boolean};_meta?:Record<string,unknown>;agentInfo?:{name:string;title?:string;version?:string};capabilities?:{sessionCapabilities?:Record<string,unknown>;auth?:{logout?:unknown}};authMethods?:{id:string;name:string;type?:string;description?:string}[]};
 
 /** Protocol suffixes describe the connection, not the agent's identity.
  * The original registration remains the launch/routing identifier. */
@@ -55,4 +55,18 @@ export function configOptions(value:unknown):SessionConfigOption[]{
 export function configValueName(option:Pick<SessionConfigOption,'currentValue'|'options'>):string{
   const values=(option.options??[]).flatMap(item=>'options'in item?item.options:[item]);
   return values.find(item=>item.value===option.currentValue)?.name??String(option.currentValue??'');
+}
+
+export type ConfigurationSource='acp'|'recorded';
+/** Configuration belongs to the parent's exact content binding. Accept only
+ * known provenance keys; adapter-specific values remain opaque settings. */
+export function sessionConfiguration(value:unknown):{settings:unknown;sources:Partial<Record<'model'|'mode'|'thought_level',ConfigurationSource>>}|null{
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const v=value as {settings?:unknown;sources?:unknown};
+  if(!v.settings||typeof v.settings!=='object'||Array.isArray(v.settings))return null;
+  const sources:Partial<Record<'model'|'mode'|'thought_level',ConfigurationSource>>={};
+  if(v.sources&&typeof v.sources==='object')for(const key of ['model','mode','thought_level'] as const){
+    const source=(v.sources as Record<string,unknown>)[key];if(source==='acp'||source==='recorded')sources[key]=source;
+  }
+  return {settings:v.settings,sources};
 }

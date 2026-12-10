@@ -71,7 +71,7 @@ import {createRoot} from "react-dom/client";
 import {flushSync} from "react-dom";
 import {MachineChat} from '../src/views/MachineChat.tsx';
 import {TooltipProvider} from '../src/components/ui/tooltip.tsx';
-import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const root=createRoot(document.getElementById('root')); window.jumps=[]; window.linked=[];
 window.renderConsole=(active=true)=>flushSync(()=>root.render(React.createElement(TooltipProvider,null,React.createElement(MachineChat,{id:'wide/all',active,sessions:window.linked,onSession:id=>window.jumps.push(id)}))));
 window.renderConsole();

@@ -5,20 +5,24 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const built = await build({
-  stdin: {contents: "export {WorkspaceNavigation} from './src/components/WorkspaceNavigation'; export {TooltipProvider} from './src/components/ui/tooltip';", resolveDir: process.cwd(), loader: 'ts'}, bundle: true,
+  stdin: {contents: "export {WorkspaceNavigation} from './src/components/WorkspaceNavigation'; export {TooltipProvider} from './src/components/ui/tooltip'; export {gui} from './src/gen/catalog';", resolveDir: process.cwd(), loader: 'ts'}, bundle: true,
   platform: 'node', format: 'cjs', packages: 'external', jsx: 'automatic',
   loader: {'.css': 'empty'}, write: false,
+  // Static markup checks have no native device or bridge. Keep the production
+  // segmented component; isolate only its unused haptic side effect.
+  plugins:[{name:'no-native-haptics',setup(build){build.onResolve({filter:/^@\/lib\/haptics$/},()=>({path:'haptics',namespace:'static'}));build.onLoad({filter:/.*/,namespace:'static'},()=>({contents:'export const feel=()=>{}',loader:'js'}));}}],
 });
 const module = {exports: {}};
 Function('require', 'module', 'exports', built.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-const {WorkspaceNavigation, TooltipProvider} = module.exports;
+const {WorkspaceNavigation, TooltipProvider, gui} = module.exports;
 const render = props => renderToStaticMarkup(createElement(TooltipProvider, null, createElement(WorkspaceNavigation, {branch: '', view: 'files', onView() {}, ...props})));
 
 const plain = render({repo: false, withSessions: true});
-assert(!plain.includes('data-workspace-view="history"'), 'A plain folder must not offer Git history');
-assert(plain.includes('data-workspace-view="files"') && plain.includes('data-workspace-view="sessions"'), 'Plain folders retain Files and Sessions');
+assert(plain.includes('lg-segmented'), 'Fixed destinations use the actual SDK segmented control');
+assert(!plain.includes(gui.commit_history), 'A plain folder must not offer Git history');
+assert(plain.includes(gui.workspace_tree) && plain.includes(gui.workspace_sessions), 'Plain folders retain Files and Sessions');
 const repo = render({repo: true, withSessions: true});
-assert(repo.includes('data-workspace-view="history"'), 'A Git workspace retains history');
+assert(repo.includes(gui.commit_history), 'A Git workspace retains history');
 assert.equal(render({repo: false}), '', 'The session workspace has no Git-only controls for a plain directory');
 console.log('PASS real workspace navigation: plain folders and Git repositories');
 

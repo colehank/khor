@@ -11,8 +11,7 @@
  */
 import type { ReactNode } from "react";
 
-import { IconSearch } from "@/components/icons";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/input";
 import { endsOnEnter } from "@/lib/field-swipe";
 import { imeKey } from "@/lib/ime";
 import { cn } from "@/lib/utils";
@@ -42,8 +41,7 @@ export function SideFind({
     <div data-side-find data-search-glass className={cn("flex min-h-pane-head flex-none items-center gap-in px-(--page-inset)", className)}>
       {leading}
       <div data-search-wrap className="relative min-w-0 flex-1">
-        <IconSearch className="pointer-events-none absolute top-1/2 left-2 z-10 -translate-y-1/2 text-tertiary" />
-        <Input
+        <SearchField
           data-side-find-field
           data-search-field
           type="search"
@@ -53,16 +51,16 @@ export function SideFind({
           aria-label={label}
           placeholder={label}
           value={query}
-          onChange={(e) => onQuery(e.target.value)}
+          onValueChange={onQuery}
           onKeyDown={(e) => {
+            if (imeKey(e)) return;
             if (e.key === "Escape" && query !== "") {
               e.stopPropagation();
               onQuery("");
             }
-            if (e.key === "Enter" && onEnter && !imeKey(e)) onEnter();
+            if (e.key === "Enter" && onEnter) onEnter();
             endsOnEnter(e);
           }}
-          className="min-h-touch pl-7"
         />
       </div>
       {plus}

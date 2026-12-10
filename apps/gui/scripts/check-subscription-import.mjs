@@ -16,7 +16,7 @@ let server,browser,imports=[],discovery=[],attempts=0,retries=0;
 writeFileSync(entry,`import React,{useState} from 'react';import{createRoot}from'react-dom/client';
 import{RegisterDialog}from'../../src/views/QuotaLanding';import{TooltipProvider}from'../../src/components/ui/tooltip';
 import{speakLang}from'../../src/lang';import{NARROW_QUERY}from'../../src/hooks/use-narrow';
-import'../../src/styles/tokens.css';import'../../src/styles/app.css';speakLang('zh');
+import'../../src/styles/tokens.css';import'../../src/styles/app.css';import '../../src/styles/glisse-theme.css';speakLang('zh');
 const posture=()=>{document.documentElement.toggleAttribute('data-narrow',matchMedia(NARROW_QUERY).matches);document.documentElement.toggleAttribute('data-coarse',matchMedia('(pointer:coarse)').matches)};posture();addEventListener('resize',posture);
 function Fixture(){const[open,setOpen]=useState(false);const[devices,setDevices]=useState(${JSON.stringify(devices)});window.refreshMachines=()=>setDevices(d=>d.map((row,i)=>i===3?{...row,paused:true}:row));return <TooltipProvider><button onClick={()=>setOpen(true)}>+</button><RegisterDialog open={open} onOpenChange={setOpen} devices={devices} registered={['existing']} onRegistered={id=>{window.imported=id}}/></TooltipProvider>}createRoot(document.getElementById('root')).render(<Fixture/>);`);
 try{
@@ -77,7 +77,7 @@ try{
   await page.getByText('lecun · 这台机器的 khor 还不支持发现订阅，升级后重试',{exact:true}).waitFor();
   await choose(2);assert.equal(await rows.count(),2);
   await search.fill('not-a-subscription');await page.getByText('没有匹配项',{exact:true}).waitFor();
-  await page.locator('[data-import-clear]').click();assert.equal(await search.inputValue(),'');
+  await page.locator('[data-import-find]').getByRole('button',{name:'Clear',exact:true}).click();assert.equal(await search.inputValue(),'');
   await search.fill('turing codex');assert.equal(await rows.count(),1,'search covers vendor and source machine');
   for(const theme of ['light','dark']){
    await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);

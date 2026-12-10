@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -25,8 +26,9 @@ import { DIAL_CARD_SIZE, DIAL_CARD_STROKE, hugRatio } from "@/components/Face";
    ended is this card reading them. */
 import { AxisLabel, PlotSettings } from "@/components/PlotControls";
 import { PLOT, dotRadius, dotSpan, everyRowHas, labelSeat, tickFractions, usePlotBox, xTickY } from "@/lib/plot";
-import { IconBack, IconBrowser, IconChevronDown, IconChevronUp, IconFiles, IconPlus, IconSessions } from "@/components/icons";
-import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
+import { IconBack, IconBrowser, IconChevronDown, IconChevronUp, IconFiles, IconPlus, IconPulse, IconSessions } from "@/components/icons";
+import { GlassCircle } from "@/components/Glass";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNarrow } from "@/hooks/use-narrow";
 import { NarrowHead } from "@/components/SideHead";
 import { SeatPick } from "@/components/SeatTitle";
@@ -41,7 +43,6 @@ import { fontOf, measurer } from "@/components/PathCut";
 import { tickSet } from "@/lib/ruler";
 import { isDown } from "@/lib/topology";
 import { useKept } from "@/lib/kept";
-import { useTravel } from "@/lib/travel";
 import { cn } from "@/lib/utils";
 import { mount as mountDay } from "@/day/day-core.js";
 import type { DayPanel, DayWords } from "@/day/day-core.js";
@@ -303,9 +304,9 @@ function Body({
   const answered = load !== null || lost !== null;
   const never = !row.vitals && !answered;
   return (
-        <div data-nav-clear className="min-h-0 flex-1 overflow-y-auto py-4">
+        <ScrollArea data-nav-clear viewportClassName="min-h-0 flex-1 pb-4" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
           {/* The pane's width, capped and centred (`DetailFrame`, UX-22). */}
-          <DetailFrame className="flex flex-col gap-row">
+          <DetailFrame className="flex flex-col gap-row pt-4">
             <Strip row={row} rows={rows} sayModel={sayModel} />
             {!!row.sponsor && row.sponsor === rows.find((r) => r.me)?.name && onPromote && (
               <div className="flex justify-end">
@@ -344,7 +345,7 @@ function Body({
               `QuotaRings` itself went on 2026-09-06 when the band became
               a row. */}
           </DetailFrame>
-        </div>
+        </ScrollArea>
   );
 }
 
@@ -809,51 +810,15 @@ function Strip({ row, rows, sayModel }: { row: DeviceRow; rows: DeviceRow[]; say
   );
 }
 
-/**
- * The card's verbs, in one row — the pane stops being a pure dashboard
- * here (docs/KHOR.md 等价: the CLI can already `open --on`, `ls` and
- * `borrow` this machine from any terminal, so the card owes the same
- * moves).
- *
- * **Three verbs, one per landing this machine can be the subject of**
- * (2026-09-03:「右侧是终端、文件、借网三个操作按钮」): a session on it,
- * its disk, its network. 复制 id left this row the same day — the id is
- * on the card, and pressing it copies (`CopyId`'s `id` face), so a
- * button that fetched a visible string was a control with nothing left
- * to do.
- *
- * **Icons, and the rail's own three** (2026-09-06:「开会话、看文件、借网,
- * 用侧边栏 icon 替代。点击后进入对应的侧边栏内容」). Each verb lands on
- * one landing — sessions, files, browser — and the glyph the rail wears
- * for that landing is the one word for it this app already has; a
- * second vocabulary for the same three places is what the word buttons
- * were. The word survives as the name a screen reader hears and a
- * tooltip shows, so nothing is lost to somebody who cannot read a
- * glyph, and the catalog keeps owning it.
- *
- * **开会话 opens the sessions pane's wizard, with this machine picked**
- * — it used to open a bare shell over there directly, and could fail
- * (the far machine away), so it wore a failure word and a disable.
- * Opening a dialog cannot fail; the refusal, if one comes, lands in the
- * wizard where the four answers are, which is where a person can
- * change one. The other two are local navigation and never could fail.
- *
- * **Toolbar buttons, not rail glyphs** (2026-09-28 UI 审计). They
- * were the rail's own drawing at the rail's size (`--icon-rail`, 32) in
- * a 28 button — the heaviest marks in R0, next to a 15 title. They are
- * R0's page buttons, so they wear what R0's other icon button (a 「…」
- * page's close) wears: a `--ctl-md` ghost square, the hit floor from
- * `--hit` (`min-h-touch` reads it), a name in a tooltip. The glyph is
- * still the rail's — the one word this app has for each place — drawn
- * at its own 24 (2026-09-30, the owner: 「顶部右侧的几个 icon 太小了,
- * 明显没有把空间充分利用上」; at 20, the 「…」 list's size, three of them
- * left a 38 row mostly air). components/Icon: a 24 glyph never goes
- * down to the 16 canvas.
- */
+/** Fixed machine-body destinations use the complete SDK SegmentedControl:
+ * its press, drag, selection lens and keyboard stay with that one owner.
+ * Metrics is the default; activating a selected destination keeps it. New
+ * Session and VS Code are independent actions, outside the choices. */
 export function MachineVerbs({
   row,
   onNewSession,
   code,
+  onMetrics,
   sessionsOn,
   onSessions,
   filesOn,
@@ -873,12 +838,13 @@ export function MachineVerbs({
       in the narrow head on the other, and a remount across the breakpoint
       would drop the window's handle. */
   code?: CodeWindow;
+  onMetrics: () => void;
   /** **会话 and 文件 are switches of this page's body** (the redesign,
       2026-10-02): pressed, the body is this machine's sessions, or its
       files in place (`MachineFiles` — the owner: 「文件按钮点击后，不要跳转
-      到工作区」); pressed again, the dashboard. The shell keeps them
-      exclusive. Opening a new session here is ＋, which the capsule shows
-      while the sessions are the body. */
+      到工作区」). The shell keeps Metrics, Sessions, Files and Browser
+      exclusive. Opening a new session here is the independent ＋ action
+      shown while sessions are the body. */
   sessionsOn: boolean;
   onSessions: () => void;
   filesOn: boolean;
@@ -887,97 +853,22 @@ export function MachineVerbs({
   webOn: boolean;
   onWeb: () => void;
 }) {
-  type Verb = {
-    key: string;
-    word: string;
-    Icon: (p: { className?: string }) => ReactNode;
-    on?: boolean;
-    /** A companion the switch before it reveals while on: drawn inside
-        that switch's chosen pill, still a button of its own. */
-    rides?: boolean;
-    run: () => void;
-  };
-  const verbs: Verb[] = [
-    { key: "sessions", word: gui.machine_sessions, Icon: IconSessions, on: sessionsOn, run: onSessions },
-    ...(sessionsOn && row.hosts
-      ? [{ key: "new-session-on", word: gui.open_term_on_ask, Icon: IconPlus, rides: true, run: () => onNewSession(row) }]
-      : []),
-    { key: "browse-files", word: gui.browse_files, Icon: IconFiles, on: filesOn, run: onFiles },
-    // 浏览, where this face can open a page at all (`pagesHere`; it used
-    // to ask whether this machine hosts, which a phone never does though
-    // it browses): in place since round 14, so it is a switch at every
-    // width — the same navigation stays available on a narrow head.
-    ...(pagesHere ? [{ key: "borrow-web", word: gui.borrow_web, Icon: IconBrowser, on: webOn, run: onWeb }] : []),
+  const verbs = [
+    {key:'sessions',label:gui.machine_sessions,icon:<IconSessions/>,run:onSessions},
+    {key:'browse-files',label:gui.browse_files,icon:<IconFiles/>,run:onFiles},
+    ...(pagesHere?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
+    {key:'metrics',label:gui.machine_metrics,icon:<IconPulse/>,run:onMetrics},
   ];
-  const coded = !!code?.offered;
-  // **A switch and its companion share one chosen pill** (the owner,
-  // 2026-10-02: 「这个+要和session在一个圈里面」): while 会话 is on, the
-  // pill holds its glyph and the ＋ side by side — two buttons, one
-  // drawing. The pill is the switch's own fill moved one level out, so it
-  // grows by exactly the ＋ the capsule grows by.
-  const item = (measure: boolean, { key, word, Icon, on, run }: Verb, inPill: boolean) => (
-    <GlassItem
-      key={key}
-      aria-label={word}
-      aria-pressed={on === undefined ? undefined : on}
-      data-verb={measure ? undefined : key}
-      on={inPill ? undefined : on}
-      onClick={run}
-      // The probe's copy is never pointed at.
-      tip={measure ? false : undefined}
-      className={cn(inPill && on && "text-[var(--rail-on-ink)]")}
-    >
-      <Icon />
-    </GlassItem>
-  );
-  const pair = (measure: boolean) => (
-    <>
-      <GlassCapsule size="head" data-machine-verbs={measure ? undefined : ""}>
-        {verbs.map((v, i) => {
-          if (v.rides) return null;
-          const riders = [];
-          for (let j = i + 1; j < verbs.length && verbs[j].rides; j++) riders.push(verbs[j]);
-          if (riders.length === 0) return item(measure, v, false);
-          return (
-            <div key={v.key} data-verb-pill={measure ? undefined : v.key} className="flex flex-none items-center rounded-full glass-sel">
-              {/* **The ＋ on the left of 会话** (the audit fix plan F3.2;
-                  W02): the capsule stands at the head's right end and
-                  grows leftward, so 会话 — and 文件, 浏览 after it — keep
-                  their x when the ＋ appears; the second press on the
-                  same spot turns 会话 off. */}
-              {riders.map((r) => item(measure, r, true))}
-              {item(measure, v, true)}
-            </div>
-          );
-        })}
-      </GlassCapsule>
-      {/* **VS Code is a button of its own** (the owner, 2026-10-02: 「作为一个
-          新的页面，不要和已有的 icon 合并为一个 icon 组」). The capsule's
-          verbs switch what this page shows; VS Code opens a page of its
-          own, so it is a glass circle beside them. Drawn only where there
-          is an editor to open; chosen while its window is up — still a
-          button, not a switch. */}
-      {coded && code && (
-        <div className="glass grid size-head-ctl flex-none place-items-center rounded-full">
-          <CodeButton
-            code={code}
-            mark={measure ? undefined : { "data-verb": "code" }}
-            className="h-head-item-h w-head-item-h rounded-full data-[on=true]:glass-sel"
-          />
-        </div>
-      )}
-    </>
-  );
-
-  // Keep the same navigation controls while opening sessions or resizing.
-  // Folding changed both the target and the title's available width.
-  const box = useRef<HTMLDivElement>(null);
-  useTravel(
-    "verbs",
-    () => box.current?.querySelector<HTMLElement>("[data-machine-verbs]") ?? null,
-    sessionsOn ? "sessions" : filesOn ? "files" : webOn ? "web" : null,
-  );
-  return <div ref={box} data-machine-head-buttons className="relative flex flex-none items-center gap-in">{pair(false)}</div>;
+  const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':'metrics';
+  const choose=(key:string)=>verbs.find(verb=>verb.key===key)?.run();
+  // The fixed choices, their held lens and every transition belong to one
+  // SDK SegmentedControl. New Session and VS Code are separate actions.
+  return <div data-machine-head-buttons className="relative flex flex-none items-center gap-in">
+    {sessionsOn&&row.hosts&&<GlassCircle size="head" data-verb="new-session-on" aria-label={gui.open_term_on_ask} onClick={()=>onNewSession(row)}><IconPlus/></GlassCircle>}
+    <SegmentedControl label={gui.nav} value={active} onChange={choose} appearance="glass"
+      mark={{'data-machine-verbs':true}} options={verbs.map(verb=>({...verb,mark:{'data-verb':verb.key,'data-on':verb.key===active?'true':undefined}}))}/>
+    {code?.offered&&<CodeButton code={code} mark={{'data-verb':'code'}} className="flex-none"/>}
+  </div>;
 }
 
 /** One region of the card, in a box of its own.
@@ -1625,11 +1516,10 @@ function Drawers({
             reading these rows belong to — and four rows fit here without
             scrolling at all, which is what makes 「just fits」 and 「just
             does not」 different on screen. */}
-        <div
+        <ScrollArea
           ref={scroll}
           data-drawer-scroll
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
-          style={{ scrollSnapType: "y proximity" }}
+          viewportClassName="flex min-h-0 flex-1 flex-col overscroll-contain [scroll-snap-type:y_proximity]" className="h-full min-h-0 min-w-0 flex-1"
         >
         {/* **One pitch in every drawer, and the rows sit in the middle**
             (2026-09-28, the owner: CPU's bars read comfortably, the
@@ -1754,7 +1644,7 @@ function Drawers({
             list nothing reads). */}
         <WatchList row={row} watched={watched} open={open === "disk"} />
         </div>
-        </div>
+        </ScrollArea>
       </div>
       {/* **Nothing under the drawer.** A sentence used to sit here
           saying that the rows above do not add up to the ring
@@ -1914,7 +1804,6 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
                     variant="ghost"
                     size="sm"
                     data-watch-remove={p}
-                    className="min-h-touch"
                     onClick={() => setDraft((d) => d.filter((q) => q !== p))}
                   >
                     {gui.remove}
@@ -1964,7 +1853,6 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
             <Button
               size="sm"
               data-watch-add
-              className="min-h-touch"
               onClick={() => (typed.trim() ? add() : document.querySelector<HTMLElement>("[data-watch-input]")?.focus())}
             >
               {gui.watch_add}
@@ -1974,7 +1862,7 @@ function WatchList({ row, watched, open }: { row: DeviceRow; watched: WatchedDir
                 size="sm"
                 data-watch-save
                 data-failed={failed !== null}
-                className="min-h-touch data-[failed=true]:text-state-failed"
+                className="data-[failed=true]:text-state-failed"
                 disabled={saving}
                 aria-busy={saving || undefined}
                 onClick={save}
@@ -2679,14 +2567,13 @@ function Top({
         )}</div>
       </div>
       {!why && !all && ordered.length > TOP_SHOWN && (
-        <button
+        <Button
           type="button"
           data-top-all
           onClick={() => setAll(true)}
-          className="flex min-h-touch items-center rounded-sm text-callout text-muted-foreground hover:text-foreground"
         >
           {gui.top_show_all(ordered.length)}
-        </button>
+        </Button>
       )}
     </div>
   );

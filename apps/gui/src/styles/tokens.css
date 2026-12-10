@@ -361,25 +361,25 @@
      cut to a ring by a mask — bright at the top-left, almost gone in the
      middle, a little brighter again at the bottom-right. No border, no
      inner blur; `--glass-in` is a hairline of tone inside it. */
-  /* By day the glass is a grey tint over the 米白 (about #e3e3de), the
-     mirror of the night's (the owner, 2026-10-02, round 13: the bars are
-     not the white of the chosen thing). */
-  --glass: rgba(120, 120, 114, 0.14);
+  /* Balanced glass (2026-12-04): share the GUI's tint and frost across
+     navigation, tabs, decks and floating controls. Their existing CSS
+     renderer and gestures stay in place; the rim separates a clear
+     surface from an empty ground, rather than a grey opaque plate. */
+  --glass: var(--glass-control-medium-fill);
+  /* SDK rim intensity for opt-in Lab comparisons. By default the
+     edge-only skin below paints main's ring and zeros SDK rim lighting;
+     refraction and the balanced body material remain enabled. */
+  --glass-rim-shine-light: 0.3;
+  --glass-rim-shine-dark: 0.13;
+  --glass-rim-shine: var(--glass-rim-shine-light);
   --glass-rim: linear-gradient(155deg, #ffffff 0%, rgba(255, 255, 255, 0.5) 28%, rgba(255, 255, 255, 0.12) 55%, rgba(255, 255, 255, 0.85) 100%);
   --glass-in: inset 0 0 0 0.5px rgba(26, 26, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   --glass-shadow: 0 1px 3px rgba(26, 26, 20, 0.05), 0 18px 44px -16px rgba(26, 26, 20, 0.2);
-  /* **What is chosen inside glass stands apart from the glass, the other
-     way in each theme** (the owner, after his reference: 「浅色下比底色更
-     亮，深色下比底色更暗」; round 13 overruled 「the ground showing
-     through」 for the day): **by day a raised white piece** on the grey
-     glass, with a soft drop shadow; **at night the content's black**
-     showing through the grey glass. Its edge is the reference's lens: a
-     specular line, a breath of blue on the left and of amber on the
-     right (`--glass-sel-shadow`), inside a one-pixel ring that changes
-     with the angle (`--glass-sel-rim`). The open landing, the front tab,
-     a pressed verb, 更多 pressed, a glass menu's chosen row. A chosen row
-     in a list (not in glass) keeps `fill-strong`. */
-  --glass-sel: #ffffff;
+  /* A selected lens keeps the backdrop: brighter by day, darker at
+     night. The neutral rim and soft shadow carry its outline. Existing
+     selection motion and the green selected glyph remain unchanged.
+     Ordinary selected list rows still use fill-strong. */
+  --glass-sel: rgba(255, 255, 255, 0.58);
   --glass-sel-shadow: inset 0 1px 0 #ffffff, inset 0 -0.5px 0 rgba(26, 26, 20, 0.06), inset 1px 0 0 rgba(55, 140, 255, 0.14), inset -1px 0 0 rgba(255, 190, 40, 0.2), 0 1px 1.5px rgba(26, 26, 20, 0.05), 0 4px 12px -7px rgba(26, 26, 20, 0.16);
   --glass-sel-rim: conic-gradient(rgba(26, 26, 20, 0.015) 0deg, rgba(26, 26, 20, 0.04) 60deg, rgba(26, 26, 20, 0.15) 140deg, rgba(26, 26, 20, 0.05) 200deg, rgba(26, 26, 20, 0.1) 250deg, rgba(26, 26, 20, 0.015) 320deg, rgba(26, 26, 20, 0.015) 360deg);
   /* A menu opened from glass: the same grey, denser, so its chosen row
@@ -387,7 +387,16 @@
   --glass-menu: rgba(232, 232, 227, 0.92);
   --scroll-return-surface: #e8e8e3;
   --scroll-return-tint: rgba(232, 232, 227, 0.92);
-  --glass-blur: blur(28px) saturate(1.85);
+  --glass-blur: blur(var(--glass-control-medium-blur)) saturate(1.5);
+  /* Glisse owns frost and optics. These foreground/fill mappings keep
+     Khor's small controls readable while the backdrop retains its colour. */
+  --glass-control-fill: rgba(255, 255, 255, 0.70);
+  --glass-control-light-fill: rgba(255, 255, 255, 0.28);
+  --glass-control-light-blur: 4px;
+  --glass-control-medium-fill: rgba(255, 255, 255, 0.3675);
+  --glass-control-medium-blur: 6px;
+  --glass-control-secondary: rgba(26, 26, 20, 0.86);
+  --glass-control-destructive: rgba(110, 45, 37, 0.973);
   /* **A head with content under it is a bar of the ground's own glass**
      (round HEADS, 2026-10-03; `app.css` `[data-band]`): the ground at a
      translucency that still reads as the ground, blurred, with a
@@ -1071,6 +1080,13 @@
   --row-action-w: 74px;
   /* The composer's menus and its who panel. */
   --mode-menu-w: 232px;
+  /* Expanded menus keep a comfortable row target, independent of a compact
+     trigger. Content can grow to the regular/wide tier within viewport bounds. */
+  --menu-min-width: 192px;
+  --menu-width: 280px;
+  --menu-wide: 320px;
+  --menu-edge: var(--gap-in);
+  --branch-control-min: 144px;
   --who-panel-w: 272px;
   --who-label-w: 52px;
   --who-mark: 18px;
@@ -1818,12 +1834,15 @@
   --badge-stroke: 1.4px;
   --badge-text: 10px;
   /* The rest of the size family the design system names
-   * (docs/design-system/tokens.json `size`): a switch (32×18, 第十七轮
-   * draws it), the day's band under a tab (4), a dialog's width (380),
+   * (docs/design-system/tokens.json `size`): a compact pointer switch
+   * (about48×20, the complete SDK26px drawing scaled together), the day's
+   * band under a tab (4), a dialog's width (380),
    * and the one breakpoint (760 — `hooks/use-narrow.ts` holds the same
    * number for `matchMedia`, which cannot read a custom property). */
-  --switch-w: 32px;
-  --switch-h: 18px;
+  --switch-w: 48px;
+  --switch-h: 20px;
+  --switch-seat-h: 26px;
+  --switch-scale: calc(20 / 26);
   --day-strip: 4px;
   --dialog-w: 380px;
   --narrow: 760px;
@@ -2106,11 +2125,17 @@
   --fill-strong: rgba(244, 244, 239, 0.15);
   --segment: rgba(244, 244, 239, 0.16);
   --knob: #ffffff;
-  --glass: rgba(120, 120, 114, 0.24);
+  --glass: var(--glass-control-medium-fill);
+  --glass-control-fill: rgba(40, 40, 40, 0.80);
+  --glass-control-light-fill: rgba(40, 40, 40, 0.32);
+  --glass-control-medium-fill: rgba(40, 40, 40, 0.42);
+  --glass-control-secondary: rgba(238, 238, 231, 0.86);
+  --glass-control-destructive: rgba(239, 197, 190, 0.974);
+  --glass-rim-shine: var(--glass-rim-shine-dark);
   --glass-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 30%, rgba(255, 255, 255, 0.02) 58%, rgba(255, 255, 255, 0.14) 100%);
   --glass-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --glass-shadow: 0 20px 50px -16px rgba(0, 0, 0, 0.7);
-  --glass-sel: var(--background);
+  --glass-sel: rgba(0, 0, 0, 0.28);
   --glass-sel-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), inset 1px 0 0 rgba(90, 170, 255, 0.14), inset -1px 0 0 rgba(255, 205, 80, 0.12);
   --glass-sel-rim: conic-gradient(rgba(255, 255, 255, 0.22) 0deg, rgba(255, 255, 255, 0.03) 70deg, rgba(255, 255, 255, 0.14) 140deg, rgba(255, 255, 255, 0.02) 210deg, rgba(255, 255, 255, 0.04) 270deg, rgba(255, 255, 255, 0.42) 320deg, rgba(255, 255, 255, 0.22) 360deg);
   --glass-menu: rgba(40, 40, 38, 0.88);
@@ -2545,6 +2570,9 @@
   --text-nav-label--line-height: 12px;
   --text-nav-label--font-weight: 500;
   --text-body: var(--fs-body);
+  --text-menu: var(--fs-menu);
+  --text-menu--line-height: var(--lh-menu);
+  --text-menu--font-weight: 400;
   --text-body--line-height: var(--lh-body);
   --text-body--font-weight: 400;
   --text-callout: var(--fs-callout);
@@ -2781,7 +2809,11 @@
   --fs-headline: calc(13px * var(--ui-scale));
   --lh-headline: calc(18px * var(--ui-scale));
   --fs-body: calc(13px * var(--ui-scale));
+  --fs-menu: calc(14px * var(--ui-scale));
+  --lh-menu: calc(21px * var(--ui-scale));
   --lh-body: calc(18px * var(--ui-scale));
+  /* Settings category glyphs follow the same interface scale as labels. */
+  --settings-nav-icon: calc(18px * var(--ui-scale));
   --fs-callout: calc(12px * var(--ui-scale));
   --lh-callout: calc(16px * var(--ui-scale));
   --fs-caption: calc(11px * var(--ui-scale));
@@ -2821,7 +2853,10 @@
     --fs-headline: calc(17px * var(--ui-scale));
     --lh-headline: calc(22px * var(--ui-scale));
     --fs-body: calc(17px * var(--ui-scale));
+    --fs-menu: var(--fs-body);
+    --lh-menu: var(--lh-body);
     --lh-body: calc(22px * var(--ui-scale));
+    --settings-nav-icon: calc(22px * var(--ui-scale));
     --fs-callout: calc(14px * var(--ui-scale));
     --lh-callout: calc(19px * var(--ui-scale));
     --fs-caption: calc(12px * var(--ui-scale));
@@ -2968,13 +3003,13 @@
   --composer-item: calc(var(--composer-h) - 12px);
   /* **One menu** (the audit fix plan F1.6; SYS-10, W10): the dense
      glass (`--glass-menu` with its rim, grey by day with a white chosen
-     row), 12 round with 28 items under a mouse, 20 round with 44 items
+     row), 12 round with 32 items under a mouse, 20 round with 44 items
      under a finger, inset 6, and the item's radius concentric with the
      menu's. Every menu: 更多, 筛选, ＋, a row's menu, the mode, the
      machine picker, the folded 「…」. */
   --menu-r: 12px;
   --menu-inset: 6px;
-  --menu-item: 28px;
+  --menu-item: 32px;
   /* The tab capsule is a glass head control too (F1.4): 36 / 44, its
      pills the capsule rule's height. */
   --glass-tabs: var(--glass-btn);
@@ -3009,6 +3044,9 @@
 @media (pointer: coarse) {
   :root {
     --slider-knob: 28px;
+    --switch-w: 62px;
+    --switch-h: 26px;
+    --switch-scale: 1;
     --glass-btn: 44px;
     --ctl-glyph: 26px;
     --nav-h: 64px;
@@ -3087,6 +3125,8 @@
 @media (pointer: coarse) {
   :root {
     --hit: var(--touch);
+    --menu-min-width: 224px;
+    --menu-edge: var(--gap-group);
     --tree-row: var(--touch);
     /* **…and the first row with it** (2026-09-29). The row went to
        macOS's compact 38 for a mouse; a finger's target is 44 and a
@@ -3161,6 +3201,57 @@
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     mask-composite: exclude;
+  }
+}
+
+/* main7ab124171106 edge skin, requested 2026-12-04. Only edge paint is
+ * adapted for the pinned SDK: public rim lighting yields to main's masked
+ * hairline/inset. Refraction, after-press feedback on buttons, control sizes,
+ * scrolling and SDK springs retain their owners. No extra DOM or JS renderer.
+ * Panels and navigation lenses use ::after: their ::before belongs to SDK
+ * frosting, hover lighting or selected-lens tint and must remain intact.
+ * SegmentedControl's thumb and held lens retain their SDK selection paint;
+ * a navigation rim would turn the filled segment into a TabBar outline.
+ * Image controls above a clear fullscreen card are standalone floaters, so
+ * their circles keep this same rim even when the SDK marks them within. */
+:root:not([data-lab-glass-edge="enhanced"]) :is(
+  :is([data-khor-glisse], [data-session-glass-material]).lg-glass,
+  .lg-glass:has(> [data-khor-glisse]),
+  [data-khor-glisse] :is(.lg-tab-bar-glass, .lg-tab-lens,
+    .lg-toolbar-group, .lg-menu-surface, .lg-sidebar-panel,
+    .lg-sheet-panel, .lg-dialog-card, .lg-modal-card)
+):not([data-app-sidebar-material]):not(.lg-segmented > .lg-tab-lens):not([data-variant="filled"]):not([data-destructive]):not(:is(.lg-switch, .lg-switch-thumb, .lg-slider-thumb)):not(.lg-button[data-within]:not(:is([data-on="true"], [aria-pressed="true"], [data-state="open"], [data-glass-circle], [data-workspace-branch-picker]))) {
+  --lg-rim-shine: 0;
+  --khor-main-edge: var(--glass-rim);
+  box-shadow: var(--glass-in), var(--glass-shadow);
+
+  &:is(.lg-tab-lens, [data-on="true"], [aria-pressed="true"], [data-state="open"]) {
+    --khor-main-edge: var(--glass-sel-rim);
+    box-shadow: var(--glass-sel-shadow);
+  }
+
+  &:not(:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens))::before,
+  &:is(.lg-menu-surface, .lg-sidebar-panel, .lg-tab-bar-glass, .lg-tab-lens)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    padding: var(--hair);
+    background: var(--khor-main-edge);
+    pointer-events: none;
+    opacity: 1;
+    transition: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+
+  /* The clear sidebar host owns its perimeter, above the header (level3).
+   * Painting it on the frosted backing lets scrolling content erase it. */
+  &[data-app-sidebar-material-host]::after {
+    z-index: 4;
   }
 }
 

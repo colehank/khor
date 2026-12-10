@@ -156,7 +156,8 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   };
   function paint() {
     frame = 0;
-    const on = !!b.scroller && b.scroller.scrollTop > EDGE;
+    const before = b.scroller?.hasAttribute('data-scroll-before') ?? false;
+    const on = before || !!b.scroller && b.scroller.scrollTop > EDGE;
     if (stylesDirty) {
       stylesDirty = false;
       portPadding = b.scroller ? parseFloat(getComputedStyle(b.scroller).paddingTop) || 0 : 0;
@@ -186,7 +187,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
       // A fixed visual viewport is ready before the first touch. Its mask
       // strengthens continuously while the native scroller stays unmasked.
       const strength = body.hasAttribute('data-scroll-viewport')
-        ? Math.min(1, Math.max(0, b.scroller?.scrollTop ?? 0) / Math.max(1, main.bottom - main.top))
+        ? before ? 1 : Math.min(1, Math.max(0, b.scroller?.scrollTop ?? 0) / Math.max(1, main.bottom - main.top))
         : on && end > 0 ? 1 : 0;
       return {body,heading,start,length:end-start,strength,active:on && end>0,material:heading && on && rect.top<=stickyEdge(body)+1 && rect.bottom>stickyEdge(body)};
     });
@@ -206,7 +207,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   }
   const discoverFades = () => {
     const scroller = b.scroller;
-    if (!scroller) { clearFades(); return; }
+    if (!scroller || scroller.hasAttribute('data-glisse-scroll-edges') || head?.dataset.bandMaterial === "glass") { clearFades(); return; }
     const marker = '[data-sticky-head], [data-sticky-body]';
     const branches = marker+', [data-band]';
     const bodies:HTMLElement[] = [];
@@ -247,6 +248,8 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     if (!head) return;
     const h = `${head.offsetHeight}px`;
     if (parent.style.getPropertyValue("--band-h") !== h) parent.style.setProperty("--band-h", h);
+    const area=b.scroller?.hasAttribute('data-glisse-scroll-edges')?b.scroller.parentElement:null;
+    if(area&&area.style.getPropertyValue('--band-h')!==h)area.style.setProperty('--band-h',h);
   };
   measure();
   const size = new ResizeObserver(() => { measure();stylesDirty=true;stickyTops.clear();b.sync(); });
@@ -258,6 +261,8 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     size.unobserve(el);
     el.removeAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll');
     if (head) el.style.removeProperty("--band-pad");
+    if(head&&el.hasAttribute('data-glisse-scroll-edges'))el.parentElement?.style.setProperty('--band-h','0rem');
+    head?.removeAttribute('data-band-sdk');
     if (owner.get(el) === b) owner.delete(el);
   };
   const find = () => {
@@ -268,14 +273,18 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
       if (b.scroller) release(b.scroller);
       if (found) {
         // Its own top padding, read before the band's is added to it.
-        if (head) found.style.setProperty("--band-pad", getComputedStyle(found).paddingTop);
+        // ScrollArea's public bar prop already supplies its own padding.
+        // Keep the measured depth/overlap, without counting it a second time.
+        if (head && !found.hasAttribute('data-glisse-scroll-edges')) found.style.setProperty("--band-pad", getComputedStyle(found).paddingTop);
         found.setAttribute(head ? 'data-band-scroll' : 'data-sticky-scroll', "");
         size.observe(found);
         owner.set(found, b);
       }
       b.scroller = found;
+      measure();
       if (head) parent.toggleAttribute("data-band-over", !!found);
     }
+    head?.toggleAttribute('data-band-sdk', !!found?.hasAttribute('data-glisse-scroll-edges'));
     setOverlap(found && locateOverlap ? locateOverlap() : null);
     discoverFades();
     cancelAnimationFrame(frame);
@@ -294,7 +303,7 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     if (records.every((r) => r.target instanceof Element && r.target.closest(TERMINAL))) return;
     find();
   });
-  tree.observe(parent, { childList: true, subtree: true });
+  tree.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-scroll-before'] });
   find();
   live.add(find);
   return () => {

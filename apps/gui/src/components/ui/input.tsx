@@ -1,40 +1,58 @@
-// TextField (docs/design-system components/TextField, 2026-09-28): the
-// one box a person types into, **the search field's family** — `fill`
-// ground, no border and no shadow, `radius-sm`, `ctl-md` tall, `body` in
-// `ink` with a `tertiary` placeholder, and a 2 px `ring` drawn flush
-// outside it while it has focus (the switch's and the segmented control's
-// ring). A search field is this box with a magnifier at its left
-// (`pl-7`, components/SearchField).
-//
-// It was shadcn's input as shipped: a `rounded-md` corner, an `input`
-// border, Tailwind's own `shadow-xs`, a 3 px half-strength glow for focus
-// and a step down to `callout` at the wide breakpoint — the one control
-// in a form that did not wear the `fill` ground its neighbours (the
-// popup button's field, the segmented control's track, the search box)
-// all do.
-//
-// Disabled is the push button's 0.4 and **the arrow stays**: AppKit does
-// not swap the cursor over a disabled control (`check-face` §11b).
-// `min-h-touch` is the hit floor (`--hit`: the control height with a
-// mouse, the finger's 44 with a finger); the look does not change.
 import * as React from "react";
+import { Input as GlisseInput, SearchField as GlisseSearchField } from "glisse";
 
+import { IconSearch } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { useCoarse } from "@/hooks/use-coarse";
 
-function Input({ className, type, ...props }: React.ComponentProps<"input">) {
-  return (
-    <input
-      type={type}
-      data-slot="input"
-      className={cn(
-        "h-ctl-md min-h-touch w-full min-w-0 rounded-sm border-0 bg-fill px-in text-body text-foreground placeholder:text-tertiary disabled:pointer-events-none",
-        "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring",
-        "aria-invalid:outline-2 aria-invalid:outline-offset-0 aria-invalid:outline-destructive",
-        className,
-      )}
-      {...props}
-    />
-  );
+type NativeInputProps = Omit<React.ComponentProps<"input">, "size" | "value" | "defaultValue">;
+export type InputProps = NativeInputProps & {
+  value?: React.ComponentProps<"input">["value"];
+  defaultValue?: React.ComponentProps<"input">["defaultValue"];
+  size?: number | "sm" | "md" | "lg";
+  icon?: React.ReactNode;
+  trailing?: React.ReactNode;
+  clearable?: boolean;
+  onValueChange?: (value: string) => void;
+};
+
+const textValue = (value: InputProps["value"]) => value === undefined ? undefined : String(value);
+
+function fieldProps({ className, onChange, onInput, onValueChange, clearable, value, defaultValue, size, ...props }: InputProps) {
+  return {
+    ...props,
+    size: typeof size === "number" ? undefined : size,
+    value: textValue(value), defaultValue: textValue(defaultValue),
+    onValueChange,
+    // Native consumers receive the real input/currentTarget, including
+    // selection and IME. Never fabricate an event from a value callback.
+    onInput: (event: React.InputEvent<HTMLInputElement>) => {
+      onInput?.(event);
+      onChange?.(event as unknown as React.ChangeEvent<HTMLInputElement>);
+    },
+    // SDK clearing emits a value, not an input event. Existing event-only
+    // consumers retain their original no-clear-button behavior.
+    clearable: !onChange && !props.readOnly && (clearable ?? true),
+    "data-slot": "input",
+    "data-khor-glisse": "",
+    "data-khor-field": "",
+    "data-field-size": typeof size==='string'?size:undefined,
+    className: cn("khor-glisse-control w-full min-w-0", className),
+  };
 }
 
-export { Input };
+const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(props, ref) {
+  const coarse = useCoarse();
+  return <GlisseInput ref={ref} {...fieldProps({...props,size:typeof props.size === "string" ? props.size : coarse ? "lg" : "md"})} />;
+});
+
+const SearchField = React.forwardRef<HTMLInputElement, InputProps>(function SearchField(props, ref) {
+  const coarse = useCoarse();
+  return <GlisseSearchField ref={ref} icon={<IconSearch />} {...fieldProps({...props,size:typeof props.size === "string" ? props.size : coarse ? "lg" : "md"})} />;
+});
+
+/** One embedded action slot for field accessories, independent of SVG defaults. */
+const FieldIconButton=React.forwardRef<HTMLButtonElement,React.ComponentProps<"button">>(function FieldIconButton({className,type="button",...props},ref){
+ return <button ref={ref} type={type} data-field-icon-action className={cn("grid size-(--glass-item-h) flex-none place-items-center rounded-full text-muted-foreground hover:bg-fill disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring",className)} {...props}/>;
+});
+export { Input, SearchField, FieldIconButton };

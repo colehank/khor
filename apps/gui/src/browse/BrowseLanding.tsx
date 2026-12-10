@@ -1,3 +1,5 @@
+import {Button as GlassButton} from 'glisse';
+import {ScrollArea} from '@/components/ScrollArea';
 import {PageHistory,PageReload,usePageSteps} from '@/browse/PageControls';
 import {focusPageAddress} from '@/lib/page-address-focus';
 import { fileManagerLabel } from "@/lib/file-actions";
@@ -76,11 +78,14 @@ import { FOLD_AT, foldStep, inkOver, UnfoldHold, type DeckInk, type FoldMemo } f
 import { usePageIcons } from '@/hooks/use-page-icons';
 import { pageKind } from "@/components/SessionFace";
 import { ListPane } from "@/components/ListPane";
+import {Region} from '@/components/Region';
+import {EmptyState,RegionState} from '@/components/RegionState';
+import {Button} from '@/components/ui/button';
 import { PaneBar } from "@/components/PaneBar";
 import type { RowAction } from "@/components/RowMenu";
 import { SideList, type SideRow } from "@/components/SideList";
 import type { PaneWidth } from "@/hooks/use-list-width";
-import { gui } from "@/gen/catalog";
+import { gui, menu } from "@/gen/catalog";
 import { useTabHost } from "@/lib/shortcuts";
 import { ago, groupLabel } from "@/words";
 
@@ -497,17 +502,16 @@ export function BrowseLanding({
       {/* An untrusted certificate is passed, not retried (UX-42 §14):
           the same seat, so the phone's native deck draws and presses it
           as 重试 (`native-deck` SEATS). */}
-      <button
+      <GlassButton size="sm" data-khor-glisse="page-retry"
         type="button"
         data-page-retry
         data-page-pass={failed.pass ? "" : undefined}
         onClick={() => {
           void pageStep(tabs.current.id, failed.pass ? "pass" : "retry").catch(() => {});
         }}
-        className="grid min-h-touch flex-none place-items-center px-in text-caption font-label text-brand-strong"
       >
         {failed.pass ? gui.page_pass : gui.region_retry}
-      </button>
+      </GlassButton>
     </span>
   );
   /** The download's sentence, in the same seat (UX-42 §16); 在访达中显示
@@ -518,14 +522,13 @@ export function BrowseLanding({
         {said.text}
       </span>
       {said.reveal && finder && (
-        <button
+        <GlassButton size="sm" data-khor-glisse="page-reveal"
           type="button"
           data-page-reveal
           onClick={() => void reveal(said.reveal ?? "").catch(() => {})}
-          className="grid min-h-touch flex-none place-items-center px-in text-caption font-label text-brand-strong"
         >
           {fileManagerLabel()}
-        </button>
+        </GlassButton>
       )}
     </span>
   );
@@ -705,7 +708,7 @@ export function BrowseLanding({
     );
 
   const tabList = (
-    <div data-tab-switcher className="h-full min-h-0 overflow-y-auto">
+    <ScrollArea bar="var(--band-h)" data-khor-glisse="tabs-scroll" data-tab-switcher className="h-full min-h-0">
       <SideList
         rows={side}
         query={query}
@@ -718,7 +721,7 @@ export function BrowseLanding({
         emptyHow={gui.page_none_how}
         none={gui.no_matches}
       />
-    </div>
+    </ScrollArea>
   );
 
   /**
@@ -835,7 +838,7 @@ export function BrowseLanding({
             </GlassCircle>
           }
         />
-        <div data-tab-switcher data-nav-clear className="min-h-0 flex-1 overflow-y-auto">
+        <ScrollArea bar="var(--band-h)" data-khor-glisse="tabs-scroll" data-tab-switcher data-nav-clear className="min-h-0 flex-1">
           <SideList
             query={query}
             rows={side.filter((r) => mine.has(r.id))}
@@ -843,7 +846,7 @@ export function BrowseLanding({
             empty={<span data-page-none>{gui.side_pages_here_none}</span>}
             none={gui.no_matches}
           />
-        </div>
+        </ScrollArea>
       </section>
     );
   }
@@ -943,17 +946,20 @@ export function BrowseLanding({
           caption={failedWord || saidWord || caption}
           bodyClass="flex flex-col"
         >
-          <div data-page-field-seat className="flex flex-none px-page pt-xxs pb-in">
+          <div data-page-field-seat className="mx-auto flex w-full max-w-[calc(var(--measure)+2*var(--page-inset))] flex-none px-page pt-xxs pb-in">
             {field}
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">{body}</div>
         </Tabs>
-      ) : tabs.empty ? (
-        // Nothing open: the column says so; the content stays empty, with
-        // no tabs capsule and no field to aim at nothing.
-        <div data-page-none-body className="h-full" />
       ) : (
-        <div data-browse-waiting className="h-full" />
+        // The shared region keeps the content toolbar and sidebar trigger
+        // present even before the first page, or while tabs are loading.
+        <Region kind="tabs">
+          {tabs.empty?<EmptyState data-page-none-body data-browse-empty headline={gui.page_none}
+            action={pane?.collapsed?<Button data-browse-empty-open onClick={pane.expand}>{menu.show_sidebar}</Button>:undefined}>
+            {pane?.collapsed?gui.sidebar_empty_hint:gui.page_none_how}
+          </EmptyState>:<RegionState state="loading-never"/>}
+        </Region>
       )}
     </section>
   );

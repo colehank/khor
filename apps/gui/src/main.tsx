@@ -6,6 +6,7 @@ import { MenuFace } from "./components/OmniMenu";
 import { Fault } from "./components/Fault";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/glisse-theme.css";
 import { followSystemTheme, mirroredPref, wearTheme } from "./theme";
 import { mirroredLang, speakLang } from "./lang";
 import { followWindowKey } from "./lib/window-key";
@@ -18,6 +19,11 @@ import { followFieldSwipe } from "./lib/field-swipe";
 import { wearTermPalette } from "./lib/term-theme";
 import { followWindowSurface } from "./lib/window-surface";
 import { followUpdatePreparation } from "./lib/update-lifecycle";
+
+// Unified C: the browser composites live text and media behind the glass.
+// Keep Glisse's material and motion without a repainted/refraction backdrop.
+// This root policy also covers portaled menus and ignores old Lab URL flags.
+document.documentElement.dataset.glisseRefraction = "off";
 
 // **The theme is stamped before React is asked for a frame** (批 D2).
 //

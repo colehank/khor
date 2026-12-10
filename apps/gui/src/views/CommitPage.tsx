@@ -1,3 +1,4 @@
+import {ScrollArea} from '@/components/ScrollArea';
 // A workspace retains each commit's presentation data; standalone pages
 // keep their own navigation. Neither mode retains hidden editor views.
 import { useCallback, useEffect, useMemo, useRef, useState, useReducer } from "react";
@@ -9,7 +10,7 @@ import { useNarrow } from "@/hooks/use-narrow";
 import { GlassCircle } from "@/components/Glass";
 import { IconBack, IconChevronDown, IconChevronRight } from "@/components/icons";
 import { Waiting } from "@/components/RegionState";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AppMenu } from "@/components/ui/dropdown-menu";
 import { gui } from "@/gen/catalog";
 import type { GitCommit } from "@/gen/bindings/GitCommit";
 import type { GitCommitSummary } from "@/gen/bindings/GitCommitSummary";
@@ -79,7 +80,6 @@ export function CommitPage({
   const subject = metadata?.subject ?? ('subject' in commit ? commit.subject : title || commit.id.slice(0,7));
   const body = metadata === null ? "" : bodyOf(metadata);
   const scroller = useRef<HTMLDivElement>(null);
-  const selectedFile = useRef<string | null>(null);
   // Ref cleanup runs before a width-mode registration takes the same port.
   const attachScroller = useCallback((node:HTMLDivElement|null) => {
     scroller.current=node;
@@ -114,10 +114,10 @@ export function CommitPage({
         <span className="min-w-0 flex-1" />
         <span className="flex-none font-mono text-callout text-tertiary">{commit.id.slice(0, 7)}</span>
       </div>}
-      <div
+      <ScrollArea
         ref={attachScroller}
         data-commit-scroll
-        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-in"
+        viewportClassName="min-h-0 min-w-0 flex-1 pb-in" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)"
       >
         <header data-sticky-body data-selectable className="flex flex-col gap-1 px-row py-in">
           <h1 data-commit-title className="text-title-sm text-foreground">
@@ -146,36 +146,8 @@ export function CommitPage({
               <span className="text-git-added">+{sums.added}</span> <span className="text-git-deleted">−{sums.removed}</span></span>
               {jumps && (
                       <div data-commit-file-index>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              data-commit-jump
-                              className="flex min-h-touch items-center gap-xxs rounded-sm px-in text-callout hover:bg-fill"
-                            >
-                              {gui.commit_jump}<IconChevronDown className="size-affordance"/>
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            side="bottom" align="center" sideOffset={8} data-commit-jump-menu className="overflow-hidden"
-                            onCloseAutoFocus={(event) => {
-                              const path = selectedFile.current;
-                              selectedFile.current = null;
-                              if (path === null) return;
-                              event.preventDefault();
-                              jump(path);
-                            }}
-                          >
-                            {shown.files.map((f) => (
-                              <DropdownMenuItem key={f.path} data-commit-jump-item={f.path} onSelect={() => { selectedFile.current = f.path; }}>
-                                <span className={cn("w-[1ch] flex-none font-mono text-caption", markInk(f.status))}>{f.status}</span>
-                                <span className="min-w-0 truncate" title={f.path}>
-                                  {basename(f.path)}
-                                </span>
-                              </DropdownMenuItem>
-                            ))}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <AppMenu aria-label={gui.commit_jump} data-commit-jump icon={<IconChevronDown/>} align="end"
+                          items={shown.files.map(f => ({label:<span data-commit-jump-item={f.path} className="flex min-w-0 items-center gap-in"><span className={cn("w-[1ch] flex-none font-mono text-caption",markInk(f.status))}>{f.status}</span><span className="truncate" title={f.path}>{basename(f.path)}</span></span>,onSelect:() => jump(f.path)}))}/>
                       </div>
               )}
             </div>
@@ -189,7 +161,7 @@ export function CommitPage({
             )}
           </>
         )}
-      </div>
+      </ScrollArea>
       {narrow && presentation === "page" && <HistoryDeck title={commit.id.slice(0, 7)} subtitle={subject} onBack={onBack} commit/>}
     </div>
   );

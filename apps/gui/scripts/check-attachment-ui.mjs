@@ -114,7 +114,7 @@ try{
   const openMachine=async()=>{
     const chip=panel().locator('[data-files-machine-chip="audit-remote"]:visible');
     if(await chip.count())await chip.click();
-    else{await panel().locator('[data-files-machines]:visible').click();await page.locator('[data-files-machines-menu] [data-files-machine="audit-remote"]').click();}
+    else await panel().locator('[data-files-machine="audit-remote"]').click();
     await directory().locator('[data-files-select="notes.md"]').waitFor();
   };
   const previewReady=async()=>{
@@ -200,7 +200,7 @@ try{
     return {bottom,height,rows:box.__xterm.rows,cols:box.__xterm.cols};
   });
   await step('attachment-keyboard-and-size',async()=>{
-    await panel().locator('[data-files-cancel]').click();
+    const done=panel().locator('[data-files-done]');if(await done.isVisible())await done.click();else await page.locator('[data-term-key=attach]:visible').click();
     await sentToKeyboard();
     const attach=page.locator('[data-term-key=attach]:visible');
     const field=page.locator('[data-terminal]:visible .xterm-helper-textarea');
@@ -256,7 +256,7 @@ try{
           }),{top:544,bottom:844,screen:844},'The picker occupies the keyboard band');
         }
         assert.deepEqual(await terminalSize(),size,`Opening with inputmode=${mode} leaves the terminal in place`);
-        if(close==='cancel')await panel().locator('[data-files-cancel]').tap();
+        if(close==='cancel'){const done=panel().locator('[data-files-done]');if(await done.isVisible())await done.tap();else await attach.tap();}
         if(close==='toggle')await attach.tap();
         if(close==='send'){
           const before=staged.length;
@@ -312,16 +312,9 @@ try{
     await panel().locator('input[type=file]:not([webkitdirectory])').setInputFiles([]);
     assert.equal(await panel().locator('[data-files-selected]').count(),0,'empty change entered a selection');
     assert(await panel().locator('[data-files-pick=device]').isVisible());assert(await panel().locator('[data-files-pick=folder]').isVisible());
-    const row=panel().locator('[data-files-machine-row]'),more=row.locator('[data-files-machines]');
-    await row.filter({has:page.locator('[data-files-machine-chip="audit-remote"]')}).waitFor();
-    assert.equal(await row.getAttribute('data-files-source-count'),'1','The remote source remains available beside both native local pickers');
-    const visible=await row.locator('[data-files-machine-chip]:visible').evaluateAll(nodes=>nodes.map(node=>node.dataset.filesMachineChip));
-    const hidden=Number(await more.getAttribute('data-files-machine-count'));
-    assert.equal(visible.length+hidden,1,'Visible chips and overflowing choices account for every remote source');
-    let overflow=[];
-    if(hidden){await more.click();overflow=await page.locator('[data-files-machines-menu] [data-files-machine]').evaluateAll(nodes=>nodes.map(node=>node.dataset.filesMachine));assert.equal(overflow.length,hidden);await page.keyboard.press('Escape');}
-    else assert.equal(await more.isVisible(),false,'More is hidden when every machine fits');
-    assert.deepEqual([...visible,...overflow],['audit-remote'],'The original remote source remains discoverable without duplicating this device');
+    const sources=panel().locator('[data-files-machine]');
+    await sources.filter({hasText:'远端 A'}).waitFor();
+    assert.deepEqual(await sources.evaluateAll(nodes=>nodes.map(node=>node.dataset.filesMachine)),['audit-remote'],'The original remote source remains discoverable without duplicating this device');
     note('empty-system-change',{sources:2,localPickers:true,remoteSources:1});
   });
   assert.deepEqual(pickerResizes,[],'Choosing sources, opening files and changing keyboard focus never resizes the real PTY');

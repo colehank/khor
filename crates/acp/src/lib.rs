@@ -78,6 +78,7 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo, ErrorCode};
 use tokio::sync::oneshot;
+mod configuration;
 mod event_store;
 use event_store::EventFence;
 pub use event_store::{EventPrefix, EventReceiver};
@@ -91,6 +92,8 @@ pub use interaction::validate_elicitation;
 pub use management::{manage, manage_on, Management};
 pub mod session_catalog;
 pub use session_catalog::{session_catalog, CatalogCapabilities, CatalogSession, SessionCatalog};
+pub mod session_read;
+pub use session_read::{read_session, ReadCapabilities, ReadSession, Reader};
 
 /// What the handshake said about the agent on the other end.
 ///
@@ -487,31 +490,7 @@ impl Handle {
         images: &[(String, String)],
         files: &[(String, String)],
     ) -> Result<StopReason, String> {
-        let mut blocks = vec![ContentBlock::Text(TextContent::new(text.to_owned()))];
-        for (mime, data) in images {
-            blocks.push(ContentBlock::Image(ImageContent::new(
-                data.clone(),
-                mime.clone(),
-            )));
-        }
-        // `(name, text)` as an embedded resource, which is what the
-        // protocol calls a file riding along with the question rather
-        // than a path the agent is told to go and read.
-        //
-        // **The difference is not cosmetic on this product.** khor is a
-        // mesh: the face holding the file may be a phone, and a path
-        // means nothing to an agent on another machine. Carrying the
-        // contents is the only version of "here, look at this" that
-        // works across the net khor exists to be.
-        for (name, body) in files {
-            blocks.push(ContentBlock::Resource(EmbeddedResource::new(
-                EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
-                    body.clone(),
-                    format!("file://{name}"),
-                )),
-            )));
-        }
-        let request = PromptRequest::new(self.session.clone(), blocks);
+        let request = PromptRequest::new(self.session.clone(), prompt_blocks(text, images, files));
         let response = self
             .conn
             .send_request(request)
@@ -539,6 +518,47 @@ impl Handle {
     /// nothing ([`Facts`]).
     pub fn facts(&self) -> &Facts {
         &self.facts
+    }
+
+    /// The extension's safe idle fallback is versioned separately from its
+    /// support flag. Unknown implementations keep ordinary queued delivery.
+    pub fn can_steer(&self) -> bool {
+        steering_support(&self.facts.protocol)
+    }
+
+    /// Add input to the current turn without creating an unowned detached turn.
+    /// Only an explicit `injected` receipt consumes input; idle input stays
+    /// with the host's normal prompt lifecycle.
+    pub async fn steer_with(
+        &self,
+        text: &str,
+        images: &[(String, String)],
+        files: &[(String, String)],
+    ) -> Result<bool, String> {
+        if !self.can_steer() {
+            return Err("The agent does not advertise safe steering".into());
+        }
+        let request = serde_json::json!({"sessionId":self.session,"prompt":prompt_blocks(text,images,files),"_meta":{"steering":{"idleBehavior":"promptRequired"}}});
+        let response = self
+            .close
+            .while_open(async {
+                self.conn
+                    .send_request(
+                        agent_client_protocol::UntypedMessage::new("_session/steering", request)
+                            .map_err(|e| e.to_string())?,
+                    )
+                    .block_task()
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+            .await?;
+        match response.get("outcome").and_then(serde_json::Value::as_str) {
+            Some("injected") => Ok(true),
+            Some("promptRequired") if response["reason"] == "noRunningTurn" => Ok(false),
+            _ => Err(
+                "Steering delivery is unconfirmed; input will not be retried automatically".into(),
+            ),
+        }
     }
 
     /// What the agent said this session can be set to, when it opened
@@ -594,6 +614,68 @@ impl Handle {
             .await
             .map(|r| r.config_options)
             .map_err(|e| e.to_string())
+    }
+}
+
+fn prompt_blocks(
+    text: &str,
+    images: &[(String, String)],
+    files: &[(String, String)],
+) -> Vec<ContentBlock> {
+    let mut blocks = vec![ContentBlock::Text(TextContent::new(text.to_owned()))];
+    for (mime, data) in images {
+        blocks.push(ContentBlock::Image(ImageContent::new(
+            data.clone(),
+            mime.clone(),
+        )));
+    }
+    // `(name, text)` as an embedded resource, which is what the
+    // protocol calls a file riding along with the question rather
+    // than a path the agent is told to go and read.
+    //
+    // **The difference is not cosmetic on this product.** khor is a
+    // mesh: the face holding the file may be a phone, and a path
+    // means nothing to an agent on another machine. Carrying the
+    // contents is the only version of "here, look at this" that
+    // works across the net khor exists to be.
+    for (name, body) in files {
+        blocks.push(ContentBlock::Resource(EmbeddedResource::new(
+            EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
+                body.clone(),
+                format!("file://{name}"),
+            )),
+        )));
+    }
+    blocks
+}
+
+/// The extension's support bit predates its host-owned idle fallback. Only
+/// documented compatible adapter versions may promise the latter. This is
+/// transport compatibility, never a model/permission choice in the GUI.
+fn steering_support(protocol: &serde_json::Value) -> bool {
+    if protocol["_meta"]["steering"]["supported"] != true {
+        return false;
+    }
+    let name = protocol["agentInfo"]["name"]
+        .as_str()
+        .unwrap_or("")
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    let version = protocol["agentInfo"]["version"].as_str().unwrap_or("");
+    let Some(parts) = version
+        .split('.')
+        .map(str::parse::<u64>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .filter(|v| v.len() == 3)
+    else {
+        return false;
+    };
+    match name {
+        "codex-acp" => parts[0] == 2 && parts[1] >= 13,
+        "claude-agent-acp" => parts[0] == 0 && parts[1] >= 115,
+        _ => false,
     }
 }
 
@@ -1144,7 +1226,7 @@ async fn open_one(
     if hello.protocol_version != ProtocolVersion::V1 {
         return Err(Refusal::Version(hello.protocol_version.to_string()));
     }
-    let protocol = serde_json::json!({"capabilities":hello_value["agentCapabilities"],"authMethods":hello.auth_methods,"agentInfo":hello.agent_info});
+    let protocol = serde_json::json!({"protocolVersion":1,"capabilities":hello_value["agentCapabilities"],"authMethods":hello.auth_methods,"agentInfo":hello.agent_info,"_meta":hello_value["_meta"]});
     let caps = &hello.agent_capabilities;
     initialization.initialized(RecoveryCapabilities {
         load: caps.load_session,
@@ -1210,7 +1292,8 @@ async fn open_one(
         )
         .await?;
         let opened: agent_client_protocol::schema::v1::NewSessionResponse =
-            serde_json::from_value(fork).map_err(|error| Refusal::Wont(error.to_string()))?;
+            serde_json::from_value(fork.clone())
+                .map_err(|error| Refusal::Wont(error.to_string()))?;
         if opened.session_id.to_string() == *source || opened.session_id.0.is_empty() {
             return Err(Refusal::Wont(
                 "The agent returned the original identity for a branch".into(),
@@ -1219,11 +1302,7 @@ async fn open_one(
         return Ok((
             opened.session_id,
             facts,
-            Settings {
-                model: model_in(opened.meta.as_ref()),
-                modes: opened.modes,
-                options: opened.config_options.unwrap_or_default(),
-            },
+            Settings::from_response(&fork)?,
             OpenedBy::New,
         ));
     }
@@ -1241,19 +1320,17 @@ async fn open_one(
                 let mut request = ResumeSessionRequest::new(sid.clone(), cwd.clone());
                 request.mcp_servers = environment.mcp_servers;
                 request.additional_directories = environment.additional_directories;
-                let loaded = connection
-                    .send_request(request)
-                    .block_task()
-                    .await
-                    .map_err(refusal)?;
+                let response = session_catalog::raw_request(
+                    connection,
+                    "session/resume",
+                    serde_json::to_value(request)
+                        .map_err(|error| Refusal::Wont(error.to_string()))?,
+                )
+                .await?;
                 return Ok((
                     sid,
                     Facts { ..facts },
-                    Settings {
-                        model: model_in(loaded.meta.as_ref()),
-                        modes: loaded.modes,
-                        options: loaded.config_options.unwrap_or_default(),
-                    },
+                    Settings::from_response(&response)?,
                     OpenedBy::Resume,
                 ));
             }
@@ -1265,37 +1342,30 @@ async fn open_one(
             let mut request = LoadSessionRequest::new(sid.clone(), cwd);
             request.mcp_servers = environment.mcp_servers;
             request.additional_directories = environment.additional_directories;
-            let loaded = connection
-                .send_request(request)
-                .block_task()
-                .await
-                .map_err(refusal)?;
-            (
-                sid,
-                Settings {
-                    model: model_in(loaded.meta.as_ref()),
-                    modes: loaded.modes,
-                    options: loaded.config_options.unwrap_or_default(),
-                },
-                OpenedBy::Load,
+            let response = session_catalog::raw_request(
+                connection,
+                "session/load",
+                serde_json::to_value(request).map_err(|error| Refusal::Wont(error.to_string()))?,
             )
+            .await?;
+            (sid, Settings::from_response(&response)?, OpenedBy::Load)
         }
         None => {
             let mut request = NewSessionRequest::new(cwd);
             request.mcp_servers = environment.mcp_servers;
             request.additional_directories = environment.additional_directories;
-            let opened = connection
-                .send_request(request)
-                .block_task()
-                .await
-                .map_err(refusal)?;
+            let response = session_catalog::raw_request(
+                connection,
+                "session/new",
+                serde_json::to_value(request).map_err(|error| Refusal::Wont(error.to_string()))?,
+            )
+            .await?;
+            let opened: agent_client_protocol::schema::v1::NewSessionResponse =
+                serde_json::from_value(response.clone())
+                    .map_err(|error| Refusal::Wont(error.to_string()))?;
             (
                 opened.session_id,
-                Settings {
-                    model: model_in(opened.meta.as_ref()),
-                    modes: opened.modes,
-                    options: opened.config_options.unwrap_or_default(),
-                },
+                Settings::from_response(&response)?,
                 OpenedBy::New,
             )
         }

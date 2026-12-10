@@ -1,3 +1,6 @@
+import {ScrollArea} from '@/components/ScrollArea';
+import {Glass as LiquidGlass} from 'glisse';
+import {ContentSheetSurface} from '@/components/ContentSheetSurface';
 import { readCommitAddress } from '@/lib/content-commit';
 import type { GitCommitSummary } from '@/gen/bindings/GitCommitSummary';
 /** The mobile session's current content owns one bottom deck. The
@@ -17,7 +20,7 @@ import { IconBack, IconClose, IconPlus, IconSearch } from '@/components/icons';
 import {ContentSearch} from '@/components/ContentSearch';
 import {ContentDeck,ContentPill} from '@/components/ContentDeck';
 export {ContentSearch} from '@/components/ContentSearch';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { AppMenu } from '@/components/ui/dropdown-menu';
 import { ContentPathField } from '@/views/ContentPathField';
 import { gui } from '@/gen/catalog';
 import type { ContentNavigation, ContentScene, ContentSource } from '@/hooks/use-content-navigation';
@@ -63,11 +66,11 @@ export function ContentDocumentBand({session,face,content,navigation,title,onTit
   });
   return <DeckBand faces={faces} active={active||''} onFocus={key=>{const tab=targets.get(key);if(tab){navigation.select(tab);quiet(content.focus(tab.id));}}} onTitle={onTitle} onNew={()=>navigation.add(session)} onOverview={()=>navigation.overview(session)} renderFace={(item,role)=>item.mark?.key==='new-tab'?<span className="content-new-identity"><span className="content-owner-face"><TabAvatar f={{...item,face:null,mark:newTabKind()}} bare="size-tab-face" seat="tab"/></span><span className="content-new-title">{gui.content_new}</span></span>:<ContentOwnerIdentity face={face} title={role==='cur'?title:item.label}/>}/>;
 }
-export function MobileContentDeck({session,navigation,onClose,children,editing=false,onEditEnd,leading,actions}: DeckOwner & {session:string;children:ReactNode;editing?:boolean;onEditEnd?:()=>void;leading?:ReactNode;actions?:ReactNode}) {
+export function MobileContentDeck({session,navigation,onClose,children,editing=false,onEditEnd,leading,actions,bare=false}: DeckOwner & {session:string;children:ReactNode;editing?:boolean;onEditEnd?:()=>void;leading?:ReactNode;actions?:ReactNode;bare?:boolean}) {
   return <ContentDeck data-content-editing={editing||undefined}>
     {!editing&&leading}
-    <ContentPill>{children}</ContentPill>
-    {editing?<GlassCircle data-content-edit-end aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={onEditEnd}><IconClose/></GlassCircle>:<>{actions}{navigation.get(session).scene==='overview'&&<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</>}
+    <ContentPill bare={bare}>{children}</ContentPill>
+    {editing?<GlassCircle data-content-edit-end data-sheet-hold aria-label={gui.edit_done} onMouseDown={e=>e.preventDefault()} onClick={onEditEnd}><IconClose/></GlassCircle>:<>{actions}{navigation.get(session).scene==='overview'&&<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</>}
   </ContentDeck>;
 }
 function ContentFileIdentity({session,face,content,navigation,title,devices,tab}: DeckOwner & {session:string;title:string;devices:DeviceRow[];tab:ContentTab}) {
@@ -96,7 +99,9 @@ export function ContentPicker({row,devices,navigation,onOpen,onWorkspaceFile,onO
  const [history,setHistory]=useState(false),[historyQuery,setHistoryQuery]=useState('');
  useEffect(()=>{setHistory(false);setHistoryQuery('');},[device?.id,root]);
  const [searching,setSearching]=useState(false),[make,setMake]=useState<{kind:'file'|'dir';at:number}>(),[error,setError]=useState<string|null>(null);
- const pending=useRef<'file'|'dir'|null>(null);
+ const [readOnly,setReadOnly]=useState(false),browseOwner=useRef({navigation,session});browseOwner.current={navigation,session};
+ useEffect(()=>{setReadOnly(false);},[device?.id,root]);
+ useEffect(()=>{if(readOnly){setSearching(false);setMake(undefined);setHistoryQuery('');browseOwner.current.navigation.update(browseOwner.current.session,{query:''});}},[readOnly]);
  const [listSeat,setListSeat]=useState<HTMLDivElement|null>(null);
  const places=usePlaces(PAGES);
  const edit=(editing:boolean)=>navigation.edit(fieldKey,{editing});
@@ -108,23 +113,22 @@ export function ContentPicker({row,devices,navigation,onOpen,onWorkspaceFile,onO
  const stopSearch=()=>{(document.activeElement as HTMLElement|null)?.blur();setSearching(false);setQuery('');};
  const returnWorkspace=()=>{stopSearch();endEdit();navigation.update(session,{scope:null,source:'workspace',query:''});};
  const scope=<ContentScope value={state.source} onChange={source} inPill={!desktop} segmented={desktop}/>;
- const newAction=<DropdownMenu><DropdownMenuTrigger asChild><GlassItem data-content-directory-new aria-label={gui.new_item}><IconPlus/></GlassItem></DropdownMenuTrigger><DropdownMenuContent side={desktop?'bottom':'top'} align="end" onCloseAutoFocus={e=>{const kind=pending.current;if(!kind)return;e.preventDefault();pending.current=null;setQuery('');setSearching(false);setHistory(false);setMake({kind,at:Date.now()});}}><DropdownMenuItem onSelect={()=>{pending.current='file';}}>{gui.file_new}</DropdownMenuItem><DropdownMenuItem onSelect={()=>{pending.current='dir';}}>{gui.dir_new}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>;
- const directoryActions=state.source==='workspace'&&<GlassCapsule role="group" aria-label={gui.content_workspace_actions}><GlassItem data-content-directory-search aria-label={searching?gui.search_clear:gui.tree_search} onClick={()=>{if(searching)stopSearch();else{edit(false);setSearching(true);}}}>{searching?<IconClose/>:<IconSearch/>}</GlassItem>{newAction}</GlassCapsule>;
+ const newAction=<AppMenu data-content-directory-new aria-label={gui.new_item} icon={<IconPlus/>} align="end" items={(['file','dir'] as const).map(kind=>({label:kind==='file'?gui.file_new:gui.dir_new,onSelect:()=>{setQuery('');setSearching(false);setHistory(false);setMake({kind,at:Date.now()});}}))}/>;
+ const directoryActions=state.source==='workspace'&&(!readOnly||history)&&<GlassCapsule role="group" aria-label={gui.content_workspace_actions}><GlassItem data-content-directory-search aria-label={searching?gui.search_clear:gui.tree_search} onClick={()=>{if(searching)stopSearch();else{edit(false);setSearching(true);}}}>{searching?<IconClose/>:<IconSearch/>}</GlassItem>{!readOnly&&newAction}</GlassCapsule>;
  const address=exit&&<PageField suggestAddresses={false} tab={fieldKey} machine={exit} devices={devices} at={state.address} onDraft={address=>navigation.update(session,{address})} first={home?.id} machinePrompt={field.exitPrompt} steps={false} autoFocus={!desktop&&editing} inPill listSeat={desktop?undefined:listSeat} onLeave={()=>edit(false)} onEditingChange={edit} onMachine={d=>{navigation.update(session,{exit:d.id});if(field.exitPrompt!==undefined)open(d,navigation.get(session).address,'page');}} onGo={(url,d)=>{navigation.update(session,{exit:d.id,address:url});open(d,url,'page');}}/>;
  const location=state.source==='browser'?address:editDevice&&<ContentPathField key={editDevice.id+root} device={editDevice} devices={devices} path={device?root:''} mobile={!desktop} onDirectory={directory} onFile={(d,path)=>open(d,path,'file')} onLeave={endEdit}/>;
  const search=<div data-content-directory-search-field><ContentSearch label={history?gui.git_history_search_page:gui.tree_search} value={history?historyQuery:state.query} onChange={setQuery} onEditing={()=>{}} onDismiss={stopSearch}/></div>;
  const fieldBody=searching?search:location;
- const close=()=>{stopSearch();if(!navigation.closePicker(session))onClose();};
  const revisit=(id:string,url:string)=>{const d=devices.find(d=>d.id===id);if(d)open(d,url,'page');else{navigation.update(session,{source:'browser',address:url});navigation.edit(fieldKey,{editing:true,exitPrompt:(field.exitPrompt??0)+1});}};
  const forget=async(id:string,path:string)=>{try{await forgetRecentByDevice('page',id,path);places.reload();}catch(e){setError(said(e));}};
  return <div className="mobile-content-picker" data-desktop-picker={desktop||undefined}>
-   {desktop&&<ContentToolbar kind="picker" onBack={canReturnWorkspace?returnWorkspace:undefined} source={state.source} onSource={source} actions={directoryActions} pinned={content.allTabs.find(t=>content.handle(t)===state.key)?.pinned} onClose={close}>{state.source==='workspace'&&!editing&&!searching?<button data-content-location-edit className="content-location-rest" onClick={()=>edit(true)}><span className="content-location-face">{device&&<TabAvatar f={{id:device.id,label:device.shown,path:root,face:device.face}} bare="size-tab-face" seat="tab"/>}</span><span>{root||'~/'}</span></button>:fieldBody}</ContentToolbar>}
+   {desktop&&<ContentToolbar bareLocation={searching} kind="picker" onBack={canReturnWorkspace?returnWorkspace:undefined} source={state.source} onSource={source} actions={directoryActions}>{state.source==='workspace'&&!editing&&!searching?<button data-content-location-edit className="content-location-rest" onClick={()=>edit(true)}><span className="content-location-face">{device&&<TabAvatar f={{id:device.id,label:device.shown,path:root,face:device.face}} bare="size-tab-face" seat="tab"/>}</span><span>{root||'~/'}</span></button>:fieldBody}</ContentToolbar>}
    {!desktop&&canReturnWorkspace&&<div className="flex shrink-0 px-row py-in"><GlassCircle data-content-workspace-return aria-label={gui.back} tip={sessionCwdOnScreen(row)||undefined} onClick={returnWorkspace}><IconBack/></GlassCircle></div>}
    {error&&<p role="alert" className="session-content-error">{error}</p>}
-   <div className="mobile-content-workspace" hidden={state.source!=='workspace'}>{device?<SideWorkspace active={active&&state.source==='workspace'} hideFind key={device.id+' '+root} machine={device.name} here={device.me} root={root||'~'} historyView={history} onHistoryView={setHistory} query={history?historyQuery:state.query} onQuery={setQuery} makeRequest={make} onContentMoved={(from,to)=>onFilesMoved?.(device,from,to)} onContentGone={path=>onFilesGone?.(device,path)} onOpenCommit={commit=>onOpenCommit(device,root||'~',commit)} onOpenContent={(path,line)=>onWorkspaceFile(device,path,line)}/>:<div className="session-content-unknown">{gui.content_machine_gone}</div>}</div>
-   <div className="mobile-content-browser" hidden={state.source!=='browser'}><div className="mobile-content-places"><NewTabPage kind={PAGES} places={places} devices={devices} narrow onOpen={revisit} onForget={p=>void forget(p.device,p.place)}/></div></div>
+   <div className="mobile-content-workspace" hidden={state.source!=='workspace'}>{device?<SideWorkspace active={active&&state.source==='workspace'} hideFind key={device.id+' '+root} machine={device.name} here={device.me} root={root||'~'} historyView={history} onHistoryView={setHistory} onReadOnlyChange={setReadOnly} query={history?historyQuery:state.query} onQuery={setQuery} makeRequest={make} onContentMoved={(from,to)=>onFilesMoved?.(device,from,to)} onContentGone={path=>onFilesGone?.(device,path)} onOpenCommit={commit=>onOpenCommit(device,root||'~',commit)} onOpenContent={(path,line)=>onWorkspaceFile(device,path,line)}/>:<div className="session-content-unknown">{gui.content_machine_gone}</div>}</div>
+   <div className="mobile-content-browser" hidden={state.source!=='browser'}><NewTabPage kind={PAGES} places={places} devices={devices} narrow onOpen={revisit} onForget={p=>void forget(p.device,p.place)}/></div>
    {!desktop&&<div ref={setListSeat} className="mobile-content-page-list"/>}
-   {!desktop&&<MobileContentDeck session={session} face={face} content={content} navigation={navigation} onClose={onClose} editing={editing} onEditEnd={endEdit} leading={searching?<GlassCircle aria-label={gui.back} onClick={stopSearch}><IconBack/></GlassCircle>:<div className="glass content-source-capsule">{scope}</div>} actions={searching?undefined:directoryActions}>{editing||searching?fieldBody:<div className="mobile-file-identity"><ContentDocumentBand session={session} face={face} content={content} navigation={navigation} title={gui.content_new} onTitle={()=>edit(true)}/></div>}</MobileContentDeck>}
+   {!desktop&&<MobileContentDeck bare={searching} session={session} face={face} content={content} navigation={navigation} onClose={onClose} editing={editing} onEditEnd={endEdit} leading={searching?<GlassCircle aria-label={gui.back} onClick={stopSearch}><IconBack/></GlassCircle>:<LiquidGlass data-khor-glisse className="content-source-capsule">{scope}</LiquidGlass>} actions={searching?undefined:directoryActions}>{editing||searching?fieldBody:<div className="mobile-file-identity"><ContentDocumentBand session={session} face={face} content={content} navigation={navigation} title={gui.content_new} onTitle={()=>edit(true)}/></div>}</MobileContentDeck>}
  </div>;
 }
 
@@ -150,17 +154,17 @@ export function ContentOverview({session,row,devices,content,navigation,onPick,f
   const tabs=entries.map(entry=>entry.tab),tabFaces=entries.map(entry=>entry.face);
   const current=content.allTabs.find(t=>t.session===session&&content.handle(t)===(state.recent||state.key));
   return <div className="mobile-content-overview">
-    <div className="mobile-content-overview-list">
+    <ScrollArea className="mobile-content-overview-list" viewportClassName="px-row">
       {!tabs.length&&<p className="mobile-content-empty">{q?gui.content_no_match:gui.content_empty}</p>}
       <TabSheetRows faces={tabFaces} active={current?.id||''} onFocus={id=>{const tab=tabs.find(t=>t.id===id);if(tab)onPick(tab);}} onClose={id=>quiet(content.close(id))} canClose={f=>!tabs.find(t=>t.id===f.id)?.pinned} rowData={f=>({'data-content-overview-tab':f.id})} onNew={()=>navigation.add(session)} newLabel={gui.content_new}/>
-    </div>
-    <MobileContentDeck session={session} face={face} content={content} navigation={navigation} onClose={onClose} editing={searching} onEditEnd={()=>{(document.activeElement as HTMLElement|null)?.blur();setSearching(false);}}>{searching?<ContentSearch label={gui.content_tabs_search} value={state.filter} onChange={filter=>navigation.update(session,{filter})} onEditing={setSearching}/>:<button data-content-overview-search className="content-search-prompt" onClick={()=>setSearching(true)}><IconSearch/>{state.filter||gui.content_tabs_search}</button>}</MobileContentDeck>
+    </ScrollArea>
+    <MobileContentDeck bare={searching} session={session} face={face} content={content} navigation={navigation} onClose={onClose} editing={searching} onEditEnd={()=>{(document.activeElement as HTMLElement|null)?.blur();setSearching(false);}}>{searching?<ContentSearch label={gui.content_tabs_search} value={state.filter} onChange={filter=>navigation.update(session,{filter})} onEditing={setSearching}/>:<button data-content-overview-search className="content-search-prompt" onClick={()=>setSearching(true)}><IconSearch/>{state.filter||gui.content_tabs_search}</button>}</MobileContentDeck>
   </div>;
 }
 export function ContentSessionOverview({faces,active,onFocus,onCloseSession,onNew,onClose,query,onQuery}: {faces:TabFace[];active:string;onFocus:(id:string)=>void;onCloseSession:(id:string)=>void;onNew:()=>void;onClose:()=>void;query:string;onQuery:(q:string)=>void}) {
   const [editing,setEditing]=useState(false);
   const q=query.trim().toLocaleLowerCase(),shown=faces.filter(f=>(f.title||f.label).toLocaleLowerCase().includes(q));
-  return <div className="mobile-content-overview"><div className="mobile-content-overview-list"><TabSheetRows faces={shown} active={active} onFocus={onFocus} onClose={onCloseSession} onNew={onNew} newLabel={gui.new_session}/>{!shown.length&&<p className="mobile-content-empty">{gui.content_no_match}</p>}</div><div data-content-deck className="mobile-content-deck" data-content-editing={editing||undefined}><div className="glass mobile-content-pill">{editing?<ContentSearch label={gui.search_sessions} value={query} onChange={onQuery} onEditing={setEditing}/>:<button data-session-overview-search className="content-search-prompt" onClick={()=>setEditing(true)}><IconSearch/>{query||gui.search_sessions}</button>}</div>{editing?<GlassCircle aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>:<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</div></div>;
+  return <div className="mobile-content-overview"><ScrollArea className="mobile-content-overview-list" viewportClassName="px-row"><TabSheetRows faces={shown} active={active} onFocus={onFocus} onClose={onCloseSession} onNew={onNew} newLabel={gui.new_session}/>{!shown.length&&<p className="mobile-content-empty">{gui.content_no_match}</p>}</ScrollArea><ContentDeck data-content-editing={editing||undefined}><ContentPill bare={editing}>{editing?<ContentSearch label={gui.search_sessions} value={query} onChange={onQuery} onEditing={setEditing}/>:<button data-session-overview-search className="content-search-prompt" onClick={()=>setEditing(true)}><IconSearch/>{query||gui.search_sessions}</button>}</ContentPill>{editing?<GlassCircle aria-label={gui.edit_done} onPointerDown={e=>e.preventDefault()} onClick={()=>{(document.activeElement as HTMLElement|null)?.blur();setEditing(false);}}><IconClose/></GlassCircle>:<GlassCircle aria-label={gui.side_hide} onClick={onClose}><IconClose/></GlassCircle>}</ContentDeck></div>;
 }
 /** In-place sheet shared by content and session overviews. Its deck is
  * inside the current page; the retained terminal never changes geometry. */
@@ -182,7 +186,11 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     return()=>{el.removeEventListener('focusin',expand);el.removeEventListener('click',expand);};
   },[el]);
   useEffect(()=>{
-    const modal=()=>[...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
+    const modal=()=>[...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(n=>
+      // SDK optical preparation can retain inert/aria-hidden menu copies;
+      // closed native dialogs also stay mounted. Neither owns Escape.
+      !n.closest('[inert],[aria-hidden="true"],[data-state="closed"]')&&
+      !(n instanceof HTMLDialogElement&&!n.open)&&n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
     const escape=(e:KeyboardEvent)=>{
       if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||modal())return;
       e.preventDefault();onClose();
@@ -198,5 +206,5 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('keydown',terminalEscape,true);document.removeEventListener('keydown',escape);};
   },[onClose]);
-  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><div ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</div></div>;
+  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><ContentSheetSurface ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</ContentSheetSurface></div>;
 }

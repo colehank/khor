@@ -32,7 +32,7 @@ import {MyKhorPage} from '../src/views/more/MyKhorPage.tsx';
 import {MachineCard} from '../src/views/MachineCard.tsx';
 import {TooltipProvider} from '../src/components/ui/tooltip.tsx';
 import {NARROW_QUERY} from '../src/hooks/use-narrow.ts';
-import '../src/styles/tokens.css'; import '../src/styles/app.css';
+import '../src/styles/tokens.css'; import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
 const rows=${JSON.stringify(devices)}; const no=()=>{}; const root=createRoot(document.getElementById('root'));
 const posture=()=>{document.documentElement.toggleAttribute('data-narrow',matchMedia(NARROW_QUERY).matches); document.documentElement.toggleAttribute('data-coarse',matchMedia('(pointer:coarse)').matches);}; posture(); addEventListener('resize',posture);
 window.showMap=()=>flushSync(()=>root.render(<TooltipProvider><MyKhorPage key='map' devices={rows} rows={[]} onClose={no} onOpenMachine={no} onNewSession={no} onOpenWorkspaces={no} onOpenBlocked={no} onPin={async()=>{}} onForget={async()=>{}} onAdd={no} onOpenRelays={no} onChanged={no} onReset={no}/></TooltipProvider>));

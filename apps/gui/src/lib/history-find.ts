@@ -1,4 +1,5 @@
 import { speaking } from '@/gen/catalog';
+import { MessageTooLarge, readHistoryMessage } from './history-message';
 import type { HistoryFindAction, HistoryActionAnswer } from './history-find-action';
 import type { historySource } from './history-source';
 import type { FindHit, FindQuery, FindWorkerInput, FindWorkerOutput } from './history-find-model';
@@ -128,6 +129,19 @@ export function historyFind(source: Source, query: FindQuery, changed: (state: H
       if (closed || state.busy || state.error || state.reset || !state.hits.includes(hit))
         return Promise.reject(new Error('history search result is no longer active'));
       state = { ...state, busy: true }; publish();
+      // A selected logical body may be larger than a Worker response. Copy it
+      // through the same bounded source reads as the visible conversation.
+      if (kind === 'copy' && hit.message) {
+        const controller = new AbortController();
+        pending = controller;
+        return readHistoryMessage(source, hit.message, controller.signal)
+          .then(text => ({text, from:0, complete:true}))
+          .catch(error => { throw error instanceof MessageTooLarge ? new Error('too_large') : error; })
+          .finally(() => {
+            if (pending === controller) pending = null;
+            if (!closed) { state = {...state, busy:false}; publish(); }
+          });
+      }
       const id = ++actionId;
       const promise = new Promise<HistoryActionAnswer>((resolve, reject) => { action = { id, resolve, reject }; });
       post({ kind: 'action', id, action: kind, hit });

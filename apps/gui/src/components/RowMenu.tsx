@@ -1,13 +1,7 @@
-import { Fragment, useRef, useState, type ReactNode } from "react";
-
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+import {cloneElement,isValidElement,useState,type ReactNode} from 'react';
+import {AppContextMenu} from '@/components/ui/context-menu';
+import type {ActionMenuEntry} from '@/components/ui/action-menu';
+import {gui} from '@/gen/catalog';
 import { cn } from "@/lib/utils";
 
 /**
@@ -92,115 +86,24 @@ function ordered(items: RowAction[]): RowAction[] {
  * something focus can reach and a keyboard's Menu key can fire
  * `contextmenu` on.
  */
-export function RowMenu({ items, children }: { items: RowAction[]; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  // Which action has shown its sentence and is waiting for the second
-  // press. **Cleared when the menu closes**: an arming is about this
-  // opening of this menu, and a confirm still armed the next time round
-  // would turn one press into the destructive one.
-  const [armed, setArmed] = useState<string | null>(null);
-  /** Whether this closing follows an action that ran. **A ref, read
-      once at close**: Radix hands focus back to the trigger when the
-      menu closes, and after an action that opened something else —
-      a takeover that turns the row into a live conversation — that
-      restore raced the new pane's own focusing of its box and won
-      about one time in three (smoke 25f, diagnosed 2026-09-18:
-      `focus is on BUTTON[data-row-open]`). A dismissal (Esc, a press
-      outside) still gives focus back: nothing else asked for it. */
-  const ran = useRef(false);
-  const change = (next: boolean) => {
-    setOpen(next);
-    if (!next) setArmed(null);
-  };
-  const press = (a: RowAction) => {
-    if (a.confirm && armed !== a.key) {
-      setArmed(a.key);
-      return;
-    }
-    Promise.resolve()
-      .then(a.run)
-      .then(
-        () => {
-          ran.current = true;
-          change(false);
-        },
-        // Stays open, and goes back to un-armed: the sentence has been
-        // read and answered, and what is worth saying now is whatever
-        // the caller put in `note`.
-        () => setArmed(null),
-      );
-  };
-  return (
-    <ContextMenu open={open} onOpenChange={change}>
-      {/* `data-row-menu-trigger` lands on the caller's element (asChild):
-          the anchor a gate right-clicks when it compares one sidebar's
-          menu with another's (docs/SHELL.md 第二轮). */}
-      <ContextMenuTrigger asChild data-row-menu-trigger="">
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        data-row-menu
-        onCloseAutoFocus={(e) => {
-          if (!ran.current) return;
-          ran.current = false;
-          e.preventDefault();
-        }}
-      >
-        {ordered(items).map((a, i, all) => (
-          <Fragment key={a.key}>
-            {/* **The destructive group is last, behind one line**
-                (components/Menu, Apple HIG): a hand running down the
-                menu reaches everything else first, and the one item
-                that cannot be taken back is not between two that can. */}
-            {a.destructive && i > 0 && !all[i - 1].destructive && <ContextMenuSeparator />}
-            {a.confirm && armed === a.key && (
-              <ContextMenuLabel data-menu-confirm={a.key} className="text-muted-foreground">
-                {a.confirm}
-              </ContextMenuLabel>
-            )}
-            <ContextMenuItem
-              data-menu-item={a.key}
-              data-destructive={a.destructive === true}
-              data-armed={armed === a.key}
-              // The finger floor (tokens.css `--touch`), on the item
-              // rather than on some box inside it, so what lights up
-              // under the pointer is what is pressable — the same rule
-              // the buttons this menu replaces were wearing.
-              //
-              // **`focus:` has to be said twice for the failure colour**,
-              // and this is not belt-and-braces: an item that was just
-              // pressed is the focused item, and the stock
-              // `focus:text-accent-foreground` is a pseudo-class — it
-              // outranks a plain utility no matter which is written
-              // last. Measured before this line existed: the word had
-              // become 钉不上 and the colour was still the ordinary one.
-              className={cn(
-                "min-h-touch",
-                // 删除 in `destructive` ink, not on its ground
-                // (components/Menu); the highlight still turns it white.
-                a.destructive && !a.failed && "text-destructive focus:text-destructive data-[highlighted]:text-destructive",
-                a.failed && "text-state-failed focus:text-state-failed data-[highlighted]:text-state-failed",
-              )}
-              onSelect={(e) => {
-                // Radix closes on select; every path through `press`
-                // decides for itself whether closing is the truth.
-                e.preventDefault();
-                press(a);
-              }}
-            >
-              {a.label}
-            </ContextMenuItem>
-            {a.note && (
-              // `text-destructive`, the same clothes the detail pane's
-              // close refusal wears — one fact, one colour, wherever it
-              // is printed.
-              <ContextMenuLabel data-menu-note={a.key} className="text-destructive">
-                {a.note}
-              </ContextMenuLabel>
-            )}
-          </Fragment>
-        ))}
-      </ContextMenuContent>
-    </ContextMenu>
-  );
+export function RowMenu({items,children}:{items:RowAction[];children:ReactNode}){
+  const [armed,setArmed]=useState<string|null>(null);
+  const entries=ordered(items).flatMap((action,index,all):ActionMenuEntry[]=>[
+    ...(action.destructive&&index>0&&!all[index-1].destructive?['separator' as const]:[]),
+    ...(action.confirm&&armed===action.key?[{label:action.confirm,note:true,mark:{'data-menu-confirm':action.key}}]:[]),
+    {label:action.label,destructive:action.destructive,keepOpen:true,closeOnResolve:true,
+      // The SDK owns destructive presence through the prop above. A custom
+      // data-destructive="false" still matches its destructive CSS selector.
+      mark:{'data-menu-item':action.key,'data-armed':armed===action.key},
+      className:cn('min-h-touch',action.failed&&'text-state-failed'),
+      onSelect:()=>{
+        if(action.confirm&&armed!==action.key){setArmed(action.key);return;}
+        return Promise.resolve().then(action.run).catch(error=>{setArmed(null);throw error;});
+      }},
+    ...(action.note?[{label:action.note,note:true,className:'text-destructive',mark:{'data-menu-note':action.key}}]:[]),
+  ]);
+  return <AppContextMenu aria-label={gui.rail_more} className="contents" disabled={!items.length} items={entries}
+    contentProps={{'data-row-menu':true}} onOpenChange={()=>setArmed(null)}>
+    {isValidElement(children)?cloneElement(children as React.ReactElement<Record<string,unknown>>,{'data-row-menu-trigger':''}):children}
+  </AppContextMenu>;
 }

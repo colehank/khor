@@ -95,6 +95,15 @@ svg [data-body] {
    redesign, 2026-10-02): its foot keeps the capsule's room, so the last
    row can be brought up clear of the glass. A page's own scroller that
    the navigation floats over says so with `data-nav-clear`. */
+/* Focused tasks and the keyboard have no home navigation above their foot.
+   Apply this with the viewport's immediate geometry, before its settled
+   keyboard event, so the capsule cannot rise through the keyboard animation. */
+[data-nav-host]:not([data-nav-shown]),
+:root[data-keyboard] [data-nav-host] {
+  --nav-room: calc(var(--safe-bottom) + var(--gap-base));
+}
+:root[data-keyboard] [data-floating-navigation] { display: none; }
+
 [data-nav-shown] :is([data-pane-body], [data-nav-clear], [data-machine-files] [data-files-list]) {
   padding-bottom: var(--nav-room);
 }
@@ -386,45 +395,45 @@ input[type="search"]::-webkit-search-decoration {
 /* Dialog bounds are shared, not a per-page guess. Long forms opt into
    one shrinking body; the fallback scrolls the whole dialog. The visible
    viewport matters when a keyboard covers the layout viewport. */
-[data-slot="dialog-content"] {
+[data-slot="dialog-content"]:not([data-khor-glisse]) {
   --dialog-visible-height: 100dvh;
   --dialog-visible-top: 0%;
   max-height: calc(var(--dialog-visible-height) - 2 * var(--gap-pane));
 }
-[data-slot="dialog-content"]:not([data-overlay-task]):not([data-action-sheet]) {
+[data-slot="dialog-content"]:not([data-khor-glisse]):not([data-overlay-task]):not([data-action-sheet]) {
   top: calc(var(--dialog-visible-top) + var(--dialog-visible-height) / 2);
 }
-[data-slot="dialog-content"][data-overlay-task] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] {
   align-content: start;
   top: calc(var(--dialog-visible-top) + var(--dialog-visible-height) * 0.16);
   max-height: calc(var(--dialog-visible-height) * 0.84 - var(--gap-pane));
 }
-[data-slot="dialog-content"][data-scrollable] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-scrollable] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-[data-slot="dialog-content"][data-scrollable] > :not([data-slot="dialog-body"]):not([hidden]) {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-scrollable] > :not([data-slot="dialog-body"]):not([hidden]) {
   flex: none;
 }
 /* Inline completions must contribute their height inside a bounded form;
    otherwise the absolute menu is clipped by the dialog's scroller. */
-[data-slot="dialog-content"] [data-path-suggestions] > [data-menu-frame] {
+[data-slot="dialog-content"]:not([data-khor-glisse]) [data-path-suggestions] > [data-menu-frame]:not([data-khor-glisse]) {
   position: static;
 }
 /* Selection tasks keep a stable workspace while filtering. The phone's
    initial/maximum heights are resolved by useTaskOverlay, not by each page. */
-[data-slot="dialog-content"][data-overlay-presentation="dialog"][data-overlay-task][data-overlay-initial="medium"]:not([data-overlay-max="fit"]) {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-presentation="dialog"][data-overlay-task][data-overlay-initial="medium"]:not([data-overlay-max="fit"]) {
   height: calc(var(--dialog-visible-height) * 0.6);
 }
-[data-slot="dialog-content"][data-overlay-presentation="dialog"][data-overlay-task][data-overlay-initial="large"] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-presentation="dialog"][data-overlay-task][data-overlay-initial="large"] {
   height: calc(var(--dialog-visible-height) * 0.8);
 }
-[data-slot="dialog-content"][data-overlay-presentation="dialog"][data-overlay-purpose="preview"][data-overlay-initial="large"] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-presentation="dialog"][data-overlay-purpose="preview"][data-overlay-initial="large"] {
   top: calc(var(--dialog-visible-top) + var(--dialog-visible-height) * 0.1);
   height: calc(var(--dialog-visible-height) * 0.8);
 }
-[data-slot="dialog-content"][data-overlay-presentation="actions"] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-presentation="actions"] {
   top: auto;
   bottom: calc(var(--sheet-kb) + var(--safe-bottom) + var(--gap-in));
   width: calc(100% - 2 * var(--gap-in));
@@ -473,13 +482,16 @@ input[type="search"]::-webkit-search-decoration {
 }
 [data-chat-box]:has(> [data-composer-attachment-preview]) {
   padding-top: var(--glass-btn);
-  /* Let the attachment panel sample the conversation outside this capsule. */
+}
+/* The native CSS fallback still splits its filtered root for attachments.
+   Glisse already owns a separate backing layer and must not paint this twice. */
+[data-chat-box].glass:has(> [data-composer-attachment-preview]) {
   isolation: isolate;
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-[data-chat-box]:has(> [data-composer-attachment-preview])::after {
+[data-chat-box].glass:has(> [data-composer-attachment-preview])::after {
   content: "";
   position: absolute;
   z-index: -1;
@@ -524,12 +536,12 @@ input[type="search"]::-webkit-search-decoration {
 [data-attachment-chip-face]:nth-child(3) {
   transform: translateX(calc(-1 * var(--gap-in))) rotate(-16deg);
 }
-[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-chip-face] { opacity: 0; }
+[data-attachment-preview][aria-expanded="true"] [data-attachment-chip-face] { opacity: 0; }
 [data-attachment-toggle-label] { transition: transform var(--dur-240) var(--ease-move); }
-[data-composer-attachment-preview][aria-expanded="true"] [data-attachment-toggle-label] {
+[data-attachment-preview][aria-expanded="true"] [data-attachment-toggle-label] {
   transform: translateX(calc(-1 * var(--composer-item) - var(--gap-in)));
 }
-[data-composer-attachment-details] {
+[data-attachment-details] {
   position: absolute;
   inset-inline-start: 0;
   inset-inline-end: var(--gap-row);
@@ -537,25 +549,24 @@ input[type="search"]::-webkit-search-decoration {
   display: flex;
   flex-direction: column;
   max-width: var(--dialog-w);
-  background: var(--glass-menu);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition: opacity var(--dur-180) var(--ease-out), visibility 0s var(--dur-240);
 }
-[data-chat-box]:has(> [data-scroll-to-bottom]) > [data-composer-attachment-details] {
+[data-chat-box]:has(> [data-scroll-to-bottom]) > [data-attachment-details] {
   inset-inline-end: calc(var(--glass-btn) + var(--gap-in));
 }
-[data-composer-attachment-details][data-expanded] {
+[data-attachment-details][data-expanded] {
   pointer-events: auto;
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
 }
-[data-composer-attachment-list] {
+[data-attachment-disclosure-list] {
   min-height: 0;
   min-width: 0;
-  max-height: min(calc(5 * var(--touch)), calc(var(--app-h, 100dvh) / 3));
+  max-height: min(calc(5 * var(--touch)), calc(var(--app-h, 100dvh) / 3), var(--attachment-available-height, 100dvh));
   padding: var(--gap-xxs);
   overflow-x: hidden;
   overflow-y: auto;
@@ -563,6 +574,10 @@ input[type="search"]::-webkit-search-decoration {
   touch-action: pan-y;
   scrollbar-width: thin;
 }
+/* The pile belongs to its bubble; Floating UI keeps its portalled list
+   clear of the fixed header/composer without moving the reading anchor. */
+[data-message-attachment-host] {position:relative;overflow:visible;padding-top:var(--glass-btn)}
+[data-message-attachment-details] {position:fixed;inset:auto;z-index:50;max-width:none}
 [data-attachment-row] {
   padding-inline-end: var(--gap-xxs);
   border-radius: var(--radius-md);
@@ -595,17 +610,17 @@ input[type="search"]::-webkit-search-decoration {
   border-top: var(--hair) solid var(--border);
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  [data-composer-attachment-details] { background: var(--popover); }
+  [data-attachment-details]:not([data-khor-glisse]) { background: var(--popover); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  [data-composer-attachment-details] {
+  [data-attachment-details]:not([data-khor-glisse]) {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-composer-attachment-details], [data-attachment-toggle-label] { transition: none; }
+  [data-attachment-details], [data-attachment-toggle-label] { transition: none; }
 }
 
 /* **A selected row: a grey block, not the brand** (2026-09-27, the
@@ -628,9 +643,6 @@ input[type="search"]::-webkit-search-decoration {
    face mounted inside a wide one — the session's 附栏. So a narrow rule
    is keyed `[data-narrow] …` and a wide-only one `…:not([data-narrow] *)`;
    never `:root[data-narrow]`, which would see only the window. */
-[data-side-row][data-selected="true"]:not([data-narrow] *) {
-  background-color: var(--fill-strong);
-}
 [data-side-row][data-selected="true"]:not([data-narrow] *) > :not([data-side-open]),
 [data-side-row][data-selected="true"]:not([data-narrow] *) [data-side-open] [data-side-text] {
   --muted-foreground: var(--foreground);
@@ -641,16 +653,6 @@ input[type="search"]::-webkit-search-decoration {
 }
 [data-side-row][data-selected="true"]:not([data-narrow] *) [data-status-word] {
   color: var(--status-selected-ink);
-}
-/* **The hairlines touching a selected or pressed row are not drawn**
-   (UX-24, the owner 2026-10-05, UITableView's rule): its own foot and the
-   foot of the row above it. The grey block then stands between rows, not
-   between two lines that run past it. */
-[data-side-row][data-selected="true"]:not([data-narrow] *) [data-side-text],
-[data-side-row]:not([data-narrow] *):has(+ [data-side-row][data-selected="true"]) [data-side-text],
-[data-side-row]:active [data-side-text],
-[data-side-row]:has(+ [data-side-row]:active) [data-side-text] {
-  border-bottom-color: transparent;
 }
 
 /* **A picked row in a floating list is a chosen row, and wears one ink
@@ -772,13 +774,13 @@ aside[data-side] {
  * `:not(:disabled)` because a control that cannot act must not look
  * like it did.
  */
-[data-slot="button"] {
+[data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   transition:
     transform var(--dur-120) var(--ease-out),
     opacity var(--dur-120) var(--ease-out);
 }
 
-[data-slot="button"]:active:not(:disabled) {
+[data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
   transform: scale(var(--press));
   opacity: 0.86;
 }
@@ -944,7 +946,7 @@ aside[data-side] {
    (UX-44 §2). A question stays a centred alert, and the wide face's
    dialogs keep `popover` (`ui/dialog`). ⚠️ 墓碑 (UX-37 → UX-44): a form
    sheet wore `popover` grey with a hairline on three sides. */
-:is([data-place-sheet], [data-narrow] [data-slot="dialog-content"][data-overlay-task]) {
+:is([data-place-sheet]:not([data-khor-glisse]):not([data-content-sheet-surface]), [data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task]) {
   --card: var(--background);
   --side: var(--background);
   --popover: var(--background);
@@ -959,10 +961,10 @@ aside[data-side] {
    keyboard (`--sheet-kb`), its top corners round, a grabber at its top,
    rising in and sinking out. A pull on the grabber moves it down
    (`--sheet-pull`). Wide keeps the centred dialog. */
-[data-sheet-grabber] {
+[data-sheet-grabber]:not([data-khor-glisse]) {
   display: none;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] {
   top: auto;
   left: 0;
   right: 0;
@@ -978,19 +980,19 @@ aside[data-side] {
   padding-bottom: calc(var(--page-inset) + var(--safe-bottom));
   transition: transform var(--dur-240) var(--ease-out);
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task][data-scrollable] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task][data-scrollable] {
   overflow: hidden;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task][data-sheet-pulling] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task][data-sheet-pulling] {
   transition: none;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task][data-state="open"] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task][data-state="open"] {
   animation: sheet-up var(--dur-240) var(--ease-out);
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task][data-state="closed"] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task][data-state="closed"] {
   animation: sheet-down var(--dur-180) var(--ease-out) forwards;
 }
-[data-narrow] [data-sheet-grabber] {
+[data-narrow] [data-sheet-grabber]:not([data-khor-glisse]) {
   display: block;
   position: absolute;
   top: 0;
@@ -1003,7 +1005,7 @@ aside[data-side] {
   background: transparent;
   z-index: 1;
 }
-[data-narrow] [data-sheet-grabber] > span {
+[data-narrow] [data-sheet-grabber]:not([data-khor-glisse]) > span {
   display: block;
   position: absolute;
   top: var(--grabber-top);
@@ -1025,7 +1027,7 @@ aside[data-side] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-narrow] [data-slot="dialog-content"][data-overlay-task] {
+  [data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] {
     animation: none !important;
     transition: none;
   }
@@ -1059,25 +1061,25 @@ aside[data-side] {
 /* Task sheets use the same title → content → actions order as dialogs.
    Do not stack footer and header into one grid cell: translated actions
    and long names otherwise overlap. Long tasks keep only the body scrolling. */
-[data-narrow] [data-slot="dialog-content"][data-overlay-task] > :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] > :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) {
   grid-column: 1;
   margin: 0;
   align-self: stretch;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task] > [data-slot="dialog-footer"] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] > [data-slot="dialog-footer"] {
   justify-content: space-between;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task] > [data-slot="dialog-footer"] > [data-footer-trailing]:only-child {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] > [data-slot="dialog-footer"] > [data-footer-trailing]:only-child {
   margin-inline-start: auto;
 }
-[data-narrow] [data-slot="dialog-content"][data-overlay-task] > [data-slot="dialog-header"] [data-slot="dialog-title"] {
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-overlay-task] > [data-slot="dialog-header"] [data-slot="dialog-title"] {
   font-size: var(--text-headline);
   line-height: var(--text-headline--line-height);
 }
 
 /* Task action positions belong to this frame, never to individual pages.
    The same buttons stay mounted when the window crosses the breakpoint. */
-[data-slot="dialog-content"][data-task-frame] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-task-frame]:not([data-khor-glisse]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-rows: auto minmax(0, 1fr);
@@ -1085,53 +1087,53 @@ aside[data-side] {
   gap: var(--gap-row);
   overflow: hidden;
 }
-[data-slot="dialog-content"][data-task-frame][data-task-footer] { grid-template-rows: auto minmax(0, 1fr) auto; }
-[data-task-frame] > [data-task-heading] {
+[data-slot="dialog-content"]:not([data-khor-glisse])[data-task-frame]:not([data-khor-glisse])[data-task-footer] { grid-template-rows: auto minmax(0, 1fr) auto; }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-heading] {
   grid-area: 1 / 1 / 2 / 4;
   min-width: 0;
   align-self: center;
   overflow-wrap: anywhere;
 }
-[data-task-frame][data-task-leading-role="close"] > [data-task-heading] { grid-column-end: 3; }
-[data-task-frame] > [data-slot="dialog-body"] {
+[data-task-frame]:not([data-khor-glisse])[data-task-leading-role="close"] > [data-task-heading] { grid-column-end: 3; }
+[data-task-frame]:not([data-khor-glisse]) > [data-slot="dialog-body"] {
   grid-area: 2 / 1 / 3 / 4;
   align-self: stretch;
 }
-[data-task-frame] > [data-task-action="leading"] { grid-area: 3 / 2; }
-[data-task-frame] > [data-task-action="primary"] { grid-area: 3 / 3; }
-[data-task-frame][data-task-leading-role="close"] > [data-task-action="leading"] { grid-area: 1 / 3; }
-[data-task-frame] > [data-task-tools] { grid-area: 3 / 1; }
-[data-task-frame] > [data-task-action] { justify-self: end; }
-[data-task-frame] > [data-task-action] > button { min-height: var(--ctl-md); }
-[data-task-frame] > [data-task-action][data-task-role="close"] > button { width: var(--ctl-md); padding-inline: 0; }
-[data-narrow] [data-slot="dialog-content"][data-task-frame] {
+[data-task-frame]:not([data-khor-glisse]) > [data-task-action="leading"] { grid-area: 3 / 2; }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-action="primary"] { grid-area: 3 / 3; }
+[data-task-frame]:not([data-khor-glisse])[data-task-leading-role="close"] > [data-task-action="leading"] { grid-area: 1 / 3; }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-tools] { grid-area: 3 / 1; }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-action] { justify-self: end; }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-action] > button { min-height: var(--ctl-md); }
+[data-task-frame]:not([data-khor-glisse]) > [data-task-action][data-task-role="close"] > button { width: var(--ctl-md); padding-inline: 0; }
+[data-narrow] [data-slot="dialog-content"]:not([data-khor-glisse])[data-task-frame]:not([data-khor-glisse]) {
   grid-template-columns: var(--task-action-span, var(--touch)) minmax(0, 1fr) var(--task-action-span, var(--touch));
   grid-template-rows: auto minmax(0, 1fr);
 }
-[data-narrow] [data-task-frame] > [data-task-heading],
-[data-narrow] [data-task-frame][data-task-leading-role="close"] > [data-task-heading] {
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-heading],
+[data-narrow] [data-task-frame]:not([data-khor-glisse])[data-task-leading-role="close"] > [data-task-heading] {
   grid-area: 1 / 2;
   text-align: center;
 }
-[data-narrow] [data-task-frame] > [data-task-heading] [data-slot="dialog-title"] {
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-heading] [data-slot="dialog-title"] {
   font-size: var(--text-headline);
   line-height: var(--text-headline--line-height);
 }
-[data-narrow] [data-task-frame] > [data-task-action="leading"],
-[data-narrow] [data-task-frame][data-task-leading-role="close"] > [data-task-action="leading"] { grid-area: 1 / 1; justify-self: start; }
-[data-narrow] [data-task-frame] > [data-task-action="primary"] { grid-area: 1 / 3; }
-[data-narrow] [data-task-frame] > [data-task-tools] { grid-area: 3 / 1 / 4 / 4; }
-[data-narrow] [data-task-frame] > [data-task-action] > button { min-width: var(--touch); min-height: var(--touch); }
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-action="leading"],
+[data-narrow] [data-task-frame]:not([data-khor-glisse])[data-task-leading-role="close"] > [data-task-action="leading"] { grid-area: 1 / 1; justify-self: start; }
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-action="primary"] { grid-area: 1 / 3; }
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-tools] { grid-area: 3 / 1 / 4 / 4; }
+[data-narrow] [data-task-frame]:not([data-khor-glisse]) > [data-task-action] > button { min-width: var(--touch); min-height: var(--touch); }
 
 /* A shared compact primary face; the button itself owns the full touch target. */
-[data-narrow] button[data-compact-primary] {
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary] {
   position: relative;
   isolation: isolate;
   min-width: var(--hit);
   min-height: var(--hit);
   background: transparent;
 }
-[data-narrow] button[data-compact-primary]::before {
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary]::before {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -1143,9 +1145,9 @@ aside[data-side] {
   pointer-events: none;
   z-index: -1;
 }
-[data-narrow] button[data-compact-primary="neutral"]:hover::before { background: var(--fill-strong); }
-[data-narrow] button[data-compact-primary="brand"]::before { background: var(--primary); }
-[data-narrow] button[data-compact-primary="brand"]:hover::before { opacity: 0.9; }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="neutral"]:hover::before { background: var(--fill-strong); }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="brand"]::before { background: var(--primary); }
+[data-narrow] button:not([data-khor-glisse])[data-compact-primary="brand"]:hover::before { opacity: 0.9; }
 
 /* **A back swipe** (`hooks/use-edge-swipe`, F7.3; V01): the page —
    its first row and its screen — follows the finger (`--swipe`) over
@@ -1355,10 +1357,10 @@ aside[data-side] {
 
   /* The give goes, the dim stays — see the press rule above for why
      that split is the point rather than a leftover. */
-  [data-slot="button"] {
+  [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
     transition: none;
   }
-  [data-slot="button"]:active:not(:disabled) {
+  [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
     transform: none;
   }
 
@@ -2156,7 +2158,9 @@ aside[data-side] {
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-[data-settings-card] > :not([data-setting-row], [data-nav-order], [data-settings-subgroup]) {
+/* SDK dialogs rehearse while closed. They keep their fixed floating-layer
+   geometry; card padding and row separators belong only to card content. */
+[data-settings-card] > :not(dialog, [data-setting-row], [data-nav-order], [data-settings-subgroup]) {
   padding: var(--gap-in) var(--gap-row);
 }
 /* 外观's navigation rows are rows of the card: inset like its rows, and
@@ -2190,12 +2194,12 @@ aside[data-side] {
    Every such act became a row's own trailing button (`ActionRow`), and
    the rule and the two `button` exceptions beside it had no user left
    (every 「…」 page walked: no card has a button for a child). */
-[data-settings-card] > * + * {
+[data-settings-card] > * + :not(dialog) {
   position: relative;
 }
 /* A row's hairline runs from its words to where its controls end
    (W-V10), not past them to the card's edge. */
-[data-settings-card] > * + *::before {
+[data-settings-card] > * + :not(dialog)::before {
   content: "";
   position: absolute;
   top: 0;
@@ -2272,7 +2276,7 @@ aside[data-side] {
    keeps its anatomy (`Omnibox`, `PaneBar`); the material, the height and
    the round ends are the glass controls'. Unlayered, so it wins over the
    field's own utilities. */
-[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]) {
+[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]):not([data-khor-glisse], [data-khor-glisse] *) {
   position: relative;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -2285,7 +2289,7 @@ aside[data-side] {
 /* Its rim, the glass utility's ring (round 7). A plain box's glass is on
    its wrapper (`data-search-wrap`): an input draws no pseudo-element, so
    the input itself goes clear inside it. */
-[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap])::before {
+[data-search-glass] :is(div[data-search-field], button[data-search-field], [data-search-wrap]):not([data-khor-glisse], [data-khor-glisse] *)::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -2298,7 +2302,7 @@ aside[data-side] {
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
 }
-[data-search-glass] [data-search-wrap] input[data-search-field] {
+[data-search-glass] [data-search-wrap]:not([data-khor-glisse], [data-khor-glisse] *) input[data-search-field]:not([data-khor-glisse]) {
   background: transparent;
   min-height: var(--glass-btn);
 }
@@ -2336,7 +2340,7 @@ aside[data-side] {
    buttons in a glass circle — the folded 「…」 and VS Code (`[data-code]`).
    Unlayered, so it wins over the glyph's own default box. The floating
    bottom bar is not here: its seats carry a word and keep `--nav-glyph`. */
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code]) > svg {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) > svg {
   width: var(--ctl-glyph);
   height: var(--ctl-glyph);
 }
@@ -2352,23 +2356,23 @@ aside[data-side] {
    what is not chosen (`data-on`, an open menu, anything inside a chosen
    pill). The fill is a background *image* laid over whatever the control
    wears, so a glass circle keeps its tint under it. */
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]) {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   transition:
     background-color var(--dur-120) var(--ease-out),
     transform var(--dur-120) var(--ease-out),
     opacity var(--dur-120) var(--ease-out);
 }
 @media (hover: hover) {
-  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):hover:not([data-on="true"], [data-state="open"], .glass-sel, .glass-sel *, :disabled) {
+  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):hover:not([data-on="true"], [data-state="open"], .glass-sel, .glass-sel *, :disabled) {
     background-image: linear-gradient(var(--fill), var(--fill));
   }
 }
-:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):active:not(:disabled) {
+:is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
   transform: scale(var(--press));
   opacity: 0.86;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):active:not(:disabled) {
+  :is([data-glass-circle], [data-glass-item], [data-rail-item], [data-verbs-more], [data-code], [data-nav-item], [data-glass-hit]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):active:not(:disabled) {
     transform: none;
   }
 }
@@ -2402,10 +2406,10 @@ aside[data-side] {
    control that is already placed (`absolute`, `fixed`, `sticky`) is its
    own containing block; a static one is made one. */
 @media (pointer: coarse) {
-  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([class*="absolute"], [class*="fixed"], [class*="sticky"], .glass-sel) {
+  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *):not([class*="absolute"], [class*="fixed"], [class*="sticky"], .glass-sel) {
     position: relative;
   }
-  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font])::after {
+  :is([data-glass-item], [data-glass-circle], [data-rail-item], [data-verbs-more], [data-code], [data-glass-hit], [data-tab-act], [data-chat-send], [data-chat-stop], [data-slot="button"], [data-term-key], [data-search-clear], [data-tab-open], [data-term-font]):not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *)::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -2431,9 +2435,9 @@ aside[data-side] {
    buttons — one height with the fields and segments beside them, not a
    28 or 32 drawing inside a 44 hit. */
 @media (pointer: coarse) {
-  [data-popup-button] > div,
+  [data-popup-button]:not([data-khor-glisse]) > div:not([data-khor-glisse]),
   [data-term-font],
-  [data-slot="dialog-footer"] [data-slot="button"] {
+  [data-slot="dialog-footer"] [data-slot="button"]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
     height: var(--touch);
   }
 }
@@ -2454,10 +2458,18 @@ aside[data-side] {
 
 /* **A listing's hairline starts at its names** (V17), the text column,
    as every list's does: 16 of inset, the 20 kind box and its 8. */
-[data-files-list] :is(div:has(> [data-dir]), div:has(> button > [data-dir]), [data-file], [data-files-here-row]) {
+[data-files-list] :is(div:has(> [data-dir]), div:has(> button > [data-dir]), [data-file], [data-files-here-row]):not([data-tree-entry]) {
   background-image: linear-gradient(var(--border), var(--border));
   background-size: calc(100% - var(--files-hair-start)) var(--hair);
   background-position: right bottom;
+  background-repeat: no-repeat;
+}
+
+/* Tree separators share both gutters with the row's rounded highlight. */
+[data-files-list] [data-tree-entry][data-file] {
+  background-image: linear-gradient(var(--list-row-line), var(--list-row-line));
+  background-size: calc(100% - 2 * var(--gap-in)) var(--hair);
+  background-position: center bottom;
   background-repeat: no-repeat;
 }
 
@@ -2558,6 +2570,9 @@ aside[data-side] {
   transition: opacity var(--dur-180) var(--ease-out);
 }
 [data-band][data-scrolled]::before, [data-sticky-head][data-sticky-held]::before { opacity: 1; }
+/* ScrollArea owns its progressive edge, including WebKit's backdrop path.
+   A second blurred header and outer content mask distort the same rows twice. */
+[data-band][data-band-sdk]::before { content: none; }
 [data-sticky-group]:has(> [data-sticky-body="flush"]) > [data-sticky-head]::before { bottom: 0; }
 :is([data-sticky-surface], [data-sticky-fading]) {
   --sticky-fade-strength: 0;
@@ -2588,14 +2603,14 @@ aside[data-side] {
 [data-band-over] > [data-band-under] {
   margin-top: calc(-1 * var(--band-h));
 }
-[data-band-scroll] {
+[data-band-scroll]:not([data-glisse-scroll-edges]) {
   padding-top: calc(var(--band-h) + var(--band-pad));
   scroll-padding-top: var(--band-h);
 }
 /* **Where no band covers a scroller, its top edge still fades** once
    scrolled (the audit fix plan F4.11; N21), rather than a row being cut
    mid-glyph by the box's edge: 20 of mask (`lib/scroll-edge` `EDGED`). */
-:is([data-nav-clear], [data-pane-body], [data-files-list])[data-scrolled]:not([data-band-scroll], [data-sticky-scroll]) {
+:is([data-nav-clear], [data-pane-body], [data-files-list])[data-scrolled]:not([data-band-scroll], [data-sticky-scroll], [data-glisse-scroll-edges]) {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-head));
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-head));
 }
@@ -2742,7 +2757,7 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
    the status bar at the top — nothing else is there — and the deck at the
    bottom. Padding on the scroller itself, so the text still passes under
    the deck while it moves and the last line can rest clear of it. */
-[data-file-page] :is([data-file-scroll], [data-file-preview]) {
+[data-file-bottom-deck] :is([data-file-scroll], [data-file-preview]) {
   padding-bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 /* A session location toolbar or mobile sheet already clears the top edge.
@@ -2754,13 +2769,13 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* The file's one floating notice (a refused save, a merge, the gutter
    gone quiet while the buffer differs) stands over the deck, not on it:
    the deck holds ✓, which is what the notice is about (UX-14). */
-[data-file-page] [data-file-notice] {
+[data-file-bottom-deck] [data-file-notice] {
   bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 /* A revision compared with the file (round UX-4, git 历史) is the diff
    view, whose two halves scroll on their own: the view as a whole clears
    the status bar and the deck instead. */
-[data-file-page] [data-diff-tab] {
+[data-file-bottom-deck] [data-diff-tab] {
   padding-bottom: calc(var(--dock-safe-bottom) + var(--glass-btn) + 2 * var(--gap-in));
 }
 [data-file-page="standalone"] [data-diff-tab] {
@@ -2817,10 +2832,10 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* **The pill's own controls are not glass on glass** (round UX-3): what a
    view seats at the pill's ends (the reconnect, a page's reload and its
    ← →) is drawn as the pill's items, on the pill's own glass. */
-[data-deck-pill] [data-glass-circle]::before {
+[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *)::before {
   content: none;
 }
-[data-deck-pill] [data-glass-circle] {
+[data-deck-pill] [data-glass-circle]:not([data-khor-glisse], [data-khor-glisse] *, .khor-glisse-control, .khor-glisse-control *) {
   background: none;
   box-shadow: none;
   backdrop-filter: none;
@@ -3164,6 +3179,15 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 
 /* The tab itself follows the mouse; only neighbouring slots travel. */
 [data-tab-dragging=true]{position:relative;z-index:5;cursor:grabbing;will-change:transform}
+/* Reorder only paints transforms while a grip owns the pointer. The
+   existing rows/stores retain layout and persistence; neighbours animate
+   into each vacated slot without a permanent rendering loop. */
+[data-list-reorder-item]{transition:box-shadow var(--dur-120) var(--ease-out),scale var(--dur-120) var(--ease-out)}
+[data-list-reorder-item][data-reorder-active=true],[data-tab-dragging=true]{
+ position:relative;z-index:5;cursor:grabbing;will-change:transform;
+ background:var(--popover);box-shadow:var(--shadow-float);border-radius:var(--radius-md);scale:1.015;
+}
+@media(prefers-reduced-motion:reduce){[data-list-reorder-item]{transition:none}[data-list-reorder-item][data-reorder-active=true],[data-tab-dragging=true]{scale:1}}
 [data-tab-reordering=true],[data-tab-reordering=true] *{cursor:grabbing!important;user-select:none!important}
 
 /* A transparent window retains one quiet edge independently of its tint.
@@ -3179,35 +3203,29 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 :root[data-window-fullscreen] #root::after{display:none}
 
 /* Only rows scroll or fade. The glass rim stays on its fixed frame. */
-[data-menu-frame]{display:flex;flex-direction:column;overflow:hidden;isolation:isolate}
-[data-menu-frame]::before{z-index:2}
+[data-menu-frame]:not([data-khor-glisse]){display:flex;flex-direction:column;overflow:hidden;isolation:isolate}
+[data-menu-frame]:not([data-khor-glisse])::before{z-index:2}
 /* An ancestor's backdrop filter is a sampling boundary: a completion
    outside its field cannot blur the page behind that field. A separate
    native menu window has the same limitation across WebViews. Use the
    existing thick popover surface there, independently of window opacity;
    ordinary portalled menus retain their dense glass and backdrop blur. */
-.glass [data-menu-frame],
-[data-menu-native] [data-menu-frame] {
+.glass [data-menu-frame]:not([data-khor-glisse]),
+[data-menu-native] [data-menu-frame]:not([data-khor-glisse]) {
   background: var(--popover);
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  [data-menu-frame] { background: var(--popover); }
+  [data-menu-frame]:not([data-khor-glisse]) { background: var(--popover); }
 }
 [data-menu-viewport]{flex:1 1 auto;min-height:0;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:thin}
 
-/* One searchable choice field; avatars and glyphs use the existing row seat. */
-.choice-field{display:flex;min-width:0;flex-direction:column;gap:var(--gap-in)}
-.choice-input{position:relative;min-width:0}
-.choice-icon{position:absolute;z-index:1;inset-inline-start:var(--gap-in);top:50%;transform:translateY(-50%);width:var(--gap-base);height:var(--gap-base);display:grid;place-items:center;pointer-events:none;color:var(--muted-foreground)}
-.choice-icon>svg,.choice-row-icon>svg{width:100%;height:100%}
-.choice-row-icon{display:grid;width:var(--gap-base);height:var(--gap-base);place-items:center;flex:none;color:var(--muted-foreground)}
+/* Rich option content sits inside the shared Glisse Combobox rows. */
+.choice-row-icon{display:flex;align-items:center;justify-content:center;width:var(--ctl-glyph);height:var(--ctl-glyph);flex:none;color:var(--muted-foreground)}
+.choice-row-icon>svg{width:100%;height:100%}
 .choice-aside{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.choice-textarea{display:block;min-height:var(--ctl-md);max-height:calc(6*var(--ctl-md));resize:none;padding-block:var(--gap-xxs);line-height:var(--leading-normal)}
 
 /* History owns read-only navigation; inset sheets do not repay the window's top inset. */
 [data-commit-page][data-history-edge] { padding-top: var(--safe-top); }
-.history-deck { display:flex; flex:none; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-row) calc(var(--gap-in) + var(--dock-safe-bottom)); }
-.history-pill { display:flex; height:var(--glass-btn); min-width:0; flex:1; align-items:center; border-radius:var(--radius-full); padding-inline:var(--gap-row); }
 [data-narrow] [data-history-overlay] { padding-inline:0; padding-bottom:0; }
 
 /* A field's help belongs below the field, not inside the row whose label
@@ -3268,7 +3286,6 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
   animation: notification-arrive var(--dur-240) var(--ease-out) both;
   transition: transform var(--dur-240) var(--ease-out), opacity var(--dur-180) var(--ease-out);
   pointer-events: auto;
-  background: var(--glass-menu);
 }
 [data-notification-native] { opacity: 0; }
 .notification-dismiss { display: none; }
@@ -3306,10 +3323,10 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
   .notification-banner[data-notification-closing] { animation: none; }
 }
 @supports not ((backdrop-filter: blur(0)) or (-webkit-backdrop-filter: blur(0))) {
-  .notification-banner { background: var(--popover); }
+  .notification-banner:not([data-khor-glisse]) { background: var(--popover); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .notification-banner {
+  .notification-banner:not([data-khor-glisse]) {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -3387,13 +3404,14 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
 /* The session selects its completed answer before the transcript is virtualized. */
 [data-message-toolbar] {
   display: none;
-  /* Let the hit target extend into the gutter so its centered glyph meets the message edge. */
-  --copy-edge-offset: calc((var(--icon-mark) - var(--hit)) / 2);
+  /* Align the visible glyph while the pointer target extends into the gutter. */
+  --copy-edge-offset: calc((var(--icon-mark) - var(--ctl-md)) / 2);
 }
 [data-message-toolbar="start"] > [data-message-copy] { margin-inline-start: var(--copy-edge-offset); }
 [data-message-toolbar="end"] > [data-message-copy] { margin-inline-end: var(--copy-edge-offset); }
 [data-latest-reply] > [data-message-toolbar] { display: flex; }
 @media (pointer: coarse) {
+  [data-message-toolbar] { --copy-edge-offset: calc((var(--icon-mark) - var(--touch)) / 2); }
   [data-latest-reply] > [data-message-toolbar] { min-height: var(--touch); }
 }
 @media (hover: hover) and (pointer: fine) {

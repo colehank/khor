@@ -21,7 +21,7 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import { GlassCapsule, GlassItem } from "@/components/Glass";
 import { IconBrowser, IconDevices, IconFiles, IconMore, IconQuota, IconRecent, IconStore } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AppMenu } from "@/components/ui/dropdown-menu";
 import { gui } from "@/gen/catalog";
 import { type SideSeat } from "@/hooks/use-session-side";
 import { cn } from "@/lib/utils";
@@ -94,28 +94,9 @@ export function SeatBar({ className }: { className?: string }) {
           {SEAT_GLYPH[s]}
         </GlassItem>
       ))}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <GlassItem data-seat-item="more" data-seat-more on={moreOn} aria-label={gui.rail_more} tip={false}>
-            <IconMore />
-          </GlassItem>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="bottom"
-          align="end"
-          sideOffset={8}
-          data-seat-more-menu
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          className="min-w-nav-menu"
-        >
-          {MORE_SEATS.map((s) => (
-            <DropdownMenuItem key={s} data-seat-more-item={s} data-on={pick.seat === s} className="[&_svg]:size-nav-glyph" onSelect={() => pick.onSeat(s)}>
-              {SEAT_GLYPH[s]}
-              {seatName(s)}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <AppMenu data-seat-item="more" data-seat-more data-seat-more-menu data-on={moreOn} aria-label={gui.rail_more}
+        icon={<IconMore className={moreOn?"text-rail-on-ink":undefined}/>} align="end"
+        items={MORE_SEATS.map(s=>({icon:SEAT_GLYPH[s],label:<span data-seat-more-item={s} data-on={pick.seat===s} aria-current={pick.seat===s?'page':undefined}>{seatName(s)}</span>,onSelect:()=>pick.onSeat(s)}))}/>
     </GlassCapsule>
   );
 }

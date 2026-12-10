@@ -1246,6 +1246,12 @@ export function IconShare({ className }: IconProps) {
   );
 }
 
+/** Image save/export uses the same simple glyph inside and outside marker.js. */
+export const IMAGE_DOWNLOAD_PATH='M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4';
+export function IconDownload({className}:IconProps){
+  return <svg className={className} data-icon="download" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={IMAGE_DOWNLOAD_PATH}/></svg>;
+}
+
 /** In-app file preview: the owner's eyeglasses choice, in the shared line weight. */
 export function IconPreview({className}:IconProps){
   return <Mark className={className} live={LIVE.preview} icon="preview">

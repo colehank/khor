@@ -19,7 +19,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod history_activity;
 mod history_seek;
+mod history_turns;
+pub use history_activity::{HistoryActivity, HistoryTool, history_activity};
+pub use history_turns::{HistoryTurn, HistoryTurns, history_turns};
 #[path = "chat_send.rs"]
 mod send;
 pub use history_seek::history_seek;
@@ -749,6 +753,22 @@ pub fn submit_say_with_token(
     files: Vec<(String, String)>,
     token: Option<String>,
 ) -> Result<crate::command_queue::Pending<()>, String> {
+    submit_input(root, id, lease, text, images, files, token, None)
+}
+
+pub fn submit_input(
+    root: &Path,
+    id: &str,
+    lease: &str,
+    text: String,
+    images: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+    token: Option<String>,
+    delivery: Option<khor_node::gui_host::InputDelivery>,
+) -> Result<crate::command_queue::Pending<()>, String> {
+    if delivery.is_some() && token.is_none() {
+        return Err("Follow-up requires a send token".into());
+    }
     validate_send_token(token.as_deref())?;
     let chat = chat_of(root, id, lease)?;
     let mut sends = chat.sends.lock().unwrap();
@@ -764,10 +784,11 @@ pub fn submit_say_with_token(
     chat.turns.submit(move || {
         let result = preceding_controls
             .wait()
-            .and_then(|_| send_turn(&job.chat, text, images, files, &job.sending));
+            .and_then(|_| send_turn(&job.chat, text, images, files, &job.sending, delivery));
         if let Err(why) = &result {
             failed_send(&job.chat, &job.sending, why);
-        } else if let Some(token) = &job.sending.token
+        } else if delivery.is_none()
+            && let Some(token) = &job.sending.token
             && job.sending.claim_receipt()
         {
             job.chat
@@ -790,12 +811,24 @@ fn send_turn(
     images: Vec<(String, String)>,
     files: Vec<(String, String)>,
     sending: &Sending,
+    delivery: Option<khor_node::gui_host::InputDelivery>,
 ) -> Result<(), String> {
-    let op = GuiOp::SayWith {
-        text,
-        images,
-        files,
-        token: sending.token.clone(),
+    let op = match delivery {
+        Some(delivery) => GuiOp::FollowUp {
+            input: khor_node::gui_host::FollowUp {
+                text,
+                images,
+                files,
+                token: sending.token.clone().ok_or("Missing follow-up token")?,
+            },
+            delivery,
+        },
+        None => GuiOp::SayWith {
+            text,
+            images,
+            files,
+            token: sending.token.clone(),
+        },
     };
     let mut sent = write_op_guarded(
         &chat.conn,
@@ -996,7 +1029,15 @@ pub fn submit_control(
                 || token.len() > 128
                 || !matches!(
                     operation.as_str(),
-                    "close" | "delete" | "authenticate" | "logout" | "set_mode" | "set_option"
+                    "close"
+                        | "delete"
+                        | "authenticate"
+                        | "logout"
+                        | "set_mode"
+                        | "set_option"
+                        | "input_cancel"
+                        | "input_edit"
+                        | "input_capabilities"
                 )
             {
                 return Err("Invalid session operation".into());
@@ -1134,6 +1175,12 @@ pub enum SessionContent {
         binding: String,
         following: bool,
         capture: Option<ContentCapture>,
+        #[ts(optional, type = "unknown")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        configuration: Option<serde_json::Value>,
+        #[ts(optional)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        read_refresh: Option<bool>,
     },
     Unavailable {
         reason: ContentUnavailable,
@@ -1201,7 +1248,10 @@ pub async fn session_content(
             binding,
             following,
             capture,
+            configuration,
         }) => Ok(SessionContent::Available {
+            configuration,
+            read_refresh: binding.refreshes_observation().then_some(true),
             binding: binding.encode()?,
             following,
             capture: capture.map(|capture| ContentCapture {
@@ -1226,6 +1276,13 @@ pub async fn session_content(
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryPage {
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation: Option<String>,
+    /// The owner is indexing a cold journal and cannot yet prove this page's boundaries.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexing: Option<bool>,
     /// Byte length of the source observation used for this page.
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1235,6 +1292,10 @@ pub struct HistoryPage {
     pub newer: String,
     pub has_more: bool,
     pub references: Vec<HistoryRecordRef>,
+    /// Full source spans with no public history. Physical references remain readable.
+    #[ts(optional, type = "Array<{ start: number, end: number }>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<std::ops::Range<u64>>>,
     pub reset: bool,
     pub encoded_bytes: usize,
 }
@@ -1242,6 +1303,9 @@ pub struct HistoryPage {
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct HistoryEntry {
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_deferred: Option<bool>,
     /// Timestamp from the source record, when it contains one.
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1250,8 +1314,28 @@ pub struct HistoryEntry {
     pub starts_message: bool,
     /// Exact parser-produced record provenance; scaffold projections have none.
     pub record: Option<HistoryRecordRef>,
+    /// End of the source bytes already represented by a folded block.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_end: Option<u64>,
+    /// Physical coverage for a semantic message split over multiple transport blocks.
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<HistoryMessageRange>,
     pub key: String,
     pub frame: ChatFrame,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct HistoryMessageRange {
+    #[ts(type = "number")]
+    pub start: u64,
+    #[ts(type = "number")]
+    pub end: u64,
+    #[ts(type = "number")]
+    pub block_end: u64,
+    pub cursor: String,
 }
 
 #[derive(Serialize, TS)]
@@ -1411,12 +1495,15 @@ fn body_projection_response(
             return Err("history request cancelled".into());
         }
         let entry = HistoryEntry {
+            tool_deferred: None,
             at_ms: None,
             key: format!("projection:{index}"),
             starts_message,
             // A checked byte selection and caller-built scaffold do not prove
             // physical JSONL boundaries; the raw lexer must establish those.
             record: None,
+            message: None,
+            source_end: None,
             frame: match body {
                 khor_node::session_content::ProjectedBody::Note(update) => {
                     ChatFrame::Note { update }
@@ -1512,6 +1599,18 @@ pub async fn history_page(
     newer: bool,
     request_key: &str,
 ) -> Result<HistoryPage, String> {
+    history_page_view(root, id, binding, cursor, newer, request_key, false).await
+}
+
+pub async fn history_page_view(
+    root: &Path,
+    id: &str,
+    binding: &str,
+    cursor: Option<&str>,
+    newer: bool,
+    request_key: &str,
+    tool_summaries: bool,
+) -> Result<HistoryPage, String> {
     let request = khor_node::session_content::remote::ClientRead::claim(
         root,
         content_binding(id, binding)?,
@@ -1539,14 +1638,20 @@ pub async fn history_page(
     }
     let node = content_node(root, Some(request.clone())).await?;
     let page = node
-        .content_page(&request, cursor, newer || at_start)
+        .content_message_page(&request, cursor, newer || at_start)
         .await?;
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
         request.check()?;
         let forward = (newer || at_start) && !page.reset;
-        let response =
-            history_page_response(&id, page, forward, at_start, &|| request.check().is_err())?;
+        let response = history_page_response_mode(
+            &id,
+            page,
+            forward,
+            at_start,
+            &|| request.check().is_err(),
+            tool_summaries,
+        )?;
         request.check()?;
         Ok::<_, String>((response, request))
     })
@@ -1561,6 +1666,17 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
     ascending: bool,
     at_start: bool,
     cancelled: &impl Fn() -> bool,
+) -> Result<HistoryPage, String> {
+    history_page_response_mode(id, page, ascending, at_start, cancelled, false)
+}
+
+fn history_page_response_mode<T: Into<khor_node::session_content::ContentEvent>>(
+    id: &str,
+    mut page: khor_node::adaptor::transcript_page::Page<T>,
+    ascending: bool,
+    at_start: bool,
+    cancelled: &impl Fn() -> bool,
+    tool_summaries: bool,
 ) -> Result<HistoryPage, String> {
     let mut entries = Vec::new();
     let mut frame_bytes = 0;
@@ -1588,7 +1704,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
                 ..
             }
         );
-        let frame = match payload {
+        let mut frame = match payload {
             ContentEvent::Native(khor_node::adaptor::claude::Utterance::Diagnostic {
                 severity,
                 text,
@@ -1648,8 +1764,47 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             ContentEvent::LiveOnlyNotice => continue,
             ContentEvent::Reference | ContentEvent::LocalUserEcho => None,
         };
+        let mut deferred = false;
+        if tool_summaries {
+            if let Some(ChatFrame::Note { update }) = &mut frame {
+                let body = &mut update["update"];
+                if matches!(
+                    body["sessionUpdate"].as_str(),
+                    Some("tool_call" | "tool_call_update")
+                ) {
+                    if let Some(object) = body.as_object_mut() {
+                        for key in ["rawInput", "rawOutput", "content"] {
+                            if let Some(value) = object.remove(key) {
+                                deferred |= !value.is_null()
+                                    && value.as_array().is_none_or(|v| !v.is_empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let entry = if let Some(frame) = frame {
+            let message = page
+                .message_block(event.position.start)
+                .map(|(range, block_end)| {
+                    let first = khor_node::adaptor::transcript_page::Position {
+                        start: range.start,
+                        end: range.start,
+                        item: 0,
+                    };
+                    Ok::<_, String>(HistoryMessageRange {
+                        start: range.start,
+                        end: range.end,
+                        block_end,
+                        cursor: serde_json::to_string(&page.cursor_before(first))
+                            .map_err(|e| e.to_string())?,
+                    })
+                })
+                .transpose()?;
             Some(HistoryEntry {
+                tool_deferred: deferred.then_some(true),
+                source_end: page.folded_end(&event.position),
+                message,
                 at_ms: event.at_ms,
                 key: format!("{}:{}", event.position.start, event.position.item),
                 starts_message,
@@ -1748,7 +1903,16 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
         .collect::<Result<Vec<_>, String>>()?;
     references.extend(expanded_references);
     let source_bytes = page.newer.source_bytes();
+    let hidden: Vec<_> = page
+        .hidden
+        .into_iter()
+        .filter(|r| r.end < (1u64 << 53))
+        .collect();
+    let observation =
+        serde_json::to_string(&page.newer.observation_cursor()?).map_err(|e| e.to_string())?;
     let mut response = HistoryPage {
+        observation: Some(observation),
+        indexing: page.indexing.then_some(true),
         source_bytes: (source_bytes < (1u64 << 53)).then_some(source_bytes),
         entries,
         older: older
@@ -1756,6 +1920,7 @@ fn history_page_response<T: Into<khor_node::session_content::ContentEvent>>(
             .transpose()
             .map_err(|e| e.to_string())?,
         references,
+        hidden: (!hidden.is_empty()).then_some(hidden),
         reset: page.reset,
         newer: serde_json::to_string(&if ascending && wire_has_more {
             forward_cursor.unwrap_or_else(|| page.newer.clone())
@@ -2108,6 +2273,10 @@ pub fn chat_put_paths(
     put_paths_on(root, chat.far.as_deref(), paths, into)
 }
 
+pub(crate) fn transfer_home(root: &Path, id: &str, lease: &str) -> Result<Option<String>, String> {
+    Ok(chat_of(root, id, lease)?.far.clone())
+}
+
 /// Common file landing for ACP and Khor conversations. The caller resolves
 /// and validates the conversation owner before reaching this transport.
 pub(crate) fn put_paths_on(
@@ -2129,6 +2298,11 @@ pub(crate) fn put_paths_on(
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
         let src = Path::new(p);
+        if src.is_dir() {
+            let at = khor_node::drops::copy_into(src, &dir, &khor_node::drops::Job::default())?;
+            out.push(at.display().to_string());
+            continue;
+        }
         let (digest, size) = khor_node::transfer::digest_file(src)?;
         // The same bytes are the same file: kept, not copied again.
         if let Some(r) = khor_node::road::receipt(root, &digest)
@@ -2232,6 +2406,41 @@ mod put_tests {
         assert_eq!(again, first);
         assert_eq!(std::fs::read_to_string(&want).unwrap(), "# notes\n");
         chat_leave(&root, id, &lease).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conversation_folder_landing_preserves_nested_files_and_empty_directories() {
+        let root = std::env::temp_dir().join(format!("khor-chat-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("source/project");
+        std::fs::create_dir_all(source.join("nested/empty")).unwrap();
+        std::fs::write(source.join("root.txt"), "root bytes").unwrap();
+        std::fs::write(source.join("nested/child.txt"), "nested bytes").unwrap();
+        let paths = [source.display().to_string()];
+        let landed = put_paths_on(&root, None, &paths, "").unwrap();
+        let folder = root.join("khor-drop/project");
+        assert_eq!(landed, vec![folder.display().to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(folder.join("root.txt")).unwrap(),
+            "root bytes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("nested/child.txt")).unwrap(),
+            "nested bytes"
+        );
+        assert!(folder.join("nested/empty").is_dir());
+        assert!(
+            source.join("nested/child.txt").is_file(),
+            "Selection sources survive delivery"
+        );
+        let custom = root.join("chosen");
+        std::fs::create_dir_all(&custom).unwrap();
+        assert_eq!(
+            put_paths_on(&root, None, &paths, &custom.display().to_string()).unwrap(),
+            vec![custom.join("project").display().to_string()]
+        );
+        assert!(custom.join("project/nested/empty").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2560,3 +2769,50 @@ mod journal_recovery_tests;
 #[cfg(test)]
 #[path = "chat/history_projection_tests.rs"]
 mod history_projection_tests;
+
+#[cfg(test)]
+mod lightweight_tool_response_tests {
+    use super::*;
+    #[test]
+    fn tool_payloads_do_not_displace_readable_text_and_full_reads_are_unchanged() {
+        use khor_node::session_content::ContentEvent;
+        fn parse(line: &str) -> Vec<ContentEvent> {
+            vec![ContentEvent::Update {
+                update: serde_json::json!({"update":if line.trim()=="tool"{serde_json::json!({"sessionUpdate":"tool_call","toolCallId":"one","title":"Read workspace","status":"completed","rawInput":{"command":"x".repeat(200000)},"rawOutput":"y".repeat(400000)})}else{serde_json::json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Readable answer"}})}}),
+                starts_message: false,
+            }]
+        }
+        let path = std::env::temp_dir().join(format!("khor-tool-summary-{}", std::process::id()));
+        std::fs::write(&path, b"tool\nanswer\n").unwrap();
+        let read = || {
+            khor_node::adaptor::transcript_page::read_page(
+                &mut std::fs::File::open(&path).unwrap(),
+                "sample",
+                None,
+                parse,
+                &|| false,
+            )
+            .unwrap()
+        };
+        let full = history_page_response("session", read(), false, false, &|| false).unwrap();
+        assert_eq!(full.references.len(), 1);
+        let light =
+            history_page_response_mode("session", read(), false, false, &|| false, true).unwrap();
+        assert_eq!(light.entries.len(), 2);
+        assert!(light.references.is_empty());
+        assert_eq!(light.entries[0].tool_deferred, Some(true));
+        assert!(light.encoded_bytes < 4096);
+        let ChatFrame::Note { update } = &light.entries[0].frame else {
+            panic!()
+        };
+        assert!(update["update"].get("rawInput").is_none());
+        assert!(update["update"].get("rawOutput").is_none());
+        assert_eq!(update["update"]["title"], "Read workspace");
+        assert!(
+            serde_json::to_string(&light)
+                .unwrap()
+                .contains("Readable answer")
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}

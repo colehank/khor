@@ -57,7 +57,7 @@ export function MessageActions({text,children,atMs,latestReply,align='start'}:{
     {children}
     <div data-message-toolbar={align} className={cn('mt-xxs flex h-ctl-md items-center gap-xxs',align==='end'&&'justify-end')}>
      {align==='end' && timestamp}
-     <Button size="icon" variant="ghost" className="pointer-coarse:min-h-touch pointer-coarse:min-w-touch" data-message-copy aria-label={copyLabel} title={copyLabel} onClick={()=>void copyText().catch(()=>{})}>
+     <Button size="icon" variant="ghost" data-message-copy aria-label={copyLabel} title={copyLabel} onClick={()=>void copyText().catch(()=>{})}>
       {copy==='copied'?<IconCheck className="size-icon-mark"/>:<IconCopy className="size-icon-mark"/>}
      </Button>
      {align==='start' && timestamp}

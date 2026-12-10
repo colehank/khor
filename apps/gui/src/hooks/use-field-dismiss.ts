@@ -8,7 +8,18 @@ export function useFieldDismiss(open:boolean, regions:()=>Array<HTMLElement|null
   useEffect(()=>{
     if(!open)return;
     let pending: ReturnType<typeof setTimeout> | undefined;
-    const inside=(e:Event)=>latest.current.regions().some(region=>region&&e.composedPath().some(node=>node instanceof Node&&region.contains(node)));
+    const inside=(e:Event)=>latest.current.regions().some(region=>{
+      if(!region)return false;
+      const path=e.composedPath();
+      if(path.some(node=>node instanceof Node&&region.contains(node)))return true;
+      // A portaled Combobox list is still owned by its field. Follow the
+      // accessibility relation instead of treating a candidate as outside.
+      const controls=[...(region.matches('[aria-controls]')?[region]:[]),...region.querySelectorAll<HTMLElement>('[aria-controls]')];
+      return controls.some(control=>(control.getAttribute('aria-controls')??'').split(/\s+/).filter(Boolean).some(id=>{
+        const list=region.ownerDocument.getElementById(id);
+        return list&&path.some(node=>node instanceof Node&&list.contains(node));
+      }));
+    });
     let pressed:{id:number;inside:boolean}|null=null;
     const down=(e:PointerEvent)=>{
       if(e.button===0&&e.isPrimary!==false)pressed={id:e.pointerId,inside:inside(e)};

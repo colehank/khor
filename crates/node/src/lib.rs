@@ -27,6 +27,7 @@ pub mod answers;
 pub mod backup;
 pub(crate) mod beside;
 pub mod cagent;
+mod cagent_exec_title;
 pub mod carry;
 pub mod chat;
 #[cfg(unix)]
@@ -57,6 +58,7 @@ pub mod file_resource;
 pub mod files;
 pub mod git;
 pub mod gui_host;
+mod gui_input;
 pub mod hardware;
 pub mod history;
 pub(crate) mod hop;
@@ -81,6 +83,7 @@ pub mod mcp_worker;
 pub mod merge;
 pub mod modes;
 pub mod native_queue;
+mod observation_read;
 pub(crate) mod once;
 pub mod pause;
 pub mod pictures;
@@ -2234,6 +2237,15 @@ impl Node {
             .iter()
             .filter_map(|agent| agent.spec().map(|spec| (agent.id.to_owned(), spec)))
             .collect();
+        for row in agent_fleet::fleet().agents {
+            if row.program.is_some() {
+                if let Some(spec) = agent_fleet::acp_spec(&row.id) {
+                    agents
+                        .entry(row.registry.unwrap_or(&row.id).to_owned())
+                        .or_insert(spec);
+                }
+            }
+        }
         agents.extend(self.agents_loaded()?.doc.all());
         Ok(agents.into_iter().collect())
     }
@@ -2244,7 +2256,8 @@ impl Node {
             .agents_loaded()?
             .doc
             .get(name)
-            .or_else(|| agent_registry::builtin(name).and_then(|agent| agent.spec())))
+            .or_else(|| agent_registry::builtin(name).and_then(|agent| agent.spec()))
+            .or_else(|| agent_fleet::acp_spec(name)))
     }
 
     /// What sessions a registered agent says it has (`session/list`).
@@ -2658,7 +2671,45 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        Self::launch_on(spec, Self::user_path())
+        let mut launch: serde_json::Value =
+            serde_json::from_str(&Self::launch_on(spec, Self::user_path())?)
+                .map_err(|e| e.to_string())?;
+        // The shipped adapter translates the agent installed on this home.
+        // Paths are resolved locally, never stored in the replicated Spec.
+        for (registry, native, variable) in [
+            ("codex-acp", "codex", "CODEX_PATH"),
+            ("claude-acp", "claude", "CLAUDE_CODE_EXECUTABLE"),
+        ] {
+            let builtin = agent_registry::builtin(registry).and_then(|entry| entry.spec());
+            if builtin.as_ref() != Some(spec) {
+                continue;
+            }
+            if std::env::var_os("npm_config_cache")
+                .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
+                .is_none()
+            {
+                launch["env"]["npm_config_cache"] =
+                    serde_json::json!(Self::root_from_env().join(".khor/agent-npm"));
+            }
+            let installed = if std::env::var_os(variable).is_some() {
+                true
+            } else if let Some(program) = agent_fleet::program(native) {
+                launch["env"][variable] = serde_json::json!(program);
+                true
+            } else {
+                false
+            };
+            let args = launch["args"]
+                .as_array_mut()
+                .ok_or("Invalid adapter launch arguments")?;
+            args.insert(0, serde_json::json!("--prefer-offline"));
+            // An installed CLI supplies the platform binary; keep npm from
+            // downloading another set of optional native CLI distributions.
+            if installed {
+                args.insert(0, serde_json::json!("--omit=optional"));
+            }
+        }
+        serde_json::to_string(&launch).map_err(|e| e.to_string())
     }
 
     /// [`Self::agent_launch`], against a stated `PATH`. Split out so
@@ -5228,6 +5279,23 @@ impl Node {
     }
 
     fn picked_agent(&self, agent: &str) -> Result<Picked, String> {
+        let native = if agent.is_empty() { "claude" } else { agent };
+        if let Some(alias) = match native {
+            "claude" => Some("claude-acp"),
+            "codex" => Some("codex-acp"),
+            _ => None,
+        } {
+            // A deliberate registration wins even if its executable is missing:
+            // failure must name that configuration, never switch providers.
+            if let Some(spec) = self
+                .agents_loaded()?
+                .doc
+                .get(alias)
+                .or_else(|| agent_fleet::acp_spec(native))
+            {
+                return Ok(Picked::Registered(native.into(), spec));
+            }
+        }
         Ok(match agent {
             "" | adaptor::claude::VENDOR => Picked::Claude,
             adaptor::codex::VENDOR => Picked::Codex,
@@ -5260,7 +5328,15 @@ impl Node {
         agent: &str,
     ) -> Result<SessionId, String> {
         self.refuse_unless_hosting()?;
-        let picked = self.picked_agent(agent)?;
+        let picked = if form == "term" {
+            match agent {
+                "" | "claude" => Picked::Claude,
+                "codex" => Picked::Codex,
+                _ => self.picked_agent(agent)?,
+            }
+        } else {
+            self.picked_agent(agent)?
+        };
         // Registered agents have no terminal launch spelling. Their
         // scheduler form receives khor's tools through standard session MCP.
         match (&picked, form) {
@@ -5389,6 +5465,12 @@ impl Node {
                 .ok_or_else(|| msg::takeover_no_record(&id.0))?;
             (full, cwd, "_codexagent")
         };
+        let vendor = if shim == "_codexagent" {
+            "codex"
+        } else {
+            "claude"
+        };
+        let (launch, _) = self.picked_agent(vendor)?.launch()?;
         let sighting = self.live.sighting_of(id);
         // Refuse BEFORE touching a viewer or host when the only owner we know
         // is a thread writer in a potentially shared daemon.
@@ -5492,14 +5574,7 @@ impl Node {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-        let exe = crate::installed_exe()?;
-        gui_host::spawn_gui_host_resume(
-            self.root(),
-            Some(&cwd),
-            &title,
-            &[exe.display().to_string(), shim.into()],
-            &full,
-        )?;
+        gui_host::spawn_gui_host_resume(self.root(), Some(&cwd), &title, &[launch], &full)?;
         // The reborn row wears the vendor's uuid. A khor-minted row was
         // a different spelling of the same conversation — one thing, one
         // row (批A), so the old spelling leaves with the process it

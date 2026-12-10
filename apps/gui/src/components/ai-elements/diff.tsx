@@ -44,7 +44,7 @@ export function AgentDiff({ diff, wrote, onOpenFile }: {
       <CodeBlockActions>{wrote && <Button variant="ghost" size="sm" data-tool-file={wrote} onClick={() => onOpenFile(wrote)}>{gui.web_open}</Button>}<CodeBlockCopyButton value={diff.next} aria-label={gui.copy_text} /></CodeBlockActions>
     </CodeBlockHeader>
     {changed || full ? <CodeBlockContent className="max-h-64">
-      {rows.map((row, n) => row.kind === "gap" ? <Button key={`gap-${row.at}`} data-diff-expand variant="ghost" size="sm" className="justify-start font-sans" onClick={() => setExpanded((now) => new Set([...now, row.at]))}>{gui.diff_unchanged(row.count)}</Button> :
+      {rows.map((row, n) => row.kind === "gap" ? <Button key={`gap-${row.at}`} data-diff-expand variant="ghost" size="sm" className="justify-start" onClick={() => setExpanded((now) => new Set([...now, row.at]))}>{gui.diff_unchanged(row.count)}</Button> :
         <DiffLine key={n} row={row} />)}
     </CodeBlockContent> : <CodeBlockFooter className="pt-in">{gui.chat_diff_no_changes}</CodeBlockFooter>}
     {hasGaps && <CodeBlockFooter><Button data-diff-expand variant="ghost" size="sm" onClick={() => { setFull(!full); setExpanded(new Set()); }}>{full ? gui.chat_diff_changes : gui.chat_diff_full}</Button></CodeBlockFooter>}

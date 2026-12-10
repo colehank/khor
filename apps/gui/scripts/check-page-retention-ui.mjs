@@ -38,7 +38,7 @@ try {
  put(`scripts/${prefix}.tsx`, `
  import {StrictMode,useEffect} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
  import {BrowserPane} from '../src/views/BrowserPane';import {MachineWeb} from '../src/views/MachineWeb';import {releasePages,releaseBorrows} from '../src/views/held';import {TooltipProvider} from '../src/components/ui/tooltip';
- import '../src/styles/tokens.css';import '../src/styles/app.css';
+ import '../src/styles/tokens.css';import '../src/styles/app.css';import '../src/styles/glisse-theme.css';
  const root=createRoot(document.getElementById('root')),no=()=>{},machine={id:'exit',name:'remote',shown:'Remote',me:false,hop:'direct',paused:false,face:null};
  function Host({tab='test',wanted=true,mounted=true,url='https://one.test'}){
   useEffect(()=>{releasePages(wanted?[tab]:[],'fixture');releaseBorrows(wanted?['exit']:[],'fixture');},[tab,wanted]);

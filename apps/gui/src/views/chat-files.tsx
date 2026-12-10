@@ -1,7 +1,15 @@
+import type {AcpResource} from '@/lib/acp-view';
+import {attachmentName} from '@/lib/message-attachments';
+import {inlineMediaKind,inlineMediaSource} from '@/lib/chat-media';
+import {MessageImage,ResourcePreview} from '@/components/ai-elements/resource';
+import {addDeviceComposerFiles,COMPOSER_THUMB_MAX} from '@/lib/composer-file-input';
 import { useFileHandoff } from "@/hooks/use-file-handoff";
-import { cssTimeMs } from "@/lib/css-time";
-import { useFieldDismiss } from "@/hooks/use-field-dismiss";
 import { FileHandoffAction, FileHandoffStatus } from "@/components/FileHandoff";
+import {useWindowNarrow} from '@/hooks/use-narrow';
+import {transferComposerFile} from '@/lib/composer-transfer';
+import {fileTransferring,fileReadyOn} from '@/lib/composer-files';
+import type {FileTransferOwner} from '@/api';
+import type {ComposerReference} from '@/lib/composer-references';
 import { fileManagerLabel } from "@/lib/file-actions";
 // **Files in an agent conversation** (round CHAT, 2026-10-03, the owner:
 // 「gui 对话得做到像 WeChat 一样：发文件、预览文件、还得显示文件在哪个路径」).
@@ -23,8 +31,9 @@ import { fileManagerLabel } from "@/lib/file-actions";
 //
 // # Composing
 //
-// Selection owns a local draft. Only explicit Send prepares/uploads its
-// snapshot to the chosen destination; errors keep the draft for retry.
+// Selection stays private in the picker. Explicit Confirm pins the destination
+// and starts independent cancellable jobs. Sending the turn only consumes
+// completed receipts; errors keep the draft for retry.
 //
 // # Looking at one
 //
@@ -33,15 +42,17 @@ import { fileManagerLabel } from "@/lib/file-actions";
 // sentences for what it will not draw — read only, with the three things
 // a person does next: open it where it lives, copy its path, and hand it
 // on (Finder on the Mac, the system's share sheet on a phone).
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { fetchDevices, fetchFileText, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal } from "@/api";
+import { fetchDevices, fetchFileText, fetchFileStat, fetchLs, fetchPreview, fetchRevealHere, pullFile, reveal } from "@/api";
+import {AttachmentDisclosure} from '@/views/AttachmentDisclosure';
 import {AttachmentCover, ComposerAttachmentRow} from "@/views/AttachmentList";
 import {AttachmentFile} from '@/views/AttachmentFile';
+import {ImageAnnotationSource} from '@/components/ImageAnnotationTarget';
 import {deviceAttachments,pathAttachment,type Attachment} from '@/lib/term-attachments';
 import { DirPicker } from "@/components/DirPicker";
 import { FileKindIcon } from "@/components/FileKindIcon";
-import { IconChevronDown } from "@/components/icons";
+import {IconPlus} from '@/components/icons';
 import { PathCut } from "@/components/PathCut";
 import { PathField } from "@/components/PathField";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -53,6 +64,7 @@ import { cn } from "@/lib/utils";
 import { sizeWord } from "@/views/FilesPane";
 import { defaultFaceOf, FileView, kindOf } from "@/views/FileView";
 import { useShowFile } from "@/views/linkHome";
+import '@/components/content-overlay.css';
 
 /** One file going along with the line being written. */
 export type Pending = import('@/lib/composer-files').PendingFile;
@@ -66,9 +78,8 @@ import {composerFiles,composerReady} from '@/lib/composer-files';
     for minutes (round CHAT). */
 const INLINE_MAX = 5 * 1024 * 1024;
 /** How large a picture still gets a thumbnail on its chip. */
-const THUMB_MAX = 1024 * 1024;
+const THUMB_MAX = COMPOSER_THUMB_MAX;
 
-const why = (e: unknown) => String((e as { message?: string })?.message ?? e);
 
 async function base64Of(f: File): Promise<string> {
   const buf = new Uint8Array(await f.arrayBuffer());
@@ -79,199 +90,120 @@ async function base64Of(f: File): Promise<string> {
   return btoa(bin);
 }
 
-/** `into` is resolved by the explicit send, not by selection. Null
+/** `into` is resolved by explicit picker confirmation, not selection. Null
  * uses the target receive directory; source references stay references. */
 export function usePendingFiles(upload: {
-  put: (file: File, into: string | null) => Promise<string>;
-  putPaths: (paths: string[], into: string | null) => Promise<string[]>;
+  owner:FileTransferOwner;beginTransfer:(token:string,into:string|null)=>Promise<unknown>;
 }, into: string | null = null, session = 'composer',targetMachine:string|null=null) {
   const store=composerFiles(session);
   const items=useSyncExternalStore(store.subscribe,store.snapshot);
-  const [preparing,setPreparing]=useState(false);
-  const lock=useRef(false);
-  const addSources=(entries:Attachment[])=>store.add(entries.map(source=>{
-    const file=source.device?.files[0]?.file;
+  useEffect(()=>{for(const file of store.snapshot())if(file.path!==null&&!fileReadyOn(file,targetMachine))store.patch(file.key,{path:null,transfer:undefined});},[store,targetMachine]);
+  const addSources=(entries:Attachment[])=>{const added=entries.map(source=>{
+    const file=source.dir?undefined:source.device?.files[0]?.file;
     return {key:store.key(),name:source.name,size:source.size,thumb:file?.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null,
-      inline:null,path:!source.device&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&source.from===targetMachine};
-  }));
-  const addFiles=(files:File[])=>addSources(deviceAttachments(files,false,'这台设备'));
+      inline:null,path:!source.device&&!source.native&&source.from===targetMachine?source.path:null,error:null,source,reference:!source.device&&!source.native&&source.from===targetMachine};
+  });store.add(added);return added;};
+  const addFiles=(files:File[])=>{addDeviceComposerFiles(store,files);};
   const addLocalPaths=(paths:string[])=>addSources(paths.map(path=>pathAttachment(path,null,'这台设备')));
   const addPaths=(paths:string[])=>store.add(paths.map(path=>({key:store.key(),name:baseName(path),size:null,thumb:null,inline:null,path,error:null,source:pathAttachment(path,targetMachine,targetMachine??'会话所在机器'),reference:true})));
   const replace=(key:string,file:File)=>{
-    const old=store.snapshot().find(item=>item.key===key);if(!old||lock.current)return;
+    const old=store.snapshot().find(item=>item.key===key);if(!old||fileTransferring(old))return;
     if(old.thumb)URL.revokeObjectURL(old.thumb);
     const source=deviceAttachments([file],false,'这台设备')[0];
-    store.patch(key,{name:file.name,size:file.size,source,path:null,error:null,inline:null,landedInto:undefined,landedOn:undefined,
+    store.patch(key,{name:file.name,size:file.size,source,path:null,error:null,inline:null,landedInto:undefined,landedOn:undefined,mentions:undefined,
       thumb:file.type.startsWith('image/')&&file.size<=THUMB_MAX?URL.createObjectURL(file):null});
   };
+  const start=(file:Pending)=>{
+    if(fileReadyOn(file,targetMachine)||fileTransferring(file))return;
+    const owner=upload.owner,begin=upload.beginTransfer;
+    store.startTransfer(file.key,async(signal,report,token)=>{
+      const path=await transferComposerFile(file,owner,begin,into,signal,report,token);
+      const raw=file.source?.dir?undefined:file.source?.device?.files[0]?.file;
+      const inline:[string,string]|null=raw?.type.startsWith('image/')&&raw.size<=INLINE_MAX?[raw.type,await base64Of(raw)]:null;
+      return {path,inline,landedInto:into,landedOn:targetMachine,reference:false};
+    });
+  };
+  const fileFor=(source:Attachment)=>store.snapshot().find(item=>item.source?.key===source.key||item.path===source.path&&item.landedOn===source.from);
+  const confirm=(sources:Attachment[])=>{
+    const keys=sources.map(source=>fileFor(source)?.key??addSources([source])[0].key);
+    for(const key of keys){const file=store.snapshot().find(file=>file.key===key);if(file)start(file);}
+    return store.snapshot().filter(file=>keys.includes(file.key));
+  };
   const prepare=async():Promise<Pending[]>=>{
-    if(lock.current)throw new Error('附件正在准备');
-    lock.current=true;setPreparing(true);
-    const entries=store.snapshot();
-    try{
-      for(const item of entries){
-        // Execution home may finish resolving after selection. A reference
-        // belongs to its source machine, not whichever home was first painted.
-        if(item.source&&!item.source.device&&item.source.from===targetMachine){
-          store.patch(item.key,{path:item.source.path,reference:true,error:null});continue;
-        }
-        if(item.path!==null&&(!item.source||(!item.reference&&item.landedInto===into&&item.landedOn===targetMachine)))continue;
-        if(!store.snapshot().some(current=>current.key===item.key))continue;
-        store.patch(item.key,{encoding:true,error:null});
-        try{
-          const source=item.source;
-          if(!source)throw new Error('请重新添加此附件');
-          const file=source.device?.files[0]?.file;
-          const path=file?await upload.put(file,into):(await upload.putPaths([source.from?await pullFile(source.from,source.path):source.path],into))[0];
-          if(!path)throw new Error('附件未能送达');
-          const inline:[string,string]|null=file?.type.startsWith('image/')&&file.size<=INLINE_MAX?[file.type,await base64Of(file)]:null;
-          store.patch(item.key,{path,inline,encoding:false,landedInto:into,landedOn:targetMachine,reference:false});
-        }catch(error){store.patch(item.key,{encoding:false,error:why(error)});throw error;}
-      }
-      const keys=new Set(entries.map(item=>item.key));
-      return store.snapshot().filter(item=>keys.has(item.key));
-    }finally{lock.current=false;setPreparing(false);}
+    const files=store.snapshot();if(!composerReady(files)||!files.every(file=>fileReadyOn(file,targetMachine)))throw new Error('请先确认并完成文件传输');return files;
   };
   const restore=(remembered:readonly Pending[])=>store.add(remembered.map(item=>({...item,key:store.key(),thumb:null})));
-  return {items,addFiles,addLocalPaths,addPaths,addSources,replace,prepare,preparing,
-    retry:(key:string)=>store.patch(key,{error:null}),remove:(key:string)=>{if(!lock.current)store.remove(key);},clear:()=>store.clear(),restore,
-    busy:preparing,ready:!preparing&&composerReady(items)};
+  return {items,addFiles,addLocalPaths,addPaths,addSources,replace,prepare,confirm,fileFor,preparing:false,
+    syncReferences:(references:readonly ComposerReference[])=>store.syncReferences(references),
+    retry:(key:string)=>{const file=store.snapshot().find(file=>file.key===key);if(file)start(file);},remove:(key:string)=>store.remove(key),clear:()=>store.clear(),restore,
+    discardUnconfirmed:()=>{for(const item of store.snapshot())if(item.path===null&&(!item.transfer||item.transfer.state==='awaiting'))store.remove(item.key);},
+    busy:false,ready:composerReady(items)&&items.every(file=>fileReadyOn(file,targetMachine))};
 }
 
-/** Fly each visible cover between its place in the pile and its own preview. */
-function moveAttachmentCovers(button: HTMLElement, details: HTMLElement, opening: boolean) {
-  const list = details.querySelector<HTMLElement>('[data-composer-attachment-list]');
-  const pile = button.querySelector<HTMLElement>('[data-attachment-chip]');
-  if (!list || !pile) return;
-  if (opening) list.scrollTop = 0;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const origin = pile.getBoundingClientRect();
-  const viewport = list.getBoundingClientRect();
-  const style = getComputedStyle(button);
-  const duration = cssTimeMs(style.getPropertyValue('--dur-240'));
-  const easing = style.getPropertyValue('--ease-move').trim();
-  const icons = list.querySelectorAll<HTMLElement>('[data-attachment-art]');
-  pile.querySelectorAll<HTMLElement>('[data-attachment-chip-face]').forEach((face, index) => {
-    const target = icons[index];
-    if (!target) return;
-    const box = target.getBoundingClientRect();
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    if (y < viewport.top || y > viewport.bottom || !box.height) return;
-    const previous = face.getAnimations()[0];
-    const current = getComputedStyle(face).transform;
-    previous?.cancel();
-    const stacked = getComputedStyle(face).transform;
-    const dx = x - origin.x - origin.width / 2;
-    const dy = y - origin.y - origin.height / 2;
-    const scale = target.offsetWidth / face.offsetWidth;
-    const expanded = `translate(${dx}px, ${dy}px) scale(${scale})`;
-    target.getAnimations().forEach(animation => animation.cancel());
-    target.animate([{opacity: 0}, {opacity: 0}], {duration});
-    face.animate([
-      { transform: previous ? current : opening ? stacked : expanded, opacity: 1 },
-      { transform: opening ? expanded : stacked, opacity: 1 },
-    ], { duration, easing });
-  });
+/** Completion, inline links and the attachment pile share the same preview. */
+export function ComposerFilePreview({entry,items,onClose}:{entry:Attachment|null;items:readonly Pending[];onClose:()=>void}){
+ const chosen=items.find(item=>entry&&(item.source?.key===entry.key||item.path===entry.path&&item.landedOn===entry.from));
+ const preview=chosen?.path&&chosen.landedOn!==undefined?pathAttachment(chosen.path,chosen.landedOn,entry?.shown??'会话所在机器',chosen.source?.dir,chosen.size):entry;
+ return <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={preview} devices={[]} onClose={onClose}/></ImageAnnotationSource.Provider>;
 }
+
+export function draftAttachmentSource(file:Pending,targetMachine:string|null,shown:string){
+ return file.path&&file.landedOn!==undefined?pathAttachment(file.path,targetMachine,shown,file.source?.dir,file.size):file.source??(file.path?pathAttachment(file.path,targetMachine,shown):null);
+}
+
+export const pendingFileSources=(items:readonly Pending[],targetMachine:string|null,shown:string)=>items.flatMap(file=>{const source=draftAttachmentSource(file,targetMachine,shown);return source?[source]:[];});
 
 /** Keep the writing surface compact while the draft owns its files. */
-export function ComposerAttachments({ items, onRemove, machine, here, onRetry, busy = false,
-  documents = [], onRemoveDocument, destination }: {
-  items: Pending[];
-  onRemove: (key: string) => void;
-  machine: string;
-  here: boolean;
-  onRetry?: (key: string) => void;
-  busy?: boolean;
-  documents?: [string, string][];
-  onRemoveDocument?: (index: number) => void;
-  destination?: ReactNode;
-}) {
-  // Wait for the first expansion before loading file facts and destination.
-  const [open, setOpen] = useState<boolean | null>(null);
-  const [looking, setLooking] = useState<string | Attachment | null>(null);
-  const detailsId = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const details = useRef<HTMLDivElement>(null);
-  useFieldDismiss(open === true, () => {
-    // The portalled file preview and directory picker temporarily own all clicks.
-    if (details.current?.closest('[aria-hidden="true"]')) return [document.body];
-    return [trigger.current, details.current];
-  }, () => setOpen(false));
-  const count = items.length + documents.length;
-  useLayoutEffect(() => {
-    if (open !== null && trigger.current && details.current) moveAttachmentCovers(trigger.current, details.current, open);
-  }, [open]);
-  useEffect(() => { if (count === 0) setOpen(null); }, [count]);
-  if (count === 0) return null;
-  const first = items[0];
-  const name = first?.name ?? documents[0][0];
-  const covers = [
-    ...items.slice(0, 3).map(item => ({key: item.key, name: item.name, thumb: item.thumb, dir: item.source?.dir})),
-    ...documents.slice(0, Math.max(0, 3 - items.length)).map(([name], index) => ({key: `doc-${index}`, name, thumb: null, dir: false})),
-  ];
-  const failed = items.some(item => item.error);
-  const label = count === 1 ? `附件：${name}` : `${count} 个附件`;
-  const chosen=items.find(item=>item.key===looking);
-  const chosenEntry=typeof looking === "object" ? looking : chosen?.source ?? (chosen?.path ? pathAttachment(chosen.path,here?null:machine,machine) : null);
-  return (
-    <>
-        <button ref={trigger} type="button" data-composer-attachment-preview data-composer-attachment-count={count} data-attachment-failed={failed || undefined}
-          aria-label={failed ? `${label}，发送失败` : label}
-          aria-controls={detailsId} aria-expanded={open === true}
-          onMouseDown={event => {
-            const field = document.activeElement;
-            if (field?.matches("[data-composer-text]") && field.closest("[data-chat-box]") === event.currentTarget.closest("[data-chat-box]")) event.preventDefault();
-          }}
-          onClick={() => setOpen(current => !current)}
-          onKeyDown={event => {
-            if (event.key === "Escape" && open) {
-              event.stopPropagation();
-              setOpen(false);
-            }
-          }}
-          className="absolute -top-in left-row z-20 flex h-glass-btn max-w-[min(70%,20ch)] items-center gap-in rounded-md text-callout focus-visible:outline-2 focus-visible:outline-ring">
-          <span aria-hidden="true" data-attachment-chip data-stacked={count>1||undefined}>
-            {covers.map(item => <AttachmentCover key={item.key} name={item.name} thumb={item.thumb} dir={item.dir} stacked/>)}
-          </span>
-          <span data-attachment-toggle-label className="flex min-w-0 items-center gap-xxs">
-          {count === 1 && <span className="truncate rounded-md border bg-popover px-xxs">{name}</span>}
-          {count > 1 && <span aria-hidden="true" className="rounded-full border bg-popover px-xxs tabular-nums">{count}</span>}
-          {failed && <span aria-hidden="true" className="min-w-0 truncate text-destructive">发送失败</span>}
-          {open && <IconChevronDown centred className="size-kind-mark flex-none text-muted-foreground"/>}
-          </span>
-        </button>
-      <div ref={details} id={detailsId} role="region" aria-label="附件详情" data-composer-attachment-details data-expanded={open || undefined}
-        className="glass absolute z-10 rounded-xl text-popover-foreground"
-        inert={!open} onKeyDown={event => {
-          if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
-          event.stopPropagation();
-          setOpen(false);
-          trigger.current?.focus({ preventScroll: true });
-        }}>
-        {open !== null && <>
-            <ul data-composer-attachment-list aria-label="已选附件">
-              {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,
-                detail:item.reference ? `${item.source?.shown ?? machine} · 引用原文件` : item.source?.shown}}
-                disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)}
-                onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
-              {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`}
-                item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
-                onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:"text/plain"})],false,gui.machine_here)[0])}
-                onRemove={()=>onRemoveDocument?.(index)}/>)}
-            </ul>
-            <div data-attachment-save-location>
-              {items.length > 0 && destination ? destination :
-                <span className="flex items-center gap-in py-in text-callout">
-                  <span className="text-muted-foreground">发送到</span>{items.length ? '会话所在机器' : '当前对话'}
-                </span>}
-            </div>
-        </>}
-      </div>
-      <AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/>
-    </>
-  );
+export function ComposerAttachments({items,onRemove,machine,here,onRetry,busy=false,documents=[],onRemoveDocument,destination,onAdd}:{
+ items:Pending[];onRemove:(key:string)=>void;machine:string;here:boolean;onRetry?:(key:string)=>void;busy?:boolean;
+ documents?:[string,string][];onRemoveDocument?:(index:number)=>void;destination?:ReactNode;onAdd?:()=>void;
+}){
+ const [looking,setLooking]=useState<string|Attachment|null>(null);
+ const count=items.length+documents.length;
+ const covers=[...items.slice(0,3).map(item=>({key:item.key,name:item.name,thumb:item.thumb,dir:item.source?.dir})),
+  ...documents.slice(0,Math.max(0,3-items.length)).map(([name],index)=>({key:`doc-${index}`,name,thumb:null,dir:false}))];
+ const chosen=items.find(item=>item.key===looking);
+ const chosenEntry=typeof looking==='object'?looking:chosen?draftAttachmentSource(chosen,here?null:machine,machine):null;
+ return <>
+  <AttachmentDisclosure kind="composer" count={count} covers={covers} failed={items.some(item=>item.error)}
+   regions={()=>[looking!==null?document.querySelector<HTMLElement>('[data-attachment-file]'):null]}>{close=><>
+   <ul data-composer-attachment-list data-attachment-disclosure-list aria-label="已选附件">
+    {items.map(item=><ComposerAttachmentRow key={item.key} item={{...item,detail:`${machine||'会话所在机器'} · ${item.path??(fileTransferring(item)?'传输完成后可发送':'待确认传输')}`}}
+     disabled={busy||!!item.encoding||(!item.source&&item.path===null&&!item.error)} onOpen={()=>setLooking(item.key)} onRemove={()=>onRemove(item.key)} onRetry={onRetry?()=>onRetry(item.key):undefined}/>)}
+    {documents.map(([title,text],index)=><ComposerAttachmentRow key={`doc-${index}`} item={{key:`doc-${index}`,name:title,size:null}} snippet={text} disabled={busy}
+     onOpen={()=>setLooking(deviceAttachments([new File([text],title,{type:'text/plain'})],false,gui.machine_here)[0])} onRemove={()=>onRemoveDocument?.(index)}/>)}
+    {onAdd&&<li data-attachment-row><button type="button" data-attachment-add disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{close();onAdd();}} className="flex w-full items-center gap-row rounded-md px-in py-in text-left text-body">
+     <span data-attachment-art className="grid place-items-center"><IconPlus className="size-icon-mark"/></span><span>继续添加</span>
+    </button></li>}
+   </ul>
+   {items.some(item=>item.path===null)&&destination&&<div data-attachment-save-location>{destination}</div>}
+  </>}</AttachmentDisclosure>
+  <ImageAnnotationSource.Provider value={chosen?{annotation:chosen.annotation,pendingKey:chosen.key}:null}><AttachmentFile entry={chosenEntry} devices={[]} onClose={()=>setLooking(null)}/></ImageAnnotationSource.Provider>
+ </>;
+}
+
+/** Sent files keep the same disclosure without draft mutation controls. */
+export function SentAttachments({paths,machine,shown,onOpen,resources=[]}:{paths:string[];resources?:readonly AcpResource[];machine:string;shown:string;onOpen:(path:string)=>void}){
+ const [looking,setLooking]=useState<number|null>(null),[previewOpen,setPreviewOpen]=useState(false);
+ const openResource=(index:number)=>{setLooking(index);setPreviewOpen(true)};
+ const covers=[...paths.map((path,index)=>({key:`path:${index}`,name:shownName(path)})),
+  ...resources.map((item,index)=>({key:`resource:${index}`,name:attachmentName(item),thumb:inlineMediaKind(item)==='image'?inlineMediaSource(item):null}))];
+ const openSingle=()=>paths.length?onOpen(paths[0]):openResource(0);
+ return <>
+  <AttachmentDisclosure kind="message" count={covers.length} covers={covers.slice(0,3)} onSingleOpen={openSingle}
+   regions={()=>[document.querySelector<HTMLElement>('[data-file-preview],[data-image-resource-preview]')]}>
+   <ul data-message-attachment-list data-attachment-disclosure-list aria-label="已发送附件">
+    {paths.map((path,index)=><li key={`path:${index}`} data-attachment-row><FileCard embedded machine={machine} shown={shown} path={path} onOpen={()=>onOpen(path)}/></li>)}
+    {resources.map((item,index)=><li key={`resource:${index}`} data-attachment-row>
+     <button type="button" data-message-resource={index} onClick={()=>openResource(index)} className="flex w-full min-w-0 items-center gap-row rounded-md px-in py-in text-left">
+      <AttachmentCover name={attachmentName(item)} thumb={inlineMediaKind(item)==='image'?inlineMediaSource(item):null}/>
+      <span className="min-w-0 truncate text-body font-label">{attachmentName(item)}</span>
+     </button>
+    </li>)}
+   </ul>
+  </AttachmentDisclosure>
+  {looking!==null&&resources[looking]&&<ResourcePreview item={resources[looking]} open={previewOpen} onOpenChange={setPreviewOpen} onOpenFile={onOpen}/>}
+ </>;
 }
 
 /**
@@ -442,6 +374,7 @@ export function FilePreview({
   /** The face it opens on; left out, the file's own (`defaultFaceOf`). */
   initialFace?: "source" | "preview";
 }) {
+  const narrow=useWindowNarrow();
   const handoff=useFileHandoff(machine,path??"",path!==null);
   const opening = initialFace ?? (path === null ? "source" : defaultFaceOf(path));
   const [face, setFace] = useState(opening);
@@ -483,9 +416,12 @@ export function FilePreview({
     <Dialog open={path !== null} onOpenChange={(o) => !o && onClose()}>
       <TaskOverlay
         data-file-preview={path ?? undefined}
-        // The phone's sheet (grabber, pulled down to put away); a window
-        // over the scrim elsewhere, closed by a press outside or Esc.
+        data-content-reader-overlay={kind !== 'image' && kind !== 'svg' || undefined}
+        // Images use a narrow full-screen viewer or a wide modal. Other
+        // files retain the responsive task's Sheet/Modal presentation.
         purpose="preview"
+        data-image-lightbox={kind === 'image' || kind === 'svg' || undefined}
+        presentation={kind === 'image' || kind === 'svg' ? narrow?'fullscreen':'modal' : undefined}
 
       >
         {path !== null && (
@@ -495,7 +431,7 @@ export function FilePreview({
               className="flex flex-none flex-col gap-in"
             >
               <DialogTitle>{shownName(path)}</DialogTitle>
-              <TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>}/>
+              {kind !== 'image'&&kind !== 'svg'&&<TaskActions close={<Button data-file-preview-close onClick={onClose}>{gui.close}</Button>}/>}
               <div className="flex min-w-0 text-caption text-muted-foreground">
                 {shown && <span className="flex-none">{shown}&nbsp;·&nbsp;</span>}
                 <PathCut text={path} className="min-w-0 flex-1" />
@@ -544,6 +480,9 @@ export function FilePreview({
               {/* The workspace's own view of a file, read only: editing is
                   the file view's, one press away above. */}
               <FileView
+                onAnnotationStaged={onClose}
+                imageViewerActions={kind === 'image' || kind === 'svg' ? {close:onClose} : undefined}
+                imageFit={!narrow && (kind === 'image' || kind === 'svg')}
                 handoff={handoff}
                 key={`${machine} ${path}`}
                 machine={machine}
@@ -587,11 +526,13 @@ function factsOf(machine: string, path: string, stamp: string): Promise<Facts | 
   const p = fetchLs(machine, dir).then(
     async (l): Promise<Facts> => {
       const row = l.entries.find((e) => e.name === name && !e.dir);
-      if (!row) return { size: null, thumb: null };
-      if (kindOf(path) !== "image" || row.size > THUMB_MAX) return { size: row.size, thumb: null };
+      // A known file can be absent from a truncated or not-yet-refreshed listing.
+      const size = row?.size ?? await fetchFileStat(machine,path).then(stat=>stat.total,()=>null);
+      if (size===null||!Number.isFinite(size)||size<0) return { size: null, thumb: null };
+      if (kindOf(path) !== "image" || size > THUMB_MAX) return { size, thumb: null };
       const look = await fetchPreview(machine, path).catch(() => null);
       const thumb = look && look.data !== "" && !look.cut ? `data:${look.media};base64,${look.data}` : null;
-      return { size: row.size, thumb };
+      return { size, thumb };
     },
     () => {
       forgetFact(key);
@@ -642,6 +583,7 @@ export function FileCard({
   stamp = "",
   onOpen,
   embedded = false,
+  message = false,
 }: {
   /** The API's spelling of the machine the file is on. */
   machine: string;
@@ -656,9 +598,12 @@ export function FileCard({
   onOpen: () => void;
   /** The containing draft row owns the width and single background. */
   embedded?: boolean;
+  /** A standalone sent image is its content rather than a compact file row. */
+  message?: boolean;
 }) {
   const { size, thumb } = useFacts(machine, path, stamp);
   const name = shownName(path);
+  if(message&&thumb&&kindOf(path)==='image')return <MessageImage source={thumb} name={name} path={path} onOpen={onOpen}/>;
   const first = [note, size === null ? null : sizeWord(size)].filter(Boolean).join(" · ");
   return (
     <button
@@ -668,13 +613,13 @@ export function FileCard({
       title={path}
       className={cn("flex max-w-full min-w-0 items-center gap-row rounded-lg p-2 text-left",embedded?"w-full bg-transparent":"w-80 bg-fill")}
     >
-      {thumb ? (
+      {embedded ? <AttachmentCover name={name} thumb={thumb}/> : thumb ? (
         <img src={thumb} alt="" className="size-10 flex-none rounded-md object-cover" />
       ) : (
         <FileKindIcon name={name} className="size-10 flex-none" />
       )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span data-chat-file-name className="truncate text-body text-foreground">
+        <span data-chat-file-name className={cn("truncate text-body text-foreground",embedded&&"font-label")}>
           {name}
         </span>
         {first && <span className="text-caption text-muted-foreground tabular-nums">{first}</span>}

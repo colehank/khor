@@ -41,6 +41,8 @@ const EMPTY: Tabs = { tabs: [], active: null };
  * nothing behind, a reload included.
  */
 const NEW_TAB = "new-tab:";
+/** One unpersisted preview seat. Discovery itself never creates a tab. */
+export const IMPORT_PREVIEW_TAB = NEW_TAB + 'import-preview';
 export const isNewTab = (id: string | null | undefined): boolean => !!id && id.startsWith(NEW_TAB);
 export const newTabId = (): string => `${NEW_TAB}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 

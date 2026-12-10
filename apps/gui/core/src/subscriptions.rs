@@ -49,3 +49,54 @@ pub async fn import(root: &Path, machine: &str, provider: &str) -> Result<String
         ))),
     }
 }
+
+/// Explicit quota preview on the selected credential home. Does not adopt it.
+pub async fn preview(
+    root: &Path,
+    machine: &str,
+    provider: String,
+    name: String,
+    kind: String,
+    base_url: Option<String>,
+    key: Option<String>,
+) -> Result<crate::AccountRing, String> {
+    let n = Node::open(root.to_path_buf())?;
+    match n
+        .subscriptions_on(
+            machine,
+            Action::Preview {
+                provider,
+                name,
+                kind: kind.clone(),
+                base_url: base_url.clone(),
+                key,
+            },
+        )
+        .await?
+    {
+        Answer::Previewed { reading } => {
+            let reading = *reading;
+            let home_name = n
+                .devices()?
+                .into_iter()
+                .find(|d| d.id == reading.home)
+                .map(|d| d.name)
+                .unwrap_or_else(|| reading.home.clone());
+            Ok(crate::AccountRing {
+                mine: reading.home == n.device_str(),
+                home_name,
+                strain: khor_node::accounts::strain_of(reading.fill),
+                age_ms: 0,
+                base_url,
+                budget: None,
+                unit: None,
+                pinned: false,
+                kind,
+                reading,
+            })
+        }
+        other => Err(khor_catalog::msg::peer_non_answer(format_args!(
+            "{other:?}"
+        ))),
+    }
+}

@@ -1003,6 +1003,7 @@ fn said(block: &serde_json::Value) -> Option<SessionUpdate> {
             let name = block["name"].as_str().unwrap_or("tool");
             let input = &block["input"];
             let mut call = ToolCall::new(id.to_owned(), titled(name, input))
+                .name(name.to_owned())
                 .kind(kind_of(name))
                 // **`InProgress`, not the default.** A `ToolCall` built
                 // without a status serialises as `pending`, and claude
@@ -1077,10 +1078,29 @@ fn settled_with_text(block: &serde_json::Value, text: Option<String>) -> Option<
     // list of blocks the rest, so both are read. A tool that returned
     // nothing gets no content rather than an empty block: an empty
     // panel that opens onto nothing is worse than no panel.
+    let mut content = Vec::new();
     if let Some(text) = text {
-        fields = fields.content(vec![ToolCallContent::Content(Content::new(
-            ContentBlock::Text(TextContent::new(text)),
-        ))]);
+        content.push(ToolCallContent::Content(Content::new(ContentBlock::Text(
+            TextContent::new(text),
+        ))));
+    }
+    // Claude's native image source differs from ACP. Normalize it here;
+    // SDK-supported resource/audio blocks already use the common shape.
+    for block in block["content"].as_array().into_iter().flatten() {
+        if block["type"] == "text" {
+            continue;
+        }
+        let canonical = if block["type"] == "image" && block["source"]["type"] == "base64" {
+            serde_json::json!({"type":"image","mimeType":block["source"]["media_type"],"data":block["source"]["data"]})
+        } else {
+            block.clone()
+        };
+        if let Ok(block) = serde_json::from_value::<ContentBlock>(canonical) {
+            content.push(ToolCallContent::Content(Content::new(block)));
+        }
+    }
+    if !content.is_empty() {
+        fields = fields.content(content);
     }
     Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
         id.to_owned(),
@@ -1214,6 +1234,15 @@ fn titled(name: &str, input: &serde_json::Value) -> String {
     if let Some(d) = s("description") {
         return d.to_owned();
     }
+    if matches!(name, "exec" | "functions.exec") {
+        if let Some(title) = input
+            .as_str()
+            .or_else(|| s("code"))
+            .and_then(crate::cagent_exec_title::summarize)
+        {
+            return title;
+        }
+    }
     let detail = match name {
         "Read" | "Edit" | "Write" | "NotebookEdit" => s("file_path").map(tail_of),
         "Grep" | "Glob" => s("pattern").map(str::to_owned),
@@ -1221,6 +1250,12 @@ fn titled(name: &str, input: &serde_json::Value) -> String {
         "WebFetch" | "WebSearch" => s("url").or_else(|| s("query")).map(str::to_owned),
         "Skill" => s("skill").map(str::to_owned),
         "Bash" | "BashOutput" => s("command").map(str::to_owned),
+        // Exact native Codex names, retained for historical JSONL fallback.
+        // New sessions get the upstream adapter's human-readable ACP title.
+        "exec_command" | "functions.exec_command" => {
+            s("cmd").or_else(|| s("command")).map(str::to_owned)
+        }
+        "write_stdin" | "functions.write_stdin" => s("chars").map(str::to_owned),
         _ => None,
     };
     match detail {
@@ -1264,7 +1299,15 @@ fn kind_of(name: &str) -> ToolKind {
     match name {
         "Read" | "NotebookRead" => ToolKind::Read,
         "Write" | "Edit" | "NotebookEdit" => ToolKind::Edit,
-        "Bash" | "BashOutput" | "KillShell" => ToolKind::Execute,
+        "Bash"
+        | "BashOutput"
+        | "KillShell"
+        | "exec"
+        | "functions.exec"
+        | "exec_command"
+        | "functions.exec_command"
+        | "write_stdin"
+        | "functions.write_stdin" => ToolKind::Execute,
         "Glob" | "Grep" | "ToolSearch" | "WebSearch" => ToolKind::Search,
         "WebFetch" => ToolKind::Fetch,
         "Task" => ToolKind::Think,
@@ -1391,6 +1434,31 @@ mod wire_tests {
         // A person talking on the same kind of line is not a tool.
         let words = serde_json::json!({ "type": "text", "text": "look at the docs" });
         assert!(super::settled(&words).is_none());
+    }
+
+    #[test]
+    fn tool_results_keep_native_images_and_standard_resources() {
+        let result = serde_json::json!({"type":"tool_result","tool_use_id":"media","content":[
+            {"type":"text","text":"Screenshot"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}},
+            {"type":"resource","resource":{"uri":"file:///work/clip.mp4","mimeType":"video/mp4","blob":"aGVsbG8="}}
+        ]});
+        let update = serde_json::to_value(super::settled(&result).unwrap()).unwrap();
+        assert_eq!(update["content"].as_array().unwrap().len(), 3);
+        assert_eq!(update["content"][0]["content"]["text"], "Screenshot");
+        assert_eq!(update["content"][1]["content"]["data"], "aGVsbG8=");
+        assert_eq!(
+            update["content"][2]["content"]["resource"]["mimeType"],
+            "video/mp4"
+        );
+        let call = serde_json::to_value(
+            super::said(
+                &serde_json::json!({"type":"tool_use","id":"read","name":"Read","input":{}}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(call["name"], "Read");
     }
 
     /// **The numbers are the ones a real claude put on the wire**, not

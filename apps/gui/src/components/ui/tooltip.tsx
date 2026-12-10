@@ -3,8 +3,7 @@
 // the rest of this app already depends on); the enter/exit motion is fed
 // by our tokens rather than tw-animate-css's defaults (`duration-*` and
 // `ease-*` set the very variables `animate-in` reads); it wears the
-// popover surface instead of inverted ink, so it belongs to the same
-// paper as every other floating thing here; and it carries no arrow —
+// shared glass surface instead of inverted ink; and it carries no arrow —
 // the rail label is a name, not a callout.
 //
 // **A tooltip waits, then follows** (the audit fix plan F6.1,
@@ -16,6 +15,7 @@
 // lit a label.
 import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { useOverlayPortalContainer } from "./overlay-portal";
 
 import { cn } from "@/lib/utils";
 import { overlapsNativePage } from "@/lib/native-page-yield";
@@ -69,6 +69,7 @@ function TooltipContent({
   style,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  const container = useOverlayPortalContainer();
   const element = React.useRef<HTMLDivElement | null>(null);
   const [node, setNode] = React.useState<HTMLDivElement | null>(null);
   const [suppressed, setSuppressed] = React.useState(true);
@@ -96,19 +97,20 @@ function TooltipContent({
     return () => { resized.disconnect(); changed.disconnect(); window.removeEventListener("resize", measure); document.removeEventListener("scroll", measure, true); };
   }, [node, measure]);
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={container}>
       <TooltipPrimitive.Content
         ref={attach}
         style={{...style, ...(suppressed ? {visibility:"hidden" as const} : {})}}
         data-slot="tooltip-content"
+        data-standard-material="tooltip"
         sideOffset={sideOffset}
         className={cn(
           // docs/design-system components/Tooltip: as wide as its word
-          // (`w-max`, at most 256), `caption` on `popover` with a hairline,
-          // `radius-sm`, and the `float` shadow — it is a thing that floats.
-          "z-50 w-max max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-sm border bg-popover px-in py-xxs text-caption text-balance text-popover-foreground shadow-(--shadow-float)",
+          // (`w-max`, at most 256), caption and radius-sm. Radix owns the
+          // delay/placement. Brief text hints use a readable standard surface.
+          "z-50 w-max max-w-64 origin-(--radix-tooltip-content-transform-origin) rounded-sm bg-popover shadow-float px-in py-xxs text-caption text-balance text-foreground",
           "duration-[var(--dur-120)] ease-[var(--ease-out)]",
-          "animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "animate-in fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none",
           className,
         )}
         {...props}

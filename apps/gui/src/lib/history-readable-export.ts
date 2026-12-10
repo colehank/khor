@@ -1,3 +1,5 @@
+import type {HistoryPage} from '@/gen/bindings/HistoryPage';
+import {historyDisplayScan} from './history-window';
 import type {historySource} from './history-source';
 import {checkedReplayPage} from './history-find-stream';
 import {paintHistory,type HistoryItem} from './history-paint';
@@ -16,9 +18,15 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
  const write=async(text:string)=>{check();await writer.write(encoder.encode(text));};
  const read=async(cursor:string|null)=>{check();const page=checkedReplayPage(await source.page(cursor,false,signal));check();return page;};
  try{
-  const pages:{cursor:string;first:string|null;last:string|null}[]=[],seen=new Set<string>();let cursor:string|null=null;
+  const backward=historyDisplayScan(),forward=historyDisplayScan();
+  const pages:{cursor:string;first:string|null;last:string|null;crossing:NonNullable<HistoryPage['hidden']>}[]=[];
+  const seen=new Set<string>();
+  let cursor:string|null=null;
   for(;;){
-   const page=await read(cursor);await new Promise(resolve=>setTimeout(resolve,0));check();pages.push({cursor:page.newer,first:page.entries[0]?.key??null,last:page.entries.at(-1)?.key??null});
+   const page=await read(cursor);
+   await new Promise(resolve=>setTimeout(resolve,0));check();
+   pages.push({cursor:page.newer,first:page.entries[0]?.key??null,last:page.entries.at(-1)?.key??null,
+    crossing:backward(page).crossing});
    if(pages.length>4096)throw new Error('对话超过单次导出范围');
    if(page.older===null)break;
    if(seen.has(page.older)||page.older===cursor)throw new Error('历史读取未前进');seen.add(page.older);cursor=page.older;
@@ -35,7 +43,7 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
    previousText='text' in item?{who:item.who,messageId:messageId??(continued?previousText?.messageId:undefined)}:null;
   };
   for(const saved of pages.reverse()){
-   const page=await read(saved.cursor);
+   const page=forward(await read(saved.cursor),saved.crossing).page;
    if((page.entries[0]?.key??null)!==saved.first||(page.entries.at(-1)?.key??null)!==saved.last)throw new Error('历史来源已变化，请重试');
    const items=paintHistory(page.entries,page.references);
    if(page.references.length&&items.some(item=>!item.historyRecords.some(source=>source.record)))throw new Error('无法确认原记录的顺序，请单独导出原始记录');
