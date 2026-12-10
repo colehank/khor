@@ -1,0 +1,39 @@
+diff --git a/apps/gui/src/hooks/use-history-prefetch.ts b/apps/gui/src/hooks/use-history-prefetch.ts
+index 4cc696643..6a0c74680 100644
+--- a/apps/gui/src/hooks/use-history-prefetch.ts
++++ b/apps/gui/src/hooks/use-history-prefetch.ts
+@@ -49,10 +49,11 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
+    setBlocked(position.settling?'older':loading===edge||uncoveredTop?edge:null);
+    if(state.busy)return;
+    current.current.prefetch?.(direction.current==='down'?'newer':'older');
++   const activeInput=touchY!==null||pointer||(inputActive&&performance.now()-lastInputAt<200);
+    // Warming and an active pan use the library's corrected coordinates. Once
+    // input stops, wait for its queued native anchor rather than consuming a
+    // cached page because the old painted edge still appears uncovered.
+-   if(position.settling&&touchY===null&&!pointer&&(!inputActive||performance.now()-lastInputAt>=200))return;
++   if(position.settling&&!activeInput)return;
+    // Native JSONL windows can be entirely invisible (tool payloads, ignored
+    // updates or incomplete records). Finish the same request for *readable*
+    // history even after the gesture ended, without moving the reading line.
+@@ -84,7 +85,9 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
+    if(!nearTop&&!nearBottom){visit.current={seen:new Set(),count:0};return;}
+    // Prepare readable room ahead of the pan, not merely one wire page. A
+    // slow source can return many tool-only windows; stop before eviction.
+-   const filling = direction.current!==null&&historyWindowHasRoom(state.window)
++   // Once input ends, transient post-commit measurements cannot buy another
++   // visible page. The original request still crosses invisible pages above.
++   const filling = activeInput&&direction.current!==null&&historyWindowHasRoom(state.window)
+      && (direction.current==='up'?top:bottom)<element.clientHeight;
+    if(direction.current!==null&&!armed.current&&!uncoveredTop&&!filling)return;
+    const target=historyPrefetchTarget(state.window,nearTop,nearBottom,readingLatest.current,direction.current==='up',direction.current==='down');
+@@ -93,6 +96,10 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
+    const owner=visit.current, intent=direction.current;
+    const stillWanted=()=>{
+      if(visit.current!==owner||direction.current!==intent)return false;
++     // This response covers input received while it was pending. Retire that
++     // demand at commit, not at scrollend: a short first gesture may end
++     // before its initial request is admitted. Invisible pages can rearm above.
++     armed.current=false;
+      // Measure at commit time: the reader can travel several screens during IO.
+      if(intent && target){
+        pageLayout={intent, cursor:target.cursor, edge:readEdge(intent,readPosition()), owner};
