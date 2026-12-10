@@ -35,7 +35,7 @@ return <TooltipProvider><main style={{height,display:'flex',flexDirection:'colum
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 function transport(){
- const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[]};let serial=0;
+ const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
  const query=new URLSearchParams(location.search);
  if(query.get('scene')==='dense')wire.count=8192;
  if(query.has('source-count'))wire.count=Number(query.get('source-count'));
@@ -99,12 +99,12 @@ function transport(){
   }
   const value={entries,references:[],...(args.binding==='scrollbar'?{source_bytes:count*1000}:{}),older:start?'page:'+start:null,newer:'page:'+end,has_more:args.newer&&end<count,reset:false,encoded_bytes:0};
   if(args.binding==='media')value.older=null;
-  if(args.binding==='touch'||args.binding==='touch-progress'){
+  if(entries.length&&(args.binding==='touch'||args.binding==='touch-progress')){
    value.entries=entries.filter((_,index)=>index%24===0);
    for(const entry of value.entries){entry.starts_message=true;entry.frame.update.update.content.text+='触屏下正在阅读的同一段文字。'.repeat(24);}
    value.entries[0].frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-'+start,title:'读取工作区',kind:'execute',status:'completed',content:[]};
   }
-  if(args.binding==='touch-progress'||args.binding==='touch-gap'){
+  if(entries.length&&(args.binding==='touch-progress'||args.binding==='touch-gap')){
    value.entries=[entries.at(-1)];value.entries[0].starts_message=true;
    const repeats=35*Math.ceil(innerWidth/390);
    value.entries[0].frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Message '+start+' — '+('阅读中的正文。'.repeat(repeats))}};
@@ -167,7 +167,7 @@ function transport(){
   delete wire.leases[args.requestKey];return value;
  };
  function assertLease(key){if(!(key in wire.leases)||wire.leases[key])throw new Error('Missing or reused lease');wire.leases[key]=true;}
- window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>0,unregisterCallback:()=>{},convertFileSrc:path=>path,invoke};
+ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>0,unregisterCallback:()=>{},convertFileSrc:path=>path,invoke:(cmd,args)=>invoke(cmd,args).catch(error=>{if(cmd==='history_page')wire.pageFailures.push({cmd,args,error:String(error)});throw error;})};
  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 }
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(!await check()){assert(Date.now()<deadline,label);await new Promise(resolve=>setTimeout(resolve,30));}};
@@ -239,6 +239,12 @@ try{
     if(scene.startsWith('touch')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
+     // A quiet live tail legitimately returns an empty newer page. Exercise
+     // that poll before arming held IO so fixture failures cannot masquerade
+     // as a stalled native reading gesture.
+     await until(()=>page.evaluate(()=>window.__scrollWire.calls.some(call=>call.newer)),'The quiet live tail is polled before the reading pan');
+     await settledTranscript(page);
+     assert.deepEqual(await page.evaluate(()=>window.__scrollWire.pageFailures),[],'The history transport accepts an empty live-tail response');
      await page.evaluate(source=>{
       window.__point=(0,eval)('('+source+')');
       const pane=document.querySelector('[data-chat-scroll]');let proto=pane;while(proto&&!Object.getOwnPropertyDescriptor(proto,'scrollTop'))proto=Object.getPrototypeOf(proto);
@@ -643,7 +649,10 @@ try{
     }
     assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
     if(!boundary)await page.evaluate(()=>window.__scrollWire.hold=true);
-    for(let attempt=0;attempt<8&&!await heldPageWanted(page);attempt++){
+    // Paragraph height and native wheel travel vary across fonts/engines.
+    // Continue the real gesture until the reader joins prepared IO, with
+    // the same bounded navigation budget used for the other direction.
+    for(let attempt=0;attempt<96&&!await heldPageWanted(page);attempt++){
      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
     }
     await until(()=>heldPageWanted(page),'Approaching the top joins the held older page');
