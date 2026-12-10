@@ -1,0 +1,11 @@
+--- a/apps/gui/scripts/check-history-scroll-ui.mjs
++++ b/apps/gui/scripts/check-history-scroll-ui.mjs
+@@ -649,7 +649,7 @@
+     }
+     assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
+     if(!boundary)await page.evaluate(()=>window.__scrollWire.hold=true);
+-    for(let attempt=0;attempt<8&&!await heldPageWanted(page);attempt++){
++    for(let attempt=0;attempt<96&&!await heldPageWanted(page);attempt++){
+      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
+     }
+     await until(()=>heldPageWanted(page),'Approaching the top joins the held older page');

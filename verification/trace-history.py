@@ -15,4 +15,7 @@ text = text.replace('calls:window.__scrollWire?.calls,leases:',
                     'trace:window.__prefetchTrace,calls:window.__scrollWire?.calls,leases:')
 text = text.replace('calls},null,2));',
                     'calls,trace:await page.evaluate(()=>window.__prefetchTrace)},null,2));')
+
+continuation = """if(String(error).includes('Approaching the top')){const trail=[];const pane=page.locator('[data-chat-scroll]');const bounds=await pane.boundingBox();await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);for(let extra=0;extra<96;extra++){const state=await page.evaluate(()=>{const p=document.querySelector('[data-chat-scroll]');return {top:p.scrollTop,height:p.scrollHeight,viewport:p.clientHeight,held:!!window.__scrollWire.held,busy:document.querySelector('[data-chat-column]')?.getAttribute('aria-busy')};});trail.push(state);if(state.held&&state.busy==='true')break;await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);}writeFileSync(join(evidence,name+'-continuation.json'),JSON.stringify(trail,null,2));}throw error;}"""
+text=text.replace('throw error;}\n   finally{await context.close();}',continuation+'\n   finally{await context.close();}')
 source.with_name('check-history-scroll-diagnostic.mjs').write_text(text)
