@@ -1,0 +1,69 @@
+name: iOS click Intel diagnostics (temporary)
+on:
+  push:
+    branches: [verify/ios-click-intel-20261211]
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  ios-keyboard:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 73667c9afc2d8d300c7a36e70e1b836ff21769c3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: verification-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: developer-lab-review
+          run-id: 48609915338
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/terminal-keyboard-lab
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.19.0
+      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: x86_64-apple-ios
+      - name: Build the unchanged native paste control
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+        run: |
+          paste_target="$RUNNER_TEMP/native-paste"
+          cargo build --locked --manifest-path apps/gui/scripts/native-keyboard-probe/paste-fixture/Cargo.toml --target x86_64-apple-ios --target-dir "$paste_target"
+          echo "KHOR_PASTE_PROBE_LIB=$paste_target/x86_64-apple-ios/debug/libterminal_paste_probe.a" >> "$GITHUB_ENV"
+      - name: Observe two fresh native runs with the original input assertions
+        run: |
+          test "$(git rev-parse HEAD)" = 73667c9afc2d8d300c7a36e70e1b836ff21769c3
+          cp verification-source/verification/mobile.py scripts/khor_lab/mobile.py
+          cp verification-source/verification/terminal_keyboard_probe.py scripts/khor_lab/terminal_keyboard_probe.py
+          test "$(uname -m)" = x86_64
+          SIMULATOR_ID=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if "iPhone" in x["name"]))')
+          failed=0
+          for attempt in 1 2; do
+            destination="$RUNNER_TEMP/keyboard-diagnostics/attempt-$attempt"
+            mkdir -p "$destination"
+            if ! PYTHONPATH=scripts python3 -m khor_lab.terminal_keyboard_probe --simulator "$SIMULATOR_ID" "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab" --out "$destination" > "$destination/run.log" 2>&1; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ios-click-intel-diagnostics
+          path: |
+            ${{ runner.temp }}/keyboard-diagnostics/*/*keyboard*.json
+            ${{ runner.temp }}/keyboard-diagnostics/*/*keyboard*.png
+            ${{ runner.temp }}/keyboard-diagnostics/*/appium.log
+            ${{ runner.temp }}/keyboard-diagnostics/*/run.log
+          if-no-files-found: warn
