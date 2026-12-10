@@ -649,7 +649,10 @@ try{
     }
     assert((await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor!==null&&!call.newer).length))>=8,'Upward reading automatically crosses the retained page window');
     if(!boundary)await page.evaluate(()=>window.__scrollWire.hold=true);
-    for(let attempt=0;attempt<8&&!await heldPageWanted(page);attempt++){
+    // Paragraph height and native wheel travel vary across fonts/engines.
+    // Continue the real gesture until the reader joins prepared IO, with
+    // the same bounded navigation budget used for the other direction.
+    for(let attempt=0;attempt<96&&!await heldPageWanted(page);attempt++){
      await page.mouse.wheel(0,-bounds.height*.8);await page.waitForTimeout(60);
     }
     await until(()=>heldPageWanted(page),'Approaching the top joins the held older page');
