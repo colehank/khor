@@ -1,0 +1,44 @@
+diff --git a/scripts/khor_lab/mobile.py b/scripts/khor_lab/mobile.py
+index 197d2ed48..ec31b2545 100644
+--- a/scripts/khor_lab/mobile.py
++++ b/scripts/khor_lab/mobile.py
+@@ -261,6 +261,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
+ 
+     def tap(script, keyboard=None):
+         point = wait_for(lambda: evaluate(script), bool, 'No visible tap target')
++        samples.setdefault('tap_requests', []).append(dict(point=point, keyboard=keyboard))
+         command('/execute/sync', {'script':'mobile: tap', 'args':[point]})
+         if keyboard is not None:
+             wait_for(native_keyboard, lambda visible: visible == keyboard, 'Wrong UIKit keyboard state')
+@@ -305,6 +306,20 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
+                         'Terminal fixture never rendered its input prompt', timeout=startup_timeout)
+         print(f'Terminal fixture ready {time.monotonic() - started:.1f}s after Appium was ready')
+         samples['down'] = down
++        evaluate("""window.__keyboardTouchTrace=[];
++          const record=(event,phase)=>{
++            const field=document.querySelector('[data-terminal] .xterm-helper-textarea');
++            const key=document.querySelector('[data-term-key="attach"]');
++            const target=event.target instanceof Element?event.target.closest('[data-term-key],button,input,textarea'):null;
++            window.__keyboardTouchTrace.push({event:event.type,phase,trusted:event.isTrusted,
++              target:target?.getAttribute('data-term-key')??target?.tagName,
++              expanded:key?.getAttribute('aria-expanded'),disabled:key?.disabled,
++              panel:!!document.querySelector('[data-files-panel]'),mode:field?.inputMode,
++              focused:document.activeElement===field,visible:visualViewport.height});
++            if(window.__keyboardTouchTrace.length>160)window.__keyboardTouchTrace.shift();
++          };
++          for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','click','focusin','focusout'])
++            document.addEventListener(type,event=>{record(event,'capture');setTimeout(()=>record(event,'after'),0);},true);""")
+         tap("""const term=document.querySelector('[data-terminal]')?.__xterm;
+           if(!term) return null;
+           const screen=term.element.querySelector('.xterm-screen').getBoundingClientRect();
+@@ -387,6 +402,10 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
+         return dict(terminal_keyboard_verified=True, samples=samples, pty_resizes=resized,
+                     automation='Appium 3.9.0 / XCUITest 12.12.4', human_accepted=False)
+     except Exception:
++        with suppress(ValueError):
++            samples['after_error'] = evaluate(state, timeout=3)
++        with suppress(ValueError):
++            samples['touch_events'] = evaluate('return window.__keyboardTouchTrace ?? [];', timeout=3)
+         with suppress(subprocess.TimeoutExpired):
+             subprocess.run(['xcrun','simctl','io',simulator,'screenshot',str(report/'terminal-keyboard.png')],
+                            check=False, timeout=30)
