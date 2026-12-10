@@ -8,15 +8,27 @@ export function ownGlisseScrollbar(view: HTMLDivElement): () => void {
   if(!proxy)return ()=>{};
   const doc=view.ownerDocument;
   let owns=false,pressed=false,scrolling=false;
+  let forwarding=false;
   const within=(event:Event)=>event.target instanceof Node&&proxy.contains(event.target);
   const input=(event:Event)=>{
+    if(forwarding)return;
     owns=within(event);
     if(event.type==='pointerdown')pressed=owns;
   };
   const release=()=>{pressed=false;if(!scrolling)owns=false;};
   const scroll=(event:Event)=>{
     if(!owns)event.stopImmediatePropagation();
-    else scrolling=true;
+    else {
+      scrolling=true;
+      // The SDK scrollbar lives beside the viewport. Forward its reader
+      // intent before the SDK's target listener changes the transcript offset.
+      const delta=proxy.scrollTop-view.scrollTop;
+      if(delta){
+        forwarding=true;
+        try { view.dispatchEvent(new WheelEvent('wheel',{deltaY:delta})); }
+        finally { forwarding=false; }
+      }
+    }
   };
   const end=()=>{scrolling=false;if(!pressed)owns=false;};
   // Capture runs before the SDK's target listener. Proxy scroll events from

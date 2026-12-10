@@ -333,12 +333,18 @@ try{
       results.push(name+' prepended tools reuse the existing group row and preserve the reading paragraph');continue;
      }
      await page.evaluate(()=>window.__scrollWire.hold=true);
+     // Automatic prefill may have prepared several sparse pages already.
+     // Reach a real pending source read before the finger owns the viewport.
+     await until(async()=>{
+      if(await page.evaluate(()=>!!window.__scrollWire.held))return true;
+      await view.evaluate(node=>{node.dispatchEvent(new WheelEvent('wheel',{deltaY:-node.clientHeight,bubbles:true}));node.scrollTop=0;node.dispatchEvent(new Event('scroll'));});
+      await frame(page);return false;
+     },'An uncached sparse page is held before the reading pan');
      let retained;
      for(let pageNumber=0;pageNumber<2;pageNumber++){
-      const count=await view.locator('[data-history-key]').count();
       const before=await page.evaluate(()=>window.__touchProbe.move());
+      await until(()=>heldPageWanted(page),'The touch joins the held adjacent read');
       if(pageNumber===1){
-       await until(()=>heldPageWanted(page),'The second touch joins the held adjacent read');
        await page.evaluate(saved=>{
         const node=[...document.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===saved.key);
         const previous=node.closest('[data-index]').previousElementSibling;
@@ -348,9 +354,12 @@ try{
        await frame(page);await frame(page);
        const resized=await page.evaluate(point,before);
        assert(Math.abs(resized.top-before.top)<=2,'Reading stays anchored while preceding tools resize before the page response: '+JSON.stringify({before,resized}));
-       await page.evaluate(()=>window.__scrollWire.held());
       }
-      await until(()=>view.locator('[data-history-key]').count().then(value=>value!==count),'A sparse page joins during a held touch');
+      await page.evaluate(hold=>{window.__scrollWire.hold=hold;window.__scrollWire.held();},pageNumber===0);
+      // A virtual window can admit older records without adding a mounted
+      // node. Observe the demanded response completing, then check the actual
+      // reading paragraph rather than an incidental rendered-node count.
+      await until(()=>page.locator('[data-chat-column]').getAttribute('aria-busy').then(value=>value!=='true'),'The sparse page demand completes during a held touch');
       await frame(page);
       const after=await page.evaluate(point,before);
       assert(Math.abs(after.top-before.top)<=2,'A held touch replaced its reading paragraph on page '+pageNumber+': '+JSON.stringify({before,after,blocked:await page.evaluate(()=>window.__touchProbe.blocked)}));

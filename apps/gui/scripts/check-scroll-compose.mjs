@@ -144,13 +144,17 @@ try{
         await page.setViewportSize({width:402,height:684});
         // The browser can restore an old offset after ResizeObserver and its
         // follow-up frame. This models that late layout scroll, not user input.
-        await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+        await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);await new Promise(resolve=>setTimeout(resolve,350));
           const box=document.querySelector('[data-compose-scroll]');box.scrollTop-=12;box.dispatchEvent(new Event('scroll'));});
         result.afterLayout=await page.evaluate(()=>window.__composeFixture.snapshot('delayed-layout'));
         assert(Math.abs(result.afterLayout.gap)<=2,'A late layout scroll must not retire the live tail');
         assert.equal(await page.evaluate(()=>window.__composeFixture.intent().following),true);
+        await page.locator('[data-compose-scroll]').evaluate(box=>box.addEventListener('wheel',()=>{
+          window.__composeFollowingBeforeDefault=window.__composeFixture.intent().following;
+        },{once:true,passive:true}));
         const bounds=await page.locator('[data-compose-scroll]').boundingBox();
         await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.wheel(0,-300);
+        assert.equal(await page.evaluate(()=>window.__composeFollowingBeforeDefault),false,'Reader intent pauses following before the browser applies a wheel or resize');
         await page.waitForFunction(()=>!window.__composeFixture.intent().following);
         await page.waitForFunction(()=>{const box=document.querySelector('[data-compose-scroll]');return box.scrollHeight-box.clientHeight-box.scrollTop>100;});
         result.afterInput=await page.evaluate(()=>window.__composeFixture.snapshot('real-reader-input'));
