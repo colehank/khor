@@ -121,6 +121,13 @@ export async function checkPairingCamera(page, url, openDevices) {
     assert(Math.abs(await height()-expected)<=1,'the visible pairing panel retains its invitation height');
   };
   const enter = async (scenario, viewport = { width: 390, height: 844 }) => {
+    // End the previous native task before replacing its document. Its focus
+    // restoration otherwise starts background reads in a document WebKit is
+    // already discarding, outside the next camera scenario's transport.
+    if(await sheet.isVisible()){
+      await task.locator('[data-dialog-cancel]').click();
+      await sheet.waitFor({state:'hidden'});
+    }
     if (page.url() !== "about:blank") await page.evaluate(() => localStorage.clear());
     await page.setViewportSize(viewport);
     await page.waitForLoadState("networkidle");

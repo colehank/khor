@@ -504,6 +504,7 @@ ${serverLog}`);
     },
   ];
   await page.route("**/launch_presets", r=>r.fulfill({contentType:"application/json",body:"[]"}));
+  if(pairingGate)await page.route('**/session_drafts',r=>r.fulfill({json:[]}));
   await page.route("**/sessions", (r) =>
     r.fulfill({ contentType: "application/json", body: JSON.stringify(rows) }),
   );
