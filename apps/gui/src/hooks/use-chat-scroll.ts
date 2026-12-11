@@ -297,6 +297,10 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const el = scroller.current;
     if (!el || el.clientHeight === 0 || acceptReaderScroll()) return;
     if (pendingWheel.current || nativeReading.current || pointerHeld.current) return;
+    // An inspected disclosure keeps geometry ownership until reader input
+    // retires it. A delayed native/virtualizer write is layout, even when it
+    // reaches the bottom after the ordinary resize lease has expired.
+    if (anchor.current?.node.isConnected) { sync(); return; }
     const focus = document.activeElement;
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));

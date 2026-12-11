@@ -8,6 +8,16 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();page.setDefaultTimeout(12000);
   page.on('pageerror',error=>errors.push(String(error)));
   const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
+  const settleDisclosure=async node=>{
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   await page.waitForFunction(el=>{
+    const root=el.closest('[data-slot="trace"]')??el;
+    return el.isConnected&&root.getAnimations({subtree:true})
+     .filter(animation=>Number.isFinite(animation.effect?.getComputedTiming().endTime))
+     .every(animation=>animation.playState==='finished');
+   },node);
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  };
   try{
    const khor=mode.startsWith('khor');await page.goto(`http://127.0.0.1:${port}/app/?scene=${khor?'khor':'gui'}`);
    let trigger,finish,tool;
@@ -26,9 +36,12 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
    if(mode==='khor-closed'){
     await finish();const archive=page.locator('[data-khor-agent-turn] [data-chat-completed-toggle]');await archive.waitFor();assert.equal(await archive.getAttribute('aria-expanded'),'false');cases.push({mode,unattendedArchived:true});continue;
    }
-   const group=await trigger.elementHandle();await group.click();assert.equal(await group.getAttribute('aria-expanded'),'true');
+   const group=await trigger.elementHandle();await group.click();
+   await page.waitForFunction(el=>el.isConnected&&el.getAttribute('aria-expanded')==='true',group);
+   assert.equal(await group.getAttribute('aria-expanded'),'true');await settleDisclosure(group);
    if(mode==='acp-tool'){
     tool=page.locator('[data-chat-tool][data-tool-id="inspection-a"]');await tool.locator('[data-tool-toggle]').click();await tool.locator('[data-tool-out]').waitFor();
+    await settleDisclosure(await tool.locator('[data-tool-toggle]').elementHandle());
     await tool.locator('[data-tool-out]').evaluate(el=>{el.scrollTop=120;});
    }
    const node=mode==='acp-tool'?await tool.locator('[data-tool-toggle]').elementHandle():group;
@@ -40,7 +53,8 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
    assert(Math.abs(before-after)<3,'Completion preserves the reading anchor: '+JSON.stringify({before,after}));
    if(detail){assert(await detail.evaluate(el=>el.isConnected),'Opened tool detail keeps its DOM');assert.equal(await detail.evaluate(el=>el.scrollTop),detailTop);assert.equal(await tool.getAttribute('data-tool-open'),'yes');}
    await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}.png`)});cases.push({mode,before,after,detailTop,retained:true});
-   await group.click();assert(await group.evaluate(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false'),'A manual close after completion remains closed without reparenting');
+   await group.click();await page.waitForFunction(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false',group);
+   assert(await group.evaluate(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false'),'A manual close after completion remains closed without reparenting');
   }catch(error){errors.push({mode,error:String(error.stack??error)});await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}-failure.png`)}).catch(()=>{});}
   finally{await context.close();}
  }
