@@ -451,11 +451,16 @@ try{
       // intent in the app. Writing scrollTop while a page commits can instead
       // look like layout compensation and retain the previous page anchor.
       await settleWheel(view);
-      const readingDelta=await anchor.evaluate(node=>{
-       const pane=node.closest('[data-chat-scroll]');
-       return node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
-      });
-      await page.mouse.wheel(0,readingDelta);await settleWheel(view);
+      // Page admission can move the target during the positioning gesture.
+      // Re-measure it before each wheel, just as a reader locates that line.
+      for(let gesture=0;gesture<8;gesture++){
+       const readingDelta=await anchor.evaluate(node=>{
+        const pane=node.closest('[data-chat-scroll]');
+        return node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
+       });
+       if(Math.abs(readingDelta)<=2)break;
+       await page.mouse.wheel(0,readingDelta);await settleWheel(view);
+      }
       assert(await anchor.evaluate(node=>{
        const row=node.getBoundingClientRect(),pane=node.closest('[data-chat-scroll]').getBoundingClientRect();
        return row.top>=pane.top-2&&row.top<pane.bottom;
