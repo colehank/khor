@@ -68,6 +68,7 @@ print('signed with secure timestamp', flush=True)
                 with self.subTest(signed=signed), patch.object(apple, 'GUI', gui), \
                         patch.object(apple, 'required', return_value='synthetic-secret'), \
                         patch.object(apple, 'compile_icon'), patch.object(apple, 'verify_app'), \
+                        patch.object(apple, 'stage_mac_programs'), \
                         patch.object(apple, 'run_signed_mac_build') as recovery, patch.object(apple, 'run') as run:
                     apple.mac_build('x86_64-apple-darwin', signed)
                     self.assertEqual(recovery.call_count, int(signed))

@@ -41,6 +41,8 @@ git push origin v0.1.15
 
 `agent-runtime` 为每个目标平台制作一次 Pi，CLI 的 `native` 与 `mac-app` 校验源码、目标平台、run 和文件摘要后复用相同字节。两类原生构建独立调度：独立 CLI 有90分钟预算，Mac App 有150分钟，覆盖随包 CLI、App 优化编译、签名和真实安装验证。Mac App不再接在独立CLI编译之后共用一个任务时限。中间的 `agent-runtime-*` 工件不进入最终十平台发布集合。
 
+`mac-app` 通过 Tauri 的 `build --no-bundle` 在一次 Cargo 调用中编译 App、CLI 和会话宿主，使共享依赖使用同一组特性。编译成功后才复制随包程序，再用 `tauri bundle` 打包签名；时间戳服务的有限重试只重复打包，不重复编译。独立 CLI 发行包仍由 `native` 单独构建，两个 Mac 架构仍分别执行真实安装验收。
+
 工具链使用Rust1.95、Node22.19、Bun1.3.14、Xcode26.5及锁文件。Rust目标目录不跨运行缓存。Actions前端保留7天，候选14天；成功rc会将十平台产物、iOS归档/构建号、manifest、原始安装器及TestFlight记录保存在GitHub不可变预发布资产。正式晋升从该预发布读取，Actions文件过期不会导致重编。
 
 GitHub资产先上传到草稿，逐个校验摘要和大小，全部就绪才发布。重试仅补齐缺失的相同文件；发现同名不同内容立即拒绝，绝不覆盖。发布后的资产由GitHub immutable releases保护；正式Release中的程序字节与候选一致。默认latest只指向正式版本。

@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -55,7 +56,7 @@ def run_signed_mac_build(args, **kwargs):
         if not timestamp_failure or attempt == 2:
             raise RuntimeError(f"{Path(args[0]).name} failed ({code})")
         delay = (5, 15)[attempt]
-        print(f"Signing timestamp unavailable; retrying the same Mac build in {delay}s "
+        print(f"Signing timestamp unavailable; retrying the same Mac bundle in {delay}s "
               f"({attempt + 2}/3)", flush=True)
         time.sleep(delay)
 
@@ -147,6 +148,18 @@ def archive_ios(signed, *, number=None, features=()):
         project.write_bytes(original)
 
 
+def stage_mac_programs(target):
+    source = GUI.resolve().parents[1] / "target" / target / "release"
+    destination = GUI / "src-tauri/binaries"
+    programs = [source / name for name in ("khor", "khor-server")]
+    for program in programs:
+        if not program.is_file():
+            raise FileNotFoundError(f"Mac build did not produce {program}")
+    destination.mkdir(parents=True, exist_ok=True)
+    for program in programs:
+        shutil.copy2(program, destination / f"{program.name}-{target}")
+
+
 def mac_build(target, signed):
     if signed:
         for name in ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY"]:
@@ -160,12 +173,23 @@ def mac_build(target, signed):
         config["bundle"]["externalBin"] = ["binaries/khor", "binaries/khor-server"]
         config["bundle"]["icon"] = [str(catalog / "Assets.car") if Path(icon).suffix == ".icon" else icon
                                     for icon in config["bundle"]["icon"]]
-        command = ["npm", "run", "tauri", "--", "build", "--ci", "--target", target,
-                   "--config", json.dumps(config), "--bundles", "app", "--", "--locked"]
+        # One Cargo invocation unifies shared dependency features and avoids
+        # compiling the CLI/host graph again when Tauri builds the application.
+        # Sidecars do not exist until this build completes; only the later
+        # bundling phase requires them in its configuration.
+        compile_config = {**config, "bundle": {**config["bundle"], "externalBin": []}}
+        environment = {key: value for key, value in os.environ.items() if key not in notarization_keys}
+        run(["npm", "run", "tauri", "--", "build", "--ci", "--target", target,
+             "--config", json.dumps(compile_config), "--no-bundle", "--", "--locked",
+             "--package", "khor-gui", "--package", "khor-cli", "--package", "khor-node"],
+            cwd=GUI, env=environment)
+        stage_mac_programs(target)
+        command = ["npm", "run", "tauri", "--", "bundle", "--ci", "--target", target,
+                   "--config", json.dumps(config), "--bundles", "app"]
         if not signed:
             command.insert(command.index("--bundles"), "--no-sign")
-        build = run_signed_mac_build if signed else run
-        build(command, cwd=GUI, env={key: value for key, value in os.environ.items() if key not in notarization_keys})
+        bundle = run_signed_mac_build if signed else run
+        bundle(command, cwd=GUI, env=environment)
     app = Path("target") / target / "release/bundle/macos/Khor.app"
     verify_app(app)
     if signed:

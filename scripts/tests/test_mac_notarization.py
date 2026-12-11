@@ -26,17 +26,20 @@ class SigningBoundaryTest(unittest.TestCase):
         def build(command, **_):
             self.assertEqual(len(catalogs), 1, "compile the catalog before starting Tauri")
             config = json.loads(command[command.index("--config") + 1])
-            self.assertEqual(config["bundle"]["externalBin"], ["binaries/khor", "binaries/khor-server"])
+            self.assertEqual(config["bundle"]["externalBin"], [] if command[4] == "build" else
+                             ["binaries/khor", "binaries/khor-server"])
             icons = config["bundle"]["icon"]
             self.assertEqual(Path(icons[0]), catalogs[0])
             self.assertTrue(catalogs[0].is_file())
             self.assertEqual(icons[1:], ["icons/icon.icns", "icons/icon.png"])
-            self.assertIn("--no-sign", command)
+            if command[4] == "bundle":
+                self.assertIn("--no-sign", command)
         with patch.object(apple, "compile_icon", side_effect=compile_icon) as compiler, \
-                patch.object(apple, "run", side_effect=build) as run, patch.object(apple, "verify_app"):
+                patch.object(apple, "run", side_effect=build) as run, patch.object(apple, "verify_app"), \
+                patch.object(apple, "stage_mac_programs"):
             apple.mac_build("aarch64-apple-darwin", False)
         compiler.assert_called_once()
-        run.assert_called_once()
+        self.assertEqual([call.args[0][4] for call in run.call_args_list], ["build", "bundle"])
         self.assertFalse(catalogs[0].exists())
 
     def test_icon_failure_stops_before_expensive_build_or_signing(self):
@@ -55,10 +58,12 @@ class SigningBoundaryTest(unittest.TestCase):
         with patch.dict(os.environ, credentials, clear=True), patch.object(apple, "compile_icon"), \
                 patch.object(apple, "run") as run, \
                 patch.object(apple, "run_signed_mac_build") as build, \
+                patch.object(apple, "stage_mac_programs"), \
                 patch.object(apple, "verify_app") as verify:
             apple.mac_build("aarch64-apple-darwin", True)
         verify.assert_called_once_with(Path("target/aarch64-apple-darwin/release/bundle/macos/Khor.app"))
         build.assert_called_once()
+        self.assertEqual(build.call_args.args[0][4], "bundle")
         self.assertNotIn("--no-sign", build.call_args.args[0])
         environment = build.call_args.kwargs["env"]
         self.assertEqual(environment["APPLE_SIGNING_IDENTITY"], "test")
