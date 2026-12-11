@@ -26,6 +26,7 @@ const render=element=>flushSync(()=>root.render(<TooltipProvider><main style={{h
 window.showChat=id=>render(<MachineChat key={id} id={id} active sessions={[]}/>);
 window.showNewWith=(machine='',dir='')=>render(<NewSessionPage key={'new-'+(++serial)} machine={machine} dir={dir} onCancel={()=>{}} onOpened={window.showChat}/>);
 window.showNew=()=>window.showNewWith('fixture','/fixture');
+window.showDiscoveryNew=sidebar=>render(<NewSessionPage key={'discovery-'+(++serial)} machine="fixture" dir="C:/fixture" sidebar={sidebar?{pane:null,narrow:true}:undefined} onCancel={()=>{}} onOpened={window.showChat}/>);
 window.showKhorMarks=()=>render(<div data-khor-mark-samples>{[
   ['row','gui','khor','row'],['tab','gui','khor','tab'],['broadcast','broadcast',null,'row'],
   ['transfer','transfer','khor','row'],['borrow','borrow','khor','row'],['shell','shell','khor','row'],['unknown','gui',null,'row'],
@@ -48,6 +49,7 @@ try {
   const accounts=[account,{...account,id:'billing-only',name:'Organization billing',configured:false},{...account,id:'other-home',name:'Other machine account',home:'d'.repeat(64)}];
   let commands=[{name:'session',description:'Conversation statistics'},{name:'compact',description:'Compact context',input:{hint:'optional instructions'}}];
   let holdListing=false,releaseListing;
+  let holdInventory=false,releaseInventory;
   const devices=[{id:home,name:'fixture',shown:'Fixture',me:true,sponsor:null,hosts:true,pinned:false,paused:false,vitals:null,seat:{left:0,top:0},roads:[]}];
   devices.push({...devices[0],id:'d'.repeat(64),name:'other-fixture',shown:'Other machine',me:false},{...devices[0],id:'e'.repeat(64),name:'phone',shown:'Phone',me:false,hosts:false});
   const record=(id,line,agent=false)=>({id,at_ms:Date.now(),text:null,from:'fixture',from_me:true,to:[],files:null,note:null,unknown:null,retracted:false,
@@ -57,6 +59,7 @@ try {
    if(route.request().method()==='OPTIONS'){await route.fulfill({status:204,headers:{'access-control-allow-origin':'*','access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'content-type'}});return;}
    if(route.request().method()!=='POST'){await route.continue();return;}
    const cmd=new URL(route.request().url()).pathname.slice(1),args=route.request().postDataJSON()??{};calls.push({cmd,args});let result=null;
+   if(cmd==='session_import'&&args.action.kind==='inventory'&&holdInventory){holdInventory=false;await new Promise(resolve=>{releaseInventory=resolve;});}
    if(cmd==='session_draft_edit'){
     for(const parent of args.parents)editors.delete(parent);
     if(args.revision.text)editors.set(args.revision.id,args.revision);
@@ -122,6 +125,40 @@ try {
    const transferProof=await confirmedAttachmentChecks(page,input,{machine:config.home,screenshot:join(out,`${name}-confirmed-transfer.png`),send:false});
    await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
    results.push({engine:name,commandCompletion:true,transferProof,passed:true});await browser.close();browser=null;continue;
+  }
+  // A late inventory response must not replace the form under someone
+  // already choosing a launch. No timers: release the actual pending
+  // request only after CMD is visible, or another field owns the focus.
+  devices[0].vitals={vitals:{system:'windows'}};
+  for(const sidebar of [true,false])for(const interaction of sidebar?['launch','directory','name','type','idle']:['launch','directory','name','idle']){
+   holdInventory=true;
+   const pending=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/session_import'&&request.postDataJSON().action.kind==='inventory');
+   await page.evaluate(sidebar=>{localStorage.removeItem('khor.new-session.v1');window.showDiscoveryNew(sidebar);},sidebar);
+   const request=await pending;
+   const launch=page.locator('[data-new-session-launch]').getByRole('combobox'),cmd=page.locator('[data-choice-option="shell:cmd"]');
+   await launch.waitFor();assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'shell');
+   if(interaction==='launch'){await launch.click();await cmd.waitFor();}
+   else if(interaction==='directory')await page.locator('[data-new-session-dir]').fill('C:/chosen');
+   else if(interaction==='name')await page.locator('[data-new-session-name]').fill('My terminal');
+   else if(interaction==='type')await page.locator('[data-new-session-header] [role="radio"]').filter({has:page.locator('[data-segment="terminal"]')}).click();
+   const answered=page.waitForResponse(response=>response.request()===request);
+   releaseInventory();await answered;
+   // The newly discovered agent proves the inventory render committed.
+   await page.waitForFunction(()=>Number(document.querySelector('[data-new-session-launch]')?.getAttribute('data-installed-agents'))>0);
+   if(interaction!=='idle'){
+    assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'shell',`late discovery must preserve the ${interaction} interaction`);
+    if(interaction!=='launch')await launch.click();
+    await cmd.click();assert.equal(await launch.inputValue(),'CMD');
+    if(interaction==='directory')assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'C:/chosen');
+    if(interaction==='name')assert.equal(await page.locator('[data-new-session-name]').inputValue(),'My terminal');
+   }else await page.locator('[data-new-session-launch][data-selected="agent:dsh"]').waitFor();
+   console.log(`Late inventory ${name}/${sidebar?'sidebar':'page'}/${interaction} passed`);
+  }
+  devices[0].vitals=null;
+  await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNew();});
+  if(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'){
+   assert.deepEqual(errors,[]);results.push({engine:name,lateInventoryInteractions:['launch','directory','name'],presentations:['sidebar','page'],sidebarTypePress:true,idleDefault:true,passed:true});
+   await browser.close();browser=null;continue;
   }
   const choose=async id=>{await page.locator('[data-new-session-launch] :is(input,textarea)').click();await page.locator(`[data-choice-option="${id}"]`).click();};
   await choose('agent:dsh');
@@ -257,6 +294,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}
