@@ -135,7 +135,7 @@ try {
    const pending=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/session_import'&&request.postDataJSON().action.kind==='inventory');
    await page.evaluate(sidebar=>{localStorage.removeItem('khor.new-session.v1');window.showDiscoveryNew(sidebar);},sidebar);
    const request=await pending;
-   const launch=page.locator('[data-new-session-launch] input'),cmd=page.locator('[data-choice-option="shell:cmd"]');
+   const launch=page.locator('[data-new-session-launch]').getByRole('combobox'),cmd=page.locator('[data-choice-option="shell:cmd"]');
    await launch.waitFor();assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'shell');
    if(interaction==='launch'){await launch.click();await cmd.waitFor();}
    else if(interaction==='directory')await page.locator('[data-new-session-dir]').fill('C:/chosen');
