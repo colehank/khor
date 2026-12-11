@@ -111,7 +111,7 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
                 if now-self.lastLoopSample >= 1 { self.lastLoopSample=now;self.trace(web,"runloop-observer") }
             }
         }
-        CFRunLoopAddObserver(CFRunLoopGetMain(),runLoopObservation,kCFRunLoopCommonModes)
+        CFRunLoopAddObserver(CFRunLoopGetMain(),runLoopObservation,CFRunLoopMode.commonModes)
         return true
     }
 
