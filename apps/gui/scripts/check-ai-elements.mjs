@@ -500,12 +500,23 @@ try {
     await chatScroll.evaluate(async el => {
       const end = el.scrollHeight - el.clientHeight;
       if (end < 40) throw new Error('Expected a scrollable transcript');
-      Object.defineProperty(el, 'scrollTop', {configurable: true, get: () => end + 18});
+      const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      if (!native?.get || !native?.set) throw new Error('Expected the native readable/writable scroll offset');
+      const original = Object.getOwnPropertyDescriptor(el, 'scrollTop');
+      let bouncing = true;
+      // Only the compositor's overscroll measurement is synthetic. Layout
+      // corrections must retain the browser's writable, clamped offset.
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get() { return bouncing ? end + 18 : native.get.call(this); },
+        set(value) { bouncing = false; native.set.call(this, value); },
+      });
       try {
         el.dispatchEvent(new Event('scroll', {bubbles: true}));
         await new Promise(requestAnimationFrame);
       } finally {
-        Reflect.deleteProperty(el, 'scrollTop');
+        if (original) Object.defineProperty(el, 'scrollTop', original);
+        else Reflect.deleteProperty(el, 'scrollTop');
       }
       el.dispatchEvent(new Event('scroll', {bubbles: true}));
       await new Promise(requestAnimationFrame);
