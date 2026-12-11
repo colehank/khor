@@ -18,6 +18,7 @@ SHARED_JOBS = {
     "session-execution / native-contracts (macos-26)",
     "session-execution / native-contracts (ubuntu-24.04)",
     "session-execution / native-contracts (windows-2025)",
+    "history-scroll / verify (chromium)", "history-scroll / verify (webkit)",
 }
 TAG = "v0.2.0-rc.30"
 
@@ -75,6 +76,25 @@ class IOSCandidateTests(unittest.TestCase):
                 next(row for row in bad if row["name"] == name)["conclusion"] = conclusion
                 with self.subTest(producer=producer, conclusion=conclusion), self.assertRaises(ValueError):
                     verify(bad)
+
+    def test_both_history_browsers_are_required_in_main_and_candidate(self):
+        for producer in (False, True):
+            run, jobs = self.producer() if producer else self.quality()
+            def verify(rows):
+                if producer:
+                    ios.require_ios_producer(run, rows, SOURCE, TAG)
+                else:
+                    ios.require_quality(run, rows, SOURCE)
+            verify(jobs)
+            for engine in ("chromium", "webkit"):
+                name = ("quality / " if producer else "") + f"history-scroll / verify ({engine})"
+                with self.subTest(producer=producer, engine=engine, missing=True), self.assertRaises(ValueError):
+                    verify([row for row in jobs if row["name"] != name])
+                for conclusion in ("failure", "skipped", "cancelled"):
+                    bad = copy.deepcopy(jobs)
+                    next(row for row in bad if row["name"] == name)["conclusion"] = conclusion
+                    with self.subTest(producer=producer, engine=engine, conclusion=conclusion), self.assertRaises(ValueError):
+                        verify(bad)
 
     def test_original_conditional_dsh_skip_keeps_all_shared_gates_required(self):
         run, jobs = self.quality()

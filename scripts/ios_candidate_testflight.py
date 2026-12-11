@@ -18,6 +18,7 @@ SHARED_QUALITY_JOBS = {
     "session-execution / native-contracts (ubuntu-24.04)",
     "session-execution / native-contracts (macos-26)",
     "session-execution / native-contracts (windows-2025)",
+    "history-scroll / verify (chromium)", "history-scroll / verify (webkit)",
 }
 FRONTEND_JOB = "frontend / build"
 
