@@ -36,6 +36,17 @@ createRoot(document.getElementById('root')).render(<Probe/>);
 `);
 function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
+ wire.virtualTrace=[];wire.scrollTrace=[];wire.cases=[];
+ const scrollProperty=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+ if(scrollProperty?.get&&scrollProperty?.set)Object.defineProperty(Element.prototype,'scrollTop',{
+  ...scrollProperty,set(value){const watched=this.matches?.('[data-chat-scroll]');
+   if(watched&&wire.scrollTrace.length<2000)wire.scrollTrace.push({kind:'write',at:performance.now(),before:scrollProperty.get.call(this),value});
+   scrollProperty.set.call(this,value);
+  }
+ });
+ document.addEventListener('scroll',event=>{const el=event.target;
+  if(el?.matches?.('[data-chat-scroll]')&&wire.scrollTrace.length<2000)wire.scrollTrace.push({kind:'event',at:performance.now(),top:el.scrollTop});
+ },true);
  const query=new URLSearchParams(location.search);
  if(query.get('scene')==='dense')wire.count=8192;
  if(query.has('source-count'))wire.count=Number(query.get('source-count'));
@@ -460,6 +471,7 @@ try{
       assert(rect&&rect.height<1,'An unseen record must not invent layout height: '+rect?.height);
       assert(await view.evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight>30),'The reader is parked in history');
       const top=await anchor.evaluate(n=>n.getBoundingClientRect().top);
+      await page.evaluate(({kind,top})=>window.__scrollWire.cases.push({kind,at:performance.now(),top,scrollTop:document.querySelector('[data-chat-scroll]').scrollTop}),{kind,top});
       await page.evaluate(()=>window.__scrollWire.releaseRaw());
       if(kind.startsWith('empty'))await until(()=>host.count().then(n=>!n),'Empty source record disappears');
       else await host.getByText(/^Resolved body/).waitFor({state:'attached'});
@@ -718,7 +730,7 @@ try{
     assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__scrollWire.unknown),[]);
     results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
     await page.screenshot({path:join(evidence,name+'.png')});
-   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
+   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({virtualTrace:window.__scrollWire?.virtualTrace,scrollTrace:window.__scrollWire?.scrollTrace,cases:window.__scrollWire?.cases,calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
    finally{await context.close();}
    }
   }

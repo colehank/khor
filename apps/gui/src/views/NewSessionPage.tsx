@@ -406,6 +406,7 @@ export function NewSessionPage({
       options={[{key:'terminal',label:gui.view_terminal,icon:kindIcon('shell',null)},{key:'gui',label:gui.view_chat,icon:<IconSessions/>}]}
       onChange={form=>{const next=preferredLaunch(form==='terminal',roster.current);pickLaunch(form==='gui'&&next.kind==='shell'?{kind:'khor'}:next);}}/>
   </div></SideSeat>;
+  (window as unknown as {__dialogTrace?:unknown[]}).__dialogTrace?.push({at:performance.now(),manage,browsing,query,catalog:snapshot?.length});
   return <>
   {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
     <div data-new-session-form className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">

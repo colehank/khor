@@ -5,12 +5,12 @@ import {createServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,writeFile} from 'node:fs/promises';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const port=Number(process.env.DIALOGS_PORT||23604);
 let presets=Array.from({length:15},(_,i)=>({id:'preset-'+i,name:'工作流 '+(i+1),command:'codex --profile project-'+(i+1)}));
 const catalog=Array.from({length:40},(_,i)=>({id:'agent-'+i,name:['OpenCode','Poolside','Mistral Vibe'][i%3]+' '+(i+1),about:'The open source coding agent',argv:i%3===0?null:'agent-'+i}));
-const html=`<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><div id="root"></div><script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module" src="/scripts/fixtures/dialog-bounds.tsx"></script></body></html>`;
+const html=`<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><script>window.__dialogTrace=[];</script><div id="root"></div><script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><script type="module" src="/scripts/fixtures/dialog-bounds.tsx"></script></body></html>`;
 const wrapper=`<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#111;color:#ddd;font:14px system-ui}header{height:42px;display:flex;gap:12px;align-items:center;padding:0 20px}button{padding:4px 12px}iframe{display:block;border:1px solid #555;width:1080px;height:680px;margin:auto}</style><header>正式弹窗组件验收 <button onclick="size(1080,680)">桌面</button><button onclick="size(900,440)">低窗口</button><button onclick="size(390,760)">手机</button><button onclick="size(390,400)">手机短视口</button><button onclick="let d=document.querySelector('iframe').contentDocument.documentElement;d.dataset.theme=d.dataset.theme==='dark'?'light':'dark'">浅深主题</button></header><iframe src="/dialog-frame?bridge=${port}"></iframe><script>function size(w,h){let f=document.querySelector('iframe');f.style.width=w+'px';f.style.height=h+'px'}</script>`;
 const server=await createServer({root,configFile:path.join(root,'vite.config.ts'),cacheDir:path.join(tmpdir(),'khor-dialogs-vite'),server:{port,host:'127.0.0.1',strictPort:true},optimizeDeps:{entries:['scripts/fixtures/dialog-bounds.tsx']},plugins:[{name:'disposable-dialog-fixture',configureServer(s){s.middlewares.use(async(req,res,next)=>{
   if(req.url.startsWith('/dialog-frame')){res.setHeader('Content-Type','text/html');return res.end(html);}
@@ -36,11 +36,11 @@ if(process.argv.includes('--serve')){
   console.log(`Dialog fixture: http://127.0.0.1:${port}/dialog-proof`);
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{await server.close();process.exit(0)});
 }else{
-  let browser;
+  let browser,page;
   try{
     const {chromium}=await import('playwright-core');
     browser=await chromium.launch({channel:'chrome',headless:true});
-    const page=await browser.newPage({viewport:{width:1100,height:820}});
+    page=await browser.newPage({viewport:{width:1100,height:820}});
     await page.goto(`http://127.0.0.1:${port}/dialog-proof`);
     const frame=page.frameLocator('iframe');
     const settled=()=>page.waitForFunction(()=>{const el=document.querySelector('iframe').contentDocument.querySelector('[role="dialog"]');return el&&el.getAnimations().every(a=>a.playState!=='running');});
@@ -174,5 +174,15 @@ if(process.argv.includes('--serve')){
     await frame.getByRole('dialog').filter({has:frame.locator('[data-task-proof]')}).getByRole('button',{name:'关闭',exact:true}).click();
     await frame.locator('[data-task-proof]').waitFor({state:'detached'});
     console.log('PASS: task action positions, draft exits, responsive identity, async failure, viewport bounds, compact import and pan isolation');
+  }catch(error){
+    const out=process.env.FILE_HANDOFF_OUT;
+    if(out&&page){await mkdir(out,{recursive:true});
+      await page.screenshot({path:path.join(out,'failure.png')});
+      const snapshots=await Promise.all(page.frames().map(frame=>frame.evaluate(()=>({url:location.href,
+        html:document.body.innerHTML.slice(0,180000),trace:window.__dialogTrace,
+        inputs:[...document.querySelectorAll('input')].map(n=>({value:n.value,label:n.getAttribute('aria-label')}))})).catch(failure=>({error:String(failure)}))));
+      await writeFile(path.join(out,'failure.json'),JSON.stringify({error:String(error),snapshots},null,2));
+    }
+    throw error;
   }finally{await browser?.close();await server.close();}
 }

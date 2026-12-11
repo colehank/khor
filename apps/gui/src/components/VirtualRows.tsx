@@ -100,6 +100,14 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     // paragraph spanning the viewport belongs below the reader, not above.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
       const offset = instance.scrollOffset ?? 0;
+      const observed = (adjust: boolean) => {
+        const trace = (window as unknown as {__scrollWire?:{virtualTrace?:unknown[]}}).__scrollWire?.virtualTrace;
+        if(trace && trace.length < 2000) trace.push({at:performance.now(), key:item.key,index:item.index,
+          delta:_delta,start:item.start,end:item.end,size:item.size,offset,domTop:instance.scrollElement?.scrollTop,
+          cached:instance.itemSizeCache.has(item.key),adjust,scrolling:instance.isScrolling,
+          anchorIndex:readingRow.current?.element.dataset.index});
+        return adjust;
+      };
       // A previous row's bottom padding can still cross the fold when the
       // first visible message is already the next one. Resizing above that
       // message must move the viewport by the same delta, including during
@@ -107,10 +115,10 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       const anchor = readingRow.current;
       if (anchor) {
         if (anchor.element.parentElement === body.current && anchor.current())
-          return item.index < Number(anchor.element.dataset.index);
+          return observed(item.index < Number(anchor.element.dataset.index));
         readingRow.current = null;
       }
-      return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
+      return observed(instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset);
     };
     return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined; };
   }, [virtualizer, positioned]);
