@@ -191,6 +191,10 @@ async function findWindowPage(browser) {
 async function createSession(page, launchId, title, expectedLabel) {
   await page.locator("[data-side-head] [data-pane-new]:visible").click();
   await page.locator('[data-new-item="new"]:visible').click();
+  const form = launchId.startsWith("shell:") ? "terminal" : "gui";
+  const kind = page.locator('[data-new-session-form-switch] [role="radio"]')
+    .filter({has: page.locator(`[data-segment=${JSON.stringify(form)}]`)});
+  if (await kind.getAttribute("aria-checked") !== "true") await kind.click();
   await page.locator("[data-new-session-dir]").fill(workspace);
   const launch = page.locator("[data-new-session-launch] [role=combobox]");
   await launch.click();
