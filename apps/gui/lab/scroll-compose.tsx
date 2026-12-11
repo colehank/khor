@@ -17,6 +17,7 @@ let readings:Sample[]=[];
 const inputTrace:unknown[]=[];
 const disclosure = new URLSearchParams(location.search).get('disclosure');
 const disclosureCase = disclosure === 'short' || disclosure === 'long';
+const virtualCase = new URLSearchParams(location.search).get('virtual') === '1';
 const controlCase = new URLSearchParams(location.search).get('control') === '1';
 type Intent={following:boolean;readingLatest:boolean;requests:number;shown:string|null};
 function snapshot(reason:string):Sample {
@@ -52,7 +53,7 @@ function Conversation({revision,epoch}:{revision:object;epoch:number}){
   const [draft,setDraft]=useState('');
   const [paragraphCount,setParagraphCount]=useState(60);
   const field=useRef<HTMLTextAreaElement>(null);
-  const {scroller,column,onScroll,toBottom,following,readingLatest,captureDisclosure}=useChatScroll(revision);
+  const {scroller,column,onScroll,toBottom,following,readingLatest,captureDisclosure}=useChatScroll(revision,virtualCase);
   const requests=useRef(0),[shown,setShown]=useState<string|null>(null);
   useLayoutEffect(()=>{window.__composeFixture.intent=()=>({following:following.current,readingLatest:readingLatest.current,requests:requests.current,shown});});
   useEffect(()=>{
