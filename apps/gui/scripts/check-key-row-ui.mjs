@@ -13,7 +13,7 @@ const gui=fileURLToPath(new URL('..',import.meta.url));
 const evidence=process.env.KEY_ROW_CHECK_DIR||mkdtempSync(join(tmpdir(),'khor-key-row-'));
 mkdirSync(evidence,{recursive:true});
 const fixture=mkdtempSync(join(gui,'.key-row-check-'));
-const sourceFiles=['src/views/TermKeys.tsx','src/lib/key-tap.ts','src/lib/key-repeat.ts','scripts/fixtures/key-tap-checks.mjs','src/views/KeyRowEntryEditor.tsx','src/views/TerminalKeyboard.tsx','src/lib/term-keyboard-layout.ts','src/views/more/AppearanceRows.tsx','src/views/TerminalPane.tsx','src/lib/term-key-model.ts','src/lib/term-key-codec.ts','src/lib/term-keys.ts','src/lib/term-kitty.ts','src/gen/catalog.ts','src/components/ui/popup-button.tsx','src/components/ui/dropdown-menu.tsx','src/components/AgentInteraction.tsx','scripts/fixtures/key-row-probe.tsx','scripts/popup-helpers.mjs','scripts/check-key-row-ui.mjs'];
+const sourceFiles=['src/views/TermKeys.tsx','src/lib/key-tap.ts','src/lib/key-repeat.ts','scripts/fixtures/key-tap-checks.mjs','src/views/KeyRowEntryEditor.tsx','src/views/TerminalKeyboard.tsx','src/lib/term-keyboard-layout.ts','src/views/more/AppearanceRows.tsx','src/views/TerminalPane.tsx','src/lib/term-key-model.ts','src/lib/term-key-codec.ts','src/lib/term-keys.ts','src/lib/term-kitty.ts','src/gen/catalog.ts','src/components/ui/action-menu.tsx','src/components/ui/popup-button.tsx','src/components/ui/dropdown-menu.tsx','src/components/AgentInteraction.tsx','scripts/fixtures/key-row-probe.tsx','scripts/popup-helpers.mjs','scripts/check-key-row-ui.mjs'];
 const fingerprint=()=>Object.fromEntries(sourceFiles.map(file=>[file,createHash('sha256').update(readFileSync(join(gui,file))).digest('hex')]));
 const before=fingerprint(),results=[],errors=[],groupErrors=[];
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
@@ -42,7 +42,7 @@ try{
  const choicesTrigger=choicesPage.locator('[data-popup-trigger]').first();await choicesTrigger.focus();await choicesPage.keyboard.press('ArrowDown');await choicesPage.keyboard.press('g');
  await choicesPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='gamma');await choicesPage.keyboard.press('End');
  await choicesPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='item-39');
- const long=await menu.evaluate(el=>{const box=el.getBoundingClientRect(),item=document.activeElement.getBoundingClientRect();return {top:box.top,bottom:box.bottom,left:box.left,right:box.right,itemTop:item.top,itemBottom:item.bottom,height:innerHeight,width:innerWidth}});
+ const long=await menu.evaluate(el=>{const box=el.getBoundingClientRect(),item=document.activeElement.getBoundingClientRect();return {active:document.activeElement.getAttribute('data-popup-option'),top:box.top,bottom:box.bottom,left:box.left,right:box.right,itemTop:item.top,itemBottom:item.bottom,height:innerHeight,width:innerWidth}});
  assert.ok(long.top>=0&&long.bottom<=long.height&&long.left>=0&&long.right<=long.width&&long.itemTop>=long.top&&long.itemBottom<=long.bottom,JSON.stringify(long));
  await choicesPage.keyboard.press('Escape');await menu.waitFor({state:'detached'});assert.equal(await choicesTrigger.evaluate(el=>document.activeElement===el),true);
  const ring=await choicesTrigger.evaluate(el=>({style:getComputedStyle(el).outlineStyle,width:parseFloat(getComputedStyle(el).outlineWidth)}));assert.ok(ring.style!=='none'&&ring.width>0,'Keyboard return keeps a visible focus ring');
@@ -55,6 +55,43 @@ try{
  mark('shared menu grouping, disabled choices, current focus, typeahead, long-list bounds, Khor font, multi-select and required agent answers');
  }catch(error){groupErrors.push({group:'choice-menu',error:String(error),stack:error.stack});await choicesPage.screenshot({path:join(evidence,'choice-menu-failure.png'),fullPage:true}).catch(()=>{});}
  finally{await choicesPage.close();}
+
+ const focusPage=await context.newPage();focusPage.on('pageerror',error=>errors.push(error.message));
+ try{
+  await focusPage.goto(url+'?choices=1');
+  const trigger=focusPage.locator('[data-popup-trigger]').first();
+  await trigger.focus();await focusPage.keyboard.press('ArrowDown');
+  await focusPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='gamma');
+  await focusPage.keyboard.press('ArrowUp');
+  await focusPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='alpha');
+  await focusPage.keyboard.press('Enter');await focusPage.locator('[data-popup-menu]').waitFor({state:'detached'});
+  // Hold only Khor's initial selection-focus frame. SDK layout/keyboard
+  // frames continue normally, and all navigation below uses real keys.
+  await focusPage.evaluate(()=>{
+   const native=requestAnimationFrame.bind(window);
+   const probe=window.__menuOpeningFocus={held:false,pending:null};
+   window.requestAnimationFrame=callback=>native(time=>{
+    if(!probe.held&&String(callback).includes('.lg-menu-item[aria-checked')){
+     probe.held=true;probe.pending=()=>callback(time);
+    }else callback(time);
+   });
+  });
+  await trigger.focus();await focusPage.keyboard.press('ArrowDown');
+  await focusPage.waitForFunction(()=>window.__menuOpeningFocus?.held);
+  await focusPage.keyboard.press('g');
+  await focusPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='gamma');
+  await focusPage.keyboard.press('End');
+  await focusPage.waitForFunction(()=>document.activeElement?.getAttribute('data-popup-option')==='item-39');
+  const ownership=await focusPage.evaluate(()=>{
+   const read=()=>{const menu=document.querySelector('[data-popup-menu]'),box=menu.getBoundingClientRect(),item=document.activeElement.getBoundingClientRect();return {active:document.activeElement.getAttribute('data-popup-option'),top:box.top,bottom:box.bottom,itemTop:item.top,itemBottom:item.bottom}};
+   const before=read();window.__menuOpeningFocus.pending();return {before,after:read()};
+  });
+  writeFileSync(join(evidence,'opening-focus-ownership.json'),JSON.stringify(ownership,null,2));
+  assert.equal(ownership.after.active,'item-39','Deferred selection focus replaced keyboard navigation: '+JSON.stringify(ownership));
+  assert.ok(ownership.after.itemTop>=ownership.after.top&&ownership.after.itemBottom<=ownership.after.bottom,JSON.stringify(ownership));
+  mark('opening selection focus preserves a later keyboard choice and visible long-list row');
+ }catch(error){groupErrors.push({group:'opening-focus-ownership',error:String(error),stack:error.stack});await focusPage.screenshot({path:join(evidence,'opening-focus-failure.png'),fullPage:true}).catch(()=>{});}
+ finally{await focusPage.close();}
 
  try{
  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));

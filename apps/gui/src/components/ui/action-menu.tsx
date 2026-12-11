@@ -90,6 +90,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const [element,setElement]=useState<HTMLDivElement|null>(null),[surface,setSurface]=useState<HTMLDivElement|null>(null),[page,setPage]=useState<ActionMenuEntry[][]>([]);
   const latest=useRef({open,onOpenChange,onCloseAutoFocus,onInteractOutside,items});latest.current={open,onOpenChange,onCloseAutoFocus,onInteractOutside,items};
   const pointerOpen=useRef<boolean|null>(null),outside=useRef(false),closed=useRef(!open),opened=useRef(false),starting=useRef(false);
+  const initialFocusMoved=useRef(false);
   const parentFocus=useRef<number[]>([]),restoreFocus=useRef<number|null>(null);
   const highlightGeometry=useRef<{card:HTMLElement;rows:string}|null>(null);
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
@@ -104,6 +105,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const visibleRef=useRef(visible);visibleRef.current=visible;
   useMenuOwner(open,source,()=>{retireSdkMenu(card.current);change(false);});
   useMenuDismiss(open,source,card,()=>{outside.current=true;card.current?.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));change(false);},onInteractOutside);
+  useLayoutEffect(()=>{initialFocusMoved.current=false;},[open]);
   useLayoutEffect(()=>{
     if(open){
       closed.current=false;outside.current=false;setPresent(true);refresh();
@@ -176,7 +178,12 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     if(!surface||!open||!selection)return;
     // SDK Menu's opening effect focuses its first row. A single-value
     // picker starts on its current value after that effect has completed.
-    const frame=requestAnimationFrame(()=>surface.querySelector<HTMLElement>('.lg-menu-item[aria-checked="true"]:not(:disabled)')?.focus({preventScroll:true}));
+    const frame=requestAnimationFrame(()=>{
+      // Initial selection yields once the person has started navigating.
+      // A delayed opening frame must not refocus an offscreen current value.
+      if(initialFocusMoved.current||!latest.current.open||card.current!==surface)return;
+      surface.querySelector<HTMLElement>('.lg-menu-item[aria-checked="true"]:not(:disabled)')?.focus({preventScroll:true});
+    });
     return()=>cancelAnimationFrame(frame);
   },[surface,open,selection]);
   const original=trigger.props as TriggerProps;
@@ -203,7 +210,9 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
     style={{position:'fixed',left:at.left,top:at.top,width:at.width,height:at.height,...placement.style,...(width?{'--menu-width':width}:{}),direction:source.current?getComputedStyle(source.current).direction:undefined} as CSSProperties}
     icon={original.icon??null}
     items={sdkMenuItems(visible)} onClickCapture={capture}
+    onPointerDownCapture={()=>{initialFocusMoved.current=true;}}
     onKeyDownCapture={event=>{
+      initialFocusMoved.current=true;
       contentProps?.onKeyDown?.(event);if(event.defaultPrevented)return;
       if(event.key==='ArrowLeft'&&page.length){event.preventDefault();event.stopPropagation();back();}
       if(event.key==='ArrowRight'){
