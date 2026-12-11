@@ -63,6 +63,26 @@ class ProcessRetirementTests(unittest.TestCase):
         self.assertLess(self.now, 3.2)
 
 
+class AcpFixtureDiscoveryTests(unittest.TestCase):
+    def test_staged_agent_is_private_and_preserves_original_fixture(self):
+        with tempfile.TemporaryDirectory(prefix="Khor 资料 ") as temporary:
+            root = Path(temporary)
+            original = root / "acp-stub.exe"
+            original.write_bytes(b"immutable ACP fixture")
+            scratch = root / "private runner"
+            scratch.mkdir()
+            environment = {"PATH": "existing-programs"}
+            with patch.dict(os.environ, {"PATH": "host-programs"}):
+                program = installer.stage_windows_acp_fixture(original, scratch, environment)
+                self.assertEqual(os.environ["PATH"], "host-programs")
+            self.assertEqual(program.name, "gemini.exe")
+            self.assertEqual(program.read_bytes(), original.read_bytes())
+            self.assertNotEqual(program, original)
+            self.assertEqual(environment["PATH"].split(os.pathsep),
+                             [str(program.parent), "existing-programs"])
+            self.assertEqual(list(root.glob("*.exe")), [original])
+
+
 class InstallerLogIsolationTests(unittest.TestCase):
     def check_logs(self, action, use_runner_temp):
         with tempfile.TemporaryDirectory() as temporary:
