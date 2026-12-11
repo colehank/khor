@@ -184,5 +184,9 @@ if(process.argv.includes('--serve')){
       await writeFile(path.join(out,'failure.json'),JSON.stringify({error:String(error),snapshots},null,2));
     }
     throw error;
-  }finally{await browser?.close();await server.close();}
+  }finally{
+    const out=process.env.FILE_HANDOFF_OUT;
+    if(out&&page){await mkdir(out,{recursive:true});await writeFile(path.join(out,'state-trace.json'),JSON.stringify(await Promise.all(page.frames().map(frame=>frame.evaluate(()=>({url:location.href,trace:window.__dialogTrace})).catch(error=>({error:String(error)})))),null,2));}
+    await browser?.close();await server.close();
+  }
 }

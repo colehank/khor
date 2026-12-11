@@ -114,8 +114,12 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       // WebKit's deferred wheel writes. TanStack owns that compensation.
       const anchor = readingRow.current;
       if (anchor) {
-        if (anchor.element.parentElement === body.current && anchor.current())
-          return observed(item.index < Number(anchor.element.dataset.index));
+        if (anchor.element.parentElement === body.current && anchor.current()) {
+          const index = Number(anchor.element.dataset.index);
+          const row = instance.getVirtualItems().find(candidate => candidate.index === index);
+          if (row && row.end > offset && row.start < offset + (instance.scrollElement?.clientHeight ?? 0))
+            return observed(item.index < index);
+        }
         readingRow.current = null;
       }
       return observed(instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset);

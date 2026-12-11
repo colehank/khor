@@ -1,4 +1,4 @@
-name: Diagnostic GUI ship failures
+name: Diagnostic scroll fix and dialog transitions
 on:
   workflow_dispatch:
 permissions:
@@ -26,7 +26,6 @@ jobs:
       - run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Observe the original failures without changing actions or assertions
         env:
-          HISTORY_SCROLL_SCENES: deferred
           HISTORY_SCROLL_WIDTHS: 1100,390
           HISTORY_SCROLL_ENGINES: chromium,webkit
           HISTORY_SCROLL_UI_EVIDENCE: ${{ runner.temp }}/history
@@ -35,8 +34,10 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: |
           failed=0
-          for gate in history-scroll-ui dialogs; do
-            if npm run "$gate"; then echo "$gate passed"; else failed=1; fi
+          case_number=0
+          for gate in history-scroll-ui dialogs dialogs dialogs; do
+            case_number=$((case_number+1))
+            if FILE_HANDOFF_OUT="$RUNNER_TEMP/dialogs-$case_number" npm run "$gate"; then echo "$gate passed"; else failed=1; fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -46,5 +47,5 @@ jobs:
           path: |
             ${{ runner.temp }}/history/*.json
             ${{ runner.temp }}/history/*.png
-            ${{ runner.temp }}/dialogs
+            ${{ runner.temp }}/dialogs-*
           if-no-files-found: warn
