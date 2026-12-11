@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 
 
 import {historyComposerRoom} from '@/lib/history-viewport';
 
-type Anchor = { node: Element; top: number };
+type Anchor = { node: Element; top: number; kind: 'reading' | 'disclosure' };
 const SCROLL_IDLE_MS = 200;
 // scrollTop is fractional; scrollHeight and clientHeight are rounded. WebKit
 // can also report offsets outside the actual scroll range during a bounce.
@@ -58,7 +58,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const top = el.getBoundingClientRect().top;
     const nodes = body.children;
     const node = [...nodes].find(child => child.getBoundingClientRect().bottom > top);
-    anchor.current = node ? { node, top: node.getBoundingClientRect().top - top } : null;
+    anchor.current = node ? { node, top: node.getBoundingClientRect().top - top, kind: 'reading' } : null;
   }, [virtual]);
   const releaseLayout = useCallback(() => {
     cancelAnimationFrame(layoutFrame.current);
@@ -297,6 +297,10 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const el = scroller.current;
     if (!el || el.clientHeight === 0 || acceptReaderScroll()) return;
     if (pendingWheel.current || nativeReading.current || pointerHeld.current) return;
+    // An inspected disclosure keeps geometry ownership until reader input
+    // retires it. A delayed native/virtualizer write is layout, even when it
+    // reaches the bottom after the ordinary resize lease has expired.
+    if (anchor.current?.kind === 'disclosure' && anchor.current.node.isConnected) { sync(); return; }
     const focus = document.activeElement;
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));
@@ -327,7 +331,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     positionRevision.current++;
     releaseReader();
     releaseLayout();
-    anchor.current = { node, top: node.getBoundingClientRect().top - el.getBoundingClientRect().top };
+    anchor.current = { node, top: node.getBoundingClientRect().top - el.getBoundingClientRect().top, kind: 'disclosure' };
     // Inspecting a disclosure pins its geometry. It does not say the reader
     // left latest; only a real reader scroll or explicit history navigation does.
     following.current = false;
