@@ -191,6 +191,10 @@ async function findWindowPage(browser) {
 async function createSession(page, launchId, title, expectedLabel) {
   await page.locator("[data-side-head] [data-pane-new]:visible").click();
   await page.locator('[data-new-item="new"]:visible').click();
+  const form = launchId.startsWith("shell:") ? "terminal" : "gui";
+  const kind = page.locator('[data-new-session-form-switch] [role="radio"]')
+    .filter({has: page.locator(`[data-segment=${JSON.stringify(form)}]`)});
+  if (await kind.getAttribute("aria-checked") !== "true") await kind.click();
   await page.locator("[data-new-session-dir]").fill(workspace);
   const launch = page.locator("[data-new-session-launch] [role=combobox]");
   await launch.click();
@@ -198,15 +202,29 @@ async function createSession(page, launchId, title, expectedLabel) {
   if (expectedLabel) assert.equal(await launch.inputValue(), expectedLabel);
   await page.locator("[data-new-session-name]").fill(title);
   await page.locator("[data-new-session-create]").click();
-  await page.waitForFunction(() => {
+  // Closing the wizard precedes the sessions refresh: the previous terminal
+  // can still be visible. Wait for this session's selected tab and ready pane.
+  await page.waitForFunction(({title, shell}) => {
     const error = document.querySelector("[data-new-session-error]");
     if (error) throw new Error(error.textContent);
-    return !document.querySelector("[data-new-session-page]");
-  });
+    if (document.querySelector("[data-new-session-page]")) return false;
+    const tab = document.querySelector('[data-tab][data-on="true"]');
+    if (tab?.querySelector("[data-session-title]")?.textContent !== title) return false;
+    if (!shell) return true;
+    const pane = [...document.querySelectorAll('[data-kept-terminal][data-active="true"]')]
+      .find(node => node.getAttribute("data-kept-terminal") === tab.getAttribute("data-tab"));
+    const terminal = pane?.querySelector("[data-terminal]");
+    return !!terminal?.__xterm && !terminal.querySelector("[data-term-opening]");
+  }, {title, shell: !!expectedLabel});
 }
 
 async function checkAcp(page) {
-  await createSession(page, "agent:installer-acp", "Khor installer ACP");
+  const fleet = await command(page, "agent_fleet", {});
+  const fixture = fleet.agents.find(agent => agent.id === "gemini");
+  assert.match(fixture?.program ?? "", /[\\/]gemini\.exe$/i,
+    `The installed ACP fixture must be discovered: ${JSON.stringify(fixture)}`);
+  assert.equal(fixture.road, "native-acp");
+  await createSession(page, "agent:gemini", "Khor installer ACP");
   const chat = page.locator("[data-detail-pane]:visible");
   const input = chat.locator("[data-chat-input]:visible");
   for (const [message, answer] of [["Windows ACP round trip", "go"], ["Continue the same conversation", "stop"]]) {
@@ -316,7 +334,8 @@ try {
 
   const sessions = page.locator('[data-landing="sessions"]:visible').first();
   await sessions.waitFor();
-  if (await sessions.getAttribute("aria-current") !== "page") await sessions.click();
+  // The marker is inside the SDK tab; reselecting its active landing folds the sidebar.
+  if (await sessions.getAttribute("data-on") !== "true") await sessions.click();
   await page.locator('[data-pane-filter]:visible').click();
   const conversations = page.locator('[data-filter-option="talk:yes"]');
   await conversations.waitFor();

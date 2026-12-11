@@ -268,6 +268,16 @@ def windows_file_association(scratch, workspace):
                 pass
 
 
+def stage_windows_acp_fixture(fixture, scratch, environment):
+    """Offer the protocol stub through the installed-agent discovery path."""
+    directory = scratch / "agent-fixture"
+    directory.mkdir()
+    program = directory / "gemini.exe"
+    shutil.copy2(fixture, program)
+    environment["PATH"] = os.pathsep.join((str(directory), environment.get("PATH", "")))
+    return program
+
+
 def launch_installed(directory, acp_fixture=None, native_drag=False, legacy_shell_ui=False,
                      shell_selection=None, desktop_parity=False, windows_backdrop=False):
     prefix = "Khor 验收 home " if os.name == "nt" else "khor-install-home-"
@@ -295,6 +305,10 @@ def launch_installed(directory, acp_fixture=None, native_drag=False, legacy_shel
             environment["KHOR_LOG_FILE"] = str(logs / "window.log")
             environment["KHOR_GUI_TRACE"] = "1"
             environment["KHOR_STARTUP_TRACE"] = str(logs / "startup.log")
+            if acp_fixture is not None:
+                # The GUI lists discovered programs, not arbitrary saved names.
+                # Only this runner's private PATH sees the ACP protocol fixture.
+                stage_windows_acp_fixture(acp_fixture, scratch, environment)
 
         def processes():
             if os.name == "nt":
@@ -332,9 +346,6 @@ def launch_installed(directory, acp_fixture=None, native_drag=False, legacy_shel
             wait_for_resident(service, environment["KHOR_HOME"], log_path)
             if os.name == "nt":
                 check_installed_powershell(cli, environment, scratch)
-                if acp_fixture is not None:
-                    subprocess.run([str(cli), "agents", "add", "installer-acp", "--", str(acp_fixture)],
-                                   env=environment, cwd=scratch, check=True, timeout=60)
             subprocess.run([str(cli), "quit"], env=environment, check=True, timeout=30)
             service.wait(timeout=10)
             deadline = time.monotonic() + 10

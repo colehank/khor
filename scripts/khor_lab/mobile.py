@@ -10,6 +10,10 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 
+class WebViewObservationTimeout(ValueError):
+    """The native observation channel has not answered before its deadline."""
+
+
 def wait_for_appium(server, request, timeout=60):
     deadline = time.monotonic() + timeout
     while (remaining := deadline - time.monotonic()) > 0:
@@ -202,7 +206,13 @@ def wait_for_terminal_paste(command, read_input, expected):
     consent = 'not observed'
     accepted = False
     while True:
-        chunks = read_input()
+        try:
+            chunks = read_input()
+        except WebViewObservationTimeout:
+            # The native observation channel can pause during a paste.
+            # Give the named consent action its turn, then observe
+            # the original paste again within the same overall deadline.
+            chunks = []
         if chunks:
             if chunks != [expected]:
                 raise ValueError(f'Unexpected terminal input from a single paste tap: {chunks!r}')
@@ -239,7 +249,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         screen:document.documentElement.clientHeight, visible:visualViewport.height,
         prompt, mode:term.textarea.inputMode, panel:picker&&picker.getBoundingClientRect().toJSON()};"""
 
-    def wait_for(read, allowed, label, *, timeout=15):
+    def wait_for(read, allowed, label, *, timeout=15, error=ValueError):
         last = None
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -247,7 +257,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             if allowed(last):
                 return last
             time.sleep(.12)
-        raise ValueError(f'{label}: {last!r}')
+        raise error(f'{label}: {last!r}')
 
     def evaluate(script, *, timeout=15):
         nonlocal serial
@@ -260,7 +270,8 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         def read():
             return json.loads(reply.read_text()) if reply.is_file() else {}
         result = wait_for(read, lambda value: value.get('serial') == serial,
-                          'WKWebView did not answer an observation', timeout=timeout)
+                          'WKWebView did not answer an observation', timeout=timeout,
+                          error=WebViewObservationTimeout)
         if 'error' in result:
             raise ValueError(result['error'])
         return result.get('value')
