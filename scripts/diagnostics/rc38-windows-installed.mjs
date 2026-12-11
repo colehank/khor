@@ -291,6 +291,14 @@ try {
   // Diagnostic-only observability. The original input sequence and assertions stay unchanged.
   await page.evaluate(() => {
     const samples = window.__installerDiagnostic = [];
+    const keys = window.__installerInputDiagnostic = [];
+    const terminalState = n => {
+      const b=n.__xterm?.buffer.active;
+      return {sid:n.closest('[data-kept-terminal]')?.getAttribute('data-kept-terminal'),opening:!!n.querySelector('[data-term-opening]'),xterm:!!n.__xterm,disabled:n.__xterm?.options.disableStdin,
+        tail:b?Array.from({length:Math.min(12,b.length)},(_,i)=>b.getLine(Math.max(0,b.length-12)+i)?.translateToString(true)):[]};
+    };
+    window.__installerTerminalStates=()=>[...document.querySelectorAll('[data-terminal]')].map(terminalState);
+    for(const type of ['keydown','beforeinput','input'])document.addEventListener(type,e=>{if(keys.length>=512)return;const n=e.target.closest?.('[data-terminal]');keys.push({at:Math.round(performance.now()),type,key:e.key,data:e.data,trusted:e.isTrusted,target:n?terminalState(n):e.target.outerHTML?.slice(0,160),selected:document.querySelector('[data-tab][data-on=true]')?.getAttribute('data-tab')});},true);
     const read = () => {
       const rect = node => {const r=node.getBoundingClientRect();const s=getComputedStyle(node);return {x:r.x,y:r.y,w:r.width,h:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity};};
       const root = document.getElementById('root');
@@ -298,7 +306,7 @@ try {
         landings:[...document.querySelectorAll('[data-landing]')].map(n=>({name:n.dataset.landing,current:n.getAttribute('aria-current'),...rect(n)})),
         filters:[...document.querySelectorAll('[data-pane-filter]')].map(n=>({expanded:n.getAttribute('aria-expanded'),connected:n.isConnected,...rect(n)})),
         heads:[...document.querySelectorAll('[data-side-head]')].map(n=>({text:n.textContent?.slice(0,160),...rect(n)})),
-        terminals:[...document.querySelectorAll('[data-terminal]')].map(n=>rect(n)),
+        terminals:[...document.querySelectorAll('[data-terminal]')].map(n=>({...rect(n),...terminalState(n)})),
         regions:[...document.querySelectorAll('main,aside,nav,[data-screen],[data-detail],[data-side-pane]')].slice(0,24).map(n=>({tag:n.tagName,classes:n.className,screen:n.getAttribute('data-screen'),...rect(n)})),
         rootChildren:[...(root?.children??[])].map(n=>({tag:n.tagName,classes:n.className})),
         dialogs:[...document.querySelectorAll('[role=dialog],[role=menu]')].map(n=>({role:n.getAttribute('role'),text:n.textContent?.slice(0,180),...rect(n)})),
@@ -431,7 +439,7 @@ try {
   if (page && !page.isClosed()) {
     const diagnosticOut = join(process.env.RUNNER_TEMP, 'khor-installer-logs');
     await mkdir(diagnosticOut, {recursive:true});
-    const diagnostic = await page.evaluate(()=>({samples:window.__installerDiagnostic??[],html:document.getElementById('root')?.innerHTML?.slice(0,200000)})).catch(e=>({captureError:e.message}));
+    const diagnostic = await page.evaluate(()=>({samples:window.__installerDiagnostic??[],keys:window.__installerInputDiagnostic??[],terminals:window.__installerTerminalStates?.(),html:document.getElementById('root')?.innerHTML?.slice(0,200000)})).catch(e=>({captureError:e.message}));
     await writeFile(join(diagnosticOut,'diagnostic-state.json'),JSON.stringify(diagnostic,null,2));
     await page.screenshot({path:join(diagnosticOut,'diagnostic-window.png')}).catch(e=>console.error('Diagnostic screenshot failed',e.message));
     console.error('Diagnostic transitions:',JSON.stringify(diagnostic.samples));
