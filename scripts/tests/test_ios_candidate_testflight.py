@@ -12,7 +12,7 @@ from release_manifest import files
 SOURCE = "1" * 40
 SHARED_JOBS = {
     "agent", "developer-lab", "gui", "ios-native-ui", "ios-terminal-keyboard", "mac-icon",
-    "mac-updates", "node-native", "scripts", "windows-agent-process",
+    "mac-updates", "node-native", "ssh-install-native", "scripts", "windows-agent-process",
     "runtime-store / verify (macos-26)", "runtime-store / verify (ubuntu-24.04)",
     "runtime-store / verify (windows-2025)",
     "session-execution / native-contracts (macos-26)",
@@ -58,6 +58,23 @@ class IOSCandidateTests(unittest.TestCase):
             bad = {**run, field: value}
             with self.subTest(field=field), self.assertRaises(ValueError):
                 ios.require_quality(bad, jobs, SOURCE)
+
+    def test_signed_ssh_gate_is_required_in_main_and_candidate(self):
+        for producer in (False, True):
+            run, jobs = self.producer() if producer else self.quality()
+            name = ("quality / " if producer else "") + "ssh-install-native"
+            def verify(rows):
+                if producer:
+                    ios.require_ios_producer(run, rows, SOURCE, TAG)
+                else:
+                    ios.require_quality(run, rows, SOURCE)
+            with self.subTest(producer=producer, missing=True), self.assertRaises(ValueError):
+                verify([row for row in jobs if row["name"] != name])
+            for conclusion in ("failure", "skipped", "cancelled"):
+                bad = copy.deepcopy(jobs)
+                next(row for row in bad if row["name"] == name)["conclusion"] = conclusion
+                with self.subTest(producer=producer, conclusion=conclusion), self.assertRaises(ValueError):
+                    verify(bad)
 
     def test_original_conditional_dsh_skip_keeps_all_shared_gates_required(self):
         run, jobs = self.quality()

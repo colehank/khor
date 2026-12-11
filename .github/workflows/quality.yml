@@ -373,7 +373,6 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/ubuntu-apt
       - name: Set the private native build directory
         run: |
           {
@@ -381,32 +380,9 @@ jobs:
             echo "KHOR_TEST_MCP_EXECUTABLE=$RUNNER_TEMP/khor-quality-target/debug/khor"
             echo "KHOR_RUNTIME_DIR=$RUNNER_TEMP/runtime-images"
           } >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/prepare-native-tests
         with:
-          key: quality-node-native
-          cache-targets: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22.19.0
-          cache: npm
-          cache-dependency-path: apps/gui/package-lock.json
-      - run: npm ci
-        working-directory: apps/gui
-      - uses: ./.github/actions/restore-frontend
-      - run: sudo apt-get update && sudo apt-get install -y tmux openssh-server lsof
-      - run: sudo mkdir -p /run/sshd
-      - run: npm ci
-        working-directory: apps/agent
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.3.14
-      - name: Embed the real agent in the native worker and host fixtures
-        run: |
-          node build.mjs x86_64-unknown-linux-gnu "$RUNNER_TEMP/khor-agent"
-          echo "KHOR_AGENT_BUNDLE=$RUNNER_TEMP/khor-agent" >> "$GITHUB_ENV"
-        working-directory: apps/agent
+          cache-key: quality-node-native
       - name: Snapshot the actual Cargo graph and prepare the normal worker
         run: |
           native_host="$(rustc -vV | sed -n 's/^host: //p')"
@@ -524,16 +500,11 @@ jobs:
           chmod 555 "$previous"
           KHOR_TEST_PREVIOUS_BIN="$previous" cargo test --locked -p khor-cli --test serve_keeper an_actual_published_release -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/previous-release.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/previous-release.log"
-      - name: Verify signed SSH installation and authentication in scratch homes
-        run: |
-          npm ci --prefix apps/gui
-          python3 scripts/check-ssh-install.py --output "$RUNNER_TEMP/ssh-native"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: node-native-close-evidence
           path: |
-            ${{ runner.temp }}/ssh-native
             ${{ runner.temp }}/node-artifacts.json
             ${{ runner.temp }}/node-metadata.json
             ${{ runner.temp }}/cli-artifacts.json
@@ -545,6 +516,43 @@ jobs:
             ${{ runner.temp }}/pair-settlement-recovery.log
             ${{ runner.temp }}/runtime-node-compatibility.log
           if-no-files-found: warn
+
+  ssh-install-native:
+    needs: frontend
+    if: ${{ inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Set the private signed SSH build directory
+        run: |
+          {
+            echo "CARGO_TARGET_DIR=$RUNNER_TEMP/khor-quality-ssh-target"
+            echo "KHOR_TEST_MCP_EXECUTABLE=$RUNNER_TEMP/khor-quality-ssh-target/debug/khor"
+            echo "KHOR_RUNTIME_DIR=$RUNNER_TEMP/ssh-runtime-images"
+          } >> "$GITHUB_ENV"
+      - uses: ./.github/actions/prepare-native-tests
+        with:
+          cache-key: quality-ssh-install-native
+      - name: Verify signed SSH installation and authentication in scratch homes
+        run: |
+          python3 scripts/check-ssh-install.py --output "$RUNNER_TEMP/ssh-native"
+          python3 - <<'PYCODE'
+          import json, os, pathlib, subprocess
+          proof=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'ssh-native/signed-ssh.json').read_text())
+          assert proof['passed'] and proof['public_root_restored'] and proof['signed_with_temporary_fixture'],proof
+          assert proof['published'] is False,proof
+          assert proof['source']==subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),proof
+          PYCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ssh-install-native-evidence
+          path: ${{ runner.temp }}/ssh-native
+          if-no-files-found: error
 
   gui:
     needs: frontend
