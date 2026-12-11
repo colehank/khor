@@ -1,4 +1,4 @@
-name: Diagnostic disclosure ownership and streaming fix
+name: Diagnostic deferred reader positioning
 on:
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ jobs:
   observe:
     needs: frontend
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/gui
@@ -21,59 +21,19 @@ jobs:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - uses: dtolnay/rust-toolchain@1.95.0
       - run: npm ci
       - uses: ./.github/actions/restore-frontend
-      - name: Prepare canonical Lab fixture data
-        working-directory: .
-        run: python3 scripts/khor_lab/fixture_data.py .
-      - name: Build the actual Lab from this diagnostic revision
-        env:
-          LAB_BUNDLE: ${{ runner.temp }}/developer-lab
-        run: |
-          npx tsc --project dev/lab/tsconfig.json
-          npx vite build --config dev/lab/vite.config.ts --outDir "$LAB_BUNDLE"
-          npm run lab:workbench:build -- --output-dir "$LAB_BUNDLE/assets/workbench"
-          python3 - <<'PYCODE'
-          import json, os, pathlib, subprocess, sys
-          def git(*args): return subprocess.check_output(['git', *args], text=True).strip()
-          source=pathlib.Path(os.environ['RUNNER_TEMP'])/'lab-source.json'
-          source.write_text(json.dumps(dict(schema=1,base_commit=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}'),snapshot_commit=git('rev-parse','HEAD'),dirty=False)))
-          subprocess.run([sys.executable,'../../scripts/khor_lab/package.py','../..',os.environ['LAB_BUNDLE'],str(source)],check=True)
-          PYCODE
       - run: bash ../../scripts/install-ci-playwright.sh chromium webkit
+      - name: Verify bounded real-wheel positioning and unchanged projection assertions
         env:
-          KHOR_LAB_CJK_FONTS: '1'
-      - name: Keep all ownership, history and independent streaming results
-        env:
-          COMPOSE_SCENARIOS: disclosure
-          COMPOSE_ENGINES: chrome,webkit
-          PLAYWRIGHT_CHROMIUM_CHANNEL: ''
-          COMPOSE_OUT: ${{ runner.temp }}/compose
+          HISTORY_SCROLL_SCENES: deferred
           HISTORY_SCROLL_ENGINES: chromium,webkit
           HISTORY_SCROLL_WIDTHS: 1100,390
           HISTORY_SCROLL_UI_EVIDENCE: ${{ runner.temp }}/history
-          LAB_BUNDLE: ${{ runner.temp }}/developer-lab
-          LAB_CHECKS: streaming-disclosures
-          QUALITY_ENGINES: chromium,webkit
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          GALLIUM_DRIVER: llvmpipe
-        run: |
-          failed=0
-          if node scripts/check-scroll-compose.mjs; then echo "ownership passed"; else failed=1; fi
-          if npm run history-scroll-ui; then echo "history passed"; else failed=1; fi
-          for sample in 1 2 3; do
-            if LAB_REPORT="$RUNNER_TEMP/stream-$sample" node dev/lab/check-app.mjs; then echo "stream $sample passed"; else failed=1; fi
-          done
-          exit "$failed"
+        run: npm run history-scroll-ui
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: disclosure-ownership-fix
-          path: |
-            ${{ runner.temp }}/compose
-            ${{ runner.temp }}/history/*.json
-            ${{ runner.temp }}/history/*.png
-            ${{ runner.temp }}/stream-*
-            ${{ runner.temp }}/developer-lab/lab-manifest.json
+          name: deferred-reader-positioning
+          path: ${{ runner.temp }}/history
           if-no-files-found: warn
