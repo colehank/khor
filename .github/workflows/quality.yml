@@ -38,7 +38,8 @@ jobs:
           git diff --stat
       - run: npm ci
         working-directory: apps/gui
-      - run: bash scripts/install-ci-playwright.sh chromium
+      - run: bash ../../scripts/install-ci-playwright.sh chromium
+        working-directory: apps/gui
       - name: Verify all original AI Elements scenes with native offset writes
         env:
           KHOR_TEST_FRONTEND: dist
