@@ -16,6 +16,7 @@ const [, , port, title, ready, workspace, exitMachine, peerTitle, peerReady, ...
 const nativeWindow = checks.find(check => check.startsWith("--native-drag="))?.split("=")[1];
 const shellSelection = checks.find(check => check.startsWith("--shell-selection="))?.split("=")[1];
 const parity = checks.find(check => check.startsWith("--desktop-parity="))?.split("=")[1];
+const choiceDiagnostic = process.env.KHOR_WINDOWS_CHOICE_DIAGNOSTIC === "1";
 const endpoint = `http://127.0.0.1:${port}`;
 function isAppPage(url) {
   try {
@@ -306,6 +307,26 @@ const reads = [];
 const shellRequests = [];
 try {
   page = await findWindowPage(browser);
+  if (choiceDiagnostic) {
+    await page.context().tracing.start({screenshots: true, snapshots: true});
+    await page.evaluate(() => {
+      const events = window.__installerChoices = [];
+      const mark = node => node instanceof Element ? [node.tagName, node.getAttribute("role"), node.id, node.getAttribute("data-choice-option")].filter(Boolean).join(":") : String(node);
+      const record = (type, detail) => {
+        const launch = document.querySelector("[data-new-session-launch] input");
+        events.push({time: performance.now(), type, detail, focus: mark(document.activeElement), launch: launch?.value,
+          kind: document.querySelector("[data-new-session-launch]")?.getAttribute("data-kind"),
+          expanded: launch?.getAttribute("aria-expanded"),
+          cards: [...document.querySelectorAll(".lg-combobox-card")].map(card => ({phase: card.dataset.phase, side: card.dataset.side,
+            options: [...card.querySelectorAll("[role=option]")].map(row => row.getAttribute("data-choice-option"))}))});
+        if (events.length > 500) events.shift();
+      };
+      for (const type of ["focusin", "focusout", "pointerdown", "pointerup", "click"])
+        document.addEventListener(type, event => record(type, {target: mark(event.target), related: mark(event.relatedTarget), trusted: event.isTrusted}), true);
+      new MutationObserver(rows => record("mutation", rows.slice(0, 8).map(row => ({type: row.type, target: mark(row.target), attribute: row.attributeName}))))
+        .observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["aria-expanded", "data-phase"]});
+    });
+  }
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/open_shell" && request.method() === "POST") {
@@ -460,5 +481,13 @@ try {
   }
   throw error;
 } finally {
+  if (choiceDiagnostic && page && !page.isClosed()) {
+    const directory = join(process.env.RUNNER_TEMP, "khor-installer-logs");
+    await mkdir(directory, {recursive: true});
+    await writeFile(join(directory, "choices.log"), JSON.stringify(await page.evaluate(() => ({events: window.__installerChoices,
+      html: document.querySelector("[data-new-session-sidebar]")?.outerHTML ?? document.querySelector("[data-new-session-page]")?.outerHTML})), null, 2)).catch(console.error);
+    await page.screenshot({path: join(directory, "choices.png")}).catch(console.error);
+    await page.context().tracing.stop({path: join(directory, "choices.zip")}).catch(console.error);
+  }
   await browser.close();
 }

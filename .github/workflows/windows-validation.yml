@@ -62,6 +62,8 @@ jobs:
     if: ${{ inputs.package_run != '' }}
     runs-on: ${{ inputs.retry_runner || 'windows-2025' }}
     timeout-minutes: 20
+    env:
+      KHOR_WINDOWS_CHOICE_DIAGNOSTIC: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -139,5 +141,7 @@ jobs:
           path: |
             ${{ runner.temp }}/installation.json
             ${{ runner.temp }}/khor-installer-logs/*.log
+            ${{ runner.temp }}/khor-installer-logs/choices.png
+            ${{ runner.temp }}/khor-installer-logs/choices.zip
           if-no-files-found: warn
           retention-days: 14
