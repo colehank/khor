@@ -219,7 +219,11 @@ async function createSession(page, launchId, title, expectedLabel) {
 }
 
 async function checkAcp(page) {
-  await createSession(page, "agent:installer-acp", "Khor installer ACP");
+  const fleet = await command(page, "agent_fleet", {});
+  const fixture = fleet.agents.find(agent => agent.id === "gemini");
+  assert(fixture?.program?.endsWith("gemini.exe"), "The installed ACP fixture must be discovered");
+  assert.equal(fixture.road, "native-acp");
+  await createSession(page, "agent:gemini", "Khor installer ACP");
   const chat = page.locator("[data-detail-pane]:visible");
   const input = chat.locator("[data-chat-input]:visible");
   for (const [message, answer] of [["Windows ACP round trip", "go"], ["Continue the same conversation", "stop"]]) {

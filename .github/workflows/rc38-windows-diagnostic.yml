@@ -39,6 +39,7 @@ jobs:
           Get-FileHash apps/gui/scripts/check-windows-installed.mjs
           Copy-Item verification/scripts/diagnostics/rc38-windows-installed.mjs apps/gui/scripts/check-windows-installed.mjs
           Get-FileHash apps/gui/scripts/check-windows-installed.mjs
+          Copy-Item verification/scripts/diagnostics/rc38-check-desktop-installer.py scripts/check-desktop-installer.py
           git diff --stat
       - run: npm ci --prefix apps/gui
       - name: Original native input sequence with state observation only
