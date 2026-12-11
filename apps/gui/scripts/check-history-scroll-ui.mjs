@@ -242,6 +242,7 @@ try{
    const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark',...(scene.startsWith('touch')?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'}:{})}),page=await context.newPage(),errors=[];
    page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
+   console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
     if(scene.startsWith('touch')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
@@ -740,7 +741,7 @@ try{
     results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
     await page.screenshot({path:join(evidence,name+'.png')});
    }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
-   finally{await context.close();}
+   finally{await context.close();console.log('HISTORY_CASE_END',JSON.stringify({name,at:Date.now()}));writeFileSync(join(evidence,'progress.json'),JSON.stringify({engine,last:name,results,failures,at:Date.now()},null,2));}
    }
   }
   await browser.close();browser=null;
