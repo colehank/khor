@@ -156,6 +156,9 @@ function DialogContent({
       const event = focusEvent("dialog-open-auto-focus");
       latest.current.onOpenAutoFocus?.(event);
       if (event.defaultPrevented) return;
+      // Opening is deferred one frame. Preserve a field or control the user
+      // has already focused, including its text selection, during that frame.
+      if (document.activeElement !== content && content.contains(document.activeElement)) return;
       const field = policy.task && policy.focus ? [...content.querySelectorAll<HTMLElement>('input,textarea,[contenteditable="true"]')].find(el =>
         el.getClientRects().length > 0 && !el.matches(':disabled,[type="hidden"]') && !el.closest('[aria-hidden="true"]')) : null;
       (field ?? content).focus({preventScroll:true});
