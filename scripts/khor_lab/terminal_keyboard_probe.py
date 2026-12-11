@@ -114,6 +114,13 @@ def main():
             with (home/'simulator-webkit.log').open('w') as log:
                 with suppress(subprocess.TimeoutExpired):
                     subprocess.run(['xcrun','simctl','spawn',simulator,'log','show','--last','4m','--style','compact','--predicate','process == "Probe" OR process BEGINSWITH "com.apple.WebKit"'],stdout=log,stderr=subprocess.STDOUT,timeout=30)
+            if sys.exc_info()[0] is not None:
+                with suppress(subprocess.SubprocessError,OSError):
+                    processes=subprocess.check_output(['ps','-A','-o','pid=,comm='],text=True,timeout=5)
+                    candidates=[line.split(None,1)[0] for line in processes.splitlines() if 'KhorTerminalKeyboardProbe.app/Probe' in line or 'com.apple.WebKit.WebContent' in line]
+                    for pid in candidates[:3]:
+                        with suppress(subprocess.SubprocessError,OSError):
+                            subprocess.run(['sample',pid,'2','-file',str(home/f'process-{pid}-sample.txt')],capture_output=True,timeout=10)
             for identifier in reversed(installed):
                 with suppress(subprocess.TimeoutExpired):
                     subprocess.run(['xcrun','simctl','uninstall',simulator,identifier],

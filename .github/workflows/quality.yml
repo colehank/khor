@@ -1,4 +1,4 @@
-name: Diagnostic iOS startup observations
+name: Diagnostic independent iOS cold starts
 on:
   workflow_dispatch:
 permissions:
@@ -6,6 +6,10 @@ permissions:
   actions: read
 jobs:
   observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [cold-1, cold-2, cold-3]
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -47,9 +51,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: ios-startup-passive-observations
+          name: ios-startup-passive-${{ matrix.trial }}
           path: |
             ${{ runner.temp }}/terminal-keyboard/*keyboard*.json
+            ${{ runner.temp }}/terminal-keyboard/*.txt
             ${{ runner.temp }}/terminal-keyboard/*.jsonl
             ${{ runner.temp }}/terminal-keyboard/*.png
             ${{ runner.temp }}/terminal-keyboard/appium.log
