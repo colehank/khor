@@ -116,8 +116,9 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       if (anchor) {
         if (anchor.element.parentElement === body.current && anchor.current()) {
           const index = Number(anchor.element.dataset.index);
-          const row = instance.getVirtualItems().find(candidate => candidate.index === index);
-          if (row && row.end > offset && row.start < offset + (instance.scrollElement?.clientHeight ?? 0))
+          const bounds = anchor.element.getBoundingClientRect();
+          const viewport = instance.scrollElement?.getBoundingClientRect();
+          if (viewport && bounds.bottom > viewport.top && bounds.top < viewport.bottom)
             return observed(item.index < index);
         }
         readingRow.current = null;

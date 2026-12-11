@@ -1,4 +1,4 @@
-name: Diagnostic scroll fix and dialog transitions
+name: Diagnostic painted anchor and focus ordering
 on:
   workflow_dispatch:
 permissions:
@@ -35,7 +35,7 @@ jobs:
         run: |
           failed=0
           case_number=0
-          for gate in history-scroll-ui dialogs dialogs dialogs; do
+          for gate in history-scroll-ui dialogs dialogs dialogs dialogs dialogs; do
             case_number=$((case_number+1))
             if FILE_HANDOFF_OUT="$RUNNER_TEMP/dialogs-$case_number" npm run "$gate"; then echo "$gate passed"; else failed=1; fi
           done
