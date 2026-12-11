@@ -247,7 +247,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
       const prompt = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true).trimEnd() === 'preview %';
       return {ready, rows:term.rows, cols:term.cols, height:r.height, bottom:r.bottom,
         screen:document.documentElement.clientHeight, visible:visualViewport.height,
-        prompt, mode:term.textarea.inputMode, panel:picker&&picker.getBoundingClientRect().toJSON()};"""
+        prompt, currentLine:buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true), page:location.href, mode:term.textarea.inputMode, panel:picker&&picker.getBoundingClientRect().toJSON()};"""
 
     def wait_for(read, allowed, label, *, timeout=15, error=ValueError):
         last = None

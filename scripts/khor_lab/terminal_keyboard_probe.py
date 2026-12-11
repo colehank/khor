@@ -105,6 +105,15 @@ def main():
             receipt.update(simulator=simulator, revision=revision)
             (home / 'terminal-keyboard-result.json').write_text(json.dumps(receipt, indent=2))
         finally:
+            if 'documents' in locals():
+                for filename in ['keyboard-native-trace.jsonl','keyboard-webview.json','keyboard-command.json','keyboard-observation.json']:
+                    source = documents / filename
+                    if source.exists(): shutil.copy2(source,home / filename)
+            with suppress(subprocess.TimeoutExpired):
+                subprocess.run(['xcrun','simctl','io',simulator,'screenshot',str(home/'terminal-keyboard-startup.png')],capture_output=True,timeout=30)
+            with (home/'simulator-webkit.log').open('w') as log:
+                with suppress(subprocess.TimeoutExpired):
+                    subprocess.run(['xcrun','simctl','spawn',simulator,'log','show','--last','4m','--style','compact','--predicate','process == "Probe" OR process BEGINSWITH "com.apple.WebKit"'],stdout=log,stderr=subprocess.STDOUT,timeout=30)
             for identifier in reversed(installed):
                 with suppress(subprocess.TimeoutExpired):
                     subprocess.run(['xcrun','simctl','uninstall',simulator,identifier],
