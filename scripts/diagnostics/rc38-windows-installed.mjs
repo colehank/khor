@@ -198,11 +198,20 @@ async function createSession(page, launchId, title, expectedLabel) {
   if (expectedLabel) assert.equal(await launch.inputValue(), expectedLabel);
   await page.locator("[data-new-session-name]").fill(title);
   await page.locator("[data-new-session-create]").click();
-  await page.waitForFunction(() => {
+  // Closing the wizard precedes the sessions refresh: the previous terminal
+  // can still be visible. Wait for this session's selected tab and ready pane.
+  await page.waitForFunction(({title, shell}) => {
     const error = document.querySelector("[data-new-session-error]");
     if (error) throw new Error(error.textContent);
-    return !document.querySelector("[data-new-session-page]");
-  });
+    if (document.querySelector("[data-new-session-page]")) return false;
+    const tab = document.querySelector('[data-tab][data-on="true"]');
+    if (tab?.querySelector("[data-session-title]")?.textContent !== title) return false;
+    if (!shell) return true;
+    const pane = [...document.querySelectorAll('[data-kept-terminal][data-active="true"]')]
+      .find(node => node.getAttribute("data-kept-terminal") === tab.getAttribute("data-tab"));
+    const terminal = pane?.querySelector("[data-terminal]");
+    return !!terminal?.__xterm && !terminal.querySelector("[data-term-opening]");
+  }, {title, shell: !!expectedLabel});
 }
 
 async function checkAcp(page) {
