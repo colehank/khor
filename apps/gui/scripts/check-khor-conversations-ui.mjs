@@ -130,7 +130,7 @@ try {
   // already choosing a launch. No timers: release the actual pending
   // request only after CMD is visible, or another field owns the focus.
   devices[0].vitals={vitals:{system:'windows'}};
-  for(const sidebar of [true,false])for(const interaction of ['launch','directory','name','idle']){
+  for(const sidebar of [true,false])for(const interaction of sidebar?['launch','directory','name','type','idle']:['launch','directory','name','idle']){
    holdInventory=true;
    const pending=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/session_import'&&request.postDataJSON().action.kind==='inventory');
    await page.evaluate(sidebar=>{localStorage.removeItem('khor.new-session.v1');window.showDiscoveryNew(sidebar);},sidebar);
@@ -140,6 +140,7 @@ try {
    if(interaction==='launch'){await launch.click();await cmd.waitFor();}
    else if(interaction==='directory')await page.locator('[data-new-session-dir]').fill('C:/chosen');
    else if(interaction==='name')await page.locator('[data-new-session-name]').fill('My terminal');
+   else if(interaction==='type')await page.locator('[data-new-session-header] [role="radio"]').filter({has:page.locator('[data-segment="terminal"]')}).click();
    const answered=page.waitForResponse(response=>response.request()===request);
    releaseInventory();await answered;
    // The newly discovered agent proves the inventory render committed.
@@ -151,11 +152,12 @@ try {
     if(interaction==='directory')assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'C:/chosen');
     if(interaction==='name')assert.equal(await page.locator('[data-new-session-name]').inputValue(),'My terminal');
    }else await page.locator('[data-new-session-launch][data-selected="agent:dsh"]').waitFor();
+   console.log(`Late inventory ${name}/${sidebar?'sidebar':'page'}/${interaction} passed`);
   }
   devices[0].vitals=null;
   await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNew();});
   if(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'){
-   assert.deepEqual(errors,[]);results.push({engine:name,lateInventoryInteractions:['launch','directory','name'],presentations:['sidebar','page'],idleDefault:true,passed:true});
+   assert.deepEqual(errors,[]);results.push({engine:name,lateInventoryInteractions:['launch','directory','name'],presentations:['sidebar','page'],sidebarTypePress:true,idleDefault:true,passed:true});
    await browser.close();browser=null;continue;
   }
   const choose=async id=>{await page.locator('[data-new-session-launch] :is(input,textarea)').click();await page.locator(`[data-choice-option="${id}"]`).click();};
@@ -292,6 +294,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log(process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}
