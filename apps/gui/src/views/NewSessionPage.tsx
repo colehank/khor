@@ -111,6 +111,9 @@ export function NewSessionPage({
     roster = useRef<{id: string; road: string | null;program?:string|null}[]>([]),
     creation = useRef<{key: string; token: string} | null>(null);
   const why = (e: unknown) => setError(String(e instanceof Error ? e.message : e));
+  // Inventory may replace an untouched fallback, but not the form a person
+  // is already editing. A machine change starts its own discovery below.
+  const keepLaunchIntent = () => {launchTouched.current=true;};
   useEffect(() => {
     let live = true;
     generation.current++;
@@ -399,7 +402,7 @@ export function NewSessionPage({
     {error&&<p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
   </>;
   const machineField=<div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null&&device.hosts)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>;
-  const header=<SideSeat><div data-new-session-header className="flex min-w-0 w-full items-center gap-in py-in">
+  const header=<SideSeat><div data-new-session-header onFocusCapture={keepLaunchIntent} className="flex min-w-0 w-full items-center gap-in py-in">
     <GlassCircle aria-label={gui.back} disabled={opening} onClick={cancel}><IconBack/></GlassCircle>
     <div className="min-w-0 flex-1"><HeaderTitle title={gui.new_session}>{gui.new_session}</HeaderTitle></div>
     <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'} mark={{'data-new-session-form-switch':true}}
@@ -408,7 +411,7 @@ export function NewSessionPage({
   </div></SideSeat>;
   return <>
   {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
-    <div data-new-session-form className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
+    <div data-new-session-form onFocusCapture={keepLaunchIntent} className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
       <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_machine}</span>{machineField}</div>
       <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_dir}</span>{directoryField}{directoryNote}</div>
       <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.launch_method}</span>{startup}</div>
@@ -417,7 +420,7 @@ export function NewSessionPage({
       <div className="flex justify-end">{createButton}</div>
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
-    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room"><FormGrid data-new-session-form>
+    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room"><FormGrid data-new-session-form onFocusCapture={keepLaunchIntent}>
       <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>
       <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
       <FormLabel>{gui.launch_method}</FormLabel>{startup}

@@ -26,7 +26,7 @@ const render=element=>flushSync(()=>root.render(<TooltipProvider><main style={{h
 window.showChat=id=>render(<MachineChat key={id} id={id} active sessions={[]}/>);
 window.showNewWith=(machine='',dir='')=>render(<NewSessionPage key={'new-'+(++serial)} machine={machine} dir={dir} onCancel={()=>{}} onOpened={window.showChat}/>);
 window.showNew=()=>window.showNewWith('fixture','/fixture');
-window.showNewSidebar=()=>render(<NewSessionPage key={'sidebar-'+(++serial)} machine="fixture" dir="C:/fixture" sidebar={{pane:null,narrow:true}} onCancel={()=>{}} onOpened={window.showChat}/>);
+window.showDiscoveryNew=sidebar=>render(<NewSessionPage key={'discovery-'+(++serial)} machine="fixture" dir="C:/fixture" sidebar={sidebar?{pane:null,narrow:true}:undefined} onCancel={()=>{}} onOpened={window.showChat}/>);
 window.showKhorMarks=()=>render(<div data-khor-mark-samples>{[
   ['row','gui','khor','row'],['tab','gui','khor','tab'],['broadcast','broadcast',null,'row'],
   ['transfer','transfer','khor','row'],['borrow','borrow','khor','row'],['shell','shell','khor','row'],['unknown','gui',null,'row'],
@@ -130,10 +130,10 @@ try {
   // already choosing a launch. No timers: release the actual pending
   // request only after CMD is visible, or another field owns the focus.
   devices[0].vitals={vitals:{system:'windows'}};
-  for(const interaction of ['launch','directory','name','idle']){
+  for(const sidebar of [true,false])for(const interaction of ['launch','directory','name','idle']){
    holdInventory=true;
    const pending=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/session_import'&&request.postDataJSON().action.kind==='inventory');
-   await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNewSidebar();});
+   await page.evaluate(sidebar=>{localStorage.removeItem('khor.new-session.v1');window.showDiscoveryNew(sidebar);},sidebar);
    const request=await pending;
    const launch=page.locator('[data-new-session-launch] input'),cmd=page.locator('[data-choice-option="shell:cmd"]');
    await launch.waitFor();assert.equal(await page.locator('[data-new-session-launch]').getAttribute('data-kind'),'shell');
@@ -155,7 +155,7 @@ try {
   devices[0].vitals=null;
   await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNew();});
   if(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'){
-   assert.deepEqual(errors,[]);results.push({engine:name,lateInventoryInteractions:['launch','directory','name'],idleDefault:true,passed:true});
+   assert.deepEqual(errors,[]);results.push({engine:name,lateInventoryInteractions:['launch','directory','name'],presentations:['sidebar','page'],idleDefault:true,passed:true});
    await browser.close();browser=null;continue;
   }
   const choose=async id=>{await page.locator('[data-new-session-launch] :is(input,textarea)').click();await page.locator(`[data-choice-option="${id}"]`).click();};
