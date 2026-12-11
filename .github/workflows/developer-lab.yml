@@ -50,11 +50,12 @@ jobs:
           cp -R frontend/gen/. apps/gui/src/gen/
       - run: npm ci --prefix apps/gui
       - name: Prepare exact regression browsers
+        working-directory: apps/gui
         run: |
           if [ "$QUALITY_ENGINES" = chromium ]; then
-            bash scripts/install-ci-playwright.sh chromium
+            bash ../../scripts/install-ci-playwright.sh chromium
           else
-            bash scripts/install-ci-playwright.sh chromium webkit
+            bash ../../scripts/install-ci-playwright.sh chromium webkit
           fi
       - name: Exercise controlled late discovery against the actual source components
         working-directory: apps/gui
