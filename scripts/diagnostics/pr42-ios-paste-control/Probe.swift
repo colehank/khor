@@ -18,10 +18,7 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
         replyHandler: @escaping (Any?, String?) -> Void
     ) {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        if !controlledPauseUsed {
-            controlledPauseUsed = true
-            controlledObservationPauseUntil = Date().timeIntervalSince1970 + 25
-        }
+        if !controlledPauseUsed { controlledPauseUsed = true }
         let entered = Date().timeIntervalSince1970
         nativePasteDiagnostic?("paste-native-enter", ["main":Thread.isMainThread])
         path.path.withCString { readTerminalPasteProbe($0) }
@@ -181,17 +178,24 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
     private func observe(_ web: WKWebView, in directory: URL) {
         // Controlled reproduction of the measured observation-only pause.
         // It never changes clipboard data, UI input, or the test's deadlines.
-        if Date().timeIntervalSince1970 < controlledObservationPauseUntil,
+        if controlledPauseUsed,
            let bytes = try? Data(contentsOf: directory.appendingPathComponent("keyboard-command.json")),
            let command = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
            let serial = command["serial"] as? Int,
            let script = command["script"] as? String,
            script == "return window.__tabProbe.slice();" {
+            if controlledObservationPauseUntil == 0 {
+                controlledObservationPauseUntil = Date().timeIntervalSince1970 + 25
+            }
+            if Date().timeIntervalSince1970 >= controlledObservationPauseUntil {
+                // Continue into the unmodified observer once the pause ends.
+            } else {
             if serial != controlledPausedSerial {
                 controlledPausedSerial = serial
                 startupTrace(web, "controlled-observation-pause", detail: ["serial":serial, "seconds":25])
             }
             return
+            }
         }
         let state = "\(web.isLoading):\(web.estimatedProgress):\(lastCommand):\(Int(Date().timeIntervalSince1970 / 5))"
         if state != lastStartupState { lastStartupState = state; startupTrace(web, "timer") }

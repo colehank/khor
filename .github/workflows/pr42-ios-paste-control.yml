@@ -5,6 +5,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: paste-control-${{ github.ref }}
+  cancel-in-progress: true
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
