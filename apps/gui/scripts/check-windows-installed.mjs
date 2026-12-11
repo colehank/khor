@@ -221,7 +221,8 @@ async function createSession(page, launchId, title, expectedLabel) {
 async function checkAcp(page) {
   const fleet = await command(page, "agent_fleet", {});
   const fixture = fleet.agents.find(agent => agent.id === "gemini");
-  assert(fixture?.program?.endsWith("gemini.exe"), "The installed ACP fixture must be discovered");
+  assert.match(fixture?.program ?? "", /[\\/]gemini\.exe$/i,
+    `The installed ACP fixture must be discovered: ${JSON.stringify(fixture)}`);
   assert.equal(fixture.road, "native-acp");
   await createSession(page, "agent:gemini", "Khor installer ACP");
   const chat = page.locator("[data-detail-pane]:visible");
