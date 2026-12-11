@@ -440,10 +440,15 @@ try{
       const anchor=view.locator('[data-history-key]').filter({hasText:/^Message 2031/}).first();
       for(let i=0;i<10&&!await anchor.count();i++){await page.mouse.wheel(0,-box.height*.35);await frame(page);}
       await anchor.waitFor({state:'attached'});
-      await anchor.evaluate(node=>{
+      // Position the reader through the same wheel input that owns reading
+      // intent in the app. Writing scrollTop while a page commits can instead
+      // look like layout compensation and retain the previous page anchor.
+      await settleWheel(view);
+      const readingDelta=await anchor.evaluate(node=>{
        const pane=node.closest('[data-chat-scroll]');
-       pane.scrollTop+=node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
+       return node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
       });
+      await page.mouse.wheel(0,readingDelta);await settleWheel(view);
       if(kind.startsWith('proven')){
        await settleWheel(view);
        assert.equal(await view.locator('[data-history-record-content]').count(),0);
