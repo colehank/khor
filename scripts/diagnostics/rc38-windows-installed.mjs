@@ -340,7 +340,8 @@ try {
 
   const sessions = page.locator('[data-landing="sessions"]:visible').first();
   await sessions.waitFor();
-  if (await sessions.getAttribute("aria-current") !== "page") await sessions.click();
+  // The marker is inside the SDK tab; reselecting its active landing folds the sidebar.
+  if (await sessions.getAttribute("data-on") !== "true") await sessions.click();
   await page.locator('[data-pane-filter]:visible').click();
   const conversations = page.locator('[data-filter-option="talk:yes"]');
   await conversations.waitFor();
