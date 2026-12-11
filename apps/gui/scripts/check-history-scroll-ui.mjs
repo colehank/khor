@@ -200,14 +200,18 @@ async function settleWheel(view){
   // The compositor may keep scrolling for several frames after mouse.wheel
   // resolves. Virtual rows may also finish measuring during that travel.
   let top=el.scrollTop,height=el.scrollHeight;
+  const movements=[];
   const start=performance.now();let unchangedSince=start;
   while(performance.now()-start<2000){
    await new Promise(requestAnimationFrame);
    if(el.scrollTop!==top||el.scrollHeight!==height){
     top=el.scrollTop;height=el.scrollHeight;unchangedSince=performance.now();
+    movements.push({at:Math.round(unchangedSince-start),top,height,
+      calls:window.__scrollWire.calls.length,leases:Object.keys(window.__scrollWire.leases)});
+    if(movements.length>24)movements.shift();
    }else if(performance.now()-unchangedSince>=120)return;
   }
-  throw new Error('The reader was still moving with history IO held');
+  throw new Error('The reader was still moving with history IO held: '+JSON.stringify(movements));
  });
 }
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
@@ -449,6 +453,10 @@ try{
        return node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
       });
       await page.mouse.wheel(0,readingDelta);await settleWheel(view);
+      assert(await anchor.evaluate(node=>{
+       const row=node.getBoundingClientRect(),pane=node.closest('[data-chat-scroll]').getBoundingClientRect();
+       return row.top>=pane.top-2&&row.top<pane.bottom;
+      }),'The deferred reading line is visible before its body resolves');
       if(kind.startsWith('proven')){
        await settleWheel(view);
        assert.equal(await view.locator('[data-history-record-content]').count(),0);
