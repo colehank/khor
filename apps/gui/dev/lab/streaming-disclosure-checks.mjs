@@ -1,12 +1,33 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {writeFile} from 'node:fs/promises';
 
 /** A seal may archive unattended work, but must keep inspected DOM and anchors. */
 export async function checkStreamingDisclosures(browser,{port,report,engine}){
  const cases=[],errors=[];
  for(const mode of ['khor-group','acp-group','acp-tool','khor-closed']){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();page.setDefaultTimeout(12000);
-  page.on('pageerror',error=>errors.push(String(error)));
+  await context.addInitScript(()=>{
+   const trace=window.__streamTrace=[],ids=new WeakMap();let serial=0;
+   const id=node=>{if(!node)return null;if(!ids.has(node))ids.set(node,++serial);return ids.get(node);};
+   const record=(event,detail={})=>{
+    if(trace.length>=500)return;
+    trace.push({at:performance.now(),event,...detail,groups:[...document.querySelectorAll('[data-chat-older-tools]')].map(node=>{
+     const box=node.getBoundingClientRect();return{id:id(node),open:node.getAttribute('aria-expanded'),connected:node.isConnected,
+      preview:node.closest('[data-chat-activity]')?.querySelector('[data-chat-activity-preview]')?.getAttribute('data-chat-activity-preview'),
+      row:node.closest('[data-index]')?.getAttribute('data-index'),text:node.textContent?.slice(0,90),box:{x:box.x,y:box.y,width:box.width,height:box.height}};
+    })});
+   };
+   for(const name of ['pointerdown','pointerup','click'])document.addEventListener(name,event=>{
+    const node=event.target?.closest?.('[data-chat-older-tools]');record(name,{target:event.target?.tagName,group:id(node),x:event.clientX,y:event.clientY,buttons:event.buttons});
+    if(name==='click')queueMicrotask(()=>record('after-click'));
+   },true);
+   new MutationObserver(mutations=>{
+    const changes=mutations.filter(m=>m.type==='attributes'&&m.target.matches?.('[data-chat-older-tools]')).map(m=>({id:id(m.target),attribute:m.attributeName,old:m.oldValue,value:m.target.getAttribute(m.attributeName),connected:m.target.isConnected}));
+    if(changes.length||mutations.some(m=>m.type==='childList'&&m.target.closest?.('[data-chat-activity]')))record('mutation',{changes});
+   }).observe(document,{subtree:true,childList:true,attributes:true,attributeOldValue:true,attributeFilter:['aria-expanded','data-tool-open']});
+  });
+  page.on('pageerror' ,error=>errors.push(String(error)));
   const api=(command,body={})=>page.evaluate(async({command,body})=>(await fetch('/api/'+command,{method:'POST',body:JSON.stringify(body)})).json(),{command,body});
   try{
    const khor=mode.startsWith('khor');await page.goto(`http://127.0.0.1:${port}/app/?scene=${khor?'khor':'gui'}`);
@@ -42,7 +63,11 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
    await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}.png`)});cases.push({mode,before,after,detailTop,retained:true});
    await group.click();assert(await group.evaluate(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false'),'A manual close after completion remains closed without reparenting');
   }catch(error){errors.push({mode,error:String(error.stack??error)});await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}-failure.png`)}).catch(()=>{});}
-  finally{await context.close();}
+  finally{
+   const state=await page.evaluate(()=>({trace:window.__streamTrace,body:document.body.innerText.slice(-16000)})).catch(error=>({unavailable:String(error)}));
+   await writeFile(path.join(report,`streaming-disclosure-${engine}-${mode}-trace.json`),JSON.stringify(state,null,2));
+   await context.close();
+  }
  }
  return{name:`streaming-disclosures-${engine}`,cases,errors,passed:errors.length===0};
 }
