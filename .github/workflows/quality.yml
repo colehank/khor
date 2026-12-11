@@ -554,6 +554,59 @@ jobs:
           path: ${{ runner.temp }}/ssh-native
           if-no-files-found: error
 
+  scroll-browser:
+    name: ${{ matrix.group }} / verify (${{ matrix.engine }})
+    needs: frontend
+    if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && inputs.interaction_scope != 'settings' && inputs.interaction_scope != 'dsh' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {group: history-scroll, script: history-scroll-ui, engine: chromium}
+          - {group: history-scroll, script: history-scroll-ui, engine: webkit}
+          - {group: scroll-lifecycle, script: scroll-lifecycle, engine: chromium}
+          - {group: scroll-lifecycle, script: scroll-lifecycle, engine: webkit}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/gui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ubuntu-apt
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - run: npm ci
+      - uses: ./.github/actions/restore-frontend
+      - name: Prepare the required browser
+        timeout-minutes: 34
+        run: bash ../../scripts/install-ci-playwright.sh "${{ matrix.engine }}"
+      - name: Verify every original scene under the original eight-minute cap
+        run: /usr/bin/time -v -o "$RUNNER_TEMP/scroll-runtime.txt" timeout --kill-after=10s 8m npm run "${{ matrix.script }}"
+        env:
+          HISTORY_SCROLL_ENGINES: ${{ matrix.engine }}
+          HISTORY_SCROLL_UI_EVIDENCE: ${{ runner.temp }}/scroll-browser
+          QUALITY_ENGINES: ${{ matrix.engine == 'chromium' && 'chrome' || 'webkit' }}
+          QUALITY_HEADLESS: '1'
+          QUALITY_OUT: ${{ runner.temp }}/scroll-browser
+          PLAYWRIGHT_CHROMIUM_CHANNEL: ''
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          DEBUG: pw:browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.group }}-${{ matrix.engine }}
+          path: |
+            ${{ runner.temp }}/scroll-browser/*.json
+            ${{ runner.temp }}/scroll-browser/*.png
+            ${{ runner.temp }}/scroll-browser/*.log
+            ${{ runner.temp }}/scroll-runtime.txt
+          if-no-files-found: error
+
   gui:
     needs: frontend
     if: ${{ inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
@@ -604,7 +657,7 @@ jobs:
       - name: Run the selected interaction groups and retain all failures
         run: |
           failed=0
-          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-lifecycle scroll-compose history-scroll-ui editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui)
+          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui)
           if [ "$KHOR_QUALITY_SUITE" = updates ]; then
             gates=(updates-ui)
           elif [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
@@ -650,7 +703,6 @@ jobs:
           PAGE_RETENTION_UI_OUT: ${{ runner.temp }}/quality-pages
           CHAT_POLL_CHECK_DIR: ${{ runner.temp }}/quality-chat-poll
           EDITOR_OVERWRITE_CHECK_DIR: ${{ runner.temp }}/quality-overwrite
-          QUALITY_OUT: ${{ runner.temp }}/quality-scroll
           AI_ELEMENTS_OUT: ${{ runner.temp }}/quality-elements
           WORKSPACE_CONTENT_DIR: ${{ runner.temp }}/quality-workspace
           TERMINAL_LINK_UI_DIR: ${{ runner.temp }}/quality-terminal-links
@@ -668,9 +720,6 @@ jobs:
             ${{ runner.temp }}/quality-recent-places-ui
             ${{ runner.temp }}/quality-file-office-ui
             ${{ runner.temp }}/quality-file-pdf-ui
-            ${{ runner.temp }}/quality-scroll
-            ${{ runner.temp }}/quality-history-scroll-ui/*.json
-            ${{ runner.temp }}/quality-history-scroll-ui/*.png
             ${{ runner.temp }}/quality-elements
             ${{ runner.temp }}/quality-overwrite
             ${{ runner.temp }}/quality-chat-poll
