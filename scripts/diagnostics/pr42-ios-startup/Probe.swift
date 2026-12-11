@@ -1,6 +1,8 @@
 import UIKit
 import WebKit
 
+private var nativePasteDiagnostic: ((String, [String: Any]) -> Void)?
+
 #if PASTE_PROBE
 @_silgen_name("read_terminal_paste_probe")
 func readTerminalPasteProbe(_ path: UnsafePointer<CChar>)
@@ -12,7 +14,10 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
         replyHandler: @escaping (Any?, String?) -> Void
     ) {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let entered = Date().timeIntervalSince1970
+        nativePasteDiagnostic?("paste-native-enter", ["main":Thread.isMainThread])
         path.path.withCString { readTerminalPasteProbe($0) }
+        nativePasteDiagnostic?("paste-native-return", ["elapsed":Date().timeIntervalSince1970 - entered])
         Task { @MainActor in
             // UIKit may still be waiting for the person to allow the paste.
             // The host bounds the complete tap, consent and delivery check.
@@ -20,6 +25,7 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
                 if let data = try? Data(contentsOf: path) {
                     try? FileManager.default.removeItem(at: path)
                     let value = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+                    nativePasteDiagnostic?("paste-result", ["elapsed":Date().timeIntervalSince1970 - entered, "bytes":data.count])
                     replyHandler((value as? [String: Any])?["text"] as? String ?? "", nil)
                     return
                 }
@@ -34,6 +40,8 @@ final class ClipboardProbe: NSObject, WKScriptMessageHandlerWithReply {
 final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: UIWindow?
     private var commandTimer: Timer?
+    private var commonHeartbeat: Timer?
+    private var lastCommonState = ""
     private var lastCommand = 0
     private var startupNotes: [[String: Any]] = []
     private var lastStartupState = ""
@@ -43,7 +51,8 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
         var note: [String: Any] = ["event": event, "at": Date().timeIntervalSince1970,
             "url": web.url?.absoluteString ?? "", "loading": web.isLoading,
             "progress": web.estimatedProgress, "lastCommand": lastCommand,
-            "appState": UIApplication.shared.applicationState.rawValue]
+            "appState": UIApplication.shared.applicationState.rawValue,
+            "runLoopMode": RunLoop.current.currentMode?.rawValue ?? "none"]
         if let detail { note["detail"] = detail }
         startupNotes.append(note)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -103,6 +112,21 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
           })();
           """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: configuration)
+        nativePasteDiagnostic = { [weak self, weak web] event, detail in
+            if let self, let web { self.startupTrace(web, event, detail: detail) }
+        }
+        // Passive heartbeat in common modes; the original observation timer
+        // and all actual inputs remain unchanged for the comparison.
+        let heartbeat = Timer(timeInterval: 0.15, repeats: true) { [weak self, weak web] _ in
+            guard let self, let web else { return }
+            let key = "\(RunLoop.current.currentMode?.rawValue ?? "none"):\(Int(Date().timeIntervalSince1970 / 5))"
+            if key != self.lastCommonState {
+                self.lastCommonState = key
+                self.startupTrace(web, "common-heartbeat")
+            }
+        }
+        commonHeartbeat = heartbeat
+        RunLoop.main.add(heartbeat, forMode: .common)
         web.navigationDelegate = self
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
