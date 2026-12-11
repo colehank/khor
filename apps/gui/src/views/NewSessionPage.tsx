@@ -380,7 +380,7 @@ export function NewSessionPage({
     {directoryFacts?.state==='missing'&&<p data-new-session-directory-missing className="text-callout text-muted-foreground">{gui.new_session_directory_create}</p>}
     {directoryFacts?.state==='unavailable'&&<p data-new-session-directory-error role="status" className="text-callout text-muted-foreground">{String(directoryFacts.error instanceof Error?directoryFacts.error.message:directoryFacts.error)}</p>}
   </>;
-  const startup=<div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} className="min-w-0 flex-1">
+  const startup=<div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} data-installed-agents={installed.length} className="min-w-0 flex-1">
     <ChoiceField label={gui.launch_method} value={launch.kind==='shell'?(explicitShell?selected?.label||launch.shell||'':command):selected?.label||(launch.kind==='agent'?launch.agent:'khor')}
       selected={selected?.id} options={visibleChoices} disabled={opening||!target} multiline={!sidebar} leadingIcon={selected?.icon} placeholder={gui.launch_shell_hint}
       onPendingChange={setPending} onInput={explicitShell||sidebar&&!terminal?undefined:text=>pickLaunch({kind:'shell',command:text},false)}
