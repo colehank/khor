@@ -68,6 +68,30 @@ if(process.argv.includes('--serve')){
       await frame.getByRole('button',{name:'返回',exact:true}).click();
       await frame.getByRole('button',{name:'关闭',exact:true}).click();
     }
+    // Deliver the user's focus/selection before the deferred open default.
+    // Selection tasks must not pull an already active field back to the body.
+    await frame.getByRole('combobox',{name:'启动方式',exact:true}).click();
+    await frame.getByRole('option',{name:'管理启动方式',exact:true}).click();
+    await bounded();
+    await frame.locator('html').evaluate(()=>{
+      window.__catalogFocusProbe=false;
+      const focusBeforeDefault=event=>{
+        if(!event.target.matches?.('[data-launch-catalog]'))return;
+        const input=event.target.querySelector('input');input.focus();input.select();
+        window.__catalogFocusProbe=true;
+        document.removeEventListener('dialog-open-auto-focus',focusBeforeDefault,true);
+      };
+      document.addEventListener('dialog-open-auto-focus',focusBeforeDefault,true);
+    });
+    await frame.getByRole('button',{name:'接入智能体',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.__catalogFocusProbe);
+    const focused=await frame.getByRole('textbox',{name:'搜索智能体'}).evaluate(input=>({
+      focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd,length:input.value.length,
+    }));
+    assert(focused.focused&&focused.start===0&&focused.end===focused.length,
+      'Deferred task autofocus replaced the reader selection: '+JSON.stringify(focused));
+    await frame.getByRole('button',{name:'返回',exact:true}).click();
+    await frame.getByRole('button',{name:'关闭',exact:true}).click();
     await frame.getByRole('combobox',{name:'启动方式',exact:true}).click();
     await frame.getByRole('option',{name:'管理启动方式',exact:true}).click();
     await frame.getByRole('button',{name:'新建启动方式',exact:true}).click();
