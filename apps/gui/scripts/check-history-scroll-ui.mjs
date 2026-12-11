@@ -185,6 +185,9 @@ const heldPageWanted=page=>page.evaluate(()=>!!window.__scrollWire.held
 async function settledTranscript(page){
  let previous='',since=0;
  await until(async()=>{
+   // Sample after rendering has had a chance to admit prepared pages. Remote
+   // evaluations can otherwise observe a quiet gap before the next layout.
+   await frame(page);
    const state=await page.evaluate(()=>{
      const node=document.querySelector('[data-chat-scroll]');
      return !node?.querySelector('[data-history-key]')||window.__scrollWire.held||Object.keys(window.__scrollWire.leases).length
@@ -200,14 +203,18 @@ async function settleWheel(view){
   // The compositor may keep scrolling for several frames after mouse.wheel
   // resolves. Virtual rows may also finish measuring during that travel.
   let top=el.scrollTop,height=el.scrollHeight;
+  const movements=[];
   const start=performance.now();let unchangedSince=start;
   while(performance.now()-start<2000){
    await new Promise(requestAnimationFrame);
    if(el.scrollTop!==top||el.scrollHeight!==height){
     top=el.scrollTop;height=el.scrollHeight;unchangedSince=performance.now();
+    movements.push({at:Math.round(unchangedSince-start),top,height,
+      calls:window.__scrollWire.calls.length,leases:Object.keys(window.__scrollWire.leases)});
+    if(movements.length>24)movements.shift();
    }else if(performance.now()-unchangedSince>=120)return;
   }
-  throw new Error('The reader was still moving with history IO held');
+  throw new Error('The reader was still moving with history IO held: '+JSON.stringify(movements));
  });
 }
 // Keep the actual visible row and its text as the oracle, rather than scrollTop,
@@ -440,10 +447,24 @@ try{
       const anchor=view.locator('[data-history-key]').filter({hasText:/^Message 2031/}).first();
       for(let i=0;i<10&&!await anchor.count();i++){await page.mouse.wheel(0,-box.height*.35);await frame(page);}
       await anchor.waitFor({state:'attached'});
-      await anchor.evaluate(node=>{
-       const pane=node.closest('[data-chat-scroll]');
-       pane.scrollTop+=node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
-      });
+      // Position the reader through the same wheel input that owns reading
+      // intent in the app. Writing scrollTop while a page commits can instead
+      // look like layout compensation and retain the previous page anchor.
+      await settleWheel(view);
+      // Page admission can move the target during the positioning gesture.
+      // Re-measure it before each wheel, just as a reader locates that line.
+      for(let gesture=0;gesture<8;gesture++){
+       const readingDelta=await anchor.evaluate(node=>{
+        const pane=node.closest('[data-chat-scroll]');
+        return node.getBoundingClientRect().top-pane.getBoundingClientRect().top-12;
+       });
+       if(Math.abs(readingDelta)<=2)break;
+       await page.mouse.wheel(0,readingDelta);await settleWheel(view);
+      }
+      assert(await anchor.evaluate(node=>{
+       const row=node.getBoundingClientRect(),pane=node.closest('[data-chat-scroll]').getBoundingClientRect();
+       return row.top>=pane.top-2&&row.top<pane.bottom;
+      }),'The deferred reading line is visible before its body resolves');
       if(kind.startsWith('proven')){
        await settleWheel(view);
        assert.equal(await view.locator('[data-history-record-content]').count(),0);

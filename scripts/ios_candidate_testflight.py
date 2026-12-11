@@ -12,7 +12,7 @@ from release_manifest import verify
 
 SHARED_QUALITY_JOBS = {
     "mac-icon", "agent", "windows-agent-process", "scripts", "developer-lab", "ios-native-ui",
-    "node-native", "gui", "mac-updates", "ios-terminal-keyboard",
+    "node-native", "ssh-install-native", "gui", "mac-updates", "ios-terminal-keyboard",
     "runtime-store / verify (ubuntu-24.04)", "runtime-store / verify (macos-26)",
     "runtime-store / verify (windows-2025)",
     "session-execution / native-contracts (ubuntu-24.04)",

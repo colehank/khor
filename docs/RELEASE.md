@@ -41,6 +41,8 @@ git push origin v0.1.15
 
 `agent-runtime` 为每个目标平台制作一次 Pi，CLI 的 `native` 与 `mac-app` 校验源码、目标平台、run 和文件摘要后复用相同字节。两类原生构建独立调度：独立 CLI 有90分钟预算，Mac App 有150分钟，覆盖随包 CLI、App 优化编译、签名和真实安装验证。Mac App不再接在独立CLI编译之后共用一个任务时限。中间的 `agent-runtime-*` 工件不进入最终十平台发布集合。
 
+`mac-app` 通过 Tauri 的 `build --no-bundle` 在一次 Cargo 调用中编译 App、CLI 和会话宿主，使共享依赖使用同一组特性。编译成功后才复制随包程序，再用 `tauri bundle` 打包签名；时间戳服务的有限重试只重复打包，不重复编译。独立 CLI 发行包仍由 `native` 单独构建，两个 Mac 架构仍分别执行真实安装验收。
+
 工具链使用Rust1.95、Node22.19、Bun1.3.14、Xcode26.5及锁文件。Rust目标目录不跨运行缓存。Actions前端保留7天，候选14天；成功rc会将十平台产物、iOS归档/构建号、manifest、原始安装器及TestFlight记录保存在GitHub不可变预发布资产。正式晋升从该预发布读取，Actions文件过期不会导致重编。
 
 GitHub资产先上传到草稿，逐个校验摘要和大小，全部就绪才发布。重试仅补齐缺失的相同文件；发现同名不同内容立即拒绝，绝不覆盖。发布后的资产由GitHub immutable releases保护；正式Release中的程序字节与候选一致。默认latest只指向正式版本。
@@ -104,6 +106,8 @@ Mac继续走Developer ID签名、公证和商店外分发。当前`macos-private
 独立的 `update-publication` 工件保存签名和清单收据，发布后随 `release.json` 永久保存在不可变 Release 中。稳定版复用候选原包与原包签名，只重新签署发布身份；`built_from` 和归档地址仍指向原候选。重试先恢复已有签名；未完成草稿必须恢复原签名工件，不能生成不同签名覆盖已上传资产。静态清单位于各 tag 的 Release 下载路径，不使用一个可覆写的 latest 文件。
 
 ## 验证
+
+Quality 将节点原生回归与签名 SSH 安装验收分别放在两个独立任务中，使用相同的工具链、前端和真实智能体准备步骤。签名 SSH 专项在隔离的临时信任根下编译并运行，仍是 main 和候选发布必须通过的门；拆分不改变原生用例的断言或操作时限。
 
 Python测试覆盖tag分类、错源/错run拒绝、失败Quality阻断、公证超时/回执丢失恢复、拒绝结果、未公证包阻断、过期产物恢复、部分上传续传、同名冲突、重复Apple上传、错误build提审和正式晋升字节一致。公证状态测试使用隔离环境和虚拟凭据，不调用 Apple 服务。安装器用真实临时文件/进程验证rc、版本错配和原子激活；actionlint与ShellCheck检查工作流。
 

@@ -196,17 +196,7 @@ jobs:
       - run: sudo xcode-select -s /Applications/Xcode_26.5.app
       - if: matrix.target == 'x86_64-apple-darwin'
         run: test "$(uname -m)" = x86_64
-      - name: Stage the CLI and session host inside the desktop app
-        env:
-          TARGET: ${{ matrix.target }}
-          KHOR_AGENT_BUNDLE: ${{ github.workspace }}/apps/agent/dist/khor-agent
-        run: |
-          cargo build --locked -p khor-cli --bin khor -p khor-node --bin khor-server --target "$TARGET" --release
-          mkdir -p apps/gui/src-tauri/binaries
-          for program in khor khor-server; do
-            cp "target/$TARGET/release/$program" "apps/gui/src-tauri/binaries/$program-$TARGET"
-          done
-      - name: Build Mac App from the same frontend and runtime
+      - name: Compile Mac App, CLI and session host together, then bundle
         env:
           TARGET: ${{ matrix.target }}
           SIGNED: ${{ inputs.signed || needs.prepare.outputs.rc == 'true' }}
