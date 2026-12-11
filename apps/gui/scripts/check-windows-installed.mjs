@@ -188,11 +188,11 @@ async function findWindowPage(browser) {
   throw new Error(`WebView2 connected but did not attach the App page: ${JSON.stringify(targets)}`);
 }
 
-async function watchLaunchChoice(page) {
+async function watchLaunchChoice(page, name) {
   if (process.env.KHOR_WINDOWS_CHOICE_DIAGNOSTIC !== "1") return async () => {};
   await page.evaluate(() => {
     const events = window.__installerChoices = [];
-    const mark = node => node instanceof Element ? [node.tagName, node.getAttribute("role"), node.id, node.getAttribute("data-choice-option")].filter(Boolean).join(":") : String(node);
+    const mark = node => node instanceof Element ? [node.tagName, node.getAttribute("role"), node.id, node.className, node.getAttributeNames().filter(name => name.startsWith("data-")).join(","), node.getAttribute("data-choice-option")].filter(Boolean).join(":") : String(node);
     const record = (type, detail) => {
       const launch = document.querySelector("[data-new-session-launch] input");
       events.push({time: performance.now(), type, detail, focus: mark(document.activeElement), value: launch?.value,
@@ -218,14 +218,15 @@ async function watchLaunchChoice(page) {
   return async () => {
     const directory = join(process.env.RUNNER_TEMP, "khor-installer-logs");
     await mkdir(directory, {recursive: true});
-    await writeFile(join(directory, "choices.log"), JSON.stringify(await page.evaluate(() => {
+    await writeFile(join(directory, `choices-${name.replace(/[^a-z0-9_-]/gi, "_")}.log`), JSON.stringify(await page.evaluate(() => {
       window.__stopInstallerChoices?.();
       return {events: window.__installerChoices, html: document.querySelector("[data-new-session-sidebar]")?.outerHTML};
     }), null, 2));
   };
 }
 
-async function createSession(page, launchId, title, expectedLabel) {
+let choiceCycle = 0;
+async function chooseSessionLaunch(page, launchId, expectedLabel) {
   await page.locator("[data-side-head] [data-pane-new]:visible").click();
   await page.locator('[data-new-item="new"]:visible').click();
   const form = launchId.startsWith("shell:") ? "terminal" : "gui";
@@ -234,7 +235,7 @@ async function createSession(page, launchId, title, expectedLabel) {
   if (await kind.getAttribute("aria-checked") !== "true") await kind.click();
   await page.locator("[data-new-session-dir]").fill(workspace);
   const launch = page.locator("[data-new-session-launch] [role=combobox]");
-  const dumpChoice = await watchLaunchChoice(page);
+  const dumpChoice = await watchLaunchChoice(page, `${launchId}-${++choiceCycle}`);
   try {
     await launch.click();
     await page.locator(`[data-choice-option=${JSON.stringify(launchId)}]`).click();
@@ -242,6 +243,17 @@ async function createSession(page, launchId, title, expectedLabel) {
     await dumpChoice().catch(error => console.error("Choice diagnostic collection failed:", error.message));
   }
   if (expectedLabel) assert.equal(await launch.inputValue(), expectedLabel);
+}
+
+async function createSession(page, launchId, title, expectedLabel) {
+  const cycles = launchId === "shell:cmd" ? Number(process.env.KHOR_WINDOWS_CHOICE_CYCLES || 0) : 0;
+  for (let cycle = 0; cycle < cycles; cycle++) {
+    console.log(`Launch-picker reproduction cycle ${cycle + 1}/${cycles}`);
+    await chooseSessionLaunch(page, launchId, expectedLabel);
+    await page.locator("[data-new-session-header] [data-glass-circle]").click();
+    await page.locator("[data-new-session-header]").waitFor({state: "hidden"});
+  }
+  await chooseSessionLaunch(page, launchId, expectedLabel);
   await page.locator("[data-new-session-name]").fill(title);
   await page.locator("[data-new-session-create]").click();
   // Closing the wizard precedes the sessions refresh: the previous terminal
