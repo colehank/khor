@@ -626,6 +626,7 @@ impl AppUpdates {
         self.change(app, |data| {
             data.status.phase = UpdatePhase::Verifying;
             data.status.blocked.clear();
+            data.status.failure = None;
         })?;
         if !staged.is_ready(&trust, &offer)? {
             return Err(InstallFailure::at(
@@ -643,11 +644,12 @@ impl AppUpdates {
             .clone();
         let _permit = match admission.prepare(app, automatic).await {
             Ok(permit) => permit,
-            Err(blocked) => {
+            Err(failure) => {
                 return self
                     .change(app, |data| {
                         data.status.phase = UpdatePhase::Ready;
-                        data.status.blocked = blocked;
+                        data.status.blocked = failure.blocked;
+                        data.status.failure = Some(failure.detail);
                     })
                     .map_err(InstallFailure::from);
             }
@@ -732,11 +734,12 @@ impl AppUpdates {
                 .clone();
             match admission.prepare(app, automatic).await {
                 Ok(permit) => Some(permit),
-                Err(blocked) => {
+                Err(failure) => {
                     return self
                         .change(app, |data| {
                             data.status.phase = UpdatePhase::Ready;
-                            data.status.blocked = blocked;
+                            data.status.blocked = failure.blocked;
+                        data.status.failure = Some(failure.detail);
                         })
                         .map_err(InstallFailure::from);
                 }
