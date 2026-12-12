@@ -739,7 +739,7 @@ impl AppUpdates {
                         .change(app, |data| {
                             data.status.phase = UpdatePhase::Ready;
                             data.status.blocked = failure.blocked;
-                        data.status.failure = Some(failure.detail);
+                            data.status.failure = Some(failure.detail);
                         })
                         .map_err(InstallFailure::from);
                 }
