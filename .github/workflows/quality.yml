@@ -23,6 +23,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       QUALITY_ENGINES: chromium,webkit
+      ATLAS_FONT: /usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ubuntu-apt
@@ -50,8 +51,8 @@ jobs:
         working-directory: apps/gui
         run: |
           bash ../../scripts/install-ci-playwright.sh chromium webkit
-          sudo apt-get install -y --no-install-recommends fonts-arphic-uming
-          test -r /usr/share/fonts/truetype/arphic/uming.ttc
+          sudo apt-get install -y --no-install-recommends fonts-arphic-bkai00mp
+          test -r /usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf
           ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
       - name: Types and static contracts
         working-directory: apps/gui
@@ -73,7 +74,7 @@ jobs:
           test "$code" != 0
           python3 - <<'PY_RED'
           import json,os,pathlib
-          rows=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/red-async/results.json').read_text())
+          rows=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/red-async/results.json').read_text())['results']
           for group in ['storage','cancellation','account','catalog']:
               assert any(row['group']==group and not row['pass'] for row in rows),group
           assert not any('Build failed' in row.get('error','') or 'Could not resolve' in row.get('error','') or 'No matching export' in row.get('error','') for row in rows)
