@@ -1,4 +1,4 @@
-name: Quality native navigation probe
+name: Quality scroll background probe
 on:
   workflow_dispatch:
     inputs:
@@ -14,102 +14,51 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: native-navigation-${{ github.ref }}
+  group: scroll-ground-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   regressions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     env:
-      CARGO_BUILD_JOBS: '2'
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-      QUALITY_ENGINES: chromium,webkit
       GH_TOKEN: ${{ github.token }}
+      QUALITY_ENGINES: chromium,webkit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ubuntu-apt
-      - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: quality-gen
-          cache-targets: false
-          save-if: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/native-nav-target" >> "$GITHUB_ENV"
-      - name: Reuse unchanged F074 contracts and original App Lab
+      - name: Reuse unchanged contracts and exact pre-fix App Lab
         id: contracts
         run: |
-          git fetch --no-tags --depth=1 origin f074cb9b611466502544d6ee05ee526e34e9295f
-          test "$(gh api repos/colehank/khor/actions/runs/48887792090 --jq .head_sha)" = f074cb9b611466502544d6ee05ee526e34e9295f
-          gh run download 48887792090 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          gh run download 48887792090 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
+          test "$(gh api repos/colehank/khor/actions/runs/48938077727 --jq .head_sha)" = a7d23af02d8acf1385cf0fc52a9bc88d9dd37286
+          gh run download 48938077727 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
+          gh run download 48938077727 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
           mkdir -p apps/gui/src/gen apps/gui/dev/lab/data "$RUNNER_TEMP/evidence"
           git rev-parse HEAD > "$RUNNER_TEMP/evidence/verification-commit.txt"
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
           cp "$RUNNER_TEMP/frontend/lab-world.generated.json" apps/gui/dev/lab/data/world.generated.json
-          cargo run --locked -q -p khor-catalog --bin gen_ts > apps/gui/src/gen/catalog.ts
       - run: npm ci --prefix apps/gui
       - name: Browser dependencies
         id: browsers
         working-directory: apps/gui
         run: bash ../../scripts/install-ci-playwright.sh chromium webkit
-      - name: Types and static geometry contracts
+      - name: Types and static contracts
         working-directory: apps/gui
         run: |
           npm run test:types
           node scripts/check-boot.mjs
+          node scripts/check-px.mjs
           npx tsc --project dev/lab/tsconfig.json
-      - name: Original native geometry must fail the new DOM comparison
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/baseline" f074cb9b611466502544d6ee05ee526e34e9295f
-          ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
-          cp -R "$RUNNER_TEMP/frontend/gen" "$RUNNER_TEMP/baseline/apps/gui/src/gen"
-          cp apps/gui/scripts/check-glisse-sidebar.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
-          set +e
-          KHOR_GLISSE_SIDEBAR_OUT="$RUNNER_TEMP/evidence/red-sidebar" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-glisse-sidebar.mjs" > "$RUNNER_TEMP/evidence/red-sidebar.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-sidebar.log"
-          test "$code" != 0
-          grep -F 'AssertionError' "$RUNNER_TEMP/evidence/red-sidebar.log"
-          grep -F 'Native traffic lights share the actual floating Sidebar row centre' "$RUNNER_TEMP/evidence/red-sidebar.log"
-      - name: Candidate sidebar geometry and optical ownership
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        working-directory: apps/gui
-        run: KHOR_GLISSE_SIDEBAR_OUT="$RUNNER_TEMP/evidence/green-sidebar" node scripts/check-glisse-sidebar.mjs
-      - name: Original file tree must fail the separator regression
+      - name: Original App must fail the rendered background comparison
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
           baseline=$(python3 - <<'PY_BASE'
-          import os, pathlib
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'baseline-lab'
-          candidates=sorted(root.rglob('lab-manifest.json'),key=lambda p:len(p.relative_to(root).parts))
-          assert candidates and 'workbench' not in candidates[0].relative_to(root).parts
-          print(candidates[0])
-          PY_BASE
-          )
-          test -f "$baseline"
-          set +e
-          LAB_CHECKS=workspace-chrome LAB_BUNDLE="$(dirname "$baseline")" LAB_REPORT="$RUNNER_TEMP/evidence/red-tree" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-tree.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-tree.log"
-          test "$code" != 0
-          grep -F 'Hierarchical rows have no horizontal separators' "$RUNNER_TEMP/evidence/red-tree/results.json"
-      - name: Original local-read status must fail the resource-scoping check
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        working-directory: apps/gui
-        run: |
-          baseline=$(python3 - <<'PY_BASE'
-          import os, pathlib
+          import os,pathlib
           root=pathlib.Path(os.environ['RUNNER_TEMP'])/'baseline-lab'
           candidates=sorted(root.rglob('lab-manifest.json'),key=lambda p:len(p.relative_to(root).parts))
           assert candidates and 'workbench' not in candidates[0].relative_to(root).parts
@@ -117,12 +66,12 @@ jobs:
           PY_BASE
           )
           set +e
-          LAB_CHECKS=session-read-errors LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-read-status" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-read-status.log" 2>&1
+          LAB_CHECKS=scroll-edge-ground LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-ground" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-ground.log" 2>&1
           code=$?
           set -e
-          cat "$RUNNER_TEMP/evidence/red-read-status.log"
+          cat "$RUNNER_TEMP/evidence/red-ground.log"
           test "$code" != 0
-          grep -F 'A busy document read stays a session refresh error' "$RUNNER_TEMP/evidence/red-read-status/results.json"
+          grep -F 'Top scroll edge fades fully into its own background' "$RUNNER_TEMP/evidence/red-ground/results.json"
       - name: Build exact candidate App Lab
         id: candidate
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
@@ -131,32 +80,27 @@ jobs:
           npx vite build --config dev/lab/vite.config.ts --outDir "$RUNNER_TEMP/lab"
           npm run lab:workbench:build -- --output-dir "$RUNNER_TEMP/lab/assets/workbench"
           python3 - <<'PY_SOURCE'
-          import json, os, pathlib, subprocess
-          def git(*args): return subprocess.check_output(['git', *args], text=True).strip()
-          pathlib.Path(os.environ['RUNNER_TEMP'], 'source.json').write_text(json.dumps(dict(schema=1, base_commit=git('rev-parse','HEAD'), tree=git('rev-parse','HEAD^{tree}'), snapshot_commit=git('rev-parse','HEAD'), dirty=False)))
+          import json,os,pathlib,subprocess
+          def git(*args): return subprocess.check_output(['git',*args],text=True).strip()
+          pathlib.Path(os.environ['RUNNER_TEMP'],'source.json').write_text(json.dumps(dict(schema=1,base_commit=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}'),snapshot_commit=git('rev-parse','HEAD'),dirty=False)))
           PY_SOURCE
           python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/lab" "$RUNNER_TEMP/source.json"
-      - name: Candidate workspace and tree
+      - name: Candidate background pixels and reading geometry
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         working-directory: apps/gui
-        run: LAB_CHECKS=workspace-chrome LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-tree" node dev/lab/check-app.mjs
-      - name: Candidate resource-scoped read failures
+        run: LAB_CHECKS=scroll-edge-ground LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-ground" node dev/lab/check-app.mjs
+      - name: Sidebar resize and material policy
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: KHOR_GLISSE_SIDEBAR_OUT="$RUNNER_TEMP/evidence/green-sidebar" node scripts/check-glisse-sidebar.mjs
+      - name: Workspace tree and shared header ownership
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         working-directory: apps/gui
-        run: LAB_CHECKS=session-read-errors LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-read-status" node dev/lab/check-app.mjs
-      - name: Reuse passing executor proof for unchanged Rust sources
-        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
-        run: |
-          git fetch --no-tags --depth=1 origin ba653fa57828dc738e3b92c05cce2d6fb889d337
-          git diff --exit-code ba653fa57828dc738e3b92c05cce2d6fb889d337 HEAD -- Cargo.toml Cargo.lock crates apps/gui/core
-          test "$(gh api repos/colehank/khor/actions/jobs/150510238607 --jq '.steps[] | select(.name == "Executor contention regression must fail before and pass after") | .conclusion')" = success
-          gh run download 48936270316 --repo colehank/khor --name native-navigation-probe --dir "$RUNNER_TEMP/prior-proof"
-          cp "$RUNNER_TEMP/prior-proof/red-executor.log" "$RUNNER_TEMP/prior-proof/green-executor.log" "$RUNNER_TEMP/evidence/"
-          printf '%s\n' 'Executor proof: run 48936270316, verified step success and identical Rust inputs' > "$RUNNER_TEMP/evidence/executor-proof-source.txt"
+        run: LAB_CHECKS=workspace-chrome LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-workspace" node dev/lab/check-app.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: native-navigation-probe
+          name: scroll-ground-probe
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 7
