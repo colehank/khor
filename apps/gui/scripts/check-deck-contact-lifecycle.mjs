@@ -27,7 +27,7 @@ function Probe(){const[active,setActive]=useState('f0');return <section data-ses
  renderFace={placement==='header'?f=><span>{f.label}</span>:undefined}/></div>
 {placement==='header'&&<div style={{flex:1}}>Conversation</div>}</section>}
 const root=createRoot(document.getElementById('root'));root.render(<Probe/>);window.unmountProbe=()=>root.unmount();`);
-const scenarios=['window-up','window-switch','window-new','window-overview','window-cancel','touch-before-pointer','touch-after-pointer','unknown-contact-end','unrelated-touch-end','unrelated-pointer-up','release-capture-throws','acquire-capture-throws','blur','pagehide','escape','lost-capture','unmount'];
+const scenarios=['window-up','window-switch','window-new','window-overview','window-cancel','touch-before-pointer','touch-after-pointer','touch-cancel','unknown-contact-end','unrelated-touch-end','unrelated-pointer-up','next-primary','release-capture-throws','acquire-capture-throws','blur','pagehide','escape','lost-capture','unmount'];
 let server,browser;const results=[];
 try{
  server=await createServer({configFile:path.join(gui,'vite.config.ts'),root:gui,cacheDir:path.join(out,'vite'),optimizeDeps:{entries:[path.join(out,'index.html')]},server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[gui,out]}},logLevel:'error'});await server.listen();
@@ -59,7 +59,7 @@ try{
     else{
      await page.waitForFunction(()=>document.querySelector('[data-deck-band]')?.getAttribute('data-band-steer-phase')==='steering');
      assert.equal(await page.locator('[data-deck-selector]').count(),1,'A hold must really open the production selector');
-     if(scenario==='touch-after-pointer'||scenario==='unrelated-touch-end')await touch('touchstart',41,[41]);
+     if(scenario==='touch-after-pointer'||scenario==='touch-cancel'||scenario==='unrelated-touch-end')await touch('touchstart',41,[41]);
      if(scenario==='release-capture-throws')await band.evaluate(node=>{node.releasePointerCapture=()=>{throw new DOMException('Injected release fault','InvalidStateError')}});
      if(['window-switch','window-new','window-overview'].includes(scenario)){
       const dx=scenario==='window-switch'?-40:0,unit=await band.evaluate(n=>parseFloat(getComputedStyle(n).getPropertyValue('--touch'))||44),dy=scenario==='window-switch'?0:unit*(scenario==='window-new'?2.5:6)*(placement==='header'?1:-1);
@@ -70,10 +70,11 @@ try{
      }else if(scenario==='window-up'||scenario==='window-cancel'||scenario==='unrelated-pointer-up'){
       if(scenario==='unrelated-pointer-up'){await pointer('pointerup','window',99);await frame();assert.equal(await page.locator('[data-deck-selector]').count(),1,'An unrelated pointer cannot finish the owned contact');}
       await pointer(scenario==='window-cancel'?'pointercancel':'pointerup','window');
-     }else if(scenario==='touch-before-pointer'||scenario==='touch-after-pointer'||scenario==='unknown-contact-end'||scenario==='unrelated-touch-end'){
+     }else if(scenario==='touch-before-pointer'||scenario==='touch-after-pointer'||scenario==='touch-cancel'||scenario==='unknown-contact-end'||scenario==='unrelated-touch-end'){
       if(scenario==='unrelated-touch-end'){await touch('touchend',99,[41]);await frame();assert.equal(await page.locator('[data-deck-selector]').count(),1,'Another finger ending cannot finish the owned contact');}
-      await touch('touchend');
-     }else if(scenario==='blur'||scenario==='pagehide')await page.evaluate(type=>window.dispatchEvent(new Event(type)),scenario);
+      await touch(scenario==='touch-cancel'?'touchcancel':'touchend');
+     }else if(scenario==='next-primary')await pointer('pointerdown','window',99);
+     else if(scenario==='blur'||scenario==='pagehide')await page.evaluate(type=>window.dispatchEvent(new Event(type)),scenario);
      else if(scenario==='escape')await page.keyboard.press('Escape');
      else if(scenario==='lost-capture')await pointer('lostpointercapture');
      else if(scenario==='unmount')await page.evaluate(()=>window.unmountProbe());
