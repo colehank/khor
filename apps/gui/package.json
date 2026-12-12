@@ -31,7 +31,7 @@
     "wk": "node scripts/check-wk.mjs",
     "face": "node scripts/check-face.mjs",
     "read": "node scripts/check-read.mjs",
-    "md": "node scripts/check-md.mjs",
+    "md": "node scripts/check-md.mjs && npm run mermaid-lifecycle",
     "nb": "node scripts/check-nb.mjs",
     "day": "node scripts/check-day.mjs",
     "fast": "node scripts/check-fast.mjs",
@@ -214,7 +214,8 @@
     "content-path-combobox": "node scripts/check-content-path-combobox.mjs",
     "frontend-async-lifecycle": "node scripts/check-frontend-async-lifecycle.mjs",
     "scroll-owner-lifecycle": "node scripts/check-scroll-owner-lifecycle.mjs",
-    "deck-contact-lifecycle": "node scripts/check-deck-contact-lifecycle.mjs"
+    "deck-contact-lifecycle": "node scripts/check-deck-contact-lifecycle.mjs",
+    "mermaid-lifecycle": "node scripts/check-mermaid-lifecycle.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

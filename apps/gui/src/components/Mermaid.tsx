@@ -22,14 +22,7 @@
 // A diagram that will not parse stays its source.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-type Mermaid = typeof import("mermaid")["default"];
-
-let lib: Promise<Mermaid> | null = null;
-/** Draws one at a time: `initialize` is global, and two grounds drawing
-    at once would trade colours. */
-let queue: Promise<unknown> = Promise.resolve();
-const DRAWN = new Map<string, string | null>();
-let seq = 0;
+import {renderMermaid} from "@/lib/mermaid-render";
 
 function vars(at: Element) {
   const css = getComputedStyle(at);
@@ -48,47 +41,6 @@ function vars(at: Element) {
     noteBkgColor: v("--fill"),
     noteTextColor: v("--foreground"),
   };
-}
-
-/** The SVG with nothing in it that runs or fetches. */
-function scrub(svg: string): string {
-  // Parsed as HTML, which forgives a label's `<br>` where XML would not;
-  // a parse runs no script and loads nothing.
-  const doc = new DOMParser().parseFromString(svg, "text/html");
-  for (const el of doc.querySelectorAll("script, img, image, iframe, object, embed, audio, video, use[href^='http']")) el.remove();
-  for (const el of doc.querySelectorAll("*")) {
-    for (const a of [...el.attributes]) {
-      const v = a.value.trim();
-      if (/^on/i.test(a.name) || (/(^|:)href$/i.test(a.name) && !v.startsWith("#")) || /^\s*javascript:/i.test(v)) {
-        el.removeAttribute(a.name);
-      }
-    }
-  }
-  return doc.body.innerHTML;
-}
-
-function draw(code: string, at: Element): Promise<string | null> {
-  const theme = vars(at);
-  const key = `${JSON.stringify(theme)}\n${code}`;
-  if (DRAWN.has(key)) return Promise.resolve(DRAWN.get(key) ?? null);
-  lib ??= import("mermaid").then((m) => m.default);
-  const job = queue.then(async () => {
-    const mermaid = await lib!;
-    // `layout` named every time: a diagram's own front matter (`layout:
-    // elk`) stays in mermaid's config after it, and the next diagram would
-    // ask for a layout this build does not have (`vendor/no-elk`).
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: theme, layout: "dagre" });
-    try {
-      const svg = scrub((await mermaid.render(`khor-mermaid-${(seq += 1)}`, code)).svg);
-      DRAWN.set(key, svg);
-      return svg;
-    } catch {
-      DRAWN.set(key, null);
-      return null;
-    }
-  });
-  queue = job.catch(() => {});
-  return job;
 }
 
 /** The ground the block sits on, as a string that changes when it does:
@@ -115,11 +67,11 @@ export function MermaidBlock({ code, children }: { code: string; children: React
   const [svg, setSvg] = useState<string | null>(null);
   useEffect(() => {
     if (box.current === null) return;
-    let live = true;
-    void draw(code, box.current).then((s) => live && setSvg(s));
-    return () => {
-      live = false;
-    };
+    const controller = new AbortController();
+    void renderMermaid(code, vars(box.current), controller.signal).then(s => {
+      if (!controller.signal.aborted) setSvg(s);
+    });
+    return () => controller.abort();
   }, [code, ground]);
   return svg === null ? (
     <div ref={box} data-mermaid="source">

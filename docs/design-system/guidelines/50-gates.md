@@ -1074,3 +1074,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - npm run glisse-inventory：静态 JSX 迁移清单，按组件／来源统计调用点；加 `-- --json` 输出完整位置。它不证明运行时覆盖或交互正确。
 - LAB_ORIGIN=<冻结版 Lab> LAB_REPORT=<私有证据目录> npm run legacy-deck-flow：保留迁移早期甲板新建页的历史回归，用对应冻结版本检查嵌套搜索遮挡、IME、字段和甲板几何。现行新建已进入侧栏，此历史检查不作为现行验收；当前交互使用 new-session-sidebar、content-path-combobox 和 glisse-ui 的相应检查。
+
+
+`npm run mermaid-lifecycle`（`node scripts/check-mermaid-lifecycle.mjs`）用生产 MermaidBlock／串行资源所有者，控制库绘制回执，在两引擎检查并发同源合并、离开后排队取消、64项与8MiB UTF-16 payload缓存驱逐、当前结果复用、主题和SVG清理。加入md；原有check-md继续使用真实Mermaid检查关闭围栏、颜色与内容安全，库替身不代替实际布局性能。MERMAID_LIFECYCLE_OUT保存结果。缓存预算包括主题／源码key与SVG文本，不等于DOM／GPU或进程RSS上限；已经开始的库绘制不强行中断。
