@@ -36,6 +36,7 @@ import {
   recentVisit,
   syncNow,
   fetchWorkspaces,
+  BackendUnavailable,
   inApp,
   closeSession,
   forgetDevice,
@@ -713,9 +714,11 @@ export default function App() {
   const browsing = { kind: PAGES, tabs: pageTabs };
   // Narrow face only: which single screen is up. Wide ignores it.
   const [screen, setScreen] = useState<"list" | "detail">(() => place.screen ?? "list");
-  const [sessionReadError, setSessionReadError] = useState<string | null>(null);
+  const [sessionReadError, setSessionReadError] = useState<{message: string; unavailable: boolean} | null>(null);
   const stale = sessionReadError !== null;
-  const staleMessage = sessionReadError === null ? undefined : gui.session_list_failed(sessionReadError);
+  const sessionStaleMessage = sessionReadError === null ? undefined : gui.session_list_failed(sessionReadError.message);
+  // A rejected local read is not evidence that every backend route is down.
+  const staleMessage = sessionReadError?.unavailable ? gui.backend_unreachable : undefined;
   // One query per pane: switching landings is not a way of clearing a
   // search, and a search that follows you across panes filters the wrong
   // list on arrival.
@@ -934,7 +937,7 @@ export default function App() {
           const w = window as unknown as { __sessionReadError?: string };
           w.__sessionReadError = said;
           if (live && request >= sessionApplied.current) {
-            setSessionReadError(said);
+            setSessionReadError({message: said, unavailable: error instanceof BackendUnavailable});
           }
         });
     };
@@ -2698,7 +2701,7 @@ export default function App() {
           <QuotaLanding
             key={sideEntry}
             narrow
-            stale={stale} staleMessage={staleMessage}
+            stale={staleMessage !== undefined}
             devices={devices}
             pane={null}
             // The landing's search and ticks are the landing's: the seat
@@ -3100,7 +3103,7 @@ export default function App() {
       onNew={() => openNewTab()}
       newLabel={gui.new_session}
       onBack={() => setScreen("list")}
-      caption={staleMessage}
+      caption={sessionStaleMessage}
       // ⚠️ 墓碑 (UX-31 → NOTICE-BRIEF, the owner 2026-10-08: 「别的会话
       // 不用提醒」): the window's foot hung under the pill here — what was
       // happening in other sessions, growing the pill a row. The list's
@@ -3497,7 +3500,7 @@ export default function App() {
             ? (
                 <QuotaLanding
                   narrow
-                  stale={stale} staleMessage={staleMessage}
+                  stale={staleMessage !== undefined}
                   devices={devices}
                   pane={null}
                   query={queries.quota}
@@ -3661,7 +3664,7 @@ export default function App() {
                     // to be the other half of a pair.)
                     <QuotaLanding
                       narrow
-                      stale={stale} staleMessage={staleMessage}
+                      stale={staleMessage !== undefined}
                       devices={devices}
                       // Narrow has one screen and nothing beside it, so
                       // there is no width to remember and no seam to
@@ -3735,7 +3738,7 @@ export default function App() {
           ) : quotas ? (
             <QuotaLanding
               narrow={false}
-              stale={stale} staleMessage={staleMessage}
+              stale={staleMessage !== undefined}
               devices={devices}
               // **The shell's own seam, not a `w-72` of its own**
               // (第 6 条 / 第 4 条). Sharing `listPane` is what makes
@@ -3801,7 +3804,7 @@ export default function App() {
                   onNew={() => openNewTab()}
                   onReorder={sessionTabs.reorder}
                   stripData={{ "data-session-tabs": "", "aria-label": gui.session_tabs }}
-                  caption={stale ? staleMessage : !side.open ? content.error : undefined}
+                  caption={stale ? sessionStaleMessage : !side.open ? content.error : undefined}
 
                 >
                   <Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault>
@@ -3825,7 +3828,7 @@ export default function App() {
                     // system's mark R0's avatar, both written by
                     // `MachineCard` — `PageSubtitle`, `PageAvatar`; its
                     // version and reading age are the card's, 2026-10-01.)
-                    caption={staleMessage}
+                    caption={sessions ? sessionStaleMessage : staleMessage}
                   >
                     <Fault name="detail" reset={seamAt}>
                       {detail??emptyDetail}

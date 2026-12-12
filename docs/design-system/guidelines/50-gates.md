@@ -9,6 +9,8 @@
 
 ## 一、什么必须走 token
 
+`LAB_CHECKS=session-read-errors node dev/lab/check-app.mjs` 检查正式 App 的锁忙／连接失败分类、最近成功列表保留、跨页状态归属与恢复；不是另一份轮询模拟。沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
+
 `node scripts/check-lab-local-reads.mjs` 验证可选本机只读 Lab 数据源的读取白名单、凭据隔离、并发合并、缓存、进程查询范围及错误，不连接真实账号；已纳入 unit 入口。真实数据仅由可信 runtime 开启，普通夹具验收保持隔离。
 
 `node scripts/check-attachment-paths.mjs` 检查 GUI 与 Khor 持久附件路径格式的往返及普通正文保留；已纳入 unit 入口。`LAB_CHECKS=sent-attachments node dev/lab/check-app.mjs` 使用既有 `LAB_BUNDLE`／`LAB_REPORT` 检查真实发送、叠片归属、展开位置、键盘、草稿预览与原文件打开，默认完整 App 检查也运行。开发阶段只针对本次附件链路冒烟。
