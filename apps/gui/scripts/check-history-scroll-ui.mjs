@@ -272,20 +272,6 @@ try{
      assert(proof.events>=12,'The proof needs real scroll events');
      assert.equal(proof.scrollWalks,0,'An active reading pan must not traverse the full message text synchronously');
      assert(proof.burstWalks+proof.settledWalks>0&&proof.settledWalks<=8,'Quiet reading keeps a precise text checkpoint without repeated idle work');
-     const checkpointDebug=[];
-     if(engine==='chromium'){
-      const session=await context.newCDPSession(page);await session.send('Debugger.enable');
-      const response=await page.request.get('http://127.0.0.1:'+port+'/src/views/ChatView.tsx');const lines=(await response.text()).split('\n');
-      const captureLine=lines.findIndex(line=>line.includes('readingPlaces.set(key,'));
-      const restoreLine=lines.findIndex(line=>line.includes('const delta = rect.top - viewport.getBoundingClientRect().top - point.top'));
-      for(const line of [captureLine,restoreLine]){assert(line>=0);await session.send('Debugger.setBreakpointByUrl',{urlRegex:'.*/src/views/ChatView[.]tsx',lineNumber:line});}
-      session.on('Debugger.paused',async event=>{
-       try{const frame=event.callFrames[0],capture=frame.location.lineNumber===captureLine;
-        const expression=capture?'JSON.stringify({kind:"capture",point,entry,scrollTop:element.scrollTop,top})':'JSON.stringify({kind:"restore",point,at,rect:{top:rect.top,height:rect.height},scrollTop:viewport.scrollTop,viewportTop:viewport.getBoundingClientRect().top,range:viewport.scrollHeight-viewport.clientHeight})';
-        const value=await session.send('Debugger.evaluateOnCallFrame',{callFrameId:frame.callFrameId,expression,returnByValue:true});checkpointDebug.push(value.result.value??value);
-       }catch(error){checkpointDebug.push(String(error))}finally{await session.send('Debugger.resume').catch(()=>{});writeFileSync(join(evidence,name+'-checkpoint-debug.json'),JSON.stringify(checkpointDebug,null,2));}
-      });
-     }
      const before=await page.evaluate(point);await page.evaluate(before=>{
       window.__checkpointBefore=before;window.__checkpointWrites=[];
       const native=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
