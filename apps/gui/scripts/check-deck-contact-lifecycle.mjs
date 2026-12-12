@@ -74,7 +74,7 @@ try{
      else if(scenario==='native-touch')await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
      else await pointer('pointerup');
     }
-    await frame();evidence.selector=await page.locator('[data-deck-selector]').count();evidence.backdrop=await page.locator('[data-session-selector-backdrop]').count();evidence.phase=await band.getAttribute('data-band-steer-phase').catch(()=>null);evidence.events=await page.evaluate(()=>window.probeEvents);
+    await frame();evidence.selector=await page.locator('[data-deck-selector]').count();evidence.backdrop=await page.locator('[data-session-selector-backdrop]').count();evidence.phase=scenario==='unmount'?null:await band.getAttribute('data-band-steer-phase');evidence.events=await page.evaluate(()=>window.probeEvents);
     assert.equal(evidence.selector,0,'A finished or interrupted contact must not leave the tab selector visible');assert.equal(evidence.backdrop,0,'The selector blur backdrop must be released with its contact');
     assert(scenario==='unmount'||evidence.phase==='idle','No hold timer or steering loop survives the contact');
     assert.deepEqual(evidence.events,[],'Neutral release and cancellation never switch tabs, create tabs or open a sheet');
