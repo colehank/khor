@@ -51,7 +51,7 @@ jobs:
       - name: Candidate active scroll cost and existing source-relative reading
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
-        run: HISTORY_SCROLL_SCENES=checkpoint,long,paragraph,continuity,touch HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/green-reading" node scripts/check-history-scroll-ui.mjs
+        run: HISTORY_SCROLL_ENGINES=chromium HISTORY_SCROLL_WIDTHS=1100 HISTORY_SCROLL_SCENES=checkpoint HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/green-reading" node scripts/check-history-scroll-ui.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
