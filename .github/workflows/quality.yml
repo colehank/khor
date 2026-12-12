@@ -14,73 +14,54 @@ permissions:
   contents: read
   actions: read
 jobs:
-  native-app:
-    runs-on: macos-26
-    timeout-minutes: 80
+  resources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      KHOR_LAB_MATURITY_PROBE: '1'
+      PLAYWRIGHT_CHROMIUM_CHANNEL: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/ubuntu-apt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.3.14
-      - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: quality-mac-updates
-          cache-targets: false
-          save-if: false
-      - name: Restore verified embedded face and contracts
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - name: Restore verified contracts and baseline
+        id: setup
         run: |
-          gh run download 48971619732 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          cp -R "$RUNNER_TEMP/frontend/dist" apps/gui/dist
-          mkdir -p apps/gui/src/gen apps/gui/dev/lab/data
+          gh run download 48966365045 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
+          mkdir -p apps/gui/src/gen "$RUNNER_TEMP/evidence"
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
-          cp "$RUNNER_TEMP/frontend/lab-world.generated.json" apps/gui/dev/lab/data/world.generated.json
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/source.txt"
+          git fetch --no-tags --depth=1 origin cd218fb2270bd88d60ad2450bd35af520adc192a
+          git worktree add --detach "$RUNNER_TEMP/baseline" cd218fb2270bd88d60ad2450bd35af520adc192a
+          cp -R "$RUNNER_TEMP/frontend/gen" "$RUNNER_TEMP/baseline/apps/gui/src/gen"
           npm ci --prefix apps/gui
-      - name: Package the exact managed App source
+          ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
+      - name: Browser dependencies
+        id: browsers
         working-directory: apps/gui
-        env:
-          LAB_BUNDLE: ${{ runner.temp }}/lab-frontend
-        run: |
-          npx vite build --config dev/lab/vite.config.ts --outDir "$LAB_BUNDLE"
-          npm run lab:workbench:build -- --output-dir "$LAB_BUNDLE/assets/workbench"
-          python3 - <<'PY_NATIVE'
-          import json,os,pathlib,subprocess
-          sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-          tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()
-          source=pathlib.Path(os.environ['RUNNER_TEMP'],'source.json')
-          source.write_text(json.dumps(dict(schema=1,base_commit=sha,snapshot_commit=sha,tree=tree,dirty=False)))
-          subprocess.run(['python3','../../scripts/khor_lab/package.py','../..',os.environ['LAB_BUNDLE'],str(source)],check=True)
-          PY_NATIVE
-      - name: Build and run the isolated native App under real root contention
-        run: python3 scripts/khor_lab/native.py . "$RUNNER_TEMP/native" "$RUNNER_TEMP/source.json" "$RUNNER_TEMP/lab-frontend"
-      - name: Retain this exact host for isolated probe diagnosis
-        if: always()
-        run: |
-          if [ -d "$RUNNER_TEMP/native/KhorDeveloperLab.app" ]; then
-            ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/native/KhorDeveloperLab.app" "$RUNNER_TEMP/native/diagnostic-host.zip"
-            python3 - <<'PY_HOST'
-          import os,pathlib,json,subprocess,sys,hashlib
-          sys.path.insert(0,'scripts')
-          from khor_lab.contract import digest
-          out=pathlib.Path(os.environ['RUNNER_TEMP'],'native');archive=out/'diagnostic-host.zip'
-          if archive.is_file():
-              (out/'diagnostic-host-source.json').write_text(json.dumps(dict(verified=False,native_contract=digest(pathlib.Path('.')),source=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),sha256=hashlib.sha256(archive.read_bytes()).hexdigest())))
-          PY_HOST
-          fi
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
+      - name: Types and registered contracts
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: npm run test:types && npm run gates
+      - name: Candidate active scroll cost and existing source-relative reading
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: HISTORY_SCROLL_ENGINES=chromium HISTORY_SCROLL_WIDTHS=1100 HISTORY_SCROLL_SCENES=checkpoint HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/green-reading" node scripts/check-history-scroll-ui.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: native-app-maturity
+          name: frontend-resource-proof
           path: |
-            ${{ runner.temp }}/native/native*.json
-            ${{ runner.temp }}/native/*.log
-            ${{ runner.temp }}/native/diagnostic-host*
+            ${{ runner.temp }}/evidence/**/results.json
+            ${{ runner.temp }}/evidence/**/*checkpoint*.json
+            ${{ runner.temp }}/evidence/**/*failure*.json
+            ${{ runner.temp }}/evidence/**/*.log
+            ${{ runner.temp }}/evidence/**/*.png
+            ${{ runner.temp }}/evidence/source.txt
           if-no-files-found: error
+          retention-days: 7
