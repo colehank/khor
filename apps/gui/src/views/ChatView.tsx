@@ -1374,7 +1374,7 @@ export function ChatView({
   },[sourceBinding]);
   useLayoutEffect(()=>{
     const pending=resumeReading.current,element=scroller.current;
-    if(!pending||!element||!history?.loaded||history.busy||history.error)return;
+    if(!pending||!element||element.clientHeight<=0||!history?.loaded||history.busy||history.error)return;
     if(capturePositionTicket()!==pending.ticket){resumeReading.current=null;return;}
     const item=paint.past.find(item=>item.historyEntries.includes(pending.saved.entry));
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
@@ -1389,11 +1389,15 @@ export function ChatView({
       pending.requested = cursor;
       if (historyView.current?.newer(() => resumeReading.current === pending && capturePositionTicket() === pending.ticket)) return;
     }
-    if(node&&item)acceptRestoredPosition(pending.ticket,()=>{
+    // History can be ready before the virtualizer attaches and mounts its
+    // first row. Keep this checkpoint until that layout actually exists.
+    if(!node||!item)return;
+    virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===pending.ticket);
+    acceptRestoredPosition(pending.ticket,()=>{
       if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
     });
     resumeReading.current=null;
-  },[paint,history,capturePositionTicket,acceptRestoredPosition]);
+  });
   const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
     cancelScrollSeek();
     resetHistoryPrefetch();
