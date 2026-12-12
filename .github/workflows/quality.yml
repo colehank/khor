@@ -45,6 +45,7 @@ jobs:
       - name: Reuse unchanged F074 contracts and original App Lab
         id: contracts
         run: |
+          git fetch --no-tags --depth=1 origin f074cb9b611466502544d6ee05ee526e34e9295f
           test "$(gh api repos/colehank/khor/actions/runs/48887792090 --jq .head_sha)" = f074cb9b611466502544d6ee05ee526e34e9295f
           gh run download 48887792090 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
           gh run download 48887792090 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
@@ -77,7 +78,7 @@ jobs:
           set -e
           cat "$RUNNER_TEMP/evidence/red-sidebar.log"
           test "$code" != 0
-          rg 'Native traffic lights share the actual floating Sidebar row centre' "$RUNNER_TEMP/evidence/red-sidebar.log"
+          grep -F 'Native traffic lights share the actual floating Sidebar row centre' "$RUNNER_TEMP/evidence/red-sidebar.log"
       - name: Candidate sidebar geometry and optical ownership
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
@@ -86,20 +87,47 @@ jobs:
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
-          baseline=$(find "$RUNNER_TEMP/baseline-lab" -name lab-manifest.json -print -quit)
-          test -n "$baseline"
+          baseline=$(python3 - <<'PY_BASE'
+          import os, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'baseline-lab'
+          candidates=sorted(root.rglob('lab-manifest.json'),key=lambda p:len(p.relative_to(root).parts))
+          assert candidates and 'workbench' not in candidates[0].relative_to(root).parts
+          print(candidates[0])
+          PY_BASE
+          )
+          test -f "$baseline"
           set +e
           LAB_CHECKS=workspace-chrome LAB_BUNDLE="$(dirname "$baseline")" LAB_REPORT="$RUNNER_TEMP/evidence/red-tree" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-tree.log" 2>&1
           code=$?
           set -e
           cat "$RUNNER_TEMP/evidence/red-tree.log"
           test "$code" != 0
-          rg 'Hierarchical rows have no horizontal separators' "$RUNNER_TEMP/evidence/red-tree/results.json"
+          grep -F 'Hierarchical rows have no horizontal separators' "$RUNNER_TEMP/evidence/red-tree/results.json"
+      - name: Original local-read status must fail the resource-scoping check
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: |
+          baseline=$(python3 - <<'PY_BASE'
+          import os, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'baseline-lab'
+          candidates=sorted(root.rglob('lab-manifest.json'),key=lambda p:len(p.relative_to(root).parts))
+          assert candidates and 'workbench' not in candidates[0].relative_to(root).parts
+          print(candidates[0].parent)
+          PY_BASE
+          )
+          set +e
+          LAB_CHECKS=session-read-errors LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-read-status" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-read-status.log" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/evidence/red-read-status.log"
+          test "$code" != 0
+          grep -F 'A busy document read stays a session refresh error' "$RUNNER_TEMP/evidence/red-read-status/results.json"
       - name: Candidate workspace and tree
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
           npx vite build --config dev/lab/vite.config.ts --outDir "$RUNNER_TEMP/lab"
+          npm run lab:workbench:build -- --output-dir "$RUNNER_TEMP/lab/assets/workbench"
           python3 - <<'PY_SOURCE'
           import json, os, pathlib, subprocess
           def git(*args): return subprocess.check_output(['git', *args], text=True).strip()
@@ -107,6 +135,7 @@ jobs:
           PY_SOURCE
           python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/lab" "$RUNNER_TEMP/source.json"
           LAB_CHECKS=workspace-chrome LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-tree" node dev/lab/check-app.mjs
+          LAB_CHECKS=session-read-errors LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-read-status" node dev/lab/check-app.mjs
       - name: Executor contention regression must fail before and pass after
         if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
         run: |
@@ -119,7 +148,7 @@ jobs:
           set -e
           cat "$RUNNER_TEMP/evidence/red-executor.log"
           test "$code" != 0
-          rg 'GUI construction blocked its executor' "$RUNNER_TEMP/evidence/red-executor.log"
+          grep -F 'GUI construction blocked its executor' "$RUNNER_TEMP/evidence/red-executor.log"
           cargo test --locked -p khor-gui-core --lib async_open_tests -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/green-executor.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
