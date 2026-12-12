@@ -418,14 +418,13 @@ export function BrowserPane({
     let overlays = new Set(document.querySelectorAll(OVERLAYS));
     const affected = (node: Node | null): boolean => {
       const target = node instanceof Element ? node : node?.parentElement;
-      const host = elForWatch();
-      if (!target || !host) return false;
-      if (target.contains(host) || target.closest(OVERLAYS)) return true;
+      const element = host.current;
+      if (!target || !element) return false;
+      if (target.contains(element) || target.closest(OVERLAYS)) return true;
       // Keep removed roles/ancestors observable until presentation has been
       // recomputed. New overlays are discovered only in newly inserted trees.
       return [...overlays].some(overlay => target.contains(overlay) || overlay.contains(target));
     };
-    const elForWatch = () => host.current;
     const insertedOverlay = (node: Node) => node instanceof Element && (node.matches(OVERLAYS) || !!node.querySelector(OVERLAYS));
     const track = () => {
       place();
