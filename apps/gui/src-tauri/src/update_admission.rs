@@ -171,14 +171,14 @@ impl UpdateAdmission {
 }
 
 
-fn unavailable(detail: String) -> AdmissionFailure {
-    AdmissionFailure { blocked: vec![UpdateBlocker::WindowNotReady], detail }
+fn unavailable(detail: impl Into<String>) -> AdmissionFailure {
+    AdmissionFailure { blocked: vec![UpdateBlocker::WindowNotReady], detail: detail.into() }
 }
 
 fn window_name(label: &str) -> String {
     match label {
-        "main" => khor_catalog::gui::update_window_main(),
-        "settings" => khor_catalog::gui::update_window_settings(),
+        "main" => khor_catalog::gui::update_window_main().to_owned(),
+        "settings" => khor_catalog::gui::update_window_settings().to_owned(),
         _ => khor_catalog::gui::update_window_editor(label),
     }
 }
@@ -208,7 +208,7 @@ fn blocker_name(reason: UpdateBlocker) -> String {
         UpdateBlocker::WindowNotReady => gui::update_window_not_ready(),
         UpdateBlocker::InputInProgress => gui::update_finish_input(),
         UpdateBlocker::UserActive => gui::update_later(),
-    }
+    }.to_owned()
 }
 
 impl Request {
