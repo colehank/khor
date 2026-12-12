@@ -43,6 +43,7 @@ jobs:
           cache-dependency-path: apps/gui/package-lock.json
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/native-nav-target" >> "$GITHUB_ENV"
       - name: Reuse unchanged F074 contracts and original App Lab
+        id: contracts
         run: |
           test "$(gh api repos/colehank/khor/actions/runs/48887792090 --jq .head_sha)" = f074cb9b611466502544d6ee05ee526e34e9295f
           gh run download 48887792090 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
@@ -54,6 +55,7 @@ jobs:
           cargo run --locked -q -p khor-catalog --bin gen_ts > apps/gui/src/gen/catalog.ts
       - run: npm ci --prefix apps/gui
       - name: Browser dependencies
+        id: browsers
         working-directory: apps/gui
         run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Types and static geometry contracts
@@ -63,6 +65,7 @@ jobs:
           node scripts/check-boot.mjs
           npx tsc --project dev/lab/tsconfig.json
       - name: Original native geometry must fail the new DOM comparison
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/baseline" f074cb9b611466502544d6ee05ee526e34e9295f
           ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
@@ -76,9 +79,11 @@ jobs:
           test "$code" != 0
           rg 'Native traffic lights share the actual floating Sidebar row centre' "$RUNNER_TEMP/evidence/red-sidebar.log"
       - name: Candidate sidebar geometry and optical ownership
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: KHOR_GLISSE_SIDEBAR_OUT="$RUNNER_TEMP/evidence/green-sidebar" node scripts/check-glisse-sidebar.mjs
       - name: Original file tree must fail the separator regression
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
           baseline=$(find "$RUNNER_TEMP/baseline-lab" -name lab-manifest.json -print -quit)
@@ -91,6 +96,7 @@ jobs:
           test "$code" != 0
           rg 'Hierarchical rows have no horizontal separators' "$RUNNER_TEMP/evidence/red-tree/results.json"
       - name: Candidate workspace and tree
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
           npx vite build --config dev/lab/vite.config.ts --outDir "$RUNNER_TEMP/lab"
@@ -102,7 +108,9 @@ jobs:
           python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/lab" "$RUNNER_TEMP/source.json"
           LAB_CHECKS=workspace-chrome LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-tree" node dev/lab/check-app.mjs
       - name: Executor contention regression must fail before and pass after
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
         run: |
+          if [ ! -d "$RUNNER_TEMP/baseline" ]; then git worktree add --detach "$RUNNER_TEMP/baseline" f074cb9b611466502544d6ee05ee526e34e9295f; fi
           cp apps/gui/core/src/async_open_tests.rs "$RUNNER_TEMP/baseline/apps/gui/core/src/"
           printf '\n#[cfg(test)]\nmod async_open_tests;\n' >> "$RUNNER_TEMP/baseline/apps/gui/core/src/lib.rs"
           set +e
