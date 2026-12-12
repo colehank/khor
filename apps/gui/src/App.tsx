@@ -937,7 +937,9 @@ export default function App() {
           const w = window as unknown as { __sessionReadError?: string };
           w.__sessionReadError = said;
           if (live && request >= sessionApplied.current) {
-            setSessionReadError({message: said, unavailable: error instanceof BackendUnavailable});
+            const unavailable = error instanceof BackendUnavailable;
+            setSessionReadError(previous => previous?.message === said && previous.unavailable === unavailable
+              ? previous : {message: said, unavailable});
           }
         });
     };
