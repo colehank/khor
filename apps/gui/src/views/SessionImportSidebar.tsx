@@ -20,7 +20,7 @@ import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {agentPresentation} from '@/lib/acp-session';
 import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,installedImportAgents} from '@/lib/session-import';
-import {readImportCatalog,refreshImportCatalog} from '@/lib/session-import-source';
+import {readImportCatalog,refreshImportCatalog,receiveImportCatalog} from '@/lib/session-import-source';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
 import {gui} from '@/gen/catalog';
@@ -93,7 +93,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
       const [catalog,inventory]=await Promise.all([readImportCatalog(selected),agentFleet(selected).then(value=>({value,error:null}),error=>({value:null,error:why(error)}))]);
       const fleet=inventory.value;
       if(generation!==epoch.current)return;
-      setSources(was=>({...was,[selected]:{catalog,fleet}}));
+      setSources(was=>receiveImportCatalog(was,selected,catalog,fleet));
       setQueriedHome(selected);
       if(inventory.error)setProblems(was=>({...was,inventory:inventory.error!}));
       const installed=fleet?installedImportAgents(fleet):new Set<string>();
@@ -101,10 +101,10 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
       let index=0;
       const worker=async()=>{while(generation===epoch.current&&index<choices.length){
         const item=choices[index++];
-        try{const fresh=await refreshImportCatalog(selected,item.agent);if(generation===epoch.current)setSources(was=>({...was,[selected]:{catalog:fresh,fleet}}));}
+        try{const fresh=await refreshImportCatalog(selected,item.agent);if(generation===epoch.current)setSources(was=>receiveImportCatalog(was,selected,fresh,fleet));}
         catch(error){if(generation!==epoch.current)return;setProblems(was=>({...was,[item.agent]:why(error)}));
           const failed=await readImportCatalog(selected).catch(()=>null);
-          if(generation===epoch.current&&failed)setSources(was=>({...was,[selected]:{catalog:failed,fleet}}));}
+          if(generation===epoch.current&&failed)setSources(was=>receiveImportCatalog(was,selected,failed,fleet));}
       }};
       await Promise.all([worker(),worker()]);
     }catch(error){if(generation===epoch.current){setQueriedHome(null);setSources(was=>{const next={...was};delete next[selected];return next;});setError(why(error));}}
@@ -120,7 +120,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   useEffect(()=>{
     if(!home||offline)return;
     const updated=(event:Event)=>{const catalog=(event as CustomEvent<ImportCatalog>).detail;
-      if(catalog?.home===home)setSources(was=>was[home]&&was[home].catalog.at_ms<=catalog.at_ms?{...was,[home]:{...was[home],catalog}}:was);};
+      if(catalog?.home===home)setSources(was=>receiveImportCatalog(was,home,catalog));};
     window.addEventListener('agent-catalog:updated',updated);
     return()=>window.removeEventListener('agent-catalog:updated',updated);
   },[home,offline]);

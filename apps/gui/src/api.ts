@@ -272,11 +272,18 @@ export const appUpdatesAvailable = hasAppUpdates();
 const KEY_HELD = "khor.web.key";
 const webKey: string | null = (() => {
   const fromLink = params.get("k");
-  if (fromLink === null) return window.localStorage.getItem(KEY_HELD);
-  window.localStorage.setItem(KEY_HELD, fromLink);
+  if (fromLink === null) {
+    try { return window.localStorage.getItem(KEY_HELD); }
+    catch { return null; }
+  }
+  // Storage can be denied or full. The admitted link still authenticates
+  // this window, and failure to remember it must not abort module startup.
+  try { window.localStorage.setItem(KEY_HELD, fromLink); }
+  catch { /* Keep the key in this module for the current window. */ }
   const clean = new URL(window.location.href);
   clean.searchParams.delete("k");
-  window.history.replaceState(null, "", clean.toString());
+  try { window.history.replaceState(null, "", clean.toString()); }
+  catch { /* A restricted history must not prevent an admitted face opening. */ }
   return fromLink;
 })();
 

@@ -1,5 +1,15 @@
-import {sessionImport,type ImportCatalog} from '@/api';
+import {sessionImport,type AgentFleet,type ImportCatalog} from '@/api';
 import {gui} from '@/gen/catalog';
+
+export type ImportSource={catalog:ImportCatalog;fleet:AgentFleet|null};
+/** Every full-catalog reply uses the same timestamp guard, including failed
+ * refresh reads and update events. Equal timestamps have no source revision:
+ * their order cannot be established, so they retain arrival-order semantics. */
+export function receiveImportCatalog(sources:Record<string,ImportSource>,home:string,catalog:ImportCatalog,fleet?:AgentFleet|null):Record<string,ImportSource>{
+  const previous=sources[home];
+  if(catalog.home!==home||(previous&&catalog.at_ms<previous.catalog.at_ms)||(!previous&&fleet===undefined))return sources;
+  return {...sources,[home]:{catalog,fleet:fleet===undefined?previous?.fleet??null:fleet}};
+}
 
 const refreshing=new Map<string,Promise<ImportCatalog>>();
 export async function readImportCatalog(home:string){
