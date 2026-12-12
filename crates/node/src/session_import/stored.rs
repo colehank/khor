@@ -103,7 +103,7 @@ mod tests {
             return;
         };
         std::fs::create_dir_all(root.join("no-cli")).unwrap();
-        let codex_id = "12345678-1234-4234-8234-123456789abc";
+        let codex_id = "12345678-1234-7234-8234-123456789abc";
         let claude_id = "22345678-1234-4234-8234-123456789abc";
         let dsh_id = "session-desktop-12345678";
         let write = |relative: &str, data: Vec<u8>| {
@@ -168,13 +168,15 @@ mod tests {
                     .agents
                     .iter()
                     .find(|source| source.agent == agent)
-                    .unwrap();
+                    .unwrap_or_else(|| panic!("missing source {agent}"));
                 assert!(source.read && !source.load && !source.resume && !source.fork);
                 let row = value
                     .rows
                     .iter()
                     .find(|row| row.agent == agent && row.native_id == native)
-                    .unwrap();
+                    .unwrap_or_else(|| {
+                        panic!("missing {agent}/{native} ({} rows)", value.rows.len())
+                    });
                 assert_eq!(row.title, title);
                 assert_eq!(Path::new(&row.cwd), root);
                 assert!(row.intent.is_none());
