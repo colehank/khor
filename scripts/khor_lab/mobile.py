@@ -1,6 +1,7 @@
 """Small W3C client for the pinned Appium/XCUITest simulator probe."""
 from contextlib import suppress
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,25 @@ from urllib.error import HTTPError
 
 class WebViewObservationTimeout(ValueError):
     """The native observation channel has not answered before its deadline."""
+
+
+def native_keyboard_observation(path):
+    """A completed UIKit notification, never inferred from WebView focus/size."""
+    if not path.is_file():
+        return None
+    value = json.loads(path.read_text())
+    frame = value.get('frame')
+    if (value.get('schema') != 1 or not isinstance(value.get('launch'), str) or not value['launch']
+            or type(value.get('pid')) is not int or value['pid'] <= 0
+            or type(value.get('sequence')) is not int or value['sequence'] < 0
+            or value.get('event') not in ('initial', 'shown', 'hidden', 'frame')
+            or type(value.get('visible')) is not bool
+            or not isinstance(frame, list) or len(frame) != 4
+            or not all(type(n) in (int, float) and math.isfinite(n) for n in frame)):
+        raise ValueError('Invalid native UIKit keyboard observation')
+    if value['visible'] and (value['sequence'] == 0 or value['event'] in ('initial', 'hidden') or frame[2] <= 0 or frame[3] <= 0):
+        raise ValueError('Native keyboard presence lacks a completed UIKit frame')
+    return value
 
 
 def wait_for_appium(server, request, timeout=60):
@@ -235,6 +255,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
     """Tap the production terminal in WKWebView and observe UIKit's keyboard."""
     samples = {}
     serial = 0
+    keyboard_launch = None
     state = """const ready = location.pathname === '/app/' && window.__KHOR_LAB__?.scene === 'terminal';
       const box = document.querySelector('[data-terminal]');
       const term = box?.__xterm;
@@ -277,7 +298,17 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         return result.get('value')
 
     def native_keyboard():
-        return bool(command('/elements', {'using':'class name','value':'XCUIElementTypeKeyboard'}))
+        nonlocal keyboard_launch
+        observation = native_keyboard_observation(documents / 'keyboard-native.json')
+        if observation is None:
+            return None  # Unknown is not a hidden keyboard.
+        if keyboard_launch is not None and keyboard_launch != observation['launch']:
+            raise ValueError('The native keyboard probe relaunched during the interaction')
+        keyboard_launch = observation['launch']
+        seen = samples.setdefault('native_keyboard', [])
+        if not seen or seen[-1]['sequence'] != observation['sequence']:
+            seen.append(observation)
+        return observation['visible']
 
     def tap(script, keyboard=None):
         point = wait_for(lambda: evaluate(script), bool, 'No visible tap target')
@@ -439,3 +470,6 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         diagnostic = documents / 'keyboard-webview.json'
         if diagnostic.is_file():
             (report / diagnostic.name).write_bytes(diagnostic.read_bytes())
+        keyboard = documents / 'keyboard-native.json'
+        if keyboard.is_file():
+            (report / keyboard.name).write_bytes(keyboard.read_bytes())
