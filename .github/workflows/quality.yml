@@ -1,4 +1,4 @@
-name: Quality scroll background probe
+name: Quality menu release probe
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: scroll-ground-${{ github.ref }}
+  group: menu-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   regressions:
@@ -34,9 +34,9 @@ jobs:
       - name: Reuse unchanged contracts and exact pre-fix App Lab
         id: contracts
         run: |
-          test "$(gh api repos/colehank/khor/actions/runs/48938077727 --jq .head_sha)" = a7d23af02d8acf1385cf0fc52a9bc88d9dd37286
-          gh run download 48938077727 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          gh run download 48938077727 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
+          test "$(gh api repos/colehank/khor/actions/runs/48942127213 --jq .head_sha)" = 28ca7ec67b6f6c85dcade767c12f1722139be93e
+          gh run download 48942127213 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
+          gh run download 48942127213 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
           mkdir -p apps/gui/src/gen apps/gui/dev/lab/data "$RUNNER_TEMP/evidence"
           git rev-parse HEAD > "$RUNNER_TEMP/evidence/verification-commit.txt"
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
@@ -53,7 +53,22 @@ jobs:
           node scripts/check-boot.mjs
           node scripts/check-px.mjs
           npx tsc --project dev/lab/tsconfig.json
-      - name: Original App must fail the rendered background comparison
+      - name: Original shared menus must fail activation isolation
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: |
+          git fetch --no-tags --depth=1 origin 28ca7ec67b6f6c85dcade767c12f1722139be93e
+          git worktree add --detach "$RUNNER_TEMP/baseline" 28ca7ec67b6f6c85dcade767c12f1722139be93e
+          ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
+          cp -R "$RUNNER_TEMP/frontend/gen" "$RUNNER_TEMP/baseline/apps/gui/src/gen"
+          cp apps/gui/scripts/check-menu-release.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
+          set +e
+          MENU_RELEASE_REPORT="$RUNNER_TEMP/evidence/red-shared" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-menu-release.mjs" > "$RUNNER_TEMP/evidence/red-shared.log" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/evidence/red-shared.log"
+          test "$code" != 0
+          grep -E 'compatibility click after selection|owning row through a portal' "$RUNNER_TEMP/evidence/red-shared.log"
+      - name: Original App copy actions must fail gesture isolation
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
@@ -66,12 +81,12 @@ jobs:
           PY_BASE
           )
           set +e
-          LAB_CHECKS=scroll-edge-ground LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-ground" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-ground.log" 2>&1
+          LAB_CHECKS=menu-activation LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-app" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-app.log" 2>&1
           code=$?
           set -e
-          cat "$RUNNER_TEMP/evidence/red-ground.log"
+          cat "$RUNNER_TEMP/evidence/red-app.log"
           test "$code" != 0
-          grep -F 'Top scroll edge fades fully into its own background' "$RUNNER_TEMP/evidence/red-ground/results.json"
+          grep -F 'Copy selection cannot leak a compatibility click' "$RUNNER_TEMP/evidence/red-app/results.json"
       - name: Build exact candidate App Lab
         id: candidate
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
@@ -85,14 +100,14 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP'],'source.json').write_text(json.dumps(dict(schema=1,base_commit=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}'),snapshot_commit=git('rev-parse','HEAD'),dirty=False)))
           PY_SOURCE
           python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/lab" "$RUNNER_TEMP/source.json"
-      - name: Candidate background pixels and reading geometry
+      - name: Candidate actual copy actions and next gesture
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         working-directory: apps/gui
-        run: LAB_CHECKS=scroll-edge-ground LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-ground" node dev/lab/check-app.mjs
-      - name: Sidebar resize and material policy
+        run: LAB_CHECKS=menu-activation LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-app" node dev/lab/check-app.mjs
+      - name: Candidate shared menu gesture contracts
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
-        run: KHOR_GLISSE_SIDEBAR_OUT="$RUNNER_TEMP/evidence/green-sidebar" node scripts/check-glisse-sidebar.mjs
+        run: MENU_RELEASE_REPORT="$RUNNER_TEMP/evidence/green-shared" node scripts/check-menu-release.mjs
       - name: Workspace tree and shared header ownership
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         working-directory: apps/gui
@@ -100,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: scroll-ground-probe
+          name: menu-release-probe
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 7
