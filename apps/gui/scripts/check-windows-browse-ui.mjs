@@ -38,15 +38,15 @@ try{
  for(const [name,driver]of [['chromium',chromium],['webkit',webkit]]){
   if(process.env.ENGINE&&process.env.ENGINE!==name)continue;
   const browser=await driver.launch({headless:true,...(name==='chromium'&&process.env.PLAYWRIGHT_CHROMIUM_CHANNEL?{channel:process.env.PLAYWRIGHT_CHROMIUM_CHANNEL}:{})});
-  try{for(const width of [390,1200])for(const theme of ['light','dark']){
+  try{for(const width of [390,1200])for(const theme of ['light','dark'])for(const scope of ['files','menu']){
    const page=await browser.newPage({viewport:{width,height:720}}),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
    try{
     await page.goto(`http://127.0.0.1:23861/${fixture.split('/').at(-1)}/index.html`);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    await page.locator('[data-files-name=anaconda3] button').first().click();await page.locator('[data-files-name="报告.txt"]').waitFor();
+    if(scope==='files'){await page.locator('[data-files-name=anaconda3] button').first().click();await page.locator('[data-files-name="报告.txt"]').waitFor();
     assert.deepEqual(await page.evaluate(()=>browseProbe.reads),['',root+sep+'anaconda3'],'entering a canonical Windows directory preserves backslashes');
     await page.locator('[data-files-name="报告.txt"] button').first().click();assert.deepEqual(await page.evaluate(()=>browseProbe.files),[root+sep+'anaconda3'+sep+file]);
-    await page.locator('[data-up]').click();await page.locator('[data-files-name=anaconda3]').waitFor();assert.equal(await page.evaluate(()=>browseProbe.reads.at(-1)),root,'Up keeps the canonical drive prefix');
-    await page.locator('[data-popup-trigger]').click();const card=page.locator('[data-popup-menu]:visible');await card.waitFor();
+    await page.locator('[data-up]').click();await page.locator('[data-files-name=anaconda3]').waitFor();assert.equal(await page.evaluate(()=>browseProbe.reads.at(-1)),root,'Up keeps the canonical drive prefix');}
+    if(scope==='menu'){await page.locator('[data-popup-trigger]').click();const card=page.locator('[data-popup-menu]:visible');await card.waitFor();
     await page.waitForFunction(()=>document.querySelector('[data-popup-menu][data-phase=open]:not([data-morphing])'));
     const geometry=await card.evaluate(menu=>[...menu.querySelectorAll('.lg-menu-item[data-popup-option]')].map(row=>{
       const box=row.getBoundingClientRect();const texts=[...row.querySelectorAll('span.block')].map(text=>{const range=document.createRange();range.selectNodeContents(text);return range.getBoundingClientRect()});
@@ -54,9 +54,9 @@ try{
     }));
     assert.equal(geometry.length,36);for(const row of geometry)for(const text of row.texts)assert(text.top>=row.top-.5&&text.bottom<=row.bottom+.5,'wrapped label/description must stay inside its own row: '+JSON.stringify(row));
     for(let i=1;i<geometry.length;i++)assert(geometry[i].top>=geometry[i-1].bottom-.5,'long branch rows never overlap');
-    const last=card.locator('[data-popup-option="34"]');await last.scrollIntoViewIfNeeded();await last.click();assert.deepEqual(await page.evaluate(()=>browseProbe.choices),['34']);
-    assert.deepEqual(errors,[]);results.push({engine:name,width,theme,passed:true});await page.screenshot({path:join(output,`${name}-${width}-${theme}.png`)});
-   }catch(error){results.push({engine:name,width,theme,passed:false,error:String(error.stack??error),errors});await page.screenshot({path:join(output,`${name}-${width}-${theme}-failure.png`)}).catch(()=>{});}
+    const last=card.locator('[data-popup-option="34"]');await last.scrollIntoViewIfNeeded();await last.click();assert.deepEqual(await page.evaluate(()=>browseProbe.choices),['34']);}
+    assert.deepEqual(errors,[]);results.push({engine:name,width,theme,scope,passed:true});await page.screenshot({path:join(output,`${name}-${width}-${theme}-${scope}.png`)});
+   }catch(error){results.push({engine:name,width,theme,scope,passed:false,error:String(error.stack??error),errors});await page.screenshot({path:join(output,`${name}-${width}-${theme}-${scope}-failure.png`)}).catch(()=>{});}
    await page.close();
   }}finally{await browser.close();}
  }
