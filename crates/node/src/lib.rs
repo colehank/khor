@@ -2671,9 +2671,11 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        let mut launch: serde_json::Value =
-            serde_json::from_str(&Self::launch_on(spec, Self::user_path())?)
-                .map_err(|e| e.to_string())?;
+        let mut launch: serde_json::Value = serde_json::from_str(&Self::launch_on(
+            &agent_fleet::local_launch_spec(spec),
+            Self::user_path(),
+        )?)
+        .map_err(|e| e.to_string())?;
         // The shipped adapter translates the agent installed on this home.
         // Paths are resolved locally, never stored in the replicated Spec.
         for (registry, native, variable) in [

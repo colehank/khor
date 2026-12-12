@@ -215,7 +215,8 @@
     "frontend-async-lifecycle": "node scripts/check-frontend-async-lifecycle.mjs",
     "scroll-owner-lifecycle": "node scripts/check-scroll-owner-lifecycle.mjs",
     "deck-contact-lifecycle": "node scripts/check-deck-contact-lifecycle.mjs",
-    "mermaid-lifecycle": "node scripts/check-mermaid-lifecycle.mjs"
+    "mermaid-lifecycle": "node scripts/check-mermaid-lifecycle.mjs",
+    "windows-browse-ui": "node scripts/check-windows-browse-ui.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

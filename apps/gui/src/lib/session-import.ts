@@ -39,6 +39,6 @@ export function importAgentChoices(catalog:Pick<ImportCatalog,'agents'>,fleet:Ag
 }
 
 export function installedImportAgents(fleet:AgentFleet){
-  return new Set(fleet.agents.filter(agent=>agent.program&&['native-acp','registry-acp'].includes(agent.road??''))
+  return new Set(fleet.agents.filter(agent=>agent.program&&['native-acp','registry-acp','builtin'].includes(agent.road??''))
     .flatMap(agent=>[agent.id,...agent.registry?[agent.registry]:[]]));
 }

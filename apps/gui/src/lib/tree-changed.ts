@@ -16,6 +16,9 @@
 // outside khor are not this signal's: the watch says those, or the next
 // open does.
 
+import { directoryOf } from "./paths";
+import { underPath } from "./session-cwd";
+
 const CHANGED = "khor:tree-changed";
 
 /** Which machine: its name as the trees are handed it, and whether it is
@@ -27,7 +30,7 @@ export type TreeMachine = { machine: string; here?: boolean };
 export type TreeChange = TreeMachine & { dir: string };
 
 /** The directory a path is in. */
-export const levelOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+export const levelOf = directoryOf;
 
 /** Says that `dir` on that machine changed. Synchronous, so a caller's
     own state changes in the same turn are rendered once with the
@@ -43,7 +46,7 @@ export function sameMachine(a: TreeMachine, b: TreeMachine): boolean {
 
 /** Whether `dir` is `root` or under it. */
 export function holds(root: string, dir: string): boolean {
-  return root === "/" || dir === root || dir.startsWith(`${root}/`);
+  return underPath(dir, root);
 }
 
 /** Calls `run` for every change said, until the answer is called. */

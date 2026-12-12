@@ -35,6 +35,7 @@ import { cli, gui } from "@/gen/catalog";
 import { pathDrag } from "@/lib/path-drag";
 import { useFileObjectActions } from "@/lib/file-actions";
 import { consumeFileLocation, onFileLocation, pendingFileLocation, sameFileLocation } from "@/lib/file-location";
+import { directoryPrefix, parentPath, pathLeaf } from "@/lib/path-input";
 import { levelOf, treeChanged } from "@/lib/tree-changed";
 import { RenameDialog } from "@/components/FileRenameDialog";
 import { cn } from "@/lib/utils";
@@ -237,7 +238,8 @@ export function FilesPane({
 
   const up = () => {
     if (!listing) return;
-    onPath(listing.path.slice(0, listing.path.lastIndexOf("/")) || "/");
+    const parent = parentPath(listing.path);
+    if (parent !== null) onPath(parent);
   };
 
   /** Read this directory again. The listing is dropped first so the
@@ -280,7 +282,7 @@ export function FilesPane({
           </div>
         ) : !listing ? null : (
           <>
-            {listing.path !== "/" && (
+            {parentPath(listing.path) !== null && (
               <button
                 type="button"
                 data-up
@@ -307,7 +309,7 @@ export function FilesPane({
                   <IconBack className="size-affordance" />
                 </span>
                 <span data-files-here className="min-w-0 truncate font-label text-foreground">
-                  {listing.path.split("/").filter(Boolean).pop() ?? listing.path}
+                  {pathLeaf(listing.path)}
                 </span>
               </button>
             )}
@@ -315,7 +317,7 @@ export function FilesPane({
               <EmptyState data-empty>{gui.empty_dir}</EmptyState>
             )}
             {listing.entries.filter(e=>(!directoriesOnly||e.dir)&&(!filter||e.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map((e) => {
-              const full = `${listing.path === "/" ? "" : listing.path}/${e.name}`;
+              const full = directoryPrefix(listing.path) + e.name;
               if(selection||readOnly){const state=selection?.state(full,e.dir);return <FileChoiceRow key={e.name} name={e.name} dir={e.dir} size={e.dir?null:e.size} selected={state?.selected??false} disabled={state?.disabled||!!(selection?.filesOnly&&e.dir)} onChoose={selection?()=>selection.toggle(full,e.dir,e.size):undefined} onEnter={()=>e.dir?onPath(full):selection?selection.toggle(full,false,e.size):onFile(full)} onOpen={!e.dir?()=>selection?selection.open(full,false):onFile(full):undefined}/>;}
               const faded = e.name.startsWith(".");
               return e.dir ? (
@@ -531,16 +533,16 @@ export function FilesPane({
             <RemoveDialog {...dialog} />
             <RenameDialog
               open={renaming !== null}
-              name={renaming?.split("/").pop() ?? ""}
+              name={renaming ? pathLeaf(renaming) : ""}
               onClose={() => setRenaming(null)}
               onRename={async (name: string) => {
                 if (renaming === null) return;
                 const dir = levelOf(renaming);
-                const to = `${dir === "/" ? "" : dir}/${name}`;
+                const to = directoryPrefix(dir) + name;
                 if (to === renaming) return;
                 await renamePath(machine, renaming, to);
                 if (onMoved) onMoved(renaming, to);
-                else if (open === renaming || open?.startsWith(`${renaming}/`)) {
+                else if (open === renaming || open?.startsWith(directoryPrefix(renaming))) {
                   onFile(`${to}${open.slice(renaming.length)}`);
                 }
                 reread();
