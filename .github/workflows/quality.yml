@@ -1,4 +1,4 @@
-name: Quality native keyboard observation
+name: Quality frontend resource bounds
 on:
   workflow_dispatch:
     inputs:
@@ -14,58 +14,107 @@ permissions:
   contents: read
   actions: read
 jobs:
-  keyboard:
-    runs-on: macos-26
-    timeout-minutes: 20
+  resources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      PLAYWRIGHT_CHROMIUM_CHANNEL: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/ubuntu-apt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
-      - name: Build exact terminal Lab from verified generated contracts
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - name: Restore verified contracts and baseline
+        id: setup
         run: |
-          test "$(gh api repos/colehank/khor/actions/runs/48966365045 --jq .head_sha)" = cd218fb2270bd88d60ad2450bd35af520adc192a
           gh run download 48966365045 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          mkdir -p apps/gui/src/gen apps/gui/dev/lab/data
+          mkdir -p apps/gui/src/gen "$RUNNER_TEMP/evidence"
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
-          cp "$RUNNER_TEMP/frontend/lab-world.generated.json" apps/gui/dev/lab/data/world.generated.json
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/source.txt"
+          git fetch --no-tags --depth=1 origin cd218fb2270bd88d60ad2450bd35af520adc192a
+          git worktree add --detach "$RUNNER_TEMP/baseline" cd218fb2270bd88d60ad2450bd35af520adc192a
+          cp -R "$RUNNER_TEMP/frontend/gen" "$RUNNER_TEMP/baseline/apps/gui/src/gen"
           npm ci --prefix apps/gui
-          cd apps/gui
-          npx vite build --config dev/lab/vite.config.ts --outDir "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab"
-          npm run lab:workbench:build -- --output-dir "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab/assets/workbench"
-          python3 - <<'PY_SOURCE'
-          import json,os,pathlib,subprocess
-          def git(*args): return subprocess.check_output(['git',*args],text=True).strip()
-          pathlib.Path(os.environ['RUNNER_TEMP'],'source.json').write_text(json.dumps(dict(schema=1,base_commit=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}'),snapshot_commit=git('rev-parse','HEAD'),dirty=False)))
-          PY_SOURCE
-          python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab" "$RUNNER_TEMP/source.json"
-      - name: Reject missing or invalid native observations
-        run: PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -p 'test_keyboard_observation.py'
-      - uses: dtolnay/rust-toolchain@1.95.0
-        with:
-          targets: aarch64-apple-ios-sim
-      - name: Build production paste control
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+          ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
+      - name: Browser dependencies
+        id: browsers
+        working-directory: apps/gui
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
+      - name: Types and registered contracts
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: npm run test:types && npm run gates
+      - name: Original browser observer must repeat geometry for unrelated content
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: |
-          paste_target="$RUNNER_TEMP/native-paste"
-          cargo build --locked --manifest-path apps/gui/scripts/native-keyboard-probe/paste-fixture/Cargo.toml --target aarch64-apple-ios-sim --target-dir "$paste_target"
-          echo "KHOR_PASTE_PROBE_LIB=$paste_target/aarch64-apple-ios-sim/debug/libterminal_paste_probe.a" >> "$GITHUB_ENV"
-      - name: Actual UIKit keyboard, attachment replacement and paste
+          cp apps/gui/scripts/check-browser-yield.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
+          for engine in chromium webkit; do
+            mkdir -p "$RUNNER_TEMP/evidence/red-browser-$engine"
+            set +e
+            BROWSER_YIELD_ENGINE="$engine" KHOR_GATE_TMP="$RUNNER_TEMP/evidence/red-browser-$engine" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-browser-yield.mjs" > "$RUNNER_TEMP/evidence/red-browser-$engine.log" 2>&1
+            code=$?
+            set -e
+            cat "$RUNNER_TEMP/evidence/red-browser-$engine.log"
+            test "$code" != 0
+            grep -F 'Unrelated streaming mutations must not measure the native page host' "$RUNNER_TEMP/evidence/red-browser-$engine.log"
+          done
+      - name: Original reader must traverse text during active panning
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: |
-          test "$(uname -m)" = arm64
-          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print(next(x["udid"] for group in d["devices"].values() for x in group if "iPhone" in x["name"]))')
-          PYTHONPATH=scripts python3 -m khor_lab.terminal_keyboard_probe --simulator "$simulator" "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab" --out "$RUNNER_TEMP/terminal-keyboard"
+          cp apps/gui/scripts/check-history-scroll-ui.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
+          for engine in chromium webkit; do
+            set +e
+            HISTORY_SCROLL_ENGINES="$engine" HISTORY_SCROLL_WIDTHS=390 HISTORY_SCROLL_SCENES=checkpoint HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/red-reading-$engine" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-history-scroll-ui.mjs" > "$RUNNER_TEMP/evidence/red-reading-$engine.log" 2>&1
+            code=$?
+            set -e
+            cat "$RUNNER_TEMP/evidence/red-reading-$engine.log"
+            test "$code" != 0
+            grep -F 'An active reading pan must not traverse the full message text' "$RUNNER_TEMP/evidence/red-reading-$engine.log"
+          done
+      - name: Original diagram work must retain unbounded or departed results
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: |
+          cp apps/gui/scripts/check-mermaid-lifecycle.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
+          set +e
+          MERMAID_LIFECYCLE_OUT="$RUNNER_TEMP/evidence/red-diagrams" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-mermaid-lifecycle.mjs" > "$RUNNER_TEMP/evidence/red-diagrams.log" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/evidence/red-diagrams.log"
+          test "$code" != 0
+          python3 - <<'PY_RED'
+          import json,os,pathlib
+          files=list(pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/red-diagrams').glob('*/results.json'));assert len(files)==1
+          rows=json.loads(files[0].read_text());assert len(rows)==10
+          for case in ['deduplicate','cancel-queued','entry-budget','payload-budget']:
+              assert len([r for r in rows if r['scenario']==case and not r['passed'] and 'AssertionError' in r.get('error','')])==2,case
+          assert all(r['passed'] for r in rows if r['scenario']=='theme-and-scrub')
+          PY_RED
+      - name: Candidate browser presentation and measurement budget
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: |
+          for engine in chromium webkit; do
+            mkdir -p "$RUNNER_TEMP/evidence/green-browser-$engine"
+            BROWSER_YIELD_ENGINE="$engine" KHOR_GATE_TMP="$RUNNER_TEMP/evidence/green-browser-$engine" node scripts/check-browser-yield.mjs
+          done
+      - name: Candidate active scroll cost and existing source-relative reading
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: HISTORY_SCROLL_SCENES=checkpoint,long,paragraph,continuity,touch HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/green-reading" node scripts/check-history-scroll-ui.mjs
+      - name: Candidate diagram ownership and actual Mermaid markup
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        working-directory: apps/gui
+        run: |
+          MERMAID_LIFECYCLE_OUT="$RUNNER_TEMP/evidence/green-diagrams" node scripts/check-mermaid-lifecycle.mjs
+          node scripts/check-md.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: ios-keyboard-native-observation
-          path: |
-            ${{ runner.temp }}/terminal-keyboard/*keyboard*.json
-            ${{ runner.temp }}/terminal-keyboard/terminal-keyboard.png
-            ${{ runner.temp }}/terminal-keyboard/appium.log
-          if-no-files-found: warn
+          name: frontend-resource-proof
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
           retention-days: 7
