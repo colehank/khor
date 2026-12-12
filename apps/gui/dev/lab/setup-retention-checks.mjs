@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
+// SDK menu transitions briefly retain inert rehearsal nodes inside a trigger.
+// Compare the user-facing selection, not duplicated hidden textContent.
+function selectionState(node){
+  const text=selector=>{
+    const clone=node.querySelector(selector).cloneNode(true);
+    clone.querySelectorAll('[inert],[aria-hidden="true"]').forEach(child=>child.remove());
+    return clone.textContent;
+  };
+  return {machine:text('[data-import-machines]'),query:node.querySelector('input').value,picked:text('[data-import-confirm]')};
+}
+
 /** The real discovery view is the gesture destination, not a second mount.
  * Chromium uses native CDP touch input. WebKit's public automation has no
  * touch drag API, so its gesture phases use explicit handler-event input;
@@ -57,7 +68,7 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     });
     evidence.position=await position();assert(evidence.position.top>0,'The retained fixture must have a real nonzero reading position');
     const beforeCalls=calls.length;
-    evidence.before=await header.evaluate(node=>({machine:node.querySelector('[data-import-machines]').textContent,query:node.querySelector('input').value,picked:node.querySelector('[data-import-confirm]').textContent}));
+    evidence.before=await header.evaluate(selectionState);
     await page.keyboard.press('Enter');await page.locator('[data-import-preview]:visible').waitFor();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.locator('[data-import-sidebar]').count(),1,'Import preview must retain exactly one discovery owner, including its gesture destination');
@@ -85,9 +96,10 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     };
     await gesture('start');await page.locator('html[data-swiping]').waitFor();
     evidence.half=await page.evaluate(()=>{
-      const list=document.querySelector('[data-import-sidebar]'),header=document.querySelector('[data-import-header]');
-      return {same:list===window.__retainedImport,visible:getComputedStyle(list).visibility,machine:header.querySelector('[data-import-machines]').textContent,query:header.querySelector('input').value,picked:header.querySelector('[data-import-confirm]').textContent};
+      const list=document.querySelector('[data-import-sidebar]');
+      return {same:list===window.__retainedImport,visible:getComputedStyle(list).visibility};
     });
+    Object.assign(evidence.half,await header.evaluate(selectionState));
     assert.deepEqual(await position(),evidence.position,'The half gesture keeps the same vertical geometry and reading position');
     assert(evidence.half.same&&evidence.half.visible==='visible','The real retained view must be exposed throughout the back gesture');
     assert.deepEqual({machine:evidence.half.machine,query:evidence.half.query,picked:evidence.half.picked},evidence.before,'The revealed view keeps the selected machine, filter and picks');
@@ -97,7 +109,7 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     await gesture('start');await gesture('commit');
     await page.locator('[data-import-header]:visible').waitFor();
     assert(await page.evaluate(()=>document.querySelector('[data-import-sidebar]')===window.__retainedImport),'The committed gesture restores the same mounted owner');
-    assert.deepEqual(await header.evaluate(node=>({machine:node.querySelector('[data-import-machines]').textContent,query:node.querySelector('input').value,picked:node.querySelector('[data-import-confirm]').textContent})),evidence.before);
+    assert.deepEqual(await header.evaluate(selectionState),evidence.before);
     assert.equal(calls.length,beforeCalls,'Returning never starts another discovery mount');
     assert.deepEqual(await position(),evidence.position,'The completed gesture keeps the same reading position and safe-area geometry');
   }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`setup-retention-${engine}-${safeTop}-failure.png`)}).catch(()=>{});}
