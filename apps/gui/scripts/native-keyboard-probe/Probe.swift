@@ -35,6 +35,9 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
     var window: UIWindow?
     private var commandTimer: Timer?
     private var lastCommand = 0
+    private let keyboardLaunch = UUID().uuidString
+    private var keyboardSequence = 0
+    private var keyboardObservers: [NSObjectProtocol] = []
 
     func application(
         _ application: UIApplication,
@@ -78,12 +81,45 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
         // The host can read the sandbox of this disposable simulator app.
         // Keep JavaScript observations independent of Web Inspector discovery.
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // Observe UIKit independently of WebKit and accessibility-tree queries.
+        // XCTest's full WK accessibility snapshot can time out while the
+        // keyboard is already visible; a DOM viewport change is not its proof.
+        recordKeyboard(nil, event: "initial", in: documents)
+        for (name, event) in [(UIResponder.keyboardDidShowNotification, "shown"),
+                              (UIResponder.keyboardDidHideNotification, "hidden"),
+                              (UIResponder.keyboardDidChangeFrameNotification, "frame")] {
+            keyboardObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.recordKeyboard(note, event: event, in: documents)
+            })
+        }
         commandTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self, weak web] _ in
             DispatchQueue.main.async {
                 if let self, let web { self.observe(web, in: documents) }
             }
         }
         return true
+    }
+
+    private func recordKeyboard(_ notification: Notification?, event: String, in directory: URL) {
+        guard let window else { return }
+        if let local = notification?.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !local { return }
+        let screen = notification?.object as? UIScreen ?? window.screen
+        let frame = (notification?.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        let localFrame = window.convert(frame, from: screen.coordinateSpace)
+        let overlap = window.bounds.intersection(localFrame)
+        let visible = event != "initial" && event != "hidden" && !overlap.isNull && overlap.width > 0 && overlap.height > 0
+        if event != "initial" { keyboardSequence += 1 }
+        let value: [String: Any] = ["schema": 1, "launch": keyboardLaunch,
+            "pid": ProcessInfo.processInfo.processIdentifier, "sequence": keyboardSequence,
+            "event": event, "visible": visible,
+            "frame": [localFrame.minX, localFrame.minY, localFrame.width, localFrame.height]]
+        if let data = try? JSONSerialization.data(withJSONObject: value) {
+            try? data.write(to: directory.appendingPathComponent("keyboard-native.json"), options: .atomic)
+        }
+    }
+
+    deinit {
+        for observer in keyboardObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
     private func recordWebFailure(_ web: WKWebView, _ message: String) {

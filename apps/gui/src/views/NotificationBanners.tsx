@@ -17,7 +17,7 @@ export function notificationText(item: NotificationBanner): string {
 }
 const title = (item: NotificationBanner): string => item.members
   ? gui.notification_summary(String(item.members.length)) : item.title;
-function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionRow;onOpen:(item:NotificationBanner)=>boolean;narrow:boolean}) {
+function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionRow;onOpen:(item:NotificationBanner)=>boolean|'pending';narrow:boolean}) {
   const [missing,setMissing]=useState(false),[offset,setOffset]=useState(0),[closing,setClosing]=useState(false),[arrived,setArrived]=useState(false),[dragging,setDragging]=useState(false),[engaged,setEngaged]=useState(false);
   const content=missing?gui.notification_missing:notificationText(item);
   const element=useRef<HTMLDivElement>(null);
@@ -66,7 +66,7 @@ function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionR
     onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();close();}}}
     onAnimationEnd={event=>{if(event.target!==event.currentTarget)return;if(closing)dismissNotification(item.key);else setArrived(true);}}>
     <button type="button" className="flex min-h-touch min-w-0 flex-1 items-center gap-row rounded-xl text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" data-notification-open
-      onClick={()=>{if(closing)return;if(onOpen(item))close();else setMissing(true);}}>
+      onClick={()=>{if(closing)return;const result=onOpen(item);if(result===true)close();else if(result===false)setMissing(true);}}>
       {row&&!item.members?<SessionFace face={row.face} word={row.word} kind={row.kind} category={row.category} size="row"/>:
         <span className="grid size-list-face flex-none place-items-center rounded-full bg-fill text-muted-foreground"><IconSessions className="size-kind-mark"/></span>}
       <span className="flex min-w-0 flex-1 flex-col gap-xxs">
@@ -79,7 +79,7 @@ function Banner({item,row,onOpen,narrow}: {item:NotificationBanner;row?:SessionR
   </GlassSurface>;
 }
 /** App chrome only: no saved list, no focus grab, and no banner while locked. */
-export function NotificationBanners({state,sessions,onOpen,narrow}: {state:NotificationState;sessions:SessionRow[];onOpen:(item:NotificationBanner)=>boolean;narrow:boolean}) {
+export function NotificationBanners({state,sessions,onOpen,narrow}: {state:NotificationState;sessions:SessionRow[];onOpen:(item:NotificationBanner)=>boolean|'pending';narrow:boolean}) {
   const root=useRef<HTMLElement>(null);
   const focused=useWindowFocus();
   useNativeNotifications(root,focused);

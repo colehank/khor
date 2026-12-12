@@ -10,12 +10,13 @@ import {useNarrow} from '@/hooks/use-narrow';
 import {band} from '@/lib/scroll-edge';
 
 /** The main app Sidebar owns categories. This shell owns nested back and
- * unsaved edits for category changes in that same navigation. */
-export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,navigateRef,caption,children}: {
+ * unsaved edits before a category change or an external App navigation. */
+export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,navigateRef,requestRef,caption,children}: {
   page:MorePage;onPage:(page:MorePage)=>void;onExit:()=>void;
   onNavigationChange:(open:boolean)=>void;
   backRef:RefObject<(()=>void)|null>;caption?:ReactNode;children:ReactNode;
   navigateRef:RefObject<((page:MorePage)=>void)|null>;
+  requestRef:RefObject<SettingsLeave|null>;
 }) {
   const [seat,setSeat]=useState<HTMLDivElement|null>(null);
   const [headerVisible,setHeaderVisible]=useState(true);
@@ -24,6 +25,10 @@ export function SettingsShell({page,onPage,onExit,onNavigationChange,backRef,nav
   const guard=useRef<SettingsLeave|undefined>(undefined),exitOwner=useRef(onExit);
   exitOwner.current=onExit;
   const request=useCallback((proceed:()=>void)=>guard.current ? guard.current(proceed) : proceed(),[]);
+  useLayoutEffect(()=>{
+    requestRef.current=request;
+    return()=>{if(requestRef.current===request)requestRef.current=null;};
+  },[requestRef,request]);
   const exit=useCallback(()=>request(()=>{if(narrow)setCategories(true);else exitOwner.current();}),[request,narrow]);
   const register=useCallback((back:()=>void,beforeLeave?:SettingsLeave,showHeader=true)=>{
     setHeaderVisible(showHeader);

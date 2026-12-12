@@ -9,6 +9,12 @@
 
 ## 一、什么必须走 token
 
+`npm run frontend-async-lifecycle` 在真实生产模块和组件、受控 transport／hook 调度边界检查启动存储拒绝、取消后的迟到回执、账户能力失败重试和目录版本乱序；接入 unit，不声称浏览器绘制或原生验收。`npm run scroll-owner-lifecycle` 在真实 Glisse ScrollArea 上计量正文更新不得重复发现未变化的标题所有者，并检查真实标题 resize、逻辑前置内容和替换视口；接入 glisse-ui。均保留结果 JSON。
+
+`npm run deck-contact-lifecycle`（`node scripts/check-deck-contact-lifecycle.mjs`）使用真实 DeckBand／React／门户浮层，在 Chromium、WebKit 的顶部会话身份和底部文件甲板检查控件外结束、两种 touchstart／pointerdown 顺序、所属／无关手指、未知接触消失、捕获取得／释放异常、失焦、离页、Escape、捕获丢失和卸载。主动切换、新建、全部只提交一次，取消和重复结束不产生动作；Chromium另用CDP真实触摸。捕获异常与事件顺序为受控注入，WebKit不冒充物理iPhone。加入 session-navigation-ui 和 test:interaction，证据通过 DECK_CONTACT_OUT 保留。
+
+`LAB_CHECKS=frontend-maturity node dev/lab/check-app.mjs` 复用 `LAB_BUNDLE`／`LAB_REPORT`：完整 App 在 Chromium／WebKit 检查设置外部导航的草稿决定（取消不得产生半次路由或标签写入），以及导入预览始终保留一个发现实例、返回手势中间与取消／完成时的机器、过滤、勾选及 DOM 所有者。触摸事件检查不代替物理 iPhone 手势合成与惯性验收。`npm run atlas` 的 retained 场景另外计量 1／4／12 个真实 WebGL terminal 共享同一 atlas 时的 clear、模型和 refresh 调用量；没有字体而跳过不作通过。
+
 `node scripts/check-menu-release.mjs` 是 `glisse-ui` 的公共菜单手势门：鼠标、触控、键盘、关闭后卸载、异步拒绝、取消、内嵌表单和下一次主动点击。`LAB_CHECKS=menu-activation node dev/lab/check-app.mjs` 在正式 App 复验复制 ID／复制目录路径不打开背后列表行，沿用 `LAB_BUNDLE`／`LAB_REPORT`；iPhone 上的真实长按及兼容事件合成另做真机验收。
 
 `LAB_CHECKS=scroll-edge-ground node dev/lab/check-app.mjs` 检查正式 App 的顶部渐隐截图像素、真实滚动视口与范围，以及全局原生磨砂策略；覆盖深浅主题、宽窄屏和两种浏览器，沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
@@ -1068,3 +1074,6 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - npm run glisse-inventory：静态 JSX 迁移清单，按组件／来源统计调用点；加 `-- --json` 输出完整位置。它不证明运行时覆盖或交互正确。
 - LAB_ORIGIN=<冻结版 Lab> LAB_REPORT=<私有证据目录> npm run legacy-deck-flow：保留迁移早期甲板新建页的历史回归，用对应冻结版本检查嵌套搜索遮挡、IME、字段和甲板几何。现行新建已进入侧栏，此历史检查不作为现行验收；当前交互使用 new-session-sidebar、content-path-combobox 和 glisse-ui 的相应检查。
+
+
+`npm run mermaid-lifecycle`（`node scripts/check-mermaid-lifecycle.mjs`）用生产 MermaidBlock／串行资源所有者，控制库绘制回执，在两引擎检查并发同源合并、离开后排队取消、64项与8MiB UTF-16 payload缓存驱逐、当前结果复用、主题和SVG清理。加入md；原有check-md继续使用真实Mermaid检查关闭围栏、颜色与内容安全，库替身不代替实际布局性能。MERMAID_LIFECYCLE_OUT保存结果。缓存预算包括主题／源码key与SVG文本，不等于DOM／GPU或进程RSS上限；已经开始的库绘制不强行中断。

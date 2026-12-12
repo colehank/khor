@@ -6,6 +6,7 @@ import {checkWorkspaceChrome} from './workspace-chrome-checks.mjs';
 import {checkSessionReadErrors} from './session-read-error-checks.mjs';
 import {checkScrollEdgeGround} from './scroll-edge-ground-checks.mjs';
 import {checkMenuActivation} from './menu-activation-checks.mjs';
+import {checkSetupRetention} from './setup-retention-checks.mjs';
 import {checkResourceFiles} from './resource-checks.mjs';
 import {checkOfficePreviews} from './office-preview-checks.mjs';
 import {checkLongHistory} from './history-checks.mjs';
@@ -678,6 +679,22 @@ try {
     for(const width of [1280,390])for(const theme of ['dark','light'])results.push(await checkSettingsLayout(browser,{port,report,engine:'chromium',width,theme}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
+  } else if (process.env.LAB_CHECKS === 'frontend-maturity') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      for(const safeTop of [0,47])results.push(await checkSetupRetention(browser,{port,report,engine,safeTop}));
+      for(const width of [1280,390])results.push(await checkSettingsLayout(browser,{port,report,engine,width,theme:'dark'}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+  } else if (process.env.LAB_CHECKS === 'frontend-maturity-recheck') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      for(const safeTop of [0,47])results.push(await checkSetupRetention(browser,{port,report,engine,safeTop}));
+      if(engine==='webkit')results.push(await checkSettingsLayout(browser,{port,report,engine,width:1280,theme:'dark'}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
   } else if (process.env.LAB_CHECKS === 'settings-menus') {
     browser=await chromium.launch({headless:true});
     for(const width of [1280,390])results.push(await checkSettingsMenus(browser,{port,report,engine:'chromium',width}));

@@ -698,7 +698,7 @@ export function ChatView({
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
   const historyAnchor = useRef<{ key: string; ticket: number; point: HistoryTextPoint | null } | null>(null);
-  const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string}|null>(null);
+  const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string;positioned?:boolean}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
   /** The agent's own commands, as of the last frame that carried a set. */
@@ -806,16 +806,17 @@ export function ChatView({
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
   const { scroller, column: chatColumn, away, showReturn, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
-  const rememberReading=()=>{
+  const readingCheckpoint=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const rememberReading=(precise=true)=>{
     const element=scroller.current;
-    if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
+    if(!sourceBinding||!element||!element.isConnected||element.clientHeight<=0||!history?.loaded||resumeReading.current)return;
     const key=readingKey(id,sourceBinding);
     if(following.current){readingPlaces.delete(key);return;}
     const top=element.getBoundingClientRect().top;
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.getBoundingClientRect().bottom>top);
     const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node?.dataset.historyKey);
     if(!node||!item)return;
-    const point=captureHistoryTextPoint(node,element,item),source=point?.contribution?.entry;
+    const point=precise?captureHistoryTextPoint(node,element,item):null,source=point?.contribution?.entry;
     const page=history.window.pages.find(page=>page.entries.some(entry=>source?entry.key===source:item.historyEntries.includes(entry.key)));
     if(!page)return;
     const entry=source??item.historyEntries.find(key=>page.entries.some(candidate=>candidate.key===key));
@@ -842,7 +843,16 @@ export function ChatView({
   // window even if the final scroll happened during the read, and capture
   // once before React detaches this session's DOM on a tab switch.
   const rememberReadingNow=useRef(rememberReading);rememberReadingNow.current=rememberReading;
-  useLayoutEffect(()=>()=>rememberReadingNow.current(),[id]);
+  const scheduleReadingCheckpoint=()=>{
+    // The pan keeps its cheap keyed-row checkpoint immediately. Full DOM text
+    // sampling runs once reading settles, or synchronously before detaching.
+    if(readingCheckpoint.current!==null)clearTimeout(readingCheckpoint.current);
+    readingCheckpoint.current=setTimeout(()=>{readingCheckpoint.current=null;rememberReadingNow.current();},120);
+  };
+  useLayoutEffect(()=>()=>{
+    if(readingCheckpoint.current!==null)clearTimeout(readingCheckpoint.current);
+    readingCheckpoint.current=null;rememberReadingNow.current();
+  },[id]);
   const box = useRef<ComposerInputHandle>(null);
   const coarse = useCoarse();
   const narrow = useNarrow();
@@ -1364,9 +1374,13 @@ export function ChatView({
   },[sourceBinding]);
   useLayoutEffect(()=>{
     const pending=resumeReading.current,element=scroller.current;
-    if(!pending||!element||!history?.loaded||history.busy||history.error)return;
+    if(!pending||!element||element.clientHeight<=0||!history?.loaded||history.busy||history.error)return;
     if(capturePositionTicket()!==pending.ticket){resumeReading.current=null;return;}
     const item=paint.past.find(item=>item.historyEntries.includes(pending.saved.entry));
+    if(!pending.positioned&&resumeIndex>=0){
+      pending.positioned=true;
+      acceptRestoredPosition(pending.ticket,()=>virtualRows.virtualizer.scrollToIndex(resumeIndex,{align:"center",behavior:"instant"}));
+    }
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
     // A short wire page can contain only the saved picture or paragraph.
     // Restore enough of the previously visible window to place it at its
@@ -1379,11 +1393,19 @@ export function ChatView({
       pending.requested = cursor;
       if (historyView.current?.newer(() => resumeReading.current === pending && capturePositionTicket() === pending.ticket)) return;
     }
-    if(node&&item)acceptRestoredPosition(pending.ticket,()=>{
+    // History can be ready before the virtualizer attaches and mounts its
+    // first row. Keep this checkpoint until that layout actually exists.
+    if(!node||!item)return;
+    virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===pending.ticket);
+    if(!virtualRows.readingRowReady(node))return;
+    acceptRestoredPosition(pending.ticket,()=>{
+      // The measured paragraph now owns the final offset, replacing any
+      // coarse index alignment still pending in the virtualizer.
+      virtualRows.virtualizer.scrollToOffset(element.scrollTop,{align:"start",behavior:"instant"});
       if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
     });
     resumeReading.current=null;
-  },[paint,history,capturePositionTicket,acceptRestoredPosition]);
+  });
   const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
     cancelScrollSeek();
     resetHistoryPrefetch();
@@ -1825,9 +1847,12 @@ export function ChatView({
   const turnIndex = turnArrival ? timeline.findIndex(row => row.reference
     ? turnItem < 0 && turnUsesRecord(turnArrival.location.entry, row.reference)
     : row.i === (attachments.owner.get(turnItem)??turnItem)) : -1;
+  const resumeEntry=resumeReading.current?.saved.entry;
+  const resumeItem=resumeEntry?items.findIndex(item=>item.historyEntries?.includes(resumeEntry)):-1;
+  const resumeIndex=resumeItem<0?-1:timeline.findIndex(row=>!row.reference&&row.i===(completed.owner.get(resumeItem)??activity.owner.get(resumeItem)??attachments.owner.get(resumeItem)??resumeItem));
   const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
   const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
-    retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
+    retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex >= 0 ? searchIndex : resumeIndex]?.key,
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,
@@ -2123,7 +2148,8 @@ export function ChatView({
           const wasReadingLatest = readingLatest.current;
           onScroll();
           if (!wasReadingLatest && readingLatest.current) historyView.current?.wake();
-          rememberReading();
+          rememberReading(false);
+          scheduleReadingCheckpoint();
         }}
         onKeyDown={event => {
           if (!globalScrollbar || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey

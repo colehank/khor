@@ -97,23 +97,30 @@ export function PiAccountForm({ account, subscription:initialSubscription, home:
     try{
       let found=target.current;
       if(native&&subscription){
-        const id=await importSubscription(subscription.device.id,subscription.provider),view=await khorAgent('read');
+        const id=await importSubscription(subscription.device.id,subscription.provider);controller.signal.throwIfAborted();
+        const view=await khorAgent('read');controller.signal.throwIfAborted();
         found=view.accounts.find(account=>account.id===id);if(!found)throw new Error(gui.agent_auth_failed);remember(found);
       }
       if(wantModel&&(!found?.configured||!credentialReady.current)){
         const result=await piJob(home,{operation:'login',account:found?.id,provider:providerId,name:name.trim()||providerName,baseUrl:custom?base.trim():'',authType:method},controller.signal,(next,id)=>{setState(next);setJob(id);});
-        const view=await khorAgent('read');found=result.accountInfo??view.accounts.find(account=>account.id===result.account);
+        controller.signal.throwIfAborted();
+        // A confirmed login receipt survives a later board read or capability
+        // failure, so retry keeps this account instead of starting another login.
+        if(result.accountInfo)found=result.accountInfo;
+        else{const view=await khorAgent('read');controller.signal.throwIfAborted();found=view.accounts.find(account=>account.id===result.account);}
         if(!found)throw new Error(gui.agent_auth_failed);remember(found);setState(null);
       }
+      controller.signal.throwIfAborted();
       if(wantUsage&&!native){
         const result=await managePi(home,{operation:'usage_configure',...(found?{account:found.id}:{provider:providerId}),name:name.trim()||found?.name||providerName,
           base_url:base.trim()||null,...(reuse?{reuse:true}:{key:queryKey.trim()})});
+        controller.signal.throwIfAborted();
         if(!result.accountInfo)throw new Error(gui.agent_auth_failed);found=result.accountInfo;remember(found);setQueryKey('');
       }
       if(!found)throw new Error(gui.agent_auth_failed);
-      if(native&&name.trim()&&name.trim()!==found.name){await renameAccount(found.id,name.trim());found={...found,name:name.trim()};}
+      if(native&&name.trim()&&name.trim()!==found.name){await renameAccount(found.id,name.trim());controller.signal.throwIfAborted();found={...found,name:name.trim()};}
       if(!alive.current)return;
-      if(submission||native&&!wantModel){const view=await khorAgent('read');if(alive.current)onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==found.id),found]},found.id);}
+      if(submission||native&&!wantModel){const view=await khorAgent('read');controller.signal.throwIfAborted();if(alive.current)onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==found.id),found]},found.id);}
       else connected(found);
     }catch(reason){if(alive.current&&!controller.signal.aborted){setError(said(reason));onFailure?.(said(reason));setState(null);}}
     finally{submitting.current=false;if(alive.current){setBusy(false);setState(null);}}
@@ -129,13 +136,17 @@ export function PiAccountForm({ account, subscription:initialSubscription, home:
     catch(reason){setError(said(reason));}finally{setResponding(false);}
   };
   const finish=async()=>{
-    if(!ready||(!allowUsage&&!model.trim())||busy||usageBusy)return;setBusy(true);setState(null);setError(null);
+    if(!ready||(!allowUsage&&!model.trim())||busy||usageBusy||submitting.current)return;
+    const controller=new AbortController();operation.current=controller;submitting.current=true;setBusy(true);setState(null);setError(null);
     try{
       let saved=ready;
-      if(ready.configured&&model.trim()){const result=await managePi(ready.home,{operation:'default',account:ready.id,model:model.trim()});saved=result.accountInfo??{...ready,default_model:model.trim()};}
-      if(allowUsage&&name.trim()&&name.trim()!==ready.name){const result=await managePi(ready.home,{operation:'usage_configure',account:ready.id,name:name.trim()});saved=result.accountInfo??{...saved,name:name.trim()};}
-      const view=await khorAgent('read');onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==saved.id),saved]},ready.id);
-    }catch(reason){setError(said(reason));}finally{setBusy(false);}
+      if(ready.configured&&model.trim()){const result=await managePi(ready.home,{operation:'default',account:ready.id,model:model.trim()});controller.signal.throwIfAborted();saved=result.accountInfo??{...ready,default_model:model.trim()};remember(saved);setReady(saved);}
+      controller.signal.throwIfAborted();
+      if(allowUsage&&name.trim()&&name.trim()!==saved.name){const result=await managePi(ready.home,{operation:'usage_configure',account:ready.id,name:name.trim()});controller.signal.throwIfAborted();saved=result.accountInfo??{...saved,name:name.trim()};remember(saved);setReady(saved);}
+      controller.signal.throwIfAborted();
+      const view=await khorAgent('read');controller.signal.throwIfAborted();if(alive.current)onDone({...view,accounts:[...view.accounts.filter(account=>account.id!==saved.id),saved]},saved.id);
+    }catch(reason){if(alive.current&&!controller.signal.aborted)setError(said(reason));}
+    finally{submitting.current=false;if(alive.current)setBusy(false);}
   };
   const authField=<div className="space-y-in"><span className="text-callout text-muted-foreground">{gui.add_auth}</span><PopupButton look="field" label={gui.add_auth} value={ready?.auth_type??method} disabled={busy||!!ready} mark={{'data-account-auth':true}}
     onPick={value=>{setMethod(value);credentialReady.current=false;setError(null);}} choices={methods.map(item=>({value:item.id,label:item.label,mark:{'data-account-method':item.id}}))}/></div>;

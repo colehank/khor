@@ -93,6 +93,20 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     followOnAppend: follow ?? false,
     scrollEndThreshold: follow === false ? -1 : 1,
   });
+  /** A checkpoint needs both the measured row and its settled scroll origin.
+   * A short estimated list is bottom-aligned by the chat column; measuring a
+   * tall first row moves that origin. Restoring before that shift loses it. */
+  const readingRowReady = (content: HTMLElement) => {
+    const row=content.closest<HTMLElement>('[data-index]'), list=body.current, scroll=geometry.element;
+    if(!row||row.parentElement!==list||!list||!scroll)return false;
+    const item=virtualizer.getVirtualItems().find(item=>item.index===Number(row.dataset.index));
+    if(!item||!virtualizer.itemSizeCache.has(item.key))return false;
+    const bounds=list.getBoundingClientRect(), view=scroll.getBoundingClientRect();
+    return Math.abs((virtualizer.scrollOffset??0)-scroll.scrollTop)<=1
+      && Math.abs(row.getBoundingClientRect().height-item.size)<=1
+      && Math.abs(bounds.height-virtualizer.getTotalSize())<=1
+      && Math.round(bounds.top-view.top+scroll.scrollTop-scroll.clientTop)===virtualizer.options.scrollMargin;
+  };
   useLayoutEffect(() => {
     if (!positioned) return;
     // A prepended ACP page can extend an already measured paragraph above
@@ -124,7 +138,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow,
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow, readingRowReady,
     indexOfItem: (index: number) => index };
 }
 

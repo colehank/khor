@@ -415,18 +415,40 @@ export function BrowserPane({
   // written next month is accounted for the day it exists.
   useEffect(() => {
     let frame = 0;
+    let overlays = new Set(document.querySelectorAll(OVERLAYS));
+    const affected = (node: Node | null): boolean => {
+      const target = node instanceof Element ? node : node?.parentElement;
+      const element = host.current;
+      if (!target || !element) return false;
+      if (target.contains(element) || target.closest(OVERLAYS)) return true;
+      // Keep removed roles/ancestors observable until presentation has been
+      // recomputed. New overlays are discovered only in newly inserted trees.
+      return [...overlays].some(overlay => target.contains(overlay) || overlay.contains(target));
+    };
+    const insertedOverlay = (node: Node) => node instanceof Element && (node.matches(OVERLAYS) || !!node.querySelector(OVERLAYS));
     const track = () => {
       place();
+      overlays = new Set(document.querySelectorAll(OVERLAYS));
       if (document.querySelector(OVERLAYS) && document.getAnimations().some(a => a.playState === "running" && a.effect instanceof KeyframeEffect && a.effect.target instanceof Element && a.effect.target.closest(OVERLAYS))) frame = requestAnimationFrame(track);
       else frame = 0;
     };
-    const changed = () => { place(); if (!frame) frame = requestAnimationFrame(track); };
+    const changed = (change: MutationRecord[] | Event) => {
+      const relevant = Array.isArray(change)
+        ? change.some(record => affected(record.target) || [...record.addedNodes, ...record.removedNodes].some(insertedOverlay))
+        : affected(change.target instanceof Node ? change.target : null);
+      if (!relevant) return;
+      // Relevant overlays still yield immediately, before the next frame.
+      // Text/class updates in unrelated retained panes require no geometry.
+      place(); overlays = new Set(document.querySelectorAll(OVERLAYS));
+      if (!frame) frame = requestAnimationFrame(track);
+    };
     const watch = new MutationObserver(changed);
     // Retained panes may be hidden without unmounting, and a popper can
     // move into the body after insertion. Re-evaluate those visibility
     // and geometry changes; unchanged frames still issue no native move.
     watch.observe(document.body, {childList:true, subtree:true, attributes:true,
-      attributeFilter:['hidden','inert','aria-hidden','aria-modal','data-state','style','class']});
+      attributeFilter:['hidden','inert','aria-hidden','aria-modal','role','data-state','style','class',
+        'data-notification-yield','data-deck-selector','data-radix-popper-content-wrapper','data-omni-menu','data-scrim','data-slot']});
     // **An overlay that rises into place is measured again when it has
     // risen** (UX-28, the owner's phone: the native page covered every
     // sheet). The phone's sheets slide up from under the screen's foot,

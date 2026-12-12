@@ -119,7 +119,7 @@ export function UpdateSettings() {
     <MoreSection name="app-update">
       <MoreFact name="update-current-version" label={gui.update_current_version}>{status.current}</MoreFact>
       <ActionRow name="update-check" label={checking ? gui.update_checking : stateLabel(status, checkedHere)} value={status.available ?? undefined}
-        hint={blocked || undefined} actionLabel={retry ? gui.region_retry : ready ? (status.restart_required ? gui.update_restart : gui.update_apply_selected) : download ? gui.update_download : gui.update_check} busy={working} onPress={() => { const work = retry ? retryWork : ready ? installAppUpdate : download ? downloadAppUpdate : checkAppUpdate; run(work, work === checkAppUpdate); }} />
+        hint={(ready && blocked && status.failure) || blocked || undefined} actionLabel={retry ? gui.region_retry : ready ? (status.restart_required ? gui.update_restart : gui.update_apply_selected) : download ? gui.update_download : gui.update_check} busy={working} onPress={() => { const work = retry ? retryWork : ready ? installAppUpdate : download ? downloadAppUpdate : checkAppUpdate; run(work, work === checkAppUpdate); }} />
       {status.phase === "failed" && status.failure && <FailureDetails message={status.failure} />}
       {operationFailure}
       <PopupRow name="update-channel" label={gui.update_channel} value={status.preferences.channel}

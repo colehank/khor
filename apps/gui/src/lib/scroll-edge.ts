@@ -267,6 +267,11 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   };
   const find = () => {
     measure();
+    // A whole retained page can be parked while its viewport stays connected.
+    // Keep that page's own overlap/depth: visibility:hidden is not a new
+    // scroll owner. A hidden child under a visible shared head still goes
+    // through topScroller, and a removed viewport still releases below.
+    if(b.scroller?.isConnected&&getComputedStyle(parent).visibility==='hidden')return;
     let found = locate();
     if (found && owner.has(found) && owner.get(found) !== b) found = null;
     if (found !== b.scroller) {
@@ -301,6 +306,16 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   // business and are skipped (xterm rewrites its rows all the time).
   const tree = new MutationObserver((records) => {
     if (records.every((r) => r.target instanceof Element && r.target.closest(TERMINAL))) return;
+    // An SDK viewport already owns its content. Text/row updates within it
+    // cannot replace its ancestors or change which viewport the head owns.
+    // Avoid rediscovering that tree and synchronously measuring the header
+    // on every streamed word. Replacement outside the viewport still finds
+    // its new owner before paint; ResizeObserver owns header size changes.
+    const scroller=b.scroller;
+    if(scroller?.hasAttribute('data-glisse-scroll-edges')&&records.every(record=>scroller.contains(record.target))){
+      if(records.some(record=>record.type==='attributes'&&record.target===scroller))b.sync();
+      return;
+    }
     find();
   });
   tree.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-scroll-before'] });

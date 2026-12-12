@@ -16,7 +16,7 @@ const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latenc
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint','checkpoint-records'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory).flatMap(name=>{const file=join(directory,name);return statSync(file).isDirectory()?files(file):[file];});
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -27,10 +27,10 @@ import React,{useState} from 'react';import {createRoot} from 'react-dom/client'
 import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
 import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
-function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
+function Probe(){const [height,resize]=useState('100vh'),[shown,mount]=useState(true);window.__resize=resize;window.__mountChat=mount;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
 {['touch','touch-groups','touch-progress','touch-gap','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
-<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>
+<>{shown&&<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>}</>
 </main></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);
@@ -38,6 +38,7 @@ function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
  const query=new URLSearchParams(location.search);
  if(query.get('scene')==='dense')wire.count=8192;
+ if(query.get('scene')?.startsWith('checkpoint'))wire.count=64;
  if(query.has('source-count'))wire.count=Number(query.get('source-count'));
  if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
@@ -83,6 +84,12 @@ function transport(){
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
   }));
+  if(args.binding.startsWith('checkpoint')){
+   for(const [offset,entry] of entries.entries()){
+    entry.starts_message=args.binding==='checkpoint-records'||offset===0;
+    entry.frame.update.update.content.text=Array.from({length:args.binding==='checkpoint-records'?6:40},(_,line)=>'Message '+(start+offset)+' paragraph '+line+' — 这是一段用于验证长消息阅读位置的正文。\n\n').join('');
+   }
+  }
   if(args.binding==='media'){
    const canvas=document.createElement('canvas');canvas.width=800;canvas.height=120;
    const paint=canvas.getContext('2d');paint.fillStyle='green';paint.fillRect(0,0,800,120);
@@ -244,6 +251,35 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
+    if(scene.startsWith('checkpoint')){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
+     const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
+     await page.waitForFunction(last=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 63 paragraph '+last),scene==='checkpoint-records'?5:39);
+     // This fully loaded message isolates scroll checkpoints from the separate
+     // before-commit checkpoint. Remount IO remains free to restore its cursor.
+     const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await frame(page);
+     const proof=await page.evaluate(async()=>{
+      const port=document.querySelector('[data-chat-scroll]'),walk=document.createTreeWalker.bind(document);let walks=0,scrollWalks=0,inScroll=false;const durations=[],walkSites={};
+      document.createTreeWalker=(root,...args)=>{if(root instanceof Element&&root.closest('[data-history-key]')){walks++;if(inScroll)scrollWalks++;const site=String(new Error().stack).split('\n').slice(1,7).join('\n');walkSites[site]=(walkSites[site]??0)+1}return walk(root,...args)};
+      const measured=event=>{if(event.target!==port)return;const began=performance.now();inScroll=true;setTimeout(()=>{durations.push(performance.now()-began);inScroll=false},0)};document.addEventListener('scroll',measured,true);
+      const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      for(let i=0;i<24;i++){port.scrollTop+=i%2?3:-3;await frame();}
+      const burstWalks=walks;await new Promise(r=>setTimeout(r,180));await frame();
+      const settledWalks=walks-burstWalks;delete document.createTreeWalker;document.removeEventListener('scroll',measured,true);
+      durations.sort((a,b)=>a-b);return{updates:24,burstWalks,settledWalks,scrollWalks,walkSites,events:durations.length,scrollTaskMsP95:durations[Math.floor(durations.length*.95)]??0};
+     });
+     writeFileSync(join(evidence,name+'-checkpoint.json'),JSON.stringify(proof,null,2));
+     assert(proof.events>=12,'The proof needs real scroll events');
+     assert.equal(proof.scrollWalks,0,'An active reading pan must not traverse the full message text synchronously');
+     assert(proof.burstWalks+proof.settledWalks>0&&proof.settledWalks<=8,'Quiet reading keeps a precise text checkpoint without repeated idle work');
+     const before=await page.evaluate(point);await page.evaluate(before=>{
+      window.__checkpointBefore=before;window.__checkpointWrites=[];
+      const native=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+      Object.defineProperty(Element.prototype,'scrollTop',{...native,set(value){native.set.call(this,value);if(this.matches('[data-chat-scroll]'))window.__checkpointWrites.push({value,actual:native.get.call(this),stack:String(new Error().stack)})}});
+     },before);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
+     await view.locator('[data-history-key]').first().waitFor();await until(async()=>{try{return Math.abs((await page.evaluate(point,before)).top-before.top)<=2}catch{return false}},'A remounted reader restores its precise settled paragraph');
+     assert.deepEqual(errors,[]);results.push(name+' keeps text traversal out of scroll tasks and restores within2px');continue;
+    }
     if(scene.startsWith('touch')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
@@ -689,11 +725,14 @@ try{
       return !!el.querySelector('[data-history-key="'+key+'"]');
      },boundary.key),'The held boundary is mounted for the anchor measurement');
      await frame(page);
-     await page.evaluate(key=>{
-      const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
-      view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
-     },boundary.key);
-     await settleWheel(scroll);
+     await until(async()=>{
+      await page.evaluate(key=>{
+       const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
+       view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
+      },boundary.key);
+      await frame(page);await settleWheel(scroll);
+      return scroll.evaluate((view,key)=>Math.abs(view.querySelector('[data-history-key="'+key+'"]')?.getBoundingClientRect().top-view.getBoundingClientRect().top-2)<=1,boundary.key);
+     },'The held fixture finishes positioning its boundary before IO release');
     }
     const before=await page.evaluate(point);
     if(scene==='long')assert.equal(before.key,boundary.key,'The retained boundary message is visible');
@@ -740,7 +779,7 @@ try{
     assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__scrollWire.unknown),[]);
     results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
     await page.screenshot({path:join(evidence,name+'.png')});
-   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
+   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({checkpointBefore:window.__checkpointBefore,checkpointWrites:window.__checkpointWrites,calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
    finally{
     await context.close();
     console.log('HISTORY_CASE_END',JSON.stringify({name,at:Date.now()}));

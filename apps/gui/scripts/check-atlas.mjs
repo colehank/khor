@@ -3,7 +3,7 @@
 //
 // xterm's WebGL addon shares one glyph atlas among every terminal on a page
 // with the same font settings. `src/lib/term-atlas.ts` keeps it honest; this
-// gate holds that in a real browser with WebGL, on real xterm, in four
+// gate holds that in a real browser with WebGL, on real xterm, in five
 // parts:
 //
 //   1. **The harness can see the fault.** Without the module, a clear of
@@ -18,20 +18,34 @@
 //      WebGL comes back when the page is shown again and draws the same
 //      cells as before the loss, and a second loss soon after keeps the
 //      DOM renderer.
+//   5. **Retained tabs**: 1, 4 and 12 real WebGL terminals share one atlas.
+//      A font/recovery clear visits that atlas once, with linear model and
+//      refresh work. A failed representative leaves a sibling able to clear.
 //
-// Needs Chrome (playwright-core's `chrome` channel) and a CJK font file;
-// on a machine without one it says so and stops.
+// Needs Chrome (playwright-core's `chrome` channel) and a single-face CJK TTF.
+// ATLAS_FONT can select one explicitly. Ubuntu's fonts-arphic-bkai00mp package
+// installs the Linux default below (https://packages.ubuntu.com/noble/fonts-arphic-bkai00mp).
+// Missing/invalid fixtures fail the probe rather than silently skipping it.
 import { chromium } from "playwright-core";
 import { build } from "esbuild";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const gui = fileURLToPath(new URL("..", import.meta.url));
-const FONT = ["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/usr/share/fonts/truetype/arphic/uming.ttc"].find(existsSync);
-if (!FONT) {
-  console.log("atlas gate: no CJK font file on this machine, nothing to load late");
-  process.exit(0);
+const FONT = process.env.ATLAS_FONT ?? [
+  "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+  "/usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf",
+].find(existsSync);
+if (!FONT || !existsSync(FONT)) {
+  console.error(`atlas gate: probe dead: ${FONT ? `font fixture does not exist: ${FONT}` : "no CJK TTF fixture; install fonts-arphic-bkai00mp or set ATLAS_FONT"}`);
+  process.exit(1);
 }
+const fontBytes = readFileSync(FONT);
+// A .ttf URL/MIME cannot make a TrueType collection (ttcf) a single face.
+// Accept the standard sfnt and Apple's TrueType signatures, not TTC or CFF.
+if (fontBytes.length < 4 || ![0x00010000, 0x74727565].includes(fontBytes.readUInt32BE(0)))
+  throw new Error(`atlas gate: probe dead: ATLAS_FONT must be a single-face TrueType font: ${FONT}`);
+console.log(`atlas gate: CJK TrueType fixture ${FONT} (${fontBytes.length} bytes)`);
 let bad = 0;
 const fail = (m) => {
   bad++;
@@ -57,17 +71,17 @@ const bundle = await build({
 const css = readFileSync(`${gui}/node_modules/@xterm/xterm/css/xterm.css`, "utf8");
 
 const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-const page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1 });
+let page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1 });
 page.on("pageerror", (e) => fail(`page error: ${e.message}`));
 await page.route("**/late.ttf", async (route) => {
   await new Promise((r) => setTimeout(r, 1500));
-  await route.fulfill({ body: readFileSync(FONT), contentType: "font/ttf" });
+  await route.fulfill({ body: fontBytes, contentType: "font/ttf" });
 });
 await page.route("http://atlas.test/", (route) =>
   route.fulfill({
     contentType: "text/html",
     body: `<!doctype html><meta charset=utf-8><style>${css} body{margin:0;background:#000} .t{width:860px;height:120px;margin:4px}</style>
-      <style>@font-face{font-family:LateFace;src:url(/late.ttf);font-display:block;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}</style>
+      <style>@font-face{font-family:LateFace;src:url(/late.ttf) format("truetype");font-display:block;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}</style>
       <div id=a class=t></div><div id=b class=t></div><div id=c class=t></div><div id=d class=t></div>`,
   }),
 );
@@ -139,7 +153,10 @@ if (!same(g0, await shot("#a"))) fail("clearAtlases() left a terminal drawing so
 
 // 3. A late font: drawn while loading, then the face arrives.
 await make("#c", "LateFace, monospace", true);
-await page.evaluate(() => document.fonts.load("16px LateFace", "整"));
+const loadedFaces = await page.evaluate(async () => (await document.fonts.load("16px LateFace", "整"))
+  .map(face => ({ family: face.family, status: face.status })));
+if (loadedFaces.length !== 1 || loadedFaces[0].status !== "loaded")
+  throw new Error(`atlas gate: probe dead: the CJK fixture did not load as LateFace: ${JSON.stringify(loadedFaces)}`);
 await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
 const lateFont = await shot("#c");
 // A fresh render: every atlas emptied by hand, so each glyph is drawn
@@ -176,6 +193,110 @@ if ((await onGl()) || fell.length !== 1) fail(`a second loss soon after did not 
 const domRows = await page.evaluate(() => window.terms["#a"].term.element.querySelector(".xterm-rows")?.textContent ?? "");
 if (!domRows.includes("整体界面")) fail("on the DOM renderer after the second loss, the rows do not hold the text");
 
+// 5. Count actual addon/renderer work, including the invisible retained tabs.
+// Spies delegate to the installed xterm methods; no replacement renderer or
+// atlas model can make a missing/non-sharing WebGL probe pass.
+for (const sel of ["#a", "#b", "#c"]) await done(sel);
+const measureClear = (failFirst = false) => page.evaluate((failFirst) => {
+  const entries = window.atlasLifecycle.entries;
+  const atlases = [...new Set(entries.map(entry => entry.addon?._renderer?._charAtlas))];
+  if (atlases.some(atlas => !atlas || typeof atlas.clearTexture !== "function")
+    || entries.some(entry => typeof entry.addon._renderer._clearModel !== "function"))
+    return { probeError: "real WebGL renderer/atlas counters are unavailable" };
+  let clears = 0, attempts = 0, failed = 0;
+  const models = entries.map(() => 0), refreshes = entries.map(() => 0), restore = [];
+  const spy = (target, name, count) => {
+    const own = Object.getOwnPropertyDescriptor(target, name), original = target[name];
+    target[name] = function (...args) { count(); return original.apply(this, args); };
+    restore.push(() => { if (own) Object.defineProperty(target, name, own); else delete target[name]; });
+  };
+  try {
+    for (const atlas of atlases) spy(atlas, "clearTexture", () => { clears++; });
+    entries.forEach((entry, index) => {
+      spy(entry.addon, "clearTextureAtlas", () => {
+        attempts++;
+        if (failFirst && index === 0) { failed++; throw new Error("probe: context is going away"); }
+      });
+      spy(entry.addon._renderer, "_clearModel", () => { models[index]++; });
+      spy(entry.term, "refresh", () => { refreshes[index]++; });
+    });
+    const started = performance.now();
+    window.lab.atlas.clearAtlases();
+    return { uniqueAtlases: atlases.length, clears, attempts, failed, models, refreshes, elapsedMs: performance.now() - started };
+  } finally {
+    for (const undo of restore.reverse()) undo();
+  }
+}, failFirst);
+let singleCost;
+for (const count of [1, 4, 12]) {
+  // Closing the previous document retires its GPU contexts independently of
+  // garbage collection, so the 12-tab probe cannot inherit the earlier ones.
+  await page.close();
+  page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1 });
+  page.on("pageerror", error => fail(`page error: ${error.message}`));
+  await page.setContent(`<style>${css} body{margin:0;background:#000}.t{width:860px;height:120px;margin:4px}</style>`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(async ({ count, text }) => {
+    const { Terminal, WebglAddon, atlas } = window.lab;
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0;background:#000";
+    document.body.append(host);
+    const entries = [];
+    window.atlasLifecycle = { host, entries };
+    window.terms = {};
+    for (let index = 0; index < count; index++) {
+      const mount = document.createElement("div");
+      mount.id = `atlas-retained-${index}`; mount.className = "t";
+      mount.style.cssText = "position:absolute;left:0;top:0";
+      host.append(mount);
+      const term = new Terminal({ fontFamily: "monospace", fontSize: 16, cols: 60, rows: 5, allowProposedApi: true });
+      term.open(mount);
+      const entry = { term, addon: null, release: null };
+      // Capture the addon that the production owner creates, rather than
+      // passing the owner a stand-in for xterm's sharing implementation.
+      const load = term.loadAddon;
+      term.loadAddon = function (addon) {
+        if (addon instanceof WebglAddon) entry.addon = addon;
+        return load.call(this, addon);
+      };
+      entry.release = atlas.keepWebgl(term);
+      term.loadAddon = load;
+      entries.push(entry);
+      window.terms[`#${mount.id}`] = entry;
+      if (!entry.addon || !atlas.onWebgl(term)) throw new Error(`probe dead: retained terminal ${index} has no WebGL addon`);
+      await new Promise(resolve => term.write(`${text}\r\n${text}\r\nabc 123\r\n`, resolve));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (index > 0) mount.style.visibility = "hidden";
+    }
+    // Retire font-ready frames before measuring a synchronous clear boundary.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, { count, text: CJK });
+  try {
+    const pixels = await shot("#atlas-retained-0");
+    for (const failFirst of count === 4 ? [false, true] : [false]) {
+      const measured = await measureClear(failFirst);
+      console.log(`atlas lifecycle: ${JSON.stringify({ terminals: count, failFirst, ...measured })}`);
+      if (measured.probeError) { fail(`probe dead: ${measured.probeError}`); continue; }
+      if (measured.uniqueAtlases !== 1) fail(`probe dead: ${count} matching terminals did not share exactly one atlas`);
+      if (count === 1) singleCost = { models: Math.max(...measured.models), refreshes: Math.max(...measured.refreshes) };
+      if (!singleCost) { fail("probe dead: single-terminal cost is unavailable"); continue; }
+      if (measured.clears !== measured.uniqueAtlases) fail(`${count} retained terminals cleared ${measured.clears} times for ${measured.uniqueAtlases} shared atlas(es)`);
+      if (measured.attempts !== measured.uniqueAtlases + Number(failFirst) || measured.failed !== Number(failFirst))
+        fail(`${count} retained terminals did not use one successful representative per atlas after ${Number(failFirst)} failure(s)`);
+      if (measured.models.some(value => value < 1 || value > singleCost.models)
+        || measured.refreshes.some(value => value < 1 || value > singleCost.refreshes))
+        fail(`${count} retained terminals exceeded per-renderer clear/refresh cost: ${JSON.stringify(measured)}`);
+      await poke("#atlas-retained-0");
+      if (!same(pixels, await shot("#atlas-retained-0"))) fail(`${count} retained terminals changed the visible terminal's CJK pixels after clear`);
+    }
+  } finally {
+    await page.evaluate(() => {
+      for (const entry of window.atlasLifecycle.entries) { entry.release(); entry.term.dispose(); }
+      window.atlasLifecycle.host.remove(); delete window.atlasLifecycle; delete window.terms;
+    });
+  }
+}
+
 await browser.close();
 if (bad) process.exit(1);
-console.log("atlas gate: a sibling's clear, a late face and lost contexts all leave each CJK cell as a fresh render draws it");
+console.log("atlas gate: shared clears stay linear; sibling clears, late fonts and lost contexts preserve each CJK cell");

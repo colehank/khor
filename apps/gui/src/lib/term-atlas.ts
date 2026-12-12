@@ -95,9 +95,16 @@ function rebindAll() {
     before any redraw. */
 export function clearAtlases() {
   const live = [...held];
+  const cleared = new Set<Atlas>();
   for (const h of live) {
+    const atlas = rendererOf(h.addon)?._charAtlas;
+    if (atlas && cleared.has(atlas)) continue;
     try {
       h.addon.clearTextureAtlas();
+      // A shared clear already invalidates every renderer using that atlas.
+      // Count success only: a context going away must leave a sibling able
+      // to clear it. Unknown addon internals retain the public-API fallback.
+      if (atlas) cleared.add(atlas);
     } catch {
       /* a context going away; its pane falls back on its own */
     }

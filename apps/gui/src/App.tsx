@@ -8,7 +8,7 @@ import {SessionLinkScope} from "@/views/SessionLinkScope";
 import {SessionContentColumn} from "@/views/SessionContentColumn";
 import {SessionContentSeat,useSessionContentDock} from "@/hooks/use-session-content-dock";
 import { NotificationBanners } from "@/views/NotificationBanners";
-import { clearNotifications, receiveNotifications, sessionNotificationsEnabled, useNotifications } from "@/lib/notifications";
+import { clearNotifications, dismissNotification, receiveNotifications, sessionNotificationsEnabled, useNotifications } from "@/lib/notifications";
 import { notificationPresence, type NotificationBanner, type NotificationPresence } from "@/lib/notification-banners";
 import {SessionHeader} from '@/components/SessionHeader';
 import {syncSessionDrafts} from '@/hooks/use-session-draft';
@@ -66,6 +66,7 @@ import { CloseDraftDialog } from "@/components/CloseDraftDialog";
 import { DirPicker } from "@/components/DirPicker";
 import { FloatNav, type NavSeat } from "@/components/FloatNav";
 import {SettingsShell} from "@/views/more/SettingsShell";
+import type {SettingsLeave} from "@/views/more/settings-chrome";
 import {MoreNavigation} from '@/views/more/MoreNavigation';
 import {isMorePage,lastMorePage,rememberMorePage} from "@/lib/more-navigation";
 import { LandingStrip } from "@/components/LandingStrip";
@@ -805,16 +806,22 @@ export default function App() {
   },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
+  const settingsRequest=useRef<SettingsLeave|null>(null);
+  // The current editor approves a whole navigation transaction. A guarded
+  // setter alone would still change selections/tabs behind a cancelled exit.
+  const requestNavigation=useCallback((proceed:()=>void)=>{
+    if(settingsRequest.current)settingsRequest.current(proceed);else proceed();
+  },[]);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
   // exists (`sessionTabs` is declared far above, `setMorePage` right here).
   // The listener's effect was registered before this assignment on purpose:
   // it fires only on a press, never during a render.
-  openSessionRef.current = (id: string) => {
+  openSessionRef.current = (id: string) => requestNavigation(() => {
     setMorePage(null);
     setLanding("sessions");
     sessionTabs.open(id);
     setScreen("detail");
-  };
+  });
   useEffect(() => {
     rememberPlace({ landing, more: morePage, screen, device: selectedDevice, ws: openWs });
     if (isSettingsPage(morePage)) rememberSettingsPage(morePage);
@@ -1028,30 +1035,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionTabs.open, readSession]);
 
-  const openChildSession = useCallback((parent: SessionRow, child: DelegatedChild) => {
+  const openChildSession = useCallback((parent: SessionRow, child: DelegatedChild) => requestNavigation(() => {
     const id = delegatedSessionId(parent, child);
     rememberDelegatedSession(id, child);
     sessionTabs.open(parent.id);
     sessionTabs.open(id);
     setMorePage(null); setSwitchingTabs(false); setLanding("sessions"); setScreen("detail");
-  }, [sessionTabs.open]);
+  }), [sessionTabs.open,requestNavigation]);
 
 
-  const openNotification = (item: NotificationBanner): boolean => {
-    if (item.members) {
-      setMorePage(null);
-      setSwitchingTabs(false);
-      setLanding("sessions");
-      setScreen("list");
-      return true;
-    }
-    const row = rawRows.find((r) => r.id === item.session && r.execution_home === item.home);
-    if (!row) return false;
-    setMorePage(null);
-    setSwitchingTabs(false);
-    setLanding("sessions");
-    onSelect(row);
-    return true;
+  const openNotification = (item: NotificationBanner): boolean|'pending' => {
+    const row = rawRows.find(r => r.id === item.session && r.execution_home === item.home);
+    if (!item.members && !row) return false;
+    let synchronous=true,opened=false;
+    requestNavigation(()=>{
+      setMorePage(null);setSwitchingTabs(false);setLanding("sessions");
+      if(item.members)setScreen("list");else onSelect(row!);
+      opened=true;
+      // A deferred approval closes the banner only when it actually opens.
+      // Cancelling the editor's guard leaves both the draft and banner alone.
+      if(!synchronous)dismissNotification(item.key);
+    });
+    synchronous=false;
+    return opened?true:'pending';
   };
   const notificationsPresence = useRef<NotificationPresence>({ waiting: true, snapshot: null });
   useEffect(() => {
@@ -1485,7 +1491,7 @@ export default function App() {
   useEffect(() => {
     if (morePage === null && !switchingTabs) seatScreen.current[landing] = screen;
   }, [landing, screen, morePage, switchingTabs]);
-  const goLanding = (key: Landing) => {
+  const goLanding = (key: Landing) => requestNavigation(() => {
     // The seat that is showing, pressed again: its root, then its top.
     if (narrow && morePage === null && key === landing) {
       setSwitchingTabs(false);
@@ -1512,7 +1518,7 @@ export default function App() {
       // Choosing a landing brings a list put away back, at the width it had.
       listPane.expand();
     });
-  };
+  });
   const me = devices.find((d) => d.me) ?? null;
   /** The wide face's list put away by pressing the open landing again. */
   const folded = !narrow && listPane.collapsed;
@@ -1525,11 +1531,15 @@ export default function App() {
   const enterSettings = (request: SettingsRequest = {}) => {
     const pane = request.pane;
     const explicit = isSettingsPage(pane);
-    setMorePage(explicit ? pane === "terminal" ? "session" : pane : lastSettingsPage());
-    setSettingsAnchor(pane === "terminal" ? "terminal" : null);
-    setSwitchingTabs(false);
-    setScreen("detail");
-    listPane.expand();
+    const next=explicit ? pane === "terminal" ? "session" : pane : lastSettingsPage();
+    if(settingsOpen&&next===morePage&&pane!=="terminal"){
+      settingsNavigate.current?.(next);return;
+    }
+    requestNavigation(()=>{
+      setMorePage(next);
+      setSettingsAnchor(pane === "terminal" ? "terminal" : null);
+      setSwitchingTabs(false);setScreen("detail");listPane.expand();
+    });
   };
   useEffect(()=>{
     if (settingsAnchor !== "terminal" || morePage !== "session" || narrow && screen !== "detail") return;
@@ -1544,11 +1554,11 @@ export default function App() {
     setSwitchingTabs(false);
     listPane.expand();
   };
-  const openMyKhor = () => {
+  const openMyKhor = () => requestNavigation(() => {
     setMorePage("me");
     setScreen("detail");
     setSwitchingTabs(false);
-  };
+  });
   const dial = !narrow && morePage === "me";
   const strip = (
     <LandingStrip
@@ -1637,7 +1647,7 @@ export default function App() {
     // Nth glyph the strip shows, in the order 外观 → 导航 set. The Mac
     // menu bar's View items still name the old fixed order (`menu.rs`,
     // native — not changed here).
-    go: (i) => {
+    go: (i) => requestNavigation(() => {
       const l = landings().find((x) => x.key === navOrder[i]);
       if (!l) return;
       setMorePage(null);
@@ -1645,19 +1655,15 @@ export default function App() {
       setScreen("list");
       setSwitchingTabs(false);
       listPane.expand();
-    },
+    }),
     settings: moreSettings,
-    me: () => {
-      setMorePage("me");
-      setScreen("detail");
-      setSwitchingTabs(false);
-    },
-    doctor: () => {
+    me: openMyKhor,
+    doctor: () => requestNavigation(() => {
       setMorePage("doctor");
       setScreen("detail");
       setSwitchingTabs(false);
-    },
-    closePage: morePage !== null ? () => setMorePage(null) : null,
+    }),
+    closePage: morePage !== null ? () => requestNavigation(()=>setMorePage(null)) : null,
     lock: lock.facts?.on ? lock.now : null,
     find: () => window.dispatchEvent(new Event(FIND_ALL)),
     import: () => openImportRef.current(),
@@ -1712,15 +1718,15 @@ export default function App() {
   );
   /** Configuration belongs to the retained sidebar; only a created
       session gets a content tab. Context and the cancellation road stay intact. */
-  const openNewTab = (at: NewTabAt = {}) => {
+  const openNewTab = (at: NewTabAt = {}) => requestNavigation(() => {
     if(!creating||JSON.stringify(creating.at)!==JSON.stringify(at))setCreating({key:crypto.randomUUID(),at,from:{landing,screen,morePage,front:isNewTab(selected)?null:selected}});
     setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
     setMorePage(null);setLanding('sessions');setScreen('list');listPane.show(true);
-  };
+  });
   openNewTabRef.current = openNewTab;
-  openImportRef.current = () => {
+  openImportRef.current = () => requestNavigation(() => {
     setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
-  };
+  });
   const leaveCreation = () => {
     if(!creating)return;const {from,at}=creating;setCreating(null);
     if(at.inPlace)setWsBack(true);
@@ -1938,12 +1944,12 @@ export default function App() {
   // files at that path.
   const openDirRef = useRef<(machine: string, path: string) => void>(() => {});
   /** The main area's road for a directory. */
-  const openDirMain = (machine: string, path: string) => {
+  const openDirMain = (machine: string, path: string) => requestNavigation(() => {
     const d = devices.find((x) => x.name === machine);
     if (!d) return;
     setLanding("workspaces");
     openWorkspace({ device: d.id, machine, path } as WorkspaceRow);
-  };
+  });
   /** **Whether a thing a session printed opens in its 附栏** (UX-30 §4):
       with a session in front, paths, URLs and directories open inside
       the 附栏 — the main area is the session, always. On the wide face
@@ -2033,7 +2039,7 @@ export default function App() {
     if (dir) return openDirMain(name, path);
     void fetchWorkspaces()
       .catch(() => [] as WorkspaceRow[])
-      .then((list) => {
+      .then((list) => requestNavigation(() => {
         const ws = holding(list, d.id, path);
         setMorePage(null);
         setLanding("workspaces");
@@ -2044,7 +2050,7 @@ export default function App() {
         );
         setReveal({ path, line, at: Date.now() });
         setScreen("detail");
-      });
+      }));
   };
   openPathRef.current = (machine, path, dir, line, session) => {
     if(session)return openContent(dir?"workspace":"file",machine,path,line,session);
@@ -2064,26 +2070,15 @@ export default function App() {
       and skipped this machine — a leftover from when an empty device meant
       this one — so a page here opened with no machine and the pill asked
       for one and an address. */
-  const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => {
+  const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => requestNavigation(() => {
     if (column && selectedRow) return openContent("page", device || machine || selectedRow.home, url);
     const d = devices.find((x) => device !== undefined && x.id === device) ?? (machine === "" ? null : devices.find((x) => x.name === machine));
-    void openTab("page", d?.id ?? device ?? "", url, fromSession())
-      .then((id) => {
-        if (column && selectedRow) {
-          // In front at once, and in the list: the 附栏's page is the tab
-          // just opened, not the one in front before (the landing's beat
-          // would have caught up a beat late, the 附栏 had none).
-          pageTabs.focus(id);
-          setSideBrowse({ page: true });
-          sideTo("browser");
-          return;
-        }
-        setMorePage(null);
-        setLanding("browser");
-        setScreen("detail");
-      })
-      .catch(() => {});
-  };
+    // Leaving the editor and creating a browsing tab are one approved act.
+    // Do not create a persisted tab first and ask about the draft afterwards,
+    // or let a later response navigate over a newly opened settings editor.
+    setMorePage(null);setLanding("browser");setScreen("detail");
+    void openTab("page", d?.id ?? device ?? "", url, fromSession()).catch(() => {});
+  });
   openUrlRef.current = (machine, url, session) => session?openContent("page",machine,url,null,session):openUrlMain(machine,url,inColumn());
   useEffect(() => {
     const path = (e: Event) => {
@@ -2320,7 +2315,7 @@ export default function App() {
       place on its page, opened at the file. */
   const showFile: ShowFile = (machine, abs) => {
     const device = devices.find((d) => d.name === machine) ?? null;
-    const onPage = () => {
+    const openMachineFile = () => {
       if (device === null) return;
       setMorePage(null);
       setLanding("devices");
@@ -2330,15 +2325,16 @@ export default function App() {
       setFileStart({ path: abs, at: Date.now() });
       setScreen("detail");
     };
-    void fetchWorkspaces().then((list) => {
+    const onPage = () => requestNavigation(openMachineFile);
+    void fetchWorkspaces().then((list) => requestNavigation(() => {
       const ws = device === null ? null : holding(list, device.id, abs);
-      if (ws === null) return onPage();
+      if (ws === null) return openMachineFile();
       setMorePage(null);
       setLanding("workspaces");
       setOpenWs({ device: ws.device, machine: ws.machine || ws.device, path: ws.path });
       setReveal({ path: abs, line: null, at: Date.now() });
       setScreen("detail");
-    }, onPage);
+    }), onPage);
   };
 
   /** **Where the session is**, for the column's 工作区 seat (UX-30 §2:
@@ -3289,7 +3285,7 @@ export default function App() {
 
   const settingsView = settingsOpen && morePage ? <SettingsShell page={morePage}
     onPage={page=>{setMorePage(page);setScreen("detail");}}
-    onExit={leaveMorePage} onNavigationChange={open=>{if(narrow)setScreen(open?'list':'detail');}} backRef={settingsBack} navigateRef={settingsNavigate} caption={staleMessage}>
+    onExit={leaveMorePage} onNavigationChange={open=>{if(narrow)setScreen(open?'list':'detail');}} backRef={settingsBack} navigateRef={settingsNavigate} requestRef={settingsRequest} caption={staleMessage}>
     {morePageEl}
   </SettingsShell> : morePageEl;
 
@@ -3395,7 +3391,7 @@ export default function App() {
   }
 
   /** A hit from ⌘K: go where it lives (`Node::find`'s kinds). */
-  const jump = (hit: { kind: string; id: string; note: string | null }) => {
+  const jump = (hit: { kind: string; id: string; note: string | null }) => requestNavigation(() => {
     setMorePage(null);
     if (hit.kind === "session") {
       setLanding("sessions");
@@ -3421,7 +3417,7 @@ export default function App() {
       setMorePage(hit.id as MorePage);
       setScreen("detail");
     }
-  };
+  });
   // **The left block's first row** (docs/SHELL.md 第十三轮): macOS's
   // buttons, the one search box, the landing's 「+」. `bare` where there
   // is no column beside the rail to search — a 「…」 page, or the list
@@ -3481,8 +3477,13 @@ export default function App() {
    * - A file uncovers nothing here: its listing is the machine page's
    *   own, under the file (`MachineFiles`), and only the file moves.
    */
+  // Setup is one retained owner. Its real view becomes the back-swipe
+  // destination; rendering `list` again here would mount a fresh discovery
+  // and expose different filters, picks and scroll position under the finger.
+  const retainedSetup=sessions&&(importing||creating!==null)&&morePage===null;
+  const setupUnder=retainedSetup&&screen!=="list"&&!switchingTabs;
   const under: ReactNode =
-    !narrow || swipeBack === null || swipesFile || settingsOpen
+    !narrow || swipeBack === null || swipesFile || settingsOpen || setupUnder
       ? null
       : switchingTabs
         ? (
@@ -3597,12 +3598,17 @@ export default function App() {
               </SideSeatsProvider></FocusedPageProvider>
             </div>
           )}
-          <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
-          {/* Sidebar setup survives the narrow list/detail road. Form drafts
-              and discovery filters keep one mounted owner. */}
-          {sessions&&(importing||creating)&&<div data-session-setup-narrow-seat inert={screen!=='list'||undefined} aria-hidden={screen!=='list'||undefined}
-            className="min-h-0 flex-1 flex-col" style={{display:screen==='list'&&!switchingTabs?'flex':'none'}}>{list}</div>}
+          {retainedSetup&&<div data-session-setup-narrow-seat data-nav-host data-screen-under={setupUnder||undefined}
+            data-leaving={setupUnder&&leaving||undefined}
+            inert={screen!=="list"||switchingTabs||undefined} aria-hidden={screen!=="list"||switchingTabs||undefined}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-background",setupUnder&&"absolute inset-0 pt-safe-top")}
+            style={switchingTabs?{display:'none'}:undefined}>
+            {sideHead}
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">{list}</div>
+          </div>}
+          <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+            style={retainedSetup&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}>
+          {!retainedSetup && !fullScreen && (!settingsOpen || screen === "list") && sideHead}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the

@@ -117,6 +117,11 @@ try {
   await page.waitForFunction(()=>window.updateCalls.some(call=>call.cmd==='app_update_install'));
   assert.match(await page.locator('[data-setting-row-name="update-check"]').innerText(),/保存|Save/,'a blocked restart explains the unresolved work');
   assert.match(await page.locator('[data-setting-row-name="update-check"]').innerText(),/附件|attachments/);
+  const diagnostic='Editor window (code:lab): close this editor before restarting';
+  await page.evaluate(diagnostic=>window.emitUpdate({phase:'ready',blocked:['window-not-ready'],failure:diagnostic}),diagnostic);
+  await page.waitForFunction(diagnostic=>document.querySelector('[data-setting-row-name="update-check"]').textContent.includes(diagnostic),diagnostic);
+  await page.evaluate(()=>window.emitUpdate({phase:'ready',blocked:[],failure:null}));
+  await page.waitForFunction(()=>!document.querySelector('[data-setting-row-name="update-check"]').textContent.includes('code:lab'));
   await pickPopup(page.locator('[data-setting-select="update-channel"]'),'stable');
   await page.waitForFunction(()=>window.updateState.preferences.channel==='stable');
   const prefs=await page.evaluate(()=>window.updateState.preferences);
