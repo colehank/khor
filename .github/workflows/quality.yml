@@ -1,4 +1,4 @@
-name: Quality deck contact green
+name: Quality native keyboard observation
 on:
   workflow_dispatch:
     inputs:
@@ -14,49 +14,46 @@ permissions:
   contents: read
   actions: read
 jobs:
-  contacts:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  keyboard:
+    runs-on: macos-26
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/ubuntu-apt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-          cache: npm
-          cache-dependency-path: apps/gui/package-lock.json
-      - name: Restore generated contracts
+      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Restore immutable terminal runtime
         run: |
-          gh run download 48947622084 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          mkdir -p apps/gui/src/gen "$RUNNER_TEMP/evidence"
-          cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
-          git rev-parse HEAD > "$RUNNER_TEMP/evidence/source.txt"
-      - run: npm ci --prefix apps/gui
-      - name: Browser dependencies
-        working-directory: apps/gui
-        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
-      - name: Types and static contracts
-        working-directory: apps/gui
+          test "$(gh api repos/colehank/khor/actions/runs/48966365045 --jq .head_sha)" = cd218fb2270bd88d60ad2450bd35af520adc192a
+          gh run download 48966365045 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/terminal-keyboard-lab"
+          git fetch --no-tags --depth=1 origin cd218fb2270bd88d60ad2450bd35af520adc192a
+      - name: Reject missing or invalid native observations
+        run: PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -p 'test_keyboard_observation.py'
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Build production paste control
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '17.0'
         run: |
-          npm run test:types
-          npm run gates
-      - name: Production contact lifecycle and gesture state machines
-        working-directory: apps/gui
+          paste_target="$RUNNER_TEMP/native-paste"
+          cargo build --locked --manifest-path apps/gui/scripts/native-keyboard-probe/paste-fixture/Cargo.toml --target aarch64-apple-ios-sim --target-dir "$paste_target"
+          echo "KHOR_PASTE_PROBE_LIB=$paste_target/aarch64-apple-ios-sim/debug/libterminal_paste_probe.a" >> "$GITHUB_ENV"
+      - name: Actual UIKit keyboard, attachment replacement and paste
         run: |
-          DECK_CONTACT_OUT="$RUNNER_TEMP/evidence/green" npm run deck-contact-lifecycle
-          npm run deck-scrub
-          python3 - <<'PY_GREEN'
-          import json,os,pathlib
-          files=list(pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/green').glob('*/results.json'));assert len(files)==1,files
-          rows=json.loads(files[0].read_text());assert len(rows)==78,len(rows)
-          assert all(r['passed'] for r in rows)
-          PY_GREEN
+          test "$(uname -m)" = arm64
+          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print(next(x["udid"] for group in d["devices"].values() for x in group if "iPhone" in x["name"]))')
+          PYTHONPATH=scripts python3 -m khor_lab.terminal_keyboard_probe --simulator "$simulator" --runtime-source cd218fb2270bd88d60ad2450bd35af520adc192a "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab" --out "$RUNNER_TEMP/terminal-keyboard"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: deck-contact-green
-          path: ${{ runner.temp }}/evidence
-          if-no-files-found: error
+          name: ios-keyboard-native-observation
+          path: |
+            ${{ runner.temp }}/terminal-keyboard/*keyboard*.json
+            ${{ runner.temp }}/terminal-keyboard/terminal-keyboard.png
+            ${{ runner.temp }}/terminal-keyboard/appium.log
+          if-no-files-found: warn
           retention-days: 7
