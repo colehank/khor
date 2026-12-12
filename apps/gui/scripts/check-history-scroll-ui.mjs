@@ -725,11 +725,14 @@ try{
       return !!el.querySelector('[data-history-key="'+key+'"]');
      },boundary.key),'The held boundary is mounted for the anchor measurement');
      await frame(page);
-     await page.evaluate(key=>{
-      const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
-      view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
-     },boundary.key);
-     await settleWheel(scroll);
+     await until(async()=>{
+      await page.evaluate(key=>{
+       const view=document.querySelector('[data-chat-scroll]'),row=view.querySelector('[data-history-key="'+key+'"]');
+       view.scrollTop+=row.getBoundingClientRect().top-view.getBoundingClientRect().top-2;
+      },boundary.key);
+      await frame(page);await settleWheel(scroll);
+      return scroll.evaluate((view,key)=>Math.abs(view.querySelector('[data-history-key="'+key+'"]')?.getBoundingClientRect().top-view.getBoundingClientRect().top-2)<=1,boundary.key);
+     },'The held fixture finishes positioning its boundary before IO release');
     }
     const before=await page.evaluate(point);
     if(scene==='long')assert.equal(before.key,boundary.key,'The retained boundary message is visible');
