@@ -1849,7 +1849,7 @@ export function ChatView({
     : row.i === (attachments.owner.get(turnItem)??turnItem)) : -1;
   const resumeEntry=resumeReading.current?.saved.entry;
   const resumeItem=resumeEntry?items.findIndex(item=>item.historyEntries?.includes(resumeEntry)):-1;
-  const resumeIndex=resumeItem<0?-1:timeline.findIndex(row=>!row.reference&&row.i===(attachments.owner.get(resumeItem)??resumeItem));
+  const resumeIndex=resumeItem<0?-1:timeline.findIndex(row=>!row.reference&&row.i===(completed.owner.get(resumeItem)??activity.owner.get(resumeItem)??attachments.owner.get(resumeItem)??resumeItem));
   const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
   const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
     retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex >= 0 ? searchIndex : resumeIndex]?.key,
