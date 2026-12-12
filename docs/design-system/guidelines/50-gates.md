@@ -9,6 +9,8 @@
 
 ## 一、什么必须走 token
 
+`LAB_CHECKS=scroll-edge-ground node dev/lab/check-app.mjs` 检查正式 App 的顶部渐隐截图像素、真实滚动视口与范围，以及全局原生磨砂策略；覆盖深浅主题、宽窄屏和两种浏览器，沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
+
 `LAB_CHECKS=session-read-errors node dev/lab/check-app.mjs` 检查正式 App 的锁忙／连接失败分类、最近成功列表保留、跨页状态归属与恢复；不是另一份轮询模拟。沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
 
 `node scripts/check-lab-local-reads.mjs` 验证可选本机只读 Lab 数据源的读取白名单、凭据隔离、并发合并、缓存、进程查询范围及错误，不连接真实账号；已纳入 unit 入口。真实数据仅由可信 runtime 开启，普通夹具验收保持隔离。

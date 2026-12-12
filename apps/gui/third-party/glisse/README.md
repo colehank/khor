@@ -11,7 +11,7 @@ Khor supplies shared type/accent tokens and accessible foreground/fill mappings 
 
 Glisse selects native filtering or WebGL by browser and backdrop. It still performs its own drawing and caching. Browser timings are measured observations, not physical-device GPU/frame-rate or energy guarantees.
 
-The Sidebar adapter has one material owner: its decorative backing Glass. The SDK Sidebar panel remains the layout/controller with its CSS filter cleared and its redundant refraction disabled. The backing, header controls and list controls explicitly resume refraction through the SDK's nearest-ancestor attribute rule; a collapsed panel and the native Sequoia material path keep it off. This does not disable refraction globally or replace the SDK renderer. The public Sidebar inset is bound to Khor's shared gap token, including the native titlebar geometry.
+The Sidebar adapter keeps material in its decorative backing, separate from the reading viewport. Its header, backing and controls inherit the global refraction policy; they must never turn refraction on beneath the native-frosting policy. Collapsed panels and the native Sequoia material path retain their local off switch. The public Sidebar inset is bound to Khor's shared gap token, including native titlebar geometry.
 
 ## Shared Combobox extension (2026-12-09)
 

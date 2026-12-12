@@ -21,21 +21,18 @@ export function AppSidebar({pane,hidden=false,header,listRef,list,children}:{
     <Sidebar data-app-sidebar data-side data-side-block data-search-glass data-khor-glisse="app-sidebar" aria-label={gui.nav}
       data-app-sidebar-material-host={!native||undefined}
       inert={!open} aria-hidden={!open||undefined}
-      // The SDK panel owns layout only: its CSS filter is already cleared
-      // below. Do not leave a second optical renderer on that full-size shell.
-      // The backing Glass and independent controls explicitly resume optics.
-      data-glisse-refraction="off"
+      data-glisse-refraction={!open||native?'off':undefined}
       // Sequoia's native window already owns this material. Keep the SDK
       // layout/controller mounted while preserving that capability path.
       style={{'--list-w':`${pane.width}px`,...(native?{backdropFilter:'none',WebkitBackdropFilter:'none','--lg-sidebar-glass':'transparent'}:{backgroundColor:'transparent',backgroundImage:'none',backdropFilter:'none',WebkitBackdropFilter:'none',isolation:'isolate'})} as CSSProperties & Record<`--${string}`,string>}>
       {/* Like the GUI composer, frost lives behind the content rather than
           on its ancestor. An ancestor backdrop root cuts off child glass. */}
-      {!native&&<Glass data-app-sidebar-material data-khor-glisse="sidebar-material" aria-hidden="true" data-glisse-refraction={open?'on':'off'}
+      {!native&&<Glass data-app-sidebar-material data-khor-glisse="sidebar-material" aria-hidden="true"
         style={{position:'absolute',inset:0,borderRadius:'inherit',backgroundImage:'none',boxShadow:'none',zIndex:-1,pointerEvents:'none'}}/>}
-      <SidebarHeader ref={band} data-band data-wide-band data-app-sidebar-header data-glisse-refraction={open&&!native?'on':undefined} style={{padding:0,gap:0}}>{header}<div ref={setHeadExtension} data-app-sidebar-extension className="contents"/></SidebarHeader>
+      <SidebarHeader ref={band} data-band data-wide-band data-app-sidebar-header style={{padding:0,gap:0}}>{header}<div ref={setHeadExtension} data-app-sidebar-extension className="contents"/></SidebarHeader>
       {/* Clip only the reading layer. Header controls and their menus retain
           their own overflow; the host rim stays above both layers. */}
-      <SidebarContent ref={listRef} data-side-list-seat data-glisse-refraction={open&&!native?'on':undefined} style={{padding:0,gap:0,overflow:'hidden',borderRadius:'inherit',flexDirection:'row'}}>{list}</SidebarContent>
+      <SidebarContent ref={listRef} data-side-list-seat style={{padding:0,gap:0,overflow:'hidden',borderRadius:'inherit',flexDirection:'row'}}>{list}</SidebarContent>
     </Sidebar>
     <SidebarInset data-main data-glisse-backdrop className="min-h-0 bg-background"
       style={{paddingBlock:'var(--gap-in)'}}>{children}</SidebarInset>
