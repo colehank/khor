@@ -82,7 +82,13 @@ impl UpdateAdmission {
                     nonce: nonce.clone(),
                     automatic,
                 },
-            ).map_err(|error| unavailable(khor_catalog::gui::update_window_send_failed(window_name(label), error.to_string())))?;
+            )
+            .map_err(|error| {
+                unavailable(khor_catalog::gui::update_window_send_failed(
+                    window_name(label),
+                    error.to_string(),
+                ))
+            })?;
         }
         let result = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -126,8 +132,13 @@ impl UpdateAdmission {
 
     fn failure(&self, nonce: &str) -> AdmissionFailure {
         let request = self.request.lock().ok();
-        let request = request.as_deref().and_then(Option::as_ref).filter(|request| request.nonce == nonce);
-        request.map(Request::failure).unwrap_or_else(|| unavailable(khor_catalog::gui::update_admission_unavailable()))
+        let request = request
+            .as_deref()
+            .and_then(Option::as_ref)
+            .filter(|request| request.nonce == nonce);
+        request
+            .map(Request::failure)
+            .unwrap_or_else(|| unavailable(khor_catalog::gui::update_admission_unavailable()))
     }
 
     pub(crate) fn reply(
@@ -170,9 +181,11 @@ impl UpdateAdmission {
     }
 }
 
-
 fn unavailable(detail: impl Into<String>) -> AdmissionFailure {
-    AdmissionFailure { blocked: vec![UpdateBlocker::WindowNotReady], detail: detail.into() }
+    AdmissionFailure {
+        blocked: vec![UpdateBlocker::WindowNotReady],
+        detail: detail.into(),
+    }
 }
 
 fn window_name(label: &str) -> String {
@@ -187,14 +200,27 @@ fn window_name(label: &str) -> String {
 // cannot acknowledge a checkpoint. Never silently close an unconfirmed editor
 // or wait for a reply that this window has no code to send.
 fn editor_failure(labels: &BTreeSet<String>) -> Option<AdmissionFailure> {
-    let details: Vec<_> = labels.iter().filter(|label| label.starts_with("code:"))
-        .map(|label| khor_catalog::gui::update_close_editor(window_name(label))).collect();
+    let details: Vec<_> = labels
+        .iter()
+        .filter(|label| label.starts_with("code:"))
+        .map(|label| khor_catalog::gui::update_close_editor(window_name(label)))
+        .collect();
     (!details.is_empty()).then(|| unavailable(details.join(" · ")))
 }
 
-fn membership_failure(before: &BTreeSet<String>, after: &BTreeSet<String>) -> Option<AdmissionFailure> {
-    let details: Vec<_> = after.difference(before).map(|label| khor_catalog::gui::update_window_opened(window_name(label)))
-        .chain(before.difference(after).map(|label| khor_catalog::gui::update_window_closed(window_name(label)))).collect();
+fn membership_failure(
+    before: &BTreeSet<String>,
+    after: &BTreeSet<String>,
+) -> Option<AdmissionFailure> {
+    let details: Vec<_> = after
+        .difference(before)
+        .map(|label| khor_catalog::gui::update_window_opened(window_name(label)))
+        .chain(
+            before
+                .difference(after)
+                .map(|label| khor_catalog::gui::update_window_closed(window_name(label))),
+        )
+        .collect();
     (!details.is_empty()).then(|| unavailable(details.join(" · ")))
 }
 
@@ -204,11 +230,14 @@ fn blocker_name(reason: UpdateBlocker) -> String {
         UpdateBlocker::UnsavedFiles => gui::update_save_files(),
         UpdateBlocker::Attachments => gui::update_finish_attachments(),
         UpdateBlocker::UnconfirmedSends => gui::update_finish_sends(),
-        UpdateBlocker::DraftStorage | UpdateBlocker::NavigationStorage => gui::update_draft_storage(),
+        UpdateBlocker::DraftStorage | UpdateBlocker::NavigationStorage => {
+            gui::update_draft_storage()
+        }
         UpdateBlocker::WindowNotReady => gui::update_window_not_ready(),
         UpdateBlocker::InputInProgress => gui::update_finish_input(),
         UpdateBlocker::UserActive => gui::update_later(),
-    }.to_owned()
+    }
+    .to_owned()
 }
 
 impl Request {
@@ -218,22 +247,39 @@ impl Request {
         for (label, reply) in &self.replies {
             let reasons = match reply {
                 None => {
-                    details.push(khor_catalog::gui::update_window_timeout(window_name(label), 5));
+                    details.push(khor_catalog::gui::update_window_timeout(
+                        window_name(label),
+                        5,
+                    ));
                     vec![UpdateBlocker::WindowNotReady]
                 }
                 Some(reasons) => {
                     if !reasons.is_empty() {
-                        details.push(khor_catalog::gui::update_window_blocked(window_name(label), reasons.iter().map(|reason| blocker_name(*reason)).collect::<Vec<_>>().join(" · ")));
+                        details.push(khor_catalog::gui::update_window_blocked(
+                            window_name(label),
+                            reasons
+                                .iter()
+                                .map(|reason| blocker_name(*reason))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        ));
                     }
                     reasons.clone()
                 }
             };
             for reason in reasons {
-                if !blocked.contains(&reason) { blocked.push(reason); }
+                if !blocked.contains(&reason) {
+                    blocked.push(reason);
+                }
             }
         }
-        if blocked.is_empty() { return unavailable(khor_catalog::gui::update_admission_unavailable()); }
-        AdmissionFailure { blocked, detail: details.join(" · ") }
+        if blocked.is_empty() {
+            return unavailable(khor_catalog::gui::update_admission_unavailable());
+        }
+        AdmissionFailure {
+            blocked,
+            detail: details.join(" · "),
+        }
     }
 }
 
@@ -279,9 +325,10 @@ mod tests {
     }
     #[test]
     fn update_timeout_names_only_windows_that_have_not_answered() {
-        let request = Request { nonce: "current".into(), replies: [
-            ("main".into(), Some(vec![])), ("settings".into(), None),
-        ].into() };
+        let request = Request {
+            nonce: "current".into(),
+            replies: [("main".into(), Some(vec![])), ("settings".into(), None)].into(),
+        };
         let failure = request.failure();
         assert_eq!(failure.blocked, vec![UpdateBlocker::WindowNotReady]);
         assert!(failure.detail.contains(&window_name("settings")));
@@ -291,20 +338,52 @@ mod tests {
 
     #[test]
     fn update_rejection_keeps_each_windows_reason_even_when_another_times_out() {
-        let request = Request { nonce: "current".into(), replies: [
-            ("main".into(), Some(vec![UpdateBlocker::UnsavedFiles, UpdateBlocker::Attachments])),
-            ("settings".into(), None),
-        ].into() };
+        let request = Request {
+            nonce: "current".into(),
+            replies: [
+                (
+                    "main".into(),
+                    Some(vec![
+                        UpdateBlocker::UnsavedFiles,
+                        UpdateBlocker::Attachments,
+                    ]),
+                ),
+                ("settings".into(), None),
+            ]
+            .into(),
+        };
         let failure = request.failure();
-        assert_eq!(failure.blocked, vec![UpdateBlocker::UnsavedFiles, UpdateBlocker::Attachments, UpdateBlocker::WindowNotReady]);
-        for word in [window_name("main"), window_name("settings"), blocker_name(UpdateBlocker::UnsavedFiles), blocker_name(UpdateBlocker::Attachments)] {
-            assert!(failure.detail.contains(&word), "missing {word} from {}", failure.detail);
+        assert_eq!(
+            failure.blocked,
+            vec![
+                UpdateBlocker::UnsavedFiles,
+                UpdateBlocker::Attachments,
+                UpdateBlocker::WindowNotReady
+            ]
+        );
+        for word in [
+            window_name("main"),
+            window_name("settings"),
+            blocker_name(UpdateBlocker::UnsavedFiles),
+            blocker_name(UpdateBlocker::Attachments),
+        ] {
+            assert!(
+                failure.detail.contains(&word),
+                "missing {word} from {}",
+                failure.detail
+            );
         }
     }
 
     #[test]
     fn update_external_editors_require_explicit_closing_instead_of_impossible_replies() {
-        let labels = ["main".into(), "settings".into(), "code:mac-mini".into(), "code:lab".into()].into();
+        let labels = [
+            "main".into(),
+            "settings".into(),
+            "code:mac-mini".into(),
+            "code:lab".into(),
+        ]
+        .into();
         let failure = editor_failure(&labels).unwrap();
         assert!(failure.detail.contains("code:mac-mini"));
         assert!(failure.detail.contains("code:lab"));
@@ -317,9 +396,20 @@ mod tests {
         let before = ["main".into(), "settings".into()].into();
         let after = ["main".into(), "code:lab".into()].into();
         let failure = membership_failure(&before, &after).unwrap();
-        assert!(failure.detail.contains(&khor_catalog::gui::update_window_opened(window_name("code:lab"))));
-        assert!(failure.detail.contains(&khor_catalog::gui::update_window_closed(window_name("settings"))));
+        assert!(
+            failure
+                .detail
+                .contains(&khor_catalog::gui::update_window_opened(window_name(
+                    "code:lab"
+                )))
+        );
+        assert!(
+            failure
+                .detail
+                .contains(&khor_catalog::gui::update_window_closed(window_name(
+                    "settings"
+                )))
+        );
         assert!(membership_failure(&before, &before).is_none());
     }
-
 }
