@@ -90,7 +90,9 @@ try {
     cwd: gui,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  let gone = null;
+  let gone = null, bootLog = "";
+  const log = data => { bootLog = (bootLog + String(data)).slice(-12000); };
+  vite.stdout.on("data", log); vite.stderr.on("data", log);
   vite.on("exit", (code) => (gone = `vite exited with ${code} — is ${PORT} already taken?`));
   let ready = false;
   vite.stdout.on("data", (d) => (ready ||= String(d).includes(`:${PORT}`)));
@@ -98,7 +100,7 @@ try {
     if (gone) throw new Error(gone);
     await wait(100);
   }
-  if (!ready) throw new Error(`vite never came up on ${PORT}`);
+  if (!ready) throw new Error(`vite never came up on ${PORT}: ${bootLog}`);
 
   let engine = "webkit";
   try {

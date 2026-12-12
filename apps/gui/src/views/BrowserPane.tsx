@@ -447,7 +447,8 @@ export function BrowserPane({
     // move into the body after insertion. Re-evaluate those visibility
     // and geometry changes; unchanged frames still issue no native move.
     watch.observe(document.body, {childList:true, subtree:true, attributes:true,
-      attributeFilter:['hidden','inert','aria-hidden','aria-modal','data-state','style','class']});
+      attributeFilter:['hidden','inert','aria-hidden','aria-modal','role','data-state','style','class',
+        'data-notification-yield','data-deck-selector','data-radix-popper-content-wrapper','data-omni-menu','data-scrim','data-slot']});
     // **An overlay that rises into place is measured again when it has
     // risen** (UX-28, the owner's phone: the native page covered every
     // sheet). The phone's sheets slide up from under the screen's foot,
