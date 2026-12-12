@@ -95,7 +95,7 @@ try {
   vite.stdout.on("data", log); vite.stderr.on("data", log);
   vite.on("exit", (code) => (gone = `vite exited with ${code} — is ${PORT} already taken?`));
   let ready = false;
-  vite.stdout.on("data", (d) => (ready ||= String(d).includes(`:${PORT}`)));
+  vite.stdout.on("data", (d) => (ready ||= bootLog.replace(/\x1b\[[0-9;]*m/g, "").includes(`:${PORT}`)));
   for (let i = 0; i < 150 && !ready; i++) {
     if (gone) throw new Error(gone);
     await wait(100);
