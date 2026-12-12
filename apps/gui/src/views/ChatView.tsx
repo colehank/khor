@@ -1393,6 +1393,7 @@ export function ChatView({
     // first row. Keep this checkpoint until that layout actually exists.
     if(!node||!item)return;
     virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===pending.ticket);
+    if(!virtualRows.readingRowReady(node))return;
     acceptRestoredPosition(pending.ticket,()=>{
       if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
     });

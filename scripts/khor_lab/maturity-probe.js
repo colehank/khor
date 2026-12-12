@@ -9,7 +9,7 @@ async function maturityProbe() {
     throw Error(label);
   };
   const visible = node => node && !node.closest('[inert],[aria-hidden="true"]') && node.getClientRects().length;
-  const seat = key => [...document.querySelectorAll(`[data-landing="${key}"]`)].find(visible)?.closest('[role="tab"]');
+  const seat = key => [...document.querySelectorAll(`[data-landing="${key}"]`)].map(node=>node.closest('[role="tab"]')).find(visible);
   window.nativeMaturityStage='navigation-mount';
   const folded=[...document.querySelectorAll('[data-landing-current]')].find(visible);
   if (folded) folded.click();
