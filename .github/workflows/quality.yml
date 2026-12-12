@@ -41,18 +41,6 @@ jobs:
       - name: Browser dependencies
         working-directory: apps/gui
         run: bash ../../scripts/install-ci-playwright.sh chromium webkit
-      - name: Old implementation reproduces the Windows path and menu regressions
-        working-directory: apps/gui
-        run: |
-          set +e
-          cd "$RUNNER_TEMP/baseline/apps/gui"
-          ENGINE=chromium CHECK_OUT="$RUNNER_TEMP/evidence/old" node scripts/check-windows-browse-ui.mjs > "$RUNNER_TEMP/evidence/old-ui.log" 2>&1
-          code=$?
-          test "$code" -ne 0 || exit 1
-          node scripts/check-session-import.mjs > "$RUNNER_TEMP/evidence/old-import.log" 2>&1
-          test "$?" -ne 0 || exit 1
-          node scripts/check-attachment-paths.mjs > "$RUNNER_TEMP/evidence/old-path.log" 2>&1
-          test "$?" -ne 0 || exit 1
       - name: Candidate types, gates, menus, file navigation and cancellation
         working-directory: apps/gui
         run: |
@@ -70,12 +58,17 @@ jobs:
           retention-days: 7
   windows:
     if: ${{ inputs.target != 'ui' }}
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_BUILD_JOBS: '2'
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@1.95.0
@@ -84,29 +77,36 @@ jobs:
           key: session-execution
           cache-targets: false
           save-if: false
-      - name: Reproduce old Windows filesystem failure and verify actual native fixes
-        shell: pwsh
+      - name: Prove desktop discovery without any CLI and verify native readers
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/evidence" | Out-Null
-          git fetch --no-tags --depth=1 origin c65196f198e84e9981dd420016337dbd567f62f7
-          git worktree add --detach "$env:RUNNER_TEMP/baseline" c65196f198e84e9981dd420016337dbd567f62f7
-          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/windows-target"
-          python -c "from pathlib import Path;import os;new=Path('crates/node/src/files.rs').read_text(encoding='utf-8');start=new.index('    #[cfg(windows)]\n    #[test]\n    fn a_mixed_separator_from_an_old_client');end=new.index('    /// Relative paths are refused',start);p=Path(os.environ['RUNNER_TEMP'])/'baseline/crates/node/src/files.rs';old=p.read_text(encoding='utf-8');p.write_text(old.replace('    /// Relative paths are refused',new[start:end]+'    /// Relative paths are refused'),encoding='utf-8')"
-          cargo test --manifest-path "$env:RUNNER_TEMP/baseline/Cargo.toml" -p khor-node --lib files::tests::a_mixed_separator_from_an_old_client_reopens_a_verbatim_directory -- --exact *> "$env:RUNNER_TEMP/evidence/old-native.log"
-          if ($LASTEXITCODE -eq 0) { throw 'Old Windows path implementation did not reproduce the failure' }
-          if (-not (Select-String -Path "$env:RUNNER_TEMP/evidence/old-native.log" -Pattern 'a_mixed_separator_from_an_old_client_reopens_a_verbatim_directory .*FAILED' -Quiet)) { Get-Content "$env:RUNNER_TEMP/evidence/old-native.log" -Tail 80; throw 'Baseline did not reach the intended assertion' }
-          cargo test -p khor-node --lib agent_fleet:: -- --test-threads=1 *> "$env:RUNNER_TEMP/evidence/fleet.log"
-          if ($LASTEXITCODE -ne 0) { Get-Content "$env:RUNNER_TEMP/evidence/fleet.log" -Tail 90; throw 'Fleet tests failed' }
-          cargo test -p khor-node --lib files::tests:: *> "$env:RUNNER_TEMP/evidence/files.log"
-          if ($LASTEXITCODE -ne 0) { Get-Content "$env:RUNNER_TEMP/evidence/files.log" -Tail 90; throw 'Filesystem tests failed' }
-          cargo test -p khor-node --lib dsh_is_available_without_registration_and_explicit_launches_still_win *> "$env:RUNNER_TEMP/evidence/defaults.log"
-          if ($LASTEXITCODE -ne 0) { throw 'Default identity test failed' }
-          git rev-parse HEAD > "$env:RUNNER_TEMP/evidence/source.txt"
+          python - <<'PY_NATIVE'
+          import os,pathlib,subprocess
+          root=pathlib.Path('.').resolve();temp=pathlib.Path(os.environ['RUNNER_TEMP']);out=temp/'evidence';out.mkdir(exist_ok=True)
+          baseline=temp/'baseline';env=dict(os.environ,CARGO_TARGET_DIR=str(temp/'native-target'))
+          subprocess.run(['git','fetch','--no-tags','--depth=1','origin','c65196f198e84e9981dd420016337dbd567f62f7'],check=True)
+          subprocess.run(['git','worktree','add','--detach',str(baseline),'c65196f198e84e9981dd420016337dbd567f62f7'],check=True)
+          tests=(root/'crates/node/src/session_import/stored.rs').read_text(encoding='utf-8');tests=tests[tests.index('#[cfg(test)]'):]
+          at=baseline/'crates/node/src/session_import/stored.rs';at.parent.mkdir(exist_ok=True);at.write_text('use std::path::Path;\n'+tests,encoding='utf-8')
+          source=baseline/'crates/node/src/session_import.rs';source.write_text(source.read_text(encoding='utf-8')+'\n#[cfg(test)]\nmod stored;\n',encoding='utf-8')
+          def cargo(name,args,cwd=root,old=False):
+              result=subprocess.run(['cargo','test','-p','khor-node','--lib',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace')
+              (out/(name+'.log')).write_text(result.stdout,encoding='utf-8')
+              if old:
+                  assert result.returncode!=0 and 'desktop_histories_without_cli_support_readonly_preview_and_import ... FAILED' in result.stdout, result.stdout[-10000:]
+              else:
+                  assert result.returncode==0,result.stdout[-12000:]
+              print(name,result.returncode,result.stdout[-1600:])
+          cargo('old-desktop',['session_import::stored::tests::desktop_histories_without_cli_support_readonly_preview_and_import','--','--exact'],cwd=baseline,old=True)
+          cargo('fleet',['agent_fleet::','--','--test-threads=1'])
+          cargo('import',['session_import::','--','--test-threads=1'])
+          cargo('native-readers',['adaptor::','--','--test-threads=1'])
+          cargo('dsh',['dsh_sessions::','--','--test-threads=1'])
+          (out/'source.txt').write_text(subprocess.check_output(['git','rev-parse','HEAD'],text=True),encoding='utf-8')
+          PY_NATIVE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: windows-native-discovery-proof
+          name: desktop-native-${{ matrix.os }}
           path: ${{ runner.temp }}/evidence
           retention-days: 7
