@@ -9,6 +9,10 @@
 
 ## 一、什么必须走 token
 
+`npm run frontend-async-lifecycle` 在真实生产模块和组件、受控 transport／hook 调度边界检查启动存储拒绝、取消后的迟到回执、账户能力失败重试和目录版本乱序；接入 unit，不声称浏览器绘制或原生验收。`npm run scroll-owner-lifecycle` 在真实 Glisse ScrollArea 上计量正文更新不得重复发现未变化的标题所有者，并检查真实标题 resize、逻辑前置内容和替换视口；接入 glisse-ui。均保留结果 JSON。
+
+`LAB_CHECKS=frontend-maturity node dev/lab/check-app.mjs` 复用 `LAB_BUNDLE`／`LAB_REPORT`：完整 App 在 Chromium／WebKit 检查设置外部导航的草稿决定（取消不得产生半次路由或标签写入），以及导入预览始终保留一个发现实例、返回手势中间与取消／完成时的机器、过滤、勾选及 DOM 所有者。触摸事件检查不代替物理 iPhone 手势合成与惯性验收。`npm run atlas` 的 retained 场景另外计量 1／4／12 个真实 WebGL terminal 共享同一 atlas 时的 clear、模型和 refresh 调用量；没有字体而跳过不作通过。
+
 `node scripts/check-menu-release.mjs` 是 `glisse-ui` 的公共菜单手势门：鼠标、触控、键盘、关闭后卸载、异步拒绝、取消、内嵌表单和下一次主动点击。`LAB_CHECKS=menu-activation node dev/lab/check-app.mjs` 在正式 App 复验复制 ID／复制目录路径不打开背后列表行，沿用 `LAB_BUNDLE`／`LAB_REPORT`；iPhone 上的真实长按及兼容事件合成另做真机验收。
 
 `LAB_CHECKS=scroll-edge-ground node dev/lab/check-app.mjs` 检查正式 App 的顶部渐隐截图像素、真实滚动视口与范围，以及全局原生磨砂策略；覆盖深浅主题、宽窄屏和两种浏览器，沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。

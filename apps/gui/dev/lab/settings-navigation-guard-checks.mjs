@@ -87,7 +87,10 @@ export async function checkSettingsNavigationGuards(page,{mobile,width}) {
   await begin('Unsaved '+entry.name,entry.notices);
   await entry.prepare?.();
   const before=await snapshot();
-  await entry.act();await guard.waitFor();
+  await entry.act();
+  await page.waitForFunction(()=>document.querySelector('[data-task-discard]')?.getClientRects().length||!document.querySelector('[data-key-row-settings] [data-key-entry-name]'));
+  assert.equal(await guard.count(),1,entry.name+' must request draft approval before leaving the settings editor');
+  await guard.waitFor();
   assert.deepEqual(await snapshot(),before,entry.name+' must defer every route, selection and tab change until the decision');
   await guard.getByRole('button',{name:'继续编辑',exact:true}).click();
   await guard.waitFor({state:'hidden'});

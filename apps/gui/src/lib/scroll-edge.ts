@@ -301,6 +301,16 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   // business and are skipped (xterm rewrites its rows all the time).
   const tree = new MutationObserver((records) => {
     if (records.every((r) => r.target instanceof Element && r.target.closest(TERMINAL))) return;
+    // An SDK viewport already owns its content. Text/row updates within it
+    // cannot replace its ancestors or change which viewport the head owns.
+    // Avoid rediscovering that tree and synchronously measuring the header
+    // on every streamed word. Replacement outside the viewport still finds
+    // its new owner before paint; ResizeObserver owns header size changes.
+    const scroller=b.scroller;
+    if(scroller?.hasAttribute('data-glisse-scroll-edges')&&records.every(record=>scroller.contains(record.target))){
+      if(records.some(record=>record.type==='attributes'&&record.target===scroller))b.sync();
+      return;
+    }
     find();
   });
   tree.observe(parent, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-scroll-before'] });
