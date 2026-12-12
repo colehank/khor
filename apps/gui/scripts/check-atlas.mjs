@@ -229,6 +229,7 @@ for (const count of [1, 4, 12]) {
     document.body.append(host);
     const entries = [];
     window.atlasLifecycle = { host, entries };
+    window.terms = {};
     for (let index = 0; index < count; index++) {
       const mount = document.createElement("div");
       mount.id = `atlas-retained-${index}`; mount.className = "t";
@@ -247,6 +248,7 @@ for (const count of [1, 4, 12]) {
       entry.release = atlas.keepWebgl(term);
       term.loadAddon = load;
       entries.push(entry);
+      window.terms[`#${mount.id}`] = entry;
       if (!entry.addon || !atlas.onWebgl(term)) throw new Error(`probe dead: retained terminal ${index} has no WebGL addon`);
       await new Promise(resolve => term.write(`${text}\r\n${text}\r\nabc 123\r\n`, resolve));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -276,7 +278,7 @@ for (const count of [1, 4, 12]) {
   } finally {
     await page.evaluate(() => {
       for (const entry of window.atlasLifecycle.entries) { entry.release(); entry.term.dispose(); }
-      window.atlasLifecycle.host.remove(); delete window.atlasLifecycle;
+      window.atlasLifecycle.host.remove(); delete window.atlasLifecycle; delete window.terms;
     });
   }
 }
