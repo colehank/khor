@@ -16,7 +16,7 @@ const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latenc
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory).flatMap(name=>{const file=join(directory,name);return statSync(file).isDirectory()?files(file):[file];});
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -27,10 +27,10 @@ import React,{useState} from 'react';import {createRoot} from 'react-dom/client'
 import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
 import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
-function Probe(){const [height,resize]=useState('100vh');window.__resize=resize;window.__labels=gui;
+function Probe(){const [height,resize]=useState('100vh'),[shown,mount]=useState(true);window.__resize=resize;window.__mountChat=mount;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
 {['touch','touch-groups','touch-progress','touch-gap','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
-<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>
+<>{shown&&<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>}</>
 </main></TooltipProvider>;}
 createRoot(document.getElementById('root')).render(<Probe/>);
 `);
@@ -83,6 +83,12 @@ function transport(){
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
   }));
+  if(args.binding==='checkpoint'){
+   for(const [offset,entry] of entries.entries()){
+    entry.starts_message=offset===0;
+    entry.frame.update.update.content.text=Array.from({length:40},(_,line)=>'Message '+(start+offset)+' paragraph '+line+' — 这是一段用于验证长消息阅读位置的正文。\n\n').join('');
+   }
+  }
   if(args.binding==='media'){
    const canvas=document.createElement('canvas');canvas.width=800;canvas.height=120;
    const paint=canvas.getContext('2d');paint.fillStyle='green';paint.fillRect(0,0,800,120);
@@ -244,6 +250,29 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
+    if(scene==='checkpoint'){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=checkpoint');
+     const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
+     await page.waitForFunction(()=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 2047 paragraph 39'));
+     const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await settleWheel(view);
+     const proof=await page.evaluate(async()=>{
+      const port=document.querySelector('[data-chat-scroll]'),walk=document.createTreeWalker.bind(document);let walks=0;const durations=[];
+      document.createTreeWalker=(root,...args)=>{if(root instanceof Element&&root.closest('[data-history-key]'))walks++;return walk(root,...args)};
+      const measured=event=>{if(event.target!==port)return;const began=performance.now();queueMicrotask(()=>durations.push(performance.now()-began))};document.addEventListener('scroll',measured,true);
+      const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      for(let i=0;i<24;i++){port.scrollTop+=i%2?3:-3;await frame();}
+      const burstWalks=walks;await new Promise(r=>setTimeout(r,180));await frame();
+      const settledWalks=walks;delete document.createTreeWalker;document.removeEventListener('scroll',measured,true);
+      durations.sort((a,b)=>a-b);return{updates:24,burstWalks,settledWalks,events:durations.length,dispatchToMicrotaskMsP95:durations[Math.floor(durations.length*.95)]??0};
+     });
+     writeFileSync(join(evidence,name+'-checkpoint.json'),JSON.stringify(proof,null,2));
+     assert(proof.events>=12,'The proof needs real scroll events');
+     assert.equal(proof.burstWalks,0,'An active reading pan must not traverse the full message text');
+     assert(proof.settledWalks>0&&proof.settledWalks<=8,'Settled reading retains one precise text checkpoint');
+     const before=await page.evaluate(point);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
+     await view.locator('[data-history-key]').first().waitFor();await until(async()=>{try{return Math.abs((await page.evaluate(point,before)).top-before.top)<=2}catch{return false}},'A remounted reader restores its precise settled paragraph');
+     assert.deepEqual(errors,[]);results.push(name+' defers full-message sampling until settled and restores within2px');continue;
+    }
     if(scene.startsWith('touch')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
