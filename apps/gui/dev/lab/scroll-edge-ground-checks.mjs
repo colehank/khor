@@ -21,7 +21,7 @@ export async function checkScrollEdgeGround(browser,{port,report,engine}){
   const evidence=[],errors=[];
   for(const width of [390,1280])for(const theme of ['dark','light'])for(const scene of ['list','workspaces']){
     const name=`scroll-ground-${engine}-${width}-${theme}-${scene}`,mobile=width<500;
-    const context=await browser.newContext({viewport:{width,height:844},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile,colorScheme:theme});
+    const context=await browser.newContext({viewport:{width,height:scene==='list'?320:844},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile,colorScheme:theme});
     const page=await context.newPage();page.setDefaultTimeout(12000);
     page.on('pageerror',error=>errors.push(String(error.stack??error)));
     try{
@@ -34,10 +34,10 @@ export async function checkScrollEdgeGround(browser,{port,report,engine}){
       const held=await view.elementHandle();
       const before=await view.evaluate(node=>{
         const area=node.parentElement,face=node.querySelector('[data-side-row] [data-face]').getBoundingClientRect(),box=area.getBoundingClientRect();
-        return {height:node.clientHeight,range:node.scrollHeight-node.clientHeight,bar:parseFloat(getComputedStyle(area).getPropertyValue('--lg-edge-top-size')),target:face.top-box.top+face.height/2-3,
+        return {height:node.clientHeight,range:node.scrollHeight-node.clientHeight,bar:parseFloat(getComputedStyle(area.querySelector(':scope > .lg-scroll-edge[data-bar]')).height),target:face.top-box.top+face.height/2-3,
           clip:{x:Math.round(face.x+face.width/2-4),y:Math.ceil(box.top)+1,width:8,height:2}};
       });
-      assert(before.bar>0&&before.range>before.target,'The real list scrolls beneath a measured bar');
+      assert(before.bar>0&&before.range>before.target,`The real list scrolls beneath a measured bar: ${JSON.stringify({engine,width,theme,scene,before})}`);
       const ground=await pixels(page,before.clip);
       await view.evaluate((node,top)=>{node.scrollTop=top;},before.target);
       await page.waitForFunction(()=>document.querySelector('[data-pane-body]')?.parentElement.hasAttribute('data-under'));
