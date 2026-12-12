@@ -6,7 +6,8 @@ import {writeFileSync,rmSync,mkdtempSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
-import {chromium} from 'playwright-core';
+import {chromium,webkit} from 'playwright-core';
+const engine=process.env.BROWSER_YIELD_ENGINE??'chromium';assert(['chromium','webkit'].includes(engine),'Unknown browser engine');
 const gui=fileURLToPath(new URL('..',import.meta.url)),port=Number(process.env.BROWSER_YIELD_PORT||23887);
 const prefix=`.browser-yield-${process.pid}`,paths=[];
 const artifact=mkdtempSync(join(process.env.KHOR_GATE_TMP||tmpdir(),'khor-browser-yield-'));
@@ -44,13 +45,26 @@ window.fixture={normalize,render:props=>flushSync(()=>root.render(<Fixture {...p
  const deadline=Date.now()+20000;
  while(!ready&&Date.now()<deadline){try{ready=(await fetch(`http://localhost:${port}/${prefix}.html`,{signal:AbortSignal.timeout(1000)})).ok;}catch{}if(!ready)await pause(100);}
  assert(ready,log||'Vite did not serve the fixture');
- browser=await chromium.launch({channel:'chrome',headless:process.env.BROWSER_YIELD_HEADED!=='1'});const page=await browser.newPage({viewport:{width:1100,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ browser=await(engine==='webkit'?webkit:chromium).launch({...(engine==='chromium'?{channel:(process.env.PLAYWRIGHT_CHROMIUM_CHANNEL??'chrome')||undefined}:{}),headless:process.env.BROWSER_YIELD_HEADED!=='1'});const page=await browser.newPage({viewport:{width:1100,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(`http://localhost:${port}/${prefix}.html`);await page.waitForFunction(()=>window.nativeFixture?.state('page')?.visible).catch(async error=>{
   console.error({errors,body:await page.locator('body').innerText(),vite:log});throw error;
  });
  for(const [address,want] of [['127.0.0.1:8924','http://127.0.0.1:8924/'],['localhost:8924/path?q=1','http://localhost:8924/path?q=1'],['LOCALHOST.:8924','http://localhost.:8924/'],['[::1]:8924','http://[::1]:8924/'],['127.1:8924','http://127.0.0.1:8924/'],['example.com','https://example.com'],['localhost.example.com','https://localhost.example.com'],['127.example.com','https://127.example.com'],['127.0.0.1.evil.example','https://127.0.0.1.evil.example'],['localhost@evil.example','https://localhost@evil.example'],['https://localhost:8924','https://localhost:8924'],['http://example.com','http://example.com'],['  ','']]) {
   assert.equal(await page.evaluate(value=>fixture.normalize(value),address),want||null,`wrong scheme for ${address}`);
  }
+ // Streaming text and decorative style changes outside the native host and
+ // overlays cannot change its presentation. Count actual host measurements.
+ await pause(400);
+ const mutationProof=await page.evaluate(async()=>{
+  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const outside=document.createElement('aside');Object.assign(outside.style,{position:'fixed',left:'1000px',top:'720px',width:'20px',height:'20px'});document.body.append(outside);await frame();
+  const host=document.querySelector('[data-native-page-tab="page"]'),read=host.getBoundingClientRect.bind(host);let reads=0;
+  host.getBoundingClientRect=()=>{reads++;return read()};
+  for(let i=0;i<24;i++){outside.className='stream-'+i;outside.textContent='chunk '+i;await frame();}
+  delete host.getBoundingClientRect;outside.remove();await frame();return{updates:24,hostReads:reads};
+ });
+ writeFileSync(join(artifact,'mutation-proof.json'),JSON.stringify({engine,...mutationProof},null,2));
+ assert.equal(mutationProof.hostReads,0,'Unrelated streaming mutations must not measure the native page host');
  const opens=()=>page.evaluate(()=>nativeFixture.calls.filter(c=>c.cmd==='open').length);
  const initial=await opens();await page.locator('[data-page-address]').focus();await pause(100);
  assert.equal(await page.evaluate(()=>nativeFixture.state('page').visible),false,'address editing without suggestions must hide the retained native page');
@@ -64,6 +78,14 @@ window.fixture={normalize,render:props=>flushSync(()=>root.render(<Fixture {...p
   await page.waitForFunction(()=>!nativeFixture.state('page').visible);assert.equal(await page.evaluate(()=>nativeFixture.calls.filter(c=>c.cmd==='move').length),before,'overlay cropped/moved the native page');
   await page.evaluate(()=>document.querySelector('[data-test-overlay]').remove());await page.waitForFunction(()=>nativeFixture.state('page').visible);
  }
+ // Becoming an overlay by attribute, then dropping its role, is as real
+ // as insertion/removal. Retain prior overlay identity through that change.
+ await page.evaluate(()=>{const node=document.createElement('div');node.dataset.testOverlay='';Object.assign(node.style,{position:'fixed',left:'10px',top:'120px',width:'200px',height:'100px'});document.body.append(node)});
+ await page.evaluate(()=>document.querySelector('[data-test-overlay]').setAttribute('role','menu'));
+ await page.waitForFunction(()=>!nativeFixture.state('page').visible);
+ await page.evaluate(()=>document.querySelector('[data-test-overlay]').removeAttribute('role'));
+ await page.waitForFunction(()=>nativeFixture.state('page').visible);
+ await page.evaluate(()=>document.querySelector('[data-test-overlay]').remove());
  // A modal question can miss the page while its scrim still covers it.
  await page.evaluate(()=>{const el=document.createElement('div');el.dataset.testOverlay='';el.setAttribute('role','alertdialog');el.setAttribute('aria-modal','true');Object.assign(el.style,{position:'fixed',left:'900px',top:'20px',width:'100px',height:'30px'});document.body.append(el);});
  await page.waitForFunction(()=>!nativeFixture.state('page').visible);await page.evaluate(()=>document.querySelector('[data-test-overlay]').remove());await page.waitForFunction(()=>nativeFixture.state('page').visible);
