@@ -65,7 +65,7 @@ async function run(engine, name) {
       assert.equal(await page.evaluate(()=>window.__cancelWire.calls.filter(call=>call.cmd==='chat_put').length),uploads,'Selection does not upload before picker confirmation');
       await page.locator('[data-attachment-picker] [data-file-picker-confirm]').click();
       await page.locator('[data-attachment-picker]').waitFor({state:'hidden'});
-      await until(()=>page.locator('[data-chat-send]').isEnabled(),'confirmed transfers make the draft ready');
+      await until(()=>page.locator('[data-chat-send]:not([inert]):not([aria-hidden=true])').isEnabled(),'confirmed transfers make the draft ready');
     };
     const emit = async (frames, gone = false, change = {}) => {
       await until(() => page.evaluate(id => window.__cancelWire.polls.some(p => !p.done && p.id === id), session), 'a real poll is waiting for this receipt');
@@ -90,7 +90,7 @@ async function run(engine, name) {
       assert(draft.startsWith('  original draft\nwith whitespace  '),'file selection preserves the literal draft');
       assert(draft.includes('[tiny.png]')&&draft.includes('[notes.txt]'),'confirmed files attach inline fields');
       assert.deepEqual(await draftContents(page), {files:2,documents:app?0:1},'Both files are retained before sending');
-      await page.locator('[data-chat-send]').click();
+      await page.locator('[data-chat-send]:not([inert]):not([aria-hidden=true])').click();
       await until(() => page.evaluate(() => window.__cancelWire.sends.length === 1), 'real send reached production API');
       const sent = await page.evaluate(() => window.__cancelWire.sends[0].args);
       assert.equal(sent.images.length, 1); assert.deepEqual(sent.files ?? [], app ? [] : [['terminal.txt', 'synthetic terminal block']]);
@@ -112,7 +112,7 @@ async function run(engine, name) {
         await page.evaluate(() => window.__cancelWire.sends[0].reject(new Error('old completion before receipt')));
         await page.locator('[data-chat-stop]').waitFor({state: 'detached'});
         await page.locator('[data-chat-input]').fill(sent.text);
-        await page.locator('[data-chat-send]').click();
+        await page.locator('[data-chat-send]:not([inert]):not([aria-hidden=true])').click();
         await until(() => page.evaluate(() => window.__cancelWire.sends.length === 2), 'second identical text send entered');
         const second = await page.evaluate(() => window.__cancelWire.sends[1].args);
         assert.equal(second.text, sent.text); assert.notEqual(second.token, sent.token);
