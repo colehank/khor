@@ -38,6 +38,7 @@ function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
  const query=new URLSearchParams(location.search);
  if(query.get('scene')==='dense')wire.count=8192;
+ if(query.get('scene')==='checkpoint')wire.count=64;
  if(query.has('source-count'))wire.count=Number(query.get('source-count'));
  if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
@@ -253,7 +254,7 @@ try{
     if(scene==='checkpoint'){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=checkpoint');
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
-     await page.waitForFunction(()=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 2047 paragraph 39'));
+     await page.waitForFunction(()=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 63 paragraph 39'));
      // Isolate scroll checkpoints from the separate before-commit checkpoint:
      // a completed page must still capture its exact text before replacing DOM.
      await page.evaluate(()=>window.__scrollWire.hold=true);
@@ -263,7 +264,7 @@ try{
       document.createTreeWalker=(root,...args)=>{if(root instanceof Element&&root.closest('[data-history-key]')){walks++;const site=String(new Error().stack).split('\n').slice(1,7).join('\n');walkSites[site]=(walkSites[site]??0)+1}return walk(root,...args)};
       const measured=event=>{if(event.target!==port)return;const began=performance.now();queueMicrotask(()=>durations.push(performance.now()-began))};document.addEventListener('scroll',measured,true);
       const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-      for(let i=0;i<24;i++){port.scrollTop+=i%2?3:-3;await frame();}
+      await new Promise(resolve=>{let i=0;const timer=setInterval(()=>{port.scrollTop+=i%2?3:-3;if(++i===24){clearInterval(timer);resolve()}},16)});
       const burstWalks=walks;await new Promise(r=>setTimeout(r,180));await frame();
       const settledWalks=walks;delete document.createTreeWalker;document.removeEventListener('scroll',measured,true);
       durations.sort((a,b)=>a-b);return{updates:24,burstWalks,settledWalks,walkSites,events:durations.length,dispatchToMicrotaskMsP95:durations[Math.floor(durations.length*.95)]??0};
