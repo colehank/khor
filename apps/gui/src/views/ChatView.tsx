@@ -698,7 +698,7 @@ export function ChatView({
   const [captureWhy, setCaptureWhy] = useState<string | null>(null);
   const captureNow = useRef<(() => void) | null>(null);
   const historyAnchor = useRef<{ key: string; ticket: number; point: HistoryTextPoint | null } | null>(null);
-  const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string}|null>(null);
+  const resumeReading=useRef<{saved:SavedReading;ticket:number;requested?:string;positioned?:boolean}|null>(null);
 
   const [loaded, setLoaded] = useState(false);
   /** The agent's own commands, as of the last frame that carried a set. */
@@ -1377,6 +1377,10 @@ export function ChatView({
     if(!pending||!element||element.clientHeight<=0||!history?.loaded||history.busy||history.error)return;
     if(capturePositionTicket()!==pending.ticket){resumeReading.current=null;return;}
     const item=paint.past.find(item=>item.historyEntries.includes(pending.saved.entry));
+    if(!pending.positioned&&resumeIndex>=0){
+      pending.positioned=true;
+      acceptRestoredPosition(pending.ticket,()=>virtualRows.virtualizer.scrollToIndex(resumeIndex,{align:"center",behavior:"instant"}));
+    }
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
     // A short wire page can contain only the saved picture or paragraph.
     // Restore enough of the previously visible window to place it at its
@@ -1395,6 +1399,9 @@ export function ChatView({
     virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===pending.ticket);
     if(!virtualRows.readingRowReady(node))return;
     acceptRestoredPosition(pending.ticket,()=>{
+      // The measured paragraph now owns the final offset, replacing any
+      // coarse index alignment still pending in the virtualizer.
+      virtualRows.virtualizer.scrollToOffset(element.scrollTop,{align:"start",behavior:"instant"});
       if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
     });
     resumeReading.current=null;
@@ -1840,9 +1847,12 @@ export function ChatView({
   const turnIndex = turnArrival ? timeline.findIndex(row => row.reference
     ? turnItem < 0 && turnUsesRecord(turnArrival.location.entry, row.reference)
     : row.i === (attachments.owner.get(turnItem)??turnItem)) : -1;
+  const resumeEntry=resumeReading.current?.saved.entry;
+  const resumeItem=resumeEntry?items.findIndex(item=>item.historyEntries?.includes(resumeEntry)):-1;
+  const resumeIndex=resumeItem<0?-1:timeline.findIndex(row=>!row.reference&&row.i===(attachments.owner.get(resumeItem)??resumeItem));
   const estimateRow = useCallback((index: number) => timeline[index].reference ? 1 : 68, [timeline]);
   const virtualRows = useVirtualRows(timeline, row => row.key, estimateRow, {
-    retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex]?.key,
+    retainedKey: timeline[turnIndex >= 0 ? turnIndex : searchIndex >= 0 ? searchIndex : resumeIndex]?.key,
     scrollSelector: "[data-chat-scroll]",
     follow: following.current && history?.window.latest !== false,
     positioned: true,

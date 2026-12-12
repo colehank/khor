@@ -16,7 +16,7 @@ const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latenc
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint','checkpoint-records'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory).flatMap(name=>{const file=join(directory,name);return statSync(file).isDirectory()?files(file):[file];});
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -38,7 +38,7 @@ function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
  const query=new URLSearchParams(location.search);
  if(query.get('scene')==='dense')wire.count=8192;
- if(query.get('scene')==='checkpoint')wire.count=64;
+ if(query.get('scene')?.startsWith('checkpoint'))wire.count=64;
  if(query.has('source-count'))wire.count=Number(query.get('source-count'));
  if(query.has('history-delay'))wire.slow={delay:Number(query.get('history-delay')),blankPages:Number(query.get('history-empty')),requests:[]};
  const invoke=async(cmd,args={})=>{
@@ -84,10 +84,10 @@ function transport(){
    frame:{kind:'note',update:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:args.binding==='short'?'The latest answer.':
     'Message '+index+' — '+('稳定的阅读位置。'.repeat(1+index%2))+'\n\n'}}}}
   }));
-  if(args.binding==='checkpoint'){
+  if(args.binding.startsWith('checkpoint')){
    for(const [offset,entry] of entries.entries()){
-    entry.starts_message=offset===0;
-    entry.frame.update.update.content.text=Array.from({length:40},(_,line)=>'Message '+(start+offset)+' paragraph '+line+' — 这是一段用于验证长消息阅读位置的正文。\n\n').join('');
+    entry.starts_message=args.binding==='checkpoint-records'||offset===0;
+    entry.frame.update.update.content.text=Array.from({length:args.binding==='checkpoint-records'?6:40},(_,line)=>'Message '+(start+offset)+' paragraph '+line+' — 这是一段用于验证长消息阅读位置的正文。\n\n').join('');
    }
   }
   if(args.binding==='media'){
@@ -251,10 +251,10 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
-    if(scene==='checkpoint'){
-     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=checkpoint');
+    if(scene.startsWith('checkpoint')){
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
-     await page.waitForFunction(()=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 63 paragraph 39'));
+     await page.waitForFunction(last=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 63 paragraph '+last),scene==='checkpoint-records'?5:39);
      // This fully loaded message isolates scroll checkpoints from the separate
      // before-commit checkpoint. Remount IO remains free to restore its cursor.
      const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await frame(page);
