@@ -714,7 +714,14 @@ aside[data-side] {
   padding-inline: var(--gap-group);
 }
 :root[data-traffic] [data-wide-top] {
-  padding-inline-start: var(--wide-lead-start);
+  /* traffic is window-relative; this row already starts at the Sidebar inset. */
+  padding-inline-start: calc(var(--traffic) - var(--gap-in));
+}
+/* A narrow native window has no SDK Sidebar, but retains the same outer
+   title-row inset as the wide and folded native window. Fullscreen has no
+   traffic lights and therefore no additional reservation. */
+:root[data-traffic][data-narrow] [data-nav-host] {
+  padding-top: var(--gap-in);
 }
 :root:not([data-traffic]) [data-folded-lead] {
   padding-inline-start: var(--gap-group);
@@ -2465,13 +2472,9 @@ aside[data-side] {
   background-repeat: no-repeat;
 }
 
-/* Tree separators share both gutters with the row's rounded highlight. */
-[data-files-list] [data-tree-entry][data-file] {
-  background-image: linear-gradient(var(--list-row-line), var(--list-row-line));
-  background-size: calc(100% - 2 * var(--gap-in)) var(--hair);
-  background-position: center bottom;
-  background-repeat: no-repeat;
-}
+/* Hierarchical trees use indentation and disclosure, with the same shared
+   hover/selection surface as lists. Horizontal separators belong to flat
+   listings above, never to the tree or its branch snapshot. */
 
 /* **No key equivalents under a finger** (V10): a phone has no ⌘. */
 @media (pointer: coarse) {

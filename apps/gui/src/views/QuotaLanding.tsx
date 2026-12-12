@@ -1057,6 +1057,7 @@ export function QuotaLanding({
   landOn = null,
   bare = false,
   stale = false,
+  staleMessage,
   devices,
 }: {
   /** **Drawn inside the session's 附栏** (UX-37 §2, the owner's 「额度页面
@@ -1068,6 +1069,7 @@ export function QuotaLanding({
   /** The shell cannot reach khor: what is on the board is the last
       answer, and R0's caption says so (components/RegionState). */
   stale?: boolean;
+  staleMessage?: string;
   /** Only for the faces (UX-32): a row's base is its account's home
       machine, and the device table is where faces live. */
   devices: DeviceRow[];
@@ -1621,7 +1623,7 @@ export function QuotaLanding({
   const staleSay =
     stale || (error && board !== null) ? (
       <span data-quota-stale title={error ?? undefined}>
-        {stale ? gui.backend_unreachable : error}
+        {stale ? staleMessage ?? gui.backend_unreachable : error}
       </span>
     ) : undefined;
   /** The narrow face's head has one line, so it keeps both at its end. */
@@ -1746,7 +1748,7 @@ export function QuotaLanding({
                 {list}
               </ListPane>
             )}
-            <Region kind="detail" title={gui.accounts_tab} caption={stale ? gui.backend_unreachable : undefined}>
+            <Region kind="detail" title={gui.accounts_tab} caption={stale ? staleMessage ?? gui.backend_unreachable : undefined}>
               {empty}
             </Region>
           </div>

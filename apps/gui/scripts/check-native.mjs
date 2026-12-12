@@ -105,7 +105,7 @@ if (existsSync(dist) && statSync(dist).mtimeMs > statSync(guiBin).mtimeMs) {
 // The numbers the window was built with, read where they live.
 const traffic = readFileSync(join(gui, "src-tauri", "src", "traffic.rs"), "utf8");
 const X = Number(traffic.match(/pub const X: f64 = ([\d.]+);/)?.[1]);
-const HEAD = Number(traffic.match(/pub const PANE_HEAD: f64 = ([\d.]+);/)?.[1]);
+const HEAD = Number(traffic.match(/pub const PANE_HEAD: f64 = ([\d.]+);/)?.[1]) + 2 * Number(traffic.match(/pub const FRAME_INSET: f64 = ([\d.]+);/)?.[1]);
 if (!Number.isFinite(X) || !Number.isFinite(HEAD)) {
   console.error("probe dead: traffic.rs no longer spells X / PANE_HEAD the way this gate reads them");
   process.exit(1);

@@ -60,6 +60,7 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   assert(evidence.materials.every(material=>material.glass===material.balanced&&material.blur.includes(`blur(${material.depth})`)),'Standalone workspace capsules retain balanced glass inside Sidebar');
 
   const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');
+  assert(await tree.locator('[data-tree-entry]').evaluateAll(rows=>rows.every(row=>getComputedStyle(row).backgroundImage==='none'&&parseFloat(getComputedStyle(row).borderBottomWidth)===0)),'Hierarchical rows have no horizontal separators, including unselected files');
   const weight=()=>selected.locator('button').evaluate(button=>getComputedStyle(button).fontWeight);
   const ordinaryWeight=await weight();await selected.locator('[data-file-path]').click();
   assert.deepEqual(await surface(selected),evidence.selected,'File selection uses the session list surface and hides its separator');

@@ -58,11 +58,14 @@
 /// already have.
 pub const PANE_HEAD: f64 = 52.0;
 
-/// **Where the first button's left edge goes**: the rail's own glyph
-/// box — a `--rail-item` box centred in `--rail-w`, `(64 − 48) / 2` (第
-/// 十三轮 第 2 条:「三颗按钮的第一颗左边缘 = 竖栏图标框的左边缘」). Read
-/// against `tokens.css` by `check-boot.mjs`.
-pub const X: f64 = 8.0;
+/// First button's left edge: the floating Sidebar's outer inset plus
+/// its inner `--gap-in`. Read against tokens.css by check-boot.mjs.
+pub const X: f64 = 16.0;
+
+/// The floating Sidebar's outer inset (`--gap-in`), before its first row.
+/// AppKit positions in window coordinates, not Sidebar coordinates. Keep this
+/// in the same native/CSS geometry check as the row height and leading gap.
+pub const FRAME_INSET: f64 = 8.0;
 
 /// The gap after the trio before the row draws the search box —
 /// `--gap-in`, the distance between the parts of one thing. Read against
@@ -93,6 +96,10 @@ pub struct Lights {
 /// tall, given what the buttons measured.
 pub fn inset_y(row_h: f64, m: &Lights) -> f64 {
     row_h / 2.0 + m.inside - m.button / 2.0
+}
+
+pub fn window_inset_y(m: &Lights) -> f64 {
+    FRAME_INSET + inset_y(PANE_HEAD, m)
 }
 
 /// What the buttons measured at startup, kept so the trio can be put
@@ -229,7 +236,7 @@ unsafe fn read(win: *mut AnyObject) -> Option<Lights> {
 #[cfg(target_os = "macos")]
 pub fn place(win: *mut std::ffi::c_void) {
     let Some(m) = MEASURED.get() else { return };
-    let (x, y) = (X, inset_y(PANE_HEAD, m));
+    let (x, y) = (X, window_inset_y(m));
     unsafe {
         let w = win as *mut AnyObject;
         let close: *mut AnyObject = msg_send![w, standardWindowButton: 0usize];
@@ -346,8 +353,13 @@ mod tests {
         assert_eq!(older_centre(inset_y(PANE_HEAD, &older)), 26.0);
         // The room the row keeps clear: the inset, the trio, and one gap
         // — where the landing strip starts, before x 78.
-        assert_eq!(room(X, GAP, &older), 68.0);
-        assert_eq!(room(X, GAP, &now), 76.0);
+        assert_eq!(room(X, GAP, &older), 76.0);
+        assert_eq!(room(X, GAP, &now), 84.0);
+        assert_eq!(centre(window_inset_y(&now)), FRAME_INSET + PANE_HEAD / 2.0);
+        assert_eq!(
+            older_centre(window_inset_y(&older)),
+            FRAME_INSET + PANE_HEAD / 2.0
+        );
     }
 
     /// **A kept measurement is used only on the system and build it was

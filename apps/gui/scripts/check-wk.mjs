@@ -504,7 +504,7 @@ if (said.pdf?.loadFailed) {
   };
   const railW = px("rail-w");
   const railItem = px("rail-item");
-  const glyphLeft = (railW - railItem) / 2;
+  const glyphLeft = px("gap-in") + (railW - railItem) / 2;
   // **The row as written** (38 since 2026-09-29). This used to add
   // `--touch` and `--tab-lip`, the sum `--pane-head` was until 第十五轮
   // wrote it down — and from then on it measured a row nobody drew.
