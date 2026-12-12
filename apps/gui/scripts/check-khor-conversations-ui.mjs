@@ -67,8 +67,9 @@ try {
    }
    else if(cmd==='session_drafts')result=[...editors.values()];
    else if(cmd==='devices')result=devices;
-   else if(cmd==='agents')result=[{name:'fixture-acp'}];
-   else if(cmd==='session_import'&&args.action.kind==='inventory')result={kind:'inventory',home:args.home,value:{runner:null,agents:[{id:'dsh',name:'DeepSeek Harness',program:'/fixture/bin/dsh',config:null,road:'builtin',said:null,capabilities:[],registry:null},...['claude','codex'].map(id=>({id,name:id,program:'/fixture/bin/'+id,config:null,road:'native-acp',said:null,capabilities:[],registry:null})),{id:'fixture-acp',name:'fixture-acp',program:'/fixture/bin/acp',config:null,road:'native-acp',said:null,capabilities:[],registry:null}]}};
+   else if(cmd==='agents')result=[{name:'fixture-acp',registered:true},{name:'fixture',registered:true},{name:'absent-default',registered:false}];
+   else if(cmd==='session_import'&&args.action.kind==='inventory')result={kind:'inventory',home:args.home,value:{runner:null,agents:[{id:'dsh',name:'DeepSeek Harness',program:'/fixture/bin/dsh',config:null,road:'builtin',said:null,capabilities:[],registry:null},...['claude','codex'].map(id=>({id,name:id,program:'/fixture/bin/'+id,config:null,road:'native-acp',said:null,capabilities:[],registry:null}))]}};
+   else if(cmd==='open_session'){await route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:'Private fixture: creation intercepted'});return;}
    else if(cmd==='launch_presets')result=[];
    else if(cmd==='ls'){
     if(holdListing){holdListing=false;await new Promise(resolve=>{releaseListing=resolve;});}
@@ -93,12 +94,33 @@ try {
      histories.get(payload.session).push(message);result.run=id;
     }
     else if(action==='stop'){const item=histories.get(payload.session).find(m=>m.id===payload.run);item.command.status='done';item.command.ended_at_ms=Date.now();}
-    else if(action==='manage')result.data=payload.operation==='poll'?{status:'done',result:{configOptions:[]}}:{job:'fixture-settings',status:'running'};
+    else if(action==='manage')result.data=['poll','acp_poll'].includes(payload.operation)?{status:'done',result:{configOptions:[],authMethods:[]}}:{job:'fixture-settings',status:'running'};
    }
    await route.fulfill({contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(result)});
   });
   // The page and API share one server; bridge POSTs are intercepted above.
   await page.goto(`http://localhost:${port}/${basename(fixture)}/index.html?bridge=${port}`);
+  if(process.env.REGISTERED_ACP_ONLY==='1'){
+   for(const width of [1000,390])for(const agent of ['fixture-acp','fixture']){
+    await page.setViewportSize({width,height:760});
+    const registered=page.waitForResponse(response=>new URL(response.url()).pathname==='/agents');
+    await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNew();});
+    await registered;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await page.locator('[data-new-session-launch]').getByRole('combobox').click();
+    for(const id of ['fixture-acp','fixture'])assert.equal(await page.locator(`[data-choice-option="agent:${id}"]`).count(),1,'each configured ACP identity is available without an installer match');
+    assert.equal(await page.locator('[data-choice-option="agent:absent-default"]').count(),0,'unconfigured defaults are not claimed as installed');
+    await page.locator(`[data-choice-option="agent:${agent}"]`).click();
+    await page.waitForFunction(()=>document.querySelector('[data-acp-setup-ready]'));
+    assert(calls.some(call=>call.cmd==='khor_agent'&&call.args.action==='manage'&&call.args.payload.operation==='acp_initialize'&&call.args.payload.agent===agent),'initialize uses the configured opaque identity');
+    const before=calls.length;await page.locator('[data-new-session-create]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-new-session-error]'));
+    const sent=calls.slice(before).find(call=>call.cmd==='open_session');
+    assert.equal(sent?.args.agent,agent,'creation preserves the selected registration, not its display alias');
+    await page.screenshot({path:join(out,`${name}-${width}-${agent}-registered.png`)});
+    results.push({engine:name,width,agent,registered:true,passed:true});
+   }
+   assert.deepEqual(errors,[]);await browser.close();browser=null;continue;
+  }
   if(process.env.COMMAND_COMPLETION_ONLY==='1'){
    commands=[{name:'help',description:'Slash command fixture'},{name:'$build',description:'Advertised skill fixture'}];
    await page.evaluate(A=>window.showChat(A),A);const input=page.locator('[data-chat-composer]');
@@ -294,6 +316,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.REGISTERED_ACP_ONLY==='1'?'Registered ACP routes: opaque identities outside installer inventory, collision-safe labels, initialize and creation IDs passed':process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}

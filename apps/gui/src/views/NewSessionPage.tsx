@@ -1,7 +1,7 @@
 import {useFocusedPage} from "@/lib/focused-page";
 import {ScrollArea} from '@/components/ScrollArea';
 import {AcpAgentSetup,EMPTY_ENVIRONMENT,type SessionEnvironment} from "@/views/AcpAgentSetup";
-import {agentPresentation,conversationAgents,conversationRecents} from '@/lib/acp-session';
+import {agentPresentation,conversationLaunchAgents,conversationRecents} from '@/lib/acp-session';
 import {managePi} from "@/lib/pi-accounts";
 import {KhorSessionSetup, type KhorModelSelection} from '@/views/KhorSessionSetup';
 // New session: the target, its current directory, and what to run. The same
@@ -184,8 +184,7 @@ export function NewSessionPage({
     return()=>{live=false;window.clearTimeout(wait);};
   },[directoryKey,target?.hosts,channel]);
   const directoryFacts=directory?.key===directoryKey?directory.facts:null;
-  const agents = conversationAgents([...known.map(a=>a.name),...installed.filter(a=>supportsConversation(a.road)).map(a=>a.id)],launch.kind==='agent'?launch.agent:undefined)
-    .filter(id=>installed.some(agent=>supportsConversation(agent.road)&&(agent.id===id||agent.registry===id)));
+  const agents = conversationLaunchAgents(known,installed.filter(agent=>supportsConversation(agent.road)),launch.kind==='agent'?launch.agent:undefined);
   const allChoices: LaunchOption[] = [{id:'khor',label:'khor',icon:kindIcon('gui','khor'),launch:{kind:'khor'}}, {
     id: 'shell',
     label: 'Shell',
@@ -214,6 +213,7 @@ export function NewSessionPage({
   })), ...agents.map(name => ({
     id: 'agent:' + name,
     label: agentPresentation(name).name,
+    aside: agents.some(other=>other!==name&&agentPresentation(other).name===agentPresentation(name).name)?name:undefined,
     terms: name,
     icon: kindIcon('agent', name),
     launch: {

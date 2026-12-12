@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {agentPresentation,conversationAgents,conversationRecents,agentSetupFailure,configValueName} from '../src/lib/acp-session.ts';
+import {agentPresentation,conversationAgents,conversationLaunchAgents,conversationRecents,agentSetupFailure,configValueName} from '../src/lib/acp-session.ts';
 
 assert.equal(agentPresentation('codex').name,'Codex');
 assert.equal(agentPresentation('claude').native,true);
@@ -18,6 +18,11 @@ const restored=conversationAgents(registered,'codex-acp');
 assert.deepEqual(restored,['claude','codex-acp','dsh','reviewer-acp'],'Remembered connections retain their exact routing identifier');
 assert.deepEqual(conversationAgents(['deepseek-harness-acp','dsh']),['claude','codex','dsh']);
 assert.deepEqual(conversationAgents(['deepseek-harness-acp'],'deepseek-harness-acp'),['claude','codex','deepseek-harness-acp']);
+const configured=[{name:'codex-acp',registered:false},{name:'reviewer-acp',registered:true},{name:'reviewer',registered:true},{name:'absent-default',registered:false}];
+assert.deepEqual(conversationLaunchAgents(configured,[]),['reviewer-acp','reviewer'],'explicit ACP routes do not require a known installer or a vendor name');
+assert.deepEqual(conversationLaunchAgents(configured,[{id:'claude',registry:'claude-acp'}]),['claude','reviewer-acp','reviewer'],'automatic defaults still require a detected ACP road');
+assert.deepEqual(conversationLaunchAgents([{name:'codex-acp',registered:true}],[],'codex-acp'),['codex-acp'],'an explicit override of a shipped name survives missing automatic installation');
+assert.deepEqual(conversationRecents(['agent:reviewer','agent:reviewer-acp'],['reviewer-acp','reviewer']),['agent:reviewer','agent:reviewer-acp'],'same display label never reroutes a configured identity');
 assert.deepEqual(conversationRecents(['agent:codex','term:claude','agent:codex-acp','agent:reviewer'],restored),['agent:codex-acp','term:claude','agent:reviewer-acp'],'Grouped choices keep recent order without changing saved connections');
 for(const reason of ['npm_cache_unavailable','npm_package_unavailable','npm_download_failed','node_unavailable']){
   const message=agentSetupFailure(reason,'transport closed token=private');

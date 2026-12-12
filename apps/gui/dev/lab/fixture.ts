@@ -867,10 +867,10 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           case "usage": answer = labUsage(); break;
           case "quota": answer = { quota:quota[0] ? {windows:quota[0].reading.windows,as_of:null,plan:'Max 20x',credits:null,fill:.36,source:'lab',limit_reached:false} : null,trouble:null }; break;
           case "agent_fleet": answer = { runner: null, agents: [] }; break;
-          case "agents": answer = [{name:'codex-acp',command:'npx -y @agentclientprotocol/codex-acp@2.2.2'},
-            {name:'dsh',command:'dsh --profile acp'},
-            {name:'claude-acp',command:'npx -y @agentclientprotocol/claude-agent-acp@0.94.0'},
-            {name:'reviewer-acp',command:'reviewer'}];break;
+          case "agents": answer = [{name:'codex-acp',command:'npx -y @agentclientprotocol/codex-acp@2.2.2',registered:false},
+            {name:'dsh',command:'dsh --profile acp',registered:false},
+            {name:'claude-acp',command:'npx -y @agentclientprotocol/claude-agent-acp@0.94.0',registered:false},
+            {name:'reviewer-acp',command:'reviewer',registered:true}];break;
           case "about": answer=labAbout;break;
           case '__ai_preview/update-mode': updateMode=String(body.mode??'current');answer=true;break;
           case 'app_update_status': answer=appUpdate;break;

@@ -2246,8 +2246,13 @@ impl Node {
                 }
             }
         }
-        agents.extend(self.agents_loaded()?.doc.all());
+        agents.extend(self.registered_agents()?);
         Ok(agents.into_iter().collect())
+    }
+
+    /// Explicit registrations, independently of shipped or detected defaults.
+    pub fn registered_agents(&self) -> Result<Vec<(String, AgentSpec)>, String> {
+        Ok(self.agents_loaded()?.doc.all())
     }
 
     /// A registration takes precedence over the shipped launch default.

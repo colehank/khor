@@ -448,6 +448,31 @@ mod tests {
         Scratch(p)
     }
 
+    #[test]
+    fn explicit_acp_routes_are_distinct_from_shipped_installation_defaults() {
+        let root = root("explicit-routes");
+        let node = Node::open(root.to_path_buf()).unwrap();
+        let defaults = crate::agents(&root).unwrap();
+        assert!(
+            !defaults
+                .iter()
+                .find(|row| row.name == "codex-acp")
+                .unwrap()
+                .registered
+        );
+        for name in ["reviewer-acp", "codex-acp"] {
+            node.register_agent(name, &["private-provider".into(), "--acp".into()])
+                .unwrap();
+        }
+        let rows = crate::agents(&root).unwrap();
+        for name in ["reviewer-acp", "codex-acp"] {
+            let row = rows.iter().find(|row| row.name == name).unwrap();
+            assert!(row.registered);
+            assert_eq!(row.command, "private-provider --acp");
+            assert!(matches!(node.agent_seen(name).unwrap(), None));
+        }
+    }
+
     /// **The four answers stay four on the way out.** This is the
     /// flattening this module exists to prevent, and the assertion is
     /// on the *serialised* shape rather than on the enum, because the
