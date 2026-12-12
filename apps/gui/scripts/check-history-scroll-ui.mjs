@@ -275,7 +275,7 @@ try{
      const before=await page.evaluate(point);await page.evaluate(before=>{
       window.__checkpointBefore=before;window.__checkpointWrites=[];
       const native=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
-      Object.defineProperty(Element.prototype,'scrollTop',{...native,set(value){native.set.call(this,value);if(this.matches('[data-chat-scroll]'))window.__checkpointWrites.push({value,actual:native.get.call(this),stack:String(new Error().stack).split('\\n').slice(1,8).join('\\n')})}});
+      Object.defineProperty(Element.prototype,'scrollTop',{...native,set(value){native.set.call(this,value);if(this.matches('[data-chat-scroll]'))window.__checkpointWrites.push({value,actual:native.get.call(this),stack:String(new Error().stack)})}});
      },before);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
      await view.locator('[data-history-key]').first().waitFor();await until(async()=>{try{return Math.abs((await page.evaluate(point,before)).top-before.top)<=2}catch{return false}},'A remounted reader restores its precise settled paragraph');
      assert.deepEqual(errors,[]);results.push(name+' keeps text traversal out of scroll tasks and restores within2px');continue;
