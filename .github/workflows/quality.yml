@@ -48,12 +48,14 @@ jobs:
           gh run download 48887792090 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
           gh run download 48887792090 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
           mkdir -p apps/gui/src/gen apps/gui/dev/lab/data "$RUNNER_TEMP/evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/verification-commit.txt"
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
           cp "$RUNNER_TEMP/frontend/lab-world.generated.json" apps/gui/dev/lab/data/world.generated.json
           cargo run --locked -q -p khor-catalog --bin gen_ts > apps/gui/src/gen/catalog.ts
       - run: npm ci --prefix apps/gui
       - name: Browser dependencies
-        run: bash scripts/install-ci-playwright.sh chromium webkit
+        working-directory: apps/gui
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Types and static geometry contracts
         working-directory: apps/gui
         run: |
