@@ -86,9 +86,10 @@ jobs:
           git fetch --no-tags --depth=1 origin c65196f198e84e9981dd420016337dbd567f62f7
           git worktree add --detach "$env:RUNNER_TEMP/baseline" c65196f198e84e9981dd420016337dbd567f62f7
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/windows-target"
-          python -c "from pathlib import Path;import os;new=Path('crates/node/src/files.rs').read_text();start=new.index('    #[cfg(windows)]\n    #[test]\n    fn a_mixed_separator_from_an_old_client');end=new.index('    /// Relative paths are refused',start);p=Path(os.environ['RUNNER_TEMP'])/'baseline/crates/node/src/files.rs';old=p.read_text();p.write_text(old.replace('    /// Relative paths are refused',new[start:end]+'    /// Relative paths are refused'))"
-          cargo test --manifest-path "$env:RUNNER_TEMP/baseline/Cargo.toml" -p khor-node --lib files::tests::a_mixed_separator_from_an_old_client -- --exact *> "$env:RUNNER_TEMP/evidence/old-native.log"
+          python -c "from pathlib import Path;import os;new=Path('crates/node/src/files.rs').read_text(encoding='utf-8');start=new.index('    #[cfg(windows)]\n    #[test]\n    fn a_mixed_separator_from_an_old_client');end=new.index('    /// Relative paths are refused',start);p=Path(os.environ['RUNNER_TEMP'])/'baseline/crates/node/src/files.rs';old=p.read_text(encoding='utf-8');p.write_text(old.replace('    /// Relative paths are refused',new[start:end]+'    /// Relative paths are refused'),encoding='utf-8')"
+          cargo test --manifest-path "$env:RUNNER_TEMP/baseline/Cargo.toml" -p khor-node --lib files::tests::a_mixed_separator_from_an_old_client_reopens_a_verbatim_directory -- --exact *> "$env:RUNNER_TEMP/evidence/old-native.log"
           if ($LASTEXITCODE -eq 0) { throw 'Old Windows path implementation did not reproduce the failure' }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP/evidence/old-native.log" -Pattern 'a_mixed_separator_from_an_old_client_reopens_a_verbatim_directory .*FAILED' -Quiet)) { Get-Content "$env:RUNNER_TEMP/evidence/old-native.log" -Tail 80; throw 'Baseline did not reach the intended assertion' }
           cargo test -p khor-node --lib agent_fleet:: -- --test-threads=1 *> "$env:RUNNER_TEMP/evidence/fleet.log"
           if ($LASTEXITCODE -ne 0) { Get-Content "$env:RUNNER_TEMP/evidence/fleet.log" -Tail 90; throw 'Fleet tests failed' }
           cargo test -p khor-node --lib files::tests:: *> "$env:RUNNER_TEMP/evidence/files.log"
