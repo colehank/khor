@@ -1,6 +1,6 @@
 import {useEffect} from 'react';
 import {agentFleet,fetchDevices} from '@/api';
-import {installedImportAgents} from '@/lib/session-import';
+import {discoveredImportAgents} from '@/lib/session-import';
 import {readImportCatalog,refreshImportCatalog} from '@/lib/session-import-source';
 import {importMachineAway} from '@/components/ImportPicker';
 
@@ -22,7 +22,7 @@ export function useAgentDiscovery(enabled:boolean){
             try{
               const fleet=await agentFleet(machine.id);
               const catalog=await readImportCatalog(machine.id);
-              const installed=installedImportAgents(fleet);
+              const installed=discoveredImportAgents(fleet);
               for(const agent of catalog.agents){
                 if(stopped||document.hidden)break;
                 if(!installed.has(agent.agent))continue;
