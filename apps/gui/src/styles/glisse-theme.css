@@ -27,6 +27,21 @@
 /* The SDK sidebar supplies one continuous material for its header and
    lists. Nested readers must not paint an opaque rectangle over it. */
 [data-app-sidebar] .lg-scroll-view[data-glisse-backdrop]{background-color:transparent}
+/* The SDK owns the scroll edge, blur layers and measured bar. Its default
+   fade retains 40% content at the top, leaving coloured ghosts under titles.
+   Only adapt the alpha curve for actual bars: the upper edge now reveals its
+   own ground completely. Keep the SDK's bottom curve and unbarred readers. */
+.lg-scroll-area[data-bar]{
+  --khor-scroll-head-fade:transparent 0,transparent calc(.6 * var(--lg-edge-top-size)),rgb(0 0 0 / .8) calc(.85 * var(--lg-edge-top-size)),#000 var(--lg-edge-top-size);
+}
+.lg-scroll-area.lg-scroll[data-bar][data-soften=filter],
+.lg-scroll-area.lg-scroll[data-bar][data-soften=backdrop]>.lg-scroll-view{
+  --lg-edge-fade:linear-gradient(to bottom,var(--khor-scroll-head-fade));
+}
+.lg-scroll-area.lg-scroll[data-bar][data-soften=filter][data-foot],
+.lg-scroll-area.lg-scroll[data-bar][data-soften=backdrop][data-foot]>.lg-scroll-view{
+  --lg-edge-fade:linear-gradient(to bottom,var(--khor-scroll-head-fade),#000 calc(100% - var(--lg-edge-bottom-size)),rgb(0 0 0 / .8) calc(100% - .85 * var(--lg-edge-bottom-size)),rgb(0 0 0 / .5) calc(100% - .6 * var(--lg-edge-bottom-size)),rgb(0 0 0 / .4) 100%);
+}
 /* Navigation stays in the SDK Sidebar; the active pane has its own Toolbar. */
 [data-settings-navigation] [data-more-open]{font-size:var(--text-body);line-height:var(--text-body--line-height)}
 [data-settings-navigation] [data-more-glyph]{flex:none;color:var(--muted-foreground)}
