@@ -51,7 +51,9 @@ async function maturityProbe({profile=false}={}) {
     const flags=new Map(), percentile=(values,q)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor(sorted.length*q)]??0};
     const restore=()=>{for(const [node,value]of flags){if(value===null)node.removeAttribute('data-glisse-refraction');else node.setAttribute('data-glisse-refraction',value)}};
     try{
-      for(const mode of ['baseline','nav-flat','pane-flat','root-flat','native-chrome','native-chrome','root-flat','pane-flat','nav-flat','baseline']){
+      const modes=['baseline','nav-flat','pane-flat','root-flat'];
+      if(document.documentElement.hasAttribute('data-window-native-chrome'))modes.push('native-chrome');
+      for(const mode of [...modes,...modes.toReversed()]){
         restore();resetChrome();
         if(mode==='native-chrome'){document.documentElement.setAttribute('data-window-transparent','');window.dispatchEvent(new Event('khor:window-surface'))}
         const selector=mode==='nav-flat'?'[data-landing-pair]':mode==='pane-flat'?'[data-app-sidebar],[data-app-sidebar-material]':mode==='root-flat'?'html':null;
