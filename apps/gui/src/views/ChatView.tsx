@@ -806,16 +806,17 @@ export function ChatView({
   // lie about. Both are cleared by arriving at the bottom, which is the
   // only way this pair can go to zero (docs/UX.md 角标可归零).
   const { scroller, column: chatColumn, away, showReturn, fresh, onScroll, captureDisclosure, toBottom, capturePositionTicket, beginPageLayout, acceptRestoredPosition, following, readingLatest, replyComplete, markReplyComplete } = useChatScroll(paint, true, history?.window.latest !== false);
-  const rememberReading=()=>{
+  const readingCheckpoint=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const rememberReading=(precise=true)=>{
     const element=scroller.current;
-    if(!sourceBinding||!element||!history?.loaded||resumeReading.current)return;
+    if(!sourceBinding||!element||!element.isConnected||element.clientHeight<=0||!history?.loaded||resumeReading.current)return;
     const key=readingKey(id,sourceBinding);
     if(following.current){readingPlaces.delete(key);return;}
     const top=element.getBoundingClientRect().top;
     const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.getBoundingClientRect().bottom>top);
     const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node?.dataset.historyKey);
     if(!node||!item)return;
-    const point=captureHistoryTextPoint(node,element,item),source=point?.contribution?.entry;
+    const point=precise?captureHistoryTextPoint(node,element,item):null,source=point?.contribution?.entry;
     const page=history.window.pages.find(page=>page.entries.some(entry=>source?entry.key===source:item.historyEntries.includes(entry.key)));
     if(!page)return;
     const entry=source??item.historyEntries.find(key=>page.entries.some(candidate=>candidate.key===key));
@@ -842,7 +843,16 @@ export function ChatView({
   // window even if the final scroll happened during the read, and capture
   // once before React detaches this session's DOM on a tab switch.
   const rememberReadingNow=useRef(rememberReading);rememberReadingNow.current=rememberReading;
-  useLayoutEffect(()=>()=>rememberReadingNow.current(),[id]);
+  const scheduleReadingCheckpoint=()=>{
+    // The pan keeps its cheap keyed-row checkpoint immediately. Full DOM text
+    // sampling runs once reading settles, or synchronously before detaching.
+    if(readingCheckpoint.current!==null)clearTimeout(readingCheckpoint.current);
+    readingCheckpoint.current=setTimeout(()=>{readingCheckpoint.current=null;rememberReadingNow.current();},120);
+  };
+  useLayoutEffect(()=>()=>{
+    if(readingCheckpoint.current!==null)clearTimeout(readingCheckpoint.current);
+    readingCheckpoint.current=null;rememberReadingNow.current();
+  },[id]);
   const box = useRef<ComposerInputHandle>(null);
   const coarse = useCoarse();
   const narrow = useNarrow();
@@ -2123,7 +2133,8 @@ export function ChatView({
           const wasReadingLatest = readingLatest.current;
           onScroll();
           if (!wasReadingLatest && readingLatest.current) historyView.current?.wake();
-          rememberReading();
+          rememberReading(false);
+          scheduleReadingCheckpoint();
         }}
         onKeyDown={event => {
           if (!globalScrollbar || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
