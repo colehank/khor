@@ -9,7 +9,7 @@ async function maturityProbe() {
     throw Error(label);
   };
   const visible = node => node && !node.closest('[inert],[aria-hidden="true"]') && node.getClientRects().length;
-  const seat = key => [...document.querySelectorAll(`[data-landing="${key}"],[data-rail-item="${key}"]`)].find(visible)?.closest('[role="tab"]');
+  const seat = key => [...document.querySelectorAll(`[data-landing="${key}"]`)].find(visible)?.closest('[role="tab"]');
   await until(() => ['devices','sessions','quota','workspaces'].every(seat), 'Root navigation did not mount');
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   const first = await invoke('devices');
