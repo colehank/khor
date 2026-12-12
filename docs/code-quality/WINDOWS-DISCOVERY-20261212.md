@@ -22,7 +22,8 @@ Codex 标题读取其 append-only `session_index.jsonl` 的最多 4MiB 尾部，
 
 - [Windows 原生回归 48983766530](https://github.com/colehank/khor/actions/runs/48983766530)：旧代码的 verbatim 混合路径用例真实失败；修复后 fleet 8、files 4 和默认 DSH 身份 1 项通过。覆盖用户目录中的 Claude.exe、npm 的 codex.cmd／dsh.cmd／npx.cmd 和 PATH 优先级。
 - [界面旧红新绿 48985054747](https://github.com/colehank/khor/actions/runs/48985054747)：旧代码 Chromium 8 例全部因实际路径或行文字溢出失败；修复后的生产 FilesPane／PopupButton 在 Chromium／WebKit、390／1200、深／浅主题下 16 例通过。类型、设计门、导入和路径单元检查及双引擎会话取消检查通过。运行时对应 `dd7a19aea`；这份证据不覆盖后加的桌面历史目录。
-- 桌面来源回归使用独立子进程和私有 home，清空 CLI 路径与账户环境；生成三类真实格式的本地历史，检查 Refresh、Preview、拒绝可写 Apply、Observe、身份保持和源文件字节不变。当前原生检查为 [48987267405](https://github.com/colehank/khor/actions/runs/48987267405)，运行时对应 `53eed88c7`，结果待收齐。
+- 桌面来源回归使用独立子进程和私有 home，清空 CLI 路径与账户环境；生成三类真实格式的本地历史，检查 Refresh、Preview、拒绝可写 Apply、Observe、身份保持和源文件字节不变。[Windows 原生 job](https://github.com/colehank/khor/actions/runs/48987267405/job/150673527190) 全部通过：fleet 9、import 10、native readers 126／1 ignored、DSH 5／1 ignored；运行时对应 `53eed88c7`。
+- 同次 Ubuntu 的 fleet 8 和 import 10 通过，但扩大到整个 `adaptor::` 批次后有 10 个 tmux 用例失败（其余 121 passed、2 ignored），因此整条 run 并非全绿。[分进程原生验证 48988408248](https://github.com/colehank/khor/actions/runs/48988408248) 随后通过：fleet 8、import 10、Codex 30／1 ignored、Claude 22、vendor paths 1、DSH 5／1 ignored。同一额外 tmux 用例在旧、新代码上都真实失败，均为 `unmapped: left 3, right 0`；日志分别保留，证明该用例的问题在本批修改前已存在，不把它算作通过，也未在本批修改 tmux。
 - 后加的可读来源过滤与后台发现所有者由 [48986966471](https://github.com/colehank/khor/actions/runs/48986966471) 重跑类型、设计门、来源／路径单元、16 例界面和双引擎取消检查，全部通过；UI 运行时对应 `3c8603480`。
 
 验证中发现并修正了两个检查问题：Vite alias 后的 API 替换没有命中，已改为准确的已解析模块；Codex 最初生成的是 UUID v4，现按原生 rollout 合约生成 UUID v7。旧红必须来自指定行为断言，不能用编译失败、零条测试或错误 fixture 作为证据。重命名发现帮助函数遗漏的后台 import 已由类型检查发现并补齐。
