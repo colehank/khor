@@ -2249,6 +2249,7 @@ pub fn takeover_term(root: &Path, id: &str) -> Result<(), String> {
 pub struct AgentRow {
     pub name: String,
     pub command: String,
+    pub registered: bool,
 }
 
 /// Every ACP agent this person has named (`khor_sync::agents`), sorted.
@@ -2258,10 +2259,17 @@ pub struct AgentRow {
 /// place would have to invent entries nobody made. The face puts them
 /// beside this list, which is what they are.
 pub fn agents(root: &Path) -> Result<Vec<AgentRow>, String> {
-    Ok(open(root)?
+    let node = open(root)?;
+    let registered: std::collections::HashSet<_> = node
+        .registered_agents()?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    Ok(node
         .agents()?
         .into_iter()
         .map(|(name, spec)| AgentRow {
+            registered: registered.contains(&name),
             name,
             command: spec.typed(),
         })

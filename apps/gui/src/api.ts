@@ -941,9 +941,9 @@ export const stageFile = async (file: File): Promise<string> => {
   if (!r.ok) throw new Error(unwrap(await r.text()));
   return answer<string>(r);
 };
-/** Every ACP agent this person registered (批⑥, `khor agents add`).
-    **khor's own two are not in here** — they are not registrations, and
-    the wizard puts them beside this list rather than inside it. */
+/** ACP launch routes, including defaults and explicit registrations.
+    `registered` preserves user configuration independently of the finite
+    automatic installer inventory; it does not assert a successful handshake. */
 export const agents = () => call<AgentRow[]>("agents");
 /** The ACP registry snapshot khor ships with (`khor agents known`) —
     all 40, not just the ones khor can start. Listing the other 18 is

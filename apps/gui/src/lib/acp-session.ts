@@ -27,11 +27,23 @@ export function conversationAgents(registered:readonly string[],preferred?:strin
   return [...groups.values()];
 }
 
+/** The caller supplies detected ACP roads. Installation rules qualify their
+ * defaults; explicit registrations retain every exact routing identity. */
+export function conversationLaunchAgents(
+  known:readonly {name:string;registered?:boolean}[],
+  detectedAgents:readonly {id:string;registry?:string|null}[],
+  preferred?:string,
+):string[]{
+  const detected=(id:string)=>detectedAgents.some(agent=>agent.id===id||agent.registry===id);
+  const automatic=conversationAgents([...known.filter(agent=>detected(agent.name)).map(agent=>agent.name),...detectedAgents.map(agent=>agent.id)],preferred).filter(detected);
+  return [...new Set([...automatic,...known.filter(agent=>agent.registered).map(agent=>agent.name)])];
+}
+
 export function conversationRecents(recent:readonly string[],agents:readonly string[]):string[]{
   return [...new Set(recent.map(id=>{
     if(!id.startsWith('agent:'))return id;
     const label=agentPresentation(id.slice(6)).name.toLowerCase();
-    const selected=agents.find(name=>agentPresentation(name).name.toLowerCase()===label);
+    const selected=agents.includes(id.slice(6))?id.slice(6):agents.find(name=>agentPresentation(name).name.toLowerCase()===label);
     return selected?'agent:'+selected:id;
   }))];
 }

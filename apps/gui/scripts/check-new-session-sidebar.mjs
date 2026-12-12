@@ -63,7 +63,8 @@ for(const [index,width]of (process.env.NEW_SESSION_WIDTHS??'1200,390,320').split
   await name.fill('覆盖名称');sent=await send();assert.equal(sent.title,'覆盖名称');
   await segment('gui').click();await pick('agent:claude');
   assert.equal(await sidebar.locator('[data-new-session-launch]').getAttribute('data-kind'),'agent');
-  await launch.click();assert.equal(await page.locator('[data-choice-option^="term:"], [data-choice-option="shell"], [data-choice-option^="custom:"], [data-choice-option="manage"], [data-choice-option="agent:dsh"], [data-choice-option="agent:reviewer-acp"]').count(),0,'GUI offers only detected conversation agents, without terminal command management');await launch.press('Escape');
+  await launch.click();assert.equal(await page.locator('[data-choice-option^="term:"], [data-choice-option="shell"], [data-choice-option^="custom:"], [data-choice-option="manage"], [data-choice-option="agent:dsh"]').count(),0,'GUI omits terminal commands and uninstalled defaults');await launch.press('Escape');
+  await pick('agent:reviewer-acp');sent=await send();assert.equal(sent.agent,'reviewer-acp','an explicit ACP route need not match any detected installer');
   await pick('khor');const khor=sidebar.locator('[data-new-khor-setup]');await khor.locator('[data-new-khor-account]').waitFor();
   for(const selector of ['[data-new-khor-account]','[data-new-khor-model]']){
    const layout=await khor.locator(selector).evaluate(node=>{const label=node.previousElementSibling.getBoundingClientRect(),control=node.getBoundingClientRect(),parent=node.parentElement.getBoundingClientRect();return {label:label.toJSON(),control:control.toJSON(),parent:parent.toJSON()};});
