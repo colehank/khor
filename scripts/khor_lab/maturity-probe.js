@@ -1,3 +1,15 @@
+// Diagnostic-only callback timing; installed before the App's module boots.
+const nativeTiming = new Map();
+const nativeWrap = (kind, callback) => {
+  const key=kind+":"+String(callback).slice(0,130)+":"+String(new Error().stack).split("\n").slice(2,5).join(" ");
+  return function(...args){const start=performance.now();try{return callback.apply(this,args)}finally{
+    const elapsed=performance.now()-start;let row=nativeTiming.get(key);
+    if(!row){row={kind,site:key,calls:0,total:0,max:0};if(nativeTiming.size<80)nativeTiming.set(key,row)}
+    row.calls++;row.total+=elapsed;row.max=Math.max(row.max,elapsed);
+  }};
+};
+for(const kind of ["ResizeObserver","MutationObserver"]){const Original=window[kind];window[kind]=class extends Original{constructor(callback){super(nativeWrap(kind,callback))}}}
+const nativeRAF=window.requestAnimationFrame;window.requestAnimationFrame=callback=>nativeRAF.call(window,nativeWrap("RAF",callback));
 // Disposable native Lab only. Real AppKit/WKWebView and Tauri commands on the
 // Lab's private store; no mocked IPC, production credentials or model calls.
 async function maturityProbe({profile=false}={}) {
@@ -60,7 +72,7 @@ async function maturityProbe({profile=false}={}) {
         if(selector)for(const node of document.querySelectorAll(selector)){if(!flags.has(node))flags.set(node,node.getAttribute('data-glisse-refraction'));node.setAttribute('data-glisse-refraction','off')}
         await frame();await frame();
         window.nativeMaturityStage='optics-'+mode;
-        const from=gaps.length,changes=[],timerGaps=[];let last=performance.now();const heartbeat=setInterval(()=>{const now=performance.now();timerGaps.push(now-last);last=now},16);
+        nativeTiming.clear();const from=gaps.length,changes=[],timerGaps=[];let last=performance.now();const heartbeat=setInterval(()=>{const now=performance.now();timerGaps.push(now-last);last=now},16);
         try{
           const at=keys.findIndex(key=>seat(key)?.getAttribute('aria-selected')==='true');
           for(let step=1;step<=8;step++){
@@ -69,7 +81,7 @@ async function maturityProbe({profile=false}={}) {
             await frame();await frame();changes.push(performance.now()-began);await wait(50);
           }
         }finally{clearInterval(heartbeat)}
-        const frames=gaps.slice(from);profiles.push({mode,changes,navP95:percentile(changes,.95),frameP95:percentile(frames,.95),maxFrame:Math.max(...frames),timerP95:percentile(timerGaps,.95),maxTimer:Math.max(...timerGaps)});
+        const frames=gaps.slice(from);profiles.push({mode,timing:[...nativeTiming.values()].sort((a,b)=>b.total-a.total).slice(0,16),changes,navP95:percentile(changes,.95),frameP95:percentile(frames,.95),maxFrame:Math.max(...frames),timerP95:percentile(timerGaps,.95),maxTimer:Math.max(...timerGaps)});
       }
     }finally{restore();resetChrome()}
   }
