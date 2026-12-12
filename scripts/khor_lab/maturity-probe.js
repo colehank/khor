@@ -11,6 +11,8 @@ async function maturityProbe() {
   const visible = node => node && !node.closest('[inert],[aria-hidden="true"]') && node.getClientRects().length;
   const seat = key => [...document.querySelectorAll(`[data-landing="${key}"]`)].find(visible)?.closest('[role="tab"]');
   window.nativeMaturityStage='navigation-mount';
+  const folded=[...document.querySelectorAll('[data-landing-current]')].find(visible);
+  if (folded) folded.click();
   await until(() => ['devices','sessions','quota','workspaces'].every(seat), 'Root navigation did not mount');
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   window.nativeMaturityStage='native-backend';
