@@ -3,6 +3,7 @@
 // still render a session whose kind it has never heard of.
 import { avatar, category, cli, gui, hop, one, state } from "./gen/catalog";
 import type { DeviceRow } from "./gen/bindings/DeviceRow";
+import { pathLeaf } from "./lib/path-input";
 import { type HopLeg, hopRoad, isDown } from "./lib/topology";
 export { hopRoad } from "./lib/topology";
 
@@ -38,7 +39,7 @@ export function word(key: string | null): string {
  * `root` is a string handed down by the shell.
  */
 export function basename(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  return pathLeaf(path) || path;
 }
 
 /**

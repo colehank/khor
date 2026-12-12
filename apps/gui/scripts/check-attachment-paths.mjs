@@ -16,3 +16,7 @@ for(const [input,want] of [
  [String.raw`\\server\share\file.txt`,String.raw`\\server\share`],
  ['C:/file.txt','C:/'],['/file.txt','/'],['file.txt','/'],
 ]) assert.equal(directoryOf(input),want,`parent of ${input} preserves its source root`);
+
+const wordsOutput=await build({stdin:{contents:'export {basename} from "./src/words"',resolveDir:new URL('..',import.meta.url).pathname},bundle:true,platform:'node',format:'esm',write:false});
+const {basename}=await import('data:text/javascript;base64,'+Buffer.from(wordsOutput.outputFiles[0].text).toString('base64'));
+for(const [input,want] of [[String.raw`\\?\C:\Users\admin\Desktop\khor`,'khor'],['C:\\work\\项目\\','项目'],['/work/project/','project'],['/','/']])assert.equal(basename(input),want,'workspace/file titles use the source path syntax');
