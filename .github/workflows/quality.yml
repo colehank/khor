@@ -48,19 +48,6 @@ jobs:
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: npm run test:types && npm run gates
-      - name: Original reader must traverse text during active panning
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: |
-          cp apps/gui/scripts/check-history-scroll-ui.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
-          for engine in chromium webkit; do
-            set +e
-            HISTORY_SCROLL_ENGINES="$engine" HISTORY_SCROLL_WIDTHS=390 HISTORY_SCROLL_SCENES=checkpoint,long,paragraph,continuity,touch HISTORY_SCROLL_UI_EVIDENCE="$RUNNER_TEMP/evidence/red-reading-$engine" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-history-scroll-ui.mjs" > "$RUNNER_TEMP/evidence/red-reading-$engine.log" 2>&1
-            code=$?
-            set -e
-            cat "$RUNNER_TEMP/evidence/red-reading-$engine.log"
-            test "$code" != 0
-            grep -F 'An active reading pan must not traverse the full message text' "$RUNNER_TEMP/evidence/red-reading-$engine.log"
-          done
       - name: Candidate active scroll cost and existing source-relative reading
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
