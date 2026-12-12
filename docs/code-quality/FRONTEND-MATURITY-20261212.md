@@ -28,6 +28,7 @@
 | 导入预览双活跃 | retained列表隐藏但手势底页再挂一个默认列表 | 原列表同时充当返回目的地，实例/过滤/选择/阅读状态只保留一份 |
 | 正文更新同步探测 | SDK视口内每次childList都重新找owner、读header几何 | SDK已拥有的内部更新不重新发现；真实resize与替换仍走原所有者 |
 | 共享atlas重复清理 | N个同配置terminal将同一atlas clear N次，每次通知所有sharer | 同一已成功清理atlas只clear一次，失败代表允许兄弟重试，每个terminal仍refresh |
+| 松手标签拨盘残留（IMG_5891后续） | 结束事件落在控件外、触摸记录时序或捕获异常使selector／模糊背景仍保持steering | 共享接触所有者接收全局结束；异常不阻断收起；不确定接触取消、正常提交一次 |
 
 目录的同毫秒时间戳不能证明先后，仍按既有到达语义接受，不虚构revision。取消不能回滚源端已经提交的账户写入，只阻止后续操作和失效回调。URL创建批准后立即进入浏览器；创建失败不自动回到旧编辑器。
 
@@ -73,6 +74,6 @@ Chromium补验通过CDP原生触摸输入；WebKit补验使用明确标注的han
 
 [旧实现复现 48964675833](https://github.com/colehank/khor/actions/runs/48964675833)，诊断源 df3000216：真实生产组件／门户、两引擎与顶部／底部共58项，28项失败。控件外结束、提前touchstart、未知接触消失及捕获取得／释放异常均复现；释放异常样例保留 selector=1、backdrop=1、phase=steering，与截图残留状态一致。受控故障复现证明代码缺口，不证明物理iPhone截图的唯一触发原因。
 
-修复源10282cbda在共享DeckBand收口：全局捕获阶段接所属pointerup/cancel，兼容两种触摸顺序；所属接触不在活动列表但没有匹配结束时取消，不误提交另一手指；捕获异常不能阻断清理，新接触也释放原所有者。没有新增超时。新增独立门接入 session-navigation-ui／test:interaction，补验含主动切换／新建／全部只提交一次与重复结束。首轮修复验证[48965132801](https://github.com/colehank/khor/actions/runs/48965132801)类型通过，因诊断提交未包含测试登记文档而被登记门拦截，行为检查未运行；登记补齐后再验。
+修复源10282cbda在共享DeckBand收口：全局捕获阶段接所属pointerup/cancel，兼容两种触摸顺序；所属接触不在活动列表但没有匹配结束时取消，不误提交另一手指；捕获异常不能阻断清理，新接触也释放原所有者。没有新增超时。新增独立门接入 session-navigation-ui／test:interaction，补验含主动切换／新建／全部只提交一次与重复结束。首轮修复验证[48965132801](https://github.com/colehank/khor/actions/runs/48965132801)类型通过，因诊断提交未包含测试登记文档而被登记门拦截，行为检查未运行；登记补齐后，[48965690971](https://github.com/colehank/khor/actions/runs/48965690971)（诊断源9849f8518，生产DeckBand／检查脚本／package与10282cbda一致）78/78通过，含两引擎×顶部／底部的释放、取消、异常与只提交一次检查，及Chromium两条CDP真实触摸；类型、登记门和原有deck-scrub状态机检查同时通过。物理iPhone仍需下一RC复验。
 
 前一审查头74eab94d2的完整Quality48956468997最终为失败：仅ios-terminal-keyboard，终端点击后原生键盘仍为False；GUI／AppLab及其他已观察通过结果保留，不能称整轮全绿。该原生键盘失败与本次标签拨盘缺口是否相关尚未建立，原日志保留，不用本次定向通过替代。
