@@ -1077,3 +1077,7 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 
 `npm run mermaid-lifecycle`（`node scripts/check-mermaid-lifecycle.mjs`）用生产 MermaidBlock／串行资源所有者，控制库绘制回执，在两引擎检查并发同源合并、离开后排队取消、64项与8MiB UTF-16 payload缓存驱逐、当前结果复用、主题和SVG清理。加入md；原有check-md继续使用真实Mermaid检查关闭围栏、颜色与内容安全，库替身不代替实际布局性能。MERMAID_LIFECYCLE_OUT保存结果。缓存预算包括主题／源码key与SVG文本，不等于DOM／GPU或进程RSS上限；已经开始的库绘制不强行中断。
+
+`CHECK_OUT=<private-report> npm run windows-browse-ui` checks production FilesPane and PopupButton in Chromium/WebKit at390/1200, light/dark: canonical Windows directory/file navigation, parent paths, and36 long branch choices with no label overflow or overlapping rows. IO is fixture-backed; real Windows list_dir and installer lookup tests run in khor-node.
+
+This check is part of the normal Quality GUI interaction group. The native desktop matrix also runs `agent_fleet::`, `files::tests` and `session_import::stored::`, including isolated desktop-history discovery, preview and read-only admission with no CLI installed and unchanged source bytes.

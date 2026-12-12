@@ -34,11 +34,12 @@ export function importWorkspaces(rows:readonly ImportRow[]){
 export function importAgentChoices(catalog:Pick<ImportCatalog,'agents'>,fleet:AgentFleet|null){
   if(!fleet)return catalog.agents;
   const known=new Set(fleet.agents.flatMap(agent=>[agent.id,...agent.registry?[agent.registry]:[]]));
-  const installed=installedImportAgents(fleet);
+  const installed=discoveredImportAgents(fleet);
   return catalog.agents.filter(agent=>agent.at_ms!==null||installed.has(agent.agent)||!known.has(agent.agent));
 }
 
-export function installedImportAgents(fleet:AgentFleet){
-  return new Set(fleet.agents.filter(agent=>agent.program&&['native-acp','registry-acp'].includes(agent.road??''))
+export function discoveredImportAgents(fleet:AgentFleet){
+  return new Set(fleet.agents.filter(agent=>(agent.program&&['native-acp','registry-acp','builtin'].includes(agent.road??''))||
+    (agent.config&&agent.capabilities.includes('read')))
     .flatMap(agent=>[agent.id,...agent.registry?[agent.registry]:[]]));
 }

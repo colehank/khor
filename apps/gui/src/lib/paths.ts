@@ -3,7 +3,7 @@
 // files: the agent's replies (`components/PathLinks`), the attachments a
 // line was sent with, and whatever reads a terminal's text next.
 
-import { pathLeaf } from "./path-input";
+import { isWindowsPath, parentPath, pathLeaf } from "./path-input";
 
 /** What a path looks like in prose. One or more segments with at least
     one `/`, optionally `./`-, `~/`- or `/`-led, optionally `:12`-tailed.
@@ -110,7 +110,5 @@ export function filesFolderIn(text: string): string | null {
 
 /** Parent of a filesystem path, preserving POSIX and Windows drive roots. */
 export function directoryOf(path: string): string {
-  const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (at === 2 && /^[a-z]:/i.test(path)) return path.slice(0, at + 1);
-  return path.slice(0, Math.max(0, at)) || (path.startsWith("\\") ? "\\" : "/");
+  return parentPath(path) ?? (isWindowsPath(path) ? path : "/");
 }

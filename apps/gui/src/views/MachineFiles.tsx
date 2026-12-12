@@ -56,14 +56,14 @@ export function MachineFiles({
 }) {
   const narrow = useNarrow();
   // `""` is the machine's home, the listing's own contract.
-  const [at, setAt] = useState(() => (start ? start.path.slice(0, start.path.lastIndexOf("/")) || "/" : ""));
+  const [at, setAt] = useState(() => (start ? directoryOf(start.path) : ""));
   const [file, setFile] = useState<string | null>(start?.path ?? null);
   /** Bumped to read the listing again after the file page renamed or
       deleted what it showed. */
   const [reread, setReread] = useState(0);
   useEffect(() => {
     if (start === null) return;
-    setAt(start.path.slice(0, start.path.lastIndexOf("/")) || "/");
+    setAt(directoryOf(start.path));
     setFile(start.path);
   }, [start]);
   // What was typed into a file and not saved, kept when another file is

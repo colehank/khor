@@ -311,7 +311,7 @@ pub fn program(id: &str) -> Option<String> {
 pub(crate) fn fleet_at(home: Option<&Path>, path: &str) -> Fleet {
     let runner = RUNNERS
         .iter()
-        .find(|(program, _)| crate::find_program(program, path).is_some())
+        .find(|(program, _)| installed_program(program, home, path).is_some())
         .map(|(_, said)| *said);
     let agents: Vec<_> = KNOWN
         .iter()
@@ -323,24 +323,46 @@ pub(crate) fn fleet_at(home: Option<&Path>, path: &str) -> Fleet {
 /// Launch metadata only. Native ACP flags stay in the existing profiles;
 /// registry adapters supply protocol semantics, never a per-agent GUI branch.
 pub fn acp_spec(id: &str) -> Option<crate::AgentSpec> {
-    let path = crate::Node::user_path();
-    if let Some(known) = KNOWN.iter().find(|known| known.id == id) {
+    acp_spec_at(id, real_home().as_deref(), crate::Node::user_path())
+}
+fn acp_spec_at(id: &str, home: Option<&Path>, path: &str) -> Option<crate::AgentSpec> {
+    if let Some(known) = KNOWN
+        .iter()
+        .find(|known| known.id == id || known.registry == Some(id))
+    {
         if let Some(args) = known.native_acp {
-            let command = locate_program(known, real_home().as_deref(), path)?;
+            let command = locate_program(known, home, path)?;
             return Some(crate::AgentSpec {
                 command,
                 args: args.iter().map(|s| s.to_string()).collect(),
             });
         }
-        return registry_spec(known.registry?, path);
+        return registry_spec(known.registry?, home, path);
     }
     let (_, _, _, registry) = EXTRA.iter().find(|(_, agent, _, _)| *agent == id)?;
-    registry_spec(registry.as_ref().copied()?, path)
+    registry_spec(registry.as_ref().copied()?, home, path)
 }
-fn registry_spec(id: &str, path: &str) -> Option<crate::AgentSpec> {
+fn registry_spec(id: &str, home: Option<&Path>, path: &str) -> Option<crate::AgentSpec> {
     let argv = crate::agent_registry::Known::find(id)?.argv?;
-    crate::find_program(argv.first()?, path)?;
+    installed_program(argv.first()?, home, path)?;
     crate::AgentSpec::from_argv(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+}
+
+/// Resolve only the local launch copy: replicated/default specifications stay
+/// byte-for-byte stable for catalog identity and native transcript readers.
+pub(crate) fn local_launch_spec(spec: &crate::AgentSpec) -> crate::AgentSpec {
+    local_launch_spec_at(spec, real_home().as_deref(), crate::Node::user_path())
+}
+fn local_launch_spec_at(
+    spec: &crate::AgentSpec,
+    home: Option<&Path>,
+    path: &str,
+) -> crate::AgentSpec {
+    let mut local = spec.clone();
+    if let Some(command) = installed_program(&spec.command, home, path) {
+        local.command = command;
+    }
+    local
 }
 
 // A connector's storage identity need not be its executable or registry ID.
@@ -399,7 +421,7 @@ fn extend_detected(rows: &mut Vec<FleetRow>, path: &str) {
         if !entry.detected && program.is_none() {
             continue;
         }
-        let spec = registry.and_then(|id| registry_spec(id, path));
+        let spec = registry.and_then(|id| registry_spec(id, real_home().as_deref(), path));
         let launch = program.as_ref().map(|_| Launch {
             road: if spec.is_some() {
                 "registry-acp"
@@ -500,6 +522,15 @@ fn row_of(
             capabilities.push("send");
         }
     }
+    // A desktop's shared store can be read even without a launchable CLI.
+    if program.is_none() && config.is_some() {
+        if known.list {
+            capabilities.push("list");
+        }
+        if known.read {
+            capabilities.push("read");
+        }
+    }
     capabilities.push("terminal");
     FleetRow {
         id: known.id.to_owned(),
@@ -526,8 +557,33 @@ fn join_rel(home: &Path, rel: &str) -> std::path::PathBuf {
     path
 }
 
+/// The documented per-user native/ npm installer directories supplement a
+/// GUI process's older PATH. No shell profile or executable is run to detect
+/// installation, and PATH entries retain precedence. The same lookup resolves
+/// npx and the command later launched; detecting a shim must not advertise an
+/// argv that still relies on the missing PATH entry.
+fn installed_program(command: &str, home: Option<&Path>, path: &str) -> Option<String> {
+    if let Some(found) = crate::find_program(command, path) {
+        return Some(found);
+    }
+    #[cfg(windows)]
+    if let Some(home) = home {
+        for relative in [".local/bin", "AppData/Roaming/npm"] {
+            let dir = join_rel(home, relative);
+            if let Ok(extra) = std::env::join_paths([dir]) {
+                if let Some(found) = crate::find_program(command, &extra.to_string_lossy()) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = home;
+    None
+}
+
 fn locate_program(known: &Known, home: Option<&Path>, path: &str) -> Option<String> {
-    if let Some(found) = crate::find_program(known.command, path) {
+    if let Some(found) = installed_program(known.command, home, path) {
         return Some(found);
     }
     let home = home?;
@@ -656,6 +712,92 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    #[test]
+    fn detected_registry_alias_resolves_the_same_native_agent() {
+        let scratch = Scratch::new("native-alias");
+        let bin = scratch.dir("bin");
+        let exe = bin.join(format!("copilot{}", std::env::consts::EXE_SUFFIX));
+        write_program(&exe);
+        let path = bin.display().to_string();
+        let direct = acp_spec_at("copilot", Some(&scratch.0), &path).unwrap();
+        let alias = acp_spec_at("github-copilot-cli", Some(&scratch.0), &path).unwrap();
+        assert_eq!(direct, alias, "every catalog name must be queryable");
+        assert!(named_by(Some(&alias.command), &exe));
+        assert_eq!(alias.args, ["--acp"]);
+    }
+
+    #[test]
+    fn a_desktop_store_is_readable_without_claiming_a_cli_launch() {
+        let scratch = Scratch::new("desktop-store");
+        for relative in [".codex", ".claude", ".dsh"] {
+            scratch.dir(relative);
+        }
+        let fleet = fleet_at(
+            Some(&scratch.0),
+            &scratch.dir("empty-bin").display().to_string(),
+        );
+        for id in ["codex", "claude", "dsh"] {
+            let row = fleet.agents.iter().find(|row| row.id == id).unwrap();
+            assert!(row.program.is_none() && row.launch.is_none());
+            assert!(
+                row.config.is_some()
+                    && row.capabilities.contains(&"read")
+                    && row.capabilities.contains(&"list")
+            );
+            assert!(!row.capabilities.contains(&"run") && !row.capabilities.contains(&"acp"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_and_npm_installs_are_found_with_an_older_gui_path() {
+        let scratch = Scratch::new("windows-installers");
+        let path = scratch.dir("old-path").display().to_string();
+        let native = scratch.dir(".local/bin");
+        let npm = scratch.dir("AppData/Roaming/npm");
+        let claude = native.join("claude.exe");
+        write_program(&claude);
+        for name in ["codex", "dsh", "npx"] {
+            write_program(&npm.join(format!("{name}.cmd")));
+        }
+        let fleet = fleet_at(Some(&scratch.0), &path);
+        assert_eq!(fleet.runner, Some("npx"));
+        for id in ["claude", "codex", "dsh"] {
+            let row = fleet.agents.iter().find(|row| row.id == id).unwrap();
+            assert!(
+                row.program.is_some(),
+                "{id} is installed outside the GUI's PATH"
+            );
+            assert!(row.capabilities.contains(&"acp"));
+        }
+        let spec = crate::agent_registry::builtin("claude-acp")
+            .unwrap()
+            .spec()
+            .unwrap();
+        let before = spec.clone();
+        let local = local_launch_spec_at(&spec, Some(&scratch.0), &path);
+        assert!(named_by(Some(&local.command), &npm.join("npx.cmd")));
+        assert_eq!(
+            spec, before,
+            "local resolution must not change catalog/native-reader identity"
+        );
+        assert_eq!(local.args, spec.args);
+        let override_bin = scratch.dir("override");
+        write_program(&override_bin.join("claude.exe"));
+        assert!(
+            named_by(
+                installed_program(
+                    "claude",
+                    Some(&scratch.0),
+                    &override_bin.display().to_string()
+                )
+                .as_deref(),
+                &override_bin.join("claude.exe")
+            ),
+            "the supplied PATH keeps precedence"
+        );
     }
 
     /// A `codex` on `PATH` and its home: the row must find both and offer

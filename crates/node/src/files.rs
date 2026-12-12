@@ -39,6 +39,13 @@ pub const MOST_ENTRIES: usize = 4096;
 /// a default that shows everything beats a setting (docs/UX.md 设置),
 /// and hiding would make a real file unpinnable.
 pub fn list_dir(path: &str) -> Result<(std::path::PathBuf, Vec<DirEntry>, bool), String> {
+    // Older clients appended POSIX separators to canonical Windows paths.
+    // Verbatim paths disable Win32 slash conversion; repair that spelling at
+    // the serving boundary as well as preserving separators in new clients.
+    #[cfg(windows)]
+    let normalized = path.replace('/', "\\");
+    #[cfg(windows)]
+    let path = normalized.as_str();
     let dir = if path.is_empty() {
         std::env::home_dir().ok_or(msg::no_home_dir())?
     } else if std::path::Path::new(path).is_absolute() {
@@ -1135,6 +1142,21 @@ mod tests {
         assert!(rows[3].dir && !rows[4].dir);
         assert_eq!(rows[2].size, 2);
         assert!(!truncated);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mixed_separator_from_an_old_client_reopens_a_verbatim_directory() {
+        let root = tmp("verbatim-list");
+        let child = root.join("目录 with spaces");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(child.join("file.txt"), b"ok").unwrap();
+        let (canonical, _, _) = list_dir(root.to_str().unwrap()).unwrap();
+        assert!(canonical.to_str().unwrap().starts_with(r"\\?\"));
+        let old_client = format!("{}/目录 with spaces", canonical.display());
+        let (resolved, rows, _) = list_dir(&old_client).unwrap();
+        assert_eq!(resolved, child.canonicalize().unwrap());
+        assert_eq!(rows[0].name, "file.txt");
     }
 
     /// Relative paths are refused, not resolved: an answer about

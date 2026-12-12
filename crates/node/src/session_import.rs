@@ -6,20 +6,20 @@ use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod stored;
+
 const MAX_CACHE: usize = 4 * 1024 * 1024;
 const FRESH_MS: i64 = 60_000;
 
 /// Only the shipped, exact upstream launches qualify for an existing native
 /// history reader. A user-defined agent with the same name is not that source.
 pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
-    for (registered, native) in [("claude-acp", "claude"), ("codex-acp", "codex")] {
-        let official = crate::agent_registry::KNOWN
-            .iter()
-            .find(|known| known.id == registered)
-            .and_then(|known| known.argv)
-            .and_then(|argv| {
-                AgentSpec::from_argv(&argv.iter().map(|part| part.to_string()).collect::<Vec<_>>())
-            });
+    for (registered, native) in [
+        ("claude-acp", "claude"),
+        ("codex-acp", "codex"),
+        ("dsh", "dsh"),
+    ] {
+        let official = crate::agent_registry::builtin(registered).and_then(|known| known.spec());
         if official.as_ref() == Some(spec) {
             return Some(native);
         }
@@ -347,14 +347,26 @@ impl Node {
         lock.try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
-        let command = Self::agent_launch(&spec)?;
-        let catalog = tokio::time::timeout(
-            std::time::Duration::from_secs(28),
-            khor_acp::session_catalog(&command, None),
-        )
-        .await
-        .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
-        .map_err(|error| error.said().to_owned())?;
+        let command = Self::agent_launch(&spec);
+        // Desktop apps can keep valid shared history without installing a
+        // global CLI. A qualified native reader needs no process or login.
+        // Its catalog grants read-only observation, never load/resume/fork.
+        let local = native_history_agent(&spec)
+            .filter(|native| command.is_err() || crate::agent_fleet::program(native).is_none());
+        let catalog = if let Some(native) = local {
+            let root = self.root().to_path_buf();
+            tokio::task::spawn_blocking(move || stored::catalog(&root, native))
+                .await
+                .map_err(|error| error.to_string())??
+        } else {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(28),
+                khor_acp::session_catalog(&command?, None),
+            )
+            .await
+            .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
+            .map_err(|error| error.said().to_owned())?
+        };
         // Preserve the existing recovery source lookup as well as the richer
         // import snapshot. A fresh catalog never changes a provider identity.
         let answer = if catalog.capabilities.list {

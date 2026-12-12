@@ -188,7 +188,7 @@
    highlight plate. Row geometry is committed before the SDK measures it. */
 .khor-glisse-menu>.lg-menu-card,.lg-context-menu-card,.lg-combobox-card{font-family:var(--font-sans);font-size:var(--text-menu);line-height:var(--text-menu--line-height);border-radius:var(--menu-r)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-content{padding:var(--menu-inset)}
-:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{min-height:var(--menu-item);padding:0 var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
+:is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-item{flex:none;min-height:var(--menu-item);padding:var(--gap-xxs) var(--gap-row);gap:var(--gap-row);border-radius:calc(var(--menu-r) - var(--menu-inset));cursor:default}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon{width:var(--icon-mark);height:var(--icon-mark)}
 :is(.khor-glisse-menu,.lg-context-menu-card) .lg-menu-icon>svg{width:100%;height:100%}
 /* Text rows must not shrink when the SDK's flex column is height-limited.

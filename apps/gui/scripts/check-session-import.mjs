@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const bundled=await build({entryPoints:['src/lib/session-import.ts'],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent'});
-const {importAction,importRows,importWorkspaces,importAgentChoices}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const {importAction,importRows,importWorkspaces,importAgentChoices,discoveredImportAgents}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const row={agent:'codex-acp',native_id:'full/id',title:'Title',cwd:'/a/project',updated_at:null,intent:null,reason:null};
 const agent={agent:'codex-acp',read:true};
 assert.equal(importAction({...row,intent:'import'},agent),'import','a resumable history does not silently become read-only');
@@ -31,6 +31,12 @@ assert.equal(importRows([{...row,cwd:'C:\\Work\\Project'}],'','c:/work/project/'
 const choices=importAgentChoices({agents:[{agent:'codex-acp',at_ms:null},{agent:'claude-acp',at_ms:null},{agent:'custom',at_ms:null}]},
  {agents:[{id:'codex',registry:'codex-acp',program:'/bin/codex',road:'registry-acp'},{id:'claude',registry:'claude-acp',program:null,road:null}]});
 assert.deepEqual(choices.map(a=>a.agent),['codex-acp','custom'],'uninstalled defaults are not confused with installed/custom sources');
+const builtinFleet={agents:[{id:'codex',registry:'codex-acp',program:'C:\\Users\\admin\\codex.exe',road:'builtin'}]};
+assert(discoveredImportAgents(builtinFleet).has('codex-acp'),'installed built-in providers are still identified even without a package runner');
+assert.deepEqual(importAgentChoices({agents:[{agent:'codex-acp',at_ms:null}]},builtinFleet).map(a=>a.agent),['codex-acp']);
+const desktopFleet={agents:[{id:'codex',registry:'codex-acp',program:null,config:'C:\\Users\\admin\\.codex',road:null,capabilities:['list','read']},{id:'dsh',registry:null,program:null,config:'C:\\Users\\admin\\.dsh',road:null,capabilities:['list','read']}]};
+assert.deepEqual([...discoveredImportAgents(desktopFleet)],['codex','codex-acp','dsh'],'shared desktop stores qualify independently of CLI installation');
+assert.deepEqual(importAgentChoices({agents:[{agent:'codex-acp',at_ms:null},{agent:'dsh',at_ms:null}]},desktopFleet).map(source=>source.agent),['codex-acp','dsh']);
 console.log('Session import: source identity, read/control routing, recent order, exact workspace groups and installed agent choices passed');
 
 // Exercise the real discovery transport owner. Two UI consumers must not
