@@ -103,6 +103,8 @@ def probe(app, frontend, root, port, output):
                     };
                     new MutationObserver(run).observe(document.documentElement,{subtree:true,childList:true});run();
                     </script>"""
+                if maturity and os.environ.get('KHOR_LAB_OPTICS_PROBE') == '1':
+                    script = script.replace(b'maturityProbe().then', b'maturityProbe({profile:true}).then')
                 data += script
             super().respond(code, data, content_type)
 

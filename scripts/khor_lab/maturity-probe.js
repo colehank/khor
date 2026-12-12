@@ -1,6 +1,6 @@
 // Disposable native Lab only. Real AppKit/WKWebView and Tauri commands on the
 // Lab's private store; no mocked IPC, production credentials or model calls.
-async function maturityProbe() {
+async function maturityProbe({profile=false}={}) {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const until = async (test, label) => {
@@ -16,6 +16,8 @@ async function maturityProbe() {
   await until(() => ['devices','sessions','quota','workspaces'].every(seat), 'Root navigation did not mount');
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   window.nativeMaturityStage='native-backend';
+  const focusBefore={hidden:document.hidden,focused:document.hasFocus()};
+  if(profile){await invoke('open_settings',{pane:'about',machine:null});await wait(100);}
   const first = await invoke('devices');
   if (!Array.isArray(first) || !first.some(device => device.me)) throw Error('Real private-store backend unavailable');
   const gaps = [], switches = []; let running = true, previous = performance.now();
@@ -42,10 +44,34 @@ async function maturityProbe() {
     await frame(); await frame(); switches.push({key, ms: performance.now() - start});
     await wait(50);
   }
+  const profiles=[];
+  if(profile){
+    const flags=new Map(), percentile=(values,q)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor(sorted.length*q)]??0};
+    const restore=()=>{for(const [node,value]of flags){if(value===null)node.removeAttribute('data-glisse-refraction');else node.setAttribute('data-glisse-refraction',value)}};
+    try{
+      for(const mode of ['baseline','nav-flat','pane-flat','root-flat','root-flat','pane-flat','nav-flat','baseline']){
+        restore();
+        const selector=mode==='nav-flat'?'[data-landing-pair]':mode==='pane-flat'?'[data-app-sidebar],[data-app-sidebar-material]':mode==='root-flat'?'html':null;
+        if(selector)for(const node of document.querySelectorAll(selector)){if(!flags.has(node))flags.set(node,node.getAttribute('data-glisse-refraction'));node.setAttribute('data-glisse-refraction','off')}
+        await frame();await frame();
+        window.nativeMaturityStage='optics-'+mode;
+        const from=gaps.length,changes=[],timerGaps=[];let last=performance.now();const heartbeat=setInterval(()=>{const now=performance.now();timerGaps.push(now-last);last=now},16);
+        try{
+          const at=keys.findIndex(key=>seat(key)?.getAttribute('aria-selected')==='true');
+          for(let step=1;step<=8;step++){
+            const key=keys[(at+step+keys.length)%keys.length],tab=seat(key);const began=performance.now();tab.click();
+            await until(()=>seat(key)?.getAttribute('aria-selected')==='true','Profile navigation did not select '+key);
+            await frame();await frame();changes.push(performance.now()-began);await wait(50);
+          }
+        }finally{clearInterval(heartbeat)}
+        const frames=gaps.slice(from);profiles.push({mode,changes,navP95:percentile(changes,.95),frameP95:percentile(frames,.95),maxFrame:Math.max(...frames),timerP95:percentile(timerGaps,.95),maxTimer:Math.max(...timerGaps)});
+      }
+    }finally{restore()}
+  }
   running = false;
   if (document.querySelector('[data-cannot-reach]')) throw Error('Private native navigation reported an unreachable host');
   if (gaps.length < 15) throw Error('Native rendering frames did not continue during reads and navigation');
   gaps.sort((a,b) => a-b);
-  return {nativeBackend:true, privateFenceMs:350, concurrentReads:results.length, fencedMs,
+  return {nativeBackend:true, focusBefore,focusAfter:{hidden:document.hidden,focused:document.hasFocus()},surface:{platform:document.documentElement.dataset.windowPlatform,transparent:document.documentElement.hasAttribute('data-window-transparent'),nativeChrome:document.documentElement.hasAttribute('data-window-native-chrome')},profiles, privateFenceMs:350, concurrentReads:results.length, fencedMs,
     switches, frameGapP95:gaps[Math.floor(gaps.length*.95)], maxFrameGap:Math.max(...gaps)};
 }
