@@ -448,10 +448,7 @@ impl Claude {
     /// may earn one later.
     pub fn ai_title(&self, leaf: &str) -> Option<String> {
         use std::collections::HashMap;
-        use std::io::{BufRead, BufReader};
         use std::sync::{Mutex, OnceLock};
-        /// The worst first-occurrence seen was 130. See above.
-        const MAX_LINES: usize = 256;
         type Cache = HashMap<PathBuf, (std::time::SystemTime, Option<String>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
         let (path, mtime) = self.transcript_path(leaf)?;
@@ -1870,6 +1867,7 @@ mod tests {
 /// Shared title reader for live row metadata and read-only stored discovery.
 fn read_ai_title(path: &Path) -> Option<String> {
     use std::io::{BufRead, BufReader};
+    /// The worst first-occurrence seen was 130. See `Claude::ai_title`.
     const MAX_LINES: usize = 256;
     std::fs::File::open(path).ok().and_then(|f| {
         BufReader::new(f)
