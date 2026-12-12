@@ -65,3 +65,14 @@ Chromium补验通过CDP原生触摸输入；WebKit补验使用明确标注的han
 完整Quality：基线 `88ebb6b79` 的 [48947622084](https://github.com/colehank/khor/actions/runs/48947622084) 已通过；运行时修复 `fb96a948c` 的 [48953702139](https://github.com/colehank/khor/actions/runs/48953702139) 仍在运行，前端构建、完整GUI、完整App Lab、双引擎历史滚动／滚动生命周期、三平台原生会话契约已通过；尚待原生媒体退出、网络隔离和iOS键盘检查。新测试／文档提交仍须正常Quality，不跳过或降低门禁。
 
 本轮未合并或发布。真实安装版验收与上述未测性能项保留为下一RC的明确边界。
+
+
+## IMG_5891 后续：松手后标签拨盘残留
+
+上一批返回手势检查覆盖页面返回的半途、取消和完成，没有覆盖 DeckBand 结束事件落在胶囊外、指针捕获异常及 touchstart 先于 React pointerdown 的时序。旧代码虽有 blur／pagehide／visibility／捕获丢失取消，但缺少全局 Pointer 结束接收；clearCapture 在清空 drag 后释放捕获，异常会让后续引擎退出未执行；touchstart 提前到达时所属 touch ID 未记录。
+
+[旧实现复现 48964675833](https://github.com/colehank/khor/actions/runs/48964675833)，诊断源 df3000216：真实生产组件／门户、两引擎与顶部／底部共58项，28项失败。控件外结束、提前touchstart、未知接触消失及捕获取得／释放异常均复现；释放异常样例保留 selector=1、backdrop=1、phase=steering，与截图残留状态一致。受控故障复现证明代码缺口，不证明物理iPhone截图的唯一触发原因。
+
+修复源10282cbda在共享DeckBand收口：全局捕获阶段接所属pointerup/cancel，兼容两种触摸顺序；所属接触不在活动列表但没有匹配结束时取消，不误提交另一手指；捕获异常不能阻断清理，新接触也释放原所有者。没有新增超时。新增独立门接入 session-navigation-ui／test:interaction，补验含主动切换／新建／全部只提交一次与重复结束。首轮修复验证[48965132801](https://github.com/colehank/khor/actions/runs/48965132801)类型通过，因诊断提交未包含测试登记文档而被登记门拦截，行为检查未运行；登记补齐后再验。
+
+前一审查头74eab94d2的完整Quality48956468997最终为失败：仅ios-terminal-keyboard，终端点击后原生键盘仍为False；GUI／AppLab及其他已观察通过结果保留，不能称整轮全绿。该原生键盘失败与本次标签拨盘缺口是否相关尚未建立，原日志保留，不用本次定向通过替代。
