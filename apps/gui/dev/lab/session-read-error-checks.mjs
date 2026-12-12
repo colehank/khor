@@ -8,7 +8,7 @@ export async function checkSessionReadErrors(browser,{port,report,engine}){
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const captions=()=>page.locator('[data-region-caption]:visible').allTextContents();
  try{
-  await page.goto(`http://127.0.0.1:${port}/?scene=list&data=fixture`);
+  await page.goto(`http://127.0.0.1:${port}/app/?scene=list&data=fixture`);
   await page.locator('[data-list] [data-row]').first().waitFor();
   evidence.initialRows=await page.locator('[data-list] [data-row]').count();
   await page.evaluate(()=>{

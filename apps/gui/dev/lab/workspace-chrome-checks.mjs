@@ -6,7 +6,7 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
  const context=await browser.newContext({viewport:{width:1400,height:900}}),page=await context.newPage(),errors=[],evidence={};
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const environment={platform:'desktop',theme:'dark',material:'frost',opacity:60,background:'dark',keyboard:0,safeTop:0,safeBottom:0};
- const go=scene=>page.goto(`http://127.0.0.1:${port}/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+ const go=scene=>page.goto(`http://127.0.0.1:${port}/app/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
  const surface=locator=>locator.evaluate(row=>{
   const layer=getComputedStyle(row,row.hasAttribute('data-list-row-inset')?'::before':null);
   return {fill:layer.backgroundColor,radius:layer.borderRadius,line:getComputedStyle(row).getPropertyValue('--list-row-line').trim()};
