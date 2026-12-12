@@ -2,7 +2,7 @@
 
 ## 范围与证据基线
 
-用户要求全面审查前端稳定性、流畅性与架构，以成熟应用为目标。代码基线是 main `f074cb9b` 加未发布 PR46 的 `88ebb6b79`，本轮分支 `audit/frontend-maturity-20261212`。主仓四条用户未提交内容保持原样，不操作真实 App、宿主或用户会话。静态审查和确定时序检查不能冒充实际 iPhone／AppKit／GPU 测量。
+用户要求全面审查前端稳定性、流畅性与架构，以成熟应用为目标。代码基线是 main `f074cb9b` 加未发布 PR46 的 `88ebb6b79`，本轮分支 `audit/frontend-maturity-20261212`。主仓四条用户未提交内容保持原样；对正在使用的 RC42 只做只读 doctor／采样，不重启、更新或改写真实 App、宿主或用户会话。静态审查和确定时序检查不能冒充实际 iPhone／AppKit／GPU 测量。
 
 审查使用仓库图先定位，再对固定 worktree 源码核对；图对部分 TSX 嵌套闭包／动态回调没有完整关系，因此没有把“无影响路径”当作无风险结论。下列覆盖是边界和调用链审查，不声称逐行审核所有第三方源码。
 
@@ -11,10 +11,10 @@
 | 启动与平台桥 | main、api 模块求值、native event、window/viewport 全局订阅 | 启动 storage 异常缺口；其余明确原生与浏览器边界 |
 | 导航与草稿 | App、SettingsShell、快捷键编辑、通知、原生/搜索/文件入口 | 外部导航未询问草稿，收口到完整 transaction |
 | 页面保留 | DetailPane、SessionImportSidebar、窄屏 underlay、列表/ScrollArea | 导入预览双实例；标题发现对正文突变重复测量 |
-| 会话与终端 | TerminalPane、xterm 创建/轮询/resize/销毁、atlas、ChatView 历史与流式更新 | 同一 atlas 重复清理；历史精细锚点成本待实测 |
+| 会话与终端 | TerminalPane、xterm 创建/轮询/resize/销毁、atlas、ChatView 历史与流式更新 | 同一 atlas 重复清理；精细锚点移出 scroll 事件；补齐虚拟布局就绪后的阅读恢复 |
 | 异步数据 | transport、目录watch、history source/reader/find/cache、文件 handoff、composer transfer | 账户取消、发现整表乱序缺口；其余已有代际/预算/清理机制 |
-| 内容与预览 | FileView、Markdown HTML清理、Mermaid清理、资源预览/下载、Office边界 | 未确认新增注入缺陷；Mermaid缓存与长文成本仍需预算/计量 |
-| 公共控件与窗口 | Dialog/Combobox焦点、BrowserPane原生遮挡、设置层级 | 当前Dialog有所有权保护；Browser全局observer存在待测耦合 |
+| 内容与预览 | FileView、Markdown HTML清理、Mermaid清理、资源预览/下载、Office边界 | 未确认新增注入缺陷；Mermaid缓存／待渲染生命周期已有预算与旧红新绿计量 |
+| 公共控件与窗口 | Dialog/Combobox焦点、BrowserPane原生遮挡、设置层级 | 当前Dialog有所有权保护；Browser仅响应宿主和浮层相关突变，保留同步安全遮挡 |
 | 检查有效性 | Quality、Lab完整App、独立组件fixtures、历史红日志 | 区分源码/产物、Chromium/WebKit、确定调度与真实事件 |
 
 ## 确认问题与本批修复
@@ -38,13 +38,20 @@
 
 下一步结构工作应沿领域边界提取 Shell 导航命令、session运行状态和工作区资源生命周期，再缩小 App 的订阅范围。每次提取保持已有可操作的完整 App 断言；不进行一次性全仓格式或组件重写。
 
-## 仍需测量和原生验收
+## 性能与原生阻碍：本轮继续闭环
 
-- ChatView 每个scroll同步抓精细文字锚点，包含多次TreeWalker/caret/Range几何；消息级虚拟化无法限制单个16MiB长消息。需记录长消息滚动handler p95、布局量与阅读恢复误差，再决定延迟精细采样/索引策略。
-- 活跃 BrowserPane 的body子树observer在样式动画时立即place并再排RAF，可能反复读取全局浮层/矩形；调整前需要原生子webview遮挡和菜单/流输出trace，不能破坏安全遮挡。
-- Mermaid的按主题+源码SVG缓存尚无明确上限；长时多文档内存预算和队列离屏取消待测。
-- Atlas计量只证明同一共享atlas的同步clear/模型/refresh数量，不证明多atlas复杂度或GPU实际帧耗时；缺字体跳过不计通过。
-- 确定时序脚本替换transport/hook调度，不证明真实React/浏览器绘制。完整App检查另覆盖宽窄与Chromium/WebKit；真实Cmd1–5/CmdW/settings:open、系统键盘/IME、惯性与AppKit/GPU仍需安装版验收。
+| 项目 | 确认原因与最终行为 | 已取得证据 |
+| --- | --- | --- |
+| BrowserPane测量耦合 | body观察器原先对无关正文／class变化也立即测量原生宿主。现仅接收宿主祖先、已知浮层及新增／移除浮层的相关变化；role等身份变化和原生内容立即遮挡仍保留 | Chromium／WebKit各24次无关变化，宿主读取96→0；包含role激活／移除的完整遮挡检查通过 [48971139654](https://github.com/colehank/khor/actions/runs/48971139654) |
+| Mermaid内存与排队 | 原SVG Map无界、离开文档的排队任务仍执行。现按主题＋源码去重，LRU最多64项／8MiB UTF16键与SVG载荷；最后订阅者离开即删除排队任务，已运行任务完成后丢弃无人使用的结果 | 两引擎10项资源检查通过；真实Mermaid主题／闭合代码块／SVG清理通过 [48971598657](https://github.com/colehank/khor/actions/runs/48971598657)。载荷预算不冒充DOM／GPU／RSS上限 |
+| 长消息滚动与恢复 | 精细caret／Range／TreeWalker采样移出scroll事件，120ms静止及卸载时保存；页提交前仍取精确锚点。额外修复重开长消息跳底：虚拟行实际尺寸和列表原点未稳定时不能应用文字位置；离屏目标保留并先粗定位，再以精确段落取代粗定位 | 旧实现两引擎24个scroll任务各96次同步文字遍历；新实现0次。布局就绪修复后，两引擎×宽窄×5场景20例通过 [48975825103](https://github.com/colehank/khor/actions/runs/48975825103)，恢复误差仍要求≤2px。离屏多记录补验和WebKit余项见后续记录 |
+| iOS终端键盘门禁 | 原Appium Keyboard快照耗时75秒，WDA主线程快照60秒超时返回空列表；DOM焦点、视口及PTY行数已改变，不能据此判定UIKit未出现。原生Probe改收已完成的UIKit显示／隐藏／frame通知，带launch、序号、可见frame证据；未收到通知为未知，不冒充隐藏 | 专项 [48967745518](https://github.com/colehank/khor/actions/runs/48967745518) 和正常Quality [48973663731](https://github.com/colehank/khor/actions/runs/48973663731) 的iOS键盘均通过，保留附件替换／取消／发送、Tab边缘及两次真实剪贴板粘贴断言；不是物理iPhone验收 |
+| 更新阻碍窗口诊断 | 原就绪检查丢弃窗口及具体原因，外部code:*编辑窗口没有App生命周期桥却仍等待其回复。现立即指出需关闭的编辑窗口；超时、发送失败、窗口集合变化和各阻碍原因保留具体label；失败后仍释放本轮准备状态，不自动关闭窗口 | 新增4项诊断用例，原生更新19项及WK路径通过；真实设置UI显示详细原因／重试清理通过。正常Quality48973663731的mac-updates已通过。旧RC没有记录的历史窗口无法追溯，不能假称已确定用户当时的唯一窗口 |
+| Busy／导航原生复验 | PR46将GUI Node构造的同步文件系统阶段移出异步执行器。以真实AppKit／WK／Tauri、独立HOME与真实350ms文件锁复验，不用mock IPC，不提高锁等待预算 | [48975825103](https://github.com/colehank/khor/actions/runs/48975825103)：8个并发设备读取442ms完成，24次真实不同导航切换无Busy／无法连接。原生宿主来自d71ff2701，SHA／签名／原生源契约逐项核对；当前管理前端由诊断源ef3a3a4b2重新构建。导航计时p95为379ms、最差1001ms，尚不能称流畅，继续做前台与玻璃分层对照 |
+
+正在运行的RC42只读doctor第一次确实出现document transfer state busy（1093ms），随后两次成功；额外三次带采样的doctor也成功。App主线程采样多数等待Mach消息，Rust发布符号不足以把其工作线程命名到具体函数；打开gate文件描述符不等于持锁证据。私有原生App通过不等于已替换RC42或已验收用户数据。
+
+Atlas计量证明同一共享atlas的同步clear／refresh数量，不证明全部GPU帧成本。Chromium触摸与原生模拟器UIKit有各自明确边界，物理iPhone惯性／手势以及用户存储上的升级后验收不由它们代替。
 
 ## 验证状态
 
@@ -63,10 +70,9 @@
 
 Chromium补验通过CDP原生触摸输入；WebKit补验使用明确标注的handler事件阶段，不能代替物理iPhone手势。独立异步检查替换transport/hook；真实浏览器App检查负责导航与DOM行为，两者证据不混用。
 
-完整Quality：基线 `88ebb6b79` 的 [48947622084](https://github.com/colehank/khor/actions/runs/48947622084) 已通过；运行时修复 `fb96a948c` 的 [48953702139](https://github.com/colehank/khor/actions/runs/48953702139) 仍在运行，前端构建、完整GUI、完整App Lab、双引擎历史滚动／滚动生命周期、三平台原生会话契约已通过；尚待原生媒体退出、网络隔离和iOS键盘检查。新测试／文档提交仍须正常Quality，不跳过或降低门禁。
+完整Quality：基线88ebb6b79的[48947622084](https://github.com/colehank/khor/actions/runs/48947622084)通过；本轮e912342fe的[48973663731](https://github.com/colehank/khor/actions/runs/48973663731)最终全部通过，包含iOS终端键盘、完整GUI、App Lab、三平台原生会话契约、更新、双引擎历史与滚动生命周期。e912之后新增的测量就绪／离屏恢复源仍须其对应验证，不用旧绿色代替。诊断分支临时workflow不合入产品。
 
-本轮未合并或发布。真实安装版验收与上述未测性能项保留为下一RC的明确边界。
-
+本轮未合并或发布，未覆盖正在使用的安装版。
 
 ## IMG_5891 后续：松手后标签拨盘残留
 
@@ -76,4 +82,4 @@ Chromium补验通过CDP原生触摸输入；WebKit补验使用明确标注的han
 
 修复源10282cbda在共享DeckBand收口：全局捕获阶段接所属pointerup/cancel，兼容两种触摸顺序；所属接触不在活动列表但没有匹配结束时取消，不误提交另一手指；捕获异常不能阻断清理，新接触也释放原所有者。没有新增超时。新增独立门接入 session-navigation-ui／test:interaction，补验含主动切换／新建／全部只提交一次与重复结束。首轮修复验证[48965132801](https://github.com/colehank/khor/actions/runs/48965132801)类型通过，因诊断提交未包含测试登记文档而被登记门拦截，行为检查未运行；登记补齐后，[48965690971](https://github.com/colehank/khor/actions/runs/48965690971)（诊断源9849f8518，生产DeckBand／检查脚本／package与10282cbda一致）78/78通过，含两引擎×顶部／底部的释放、取消、异常与只提交一次检查，及Chromium两条CDP真实触摸；类型、登记门和原有deck-scrub状态机检查同时通过。物理iPhone仍需下一RC复验。
 
-前一审查头74eab94d2的完整Quality48956468997最终为失败：仅ios-terminal-keyboard，终端点击后原生键盘仍为False；GUI／AppLab及其他已观察通过结果保留，不能称整轮全绿。该原生键盘失败与本次标签拨盘缺口是否相关尚未建立，原日志保留，不用本次定向通过替代。
+前一审查头74eab94d2的完整Quality48956468997最终仅ios-terminal-keyboard失败。后续确认该次False来自超时的Appium可访问性快照，不能描述为UIKit确定未出现；原日志保留。UIKit观察修复已在正常Quality48973663731通过，与标签拨盘缺口没有建立同源关系。
