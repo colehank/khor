@@ -1,11 +1,17 @@
 name: Windows discovery and browsing proof
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [all, ui, windows]
+        default: all
 permissions:
   contents: read
   actions: read
 jobs:
   ui:
+    if: ${{ inputs.target != 'windows' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -63,6 +69,7 @@ jobs:
           path: ${{ runner.temp }}/evidence
           retention-days: 7
   windows:
+    if: ${{ inputs.target != 'ui' }}
     runs-on: windows-2025
     timeout-minutes: 55
     env:
