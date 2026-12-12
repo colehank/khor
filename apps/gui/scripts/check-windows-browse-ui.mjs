@@ -1,7 +1,7 @@
 // Production PopupButton / FilesPane; filesystem answers are explicit Windows
 // fixtures. Native list_dir compatibility is separately checked on Windows.
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -10,7 +10,7 @@ import {chromium,webkit} from 'playwright-core';
 const gui=fileURLToPath(new URL('..',import.meta.url)),fixture=mkdtempSync(join(gui,'.windows-browse-'));
 const output=process.env.CHECK_OUT??mkdtempSync(join(tmpdir(),'windows-browse-proof-'));mkdirSync(output,{recursive:true});
 const root=String.raw`\\?\C:\Users\admin`,sep='\\',file='报告.txt';
-writeFileSync(join(fixture,'api.ts'),`export * from '../src/api';
+writeFileSync(join(fixture,'api.ts'),`export * from '/src/api.ts?fixture-original';
 export const fetchRevealHere=async()=>false;
 export const fetchLs=async(machine,path)=>{
  window.browseProbe.reads.push(path);const base=${JSON.stringify(root)},sep=${JSON.stringify(sep)};
@@ -33,7 +33,7 @@ let server;const results=[];
 try{
  process.env.KHOR_FACE_GATE='1';
  server=await createServer({configFile:join(gui,'scripts/quality-preview.vite.ts'),root:gui,cacheDir:join(fixture,'.vite'),clearScreen:false,logLevel:'error',
-  plugins:[{name:'windows-directory-answers',enforce:'pre',resolveId(id){if(id==='@/api')return join(fixture,'api.ts');}}],
+  plugins:[{name:'windows-directory-answers',enforce:'pre',load(id){if(id===join(gui,'src/api.ts'))return {code:readFileSync(join(fixture,'api.ts'),'utf8'),map:null};}}],
   optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:23861,strictPort:true,hmr:false}});await server.listen();
  for(const [name,driver]of [['chromium',chromium],['webkit',webkit]]){
   if(process.env.ENGINE&&process.env.ENGINE!==name)continue;
@@ -42,8 +42,8 @@ try{
    const page=await browser.newPage({viewport:{width,height:720}}),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
    try{
     await page.goto(`http://127.0.0.1:23861/${fixture.split('/').at(-1)}/index.html`);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    if(scope==='files'){await page.locator('[data-files-name=anaconda3] button').first().click();await page.locator('[data-files-name="报告.txt"]').waitFor();
-    assert.deepEqual(await page.evaluate(()=>browseProbe.reads),['',root+sep+'anaconda3'],'entering a canonical Windows directory preserves backslashes');
+    if(scope==='files'){await page.locator('[data-files-name=anaconda3] button').first().click();await page.waitForFunction(()=>browseProbe.reads.length>=2);
+    assert.deepEqual(await page.evaluate(()=>browseProbe.reads),['',root+sep+'anaconda3'],'entering a canonical Windows directory preserves backslashes');await page.locator('[data-files-name="报告.txt"]').waitFor();
     await page.locator('[data-files-name="报告.txt"] button').first().click();assert.deepEqual(await page.evaluate(()=>browseProbe.files),[root+sep+'anaconda3'+sep+file]);
     await page.locator('[data-up]').click();await page.locator('[data-files-name=anaconda3]').waitFor();assert.equal(await page.evaluate(()=>browseProbe.reads.at(-1)),root,'Up keeps the canonical drive prefix');}
     if(scope==='menu'){await page.locator('[data-popup-trigger]').click();const card=page.locator('[data-popup-menu]:visible');await card.waitFor();
