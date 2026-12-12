@@ -177,10 +177,12 @@ pub fn conversation(native_id: &str) -> Result<String, String> {
 /// ever names directories differently falls back to matching the headers
 /// — the same scan [`sessions`] does.
 pub(crate) fn file_for(native_id: &str) -> Option<PathBuf> {
+    file_for_in(&home()?, native_id)
+}
+pub(crate) fn file_for_in(home: &Path, native_id: &str) -> Option<PathBuf> {
     if native_id.is_empty() || native_id.contains(['/', '\\']) || native_id.contains("..") {
         return None;
     }
-    let home = home()?;
     let root = home.join("sessions");
     for project in dirs(&root) {
         if let Some(file) = file_in(&project.join(native_id)) {

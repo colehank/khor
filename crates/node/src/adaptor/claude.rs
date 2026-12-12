@@ -327,6 +327,35 @@ impl Claude {
         cwd_in(&self.transcript_path(leaf)?.0)
     }
 
+    pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
+        let mut rows = Vec::new();
+        let Ok(projects) = std::fs::read_dir(self.projects_dir()) else {
+            return rows;
+        };
+        for project in projects.flatten() {
+            let Ok(entries) = std::fs::read_dir(project.path()) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
+                rows.push(khor_acp::CatalogSession {
+                    id: id.to_owned(),
+                    cwd: cwd_in(&path).map(PathBuf::from).unwrap_or_default(),
+                    title: read_ai_title(&path),
+                    updated_at: super::modified_at(&path),
+                    archived: None,
+                });
+            }
+        }
+        rows
+    }
+
     /// **Every directory this vendor remembers working in**, for the
     /// wizard's 「常去的地方」 (`khor_node::place`). One entry per
     /// project directory: `(cwd, how many transcripts it holds, when
@@ -434,26 +463,7 @@ impl Claude {
                 return title.clone();
             }
         }
-        let found = std::fs::File::open(&path).ok().and_then(|f| {
-            BufReader::new(f)
-                .lines()
-                .take(MAX_LINES)
-                .map_while(Result::ok)
-                .find_map(|l| {
-                    // Cheap reject before parsing: most of these lines
-                    // are large assistant messages, and parsing 256 of
-                    // them per row per poll is the cost this avoids.
-                    if !l.contains("\"ai-title\"") {
-                        return None;
-                    }
-                    let v: serde_json::Value = serde_json::from_str(&l).ok()?;
-                    if v.get("type")?.as_str()? != "ai-title" {
-                        return None;
-                    }
-                    let t = v.get("aiTitle")?.as_str()?.trim();
-                    (!t.is_empty()).then(|| t.to_owned())
-                })
-        });
+        let found = read_ai_title(&path);
         cache.lock().unwrap().insert(path, (mtime, found.clone()));
         found
     }
@@ -1855,4 +1865,30 @@ mod tests {
             "the surviving row stands for every live process of that session"
         );
     }
+}
+
+/// Shared title reader for live row metadata and read-only stored discovery.
+fn read_ai_title(path: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    const MAX_LINES: usize = 256;
+    std::fs::File::open(path).ok().and_then(|f| {
+        BufReader::new(f)
+            .lines()
+            .take(MAX_LINES)
+            .map_while(Result::ok)
+            .find_map(|l| {
+                // Cheap reject before parsing: most of these lines
+                // are large assistant messages, and parsing 256 of
+                // them per row per poll is the cost this avoids.
+                if !l.contains("\"ai-title\"") {
+                    return None;
+                }
+                let v: serde_json::Value = serde_json::from_str(&l).ok()?;
+                if v.get("type")?.as_str()? != "ai-title" {
+                    return None;
+                }
+                let t = v.get("aiTitle")?.as_str()?.trim();
+                (!t.is_empty()).then(|| t.to_owned())
+            })
+    })
 }

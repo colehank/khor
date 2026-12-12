@@ -131,6 +131,63 @@ impl Codex {
         threads.into_values().collect()
     }
 
+    /// Desktop and CLI share rollouts even when no standalone CLI is installed.
+    /// Read metadata through the same resolver used by native transcript reads.
+    pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
+        let titles = self.stored_titles();
+        self.rollouts()
+            .into_iter()
+            .filter_map(|rollout| {
+                let meta = read_meta(&rollout.path)?;
+                let named = rollout.path.file_name()?.to_str().and_then(uuid_in_name)?;
+                if named != meta.session_id {
+                    return None;
+                }
+                Some(khor_acp::CatalogSession {
+                    id: meta.session_id.clone(),
+                    cwd: meta.cwd.map(PathBuf::from).unwrap_or_default(),
+                    title: titles.get(&meta.session_id).cloned(),
+                    updated_at: super::modified_at(&rollout.path),
+                    archived: None,
+                })
+            })
+            .collect()
+    }
+
+    /// Official append-only name index: the newest complete update wins.
+    /// https://github.com/openai/codex/blob/main/codex-rs/rollout/src/session_index.rs
+    fn stored_titles(&self) -> std::collections::HashMap<String, String> {
+        use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+        let mut out = std::collections::HashMap::new();
+        let Ok(mut file) = std::fs::File::open(self.root.join("session_index.jsonl")) else {
+            return out;
+        };
+        const BUDGET: u64 = 4 * 1024 * 1024;
+        let start = file
+            .metadata()
+            .map(|meta| meta.len().saturating_sub(BUDGET))
+            .unwrap_or(0);
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return out;
+        }
+        let mut reader = BufReader::new(file.take(BUDGET));
+        if start > 0 {
+            let mut partial = String::new();
+            let _ = reader.read_line(&mut partial);
+        }
+        for line in reader.lines().map_while(Result::ok) {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if let (Some(id), Some(title)) = (value["id"].as_str(), value["thread_name"].as_str()) {
+                if !title.trim().is_empty() {
+                    out.insert(id.to_owned(), title.to_owned());
+                }
+            }
+        }
+        out
+    }
+
     /// The rollout a process is writing: nearest start inside the
     /// window, confirmed by working directory when both are known.
     fn rollout_of<'a>(&self, proc: &Proc, rollouts: &'a [Rollout], taken: &[&'a Path]) -> Join<'a> {

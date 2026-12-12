@@ -315,7 +315,7 @@ impl NativeTranscript {
         // The id a reference carries is the one DSH's own header states;
         // the locator tries the directory named after it first, so the
         // usual resolve costs one path probe, not a scan of the store.
-        let Some(file) = crate::dsh_sessions::file_for(wanted) else {
+        let Some(file) = crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), wanted) else {
             return Ok(None);
         };
         let text =
@@ -377,9 +377,11 @@ impl NativeTranscript {
             }
             // The header states the directory; the same locator finds the
             // file, and one frame answers the question.
-            Provider::Dsh => crate::dsh_sessions::file_for(&self.native_id)
-                .and_then(|file| crate::dsh_sessions::cwd_of(&file))
-                .map(PathBuf::from),
+            Provider::Dsh => {
+                crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), &self.native_id)
+                    .and_then(|file| crate::dsh_sessions::cwd_of(&file))
+                    .map(PathBuf::from)
+            }
         }
     }
     pub(crate) fn native_reference(&self) -> (Provider, &str) {
