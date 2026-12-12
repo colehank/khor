@@ -22,19 +22,30 @@
 //      A font/recovery clear visits that atlas once, with linear model and
 //      refresh work. A failed representative leaves a sibling able to clear.
 //
-// Needs Chrome (playwright-core's `chrome` channel) and a CJK font file;
-// on a machine without one it says so and stops.
+// Needs Chrome (playwright-core's `chrome` channel) and a single-face CJK TTF.
+// ATLAS_FONT can select one explicitly. Ubuntu's fonts-arphic-bkai00mp package
+// installs the Linux default below (https://packages.ubuntu.com/noble/fonts-arphic-bkai00mp).
+// Missing/invalid fixtures fail the probe rather than silently skipping it.
 import { chromium } from "playwright-core";
 import { build } from "esbuild";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const gui = fileURLToPath(new URL("..", import.meta.url));
-const FONT = ["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/usr/share/fonts/truetype/arphic/uming.ttc"].find(existsSync);
-if (!FONT) {
-  console.log("atlas gate: no CJK font file on this machine, nothing to load late");
-  process.exit(0);
+const FONT = process.env.ATLAS_FONT ?? [
+  "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+  "/usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf",
+].find(existsSync);
+if (!FONT || !existsSync(FONT)) {
+  console.error(`atlas gate: probe dead: ${FONT ? `font fixture does not exist: ${FONT}` : "no CJK TTF fixture; install fonts-arphic-bkai00mp or set ATLAS_FONT"}`);
+  process.exit(1);
 }
+const fontBytes = readFileSync(FONT);
+// A .ttf URL/MIME cannot make a TrueType collection (ttcf) a single face.
+// Accept the standard sfnt and Apple's TrueType signatures, not TTC or CFF.
+if (fontBytes.length < 4 || ![0x00010000, 0x74727565].includes(fontBytes.readUInt32BE(0)))
+  throw new Error(`atlas gate: probe dead: ATLAS_FONT must be a single-face TrueType font: ${FONT}`);
+console.log(`atlas gate: CJK TrueType fixture ${FONT} (${fontBytes.length} bytes)`);
 let bad = 0;
 const fail = (m) => {
   bad++;
@@ -64,13 +75,13 @@ let page = await browser.newPage({ viewport: { width: 900, height: 700 }, device
 page.on("pageerror", (e) => fail(`page error: ${e.message}`));
 await page.route("**/late.ttf", async (route) => {
   await new Promise((r) => setTimeout(r, 1500));
-  await route.fulfill({ body: readFileSync(FONT), contentType: "font/ttf" });
+  await route.fulfill({ body: fontBytes, contentType: "font/ttf" });
 });
 await page.route("http://atlas.test/", (route) =>
   route.fulfill({
     contentType: "text/html",
     body: `<!doctype html><meta charset=utf-8><style>${css} body{margin:0;background:#000} .t{width:860px;height:120px;margin:4px}</style>
-      <style>@font-face{font-family:LateFace;src:url(/late.ttf);font-display:block;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}</style>
+      <style>@font-face{font-family:LateFace;src:url(/late.ttf) format("truetype");font-display:block;unicode-range:U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}</style>
       <div id=a class=t></div><div id=b class=t></div><div id=c class=t></div><div id=d class=t></div>`,
   }),
 );
@@ -142,7 +153,10 @@ if (!same(g0, await shot("#a"))) fail("clearAtlases() left a terminal drawing so
 
 // 3. A late font: drawn while loading, then the face arrives.
 await make("#c", "LateFace, monospace", true);
-await page.evaluate(() => document.fonts.load("16px LateFace", "整"));
+const loadedFaces = await page.evaluate(async () => (await document.fonts.load("16px LateFace", "整"))
+  .map(face => ({ family: face.family, status: face.status })));
+if (loadedFaces.length !== 1 || loadedFaces[0].status !== "loaded")
+  throw new Error(`atlas gate: probe dead: the CJK fixture did not load as LateFace: ${JSON.stringify(loadedFaces)}`);
 await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
 const lateFont = await shot("#c");
 // A fresh render: every atlas emptied by hand, so each glyph is drawn
