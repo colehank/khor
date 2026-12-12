@@ -97,7 +97,9 @@ def probe(app, frontend, root, port, output):
                       if (started || !document.querySelector('[data-list]') || !window.__TAURI_INTERNALS__) return;
                       started = true;
                       maturityProbe().then(result => fetch('/lab/native-maturity', {method:'POST',body:JSON.stringify({passed:true,...result})}))
-                        .catch(error => fetch('/lab/native-maturity', {method:'POST',body:JSON.stringify({passed:false,error:String(error.stack||error)})}));
+                        .catch(error => fetch('/lab/native-maturity', {method:'POST',body:JSON.stringify({passed:false,error:String(error),stack:String(error?.stack||''),stage:window.nativeMaturityStage,
+                          seats:[...document.querySelectorAll('[data-landing]')].map(node=>({key:node.dataset.landing,inert:!!node.closest('[inert]'),hidden:!!node.closest('[aria-hidden="true"]'),rects:node.getClientRects().length,role:node.closest('[role="tab"]')?.outerHTML.slice(0,700)})),
+                          native:!!window.__TAURI_INTERNALS__,rootLists:document.querySelectorAll('[data-list]').length})}));
                     };
                     new MutationObserver(run).observe(document.documentElement,{subtree:true,childList:true});run();
                     </script>"""
