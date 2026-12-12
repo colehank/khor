@@ -255,9 +255,8 @@ try{
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=checkpoint');
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
      await page.waitForFunction(()=>document.querySelector('[data-chat-scroll]')?.textContent.includes('Message 63 paragraph 39'));
-     // Isolate scroll checkpoints from the separate before-commit checkpoint:
-     // a completed page must still capture its exact text before replacing DOM.
-     await page.evaluate(()=>window.__scrollWire.hold=true);
+     // This fully loaded message isolates scroll checkpoints from the separate
+     // before-commit checkpoint. Remount IO remains free to restore its cursor.
      const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await frame(page);
      const proof=await page.evaluate(async()=>{
       const port=document.querySelector('[data-chat-scroll]'),walk=document.createTreeWalker.bind(document);let walks=0,scrollWalks=0,inScroll=false;const durations=[],walkSites={};
