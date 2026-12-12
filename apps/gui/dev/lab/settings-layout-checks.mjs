@@ -92,7 +92,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   }
   await exitSettings();await page.locator('[data-settings-shell]').waitFor({state:'detached'});
   if(!mobile)assert.equal(await page.locator('[data-app-sidebar]:visible').getAttribute('aria-hidden'),null,'Leaving settings restores the app sidebar');
-  evidence.navigationGuards=await checkSettingsNavigationGuards(page,{mobile});
+  evidence.navigationGuards=await checkSettingsNavigationGuards(page,{mobile,width});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
  finally{await context.close();}
  return {name,evidence,errors,passed:errors.length===0};
