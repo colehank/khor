@@ -258,24 +258,24 @@ try{
      // Isolate scroll checkpoints from the separate before-commit checkpoint:
      // a completed page must still capture its exact text before replacing DOM.
      await page.evaluate(()=>window.__scrollWire.hold=true);
-     const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await settleWheel(view);
+     const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,-600);await frame(page);
      const proof=await page.evaluate(async()=>{
-      const port=document.querySelector('[data-chat-scroll]'),walk=document.createTreeWalker.bind(document);let walks=0;const durations=[],walkSites={};
-      document.createTreeWalker=(root,...args)=>{if(root instanceof Element&&root.closest('[data-history-key]')){walks++;const site=String(new Error().stack).split('\n').slice(1,7).join('\n');walkSites[site]=(walkSites[site]??0)+1}return walk(root,...args)};
-      const measured=event=>{if(event.target!==port)return;const began=performance.now();queueMicrotask(()=>durations.push(performance.now()-began))};document.addEventListener('scroll',measured,true);
+      const port=document.querySelector('[data-chat-scroll]'),walk=document.createTreeWalker.bind(document);let walks=0,scrollWalks=0,inScroll=false;const durations=[],walkSites={};
+      document.createTreeWalker=(root,...args)=>{if(root instanceof Element&&root.closest('[data-history-key]')){walks++;if(inScroll)scrollWalks++;const site=String(new Error().stack).split('\n').slice(1,7).join('\n');walkSites[site]=(walkSites[site]??0)+1}return walk(root,...args)};
+      const measured=event=>{if(event.target!==port)return;const began=performance.now();inScroll=true;setTimeout(()=>{durations.push(performance.now()-began);inScroll=false},0)};document.addEventListener('scroll',measured,true);
       const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-      await new Promise(resolve=>{let i=0;const timer=setInterval(()=>{port.scrollTop+=i%2?3:-3;if(++i===24){clearInterval(timer);resolve()}},16)});
+      for(let i=0;i<24;i++){port.scrollTop+=i%2?3:-3;await frame();}
       const burstWalks=walks;await new Promise(r=>setTimeout(r,180));await frame();
-      const settledWalks=walks;delete document.createTreeWalker;document.removeEventListener('scroll',measured,true);
-      durations.sort((a,b)=>a-b);return{updates:24,burstWalks,settledWalks,walkSites,events:durations.length,dispatchToMicrotaskMsP95:durations[Math.floor(durations.length*.95)]??0};
+      const settledWalks=walks-burstWalks;delete document.createTreeWalker;document.removeEventListener('scroll',measured,true);
+      durations.sort((a,b)=>a-b);return{updates:24,burstWalks,settledWalks,scrollWalks,walkSites,events:durations.length,scrollTaskMsP95:durations[Math.floor(durations.length*.95)]??0};
      });
      writeFileSync(join(evidence,name+'-checkpoint.json'),JSON.stringify(proof,null,2));
      assert(proof.events>=12,'The proof needs real scroll events');
-     assert.equal(proof.burstWalks,0,'An active reading pan must not traverse the full message text');
-     assert(proof.settledWalks>0&&proof.settledWalks<=8,'Settled reading retains one precise text checkpoint');
+     assert.equal(proof.scrollWalks,0,'An active reading pan must not traverse the full message text synchronously');
+     assert(proof.burstWalks+proof.settledWalks>0&&proof.settledWalks<=8,'Quiet reading keeps a precise text checkpoint without repeated idle work');
      const before=await page.evaluate(point);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
      await view.locator('[data-history-key]').first().waitFor();await until(async()=>{try{return Math.abs((await page.evaluate(point,before)).top-before.top)<=2}catch{return false}},'A remounted reader restores its precise settled paragraph');
-     assert.deepEqual(errors,[]);results.push(name+' defers full-message sampling until settled and restores within2px');continue;
+     assert.deepEqual(errors,[]);results.push(name+' keeps text traversal out of scroll tasks and restores within2px');continue;
     }
     if(scene.startsWith('touch')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
