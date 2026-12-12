@@ -5,7 +5,10 @@ import {createServer} from 'vite';import {chromium,webkit} from 'playwright-core
 const gui=fileURLToPath(new URL('..',import.meta.url));const cache=process.env.KHOR_GLISSE_SIDEBAR_OUT||tmpdir();mkdirSync(cache,{recursive:true});
 const traffic=readFileSync(path.join(gui,'src-tauri/src/traffic.rs'),'utf8');
 const nativeValue=name=>Number(traffic.match(new RegExp(`pub const ${name}: f64 = ([\\d.]+);`))?.[1]);
-const nativeCentre=nativeValue('FRAME_INSET')+nativeValue('PANE_HEAD')/2;
+// Older builds positioned the row at window origin. Keeping that baseline
+// readable makes this a real DOM-vs-native regression rather than a grep gate.
+const frameInset=nativeValue('FRAME_INSET');
+const nativeCentre=(Number.isFinite(frameInset)?frameInset:0)+nativeValue('PANE_HEAD')/2;
 assert(Number.isFinite(nativeCentre),'Native row geometry must be available');
 const out=mkdtempSync(path.join(cache,'khor-glisse-sidebar-'));symlinkSync(path.join(gui,'node_modules'),path.join(out,'node_modules'),'dir');
 const requested=process.argv.includes('--webkit')?'webkit':process.env.KHOR_BROWSER||process.env.QUALITY_ENGINES||'chromium';const engines=[...new Set(requested.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean).map(s=>s==='chrome'?'chromium':s))];assert(engines.length&&engines.every(s=>s==='chromium'||s==='webkit'));
