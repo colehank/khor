@@ -25,7 +25,8 @@ def main():
         filters.extend(["live::tests::windows_close", "win_process::tests",
                         "commands::tests::history_is_searched_by_words_directory_and_failure"])
     # Keep native transcript and file-lock coverage on the same desktop matrix.
-    filters.extend(["adaptor::codex", "host::agent_draft::tests"])
+    filters.extend(["adaptor::codex", "host::agent_draft::tests",
+                    "agent_fleet::", "files::tests", "session_import::stored::"])
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], text=True
     ))["target_directory"]

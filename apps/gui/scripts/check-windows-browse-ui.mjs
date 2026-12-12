@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright-core';
 const gui=fileURLToPath(new URL('..',import.meta.url)),fixture=mkdtempSync(join(gui,'.windows-browse-'));
-const output=process.env.CHECK_OUT??mkdtempSync(join(tmpdir(),'windows-browse-proof-'));mkdirSync(output,{recursive:true});
+const output=process.env.CHECK_OUT??process.env.FILE_HANDOFF_OUT??mkdtempSync(join(tmpdir(),'windows-browse-proof-'));mkdirSync(output,{recursive:true});
 const root=String.raw`\\?\C:\Users\admin`,sep='\\',file='报告.txt';
 writeFileSync(join(fixture,'api.ts'),`export * from '/src/api.ts?fixture-original';
 export const fetchRevealHere=async()=>false;
