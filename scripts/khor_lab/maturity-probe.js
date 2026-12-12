@@ -10,19 +10,24 @@ async function maturityProbe() {
   };
   const visible = node => node && !node.closest('[inert],[aria-hidden="true"]') && node.getClientRects().length;
   const seat = key => [...document.querySelectorAll(`[data-landing="${key}"]`)].find(visible)?.closest('[role="tab"]');
+  window.nativeMaturityStage='navigation-mount';
   await until(() => ['devices','sessions','quota','workspaces'].every(seat), 'Root navigation did not mount');
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
+  window.nativeMaturityStage='native-backend';
   const first = await invoke('devices');
   if (!Array.isArray(first) || !first.some(device => device.me)) throw Error('Real private-store backend unavailable');
   const gaps = [], switches = []; let running = true, previous = performance.now();
   const watch = now => { gaps.push(now - previous); previous = now; if (running) requestAnimationFrame(watch); };
   requestAnimationFrame(watch);
+  window.nativeMaturityStage='private-fence';
   const held = await fetch('/lab/native-fence').then(response => response.json());
   if (held !== true) throw Error('Private-store contention fixture was not admitted');
   const began = performance.now();
+  window.nativeMaturityStage='concurrent-native-reads';
   const results = await Promise.all(Array.from({length:8}, () => invoke('devices')));
   const fencedMs = performance.now() - began;
   if (results.some(rows => !Array.isArray(rows) || !rows.some(row => row.me))) throw Error('A contended native read failed');
+  window.nativeMaturityStage='root-navigation';
   for (let round = 0; round < 6; round++) for (const key of ['sessions','quota','workspaces','devices']) {
     const tab = seat(key); if (!tab) throw Error('Navigation seat disappeared: ' + key);
     const start = performance.now(); tab.click();
