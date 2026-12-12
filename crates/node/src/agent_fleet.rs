@@ -522,6 +522,15 @@ fn row_of(
             capabilities.push("send");
         }
     }
+    // A desktop's shared store can be read even without a launchable CLI.
+    if program.is_none() && config.is_some() {
+        if known.list {
+            capabilities.push("list");
+        }
+        if known.read {
+            capabilities.push("read");
+        }
+    }
     capabilities.push("terminal");
     FleetRow {
         id: known.id.to_owned(),
@@ -717,6 +726,28 @@ mod tests {
         assert_eq!(direct, alias, "every catalog name must be queryable");
         assert!(named_by(Some(&alias.command), &exe));
         assert_eq!(alias.args, ["--acp"]);
+    }
+
+    #[test]
+    fn a_desktop_store_is_readable_without_claiming_a_cli_launch() {
+        let scratch = Scratch::new("desktop-store");
+        for relative in [".codex", ".claude", ".dsh"] {
+            scratch.dir(relative);
+        }
+        let fleet = fleet_at(
+            Some(&scratch.0),
+            &scratch.dir("empty-bin").display().to_string(),
+        );
+        for id in ["codex", "claude", "dsh"] {
+            let row = fleet.agents.iter().find(|row| row.id == id).unwrap();
+            assert!(row.program.is_none() && row.launch.is_none());
+            assert!(
+                row.config.is_some()
+                    && row.capabilities.contains(&"read")
+                    && row.capabilities.contains(&"list")
+            );
+            assert!(!row.capabilities.contains(&"run") && !row.capabilities.contains(&"acp"));
+        }
     }
 
     #[cfg(windows)]

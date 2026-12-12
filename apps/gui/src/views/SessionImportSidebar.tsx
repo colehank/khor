@@ -19,7 +19,7 @@ import {IconBack,IconCheck,IconClose,IconFiles,IconHistory,IconSearch,IconReload
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {agentPresentation} from '@/lib/acp-session';
-import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,installedImportAgents} from '@/lib/session-import';
+import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,discoveredImportAgents} from '@/lib/session-import';
 import {readImportCatalog,refreshImportCatalog,receiveImportCatalog} from '@/lib/session-import-source';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
@@ -96,7 +96,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
       setSources(was=>receiveImportCatalog(was,selected,catalog,fleet));
       setQueriedHome(selected);
       if(inventory.error)setProblems(was=>({...was,inventory:inventory.error!}));
-      const installed=fleet?installedImportAgents(fleet):new Set<string>();
+      const installed=fleet?discoveredImportAgents(fleet):new Set<string>();
       const choices=importAgentChoices(catalog,fleet).filter(item=>(force||installed.has(item.agent))&&(force||item.at_ms===null||Date.now()-item.at_ms>60_000));
       let index=0;
       const worker=async()=>{while(generation===epoch.current&&index<choices.length){

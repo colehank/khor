@@ -33,6 +33,20 @@ pub mod tmux;
 pub mod transcript_page;
 pub mod transcript_window;
 
+/// Timestamp of the source file, not a synthesized execution-state duration.
+pub(crate) fn modified_at(path: &Path) -> Option<String> {
+    let millis = std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    jiff::Timestamp::from_millisecond(millis.try_into().ok()?)
+        .ok()
+        .map(|at| at.to_string())
+}
+
 /// How long a crashed session stays in the list.
 ///
 /// A crash is worth showing to someone who stepped away for a meal, not
@@ -885,6 +899,10 @@ pub fn claude_home(root: &Path) -> PathBuf {
 
 pub fn codex_home(root: &Path) -> PathBuf {
     vendor_dir(root, ".codex", "CODEX_HOME")
+}
+
+pub(crate) fn dsh_home(root: &Path) -> PathBuf {
+    vendor_dir(root, ".dsh", "DSH_HOME")
 }
 
 #[cfg(test)]
