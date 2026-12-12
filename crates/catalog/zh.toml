@@ -4850,7 +4850,7 @@ yesterday = "昨天"
 # can act on. khor's own refusals still arrive as its own sentences.
 backend-unreachable = "无法连接本机的 khor"
 backend-garbled = "无法解析本机 khor 的答复"
-session-list-failed = "会话刷新失败：{reason}"
+session-list-failed = "会话刷新失败：{0}"
 # The pane bar. No page carries a title (docs/UX.md); the pane's name
 # lives in an aria-label, and what shows is the work you can do here.
 search-sessions = "搜索会话"
