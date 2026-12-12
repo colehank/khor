@@ -27,11 +27,12 @@ export function retireSdkMenu(card:HTMLElement|null){
  card.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));
 }
 
-// A cancellation is one complete gesture, not a pointerdown followed by a
-// click on the content below. This guard outlives a menu that unmounts while
-// the finger is still down, and releases on that click or the next gesture.
+// A dismissal is one complete gesture, not a release followed by a click on
+// the content below. This guard outlives the menu and releases on that click
+// or the next deliberate pointer gesture. SDK-generated detail=0 clicks and
+// keyboard activation must continue to reach the selected menu action.
 const dismissals=new WeakMap<Document,()=>void>();
-function consumeDismissal(event:PointerEvent,document:Document){
+function consumeGestureRemainder(event:PointerEvent,document:Document,released=false){
  dismissals.get(document)?.();
  const window=document.defaultView;if(!window)return;
  const controller=new AbortController(),options={capture:true,signal:controller.signal};
@@ -39,12 +40,41 @@ function consumeDismissal(event:PointerEvent,document:Document){
  const clear=()=>{controller.abort();clearTimeout(timer);if(dismissals.get(document)===clear)dismissals.delete(document);};
  const stop=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation();};
  dismissals.set(document,clear);
- window.addEventListener('pointerdown',next=>{if(next!==event)clear();},options);
- window.addEventListener('pointerup',next=>{if(next.pointerId===event.pointerId){stop(next);timer=setTimeout(clear,500);}},options);
+ window.addEventListener('pointerdown',next=>{if(next!==event&&(!released||next.isPrimary))clear();},options);
+ if(!released)window.addEventListener('pointerup',next=>{if(next.pointerId===event.pointerId){stop(next);timer=setTimeout(clear,500);}},options);
  window.addEventListener('pointercancel',clear,options);
  window.addEventListener('click',next=>{if(next.detail!==0){stop(next);clear();}},options);
- window.addEventListener('contextmenu',next=>{stop(next);clear();},options);
+ if(released){
+  // Touch compatibility mouse events can otherwise focus or release controls
+  // behind a removed menu before the final click arrives.
+  window.addEventListener('mousedown',stop,options);
+  window.addEventListener('mouseup',stop,options);
+ }
+ if(!released)window.addEventListener('contextmenu',next=>{stop(next);clear();},options);
  window.addEventListener('blur',clear,{once:true,signal:controller.signal});
+}
+
+/** Glisse 1.0.2 chooses on pointerup with a synthetic click. Closing or
+ * replacing its card can retarget the browser's later compatibility click.
+ * Keep that tail outside the App even after this hook's owner unmounts.
+ * Only SDK-owned presses qualify; embedded form controls keep native clicks. */
+export function useMenuReleaseGuard(surface:RefObject<HTMLElement|null>,enabled:boolean){
+ useLayoutEffect(()=>{
+  const card=surface.current;if(!enabled||!card)return;
+  const release=(event:PointerEvent)=>{
+   if(event.isPrimary&&event.button===0&&card.hasAttribute('data-pressed'))consumeGestureRemainder(event,card.ownerDocument,true);
+  };
+  const bubble=(event:MouseEvent)=>{
+   // SDK's native card listener still runs on this same node. Keep its
+   // synthetic/keyboard activation from bubbling through React portals to
+   // an owning row. Inline controls retain React's own event delivery.
+   if(event.target instanceof Element&&event.target.closest('[data-menu-controls]'))return;
+   event.stopPropagation();
+  };
+  card.addEventListener('pointerup',release,true);
+  card.addEventListener('click',bubble);
+  return()=>{card.removeEventListener('pointerup',release,true);card.removeEventListener('click',bubble);};
+ },[surface,enabled]);
 }
 
 /** Shared cancellation policy for both SDK trigger menus and context menus.
@@ -60,7 +90,7 @@ export function useMenuDismiss(open:boolean,source:RefObject<HTMLElement|null>,s
    if(toggle&&source.current?.contains(target)){
     // A portaled SDK menu has a hidden internal trigger. Its outside
     // listener must not close on pointerdown and reopen on the real click.
-    event.preventDefault();event.stopImmediatePropagation();consumeDismissal(event,document);latest.current.dismiss();source.current.focus({preventScroll:true});return;
+    event.preventDefault();event.stopImmediatePropagation();consumeGestureRemainder(event,document);latest.current.dismiss();source.current.focus({preventScroll:true});return;
    }
    const request=new Event('interactOutside',{cancelable:true});Object.defineProperty(request,'target',{value:target});
    latest.current.interact?.(request);
@@ -68,7 +98,7 @@ export function useMenuDismiss(open:boolean,source:RefObject<HTMLElement|null>,s
    const entry=target.closest('[aria-haspopup="menu"]:not(:disabled):not([aria-disabled="true"]),[data-float-nav] [role="tab"],[data-landing-strip] [role="tab"]');
    const context=event.button===2&&target.closest('[data-slot="app-context-menu"]');
    if(entry||context){latest.current.dismiss();return;}
-   event.preventDefault();event.stopImmediatePropagation();consumeDismissal(event,document);latest.current.dismiss();
+   event.preventDefault();event.stopImmediatePropagation();consumeGestureRemainder(event,document);latest.current.dismiss();
   };
   window.addEventListener('pointerdown',away,true);return()=>window.removeEventListener('pointerdown',away,true);
  },[open,source,surface,toggle]);

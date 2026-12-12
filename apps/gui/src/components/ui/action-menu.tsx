@@ -5,7 +5,7 @@ import {IconBack,IconCheck,IconChevronRight} from '@/components/icons';
 import {gui} from '@/gen/catalog';
 import {cn} from '@/lib/utils';
 import {assignRef,useMenuPlacement} from './menu-placement';
-import {retireSdkMenu,useMenuDismiss,useMenuOwner} from './menu-owner';
+import {retireSdkMenu,useMenuDismiss,useMenuOwner,useMenuReleaseGuard} from './menu-owner';
 import {useOverlayPortalContainer} from './overlay-portal';
 
 export type ActionMenuItem={
@@ -96,6 +96,7 @@ export function ActionMenu({trigger,items,label,open:controlled,onOpenChange,ali
   const change=useCallback((next:boolean)=>{setLocal(next);latest.current.onOpenChange?.(next);},[]);
   const container=useOverlayPortalContainer();
   const measured=useMemo(()=>({current:surface}),[surface]);
+  useMenuReleaseGuard(measured,open);
   // The caller owns the selector's meaning. Dependent setting pages keep
   // its native origin instead of moving beside the trigger mid-interaction.
   const selection=presentation==='selection'&&!footer;
@@ -230,5 +231,5 @@ function MenuControls({children}:{children:ReactNode}){
   const ref=useRef<HTMLDivElement|null>(null);
   useLayoutEffect(()=>{const node=ref.current!;const stop=(event:Event)=>{if(!(event instanceof KeyboardEvent)||event.key!=='Escape')event.stopPropagation();};
     node.addEventListener('pointerdown',stop);node.addEventListener('keydown',stop);return()=>{node.removeEventListener('pointerdown',stop);node.removeEventListener('keydown',stop);};},[]);
-  return <div ref={ref} data-menu-controls>{children}</div>;
+  return <div ref={ref} data-menu-controls onClick={event=>event.stopPropagation()}>{children}</div>;
 }

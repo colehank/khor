@@ -2,13 +2,14 @@ import * as React from 'react';
 import {ContextMenu as GlassContextMenu,type ContextMenuProps} from 'glisse';
 import {sdkMenuItems,decorateMenu,type ActionMenuEntry} from './action-menu';
 import {assignRef} from './menu-placement';
-import {retireSdkMenu,useMenuDismiss,useMenuOwner} from './menu-owner';
+import {retireSdkMenu,useMenuDismiss,useMenuOwner,useMenuReleaseGuard} from './menu-owner';
 
 type Props=Omit<ContextMenuProps,'items'>&{items:ActionMenuEntry[];contentProps?:React.HTMLAttributes<HTMLDivElement>&Record<`data-${string}`,unknown>;onAfterClose?:()=>void};
 export const AppContextMenu = React.forwardRef<HTMLDivElement, Props>(function AppContextMenu({items,contentProps,onAfterClose,...props}, ref) {
   const source=React.useRef<HTMLDivElement|null>(null),[surface,setSurface]=React.useState<HTMLElement|null>(null);
   const card=React.useMemo(()=>({current:surface}),[surface]);
   const bind=React.useCallback((node:HTMLDivElement|null)=>{source.current=node;assignRef(ref,node);},[ref]);
+  useMenuReleaseGuard(card,!!surface);
   useMenuOwner(!!surface,source,()=>retireSdkMenu(surface));
   useMenuDismiss(!!surface,source,card,()=>surface?.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'})),undefined,false);
   React.useEffect(()=>{
