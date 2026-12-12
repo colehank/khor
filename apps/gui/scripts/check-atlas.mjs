@@ -263,6 +263,7 @@ for (const count of [1, 4, 12]) {
       if (measured.probeError) { fail(`probe dead: ${measured.probeError}`); continue; }
       if (measured.uniqueAtlases !== 1) fail(`probe dead: ${count} matching terminals did not share exactly one atlas`);
       if (count === 1) singleCost = { models: Math.max(...measured.models), refreshes: Math.max(...measured.refreshes) };
+      if (!singleCost) { fail("probe dead: single-terminal cost is unavailable"); continue; }
       if (measured.clears !== measured.uniqueAtlases) fail(`${count} retained terminals cleared ${measured.clears} times for ${measured.uniqueAtlases} shared atlas(es)`);
       if (measured.attempts !== measured.uniqueAtlases + Number(failFirst) || measured.failed !== Number(failFirst))
         fail(`${count} retained terminals did not use one successful representative per atlas after ${Number(failFirst)} failure(s)`);
