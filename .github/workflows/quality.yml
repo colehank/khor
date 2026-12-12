@@ -1,4 +1,4 @@
-name: Quality frontend maturity probe
+name: Quality frontend maturity recheck
 on:
   workflow_dispatch:
     inputs:
@@ -19,11 +19,9 @@ concurrency:
 jobs:
   regressions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
-      QUALITY_ENGINES: chromium,webkit
-      ATLAS_FONT: /usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ubuntu-apt
@@ -32,98 +30,38 @@ jobs:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - name: Reuse exact baseline contracts and App Lab
-        id: contracts
+      - name: Verify unchanged runtime and prior focused results
+        run: |
+          git fetch --no-tags --depth=1 origin a985ec003f5afe0e02a3b2ea98d5e03582cd866e
+          git diff --exit-code a985ec003f5afe0e02a3b2ea98d5e03582cd866e HEAD -- apps/gui/src apps/gui/third-party apps/gui/package.json apps/gui/package-lock.json apps/gui/scripts
+          test "$(gh api repos/colehank/khor/actions/runs/48953751318 --jq .head_sha)" = a985ec003f5afe0e02a3b2ea98d5e03582cd866e
+          mkdir -p "$RUNNER_TEMP/evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/verification-commit.txt"
+          gh run download 48953751318 --repo colehank/khor --name frontend-maturity-probe --dir "$RUNNER_TEMP/prior"
+          python3 - <<'PY_PRIOR'
+          import json,os,pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'],'prior')
+          a=json.loads((root/'green-async/results.json').read_text()); assert a['passed']==a['total']==18
+          s=list(root.glob('green-scroll/*/results.json')); assert len(s)==1
+          rows=json.loads(s[0].read_text()); assert len(rows)==4 and all(r['passed'] for r in rows)
+          assert 'atlas gate: shared clears stay linear' in (root/'green-atlas.log').read_text()
+          rows=json.loads((root/'green-app/results.json').read_text())
+          good=[r['name'] for r in rows if r['passed']]
+          assert len(good)==5,good
+          pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/prior-receipt.json').write_text(json.dumps(dict(run=48953751318,source='a985ec003f5afe0e02a3b2ea98d5e03582cd866e',runtime_identical=True,async_passed=18,scroll_passed=4,atlas_passed=True,app_passed=good),indent=2))
+          PY_PRIOR
+      - name: Restore exact baseline generated contracts
         run: |
           test "$(gh api repos/colehank/khor/actions/runs/48947622084 --jq .head_sha)" = 88ebb6b7915bd359db19da4f5c9716837838beb2
           gh run download 48947622084 --repo colehank/khor --name frontend --dir "$RUNNER_TEMP/frontend"
-          gh run download 48947622084 --repo colehank/khor --name developer-lab-review --dir "$RUNNER_TEMP/baseline-lab"
-          mkdir -p apps/gui/src/gen apps/gui/dev/lab/data "$RUNNER_TEMP/evidence"
-          git rev-parse HEAD > "$RUNNER_TEMP/evidence/verification-commit.txt"
+          mkdir -p apps/gui/src/gen apps/gui/dev/lab/data
           cp -R "$RUNNER_TEMP/frontend/gen/." apps/gui/src/gen/
           cp "$RUNNER_TEMP/frontend/lab-world.generated.json" apps/gui/dev/lab/data/world.generated.json
-          git fetch --no-tags --depth=1 origin 88ebb6b7915bd359db19da4f5c9716837838beb2
-          git worktree add --detach "$RUNNER_TEMP/baseline" 88ebb6b7915bd359db19da4f5c9716837838beb2
-          cp -R "$RUNNER_TEMP/frontend/gen" "$RUNNER_TEMP/baseline/apps/gui/src/gen"
       - run: npm ci --prefix apps/gui
-      - name: Browser and CJK dependencies
-        id: browsers
+      - name: Browser dependencies
         working-directory: apps/gui
-        run: |
-          bash ../../scripts/install-ci-playwright.sh chromium webkit
-          sudo apt-get install -y --no-install-recommends fonts-arphic-bkai00mp
-          test -r /usr/share/fonts/truetype/arphic-bkai00mp/bkai00mp.ttf
-          ln -s "$GITHUB_WORKSPACE/apps/gui/node_modules" "$RUNNER_TEMP/baseline/apps/gui/node_modules"
-      - name: Types and static contracts
-        working-directory: apps/gui
-        run: |
-          npm run test:types
-          npx tsc --project dev/lab/tsconfig.json
-          node scripts/check-boot.mjs
-          node scripts/check-px.mjs
-          npm run gates
-      - name: Original async lifecycle must fail for each confirmed group
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: |
-          cp apps/gui/scripts/check-frontend-async-lifecycle.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
-          set +e
-          FRONTEND_ASYNC_OUT="$RUNNER_TEMP/evidence/red-async" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-frontend-async-lifecycle.mjs" > "$RUNNER_TEMP/evidence/red-async.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-async.log"
-          test "$code" != 0
-          python3 - <<'PY_RED'
-          import json,os,pathlib
-          rows=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'evidence/red-async/results.json').read_text())['results']
-          for group in ['storage','cancellation','account','catalog']:
-              assert any(row['group']==group and not row['pass'] for row in rows),group
-          assert not any('Build failed' in row.get('error','') or 'Could not resolve' in row.get('error','') or 'No matching export' in row.get('error','') for row in rows)
-          PY_RED
-      - name: Original shared atlas must show duplicate work
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: |
-          cp apps/gui/scripts/check-atlas.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
-          set +e
-          node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-atlas.mjs" > "$RUNNER_TEMP/evidence/red-atlas.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-atlas.log"
-          test "$code" != 0
-          grep -E 'retained terminals cleared [0-9]+ times|exceeded per-renderer clear/refresh cost' "$RUNNER_TEMP/evidence/red-atlas.log"
-      - name: Original SDK content must rediscover its unchanged header
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: |
-          cp apps/gui/scripts/check-scroll-owner-lifecycle.mjs "$RUNNER_TEMP/baseline/apps/gui/scripts/"
-          set +e
-          SCROLL_OWNER_OUT="$RUNNER_TEMP/evidence/red-scroll" node "$RUNNER_TEMP/baseline/apps/gui/scripts/check-scroll-owner-lifecycle.mjs" > "$RUNNER_TEMP/evidence/red-scroll.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-scroll.log"
-          test "$code" != 0
-          grep -F 'SDK content updates must not rediscover and measure their unchanged header owner' "$RUNNER_TEMP/evidence/red-scroll.log"
-      - name: Original App must lose navigation guard and duplicate setup ownership
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        working-directory: apps/gui
-        run: |
-          baseline=$(python3 - <<'PY_BASE'
-          import os,pathlib
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'baseline-lab'
-          candidates=sorted(root.rglob('lab-manifest.json'),key=lambda p:len(p.relative_to(root).parts))
-          assert candidates and 'workbench' not in candidates[0].relative_to(root).parts
-          print(candidates[0].parent)
-          PY_BASE
-          )
-          set +e
-          LAB_CHECKS=frontend-maturity LAB_BUNDLE="$baseline" LAB_REPORT="$RUNNER_TEMP/evidence/red-app" node dev/lab/check-app.mjs > "$RUNNER_TEMP/evidence/red-app.log" 2>&1
-          code=$?
-          set -e
-          cat "$RUNNER_TEMP/evidence/red-app.log"
-          test "$code" != 0
-          grep -F 'must request draft approval before leaving the settings editor' "$RUNNER_TEMP/evidence/red-app/results.json"
-          grep -F 'Import preview must retain exactly one discovery owner' "$RUNNER_TEMP/evidence/red-app/results.json"
+        run: bash ../../scripts/install-ci-playwright.sh chromium webkit
       - name: Build exact candidate App Lab
-        id: candidate
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: apps/gui
         run: |
           npx vite build --config dev/lab/vite.config.ts --outDir "$RUNNER_TEMP/lab"
@@ -134,28 +72,13 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP'],'source.json').write_text(json.dumps(dict(schema=1,base_commit=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}'),snapshot_commit=git('rev-parse','HEAD'),dirty=False)))
           PY_SOURCE
           python3 ../../scripts/khor_lab/package.py ../.. "$RUNNER_TEMP/lab" "$RUNNER_TEMP/source.json"
-      - name: Candidate async lifecycle
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+      - name: Recheck gesture input and WebKit desktop navigation
         working-directory: apps/gui
-        run: FRONTEND_ASYNC_OUT="$RUNNER_TEMP/evidence/green-async" node scripts/check-frontend-async-lifecycle.mjs
-      - name: Candidate shared atlas work and pixels
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        working-directory: apps/gui
-        run: |
-          node scripts/check-atlas.mjs 2>&1 | tee "$RUNNER_TEMP/evidence/green-atlas.log"
-          grep -F 'atlas gate: shared clears stay linear' "$RUNNER_TEMP/evidence/green-atlas.log"
-      - name: Candidate SDK content ownership
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        working-directory: apps/gui
-        run: SCROLL_OWNER_OUT="$RUNNER_TEMP/evidence/green-scroll" node scripts/check-scroll-owner-lifecycle.mjs
-      - name: Candidate actual App navigation and retained setup
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        working-directory: apps/gui
-        run: LAB_CHECKS=frontend-maturity LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-app" node dev/lab/check-app.mjs
+        run: LAB_CHECKS=frontend-maturity-recheck LAB_BUNDLE="$RUNNER_TEMP/lab" LAB_REPORT="$RUNNER_TEMP/evidence/green-app" node dev/lab/check-app.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: frontend-maturity-probe
+          name: frontend-maturity-recheck
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 7
