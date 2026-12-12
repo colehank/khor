@@ -958,7 +958,12 @@ fn open(root: &Path) -> Result<Node, String> {
 }
 
 async fn open_async(root: &Path) -> Result<Node, String> {
-    Node::open_async(root.to_path_buf()).await
+    // Constructor admission is bounded, but the admitted filesystem/trust
+    // phase is synchronous. Keep it off the async executor as well as AppKit.
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || Node::open(root))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn try_open(root: &Path) -> Result<Node, String> {
@@ -3200,6 +3205,9 @@ pub fn set_paused(root: &Path, on: bool) -> Result<(), String> {
 pub fn set_machine_paused(root: &Path, machine: &str, on: bool) -> Result<String, String> {
     open(root)?.set_machine_paused(machine, on)
 }
+
+#[cfg(test)]
+mod async_open_tests;
 
 #[cfg(test)]
 mod wizard_agent_tests {

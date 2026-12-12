@@ -11,6 +11,8 @@ Khor supplies shared type/accent tokens and accessible foreground/fill mappings 
 
 Glisse selects native filtering or WebGL by browser and backdrop. It still performs its own drawing and caching. Browser timings are measured observations, not physical-device GPU/frame-rate or energy guarantees.
 
+The Sidebar adapter keeps material in its decorative backing, separate from the reading viewport. Its header, backing and controls inherit the global refraction policy; they must never turn refraction on beneath the native-frosting policy. Collapsed panels and the native Sequoia material path retain their local off switch. The public Sidebar inset is bound to Khor's shared gap token, including native titlebar geometry.
+
 ## Shared Combobox extension (2026-12-09)
 
 `combobox.js` is adapted from the pinned Glisse1.0.2 Combobox and spring source, under the included MIT license. Its typed application boundary is `src/components/ui/combobox.tsx`; all ChoiceField entities, machine/launch/model choices, directory completions, SSH suggestions and content-address machine choices use that one implementation. It imports public SDK Input/Glass, so material/refraction remain with the installed package. It does not duplicate the optical renderer or add a dependency patch/install hook.

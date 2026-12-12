@@ -17,7 +17,7 @@ export function AppSidebar({pane,hidden=false,header,listRef,list,children}:{
   const open=!pane.collapsed&&!hidden;
   return <SidebarHeadExtensionContext.Provider value={headExtension}><SidebarProvider data-app-sidebar-layout data-khor-glisse="sidebar-layout"
     open={open} onOpenChange={pane.show} shortcut={false} breakpoint={0}
-    style={{height:'100%',minHeight:0,'--lg-sidebar-width':`${pane.width}px`,'--lg-sidebar-glass':'var(--glass-control-medium-fill)'} as CSSProperties}>
+    style={{height:'100%',minHeight:0,'--lg-sidebar-width':`${pane.width}px`,'--lg-sidebar-inset':'var(--gap-in)','--lg-sidebar-glass':'var(--glass-control-medium-fill)'} as CSSProperties}>
     <Sidebar data-app-sidebar data-side data-side-block data-search-glass data-khor-glisse="app-sidebar" aria-label={gui.nav}
       data-app-sidebar-material-host={!native||undefined}
       inert={!open} aria-hidden={!open||undefined}

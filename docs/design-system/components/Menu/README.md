@@ -1,5 +1,7 @@
 # Menu
 
+2026-12-12 菜单项执行后的手势也必须隔离：SDK 在松手时合成选择点击，随后浏览器的兼容鼠标／点击事件不能在菜单关闭、隐藏或卸载后激活背后的行；菜单的合成／键盘点击不能沿 React portal 冒泡到所属行。保护覆盖 ContextMenu、ActionMenu 和 AppMenu，不依靠所有列表各自补丁；真实下一次 pointerdown 开始新手势，不用固定冷却时间阻挡它。内嵌表单控件保留原生焦点、点击和键盘输入。`node scripts/check-menu-release.mjs` 使用真实鼠标／触控及键盘检查卸载、异步拒绝、取消、内嵌表单和下一次点击，已接入 `glisse-ui`；`LAB_CHECKS=menu-activation` 复验实际会话的复制 ID 和工作区的复制路径。
+
 2026-12-07 分组标题统一使用 caption 字号、label 字重和次要墨，与菜单项文字列对齐。标题用自身行高和内边距定高，不参与长菜单的 flex 压缩；组间留白承担分组，标题前的重复分隔线隐藏。说明、只读信息与错误提示使用独立 `note` 项，字重为 body，允许换行，保留必要的错误色。两种文本行都不作为可选动作或键盘焦点。ActionMenu 与 ContextMenu 共用这套处理，不改变 Glisse 的玻璃、菜单控制器或动效。逻辑分组与同组视觉一致参考 [Apple HIG：Menus](https://developer.apple.com/design/human-interface-guidelines/menus)。
 
 来源贴近屏幕边缘、两侧都放不下首选宽度时，定位原点按实际受限的宽度计算，与卡片的 max-width 一致，避免卡片已变窄却沿用首选宽度而越界。标注工具菜单的定向检查同时检查视口边界与标题文字的真实占高。

@@ -3,6 +3,9 @@ import {checkKhorAttachments} from './khor-attachment-checks.mjs';
 import {checkAttachmentDraft} from './attachment-draft-checks.mjs';
 import {checkSessionFilePreviews} from './session-file-preview-checks.mjs';
 import {checkWorkspaceChrome} from './workspace-chrome-checks.mjs';
+import {checkSessionReadErrors} from './session-read-error-checks.mjs';
+import {checkScrollEdgeGround} from './scroll-edge-ground-checks.mjs';
+import {checkMenuActivation} from './menu-activation-checks.mjs';
 import {checkResourceFiles} from './resource-checks.mjs';
 import {checkOfficePreviews} from './office-preview-checks.mjs';
 import {checkLongHistory} from './history-checks.mjs';
@@ -680,6 +683,27 @@ try {
     for(const width of [1280,390])results.push(await checkSettingsMenus(browser,{port,report,engine:'chromium',width}));
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
     await browser.close();browser=undefined;
+  } else if (process.env.LAB_CHECKS === 'menu-activation') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      results.push(await checkMenuActivation(browser,{port,report,engine}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+  } else if (process.env.LAB_CHECKS === 'scroll-edge-ground') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      results.push(await checkScrollEdgeGround(browser,{port,report,engine}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+  } else if (process.env.LAB_CHECKS === 'session-read-errors') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      results.push(await checkSessionReadErrors(browser,{port,report,engine}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
   } else if (process.env.LAB_CHECKS === 'workspace-chrome') {
     browser=await chromium.launch({headless:true});
     results.push(await checkWorkspaceChrome(browser,{port,report,engine:'chromium'}));

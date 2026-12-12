@@ -116,7 +116,8 @@ const traffic = readFileSync(join(here, "..", "src-tauri", "src", "traffic.rs"),
   const paneHead = px("pane-head");
   const pairs = [
     ["the first row's height", "PANE_HEAD", paneHead, "--pane-head"],
-    ["the first button's left edge", "X", railW !== null && railItem !== null ? (railW - railItem) / 2 : null, "(--rail-w − --rail-item) / 2, the rail's glyph box"],
+    ["the first button's left edge", "X", gapIn !== null ? 2 * gapIn : null, "Sidebar outer inset + --gap-in"],
+    ["the first row's window inset", "FRAME_INSET", gapIn, "--gap-in, Sidebar outer inset"],
     ["the gap before the search box", "GAP", gapIn, "--gap-in"],
   ];
   for (const [what, name, inCss, from] of pairs) {

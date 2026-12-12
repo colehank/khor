@@ -6,7 +6,7 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
  const context=await browser.newContext({viewport:{width:1400,height:900}}),page=await context.newPage(),errors=[],evidence={};
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const environment={platform:'desktop',theme:'dark',material:'frost',opacity:60,background:'dark',keyboard:0,safeTop:0,safeBottom:0};
- const go=scene=>page.goto(`http://127.0.0.1:${port}/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+ const go=scene=>page.goto(`http://127.0.0.1:${port}/app/?scene=${scene}&data=fixture&environment=${encodeURIComponent(JSON.stringify(environment))}`);
  const surface=locator=>locator.evaluate(row=>{
   const layer=getComputedStyle(row,row.hasAttribute('data-list-row-inset')?'::before':null);
   return {fill:layer.backgroundColor,radius:layer.borderRadius,line:getComputedStyle(row).getPropertyValue('--list-row-line').trim()};
@@ -60,6 +60,7 @@ export async function checkWorkspaceChrome(browser,{port,report,engine}){
   assert(evidence.materials.every(material=>material.glass===material.balanced&&material.blur.includes(`blur(${material.depth})`)),'Standalone workspace capsules retain balanced glass inside Sidebar');
 
   const selected=tree.locator('[data-tree-entry][data-file="plan.md"]'),above=tree.locator('[data-tree-entry][data-file="package.json"]');
+  assert(await tree.locator('[data-tree-entry]').evaluateAll(rows=>rows.every(row=>getComputedStyle(row).backgroundImage==='none'&&parseFloat(getComputedStyle(row).borderBottomWidth)===0)),'Hierarchical rows have no horizontal separators, including unselected files');
   const weight=()=>selected.locator('button').evaluate(button=>getComputedStyle(button).fontWeight);
   const ordinaryWeight=await weight();await selected.locator('[data-file-path]').click();
   assert.deepEqual(await surface(selected),evidence.selected,'File selection uses the session list surface and hides its separator');

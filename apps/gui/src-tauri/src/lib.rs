@@ -2810,7 +2810,7 @@ fn build_the_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
             traffic::remember(lights);
             win = win.traffic_light_position(tauri::LogicalPosition::new(
                 traffic::X,
-                traffic::inset_y(traffic::PANE_HEAD, &lights),
+                traffic::window_inset_y(&lights),
             ));
         }
     }

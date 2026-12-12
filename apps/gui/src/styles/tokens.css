@@ -1979,8 +1979,9 @@
      buttons and writes the real width onto this element at startup
      (`api.ts` trafficRoom, docs/SHELL.md 第十一轮), because their size is
      the SDK's rather than khor's. What this number buys is the first
-     frame, before that answer comes back (this Mac: 8 + 60 + 8). */
-  --traffic: 76px;
+     frame, before that answer comes back (this Mac: 16 + 60 + 8,
+     including the floating Sidebar's outer inset). */
+  --traffic: 84px;
 }
 
 /* ── Dark, once, hung on an attribute rather than on a media query ──
