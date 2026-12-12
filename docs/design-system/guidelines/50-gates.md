@@ -9,6 +9,8 @@
 
 ## 一、什么必须走 token
 
+`node scripts/check-menu-release.mjs` 是 `glisse-ui` 的公共菜单手势门：鼠标、触控、键盘、关闭后卸载、异步拒绝、取消、内嵌表单和下一次主动点击。`LAB_CHECKS=menu-activation node dev/lab/check-app.mjs` 在正式 App 复验复制 ID／复制目录路径不打开背后列表行，沿用 `LAB_BUNDLE`／`LAB_REPORT`；iPhone 上的真实长按及兼容事件合成另做真机验收。
+
 `LAB_CHECKS=scroll-edge-ground node dev/lab/check-app.mjs` 检查正式 App 的顶部渐隐截图像素、真实滚动视口与范围，以及全局原生磨砂策略；覆盖深浅主题、宽窄屏和两种浏览器，沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
 
 `LAB_CHECKS=session-read-errors node dev/lab/check-app.mjs` 检查正式 App 的锁忙／连接失败分类、最近成功列表保留、跨页状态归属与恢复；不是另一份轮询模拟。沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。

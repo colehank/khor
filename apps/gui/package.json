@@ -187,7 +187,7 @@
     "lab:workbench:build": "storybook build --config-dir dev/lab/storybook",
     "history-tools-ui": "node scripts/check-history-tools-ui.mjs",
     "message-attachments-ui": "node scripts/check-message-attachments-ui.mjs",
-    "glisse-ui": "node scripts/check-glisse-controls.mjs && node scripts/check-glisse-composites.mjs && node scripts/check-glisse-navigation.mjs && node scripts/check-glisse-sidebar.mjs && node scripts/check-glisse-overlays.mjs && node scripts/check-glisse-pane-search.mjs && node scripts/check-glisse-omnibox.mjs && node scripts/check-glisse-business.mjs && node scripts/check-glisse-coverage.mjs && node scripts/check-glisse-retained.mjs",
+    "glisse-ui": "node scripts/check-glisse-controls.mjs && node scripts/check-glisse-composites.mjs && node scripts/check-glisse-navigation.mjs && node scripts/check-glisse-sidebar.mjs && node scripts/check-glisse-overlays.mjs && node scripts/check-menu-release.mjs && node scripts/check-glisse-pane-search.mjs && node scripts/check-glisse-omnibox.mjs && node scripts/check-glisse-business.mjs && node scripts/check-glisse-coverage.mjs && node scripts/check-glisse-retained.mjs",
     "glisse-inventory": "node scripts/glisse-inventory.mjs",
     "glisse-native": "node scripts/check-glisse-native.mjs",
     "glisse-optics": "node scripts/check-glisse-prefilter.mjs && node scripts/check-glisse-safari.mjs",
