@@ -27,7 +27,7 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
   const header=placement==='header';
   const upward=placement==='bottom';
   const gesture=upward?gui.deck_gesture:gui.deck_gesture_down;
-  const band=useRef<HTMLDivElement>(null),drag=useRef<Drag|null>(null),pendingTap=useRef(false);
+  const band=useRef<HTMLDivElement>(null),drag=useRef<Drag|null>(null),pendingTap=useRef(false),touchContact=useRef<number|null>(null);
   const latest=useRef({faces,active,onFocus,onTitle,onOverview,onNew,tuning});latest.current={faces,active,onFocus,onTitle,onOverview,onNew,tuning};
   const at=Math.max(0,faces.findIndex(f=>f.id===active));
   const [state,setState]=useState<DeckScrubState>({opened:at,preview:at,position:at,mode:'idle',source:'swipe',direction:0,holding:false,...holdTiming(0,250)});
@@ -52,7 +52,12 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
     if((s.phase==='steering'||s.phase==='pull')&&engine.read().mode==='pending')engine.cancel();
     setSteering(s);
   },focus,()=>latest.current.onOverview?.(),undefined,()=>latest.current.tuning,onNew?()=>latest.current.onNew?.():undefined),[faces.length,at,!!onNew]);
-  const clearCapture=()=>{const d=drag.current;drag.current=null;if(d&&band.current?.hasPointerCapture(d.pointer))band.current.releasePointerCapture(d.pointer);};
+  const clearCapture=()=>{
+    const d=drag.current;drag.current=null;touchContact.current=null;
+    // WebKit can retire capture before delivering the contact's final event.
+    // Capture cleanup must never interrupt the engine's release/cancel below.
+    try{if(d&&band.current?.hasPointerCapture(d.pointer))band.current.releasePointerCapture(d.pointer);}catch{}
+  };
   const cancel=()=>{pendingTap.current=false;clearCapture();steer.cancel();engine.select(Math.max(0,latest.current.faces.findIndex(f=>f.id===latest.current.active)));};
   const ids=JSON.stringify(faces.map(f=>f.id));
   useLayoutEffect(()=>{cancel();},[engine,steer,active,ids,placement]);
@@ -76,14 +81,36 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
     const blur=()=>cancel(),hidden=()=>{if(document.visibilityState!=='visible')cancel();};
     const viewport=()=>{if(drag.current)cancel();};
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&drag.current){cancel();e.preventDefault();e.stopPropagation();}};
-    const multi=(e:globalThis.PointerEvent)=>{if(!e.isPrimary)cancel();};
-    const start=(e:TouchEvent)=>{const d=drag.current;if(e.touches.length>1){cancel();return;}if(!d?.touch||d.touchId!==null)return;const t=Array.from(e.changedTouches).find(t=>t.target instanceof Node&&b.contains(t.target));if(t)d.touchId=t.identifier;};
-    const end=(e:TouchEvent)=>{const d=drag.current;if(!d?.touch)return;const t=Array.from(e.changedTouches).find(t=>t.identifier===d.touchId);if(!t)return;if(e.type==='touchcancel')cancel();else finish(d.pointer);};
+    const multi=(e:globalThis.PointerEvent)=>{if(!e.isPrimary||drag.current)cancel();};
+    const pointerEnd=(e:globalThis.PointerEvent)=>{
+      if(drag.current?.pointer!==e.pointerId)return;
+      if(e.type==='pointercancel')cancel();else finish(e.pointerId);
+    };
+    const start=(e:TouchEvent)=>{
+      if(e.touches.length>1){cancel();return;}
+      const t=Array.from(e.changedTouches).find(t=>t.target instanceof Node&&b.contains(t.target));if(!t)return;
+      // The native touchstart can precede React's pointerdown, or follow it.
+      touchContact.current=t.identifier;
+      const d=drag.current;if(d?.touch&&d.touchId===null)d.touchId=t.identifier;
+    };
+    const end=(e:TouchEvent)=>{
+      const d=drag.current,remaining=Array.from(e.touches);
+      if(!remaining.some(t=>t.identifier===touchContact.current))touchContact.current=null;
+      if(!d?.touch)return;
+      if(Array.from(e.changedTouches).some(t=>t.identifier===d.touchId)){
+        if(e.type==='touchcancel')cancel();else finish(d.pointer);
+      }else if(d.touchId===null?remaining.length===0:!remaining.some(t=>t.identifier===d.touchId)){
+        // The owner vanished without a matching end: discard the uncertain
+        // selection instead of leaving a held layer or committing another finger.
+        cancel();
+      }
+    };
     const move=(e:TouchEvent)=>{if(drag.current&&(steer.read().phase==='steering'||steer.read().phase==='pull'))e.preventDefault();};
     window.addEventListener('touchstart',start,{capture:true,passive:true});window.addEventListener('touchend',end,{capture:true,passive:true});window.addEventListener('touchcancel',end,{capture:true,passive:true});window.addEventListener('touchmove',move,{passive:false,capture:true});
+    window.addEventListener('pointerup',pointerEnd,true);window.addEventListener('pointercancel',pointerEnd,true);
     window.addEventListener('pointerdown',multi,true);window.addEventListener('blur',blur);window.addEventListener('pagehide',blur);document.addEventListener('visibilitychange',hidden);window.addEventListener('keydown',key,true);
     window.addEventListener('resize',viewport);window.visualViewport?.addEventListener('resize',viewport);
-    return()=>{resize.disconnect();window.removeEventListener('touchstart',start,true);window.removeEventListener('touchend',end,true);window.removeEventListener('touchcancel',end,true);window.removeEventListener('touchmove',move,true);window.removeEventListener('pointerdown',multi,true);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',blur);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('keydown',key,true);window.removeEventListener('resize',viewport);window.visualViewport?.removeEventListener('resize',viewport);clearCapture();};
+    return()=>{resize.disconnect();window.removeEventListener('touchstart',start,true);window.removeEventListener('touchend',end,true);window.removeEventListener('touchcancel',end,true);window.removeEventListener('touchmove',move,true);window.removeEventListener('pointerup',pointerEnd,true);window.removeEventListener('pointercancel',pointerEnd,true);window.removeEventListener('pointerdown',multi,true);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',blur);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('keydown',key,true);window.removeEventListener('resize',viewport);window.visualViewport?.removeEventListener('resize',viewport);clearCapture();};
   },[engine,steer]);
   const down=(e:PointerEvent)=>{
     if(!e.isPrimary){cancel();return;}if(e.button!==0||drag.current||!band.current)return;
@@ -102,10 +129,11 @@ export function DeckBand({faces,active,onFocus,onTitle,onOverview,onNew,tuning=D
       const available=Math.min(screenBottom,viewportBottom)-e.clientY-touch/2;
       verticalScale=Math.max(1,DECK_ACTION_REACH.bottom.overview*touch/Math.max(touch,available));
     }
-    drag.current={pointer:e.pointerId,touch:e.pointerType==='touch',touchId:null,title:header||!!(e.target instanceof Element&&e.target.closest('[data-band-seg="cur"]')),
+    drag.current={pointer:e.pointerId,touch:e.pointerType==='touch',touchId:e.pointerType==='touch'?touchContact.current:null,title:header||!!(e.target instanceof Element&&e.target.closest('[data-band-seg="cur"]')),
       x:e.clientX,y:e.clientY,verticalScale,layout:readDeckContactLayout(band.current),route:'joystick'};
     engine.start(e.clientX,e.clientY,band.current.clientWidth,step);
-    steer.start(e.clientX,0,touch);e.preventDefault();band.current.setPointerCapture(e.pointerId);
+    steer.start(e.clientX,0,touch);e.preventDefault();
+    try{band.current.setPointerCapture(e.pointerId);}catch{cancel();}
   };
   const moving=(e:PointerEvent)=>{
     const d=drag.current;if(!d||d.pointer!==e.pointerId)return;
