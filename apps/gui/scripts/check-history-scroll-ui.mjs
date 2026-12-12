@@ -272,7 +272,11 @@ try{
      assert(proof.events>=12,'The proof needs real scroll events');
      assert.equal(proof.scrollWalks,0,'An active reading pan must not traverse the full message text synchronously');
      assert(proof.burstWalks+proof.settledWalks>0&&proof.settledWalks<=8,'Quiet reading keeps a precise text checkpoint without repeated idle work');
-     const before=await page.evaluate(point);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
+     const before=await page.evaluate(point);await page.evaluate(before=>{
+      window.__checkpointBefore=before;window.__checkpointWrites=[];
+      const native=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+      Object.defineProperty(Element.prototype,'scrollTop',{...native,set(value){native.set.call(this,value);if(this.matches('[data-chat-scroll]'))window.__checkpointWrites.push({value,actual:native.get.call(this),stack:String(new Error().stack).split('\\n').slice(1,8).join('\\n')})}});
+     },before);await page.evaluate(()=>window.__mountChat(false));await frame(page);await page.evaluate(()=>window.__mountChat(true));
      await view.locator('[data-history-key]').first().waitFor();await until(async()=>{try{return Math.abs((await page.evaluate(point,before)).top-before.top)<=2}catch{return false}},'A remounted reader restores its precise settled paragraph');
      assert.deepEqual(errors,[]);results.push(name+' keeps text traversal out of scroll tasks and restores within2px');continue;
     }
@@ -772,7 +776,7 @@ try{
     assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__scrollWire.unknown),[]);
     results.push(name+' history reading is independent of live output and return-to-latest follows viewport resize');
     await page.screenshot({path:join(evidence,name+'.png')});
-   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
+   }catch(error){failures.push({name,error:String(error)});await page.screenshot({path:join(evidence,name+'-failure.png')});writeFileSync(join(evidence,name+'-failure.json'),JSON.stringify(await page.evaluate(()=>({checkpointBefore:window.__checkpointBefore,checkpointWrites:window.__checkpointWrites,calls:window.__scrollWire?.calls,leases:window.__scrollWire?.leases,rows:[...document.querySelectorAll('[data-history-key]')].map(node=>({key:node.dataset.historyKey,top:node.getBoundingClientRect().top})),scroll:(()=>{const node=document.querySelector('[data-chat-scroll]');return{top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight};})()})),null,2));throw error;}
    finally{
     await context.close();
     console.log('HISTORY_CASE_END',JSON.stringify({name,at:Date.now()}));
