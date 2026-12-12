@@ -687,6 +687,14 @@ try {
       await browser.close();browser=undefined;
     }
     await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
+  } else if (process.env.LAB_CHECKS === 'frontend-maturity-recheck') {
+    for(const engine of ['chromium','webkit']){
+      browser=await(engine==='webkit'?webkit:chromium).launch({headless:true});
+      for(const safeTop of [0,47])results.push(await checkSetupRetention(browser,{port,report,engine,safeTop}));
+      if(engine==='webkit')results.push(await checkSettingsLayout(browser,{port,report,engine,width:1280,theme:'dark'}));
+      await browser.close();browser=undefined;
+    }
+    await writeFile(path.join(report,'results.json'),JSON.stringify(results,null,2));
   } else if (process.env.LAB_CHECKS === 'settings-menus') {
     browser=await chromium.launch({headless:true});
     for(const width of [1280,390])results.push(await checkSettingsMenus(browser,{port,report,engine:'chromium',width}));

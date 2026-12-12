@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 /** The real discovery view is the gesture destination, not a second mount.
- * TouchEvents exercise the App's handler phases in both browser engines;
- * hardware gesture/compositing acceptance remains a separate native check. */
+ * Chromium uses native CDP touch input. WebKit's public automation has no
+ * touch drag API, so its gesture phases use explicit handler-event input;
+ * physical iPhone gesture/compositing acceptance remains separate. */
 export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const page=await context.newPage(),errors=[],calls=[];page.setDefaultTimeout(12000);
@@ -13,7 +14,8 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     const body=request.postDataJSON();if(body?.action?.kind==='preview')return;
     calls.push(body);
   });
-  const evidence={};
+  const evidence={inputMode:engine==='chromium'?'chromium-cdp-touch':'webkit-handler-event'};
+  const cdp=engine==='chromium'?await context.newCDPSession(page):null;
   try{
     const environment={platform:'ios',theme:'dark',material:'solid',opacity:100,background:'dark',keyboard:0,safeTop,safeBottom:34};
     await page.goto(`http://127.0.0.1:${port}/app/?scene=list&data=fixture&machines=3&environment=${encodeURIComponent(JSON.stringify(environment))}`);
@@ -61,16 +63,26 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     assert.equal(await page.locator('[data-import-sidebar]').count(),1,'Import preview must retain exactly one discovery owner, including its gesture destination');
     assert.equal(calls.length,beforeCalls,'Opening a preview must not mount another discovery request loop');
     assert.deepEqual(await position(),evidence.position,'Preview parking retains header, safe-area and viewport geometry');
-    const gesture=async(phase)=>page.evaluate(async phase=>{
-      const host=document.querySelector('[data-swipe-host]');
-      if(phase==='start'){const box=host.getBoundingClientRect();window.__retainedGesture={left:box.left,width:box.width,y:box.top+Math.min(220,box.height/2),start:box.left+4};}
-      const {left,width,y,start}=window.__retainedGesture;
-      const send=(type,x)=>{const point=new Touch({identifier:17,target:host,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y});host.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:type==='touchend'?[]:[point],changedTouches:[point]}));};
-      const frame=()=>new Promise(requestAnimationFrame);
-      if(phase==='start'){send('touchstart',start);await frame();send('touchmove',start+width*.5);await frame();return;}
-      if(phase==='cancel'){send('touchmove',start);await frame();send('touchend',start);return;}
-      send('touchmove',left+width*.8);await frame();send('touchend',left+width*.8);
-    },phase);
+    let origin;
+    const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const gesture=async phase=>{
+      if(phase==='start'){
+        const box=await page.locator('[data-swipe-host]').boundingBox();
+        origin={left:box.x,width:box.width,y:box.y+Math.min(220,box.height/2),start:box.x+4};
+      }
+      const send=async(type,x)=>{
+        if(cdp){await cdp.send('Input.dispatchTouchEvent',{type:{touchstart:'touchStart',touchmove:'touchMove',touchend:'touchEnd'}[type],touchPoints:type==='touchend'?[]:[{id:17,x,y:origin.y}]});return;}
+        await page.evaluate(({type,x,y})=>{
+          const host=document.querySelector('[data-swipe-host]'),point={identifier:17,target:host,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y};
+          const event=new Event(type,{bubbles:true,cancelable:true});
+          Object.defineProperties(event,{touches:{value:type==='touchend'?[]:[point]},changedTouches:{value:[point]}});
+          host.dispatchEvent(event);
+        },{type,x,y:origin.y});
+      };
+      if(phase==='start'){await send('touchstart',origin.start);await frame();await send('touchmove',origin.start+origin.width*.5);await frame();return;}
+      if(phase==='cancel'){await send('touchmove',origin.start);await frame();await send('touchend',origin.start);return;}
+      await send('touchmove',origin.left+origin.width*.8);await frame();await send('touchend',origin.left+origin.width*.8);
+    };
     await gesture('start');await page.locator('html[data-swiping]').waitFor();
     evidence.half=await page.evaluate(()=>{
       const list=document.querySelector('[data-import-sidebar]'),header=document.querySelector('[data-import-header]');
@@ -89,6 +101,6 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     assert.equal(calls.length,beforeCalls,'Returning never starts another discovery mount');
     assert.deepEqual(await position(),evidence.position,'The completed gesture keeps the same reading position and safe-area geometry');
   }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`setup-retention-${engine}-${safeTop}-failure.png`)}).catch(()=>{});}
-  finally{await context.close();}
+  finally{await cdp?.detach();await context.close();}
   return {name:`setup-retention-${engine}-${safeTop}`,evidence,errors,passed:errors.length===0};
 }

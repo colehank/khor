@@ -49,7 +49,7 @@ export async function checkSettingsNavigationGuards(page,{mobile,width}) {
    name:'primary-tab',act:()=>page.getByRole('tab',{name:'会话',exact:true}).click(),
    landed:()=>page.waitForFunction(()=>JSON.parse(localStorage.getItem('khor.place')).landing==='sessions'&&JSON.parse(localStorage.getItem('khor.place')).more===null),
   },{
-   name:'my-khor',act:async()=>{await page.locator('[data-rail-more]:visible').click();await page.locator('[data-nav-me]:visible').click();},
+   name:'my-khor',act:async()=>{await page.locator('[data-rail-more]:not([inert], [inert] *):visible').click();await page.locator('[data-nav-me]:visible').click();},
    landed:()=>page.waitForFunction(()=>JSON.parse(localStorage.getItem('khor.place')).more==='me'),
   },{
    name:'diagnostic-category',act:()=>page.locator('[data-settings-navigation] [data-more-open="doctor"]:visible').click(),
