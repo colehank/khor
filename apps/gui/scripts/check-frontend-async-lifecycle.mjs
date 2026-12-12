@@ -75,7 +75,7 @@ const sidebar=async()=>sidebarModule??=(await importCode(await bundle('src/views
 const jobs=async()=>jobModule??=(await importCode(await bundle('src/lib/pi-accounts.ts')));
 async function check(group,name,run){
   try{await run();results.push({group,name,pass:true});}
-  catch(error){results.push({group,name,pass:false,error:error?.stack??String(error)});}
+  catch(error){results.push({group,name,pass:false,error:String(error?.stack??error).replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+(?:#[0-9]+)?/g,'[production bundle]')});}
 }
 function environment(){
   const window=new EventTarget();

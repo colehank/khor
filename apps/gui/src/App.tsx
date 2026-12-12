@@ -3598,7 +3598,7 @@ export default function App() {
               </SideSeatsProvider></FocusedPageProvider>
             </div>
           )}
-          {retainedSetup&&<div data-session-setup-narrow-seat data-screen-under={setupUnder||undefined}
+          {retainedSetup&&<div data-session-setup-narrow-seat data-nav-host data-screen-under={setupUnder||undefined}
             data-leaving={setupUnder&&leaving||undefined}
             inert={screen!=="list"||switchingTabs||undefined} aria-hidden={screen!=="list"||switchingTabs||undefined}
             className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-background",setupUnder&&"absolute inset-0 pt-safe-top")}

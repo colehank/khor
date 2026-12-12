@@ -44,7 +44,9 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     await original.locator('[data-import-select]').click();
     await page.waitForFunction(()=>!document.querySelector('[data-import-refresh]').disabled);
     await original.locator('[data-side-open]').focus();
+    await page.waitForFunction(()=>{const port=document.querySelector('[data-import-sidebar] [data-pane-body]');return port&&port.scrollHeight-port.clientHeight>256;});
     await list.locator('[data-pane-body]').evaluate(node=>{node.scrollTop=64;});
+    await page.waitForFunction(()=>document.querySelector('[data-import-sidebar] [data-pane-body]')?.scrollTop===64);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await page.evaluate(()=>{window.__retainedImport=document.querySelector('[data-import-sidebar]');});
     const position=()=>page.evaluate(()=>{

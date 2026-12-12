@@ -267,6 +267,11 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
   };
   const find = () => {
     measure();
+    // A whole retained page can be parked while its viewport stays connected.
+    // Keep that page's own overlap/depth: visibility:hidden is not a new
+    // scroll owner. A hidden child under a visible shared head still goes
+    // through topScroller, and a removed viewport still releases below.
+    if(b.scroller?.isConnected&&getComputedStyle(parent).visibility==='hidden')return;
     let found = locate();
     if (found && owner.has(found) && owner.get(found) !== b) found = null;
     if (found !== b.scroller) {
