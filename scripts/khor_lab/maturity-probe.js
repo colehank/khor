@@ -30,7 +30,12 @@ async function maturityProbe() {
   const fencedMs = performance.now() - began;
   if (results.some(rows => !Array.isArray(rows) || !rows.some(row => row.me))) throw Error('A contended native read failed');
   window.nativeMaturityStage='root-navigation';
-  for (let round = 0; round < 6; round++) for (const key of ['sessions','quota','workspaces','devices']) {
+  // Pressing the already selected wide tab intentionally folds its sidebar.
+  // Start with the next section so every recorded activation is a switch.
+  const keys=['devices','sessions','quota','workspaces'];
+  const selected=keys.findIndex(key=>seat(key)?.getAttribute('aria-selected')==='true');
+  for (let step=1;step<=24;step++) {
+    const key=keys[(selected+step+keys.length)%keys.length];
     const tab = seat(key); if (!tab) throw Error('Navigation seat disappeared: ' + key);
     const start = performance.now(); tab.click();
     await until(() => seat(key)?.getAttribute('aria-selected') === 'true', 'Root navigation did not select ' + key);
