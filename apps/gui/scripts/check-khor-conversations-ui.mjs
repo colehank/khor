@@ -103,7 +103,9 @@ try {
   if(process.env.REGISTERED_ACP_ONLY==='1'){
    for(const width of [1000,390])for(const agent of ['fixture-acp','fixture']){
     await page.setViewportSize({width,height:760});
+    const registered=page.waitForResponse(response=>new URL(response.url()).pathname==='/agents');
     await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNew();});
+    await registered;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await page.locator('[data-new-session-launch]').getByRole('combobox').click();
     for(const id of ['fixture-acp','fixture'])assert.equal(await page.locator(`[data-choice-option="agent:${id}"]`).count(),1,'each configured ACP identity is available without an installer match');
     assert.equal(await page.locator('[data-choice-option="agent:absent-default"]').count(),0,'unconfigured defaults are not claimed as installed');
