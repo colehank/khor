@@ -316,6 +316,6 @@ try {
   }
   assert.deepEqual(errors,[]);results.push({engine:name,passed:true});await browser.close();browser=null;
  }
- console.log(process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
+ console.log(process.env.REGISTERED_ACP_ONLY==='1'?'Registered ACP routes: opaque identities outside installer inventory, collision-safe labels, initialize and creation IDs passed':process.env.NEW_SESSION_DISCOVERY_ONLY==='1'?'Late inventory: form interaction, selected type press and untouched defaults passed':process.env.COMMAND_COMPLETION_ONLY==='1'?'Khor completion: commands/skills, explicit file references, remote target and stale-home fencing, caret, dismissal and ordinary prompt routing passed':'Khor conversations UI: creation lifecycle, independent tasks, account/model ownership, machine preferences and agent-owned command routing passed');
 } catch(error){if(browser){try{await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(out,'failure.png')});}catch{}}throw error;}
 finally{writeFileSync(join(out,'report.json'),JSON.stringify(results,null,2));await browser?.close();await server?.close();rmSync(fixture,{recursive:true,force:true});}

@@ -2249,15 +2249,12 @@ pub fn takeover_term(root: &Path, id: &str) -> Result<(), String> {
 pub struct AgentRow {
     pub name: String,
     pub command: String,
+    /// An explicit configuration, not an installation or handshake claim.
     pub registered: bool,
 }
 
-/// Every ACP agent this person has named (`khor_sync::agents`), sorted.
-///
-/// khor's own two are **not** in here: they are not registrations, they
-/// have shims of their own, and a wizard that listed them from the same
-/// place would have to invent entries nobody made. The face puts them
-/// beside this list, which is what they are.
+/// Effective ACP launch routes, sorted, retaining whether each was explicitly
+/// configured independently of shipped defaults and detected installations.
 pub fn agents(root: &Path) -> Result<Vec<AgentRow>, String> {
     let node = open(root)?;
     let registered: std::collections::HashSet<_> = node
