@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkSettingsNavigationGuards} from './settings-navigation-guard-checks.mjs';
 
 /** Real settings Sidebar + page Toolbar, inline editing and local storage. */
 export async function checkSettingsLayout(browser,{port,report,width=1280,theme='dark',engine}) {
@@ -91,6 +92,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   }
   await exitSettings();await page.locator('[data-settings-shell]').waitFor({state:'detached'});
   if(!mobile)assert.equal(await page.locator('[data-app-sidebar]:visible').getAttribute('aria-hidden'),null,'Leaving settings restores the app sidebar');
+  evidence.navigationGuards=await checkSettingsNavigationGuards(page,{mobile});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
  finally{await context.close();}
  return {name,evidence,errors,passed:errors.length===0};
