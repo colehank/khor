@@ -102,7 +102,8 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     const item=virtualizer.getVirtualItems().find(item=>item.index===Number(row.dataset.index));
     if(!item||!virtualizer.itemSizeCache.has(item.key))return false;
     const bounds=list.getBoundingClientRect(), view=scroll.getBoundingClientRect();
-    return Math.abs(row.getBoundingClientRect().height-item.size)<=1
+    return Math.abs((virtualizer.scrollOffset??0)-scroll.scrollTop)<=1
+      && Math.abs(row.getBoundingClientRect().height-item.size)<=1
       && Math.abs(bounds.height-virtualizer.getTotalSize())<=1
       && Math.round(bounds.top-view.top+scroll.scrollTop-scroll.clientTop)===virtualizer.options.scrollMargin;
   };
