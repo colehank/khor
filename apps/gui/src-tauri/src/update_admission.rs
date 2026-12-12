@@ -100,13 +100,15 @@ impl UpdateAdmission {
             }
         })
         .await;
-        match result {
-            Ok(Ok(())) => {}
-            _ => return Err(self.failure(&nonce)),
-        }
+        // A closed original window cannot reply. Diagnose the membership
+        // change before calling its missing reply a renderer timeout.
         let after = content_windows(app);
         if let Some(failure) = membership_failure(&labels, &after) {
             return Err(failure);
+        }
+        match result {
+            Ok(Ok(())) => {}
+            _ => return Err(self.failure(&nonce)),
         }
         Ok(permit)
     }
