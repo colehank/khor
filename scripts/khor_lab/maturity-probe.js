@@ -44,13 +44,16 @@ async function maturityProbe({profile=false}={}) {
     await frame(); await frame(); switches.push({key, ms: performance.now() - start});
     await wait(50);
   }
-  const profiles=[];
+  const baselineGaps=gaps.slice(), profiles=[];
   if(profile){
+    const transparent=document.documentElement.getAttribute('data-window-transparent');
+    const resetChrome=()=>{if(transparent===null)document.documentElement.removeAttribute('data-window-transparent');else document.documentElement.setAttribute('data-window-transparent',transparent);window.dispatchEvent(new Event('khor:window-surface'))};
     const flags=new Map(), percentile=(values,q)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor(sorted.length*q)]??0};
     const restore=()=>{for(const [node,value]of flags){if(value===null)node.removeAttribute('data-glisse-refraction');else node.setAttribute('data-glisse-refraction',value)}};
     try{
-      for(const mode of ['baseline','nav-flat','pane-flat','root-flat','root-flat','pane-flat','nav-flat','baseline']){
-        restore();
+      for(const mode of ['baseline','nav-flat','pane-flat','root-flat','native-chrome','native-chrome','root-flat','pane-flat','nav-flat','baseline']){
+        restore();resetChrome();
+        if(mode==='native-chrome'){document.documentElement.setAttribute('data-window-transparent','');window.dispatchEvent(new Event('khor:window-surface'))}
         const selector=mode==='nav-flat'?'[data-landing-pair]':mode==='pane-flat'?'[data-app-sidebar],[data-app-sidebar-material]':mode==='root-flat'?'html':null;
         if(selector)for(const node of document.querySelectorAll(selector)){if(!flags.has(node))flags.set(node,node.getAttribute('data-glisse-refraction'));node.setAttribute('data-glisse-refraction','off')}
         await frame();await frame();
@@ -66,12 +69,12 @@ async function maturityProbe({profile=false}={}) {
         }finally{clearInterval(heartbeat)}
         const frames=gaps.slice(from);profiles.push({mode,changes,navP95:percentile(changes,.95),frameP95:percentile(frames,.95),maxFrame:Math.max(...frames),timerP95:percentile(timerGaps,.95),maxTimer:Math.max(...timerGaps)});
       }
-    }finally{restore()}
+    }finally{restore();resetChrome()}
   }
   running = false;
   if (document.querySelector('[data-cannot-reach]')) throw Error('Private native navigation reported an unreachable host');
   if (gaps.length < 15) throw Error('Native rendering frames did not continue during reads and navigation');
-  gaps.sort((a,b) => a-b);
+  baselineGaps.sort((a,b) => a-b);
   return {nativeBackend:true, focusBefore,focusAfter:{hidden:document.hidden,focused:document.hasFocus()},surface:{platform:document.documentElement.dataset.windowPlatform,transparent:document.documentElement.hasAttribute('data-window-transparent'),nativeChrome:document.documentElement.hasAttribute('data-window-native-chrome')},profiles, privateFenceMs:350, concurrentReads:results.length, fencedMs,
-    switches, frameGapP95:gaps[Math.floor(gaps.length*.95)], maxFrameGap:Math.max(...gaps)};
+    switches, frameGapP95:baselineGaps[Math.floor(baselineGaps.length*.95)], maxFrameGap:Math.max(...baselineGaps)};
 }
