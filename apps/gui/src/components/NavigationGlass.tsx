@@ -1,6 +1,7 @@
 import {readPerformance} from '@/lib/read-performance';
 import {forwardRef,useLayoutEffect,useSyncExternalStore,type ComponentProps} from 'react';
 import {Glass,TabBar,type TabBarProps} from 'glisse';
+import {GlassMaterial,GLASS_DECORATION_STYLE} from '@/components/GlassMaterial';
 import {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
 export {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
 import {navigationSelection,type NavigationFeedback} from '@/lib/navigation-feedback';
@@ -29,6 +30,7 @@ export const NavigationTabs=forwardRef<HTMLDivElement,TabBarProps&{feedback?:Nav
 export const NavigationGlass=forwardRef<HTMLDivElement,ComponentProps<'div'>&{bare?:boolean;decoration?:boolean}>(function NavigationGlass({bare,decoration,children,className,...props},ref){
   const native=useNativeNavigationChrome();
   if(bare||native)return <div {...props} ref={ref} data-navigation-glass-native={native&&!bare||undefined} className={cn(!bare&&'glass',className)}>{children}</div>;
-  if(decoration)return <div {...props} ref={ref} className={cn('relative isolate',className)}><Glass data-khor-glisse="navigation-decoration" data-navigation-glass-decoration aria-hidden="true" style={{position:'absolute',inset:0,borderRadius:'inherit',zIndex:-1,pointerEvents:'none'}}/>{children}</div>;
+  if(decoration)return <div {...props} ref={ref} className={cn('relative isolate',className)}><GlassMaterial data-khor-glisse="navigation-decoration" data-navigation-glass-decoration aria-hidden="true" style={GLASS_DECORATION_STYLE}/>{children}</div>;
+  if(children===undefined)return <GlassMaterial {...props} ref={ref} data-khor-glisse="business-navigation" className={className}/>;
   return <Glass {...props} ref={ref} data-khor-glisse="business-navigation" className={className}>{children}</Glass>;
 });
