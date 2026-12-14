@@ -3106,12 +3106,15 @@ impl Node {
     /// Machine names come from the device table here, once, rather than
     /// being looked up per row.
     pub fn sessions_arranged(&self, mode: list::Arrange) -> Result<Vec<list::Arranged>, String> {
-        let by_id = self
-            .devices()?
-            .into_iter()
-            .map(|d| (d.id, d.name))
-            .collect();
-        self.sessions_arranged_with(mode, &by_id)
+        let result = read_trace::measure("cli_list_sessions", || {
+            let by_id = self
+                .devices()?
+                .into_iter()
+                .map(|d| (d.id, d.name))
+                .collect();
+            self.sessions_arranged_with(mode, &by_id)
+        });
+        result
     }
 
     /// The same list, for a caller that already holds the id→name table.

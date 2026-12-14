@@ -158,7 +158,9 @@ pub fn run_cli(start_web: fn(&std::path::Path), write: fn(bool, &str)) -> i32 {
     // to say why.
     khor_node::config::apply_lang(&command_root());
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(e) = dispatch(&args) {
+    let result = khor_node::read_trace::measure("cli_command", || dispatch(&args));
+    khor_node::read_trace::export("cli", true);
+    if let Err(e) = result {
         eprintln!("{e}");
         return 1;
     }
