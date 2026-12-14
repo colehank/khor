@@ -50,7 +50,7 @@ pub(super) async fn verified_cli(spec: &AgentSpec) -> Option<String> {
     .then(|| version.to_owned())
 }
 
-pub(super) fn program(provider: &str) -> Option<String> {
+pub(crate) fn program(provider: &str) -> Option<String> {
     let key = match provider {
         "codex" => "KHOR_CODEX",
         "claude" => "KHOR_CLAUDE",
