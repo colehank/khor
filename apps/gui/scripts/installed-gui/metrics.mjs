@@ -10,7 +10,7 @@ export function summarizeInstalledControl(trace){
   return drawn?drawn.at-input.at:null;
  }).filter(value=>value!==null);
  const active=frames.filter(frame=>inputs.some(input=>frame.at>=input.at&&frame.at<input.at+1200)).map(e=>e.duration);
- return{baselineFrameMs:T,frames:stats(active),firstFeedbackMs:stats(feedback),gapsOver3T:T?active.filter(value=>value>3*T).length:null};
+ return{baselineFrameMs:T,frames:stats(active),firstFeedbackMs:stats(feedback),gapsOver3T:T?active.filter(value=>value-3*T>1e-6).length:null};
 }
 
 export function installedControlActions(trace){

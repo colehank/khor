@@ -31,12 +31,14 @@ export function clickExercise({selector,indices,application=false,kind}){
   await buttons(page,selector).nth(target).click();await waitSelection(page,{selector,index:target,application,kind});
  };
 }
-export async function exerciseSpecialInputs(page,{selector,indices,application=false,kind}){
+export async function exerciseSpecialInputs(page,{selector,indices,application=false,kind,onPhase}){
+ onPhase?.('rapid');
  const state=await controlState(page,selector);assert(indices.length>=2&&indices.every(index=>state.entries[index]&&!state.entries[index].disabled));
  // Distinct native clicks without waiting for each destination's data load.
  let last;const position=Math.max(0,indices.indexOf(state.selected));
  for(let index=0;index<8;index++){last=indices[(position+index+1)%indices.length];await buttons(page,selector).nth(last).click({noWaitAfter:true});}
  await waitSelection(page,{selector,index:last,application,kind});await delay(1200);
+ onPhase?.('drag');
  const before=await controlState(page,selector),cancelTarget=indices.find(index=>index!==before.selected),target=await buttons(page,selector).nth(cancelTarget).boundingBox();assert(target);
  const viewport=await page.evaluate(()=>({height:innerHeight})),root=await page.locator(selector).filter({visible:true}).first().boundingBox();
  await page.mouse.move(target.x+target.width/2,target.y+target.height/2);await page.mouse.down();
@@ -46,6 +48,7 @@ export async function exerciseSpecialInputs(page,{selector,indices,application=f
  if(application&&before.selected>=0)await waitSelection(page,{selector,index:before.selected,application,kind});
  // Choose adjacent real destinations so a narrow More menu is never treated
  // as an ordinary route. Home is exercised after moving to the second one.
+ onPhase?.('keyboard');
  const first=indices.find(index=>indices.includes(index+1));assert(first!==undefined,'no adjacent enabled keyboard pair');
  if((await controlState(page,selector)).selected!==first){await buttons(page,selector).nth(first).click();await waitSelection(page,{selector,index:first,application,kind});}
  await buttons(page,selector).nth(first).focus();await page.keyboard.press('ArrowRight');await waitSelection(page,{selector,index:first+1,application,kind});

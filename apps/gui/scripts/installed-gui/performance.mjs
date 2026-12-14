@@ -5,6 +5,8 @@ import {summarizeInstalledControl} from './metrics.mjs';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {controlState,clickExercise,exerciseSpecialInputs} from './glisse-exercise.mjs';
+import {controlFailure,controlNumericVerdict,controlNumericError} from './control-result.mjs';
 
 const safe=name=>name.replace(/[^a-z0-9_-]/gi,'-');
 const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -32,46 +34,42 @@ const buttons=control=>control.locator('button.lg-tab,a.lg-tab,[role=tab]').filt
 /** Actual clicks and cancelled drags on a stable production control. Call once
  * per wide/narrow main navigation and each reachable segmented entry point.
  * prepare is allowed to navigate via the real UI, never to replace the control. */
-export async function checkInstalledControl(page,{out,build,name,selector,prepare,repetitions=30,guard}){
- await native(page,build);assert(repetitions>=30);
- await prepare?.(page);
- const control=page.locator(selector).filter({visible:true}).first();await control.waitFor();
- assert(await buttons(control).count()>=2);
- const events=new Map(),checks={clicks:0,rapidClicks:0,cancelledDrags:0,guard:false};
- await begin(page);
+export async function checkInstalledControl(page,{out,build,name,selector,prepare,repetitions=30,guard,kind=selector.includes('[data-segmented]')?'segmented':'main'}){
+ const events=new Map(),checks={clicks:0,rapidClicks:0,cancelledDrags:0,guard:false,keyboardArrow:false,keyboardHome:false};
+ let stageCode=1,iteration=-1,started=false,primary,captureFailure,metrics,numeric;
  try{
-  for(let i=0;i<repetitions;i++){
-   const current=await selected(control),target=(Math.max(0,current)+1)%await buttons(control).count();
-   await buttons(control).nth(target).click();
-   await page.waitForFunction(({selector,target})=>{
-    const root=[...document.querySelectorAll(selector)].find(node=>node.getClientRects().length);
-    const nodes=[...root.querySelectorAll('button.lg-tab,a.lg-tab,[role=tab]')].filter(node=>node.getClientRects().length);
-    return nodes.findIndex(node=>node.hasAttribute('data-selected')||node.getAttribute('aria-selected')==='true')===target;
-   },{selector,target});
-   checks.clicks++;await delay(1200);
-   if(i%10===9)await collect(page,events);
+  await native(page,build);assert(repetitions>=30);await prepare?.(page);
+  const control=page.locator(selector).filter({visible:true}).first();await control.waitFor();
+  const shape=await controlState(page,selector),indices=shape.entries.filter(entry=>!entry.disabled&&(kind!=='main'||entry.landing&&!entry.more)).map(entry=>entry.index);
+  assert(indices.length>=2,'control needs two enabled real destinations');
+  const exercise=clickExercise({selector,indices,application:true,kind});
+  stageCode=2;await begin(page);started=true;
+  stageCode=3;
+  for(iteration=0;iteration<repetitions;iteration++){
+   await exercise(page);checks.clicks++;await delay(1200);
+   if(iteration%10===9)await collect(page,events);
   }
-  // Consecutive real clicks retain the last committed destination, without
-  // waiting for each intermediate page's data load.
-  let target=0;
-  for(let i=0;i<8;i++){target=i%await buttons(control).count();await buttons(control).nth(target).click();checks.rapidClicks++;}
-  await frame(page);assert.equal(await selected(control),target);await delay(1200);await collect(page,events);
-  // Press the current item and leave the control vertically before release:
-  // cancellation must not choose another destination.
-  const current=await selected(control),box=await buttons(control).nth(current).boundingBox();
-  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
-  await page.mouse.move(box.x+box.width/2,box.y-box.height*2,{steps:8});await page.mouse.up();await frame(page);
-  assert.equal(await selected(control),current);checks.cancelledDrags++;
-  if(guard){await guard(page,{control,buttons:buttons(control),selected:()=>selected(control)});checks.guard=true;}
- }finally{
-  const trace=await finish(page,events,out,name,build,checks),metrics=summarizeInstalledControl(trace);
-  await writeFile(join(out,safe(name)+'-metrics.json'),JSON.stringify({build,checks,metrics},null,2));
-  assert(metrics.baselineFrameMs>0&&metrics.frames.n>0,'missing measured idle baseline or input frames');
-  assert(metrics.frames.p95<=metrics.baselineFrameMs*1.5,'animation frame P95 exceeds 1.5T');
-  assert.equal(metrics.gapsOver3T,0,'animation has a frame gap above 3T');
-  assert(metrics.firstFeedbackMs.n>=repetitions,'missing a first-feedback sample for normal interactions');
-  assert(metrics.firstFeedbackMs.p95<=metrics.baselineFrameMs*2,'first visible-feedback callback exceeds 2T');
+  iteration=-1;
+  const special=await exerciseSpecialInputs(page,{selector,indices,application:true,kind,onPhase:phase=>{
+   stageCode=phase==='rapid'?4:phase==='drag'?5:9;
+   if(phase==='drag')checks.rapidClicks=8;
+   if(phase==='keyboard')checks.cancelledDrags=1;
+  }});
+  checks.rapidClicks=special.rapidClicks;checks.cancelledDrags=special.cancelledDifferentTargetDrags;checks.keyboardArrow=special.keyboardArrow;checks.keyboardHome=special.keyboardHome;
+  await collect(page,events);
+  if(guard){stageCode=6;await guard(page,{control,buttons:buttons(control),selected:()=>selected(control)});checks.guard=true;}
+ }catch(error){primary={error,failure:controlFailure(error,stageCode,iteration)};}
+ finally{
+  if(started){try{const trace=await finish(page,events,out,name,build,checks);metrics=summarizeInstalledControl(trace);}catch(error){captureFailure={error,failure:controlFailure(error,7,iteration)};}}
+  numeric=controlNumericVerdict(metrics,repetitions);
+  const numericError=!numeric.passed?controlNumericError():null;
+  const failure=primary?.failure??captureFailure?.failure??(numericError?controlFailure(numericError,8):null);
+  await mkdir(out,{recursive:true});
+  await writeFile(join(out,safe(name)+'-metrics.json'),JSON.stringify({build,checks,metrics:metrics??null,numeric,failure,secondaryFailures:primary&&captureFailure?[captureFailure.failure]:[]},null,2));
+  if(!primary&&!captureFailure&&numericError)primary={error:numericError,failure};
  }
+ const failed=primary??captureFailure;
+ if(failed){const error=failed.error instanceof Error?failed.error:new Error('installed control interaction failed');error.controlFailure=failed.failure;error.numeric=numeric;throw error;}
  return checks;
 }
 
