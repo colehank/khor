@@ -3,7 +3,7 @@ import {forwardRef,useLayoutEffect,useSyncExternalStore,type ComponentProps} fro
 import {Glass,TabBar,type TabBarProps} from 'glisse';
 import {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
 export {useNativeNavigationChrome} from '@/hooks/use-native-navigation-chrome';
-import type {NavigationFeedback} from '@/lib/navigation-feedback';
+import {navigationSelection,type NavigationFeedback} from '@/lib/navigation-feedback';
 import {cn} from '@/lib/utils';
 
 const emptySubscribe=()=>()=>{};
@@ -14,7 +14,7 @@ const emptySnapshot=()=>null;
 export const NavigationTabs=forwardRef<HTMLDivElement,TabBarProps&{feedback?:NavigationFeedback}>(function NavigationTabs({items,value:actual,defaultValue,link,onValueChange,className,feedback,...props},ref){
   const native=useNativeNavigationChrome();
   const pending=useSyncExternalStore(feedback?.subscribe??emptySubscribe,feedback?.snapshot??emptySnapshot,emptySnapshot);
-  const value=pending&&(actual===pending.from||actual===pending.next)?pending.next:actual;
+  const value=navigationSelection(actual,pending);
   useLayoutEffect(()=>{feedback?.settle(actual??null)},[feedback,actual]);
   useLayoutEffect(()=>{readPerformance('selection.commit')},[value]);
   if(!native)return <TabBar {...props} ref={ref} data-khor-glisse="tab-bar" items={items} value={value} defaultValue={defaultValue} link={link} onValueChange={onValueChange} className={className}/>;

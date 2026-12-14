@@ -1259,10 +1259,11 @@ export default function App() {
   }, [landing, screen, morePage, switchingTabs]);
   const [navigationFeedback]=useState(()=>new NavigationFeedback());
   const goLanding = (key: Landing) => requestNavigation(() => {
+    const currentChoice=navigationFeedback.isCurrent(morePage===null?landing:null,key);
     readPerformance('navigation.approved');
     navigationFeedback.confirm(morePage===null?landing:null,key);
     // The seat that is showing, pressed again: its root, then its top.
-    if (narrow && morePage === null && key === landing) {
+    if (narrow && currentChoice) {
       setSwitchingTabs(false);
       if (screen === "detail") {
         forgetScroll(`${key}:detail:${openRow}`);
@@ -1340,7 +1341,7 @@ export default function App() {
       // and while the open landing is one of the folded ones.
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
       onGo={(key) => {
-        if (morePage === null && landing === key) listPane.toggle();
+        if (navigationFeedback.isCurrent(morePage===null?landing:null,key)) listPane.toggle();
         else goLanding(key as Landing);
       }}
       onMore={enterMore}

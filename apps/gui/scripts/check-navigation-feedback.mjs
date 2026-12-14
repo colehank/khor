@@ -13,4 +13,19 @@ let release;guard=proceed=>{release=proceed};go('files');assert.equal(feedback.s
 go('workspaces');release();assert.equal(feedback.snapshot().next,'workspaces');
 feedback.settle('other');assert.equal(feedback.snapshot(),null,'independent programmatic routes retire stale feedback');
 assert(commits>=4);navigation.dispose();
+// Execute the production wide onGo and goLanding callbacks, not a second
+// version of their same-seat rule. Content is still A while approval shows B.
+const app=readFileSync('src/App.tsx','utf8');
+const wide=app.match(/onGo=\{\(key\) => \{([\s\S]*?)\n\s*\}\}/)?.[1];assert(wide);
+const goStart=app.indexOf('  const goLanding = '),goEnd=app.indexOf('\n  const me = ',goStart);assert(goStart>0&&goEnd>goStart);
+const goSource=stripTypeScriptTypes(app.slice(goStart,goEnd),{mode:'strip'});
+const pending=new Feedback();pending.confirm('sessions','devices');let folded=0,moved;
+const wideGo=new Function('navigationFeedback','morePage','landing','listPane','goLanding','return key=>{'+stripTypeScriptTypes(wide)+'};')(pending,null,'sessions',{toggle(){folded++;}},key=>moved=key);
+wideGo('sessions');assert.equal(folded,0,'Clicking old content A while B is visibly selected must not collapse the wide pane');assert.equal(moved,'sessions');
+let transitions=0,forgot=0,screen;
+const narrowGo=new Function('requestNavigation','readPerformance','navigationFeedback','morePage','landing','narrow','setSwitchingTabs','screen','forgetScroll','openRow','setScreen','startTransition','setMorePage','setLanding','seatScreen','listPane',goSource+';return goLanding;')(
+ run=>run(),()=>{},pending,null,'sessions',true,()=>{},'detail',()=>forgot++,'isolated-row',value=>screen=value,run=>{transitions++;run();},()=>{},()=>{},{current:{sessions:'detail'}},{expand(){}});
+narrowGo('sessions');assert.equal(forgot,0,'The old actual seat is not a repeat of the visible pending choice');assert.equal(transitions,1);assert.equal(screen,'detail');
+pending.settle('sessions');wideGo('sessions');assert.equal(folded,1,'A genuinely current wide choice still toggles its pane');
+narrowGo('sessions');assert.equal(forgot,1,'A genuinely current narrow choice still returns to its root');assert.equal(screen,'list');assert.equal(transitions,1);
 console.log('PASS navigation feedback: approved light selection precedes content, stale/blocked destinations cannot overwrite it');
