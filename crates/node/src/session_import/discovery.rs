@@ -4,7 +4,7 @@ use super::{AgentSpec, Node, native_history_agent, stored};
 use khor_acp::{SessionCatalog, session_catalog::CatalogProbe};
 use serde_json::{Value, json};
 
-pub(super) const LOGIN: &str = "Sign in to the agent on the execution machine and refresh";
+pub(crate) const LOGIN: &str = "Sign in to the agent on the execution machine and refresh";
 const VERSION: &str = "The agent requires a different ACP protocol version";
 const REFUSED: &str = "The agent refused or disconnected during the history request";
 

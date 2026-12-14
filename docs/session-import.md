@@ -20,6 +20,15 @@ check the registration, adapter version, CLI, local history, authentication
 and negotiated capabilities separately. A missing fact means unknown. A
 desktop installation alone does not confirm access to its account or history.
 
+For [DeepSeek Harness](https://deepseek.com/download/), Windows checks the
+current user's installer registration and the files in its recorded location.
+macOS checks the application bundle in the system or user Applications folder.
+A moved or incomplete installation may show an unknown desktop state. The
+[desktop app and command-line client](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
+can share a profile. To use the bundled command, enable the vendor's terminal
+integration and make sure the Khor host can find `dsh`. Khor does not change
+your PATH when inspecting installation metadata.
+
 Preview opens temporary history without an input box or a saved session.
 The CLI prints the most recent page of public user and agent text. Add
 `--json` for structured output. Khor can cache pages and decompress snapshots
@@ -86,6 +95,11 @@ checks cover Codex 0.175.0 and 0.177.4 and DSH 0.2.1-rc.5, 0.2.2-rc.5 and
 be established, close the external session and refresh. A process scan that
 finds no owner is insufficient evidence of release.
 
+If Codex returns `auth_required`, sign in with Codex on the execution machine
+or restore the credentials for its configured model provider. Then refresh
+the source and retry. The CLI can list local threads before checking whether
+it can resume one.
+
 If DSH reports that authentication is required, configure the model in DSH
 on the execution machine, or make `DEEPSEEK_API_KEY` available to its Khor
 process, then refresh. Khor cannot confirm a credential stored only in a
@@ -126,7 +140,10 @@ The browser persists a token before submitting. The source serializes attempts
 and keeps request receipts under `.khor/import-actions`. It reconciles a lost
 reply against the published original and the execution record. A confirmed
 refusal can be retried after the worker has exited. An uncertain attempt
-remains blocked pending reconciliation. Refresh the session list before
+remains blocked pending reconciliation. On Windows a normal close waits for
+the provider's Job to empty. If the host crashes before it records that exit,
+a missing process ID alone cannot confirm that all writers stopped.
+Refresh the session list before
 trying again. Do not use a fresh token to bypass an uncertain result.
 
 IPC and authenticated QUIC route each request to the selected home. Incoming
