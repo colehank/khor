@@ -99,10 +99,10 @@ export function compareGlisseSurfaces(records){
   for(const key of ['width','height','dpr','theme','coarse','reducedMotion','refraction'])assert.equal(record.context[key],first.context[key],'comparison environment differs');
   for(const key of ['sdk','lockIntegrity','sdkEntrySha256','appCssSha256'])assert.equal(record.manifest[key],first.manifest[key]);
  }
- const incompatible=records.some(record=>record.context.implementation!=='glisse');
+ const incompatible=records.some(record=>record.context.implementation!=='glisse'),sharedT=records.find(record=>record.group==='sdk').metrics.baselineFrameMs;
  const checks=records.map(record=>({group:record.group,implementation:record.context.implementation,geometry:{width:record.context.controlWidth,height:record.context.controlHeight},
   inputActions:record.inputActions,frames:record.metrics.frames,firstFeedbackMs:record.metrics.firstFeedbackMs,baselineFrameMs:record.metrics.baselineFrameMs,gapsOver3T:record.metrics.gapsOver3T,
-  meetsNumericTarget:record.status==='measured'&&record.actions.length>=30&&record.metrics.frames.n>0&&record.metrics.firstFeedbackMs.n>=record.actions.length&&record.metrics.baselineFrameMs>0&&record.metrics.frames.p95<=record.metrics.baselineFrameMs*1.5&&record.metrics.gapsOver3T===0&&record.metrics.firstFeedbackMs.p95<=record.metrics.baselineFrameMs*2}));
- return{schema:1,caseName:first.caseName,controlKind:first.controlKind,passedNumeric:!incompatible&&!first.context.reducedMotion&&checks.every(check=>check.meetsNumericTarget),status:incompatible?'different-native-navigation-implementation':first.context.reducedMotion?'reduced-motion-separate-case':'compared',build:first.build,checks,
+  meetsNumericTarget:record.status==='measured'&&record.actions.length>=30&&record.metrics.frames.n>0&&record.metrics.firstFeedbackMs.n>=record.actions.length&&sharedT>0&&record.metrics.frames.p95<=sharedT*1.5&&record.metrics.frames.max<=sharedT*3&&record.metrics.firstFeedbackMs.p95<=sharedT*2}));
+ return{schema:1,caseName:first.caseName,controlKind:first.controlKind,sharedBaselineFrameMs:sharedT,passedNumeric:!incompatible&&!first.context.reducedMotion&&checks.every(check=>check.meetsNumericTarget),status:incompatible?'different-native-navigation-implementation':first.context.reducedMotion?'reduced-motion-separate-case':'compared',build:first.build,checks,
   videoRequired:true,scope:'three groups isolate SDK, compiled styles/controlled empty state and full application; rc43 must be run as a separate three-group baseline'};
 }

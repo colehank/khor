@@ -85,6 +85,6 @@ S5 三组对照由 `glisse-comparison.mjs` 提供。仅在指定构建机显式�
 
 每组先10s真实空载T，再至少30轮，逐轮1200ms收完整spring。输出surface/trace JSON含实际尺寸/主题/coarse/reduced-motion/refraction、原生target证明、首次/重复动作、选中提交/DOM提交、帧/首次反馈、位置轨迹/回退、重挂载/resize。selection.dom是对实际aria-selected/data-selected/data-on变更的观测，不能与React layout hook的时点混称；原始trace保留两者。键盘与pointer均计入反馈。连续点按、拖离取消、拦截和返回仍用根的触发/断言，常规30轮与这些特殊操作分开记录。
 
-`compareGlisseSurfaces([sdk,styledEmpty,application])` 要求三个组齐全、同candidate/installer/native target/窗口/DPR/主题/刷新率/SDK源与CSS；空采样拒绝数值通过。passedNumeric只表示帧P95≤1.5T、无>3T空档和首次反馈P95≤2T，仍要看位置回退/resize/unmount轨迹并用探针关闭的原生录屏确认玻璃、真实合成和可见回弹。macOS若完整App实际走native-navigation，或某组走disabled RadioGroup，明确标不同实现，不冒充Glisse spring同实现通过。reduced-motion单列。rc43在同设备另跑完整三组，不能把rc43本身当成其中一组。
+`compareGlisseSurfaces([sdk,styledEmpty,application])` 要求三个组齐全、同candidate/installer/native target/窗口/DPR/主题/刷新率/SDK源与CSS；空采样拒绝数值通过。三组共享SDK独立组实测空载T，不能让完整App自身慢空载抬高门槛。passedNumeric只表示帧P95≤1.5T、无>3T空档和首次反馈P95≤2T，仍要看位置回退/resize/unmount轨迹并用探针关闭的原生录屏确认玻璃、真实合成和可见回弹。macOS若完整App实际走native-navigation，或某组走disabled RadioGroup，明确标不同实现，不冒充Glisse spring同实现通过。reduced-motion单列。rc43在同设备另跑完整三组，不能把rc43本身当成其中一组。
 
 轻量验证 `node scripts/check-glisse-comparison-metrics.mjs` 只检验对照配对和统计拒绝规则，没有build fixture或运行原生页面。

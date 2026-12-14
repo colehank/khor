@@ -12,4 +12,5 @@ const other=structuredClone(records);other[1].native.targetProof='another-WebVie
 const native=structuredClone(records);native[2].context.implementation='native-navigation';assert.equal(compareGlisseSurfaces(native).passedNumeric,false);assert.equal(compareGlisseSurfaces(native).status,'different-native-navigation-implementation');
 const empty=structuredClone(records);empty[2].metrics.firstFeedbackMs={n:0,p95:null};assert.equal(compareGlisseSurfaces(empty).passedNumeric,false);
 const slow=structuredClone(records);slow[2].metrics.frames.p95=40;assert.equal(compareGlisseSurfaces(slow).passedNumeric,false);
+const busyIdle=structuredClone(records);busyIdle[2].metrics.baselineFrameMs=32;busyIdle[2].metrics.frames.p95=32;busyIdle[2].metrics.frames.max=32;assert.equal(compareGlisseSurfaces(busyIdle).passedNumeric,false,'a slow app idle must not inflate its own acceptance threshold');
 console.log('PASS three-group comparison: keyboard feedback, native/environment/source pairing, empty-sample refusal and per-group numeric targets');
