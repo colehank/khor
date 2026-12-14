@@ -390,16 +390,12 @@ mod tests {
                     .await
                     .is_err()
                 );
-                let SessionImportReply::Observed { id, .. } = node
-                    .session_import_here(SessionImportAction::Observe {
-                        agent: agent.into(),
-                        native_id: native.into(),
-                    })
-                    .await
-                    .unwrap()
-                else {
-                    panic!("observe")
-                };
+                assert!(node.session_import_here(SessionImportAction::Observe {
+                    agent: agent.into(), native_id: native.into(),
+                }).await.is_err(), "legacy clients cannot create a new read-only import");
+                // Seed a pre-upgrade record directly to verify compatibility.
+                let SessionImportReply::Observed { id, .. } = node.observe_acp_session(agent,native).await.unwrap()
+                else { panic!("observe") };
                 assert_eq!(preview, id);
                 let observation = crate::session_content::Observation::read(&root, &SessionId(id))
                     .unwrap()

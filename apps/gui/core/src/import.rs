@@ -1,6 +1,6 @@
 //! 导入 (docs/SHELL.md 第八轮): what could be brought onto the session
 //! list, and the bringing. Renames the node's answers for TS and decides
-//! nothing — `Node::import_candidates` and `Node::import` do.
+//! nothing — `Node::import_candidates` and `Node::import_terminal` do.
 
 use std::path::Path;
 
@@ -92,5 +92,7 @@ pub fn import_candidates(root: &Path) -> Result<Vec<CandidateRow>, String> {
 /// on the list.
 pub fn import_sessions(root: &Path, ids: &[String]) -> Result<Vec<String>, String> {
     let n = Node::open(root.to_path_buf())?;
-    ids.iter().map(|id| n.import(id).map(|s| s.0)).collect()
+    ids.iter()
+        .map(|id| n.import_terminal(id).map(|s| s.0))
+        .collect()
 }

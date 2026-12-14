@@ -190,7 +190,11 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         .on_receive_request(
             async move |initialize: InitializeRequest, responder, _connection| {
                 responder.respond(
-                    InitializeResponse::new(initialize.protocol_version).agent_capabilities(
+                    InitializeResponse::new(initialize.protocol_version)
+                        .agent_info(agent_client_protocol::schema::v1::Implementation::new(
+                            "khor-claude", crate::agent_registry::ADAPTER_VERSION,
+                        ))
+                        .agent_capabilities(
                         AgentCapabilities::new().mcp_capabilities(agent_client_protocol::schema::v1::McpCapabilities::new().http(true).sse(true))
                             .load_session(true)
                             // **Advertised because it is now true.**

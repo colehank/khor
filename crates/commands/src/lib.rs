@@ -4147,10 +4147,85 @@ fn find(rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `khor import` — what could be brought onto the session list, one per
-/// line with a number; `khor import <number|id>...` brings those. The
-/// numbers are this listing's, so they are asked again right before use
-/// — a number from a listing a minute old is not a promise.
+/// The same bounded read-only content route as the GUI. Print only the
+/// public text chunks. Neither a transport locator nor tool arguments, raw
+/// diagnostics, reasoning, images or private origins belong in this output.
+async fn preview_import(
+    n: &Node,
+    home: &str,
+    row: &khor_node::session_import::ImportRow,
+    root: &std::path::Path,
+) -> Result<(), String> {
+    use khor_node::session_content::{
+        ContentEvent, ContentLocator,
+        remote::{Action, ClientRead, Reply, Resolution},
+    };
+    use khor_node::session_import::{SessionImportAction, SessionImportReply};
+    let action = SessionImportAction::Preview {
+        agent: row.agent.clone(),
+        native_id: row.native_id.clone(),
+    };
+    let SessionImportReply::Previewed {
+        id,
+        home: source,
+        locator,
+    } = n.session_import_on(home, action).await?
+    else {
+        return Err("Unexpected preview response".into());
+    };
+    let locator = ContentLocator::decode(&locator, &SessionId(id))?;
+    if source != home || locator.home().hex() != home {
+        return Err("Preview belongs to another machine".into());
+    }
+    let binding = match n.content_read(Action::Resolve { locator }).await? {
+        Reply::Resolved(Resolution::Available { binding, .. }) => binding,
+        Reply::Resolved(Resolution::Unavailable(reason)) => {
+            return Err(format!("Preview unavailable: {reason:?}"));
+        }
+        _ => return Err("Unexpected content response".into()),
+    };
+    let token = n.content_begin(&binding).await?;
+    let result = match ClientRead::claim(root, binding.clone(), &token) {
+        Ok(request) => n.content_page(&request, None, false).await,
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        let _ = n.content_cancel(&binding, &token).await;
+    }
+    let page = result?;
+    let mut messages = Vec::new();
+    for event in page.events {
+        let update = match event.payload {
+            ContentEvent::Native(utterance) => {
+                let Some(update) = khor_node::replayed_update(utterance) else {
+                    continue;
+                };
+                serde_json::json!(update)
+            }
+            ContentEvent::Update { update, .. } => update["update"].clone(),
+            _ => continue,
+        };
+        let role = match update["sessionUpdate"].as_str() {
+            Some("user_message_chunk") => "user",
+            Some("agent_message_chunk") => "agent",
+            _ => continue,
+        };
+        let Some(text) = update
+            .pointer("/content/text")
+            .and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        println!("{role}\t{}", text.escape_debug());
+        messages.push(serde_json::json!({"role":role,"text":text}));
+    }
+    let partial = page.older.is_some() || !page.references.is_empty();
+    record_data(serde_json::json!({"kind":"preview","messages":messages,"partial":partial}));
+    Ok(())
+}
+
+/// Selection uses a fresh source catalog. A temporary preview has no action
+/// token, execution claim or roster mutation.
 fn import(rest: &[String]) -> Result<(), String> {
     use khor_node::session_import::{ImportIntent, SessionImportAction, SessionImportReply};
     let n = node()?;
@@ -4159,6 +4234,7 @@ fn import(rest: &[String]) -> Result<(), String> {
     let mut agent = None;
     let mut which = None;
     let mut fork = false;
+    let mut preview = false;
     let mut token = None;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
@@ -4168,9 +4244,13 @@ fn import(rest: &[String]) -> Result<(), String> {
             "--agent"=>agent=Some(args.next().ok_or("--agent requires a name")?.clone()),
             "--token"=>token=Some(args.next().ok_or("--token requires a value")?.clone()),
             "--fork"=>fork=true,
+            "--preview"=>preview=true,
             value if !value.starts_with('-')&&which.is_none()=>which=Some(value.to_owned()),
-            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--fork] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
+            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
         }
+    }
+    if preview && (fork || token.is_some() || which.is_none()) {
+        return Err("Use --preview with a row or native ID and without --fork or --token".into());
     }
     let home = if machine.is_empty() {
         n.device_str().to_owned()
@@ -4193,25 +4273,50 @@ fn import(rest: &[String]) -> Result<(), String> {
     let Some(which) = which else {
         record_data(serde_json::to_value(&value).map_err(|error| error.to_string())?);
         for source in &value.agents {
-            println!("{}\t{}", source.agent, source.status);
+            println!(
+                "{}\t{}\t{}\t{}",
+                source.agent,
+                source.status,
+                source.source.as_deref().unwrap_or("unknown"),
+                source.version.as_deref().unwrap_or("-")
+            );
+            if source.source.as_deref() == Some("legacy")
+                && matches!(source.agent.as_str(), "codex-acp" | "claude-acp" | "dsh")
+            {
+                println!(
+                    "To replace this registration with the built-in version, run khor agents add {0} @{0} on the source machine.",
+                    source.agent
+                );
+            }
         }
         if rows.is_empty() {
             println!("{}", khor_catalog::gui::import_empty());
         }
         for (index, row) in rows.iter().enumerate() {
             let action = match row.intent {
-                Some(ImportIntent::Import) => "import",
+                Some(ImportIntent::Import) if row.takeover == Some(true) => "import",
+                Some(ImportIntent::Import) => "update_source",
                 Some(ImportIntent::Fork) => "fork",
                 None => row.reason.as_deref().unwrap_or("unavailable"),
             };
             println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 index + 1,
                 row.agent,
                 row.title,
                 row.cwd,
                 action,
-                row.native_id
+                row.native_id,
+                if row.preview == Some(true) {
+                    "preview"
+                } else {
+                    "-"
+                },
+                if row.legacy_readonly == Some(true) {
+                    "legacy_readonly"
+                } else {
+                    "-"
+                }
             );
         }
         return Ok(());
@@ -4231,17 +4336,29 @@ fn import(rest: &[String]) -> Result<(), String> {
         found
     }
     .ok_or("The requested session is not in this source catalog")?;
+    if preview {
+        if row.preview == Some(false) {
+            return Err("This agent offers no safe history reader".into());
+        }
+        return rt()?.block_on(preview_import(&n, &home, row, &command_root()));
+    }
     let intent = if fork {
         ImportIntent::Fork
     } else {
         ImportIntent::Import
     };
-    if row.intent != Some(intent) {
+    let reconcile =
+        !fork && token.is_some() && row.existing_id.is_some() && row.legacy_readonly == Some(false);
+    if !reconcile && (row.intent != Some(intent) || !fork && row.takeover != Some(true)) {
         return Err(format!(
             "Requested import action is unavailable: {}",
             row.reason
                 .as_deref()
-                .unwrap_or("use --fork to create an independent branch")
+                .unwrap_or(if row.intent == Some(ImportIntent::Fork) {
+                    "use --fork to create an independent branch"
+                } else {
+                    "the source did not confirm a writable import"
+                })
         ));
     }
     let token = token.unwrap_or(khor_node::link::fresh_hex()?);
@@ -5868,11 +5985,8 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // who typed the separator should not be told they are
             // wrong for it.
             let (name, argv) = tail.split_first().ok_or_else(|| usage_text().to_string())?;
-            let argv: Vec<String> = argv
-                .iter()
-                .filter(|a| a.as_str() != "--")
-                .cloned()
-                .collect();
+            let explicit_command = argv.first().is_some_and(|word| word == "--");
+            let argv = if explicit_command { &argv[1..] } else { argv };
             // **`@id` expands out of the snapshot.** The sigil is what
             // keeps this from being a guess: without it, a single-word
             // argv that happens to match a registry id would be
@@ -5885,13 +5999,12 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // **The expansion itself lives on `Node`** (2026-08-31):
             // the wizard expands `@id` too now, and this repo's own
             // judgment is that a rule written on two faces grows two.
-            let argv = match argv.split_first() {
-                Some((first, rest)) if rest.is_empty() && first.starts_with('@') => {
-                    n.known_argv(&first[1..])?
+            match argv {
+                [first] if !explicit_command && first.starts_with('@') => {
+                    n.register_known_agent(name, &first[1..])?
                 }
-                _ => argv,
-            };
-            n.register_agent(name, &argv)?;
+                _ => n.register_agent(name, argv)?,
+            }
             println!("{}", cli::agents_added(name));
             // **Asked once, here, because this is a moment the person
             // is already waiting on this agent.** A failure to answer

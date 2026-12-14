@@ -52,6 +52,12 @@ fn main() {
                         .unwrap()
                         .remove("resume");
                 }
+                match mode {
+                    "create-only" => caps = json!({}),
+                    "fork-only" => caps = json!({"sessionCapabilities":{"list":{},"fork":{}}}),
+                    "read-only" => caps = json!({"sessionCapabilities":{"list":{}}}),
+                    _ => {}
+                }
                 let mut hello = json!({"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":"arbitrary-provider","version":"fixture"}});
                 if mode.starts_with("read-") && mode != "read-unsupported" {
                     hello["_meta"] = json!({"sessionRead":{"supported":true}});
@@ -113,6 +119,17 @@ fn main() {
                 } else {
                     json!({"cursorId":"next-read"})
                 }
+            }
+            "session/list" if mode == "repeat-cursor" => json!({"sessions":[],"nextCursor":"next"}),
+            "session/list" if mode == "archive-after" => {
+                if request["params"]["cursor"].is_null() {
+                    json!({"sessions":[{"sessionId":"a","cwd":directory}],"nextCursor":"next"})
+                } else {
+                    json!({"sessions":[{"sessionId":"a","cwd":directory,"archived":true},{"sessionId":"a","cwd":directory}]})
+                }
+            }
+            "session/load" | "session/resume" if mode == "wrong-id" => {
+                json!({"sessionId":"replacement"})
             }
             "session/list" => {
                 if request["params"]["cursor"].is_null() {

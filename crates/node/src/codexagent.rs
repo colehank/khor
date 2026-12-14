@@ -361,20 +361,25 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                     Ordering::Release,
                 );
                 responder.respond(
-                    InitializeResponse::new(initialize.protocol_version).agent_capabilities(
-                        AgentCapabilities::new()
-                            .mcp_capabilities(
-                                agent_client_protocol::schema::v1::McpCapabilities::new()
-                                    .http(true),
-                            )
-                            .load_session(true)
-                            .prompt_capabilities(
-                                // Both carried (`turn_input`): images as
-                                // data-URL images, a text file as a text item
-                                // that names it.
-                                PromptCapabilities::new().image(true).embedded_context(true),
-                            ),
-                    ),
+                    InitializeResponse::new(initialize.protocol_version)
+                        .agent_info(agent_client_protocol::schema::v1::Implementation::new(
+                            "khor-codex",
+                            crate::agent_registry::ADAPTER_VERSION,
+                        ))
+                        .agent_capabilities(
+                            AgentCapabilities::new()
+                                .mcp_capabilities(
+                                    agent_client_protocol::schema::v1::McpCapabilities::new()
+                                        .http(true),
+                                )
+                                .load_session(true)
+                                .prompt_capabilities(
+                                    // Both carried (`turn_input`): images as
+                                    // data-URL images, a text file as a text item
+                                    // that names it.
+                                    PromptCapabilities::new().image(true).embedded_context(true),
+                                ),
+                        ),
                 )
             },
             agent_client_protocol::on_receive_request!(),
