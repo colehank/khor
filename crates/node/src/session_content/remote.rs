@@ -10,6 +10,10 @@ pub const METADATA_WIRE_BYTES: usize = 32 * 1024;
 pub const READ_WIRE_BYTES: usize = crate::adaptor::transcript_page::WINDOW_WIRE_BYTES;
 const CURSOR_BYTES: usize = 4096;
 
+pub(crate) fn authority_denied(why: String) -> String {
+    format!("read-authority-denied: {why}")
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Action {
     Resolve {
@@ -472,7 +476,7 @@ pub(crate) fn execute_here(
     home: DeviceId,
     reader: super::requests::Reader,
     action: Action,
-    active: Option<super::requests::Request>,
+    active: Option<&super::requests::Request>,
 ) -> Result<Reply, String> {
     use super::requests::{self, Scope};
     action.validate()?;
@@ -506,9 +510,7 @@ pub(crate) fn execute_here(
             ..
         } => {
             let source_id = binding.source_id();
-            let request = active
-                .as_ref()
-                .ok_or("content IO request was not admitted")?;
+            let request = active.ok_or("content IO request was not admitted")?;
             request.check()?;
             #[cfg(test)]
             super::wire_tests::pause_io(root);
@@ -630,9 +632,7 @@ pub(crate) fn execute_here(
             ..
         } => {
             let source_id = binding.source_id();
-            let request = active
-                .as_ref()
-                .ok_or("content IO request was not admitted")?;
+            let request = active.ok_or("content IO request was not admitted")?;
             request.check()?;
             #[cfg(test)]
             super::wire_tests::pause_io(root);

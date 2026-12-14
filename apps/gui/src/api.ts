@@ -333,6 +333,12 @@ export class BackendBusinessError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status; }
 }
 
+function readDenied(error: unknown): BackendBusinessError | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const prefix = 'read-authority-denied: ';
+  return message.startsWith(prefix) ? new BackendBusinessError(message.slice(prefix.length), 403) : null;
+}
+
 export type BackendReadFailure = {
   message: string;
   unavailable: boolean;
@@ -424,7 +430,7 @@ async function post<T>(url: string, headers: Record<string, string>, args?: Reco
   });
   if (!r.ok) {
     const message = unwrap(await r.text());
-    throw readChanged(message) ?? new BackendBusinessError(message, r.status);
+    throw readChanged(message) ?? readDenied(message) ?? new BackendBusinessError(message, r.status);
   }
   return answer<T>(r);
 }
@@ -484,7 +490,7 @@ async function call<T>(
   if (inApp && (!bridge || (windowTransport && desktopCommands.has(cmd)))) {
     const { invoke } = await import("@tauri-apps/api/core");
     try { return await invoke<T>(cmd, invokeArgs ? { ...args, ...invokeArgs() } : args); }
-    catch (error) { throw readChanged(error) ?? error; }
+    catch (error) { throw readChanged(error) ?? readDenied(error) ?? error; }
   }
   if (bridge) return post<T>(`${bridge}/${cmd}`, bridgeHeaders(), args, signal);
   // The web face. Same origin — the page came from here — so the

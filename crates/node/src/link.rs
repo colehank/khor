@@ -5200,6 +5200,8 @@ impl Node {
             self.nudge(ep, false);
             return if matches!(&req, Request::Versions { .. }) {
                 Ok(Response::InventoryNotAdmitted { why: e })
+            } else if matches!(&req, Request::ContentRead { .. }) {
+                Err(crate::session_content::remote::authority_denied(e))
             } else {
                 Err(e)
             };
@@ -13890,6 +13892,15 @@ impl Node {
             .map_err(|_| "too many buffered content responses".into())
     }
 
+    pub(crate) async fn content_read_admission(
+        &self,
+        remote: &str,
+    ) -> Result<crate::DeviceInfo, String> {
+        self.link_admitted_device(remote)
+            .await?
+            .map_err(crate::session_content::remote::authority_denied)
+    }
+
     /// Independent content reads never pass through session reach/attach.
     pub async fn content_read(
         &self,
@@ -13940,11 +13951,7 @@ impl Node {
                 .content_read_here(requests::Reader::local(self.root()), action, response)
                 .await;
         }
-        let device = self
-            .devices()?
-            .into_iter()
-            .find(|device| device.id == home.hex())
-            .ok_or("content home is no longer paired")?;
+        let device = self.content_read_admission(&home.hex()).await?;
         let request = Request::ContentRead {
             action: action.clone(),
         };
@@ -13958,7 +13965,7 @@ impl Node {
         }
     }
 
-    async fn content_read_here(
+    pub(crate) async fn content_read_here(
         &self,
         reader: crate::session_content::requests::Reader,
         action: crate::session_content::remote::Action,
@@ -13967,19 +13974,29 @@ impl Node {
         use crate::session_content::remote::{self, Action};
         action.validate()?;
         let (root, home) = (self.root().to_path_buf(), self.device());
+        let peer = match &reader {
+            crate::session_content::requests::Reader::Peer(peer) => Some(peer.hex()),
+            _ => None,
+        };
         let active = remote::admit_here(home, &reader, &action)?;
         if matches!(action, Action::Begin { .. } | Action::Cancel { .. }) {
-            return remote::execute_here(&root, home, reader, action, active);
+            return remote::execute_here(&root, home, reader, action, active.as_ref());
         }
         // Claim and move into the worker before yielding: cancellation of this await
         // cannot release capacity while its blocking worker is still running.
-        let (reply, _response) = tokio::task::spawn_blocking(move || {
-            let reply = remote::execute_here(&root, home, reader, action, active)?;
+        let (reply, _response, active) = tokio::task::spawn_blocking(move || {
+            let reply = remote::execute_here(&root, home, reader, action, active.as_ref())?;
             // Payload precedes owner in the output, including an abandoned await.
-            Ok::<_, String>((reply, response))
+            Ok::<_, String>((reply, response, active))
         })
         .await
         .map_err(|error| format!("content read worker failed: {error}"))??;
+        if let Some(peer) = peer {
+            self.content_read_admission(&peer).await?;
+        }
+        if let Some(active) = active {
+            active.check()?;
+        }
         Ok(reply)
     }
 
