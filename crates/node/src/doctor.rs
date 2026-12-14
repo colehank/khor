@@ -873,7 +873,15 @@ async fn check_agents(node: &Node) -> (Health, String, Option<String>) {
     let path = Node::user_path();
     let missing: Vec<String> = rows
         .iter()
-        .filter(|(_, spec)| find_program(&spec.command, path).is_none())
+        .filter(|(_, spec)| {
+            if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
+                && let Some((provider, _)) = crate::agent_registry::shim(id)
+            {
+                return crate::session_import::exclusive::program(provider).is_none();
+            }
+            let launch = crate::agent_fleet::local_launch_spec(spec);
+            find_program(&launch.command, path).is_none()
+        })
         .map(|(name, _)| name.clone())
         .collect();
     if missing.is_empty() {

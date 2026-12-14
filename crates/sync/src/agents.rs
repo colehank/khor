@@ -270,6 +270,14 @@ impl AgentDoc {
                 serde_json::to_string(spec).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
+        // A replacement can point at an unrelated account or executable.
+        // Do not offer that provider a previous launch's conversation IDs.
+        if self.seen(name).is_some() {
+            self.inner
+                .get_map(SEEN)
+                .delete(name)
+                .map_err(|e| e.to_string())?;
+        }
         self.inner.commit();
         Ok(())
     }
@@ -619,6 +627,20 @@ mod tests {
         assert_eq!(back, rows);
         assert_eq!(back[1].title, None);
         assert_eq!(back[1].updated_at, None);
+    }
+
+    #[test]
+    fn replacing_a_registration_invalidates_seen_ids_but_repeating_it_does_not() {
+        let doc = AgentDoc::new(7).unwrap();
+        let old = Spec::from_argv(&["first".into()]).unwrap();
+        let next = Spec::from_argv(&["second".into()]).unwrap();
+        doc.set("same", &old).unwrap();
+        let seen = Answer::Cannot { home: None };
+        doc.set_seen("same", &seen).unwrap();
+        doc.set("same", &old).unwrap();
+        assert_eq!(doc.seen("same"), Some(seen));
+        doc.set("same", &next).unwrap();
+        assert!(doc.seen("same").is_none());
     }
 
     /// **Forgetting an agent forgets what it told us.** A registration

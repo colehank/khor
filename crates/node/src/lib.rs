@@ -2293,7 +2293,7 @@ impl Node {
         cwd: Option<std::path::PathBuf>,
     ) -> Result<khor_acp::Listing, String> {
         let spec = self.agent_or_refuse(name)?;
-        let launch = Self::agent_launch(&spec)?;
+        let launch = session_import::history_command(&spec)?;
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2404,33 +2404,15 @@ impl Node {
         if !self.hosts {
             return Err(msg::agent_ask_needs_a_computer().to_owned());
         }
-        // **The refusal is recorded, not discarded.** An agent that
-        // cannot list is something khor now knows about it; throwing it
-        // away leaves the store saying "nobody has asked", which sends
-        // the next person to start the agent again for the same
-        // nothing.
-        let answer = match self.agent_sessions(name, None)? {
-            khor_acp::Listing::Cannot => AgentAnswer::Cannot {
-                home: Some(self.device().0),
-            },
-            khor_acp::Listing::Sessions(rows) => AgentAnswer::Sessions {
-                home: Some(self.device().0),
-                rows: rows
-                    .into_iter()
-                    .map(|r| AgentSeen {
-                        id: r.id,
-                        cwd: r.cwd.display().to_string(),
-                        title: r.title,
-                        updated_at: r.updated_at,
-                    })
-                    .collect(),
-            },
-        };
-        let loaded = self.agents_loaded()?;
-        loaded.doc.set_seen(name, &answer)?;
-        let mut store = loaded.store;
-        store.flush(&loaded.doc)?;
-        Ok(answer)
+        // Keep the compatibility "seen" list and the authoritative local
+        // snapshot on the same discovery path, including no-install reads.
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(self.refresh_import_here(name))?;
+        self.agent_seen(name)?
+            .ok_or_else(|| "The agent configuration changed during discovery".to_owned())
     }
 
     /// What khor remembers this agent said, without asking it again.
@@ -3495,37 +3477,6 @@ impl Node {
         let mut store = loaded.store;
         store.flush(&loaded.doc)?;
         Ok(SessionId(id.to_owned()))
-    }
-
-    /// Opens a conversation a registered agent already has, by the id it
-    /// gave (`session/load`). This explicit resume action is independent of
-    /// importing a read-only observation. `session` is the provider's opaque
-    /// native ID qualified by `agent`; it is never resolved as a Khor row ID.
-    ///
-    /// **The id must be one khor recorded**: an id that was never listed
-    /// has no address to open at, so it is refused by name rather than
-    /// opened at some default — a fresh conversation called the old one
-    /// is the failure being avoided. It brings its own directory and
-    /// name, decided by it.
-    pub fn resume_agent_session(&self, agent: &str, session: &str) -> Result<SessionId, String> {
-        self.refuse_unless_hosting()?;
-        let spec = self.agent_or_refuse(agent)?;
-        let seen = self
-            .agent_seen_row(agent, session)?
-            .ok_or_else(|| msg::resume_unknown_session(session, agent))?;
-        let title = seen.title.clone().unwrap_or_else(|| {
-            std::path::Path::new(&seen.cwd)
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| agent.to_owned())
-        });
-        self.reopen_gui_as(
-            std::path::Path::new(&seen.cwd),
-            &title,
-            &[Node::agent_launch(&spec)?],
-            agent,
-            session,
-        )
     }
 
     /// Puts a session khor just started on the list (`khor_sync::roster`,

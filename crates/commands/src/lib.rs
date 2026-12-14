@@ -4916,6 +4916,9 @@ fn open(rest: &[String]) -> Result<(), String> {
     // sentence, rather than falling back to the shell — a typo that
     // opens a shell session is a session on the wrong thing.
     let vendor = match &agent {
+        // Both launch resolution and authorization happen on the execution
+        // home. Existing sessions are resolved by their recorded identity.
+        Some(name) if on.is_some() || resume.is_some() => Some(name.clone()),
         Some(name) => {
             // The refusal lives on `Node`, not here: the wizard has to
             // refuse the same way, and a judgment written in two faces
@@ -4990,20 +4993,7 @@ fn open(rest: &[String]) -> Result<(), String> {
         }
         // No terminal exists to attach to; the id is the deliverable.
         let id = match (&vendor, &resume) {
-            (Some(v), Some(sid)) => {
-                // **Where that conversation lives, not where this
-                // process stands.** `session/load` names a cwd and the
-                // real adaptor refuses a mismatch (`khor_acp::Handle`),
-                // so the address has to come from the row the agent
-                // itself handed over. Until 2026-08-31 this passed no
-                // cwd at all and resumed at whatever directory the
-                // command was typed in — which worked in the one run
-                // that happened to be typed in the right place.
-                let seen = n
-                    .agent_seen_row(v, sid)?
-                    .ok_or_else(|| khor_catalog::msg::resume_unknown_session(sid, v))?;
-                n.reopen_gui_as(std::path::Path::new(&seen.cwd), &title, &cmd, v, sid)?
-            }
+            (Some(v), Some(sid)) => n.resume_agent_session(v, sid)?,
             // The name is the user's own answer to "whose session is
             // this" — being told is not the guess `Session::category`
             // forbids (`gui_host`'s vendor door).
