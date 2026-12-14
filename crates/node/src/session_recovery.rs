@@ -11,6 +11,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_import_login_only_refines_a_confirmed_setup_refusal() {
+        let login = crate::session_import::public_refusal(khor_acp::Refusal::Login(
+            "private agent output".into(),
+        ));
+        for (reason, detail, expected) in [
+            ("setup-failed", Some(login.as_str()), "auth_required"),
+            (
+                "setup-failed",
+                Some("raw auth_required private output"),
+                "setup-failed",
+            ),
+            ("setup-failed", None, "setup-failed"),
+            ("cancelled", Some(login.as_str()), "cancelled"),
+        ] {
+            let result = import_reply(
+                RecoveryResult::Refused {
+                    reason: reason.into(),
+                },
+                detail,
+            );
+            assert!(matches!(result, RecoveryResult::Refused { reason } if reason == expected));
+        }
+        let result = import_reply(
+            RecoveryResult::Unknown {
+                id: SessionId("observe/test".into()),
+                attempt_epoch: "1".into(),
+                reason: "uncertain".into(),
+            },
+            Some(&login),
+        );
+        assert!(matches!(result, RecoveryResult::Unknown { reason, .. } if reason == "uncertain"));
+    }
+
+    #[test]
     fn explicit_shell_choice_is_durable_and_cannot_be_rebound() {
         use crate::shell_start::WindowsShell;
 
@@ -87,6 +121,19 @@ mod tests {
 enum NativePreparation {
     Spawn(String),
     Reply(RecoveryResult),
+}
+
+/// The ghost writes a finite public category after retiring the transport.
+/// A note alone cannot turn Pending, Unknown, or an opened run into a refusal.
+/// Never forward arbitrary agent output or change the durable attempt schema.
+fn import_reply(mut result: RecoveryResult, detail: Option<&str>) -> RecoveryResult {
+    if let RecoveryResult::Refused { reason } = &mut result
+        && reason == "setup-failed"
+        && detail == Some(crate::session_import::IMPORT_LOGIN)
+    {
+        *reason = "auth_required".into();
+    }
+    result
 }
 
 pub(super) fn action_token(value: &RecoveryToken) -> Result<recovery_attempt::Token, String> {
@@ -1081,6 +1128,14 @@ impl crate::Node {
                         &supplied,
                         observed.as_ref(),
                     )? {
+                        NativePreparation::Reply(reply)
+                            if observed.as_ref().is_some_and(|record| record.adopt_on_open) =>
+                        {
+                            Ok(import_reply(
+                                reply,
+                                opened.as_ref().err().map(String::as_str),
+                            ))
+                        }
                         NativePreparation::Reply(reply) => Ok(reply),
                         NativePreparation::Spawn(_) => Err(format!(
                             "accepted recovery action lost its durable result: {opened:?}"

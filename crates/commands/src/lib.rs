@@ -4430,6 +4430,11 @@ fn import(rest: &[String]) -> Result<(), String> {
             "Requested import action is unavailable: {}",
             row.reason
                 .as_deref()
+                .map(|reason| match reason {
+                    "auth_required" =>
+                        "auth_required. Sign in to the agent on the execution machine and refresh",
+                    other => other,
+                })
                 .unwrap_or(if row.intent == Some(ImportIntent::Fork) {
                     "use --fork to create an independent branch"
                 } else {
@@ -4438,15 +4443,23 @@ fn import(rest: &[String]) -> Result<(), String> {
         ));
     }
     let token = token.unwrap_or(khor_node::link::fresh_hex()?);
-    let result = rt()?.block_on(n.session_import_on(
-        &home,
-        SessionImportAction::Apply {
-            agent: row.agent.clone(),
-            native_id: row.native_id.clone(),
-            intent,
-            token,
-        },
-    ))?;
+    let result = rt()?
+        .block_on(n.session_import_on(
+            &home,
+            SessionImportAction::Apply {
+                agent: row.agent.clone(),
+                native_id: row.native_id.clone(),
+                intent,
+                token,
+            },
+        ))
+        .map_err(|reason| match reason.as_str() {
+            "Session import refused: auth_required"
+            | "Session import is unavailable: auth_required" => {
+                format!("{reason}. Sign in to the agent on the execution machine and refresh")
+            }
+            _ => reason,
+        })?;
     record_data(serde_json::to_value(&result).map_err(|error| error.to_string())?);
     if let SessionImportReply::Imported { id, .. } = &result {
         if json {

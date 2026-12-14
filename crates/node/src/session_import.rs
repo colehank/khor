@@ -13,7 +13,7 @@ mod discovery;
 mod dsh_desktop;
 pub(crate) mod exclusive;
 mod external_owner;
-pub(crate) use discovery::{history_command, public_refusal};
+pub(crate) use discovery::{LOGIN as IMPORT_LOGIN, history_command, public_refusal};
 mod stored;
 pub(crate) use stored::same_directory;
 
