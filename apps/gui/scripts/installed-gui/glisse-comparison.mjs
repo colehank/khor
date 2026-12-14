@@ -12,6 +12,14 @@ import {controlNumericVerdict} from './control-result.mjs';
 export const GLISSE_GROUPS=['sdk','styled-empty','application'];
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const below=(root,path)=>{const rel=relative(root,path);assert(!rel.startsWith('..')&&!isAbsolute(rel),'stylesheet asset escaped compiled output');return path;};
+export async function installGlisseObserver(page,observerScript,expectedHash){
+ assert(observerScript&&isAbsolute(observerScript),'supply the observation-only sampler artifact');
+ const observer=await readFile(observerScript,'utf8');assert.equal(hash(observer),expectedHash);
+ await page.evaluate(()=>window.__khorPerformance?.stop());
+ // Evaluate only our verified observer. The App's CSP, callbacks, clocks and
+ // SDK state remain unchanged; production timing hooks stay disabled.
+ await page.evaluate(observer);
+}
 export function glisseControlImplementation(control){
  // Both SDK SegmentedControl and disabled-item RadioGroup have radiogroup
  // semantics. Only the latter lacks the shared Segments spring controller.
@@ -80,11 +88,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
 /** verifyNativeTarget must inspect the native runner's actual connection, not
  * set a DOM flag. It returns {runtime:'WebView2'|'WKWebView',targetProof:string}.
  * The same proof is required across all three surfaces. */
-export async function sampleGlisseSurface(page,{out,build,name,caseName=name,controlKind,group,selector,repetitions=30,exercise,verifyNativeTarget,manifest,observerScript}){
+export async function sampleGlisseSurface(page,{out,build,name,caseName=name,controlKind,group,selector,repetitions=30,exercise,verifyNativeTarget,manifest,observerScript,uniformObserver=false}){
  safeName(name);safeName(caseName);assert(['tab-bar','segmented'].includes(controlKind));assert(GLISSE_GROUPS.includes(group));assert(repetitions>=30);assert(exercise&&verifyNativeTarget);assert(build?.sha&&build?.version&&build?.installer);assert.equal(manifest.sdk,'1.0.2');
  const native=await verifyNativeTarget(page);assert(['WebView2','WKWebView'].includes(native.runtime)&&native.targetProof);
  let instrumentation=group==='application'?'production':'surface-bundle';
- if(!await page.evaluate(()=>!!window.__khorPerformance)){assert(observerScript&&isAbsolute(observerScript),'the baseline requires the observation-only sampler artifact');assert.equal(hash(await readFile(observerScript)),manifest.observerSha256);await page.addScriptTag({path:observerScript});instrumentation='observer-only';}
+ if(uniformObserver||!await page.evaluate(()=>!!window.__khorPerformance)){
+  await installGlisseObserver(page,observerScript,manifest.observerSha256);instrumentation=uniformObserver?'common-observer':'observer-only';
+ }
  const control=page.locator(selector).filter({visible:true}).first(),implementation=await control.evaluate(glisseControlImplementation);
  const context={...await control.evaluate(control=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,controlWidth:control.getBoundingClientRect().width,controlHeight:control.getBoundingClientRect().height,
   group:window.__khorGlisseSurface?.group??'application',sdk:window.__khorGlisseSurface?.sdk??null,refraction:document.documentElement.dataset.glisseRefraction??'default'})),implementation};
@@ -102,6 +112,7 @@ export function compareGlisseSurfaces(records){
  assert.equal(records.length,3);for(const group of GLISSE_GROUPS)assert.equal(records.filter(record=>record.group===group).length,1,'missing/duplicate comparison group');
  const first=records[0];for(const record of records){
   assert.equal(record.caseName,first.caseName);assert.equal(record.controlKind,first.controlKind);assert.deepEqual(record.native,first.native,'compare the same installed WebView');
+  assert.equal(record.instrumentation,first.instrumentation,'comparison instrumentation differs');
   for(const key of ['sha','version','installer','platform','refreshHz'])assert.equal(record.build[key],first.build[key]);
   for(const key of ['width','height','dpr','theme','coarse','reducedMotion','refraction'])assert.equal(record.context[key],first.context[key],'comparison environment differs');
   for(const key of ['sdk','lockIntegrity','sdkEntrySha256','appCssSha256'])assert.equal(record.manifest[key],first.manifest[key]);

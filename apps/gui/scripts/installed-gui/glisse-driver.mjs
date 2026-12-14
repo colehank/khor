@@ -9,6 +9,7 @@ import {windowsNativeTargetVerifier} from './glisse-windows-native.mjs';
 import {buildGlisseSurfaces,sampleGlisseSurface,compareGlisseSurfaces,GLISSE_GROUPS} from './glisse-comparison.mjs';
 import {controlState,clickExercise,exerciseSpecialInputs,openApplicationControl,closeApplicationControl,exerciseNavigationGuard} from './glisse-exercise.mjs';
 import {startCapture} from './sampler.mjs';
+import {sampleGlisseObserverCost} from './glisse-observer-cost.mjs';
 
 function inside(root,path){const value=relative(root,path);assert(!value.startsWith('..')&&!isAbsolute(value),'fixture asset escaped its output root');return path;}
 const urls=css=>[...css.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/g)].map(match=>match[1]??match[2]??match[3]).filter(value=>!/^(data:|#)/.test(value));
@@ -45,7 +46,7 @@ async function captureSpecials(page,{out,name,work}){
 
 /** One concrete call from windows.mjs. resize is its existing native resize
  * callback, never setViewportSize. All gestures/proofs below are implemented. */
-export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,resize,repetitions=30}){
+export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,resize,repetitions=30,observerCost}){
  assert(resize&&isAbsolute(guiRoot)&&isAbsolute(out));assert(repetitions>=30);await mkdir(out,{recursive:true});
  const nativeEvents=[];
  const verifier=await windowsNativeTargetVerifier(page,{...native,onDiagnostic:async event=>{
@@ -64,6 +65,7 @@ export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,
      const shape=await controlState(page,appSelector),navigation=await controlState(page,nav),indices=shape.entries.filter(entry=>!entry.disabled&&(kind!=='main'||entry.landing&&!entry.more)).map(entry=>entry.index);assert(indices.length>=2);
      const appearance=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,refraction:document.documentElement.dataset.glisseRefraction??'off'}));
      const surfaceRoot=join(work,caseName),manifest=await buildGlisseSurfaces({guiRoot,...stylesheet,out:surfaceRoot,...appearance,geometry:{tabWidth:kind==='main'?shape.width:navigation.width,segmentedWidth:kind==='main'?200:shape.width,itemCount:kind==='main'?shape.entries.length:navigation.entries.length,segmentCount:kind==='main'?2:shape.entries.length}});
+     if(observerCost&&size==='wide'&&kind==='main')await sampleGlisseObserverCost(page,{...observerCost,out,build,verifyNativeTarget:verifier.verify,observerScript:join(surfaceRoot,manifest.observerScript),observerSha256:manifest.observerSha256});
      fixtureServer=await serveFixtures(surfaceRoot);verifier.allowFixture(fixtureServer.origin);
      const proof=await verifier.verify(page);assert(proof.refreshHz!==null,'native display refresh is unavailable');
      for(const group of GLISSE_GROUPS){
@@ -72,7 +74,7 @@ export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,
       else{await page.goto(fixtureServer.origin+'/'+group+'.html');selector=kind==='main'?'[data-s5-tab]':'[data-s5-segmented]';await page.locator(selector).waitFor();}
       await page.evaluate(()=>document.fonts.ready);
       const record=await sampleGlisseSurface(page,{out,build:{...build,...outer,refreshHz:proof.refreshHz},name:caseName+'-'+group,caseName,controlKind:kind==='main'?'tab-bar':'segmented',group,selector,manifest,repetitions,
-       observerScript:join(surfaceRoot,manifest.observerScript),verifyNativeTarget:verifier.verify,exercise:clickExercise({selector,indices,application,kind})});
+       observerScript:join(surfaceRoot,manifest.observerScript),uniformObserver:true,verifyNativeTarget:verifier.verify,exercise:clickExercise({selector,indices,application,kind})});
       result.groups.push(record);
       await captureSpecials(page,{out,name:caseName+'-'+group,work:()=>exerciseSpecialInputs(page,{selector,indices,application,kind})});
       if(application)await closeApplicationControl(page,kind);
