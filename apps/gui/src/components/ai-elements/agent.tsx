@@ -119,7 +119,7 @@ function ToolPreviewLine({ tool, active }: { tool: AgentToolData; active: boolea
   </>;
 }
 
-export function AgentActivityDisclosure({ kind, count, open, onOpenChange, children, latest, active, archived }: {
+export function AgentActivityDisclosure({ kind, count, open, onOpenChange, children, latest, active, archived, partial=false }: {
   kind: "tools" | "permissions";
   count?: number;
   open: boolean;
@@ -128,6 +128,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
   latest?: AgentToolData;
   active: boolean;
   archived?: boolean;
+  partial?: boolean;
 }) {
   const tools = kind === "tools";
   const value=count??0;
@@ -158,7 +159,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
             <span className="min-w-0 overflow-hidden">
               <span className={preview ? "me-in flex w-max items-center gap-2 border-e border-border pe-in" : "flex w-max items-center gap-2"}>
                 <TraceIcon><Icon /></TraceIcon>
-                <TraceTitle>{tools ? gui.history_tool_calls : gui.history_permission_activity}</TraceTitle>
+                <TraceTitle>{tools ? partial?gui.history_tools_loaded:gui.history_tool_calls : gui.history_permission_activity}</TraceTitle>
                 {count!==undefined&&<TraceDescription data-chat-activity-count={tools ? undefined : ""} className="rounded-full bg-fill px-in">
                   {tools ? <ToolCallCount count={count} previous={recent.previousCount} /> : count}
                 </TraceDescription>}

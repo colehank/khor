@@ -1178,14 +1178,16 @@ async fn history_page(
     cursor: Option<String>,
     newer: bool,
     request_key: String,
+    tool_summaries: Option<bool>,
 ) -> Result<khor_gui_core::chat::HistoryPage, String> {
-    khor_gui_core::chat::history_page(
+    khor_gui_core::chat::history_page_view(
         &Node::root_from_env(),
         &id,
         &binding,
         cursor.as_deref(),
         newer,
         &request_key,
+        tool_summaries.unwrap_or(false),
     )
     .await
 }
