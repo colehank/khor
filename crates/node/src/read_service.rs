@@ -250,9 +250,21 @@ impl Generation {
             .map_err(|error| error.to_string())?;
         let process_epoch = epoch(root)?;
         let epoch_at_capture = process_epoch.load(Ordering::SeqCst);
-        let Some(pairing) =
-            crate::doc_transfer_state::pairing::settled_reader_stamp(root, node.device().0)
-                .map_err(String::from)?
+        let unchanged_authority = || {
+            if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
+                && Authority::capture(node)?.as_ref() == Some(&authority)
+            {
+                Ok(true)
+            } else {
+                Err(changed())
+            }
+        };
+        let Some(pairing) = crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
+            root,
+            node.device().0,
+            &unchanged_authority,
+        )
+        .map_err(String::from)?
         else {
             return Ok(None);
         };
@@ -262,9 +274,10 @@ impl Generation {
             || {
                 if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
                     && Authority::capture(node)?.as_ref() == Some(&authority)
-                    && crate::doc_transfer_state::pairing::settled_reader_stamp(
+                    && crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
                         root,
                         node.device().0,
+                        &unchanged_authority,
                     )
                     .map_err(String::from)?
                         == Some(pairing)

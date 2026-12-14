@@ -447,6 +447,60 @@ pub(super) enum BootstrapView {
     Recover,
 }
 
+pub(super) type ReaderDirectoryObject = Option<(u64, u64)>;
+
+/// A physical directory proof for one bounded read-only resample. No gate or
+/// writer is acquired; a missing/replaced/reparse directory cannot be followed.
+pub(super) fn reader_directory_object(root: &Path) -> Result<ReaderDirectoryObject, String> {
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(error(why)),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("unsafe transfer metadata directory".into());
+    }
+    private(&metadata)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Some((metadata.dev(), metadata.ino())))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
+        };
+        let file = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root)
+            .map_err(error)?;
+        let opened = file.metadata().map_err(error)?;
+        if !opened.is_dir() || opened.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("unsafe transfer metadata directory".into());
+        }
+        private(&opened)?;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        Ok(Some((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        )))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("transfer metadata directory identity is unsupported".into())
+    }
+}
+
 /// Read-only publication selector. `None` means a writer/recovery is in flight.
 /// This does not authorize bootstrap or recovery and never acquires a lease.
 /// A new selector is only reusable after its complete image has been validated.

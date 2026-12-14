@@ -402,48 +402,109 @@ pub(crate) fn needs_recovery(root: &Path, local: Id) -> Result<bool, Error> {
 /// A stable, fully validated settled image is sufficient for a read lease.
 /// This never performs recovery; an in-flight/Ready publication returns None.
 pub(crate) fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>, Error> {
+    settled_reader_stamp_inner(root, local, None, |_| {})
+}
+
+/// The caller keeps the original request/deadline and authority admission.
+/// Retry only a proven publication move, never stable pending/Ready/corruption.
+/// The retry validates a fresh complete image; it cannot return prior rows.
+pub(crate) fn settled_reader_stamp_guarded(
+    root: &Path,
+    local: Id,
+    unchanged_authority: impl Fn() -> Result<bool, String>,
+) -> Result<Option<Id>, Error> {
+    settled_reader_stamp_inner(root, local, Some(&unchanged_authority), |_| {})
+}
+
+fn settled_reader_stamp_inner(
+    root: &Path,
+    local: Id,
+    guard: Option<&dyn Fn() -> Result<bool, String>>,
+    mut after_view: impl FnMut(usize),
+) -> Result<Option<Id>, Error> {
     use std::{
         collections::HashMap,
         path::PathBuf,
         sync::{Mutex, OnceLock},
     };
-    static SETTLED: OnceLock<Mutex<HashMap<(PathBuf, Id), Id>>> = OnceLock::new();
+    type Key = (PathBuf, Id, io::ReaderDirectoryObject);
+    static SETTLED: OnceLock<Mutex<HashMap<Key, Id>>> = OnceLock::new();
     let cache = SETTLED.get_or_init(Default::default);
     let directory = root.join(".khor/doc-transfer-state");
-    let Some(before) = io::reader_stamp(&directory)? else {
+    let object = io::reader_directory_object(&directory)?;
+    let mut before = io::reader_stamp(&directory)?;
+    if before.is_none() && guard.is_none() {
         return Ok(None);
-    };
-    let key = (root.to_path_buf(), local);
-    if cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&before) {
-        return Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()));
     }
-    let io::BootstrapView::Images(images) = io::bootstrap_view(&directory)? else {
-        return Ok(None);
-    };
-    for bytes in images {
-        super::validate_records(&bytes, local)?;
-        let rows: AllRecords = rmp_serde::from_slice(&bytes).map_err(Error::from_std)?;
-        if rows
-            .pairing
-            .settlements
-            .iter()
-            .any(|s| s.ready && !s.finished)
-        {
+    let key = (root.to_path_buf(), local, object);
+    let mut resample: Option<crate::read_trace::Span> = None;
+    for attempt in 0..=1 {
+        if attempt != 0 {
+            if !guard.expect("resample requires authority")()?
+                || io::reader_directory_object(&directory)? != object
+                || io::reader_stamp(&directory)? != before
+            {
+                return Ok(None);
+            }
+        } else if let Some(selector) = before {
+            let cached =
+                cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&selector);
+            if cached && io::reader_directory_object(&directory)? == object {
+                return Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()));
+            }
+        }
+        let complete = match io::bootstrap_view(&directory)? {
+            io::BootstrapView::Images(images) => {
+                for bytes in images {
+                    super::validate_records(&bytes, local)?;
+                    let rows: AllRecords =
+                        rmp_serde::from_slice(&bytes).map_err(Error::from_std)?;
+                    if rows
+                        .pairing
+                        .settlements
+                        .iter()
+                        .any(|s| s.ready && !s.finished)
+                    {
+                        return Ok(None);
+                    }
+                }
+                true
+            }
+            io::BootstrapView::Recover => false,
+        };
+        after_view(attempt);
+        let after = io::reader_stamp(&directory)?;
+        if io::reader_directory_object(&directory)? != object {
             return Ok(None);
         }
-    }
-    if io::reader_stamp(&directory)? != Some(before) {
+        if complete && before.is_some() && after == before {
+            if attempt != 0 && !guard.expect("resample requires authority")()? {
+                return Ok(None);
+            }
+            let mut settled = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if settled.len() >= 64 && !settled.contains_key(&key) {
+                settled.clear();
+            }
+            settled.insert(key, before.expect("validated selector"));
+            if let Some(span) = resample.as_mut() {
+                span.outcome("ok");
+            }
+            return Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()));
+        }
+        if attempt == 0 && after.is_some() && after != before {
+            if let Some(guard) = guard {
+                if guard()? {
+                    let mut span = crate::read_trace::Span::new("reader_stamp_resample");
+                    span.outcome("rejected");
+                    resample = Some(span);
+                    before = after;
+                    continue;
+                }
+            }
+        }
         return Ok(None);
     }
-    let mut settled = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if settled.len() >= 64 && !settled.contains_key(&key) {
-        settled.clear();
-    }
-    settled.insert(key, before);
-    // Ordinary Doc receipts advance the publication without changing read
-    // authority. Both endpoints must prove settled, while identity/anchor and
-    // signed trust are compared separately by the Reader generation.
-    Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()))
+    unreachable!()
 }
 pub(crate) fn root_fence(root: &Path) -> Result<io::RootGate, Error> {
     io::root_gate(root)
@@ -1184,6 +1245,190 @@ mod tests {
             settled_reader_stamp(&fixture.0, [42; 32]).unwrap(),
             Some(before)
         );
+    }
+
+    fn publish_settled(fixture: &Fixture) {
+        let directory = fixture.directory();
+        let _gate = io::gate(&directory).unwrap();
+        let (mut journal, _) = io::Journal::load(&directory, |_| Ok(())).unwrap();
+        journal
+            .save(&rmp_serde::to_vec(&AllRecords::default()).unwrap())
+            .unwrap();
+    }
+
+    fn uncached_settled_fixture() -> Fixture {
+        let fixture = Fixture::new(&AllRecords::default(), &AllRecords::default());
+        fs::remove_file(fixture.directory().join("registry.next")).unwrap();
+        settled_reader_stamp(&fixture.0, [42; 32]).unwrap().unwrap();
+        publish_settled(&fixture);
+        fixture
+    }
+
+    #[test]
+    fn reader_stamp_resample_validates_one_fresh_publication_without_writer_ownership() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = uncached_settled_fixture();
+        let mut views = 0;
+        let calls = std::cell::Cell::new(0);
+        let guard = || {
+            calls.set(calls.get() + 1);
+            Ok(true)
+        };
+        let result = settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&guard), |attempt| {
+            views += 1;
+            if attempt == 0 {
+                publish_settled(&fixture);
+            }
+        })
+        .unwrap();
+        assert!(result.is_some());
+        assert_eq!(views, 2);
+        assert_eq!(calls.get(), 3); // after the move, before and after fresh validation
+        assert!(!fixture.directory().join("registry.next").exists());
+    }
+
+    #[test]
+    fn reader_stamp_resample_can_validate_a_publication_that_finishes_during_the_view() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = Fixture::new(&AllRecords::default(), &AllRecords::default());
+        assert!(io::reader_stamp(&fixture.directory()).unwrap().is_none());
+        let mut views = 0;
+        let result =
+            settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&|| Ok(true)), |attempt| {
+                views += 1;
+                if attempt == 0 {
+                    publish_settled(&fixture);
+                }
+            })
+            .unwrap();
+        assert!(result.is_some());
+        assert_eq!(views, 2);
+    }
+
+    #[test]
+    fn reader_stamp_resample_requires_guard_and_rejects_a_second_move() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for case in 0..4 {
+            let fixture = uncached_settled_fixture();
+            let calls = std::cell::Cell::new(0);
+            let guard = || {
+                calls.set(calls.get() + 1);
+                if case == 3 {
+                    Err("read-generation-changed".to_owned())
+                } else {
+                    Ok(case != 1)
+                }
+            };
+            let mut views = 0;
+            let result = settled_reader_stamp_inner(
+                &fixture.0,
+                [42; 32],
+                if case == 0 { None } else { Some(&guard) },
+                |_| {
+                    views += 1;
+                    publish_settled(&fixture);
+                },
+            );
+            if case == 3 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_none());
+            }
+            assert_eq!(views, if case == 2 { 2 } else { 1 });
+            assert_eq!(
+                calls.get(),
+                if case == 0 {
+                    0
+                } else if case == 2 {
+                    2
+                } else {
+                    1
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn reader_stamp_resample_rechecks_authority_after_fresh_validation() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for revoke_at in [2, 3] {
+            let fixture = uncached_settled_fixture();
+            let calls = std::cell::Cell::new(0);
+            let guard = || {
+                calls.set(calls.get() + 1);
+                Ok(calls.get() < revoke_at)
+            };
+            let mut views = 0;
+            assert!(
+                settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&guard), |attempt| {
+                    views += 1;
+                    if attempt == 0 {
+                        publish_settled(&fixture);
+                    }
+                })
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(calls.get(), revoke_at);
+            assert_eq!(views, revoke_at - 1);
+        }
+    }
+
+    #[test]
+    fn reader_stamp_resample_never_accepts_stable_pending_ready_or_corruption() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for case in 0..3 {
+            let rows = if case == 1 {
+                settlement(true, false)
+            } else {
+                AllRecords::default()
+            };
+            let fixture = Fixture::new(&rows, &rows);
+            let directory = fixture.directory();
+            if case != 0 {
+                fs::remove_file(directory.join("registry.next")).unwrap();
+            }
+            if case == 2 {
+                let path = directory.join("registry");
+                let mut bytes = fs::read(&path).unwrap();
+                *bytes.last_mut().unwrap() ^= 1;
+                fs::write(path, bytes).unwrap();
+            }
+            let current = fs::read(directory.join("registry")).unwrap();
+            let next = fs::read(directory.join("registry.next")).ok();
+            let calls = std::cell::Cell::new(0);
+            let guard = || {
+                calls.set(calls.get() + 1);
+                Ok(true)
+            };
+            let result = settled_reader_stamp_guarded(&fixture.0, [42; 32], &guard);
+            if case == 2 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_none());
+            }
+            assert_eq!(calls.get(), 0);
+            assert_eq!(fs::read(directory.join("registry")).unwrap(), current);
+            assert_eq!(fs::read(directory.join("registry.next")).ok(), next);
+        }
+    }
+
+    #[test]
+    fn reader_stamp_resample_cannot_follow_a_replaced_transfer_directory() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = uncached_settled_fixture();
+        let replacement = Fixture::new(&AllRecords::default(), &AllRecords::default());
+        fs::remove_file(replacement.directory().join("registry.next")).unwrap();
+        let mut views = 0;
+        let result = settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&|| Ok(true)), |_| {
+            views += 1;
+            let directory = fixture.directory();
+            fs::rename(&directory, directory.with_file_name("retired-transfer")).unwrap();
+            fs::rename(replacement.directory(), &directory).unwrap();
+        })
+        .unwrap();
+        assert!(result.is_none());
+        assert_eq!(views, 1);
     }
 
     #[test]
