@@ -927,9 +927,7 @@ fn spawn_ghost_prepared(
             .map(std::path::Path::to_path_buf)
             .or_else(crate::cwd::standing)
             .ok_or("known session directory is unavailable")?;
-        let standing = std::fs::canonicalize(standing).map_err(|error| error.to_string())?;
-        let launch = serde_json::to_vec(&(&standing, title, cmd, &context))
-            .map_err(|error| error.to_string())?;
+        let (standing, launch) = recovery_launch_bytes(&standing, title, cmd, &context)?;
         // Freeze exactly the context/cwd hashed into this claim. The child must
         // not reread a newer saved context and silently change the operation.
         c.current_dir(&standing);
@@ -1088,6 +1086,22 @@ impl Default for HostTimeouts {
     }
 }
 
+/// Build the same claim at reservation, spawn and hand-off. On Windows
+/// GetCurrentDirectory can drop a verbatim path prefix passed to CreateProcess.
+/// Resolve the actual directory independently in each process. Never accept
+/// the parent's directory on trust, or weaken checks on the other arguments.
+pub(crate) fn recovery_launch_bytes(
+    cwd: &std::path::Path,
+    title: &str,
+    cmd: &[String],
+    context: &khor_acp::Environment,
+) -> Result<(PathBuf, Vec<u8>), String> {
+    let canonical = std::fs::canonicalize(cwd).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&(&canonical, title, cmd, context))
+        .map_err(|error| error.to_string())?;
+    Ok((canonical, bytes))
+}
+
 fn gui_environment(
     root: &std::path::Path,
     resume: Option<&str>,
@@ -1154,7 +1168,8 @@ fn gui_host_main_with_timeouts(
     // The opener spawned this ghost standing in the person's own
     // directory; `cwd::standing` is that directory even after a node
     // has pinned the process elsewhere (第十四轮 第 4 条).
-    let cwd = crate::cwd::standing().unwrap_or_else(std::env::temp_dir);
+    let standing = crate::cwd::standing();
+    let cwd = standing.clone().unwrap_or_else(std::env::temp_dir);
     let resume = std::env::var(RESUME_ENV).ok();
     let child_owner: Option<crate::delegation::ChildOwner> = std::env::var(CHILD_OWNER_ENV)
         .ok()
@@ -1165,7 +1180,10 @@ fn gui_host_main_with_timeouts(
     // Fork is a one-shot creation request. Restoring this new session must
     // resume its own native ID, never create another branch of its parent.
     retained_environment.fork_from = None;
-    let launch = serde_json::to_vec(&(&cwd, &title, &cmd, &retained_environment))
+    let new_launch = resume
+        .is_none()
+        .then(|| serde_json::to_vec(&(&cwd, &title, &cmd, &retained_environment)))
+        .transpose()
         .map_err(|error| error.to_string())?;
     // A known native conversation owns the journal's physical writer lock
     // before any upstream process exists. This is not an inherited-FD handoff:
@@ -1213,22 +1231,28 @@ fn gui_host_main_with_timeouts(
         let claim = std::env::var(RECOVERY_ENV)
             .map_err(|_| "known-native opening has no preghost recovery claim".to_owned())?;
         Some(
-            live.claim_gui_recovery(
-                reservation
-                    .as_ref()
-                    .ok_or("known-native opening has no Journal reservation")?,
-                &launch,
-                &claim,
-            )
-            .map_err(|why| {
-                let failure = live.gui_ghost_spawn_failed(&claim);
-                let why = match failure {
-                    Ok(()) => why,
-                    Err(error) => format!("{why}; claim remains fenced: {error}"),
-                };
-                let _ = std::fs::write(refusal_path(&ready), &why);
-                why
-            })?,
+            standing
+                .as_deref()
+                .ok_or_else(|| "known session directory is unavailable".to_owned())
+                .and_then(|path| recovery_launch_bytes(path, &title, &cmd, &retained_environment))
+                .and_then(|(_, launch)| {
+                    live.claim_gui_recovery(
+                        reservation
+                            .as_ref()
+                            .ok_or("known-native opening has no Journal reservation")?,
+                        &launch,
+                        &claim,
+                    )
+                })
+                .map_err(|why| {
+                    let failure = live.gui_ghost_spawn_failed(&claim);
+                    let why = match failure {
+                        Ok(()) => why,
+                        Err(error) => format!("{why}; claim remains fenced: {error}"),
+                    };
+                    let _ = std::fs::write(refusal_path(&ready), &why);
+                    why
+                })?,
         )
     } else {
         None
@@ -1413,7 +1437,9 @@ fn gui_host_main_with_timeouts(
                     reservation
                         .as_ref()
                         .ok_or("New has no exact journal reservation")?,
-                    &launch,
+                    new_launch
+                        .as_deref()
+                        .ok_or("New has no creation arguments")?,
                     &process_control,
                     provider_pid,
                     birth
