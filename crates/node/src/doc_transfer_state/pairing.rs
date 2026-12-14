@@ -401,7 +401,8 @@ pub(crate) fn needs_recovery(root: &Path, local: Id) -> Result<bool, Error> {
 
 /// A stable, fully validated settled image is sufficient for a read lease.
 /// This never performs recovery; an in-flight/Ready publication returns None.
-pub(crate) fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>, Error> {
+#[cfg(test)]
+fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>, Error> {
     settled_reader_stamp_inner(root, local, None, |_| {})
 }
 
