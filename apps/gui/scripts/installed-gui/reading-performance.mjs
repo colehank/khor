@@ -11,12 +11,16 @@ export async function readingCheckpoint(page,{requireSelection=false}={}){
  return page.evaluate(({requireSelection})=>{
   const visible=selector=>[...document.querySelectorAll(selector)].find(node=>node.getClientRects().length&&node.getBoundingClientRect().height>0);
   const view=visible('[data-chat-scroll]');if(!view)throw Error('open a real history viewport before taking an anchor');
-  const bounds=view.getBoundingClientRect(),rows=[...view.querySelectorAll('[data-history-key]')];
-  const node=rows.find(node=>{const box=node.getBoundingClientRect();return box.top<bounds.bottom-30&&box.bottom>bounds.top+30});if(!node)throw Error('no measured visible history row');
+  const bounds=view.getBoundingClientRect(),room=parseFloat(view.closest('[data-session-screen],[data-chat-surface]')?.style.getPropertyValue('--chat-composer-room'))||0;
+  const sourceRows=()=>[...(view.querySelector('[data-virtual-list]')?.children??[])].filter(node=>node.hasAttribute('data-history-row')&&node.dataset.historyEntry&&!node.hasAttribute('data-history-space'));
+  const rows=sourceRows();
+  const node=rows.find(node=>{const box=node.getBoundingClientRect();return box.height>1&&box.top<bounds.bottom-room-30&&box.bottom>bounds.top+30});if(!node)throw Error('no measured visible source row');
   const selected=document.getSelection()?.toString()??'';if(requireSelection&&!selected)throw Error('select real text with native input before the checkpoint');
   window.__khorReadingCheckpoint?.dispose();
-  const state={key:node.dataset.historyKey,top:node.getBoundingClientRect().top,rowHeight:node.getBoundingClientRect().height,width:bounds.width,height:bounds.height,selected,hadSelection:!!selected,bodyClears:0,manualRetries:0};
-  const inspect=()=>{if(!view.isConnected||!view.querySelector('[data-history-key]'))state.bodyClears++;};
+  const state={entry:node.dataset.historyEntry,top:node.getBoundingClientRect().top-bounds.top,rowHeight:node.getBoundingClientRect().height,width:bounds.width,height:bounds.height,selected,hadSelection:!!selected,bodyClears:0,manualRetries:0};
+  // Child mutations can arrive for every streamed token. Inspect only the
+  // bounded virtual row children, without scanning or measuring record text.
+  const inspect=()=>{if(!view.isConnected||!sourceRows().some(node=>node.childElementCount>0))state.bodyClears++;};
   const observer=new MutationObserver(inspect);observer.observe(view,{childList:true,subtree:true});
   const clicked=event=>{if(event.target.closest?.('[data-history-boundary] button'))state.manualRetries++;};document.addEventListener('click',clicked,true);
   window.__khorReadingCheckpoint={state,dispose:()=>{observer.disconnect();document.removeEventListener('click',clicked,true)}};
@@ -27,12 +31,13 @@ export async function readingFacts(page){
  return page.evaluate(()=>{
   const state=window.__khorReadingCheckpoint?.state;if(!state)throw Error('missing reading checkpoint');
   const visible=selector=>[...document.querySelectorAll(selector)].find(node=>node.getClientRects().length&&node.getBoundingClientRect().height>0),view=visible('[data-chat-scroll]'),bounds=view?.getBoundingClientRect();
-  const row=view&&[...view.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===state.key),box=row?.getBoundingClientRect();
+  const rows=[...(view?.querySelector('[data-virtual-list]')?.children??[])].filter(node=>node.hasAttribute('data-history-row')&&node.dataset.historyEntry&&!node.hasAttribute('data-history-space')&&node.getBoundingClientRect().height>1);
+  const row=rows.find(node=>node.dataset.historyEntry===state.entry),box=row?.getBoundingClientRect();
   const misplaced=[...document.querySelectorAll('[data-history-edge-loading],[data-history-controls]')].filter(node=>node.getClientRects().length&&!node.closest('[data-history-boundary]')).length;
-  return{anchorPresent:!!row,anchorDelta:box?box.top-state.top:null,fixedDimensions:!!box&&Math.abs(box.height-state.rowHeight)<=.5&&Math.abs(bounds.width-state.width)<=.5&&Math.abs(bounds.height-state.height)<=.5,
+  return{anchorPresent:!!row,anchorDelta:box?box.top-bounds.top-state.top:null,fixedDimensions:!!box&&Math.abs(box.height-state.rowHeight)<=.5&&Math.abs(bounds.width-state.width)<=.5&&Math.abs(bounds.height-state.height)<=.5,
    selectionPresent:state.hadSelection,selectionCurrentEmpty:!(document.getSelection()?.toString()),selectionPreserved:!state.hadSelection||(document.getSelection()?.toString()??'')===state.selected,bodyClears:state.bodyClears,manualRetries:state.manualRetries,misplacedReadControls:misplaced,
    failureSides:[...document.querySelectorAll('[data-history-boundary]')].filter(node=>node.querySelector('[role=alert]')&&node.getClientRects().length).map(node=>node.dataset.historyBoundary),
-   loadedRows:view?.querySelectorAll('[data-history-key]').length??0};
+   loadedRows:rows.length};
  });
 }
 export async function scrollLoadedRoundtrip(page,{steps=5,pixels=100}={}){
@@ -41,7 +46,24 @@ export async function scrollLoadedRoundtrip(page,{steps=5,pixels=100}={}){
  await delay(350);
 }
 export async function selectVisibleReadingWord(page){
- const point=await page.evaluate(()=>{const view=[...document.querySelectorAll('[data-chat-scroll]')].find(node=>node.getClientRects().length);const bounds=view.getBoundingClientRect();for(const row of view.querySelectorAll('[data-history-key]')){const text=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);let node;while(node=text.nextNode()){if(!node.textContent.trim())continue;const range=document.createRange();range.selectNodeContents(node);for(const box of range.getClientRects())if(box.top>bounds.top+30&&box.bottom<bounds.bottom-30&&box.width>30)return{x:box.x+Math.min(24,box.width/2),y:box.y+box.height/2};}}throw Error('no visible text line for real selection');});
+ const point=await page.evaluate(()=>{
+  const view=[...document.querySelectorAll('[data-chat-scroll]')].find(node=>node.getClientRects().length);if(!view)throw Error('no real reading viewport');
+  const bounds=view.getBoundingClientRect(),room=parseFloat(view.closest('[data-session-screen],[data-chat-surface]')?.style.getPropertyValue('--chat-composer-room'))||0,top=bounds.top+30,bottom=bounds.bottom-room-30;
+  // Query the native caret at visible points instead of constructing a Range
+  // for every character/line of a multi-megabyte source record.
+  for(const y of [.35,.65,.2,.8])for(const x of [.5,.35,.65,.2]){
+   const px=bounds.left+bounds.width*x,py=top+(bottom-top)*y;
+   const caret=document.caretPositionFromPoint?.(px,py),range=caret?null:document.caretRangeFromPoint?.(px,py),node=caret?.offsetNode??range?.startContainer,offset=caret?.offset??range?.startOffset;
+   if(node?.nodeType!==Node.TEXT_NODE)continue;
+   const row=node.parentElement?.closest('[data-history-row][data-history-entry]');if(!row||!view.contains(row)||row.hasAttribute('data-history-space'))continue;
+   for(const delta of [0,-1,1,-2,2]){
+    const at=offset+delta;if(at<0||at>=node.length||!node.textContent[at]?.trim())continue;
+    const letter=document.createRange();letter.setStart(node,at);letter.setEnd(node,at+1);const box=letter.getBoundingClientRect();
+    if(box.height>0&&box.width>0&&box.top>top&&box.bottom<bottom)return{x:box.x+box.width/2,y:box.y+box.height/2};
+   }
+  }
+  throw Error('no visible source text for native selection');
+ });
  await page.mouse.dblclick(point.x,point.y);assert(await page.evaluate(()=>!!document.getSelection()?.toString()),'native double click did not select text');
 }
 const constrained=new Set(['weak-network','single-read-failure','persistent-read-failure','index-wait','tools-three-failures']);
