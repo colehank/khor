@@ -191,7 +191,7 @@ try{
   });
 
   const agent=name=>({agent:name,at_ms:null,status:'sessions',read:true});
-  const row=name=>({agent:name,native_id:name,title:name,cwd:'/synthetic',updated_at:null,intent:'import',execution:'ended',existing_id:null});
+  const row=name=>({agent:name,native_id:name,title:name,cwd:'/synthetic',updated_at:null,intent:'import',takeover:true,execution:'ended',existing_id:null});
   const catalog=(at_ms,names=['a','b'])=>({home:'source',at_ms,agents:[agent('a'),agent('b')],rows:names.map(row)});
   async function catalogFixture({installed=true}={}){
     const window=environment(),requests=[];
@@ -227,6 +227,10 @@ try{
       assert.equal(limited.sub,'import_read_unsupported');
       assert.equal(limited.onOpen,undefined);
       assert.equal(limited.after.props.disabled,false,'a separate import offer remains available');
+      f.emit({home:'source',at_ms:201,agents:[{...agent('b'),read:false}],rows:[{...row('b'),takeover:undefined}]});
+      await f.flush();
+      const legacyOffer=f.find(value=>value.type==='SideList').props.rows.find(item=>item.title==='b');
+      assert.equal(legacyOffer.after.props.disabled,true,'an older executor without a takeover verdict cannot authorize import');
     }finally{await f.cleanup();}
   });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{

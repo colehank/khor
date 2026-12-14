@@ -2218,6 +2218,9 @@ export function ChatView({
         )}
         {/* A fresh session already has a composer. Deferred records can hold
             real messages even while the inline item list is empty. */}
+        {/* The fixed newer boundary joins the reading list without the
+            column's sibling gap; its own reserved height is the full gutter. */}
+        <div data-history-body className="min-w-0">
         <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
           if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
@@ -2278,6 +2281,7 @@ export function ChatView({
           </div>;
         }}</VirtualRows>
         {history&&<HistoryReadBoundary side="newer" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
+        </div>
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
         {savedDrafts.filter(item=>item.reason!=="queued").map(({draft, reason}) => (

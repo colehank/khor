@@ -645,6 +645,14 @@ try{
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=short');
     const scroll=page.locator('[data-chat-scroll]');await page.getByText('The latest answer.',{exact:true}).waitFor();await frame(page);
     const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();const style=getComputedStyle(node);return node.getBoundingClientRect().bottom-parseFloat(style.paddingBottom)-last.bottom;});
+    const shortGeometry=await scroll.evaluate(node=>{
+      const list=node.querySelector('[data-virtual-list]'),boundary=node.querySelector('[data-history-boundary=newer]');
+      return{viewportHeight:node.clientHeight,paddingBottom:getComputedStyle(node).paddingBottom,
+        listBottomMargin:list?getComputedStyle(list).marginBlockEnd:null,
+        boundaryHeight:boundary?.getBoundingClientRect().height??null,
+        boundaryTopMargin:boundary?getComputedStyle(boundary).marginBlockStart:null};
+    });
+    writeFileSync(join(evidence,name+'-short-geometry.json'),JSON.stringify({gap:shortGap,...shortGeometry},null,2));
     assert(shortGap<=32,'SHORT_TAIL_GAP: latest answer is '+shortGap+'px above the visible bottom');
     await page.evaluate(()=>window.__resize('60vh'));await frame(page);
     const resizedGap=await scroll.evaluate(node=>node.getBoundingClientRect().bottom-parseFloat(getComputedStyle(node).paddingBottom)-node.querySelector('[data-history-key]').getBoundingClientRect().bottom);
