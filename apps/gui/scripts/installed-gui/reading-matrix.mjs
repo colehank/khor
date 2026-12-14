@@ -112,15 +112,23 @@ async function command(page,name,args,timeout=60_000){
  },{name,args,timeout});
 }
 const row=(page,id)=>page.locator('[data-import-row]').filter({has:page.locator('[data-import-select*='+JSON.stringify(id)+']')}).filter({visible:true});
+async function showSessions(page){
+ // Re-selecting the active landing collapses the sidebar on desktop.
+ const sessions=page.locator('[data-landing="sessions"]:visible').first();
+ await sessions.waitFor();
+ if(await sessions.getAttribute('data-on')!=='true')await sessions.click();
+ await page.locator('[data-pane-new]:visible').first().waitFor();
+}
 async function importUi(page){
  const list=page.locator('[data-import-sidebar]:visible');if(await list.count())return;
- const sessions=page.locator('[data-landing="sessions"]:visible').first();if(await sessions.count())await sessions.click();
+ await showSessions(page);
  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();await list.waitFor();
  await page.locator('[data-import-refresh]:visible:enabled').waitFor();
 }
 async function openRow(page,source,formal){
  if(formal){
   const back=page.locator('[data-import-header]:visible').getByRole('button',{name:/^返回$|^Back$/});if(await back.count())await back.click();
+  await showSessions(page);
   await page.locator('[data-row='+JSON.stringify(formal)+']:visible [data-row-open]').first().click();
  }else{
   await importUi(page);const entry=row(page,source.id);await entry.waitFor();await entry.locator('[data-side-open]').click();
@@ -154,7 +162,9 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
   const result={provider:source.provider,surface:source.role,source:'isolated synthetic vendor history',status:'unmeasured'};
   try{
    if(source.role==='legacy'&&!source.legacyId){result.status='blocked';result.reason='rc43 bridge/CLI not supplied';results.push(result);continue;}
+   result.phase='refresh';
    await command(page,'session_import',{home,action:{kind:'refresh',agent:source.agent}});
+   result.phase='verdict';
    let formal=source.legacyId;
    if(source.role==='legacy'){const catalog=await command(page,'session_import',{home,action:{kind:'read'}}),entry=catalog.value.rows.find(row=>row.agent===source.agent&&row.native_id===source.id);assert.equal(entry?.legacy_readonly,true,'rc43 observation did not remain a legacy readonly record');assert.equal(entry.existing_id,formal);result.operation='legacy readonly record';}
    if(source.role==='write'){
@@ -176,8 +186,12 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     }
    }
    const journalOwned=source.role==='write'&&!!formal;
-   const open=()=>openRow(page,source,formal);
-   const append=async()=>{
+   const open=async()=>{
+    result.phase='open';
+    await openRow(page,source,formal);
+    result.phase='stability';
+   };
+   const append=async()=>{result.phase='append';
     if(journalOwned){
      const marker='RC44_JOURNAL_'+randomUUID(),input=page.locator('[data-chat-input]:visible').first();await input.waitFor();await input.fill(marker);await input.press('Enter');
      await bottom(page);const region=page.locator('[data-chat-column]:visible');await region.getByText('RC44 journal answer '+marker,{exact:true}).waitFor({timeout:20_000});assert.equal(await region.getByText(marker,{exact:true}).count(),1);await delay(3000);assert.equal(await region.getByText(marker,{exact:true}).count(),1);
@@ -192,14 +206,14 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     await bottom(page);const text=page.locator('[data-chat-column]:visible').getByText(marker,{exact:true});await text.waitFor({timeout:20_000});assert.equal(await text.count(),1);await delay(3000);assert.equal(await text.count(),1);
     return{passed:true,middleAnchorDelta:delta,visibleCopies:1};
    };
-   const replace=async()=>{
+   const replace=async()=>{result.phase='replace';
     if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; rewriting the locked vendor source is not an authorized source change'};
     await bottom(page);const before=await stat(source.file),trace=await waitReset(page,async()=>{
      const bytes=await readFile(source.file),at=bytes.indexOf(Buffer.from('REVISION_A'));assert(at>=0);Buffer.from('REVISION_B').copy(bytes,at);await writeFile(source.file,bytes);await bumpIndex(manifest,source);
     });assert.equal((await stat(source.file)).size,before.size);assert(trace.resets>=1);return{passed:true,sameEncodedLength:true,...trace};
    };
-   const truncate=async()=>{if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; directly truncating internal records would fabricate a reset'};await bottom(page);const old=(await stat(source.file)).size,trace=await waitReset(page,()=>rewriteSmall(manifest,source));assert((await stat(source.file)).size<old);return{passed:true,shorter:true,...trace};};
-   const switchAwayAndBack=async()=>{
+   const truncate=async()=>{result.phase='truncate';if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; directly truncating internal records would fabricate a reset'};await bottom(page);const old=(await stat(source.file)).size,trace=await waitReset(page,()=>rewriteSmall(manifest,source));assert((await stat(source.file)).size<old);return{passed:true,shorter:true,...trace};};
+   const switchAwayAndBack=async()=>{result.phase='switchAwayAndBack';
     const other=manifest.sources.find(item=>item.legacyId&&item.legacyId!==formal);assert(other,'prepare at least one alternate legacy tab');
     await openRow(page,other,other.legacyId);
     if(formal)await page.locator('[data-tab-open='+JSON.stringify(formal)+']:visible').click();else await open();
@@ -207,7 +221,19 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
    };
    await checkInstalledTurnRail(page,{out,build,name:source.provider+'-'+source.role,open,append,replace,truncate,switchAwayAndBack,journalOwned});
    result.status=journalOwned?'passed-with-exclusions':'passed';if(journalOwned)result.exclusions=['vendor replacement','vendor truncation'];
-  }catch(error){result.status='failed';result.reason=String(error.message??error);await page.screenshot({path:join(out,source.provider+'-'+source.role+'-failure.png')}).catch(()=>{});}
+  }catch(error){result.status='failed';result.reason=String(error.message??error);
+   result.failure={
+    kind:error?.name??'unknown',
+    at:String(error?.stack??'').split('\n').filter(line=>/^\s*at .*installed-gui[\\/]/.test(line)).slice(0,6),
+    state:await page.evaluate(()=>{
+     const count=selector=>[...document.querySelectorAll(selector)].filter(node=>node.getClientRects().length).length;
+     return {ready:document.readyState==='complete',sample:!!window.__khorPerformance,
+      sessions:count('[data-landing="sessions"][data-on=true]'),newButtons:count('[data-pane-new]'),saved:count('[data-row]'),
+      imports:count('[data-import-row]'),preview:count('[data-import-preview]'),alerts:count('[role=alert]'),
+      chats:count('[data-chat-column]'),viewport:count('[data-chat-scroll]'),ticks:count('[data-turn-index-entry]'),active:count('[data-turn-index-entry][aria-current=location]')};
+    }).catch(()=>null),
+   };
+   await page.screenshot({path:join(out,source.provider+'-'+source.role+'-failure.png')}).catch(()=>{});}
   results.push(result);await writeFile(join(out,'reading-matrix-results.json'),JSON.stringify({build,results},null,2));
  }
  return{build,results,passed:results.every(result=>result.status==='passed'||result.status==='passed-with-exclusions')};
