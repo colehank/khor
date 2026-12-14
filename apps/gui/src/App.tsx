@@ -1,3 +1,6 @@
+import {clearHistoryPageCache} from '@/lib/history-page-cache';
+import {readPerformance} from '@/lib/read-performance';
+import {NavigationFeedback} from '@/lib/navigation-feedback';
 import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AppSidebar} from '@/components/AppSidebar';
@@ -326,6 +329,7 @@ export default function App() {
    * fetched is drawn.
    */
   const lock = useLock();
+  useEffect(()=>{if(lock.locked)clearHistoryPageCache()},[lock.locked]);
   useAgentDiscovery(!lock.locked&&windowFocused);
   // The two seats of the left block (docs/SHELL.md 第十三轮): where a
   // landing's head and its list column go. Made here, above every early
@@ -1253,7 +1257,10 @@ export default function App() {
   useEffect(() => {
     if (morePage === null && !switchingTabs) seatScreen.current[landing] = screen;
   }, [landing, screen, morePage, switchingTabs]);
+  const [navigationFeedback]=useState(()=>new NavigationFeedback());
   const goLanding = (key: Landing) => requestNavigation(() => {
+    readPerformance('navigation.approved');
+    navigationFeedback.confirm(morePage===null?landing:null,key);
     // The seat that is showing, pressed again: its root, then its top.
     if (narrow && morePage === null && key === landing) {
       setSwitchingTabs(false);
@@ -1266,9 +1273,8 @@ export default function App() {
       }
       return;
     }
-    // **A transition** (V08): the new landing is rendered in slices, so
-    // the chosen piece's slide, started on the press (`lib/travel`), is
-    // drawn while the page is being built instead of after it.
+    // The confirmed selection has already reached the lightweight control.
+    // Keep the heavier destination render in its own transition.
     startTransition(() => {
       // A 「…」 page is open over this landing, so choosing a landing
       // closes it — the one press that always answers 「带我回去」.
@@ -1328,6 +1334,7 @@ export default function App() {
       portalMenu={!folded&&!dial}
       seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
       more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       // Tinted on every page reached through it, 我的 khor too (F3.6; W23),
       // and while the open landing is one of the folded ones.
@@ -1350,6 +1357,7 @@ export default function App() {
     <FloatNav
       seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
       more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
       onGo={(key) => goLanding(key as Landing)}

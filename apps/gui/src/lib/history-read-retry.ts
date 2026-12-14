@@ -1,8 +1,9 @@
 /** Only idempotent reads use this policy. Cancellation and source/auth failures
  * are terminal; a short transport/storage interruption gets one fresh lease. */
 export function retryableHistoryRead(error:unknown):boolean {
-  const value=error as {name?:string;message?:string;cause?:unknown}|null;
-  if(value?.name==='AbortError')return false;
+  const value=error as {name?:string;message?:string;cause?:{name?:string};status?:number}|null;
+  if(value?.name==='AbortError'||value?.status===401||value?.status===403)return false;
+  if(value?.status===429||value?.status===503||value?.cause?.name==='TimeoutError'||value?.cause?.name==='TypeError')return true;
   if(value?.name==='TimeoutError'||value?.name==='BackendUnavailable')return true;
   return /document transfer state busy|temporar(?:y|ily)|timed? out|timeout|network error|failed to fetch|connection reset/i.test(value?.message??'');
 }

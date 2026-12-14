@@ -1,0 +1,57 @@
+/** Explicitly enabled, bounded measurements. Never accepts content, source
+ * identifiers, paths, commands, tokens or error messages. Times are ms. */
+type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'longtask';
+type Facts={duration?:number;count?:number;bytes?:number;width?:number;height?:number;x?:number;result?:'ready'|'failed'|'cancelled';cached?:boolean};
+type Sample=Facts&{request:number;stage:Stage;at:number};
+const LIMIT=4096;
+let enabled=false,serial=0,samples:Sample[]=[],cleanup:(()=>void)|undefined;
+export const readPerformanceRequest=()=>enabled?++serial:0;
+export function readPerformance(stage:Stage,facts:Facts={},request=readPerformanceRequest()){
+ if(!enabled)return;
+ samples.push({request,stage,at:performance.now(),...facts});
+ if(samples.length>LIMIT)samples.splice(0,samples.length-LIMIT);
+}
+export function measureRead(stage:Stage,facts:Facts={}){
+ if(!enabled)return(_result?:Facts['result'])=>{};
+ const start=performance.now(),request=readPerformanceRequest();
+ return(result:Facts['result']='ready')=>readPerformance(stage,{...facts,result,duration:performance.now()-start},request);
+}
+export function installReadPerformance(){
+ const snapshot=()=>({schema:1,timeOrigin:performance.timeOrigin,units:'ms',enabled,limit:LIMIT,samples:samples.slice()});
+ const stop=()=>{enabled=false;cleanup?.();cleanup=undefined;return snapshot()};
+ const start=()=>{
+  stop();samples=[];serial=0;enabled=true;
+  let frame=0,previous=0,identity=0;
+  const known=new Map<Element,number>();
+  const controls='[data-segmented],[data-float-nav],[data-landing-strip],[data-chat-turn-index],[data-turn-index-empty]';
+  const paint=(now:number)=>{if(previous)readPerformance('frame',{duration:now-previous});previous=now;frame=requestAnimationFrame(paint)};
+  frame=requestAnimationFrame(paint);
+  const down=(event:Event)=>{if((event.target as Element|null)?.closest?.(controls))readPerformance('input.down')};
+  const up=(event:Event)=>{if((event.target as Element|null)?.closest?.(controls))readPerformance('input.up')};
+  const key=(event:KeyboardEvent)=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','Enter',' '].includes(event.key)&&(event.target as Element|null)?.closest?.(controls))readPerformance('input.key')};
+  document.addEventListener('pointerdown',down,true);document.addEventListener('pointerup',up,true);document.addEventListener('keydown',key,true);
+  const resize=new ResizeObserver(entries=>{for(const entry of entries)readPerformance('control.resize',{width:entry.contentRect.width,height:entry.contentRect.height},known.get(entry.target))});
+  // The SDK writes its lens transform inline. Observe numeric writes rather
+  // than reading computed style/bounds in each animation frame.
+  const lens=new MutationObserver(records=>{
+   for(const target of new Set(records.map(record=>record.target as HTMLElement))){
+    const x=/translate(?:3d|X)?\((-?[\d.]+)px/.exec(target.style.transform);
+    if(x)readPerformance('lens.position',{x:Number(x[1])},known.get(target.closest(controls)!));
+   }
+  });
+  const scan=()=>{
+   const current=new Set(document.querySelectorAll(controls));
+   for(const element of current)if(!known.has(element)){const id=++identity;known.set(element,id);resize.observe(element);readPerformance('control.mount',{},id);}
+   for(const [element,id]of known)if(!current.has(element)){resize.unobserve(element);known.delete(element);readPerformance('control.unmount',{},id);}
+   lens.disconnect();for(const element of current)for(const node of element.querySelectorAll('.lg-tab-lens,.lg-segmented-thumb'))lens.observe(node,{attributes:true,attributeFilter:['style']});
+  };
+  scan();let scheduled=false;
+  const changes=new MutationObserver(()=>{if(scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;if(enabled)scan()})});changes.observe(document.body,{childList:true,subtree:true});
+  let tasks:PerformanceObserver|undefined;
+  try{tasks=new PerformanceObserver(list=>{for(const task of list.getEntries())readPerformance('longtask',{duration:task.duration})});tasks.observe({entryTypes:['longtask']});}catch{/* WKWebView may not expose longtask. Frame gaps remain measured. */}
+  cleanup=()=>{cancelAnimationFrame(frame);resize.disconnect();lens.disconnect();changes.disconnect();tasks?.disconnect();document.removeEventListener('pointerdown',down,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('keydown',key,true)};
+  return snapshot();
+ };
+ window.__khorPerformance={start,stop,snapshot};
+}
+declare global {interface Window {__khorPerformance?:{start:()=>unknown;stop:()=>unknown;snapshot:()=>unknown}}}

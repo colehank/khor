@@ -1,0 +1,18 @@
+import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import assert from 'node:assert/strict';
+const js=stripTypeScriptTypes(readFileSync('src/lib/read-performance.ts','utf8'),{mode:'strip'});
+const {readPerformance,installReadPerformance}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+globalThis.window={};let listeners=0;
+globalThis.document={body:{},querySelectorAll:()=>[],addEventListener(){listeners++},removeEventListener(){listeners--}};
+globalThis.requestAnimationFrame=()=>1;globalThis.cancelAnimationFrame=()=>{};
+globalThis.ResizeObserver=class{observe(){}disconnect(){}};
+globalThis.MutationObserver=class{observe(){}disconnect(){}};
+globalThis.PerformanceObserver=class{constructor(){throw Error('unsupported')}};
+installReadPerformance();readPerformance('page.merge',{bytes:100});assert.equal(window.__khorPerformance.snapshot().samples.length,0);assert.equal(listeners,0,'disabled diagnostics have no listeners or render loop');
+window.__khorPerformance.start();assert.equal(listeners,3);
+for(let i=0;i<5000;i++)readPerformance('cache.hit',{bytes:100});
+const result=window.__khorPerformance.stop();assert.equal(listeners,0);assert.equal(result.samples.length,4096);assert.equal(result.units,'ms');
+for(const sample of result.samples)assert.deepEqual(Object.keys(sample).sort(),['at','bytes','request','stage']);
+readPerformance('page.merge');assert.equal(window.__khorPerformance.snapshot().samples.length,4096);
+console.log('PASS performance trace: explicit activation, bounded numeric facts, no disabled listeners and full cleanup');
