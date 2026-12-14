@@ -357,3 +357,99 @@ fn activity_lookup_is_an_additive_named_window_option_with_legacy_fallback() {
     let reply = Reply::Window { source, read };
     reply.validate_for(&action).unwrap();
 }
+
+#[test]
+fn activity_summaries_preserve_optional_fields_across_peer_and_resident_frames() {
+    use crate::{
+        ipc, proto,
+        session_content::turn_directory::activity::{
+            ActivityQuery, ActivityRead, ActivityState, ToolGroup, ToolPosition, ToolPresentation,
+            ToolPreview, ToolSummary,
+        },
+    };
+    let binding = binding(ObservationNamespace::Acp);
+    let source = binding.source_id();
+    let mut file = tempfile::tempfile().unwrap();
+    writeln!(file, "{}", "x".repeat(128)).unwrap();
+    let snapshot = transcript_page::FileVersion::of(&file)
+        .unwrap()
+        .end_cursor(&source);
+    let mut read = ActivityRead::state(ActivityState::Ready);
+    // Every combination of missing fields before a required field. Include
+    // distinct call and preview labels so shifting a slot cannot pass unnoticed.
+    for mask in 0..128_u64 {
+        let position = ToolPosition {
+            start: mask,
+            end: mask + 1,
+            item: 0,
+        };
+        let flag = |bit: u64| mask & bit != 0;
+        let presentation = ToolPresentation {
+            name: flag(1).then(|| "read_file".into()),
+            locations: flag(2).then(|| vec!["src/main.rs".into()]),
+            location_lines: flag(4).then(|| [("src/main.rs".into(), 17)].into()),
+            action: "read".into(),
+            subject: Some("source".into()),
+        };
+        let group = ToolGroup {
+            media_count: usize::from(flag(8)),
+            media_revision: flag(8).then(|| position.clone()),
+            latest: Some(ToolPreview {
+                presentation: flag(16).then(|| presentation.clone()),
+                id: format!("latest-{mask}"),
+                title: "Read source".into(),
+                kind: "read".into(),
+                status: "completed".into(),
+            }),
+            position: position.clone(),
+            count: 128,
+            closed: true,
+        };
+        read.calls.push(ToolSummary {
+            media_count: usize::from(flag(32)),
+            media_revision: flag(32).then(|| position.clone()),
+            presentation: flag(64).then_some(presentation),
+            position: position.clone(),
+            id: format!("call-{mask}"),
+            title: "Inspect".into(),
+            kind: "read".into(),
+            status: "completed".into(),
+            detail: true,
+            group: group.clone(),
+            span: group,
+            selected: position,
+        });
+    }
+    let action = Action::Window {
+        binding,
+        request: "a".repeat(32),
+        cursor: Some(snapshot.clone()),
+        newer: false,
+        messages: false,
+        directory: false,
+        activity: Some(ActivityQuery::Locate {
+            positions: read.calls.iter().map(|c| c.selected.clone()).collect(),
+        }),
+    };
+    action.validate().unwrap();
+    let reply = Reply::Activities {
+        source,
+        snapshot,
+        read,
+    };
+    let expected = serde_json::to_value(&reply).unwrap();
+    let frame = proto::encode_response(&proto::Response::ContentRead { reply }).unwrap();
+    let proto::Response::ContentRead { reply } = proto::answer(&frame).unwrap() else {
+        panic!()
+    };
+    reply.validate_for(&action).unwrap();
+    assert_eq!(serde_json::to_value(&reply).unwrap(), expected);
+    let local = ipc::Reply::ContentRead { reply };
+    let frame = encode(&local).unwrap();
+    ipc::validate_reply(&local, frame.len()).unwrap();
+    let ipc::Reply::ContentRead { reply } = decode(&frame).unwrap() else {
+        panic!()
+    };
+    reply.validate_for(&action).unwrap();
+    assert_eq!(serde_json::to_value(reply).unwrap(), expected);
+}
