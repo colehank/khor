@@ -49,8 +49,8 @@ const originals={window:globalThis.window,setInterval:globalThis.setInterval,cle
 const turns=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 let timerId=0;
 function mount(overrides={}){
-  const timers=new Map(),sessions=[],devices=[],faces=[],announced=[],syncs=[];
-  globalThis.window={setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
+  const timers=new Map(),events=new Map(),dispatched=[],sessions=[],devices=[],faces=[],announced=[],syncs=[];
+  globalThis.window={addEventListener(name,fn){let handlers=events.get(name);if(!handlers){handlers=new Set();events.set(name,handlers)}handlers.add(fn)},removeEventListener(name,fn){events.get(name)?.delete(fn);if(events.get(name)?.size===0)events.delete(name)},dispatchEvent(event){dispatched.push(event.type);for(const fn of [...events.get(event.type)??[]])fn(event);return true},setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
   globalThis.setInterval=window.setInterval;globalThis.clearInterval=window.clearInterval;globalThis.setTimeout=window.setTimeout;globalThis.clearTimeout=window.clearTimeout;
   transport.fetchSessions=(order,signal)=>{const d=deferred();sessions.push({...d,order,signal});return d.promise;};
   transport.fetchDevices=()=>{const d=deferred();devices.push(d);return d.promise;};
@@ -62,7 +62,7 @@ function mount(overrides={}){
     async flush(){await turns();if(!h.closed)h.render();},
     beat(ms){for(const t of [...timers.values()])if(t.interval&&t.ms===ms)t.fn();},
   };
-  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs});
+  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs,events,dispatched});
 }
 const results=[];
 const reported=[];const reportError=console.error;console.error=(...args)=>reported.push(args);
@@ -173,6 +173,15 @@ try {
     oldDevices.resolve([{id:'old-machine-late'}]);await f.flush();assert.deepEqual(f.value.devices,[]);
     f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'new-person'}]);f.devices.at(-1).resolve([{id:'new-machine'}]);await f.flush();
     assert.equal(f.value.rawRows[0].id,'new-person');assert.equal(f.value.devices[0].id,'new-machine');assert.equal(f.value.sessionReadError,null);
+  });
+  await check('history authority event clears old rows and refreshes only after new commit',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old'}]);f.devices[0].resolve([]);await f.flush();
+    window.dispatchEvent(new Event('khor:read-authority-changed'));window.dispatchEvent(new Event('khor:read-authority-changed'));await f.flush();await f.flush();
+    assert.deepEqual(f.value.rawRows,[]);assert.equal(f.sessions.length,2);assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,0);
+    f.sessions.at(-1).resolve([{id:'new',content_locator:'new-locator'}]);f.devices.at(-1).resolve([]);await turns();
+    assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,0,'fetch resolution alone is not the new row commit');
+    f.render();assert.equal(f.value.rawRows[0].id,'new');assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,1);
+    f.close();assert.equal(f.events.size,0);
   });
   await check('device refresh cannot replace a newer device poll',async own=>{
     const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();

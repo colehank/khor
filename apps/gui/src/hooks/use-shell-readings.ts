@@ -85,6 +85,30 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   }, [arrangeBy, locked, readingEpoch]);
   const pollSessions = useMemo(pollQueue, [arrangeBy]);
   const pollDevices = useMemo(pollQueue, []);
+  const authorityPending = useRef(false);
+  const invalidateAuthority = useCallback(() => {
+    if (authorityPending.current) return false;
+    authorityPending.current = true;
+    lifetime.current++; deviceLifetime.current++;
+    sessionKnown.current = false; sessionFailures.current = 0;
+    setRows([]); setDevices([]); setRowsRead(false); setDevicesRead(false); setSessionReadError(null);
+    delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
+    setReadingEpoch(value => value + 1);
+    return true;
+  }, []);
+  useEffect(() => {
+    const changed = () => { invalidateAuthority(); };
+    window.addEventListener('khor:read-authority-changed', changed);
+    return () => window.removeEventListener('khor:read-authority-changed', changed);
+  }, [invalidateAuthority]);
+  useEffect(() => {
+    // This is after React committed the new shell rows. History owners may
+    // now resolve using the new row's locator, never a prior binding.
+    if (authorityPending.current && rowsRead && sessionReadError === null) {
+      authorityPending.current = false;
+      window.dispatchEvent(new Event('khor:read-authority-refreshed'));
+    }
+  }, [rawRows, rowsRead, sessionReadError]);
   // **Telling the resident a face is on screen** (round NET-6): its pump
   // syncs every 5 s while one is and every 30 s while none is, and a face
   // arriving gets a round at once — so a person coming back never reads
@@ -179,13 +203,8 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
             console.error("khor: session list read failed", error);
             lastFailure.current = key;
           }
-          if (failure.kind === 'identity' || failure.kind === 'permission') {
-            setRows([]); setDevices([]); setRowsRead(false); setDevicesRead(false);
-            sessionKnown.current = false;
-            if (firstFailure) {
-              lifetime.current++; deviceLifetime.current++;
-              setReadingEpoch(value => value + 1);
-            }
+          if ((failure.kind === 'identity' || failure.kind === 'permission') && invalidateAuthority()) {
+            window.dispatchEvent(new Event('khor:read-authority-changed'));
           }
           const w = window as unknown as { __sessionReadError?: string };
           w.__sessionReadError = failure.message;
@@ -214,7 +233,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     // so coming back is a fresh answer immediately rather than after a
     // wait — no extra wiring, and nothing to remember to clear.
     //
-  }, [arrangeBy, hidden, woken, locked, readingEpoch, pollSessions]);
+  }, [arrangeBy, hidden, woken, locked, readingEpoch, pollSessions, invalidateAuthority]);
 
   // **The machines, at the pace of whichever screen is up.** The vitals
   // in a row move every few seconds and the machines landing draws them;
