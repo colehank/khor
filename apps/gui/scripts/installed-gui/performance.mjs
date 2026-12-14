@@ -80,8 +80,8 @@ async function railBaseline(page){
  await delay(1500);
  await page.evaluate(()=>{
   const rail=document.querySelector('[data-chat-turn-index]'),viewport=document.querySelector('[data-chat-scroll]');
-  const bounds=viewport.getBoundingClientRect(),row=[...viewport.querySelectorAll('[data-history-key]')].find(node=>{const r=node.getBoundingClientRect();return r.top>=bounds.top+30&&r.bottom<bounds.bottom-30});
-  if(!row)throw Error('fixture needs a fully visible measured body row');
+  const bounds=viewport.getBoundingClientRect(),row=[...viewport.querySelectorAll('[data-history-key]')].find(node=>{const r=node.getBoundingClientRect();return r.top<bounds.bottom-30&&r.bottom>bounds.top+30});
+  if(!row)throw Error('fixture needs a visible measured body row');
   const target={key:row.dataset.historyKey,top:row.getBoundingClientRect().top,rail,current:rail.querySelector('[aria-current=location]')?.dataset.turnIndexEntry,changes:0};
   const ticks=node=>node.nodeType===1&&(node.matches?.('[data-turn-index-entry]')||node.querySelector?.('[data-turn-index-entry]'));
   const observer=new MutationObserver(records=>{for(const record of records)if([...record.addedNodes,...record.removedNodes].some(ticks))target.changes++;});
@@ -99,7 +99,7 @@ async function stableRail(page){
 /** An unchanged source is read through the installed App for two minutes at
  * tail and middle. Case.open must use real row/preview UI; source mutation
  * hooks may touch only the caller's disposable vendor store. */
-export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=120_000,append,replace,truncate,switchAwayAndBack}){
+export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=120_000,append,replace,truncate,switchAwayAndBack,journalOwned=false}){
  await native(page,build);assert(idleMs>=120_000,'release acceptance requires two minutes per reading position');
  assert(open&&append&&replace&&truncate&&switchAwayAndBack,'provide every original-source mutation and tab roundtrip hook');
  await open(page);
@@ -144,7 +144,7 @@ export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=12
  // verify exactly-once append/no middle jump and real reset for replacement
  // and truncation; this generic runner cannot infer vendor record semantics.
  const changed={append:await append(page),replace:await replace(page),truncate:await truncate(page)};
- for(const [kind,result]of Object.entries(changed))assert.equal(result?.passed,true,kind+' original-source acceptance is missing or failed');
- await writeFile(join(out,safe(name)+'-result.json'),JSON.stringify({build,evidence,changed},null,2));
+ for(const [kind,result]of Object.entries(changed))assert(result?.passed===true||(journalOwned&&kind!=='append'&&result?.status==='not-applicable'&&result.reason),kind+' original-source acceptance is missing or failed');
+ await writeFile(join(out,safe(name)+'-result.json'),JSON.stringify({build,evidence,changed,journalOwned},null,2));
  return{evidence,changed};
 }

@@ -31,3 +31,27 @@ S4每个case在末尾/中段各静置2分钟。中段通过正式全历史滚动
 Windows安装矩阵：DSH、Codex、Claude Code、独立ACP × 旧只读导入、临时预览、可写三种表面。不能保存只读的新接口应用rc.43隔离升级数据做旧记录场景。各case记录源数据来源、传输（Tauri直调/HTTP桥/跨设备）、候选SHA与安装包散列、原生窗口尺寸/刷新率。iPhone真机待TestFlight，不以该模块的桌面结果替代。
 
 前置：生产 window.__khorPerformance（f08cd5417+9cf073327），保存的匿名数值trace也可用 node scripts/report-read-performance.mjs TRACE.json 复查。4096环由runner每≤10次点击或5秒分批收取，产品内存预算保持不变。
+
+`reading-matrix.mjs` 提供可重复的两步入口（路径均为绝对路径）：
+
+```js
+import {prepareInstalledReading,checkInstalledReadingMatrix} from './installed-gui/reading-matrix.mjs';
+const {env,manifest}=await prepareInstalledReading({
+  isolation:{root:emptyRoot,home:isolatedHome,store:isolatedStore,workspace:isolatedWorkspace},
+  cli:candidateCli,legacyCli:rc43Cli,legacyBridge:rc43Bridge,
+  node:absoluteNode,python:absolutePython,out:evidence,
+});
+// 此时旧bridge已关闭。原生runner以env启动安装的候选，并连接其真实WebView。
+const result=await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out:evidence,build});
+if(!result.passed)throw Error('reading matrix has failed or blocked cells');
+```
+
+prepare 要求新建的空 root，home/store/workspace 均在其内，不覆盖已有fixture。先准备12条纯合成来源（四家×legacy/preview/write），默认每条256轮、正文约18 MiB，超两倍共享页缓存预算；DSH为标准zstd原始块多帧，压缩比不代表真实上游压缩性能。独立ACP有真实stdio读协议、持久原始记录和cursor代际，不执行会话。Codex为持真实flock/LockFileEx的自建App Server，虚构账户且无凭据/网络模型；仅该矩阵显式允许受控聊天响应。CLI注册自建ACP，rc43 bridge通过旧Observe接口准备四条历史只读记录；没有直接种Khor内部数据。旧版/当前使用同一固定 `KHOR_NAME=rc44-reading-isolated` 和同一隔离store，不能为升级分配新machine名。不同物理fixture host使用独立root/name。
+
+完整UI矩阵需要同时传rc43 CLI与bridge；准备后manifest记录隔离home ID，check先比对实际App身份，身份不匹配即拒绝刷新/接管。不得把env合并进日常应用环境，也不得对日常实例调用。Windows CLI/bridge必须是真正exe，node/python为绝对可执行路径；runner负责安装、启动和原生窗口尺寸。prepare不自动下载包、不触发CI。
+
+每格通过原生UI打开旧记录/临时预览/可写导入，使用真实tab往返。legacy/preview与拒绝接管的write格会修改各自独占的合成vendor文件：增量追加、等长替换、截断，检查正文尾部恰一次、阅读中段锚点与真实history.reset。非eligible格同时要求UI不可选、Apply有明确业务拒绝、catalog仍无existing_id且会话列表不变，网络失败不计拒绝通过。
+
+Codex成功接管后数据源是Khor Journal：追加经实际聊天UI → chat_say → 隔离native owner响应，再验Journal呈现；原生文件的替换/截断记 `not-applicable`，格状态为 `passed-with-exclusions`，不会改有活动写者的vendor或Khor内部存储来造reset。Claude与独立ACP目前缺可证明排他，按只读及拒绝接管验。DSH若候选实际证明可写但本fixture未实现安全运行，则该格失败，不能自动放行。
+
+每格输出Turn Rail末尾/中段匿名trace、稳定性与源变化结果，失败另存截图；总表 `reading-matrix-results.json` 保留passed/failed/blocked及排除项。12格约48分钟静置，加真实交互与准备时间；请为远程安装作业留足时间。轻量来源/协议检查：`node scripts/check-installed-reading-fixture.mjs`（macOS/Linux不启动Khor；Windows仅做参数契约，其余在真实exe准备阶段验），另运行 `node scripts/check-import-writable-fixture.mjs` 验原生锁冲突/释放。它们不能替代安装验收。

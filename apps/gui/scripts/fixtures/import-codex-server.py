@@ -14,6 +14,8 @@ if "--version" in sys.argv:
 if sys.argv[1:] != ["app-server"]:
     raise SystemExit("unexpected isolated Codex operation")
 held = []
+owned = set()
+turn_number = 0
 def take_writer(native):
     path = codex / "thread-writer-locks" / (native + ".lock")
     file = path.open("a+b")
@@ -81,7 +83,26 @@ for line in sys.stdin:
                 if time.monotonic() > deadline:
                     raise SystemExit("isolated load barrier timed out")
                 time.sleep(.02)
-        send(request, {"thread":{"id":native}, "model":"fixture", "approvalPolicy":"on-request",
+        owned.add(native)
+        original = next((codex / "sessions").rglob("*" + native + ".jsonl"))
+        send(request, {"thread":{"id":native, "cwd":params.get("cwd"), "path":str(original.resolve())}, "model":"fixture", "approvalPolicy":"on-request",
                        "sandbox":{"type":"workspaceWrite"}})
+    elif method == "turn/start" and os.environ.get("KHOR_FIXTURE_CHAT") == "1" and native in owned:
+        # Only the installed reading matrix opts in. The native-lock owner is
+        # the sole writer, while Khor journals real protocol notifications.
+        text = "".join(item.get("text", "") for item in params.get("input", []) if item.get("type") == "text")
+        turn_number += 1
+        turn = "isolated-turn-" + str(turn_number)
+        answer = "RC44 journal answer " + text
+        path = next((codex / "sessions").rglob("*" + native + ".jsonl"))
+        with path.open("a") as history:
+            for kind, body in [("user_message", text), ("agent_message", answer)]:
+                history.write(json.dumps({"type":"event_msg", "payload":{"type":kind, "message":body}}) + "\n")
+        send(request, {"turn":{"id":turn}})
+        def note(method, data):
+            print(json.dumps({"jsonrpc":"2.0", "method":method, "params":data}), flush=True)
+        note("turn/started", {"threadId":native, "turn":{"id":turn}})
+        note("item/agentMessage/delta", {"threadId":native, "turnId":turn, "itemId":turn + "-answer", "delta":answer})
+        note("turn/completed", {"threadId":native, "turn":{"id":turn, "status":"completed"}})
     else:
         send(request, error={"code":-32601,"message":"unexpected isolated operation: " + str(method)})
