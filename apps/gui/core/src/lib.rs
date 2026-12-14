@@ -1077,7 +1077,10 @@ pub fn restyle(
 /// the default — a typo'd preference would otherwise look like the
 /// setting silently not working.
 pub fn list_sessions(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
-    khor_node::read_trace::measure("gui_list_sessions", || list_session_rows(root, by))
+    let result =
+        khor_node::read_trace::measure("gui_list_sessions", || list_session_rows(root, by));
+    khor_node::read_trace::export("gui", false);
+    result
 }
 
 fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {

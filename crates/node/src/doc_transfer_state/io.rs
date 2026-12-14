@@ -1341,6 +1341,10 @@ mod tests {
     }
     #[test]
     fn read_trace_identifies_local_holder_timeout_and_recovery() {
+        let _trace_serial = crate::read_trace::TEST_TRACE_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _capture = crate::read_trace::test_trace();
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let fixture = Fixture::new();
         let mut owner = crate::read_trace::Span::new("fixture_sync_owner");
@@ -1348,6 +1352,7 @@ mod tests {
         let held = RootPermit::acquire(&fixture.0).unwrap();
         let root = fixture.0.clone();
         let (failed, waiter_id) = std::thread::spawn(move || {
+            let _capture = crate::read_trace::test_trace();
             let mut waiter = crate::read_trace::Span::new("fixture_list_waiter");
             let id = crate::read_trace::Span::current();
             let failed = RootPermit::acquire_with_wait(&root, Duration::from_millis(30))

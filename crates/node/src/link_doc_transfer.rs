@@ -82,7 +82,7 @@ pub(super) async fn on_worker<T: Send + 'static>(
     drop(waiting);
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        job(&context)
+        crate::read_trace::measure("document_sync_step", || job(&context))
     })
     .await
     .map_err(|e| format!("document transfer worker: {e}"))?
