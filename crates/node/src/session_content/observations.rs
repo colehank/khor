@@ -142,6 +142,11 @@ impl Observation {
             return Err("observation recovery does not hold its exact Journal reservation".into());
         }
         if self.adopt_on_open && self.import_spec.is_some() {
+            if Self::read(root, &self.id)?.is_some_and(|existing| {
+                existing.adopt_on_open && existing.import_spec == self.import_spec
+            }) {
+                return Ok(());
+            }
             let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
             return write_metadata(&Self::pending(root, &self.id), &bytes);
         }
