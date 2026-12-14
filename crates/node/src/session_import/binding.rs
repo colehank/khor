@@ -18,12 +18,18 @@ fn path(root: &Path, id: &SessionId) -> PathBuf {
 
 /// Keep both command arguments and configuration paths out of action receipts.
 pub(super) fn fingerprint(root: &Path, spec: &AgentSpec) -> Result<String, String> {
-    let key =
-        serde_json::to_vec(&(spec, exclusive::profile(root, spec))).map_err(|e| e.to_string())?;
+    let profile = exclusive::profile(root, spec);
+    let key = match &spec.origin {
+        Some(khor_sync::agents::Origin::Builtin { id }) => {
+            serde_json::to_vec(&("builtin", id, profile))
+        }
+        _ => serde_json::to_vec(&("command", spec, profile)),
+    }
+    .map_err(|e| e.to_string())?;
     Ok(blake3::hash(&key).to_hex().to_string())
 }
 
-pub(super) fn registration(
+pub(crate) fn registration(
     root: &Path,
     id: &SessionId,
     spec: &AgentSpec,

@@ -5787,7 +5787,7 @@ fn agents(rest: &[String]) -> Result<(), String> {
                 println!("{}", cli::agents_none());
             }
             for (name, spec) in listed {
-                println!("{name}\t{}", spec.typed());
+                println!("{name}\t{}", spec.display_launch());
             }
             for endpoint in native {
                 println!(

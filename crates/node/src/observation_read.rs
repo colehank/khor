@@ -113,6 +113,7 @@ impl Node {
             // that disk work outside the async request and transport workers.
             let root = self.root().to_path_buf();
             let id = native.to_owned();
+            let expected = row.cwd.clone();
             tokio::task::spawn_blocking(move || {
                 let source = NativeTranscript::resolve(
                     &root,
@@ -122,6 +123,13 @@ impl Node {
                 )
                 .map_err(|reason| format!("Native session history is unavailable: {reason:?}"))?
                 .ok_or("The agent listed this session but its native history is unavailable")?;
+                if expected.is_absolute()
+                    && source
+                        .recorded_cwd(&root)
+                        .is_some_and(|cwd| !crate::session_import::same_directory(&expected, &cwd))
+                {
+                    return Err("Session preview is unavailable: identity_conflict".into());
+                }
                 source.open().map(|_| ()).map_err(|error| error.to_string())
             })
             .await
@@ -136,6 +144,7 @@ impl Node {
                 Some(row.cwd.display().to_string()),
                 None,
             );
+            crate::session_import::binding::registration(self.root(), &record.id, &spec)?;
             // Native and ACP observations share the ordinary bound reader.
             // This route never launches, loads, resumes or stops the agent.
             return self.observation_reply(record, publish);
@@ -150,7 +159,15 @@ impl Node {
             Some(row.cwd.display().to_string()),
             None,
         );
+        crate::session_import::binding::registration(self.root(), &record.id, &spec)?;
         if let Some(previous) = Observation::read(self.root(), &record.id)? {
+            if previous
+                .import_spec
+                .as_ref()
+                .is_some_and(|old| old != &spec)
+            {
+                return Err("Session preview is unavailable: identity_conflict".into());
+            }
             if publish
                 && (previous.adopt_on_open
                     || self.live.published_observation(&record.id)?.is_some())

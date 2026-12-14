@@ -156,11 +156,15 @@ pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
         _ => return None,
     };
     let canonical = path.canonicalize().unwrap_or(path);
-    Some(
-        blake3::hash(canonical.as_os_str().as_encoded_bytes())
-            .to_hex()
-            .to_string(),
-    )
+    let mut hash = blake3::Hasher::new();
+    hash.update(canonical.as_os_str().as_encoded_bytes());
+    #[cfg(unix)]
+    if let Ok(metadata) = canonical.metadata() {
+        use std::os::unix::fs::MetadataExt;
+        hash.update(&metadata.dev().to_le_bytes());
+        hash.update(&metadata.ino().to_le_bytes());
+    }
+    Some(hash.finalize().to_hex().to_string())
 }
 
 pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {

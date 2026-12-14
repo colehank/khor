@@ -13,6 +13,7 @@ pub(crate) mod exclusive;
 mod external_owner;
 pub(crate) use discovery::history_command;
 mod stored;
+pub(crate) use stored::same_directory;
 
 type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
@@ -954,6 +955,7 @@ mod tests {
         )
         .unwrap();
         let mut row = record();
+        row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
             profile: None,

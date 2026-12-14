@@ -120,6 +120,43 @@ impl Spec {
         serde_json::to_string(&launch).unwrap_or_default()
     }
 
+    /// Safe in inventory, diagnostics and across a GUI bridge. Only print
+    /// argument strings that come from our published table. A user's argv
+    /// may contain credentials even if the command name is familiar.
+    pub fn display_launch(&self) -> String {
+        match &self.origin {
+            Some(Origin::Builtin { id }) => {
+                if let Some((_, shim)) = registry::shim(id) {
+                    return format!("khor {shim} ({})", registry::ADAPTER_VERSION);
+                }
+                if let Some(argv) = registry::builtin(id).and_then(|item| item.argv) {
+                    return argv.join(" ");
+                }
+            }
+            Some(Origin::Registry { id, .. }) => {
+                if let Some(argv) = registry::Known::find(id).and_then(|item| item.argv)
+                    && argv.first() == Some(&self.command.as_str())
+                    && argv[1..]
+                        .iter()
+                        .copied()
+                        .eq(self.args.iter().map(String::as_str))
+                {
+                    return argv.join(" ");
+                }
+            }
+            _ => (),
+        }
+        let name = std::path::Path::new(&self.command)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("…");
+        match self.args.as_slice() {
+            [] => name.into(),
+            [flag] if flag == "--acp" => format!("{name} --acp"),
+            _ => format!("{name} …"),
+        }
+    }
+
     /// What a person reads back: the command as they would type it.
     /// For display only — never re-parsed, since [`Spec::launch`] is
     /// what starts anything.
@@ -386,6 +423,29 @@ mod tests {
         };
         let stored: Spec = serde_json::from_str(&json).unwrap();
         assert_eq!(stored, tagged);
+    }
+
+    #[test]
+    fn agent_inventory_uses_the_effective_builtin_and_never_prints_private_arguments() {
+        let builtin = registry::builtin("codex-acp").unwrap().spec().unwrap();
+        let external = registry::Known::find("codex-acp").unwrap().spec().unwrap();
+        assert!(matches!(external.origin, Some(Origin::Registry { .. })));
+        assert!(external.display_launch().contains("npx"));
+        assert!(builtin.display_launch().contains("_codexagent"));
+        assert!(!builtin.display_launch().contains("npx"));
+        let mut custom = spec("private-agent", &["--auth", "synthetic-private-argument"]);
+        for origin in [
+            None,
+            Some(Origin::Custom),
+            Some(Origin::Registry {
+                id: "gemini".into(),
+                revision: "old".into(),
+            }),
+        ] {
+            custom.origin = origin;
+            assert_eq!(custom.display_launch(), "private-agent …");
+            assert!(custom.launch().contains("synthetic-private-argument"));
+        }
     }
 
     /// **The stored form is the launch form.** If these two ever came

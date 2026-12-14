@@ -41,7 +41,7 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<SessionCatalog, Strin
 }
 /// Compare the recorded directory independently of native identity. Equal
 /// absolute spellings may still supply a title after the directory was removed.
-pub(super) fn same_directory(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
     a.is_absolute()
         && b.is_absolute()
         && (a == b
