@@ -91,7 +91,7 @@ export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,
       await captureSpecials(page,{out,name:caseName+'-'+group,step,work:()=>exerciseSpecialInputs(page,{selector,indices,application,kind})});
       if(application)await step(20,()=>closeApplicationControl(page,kind));
      }
-     result.comparison=await step(21,()=>{const comparison=compareGlisseSurfaces(result.groups);assert(comparison.passedNumeric,'one or more same-target motion groups missed the numeric target');return comparison});result.status='passed-automated';
+     await step(21,()=>{result.comparison=compareGlisseSurfaces(result.groups);assert(result.comparison.passedNumeric,'one or more same-target motion groups missed the numeric target')});result.status='passed-automated';
     }catch(error){firstError??=error;result.status='failed';result.error={...errorFacts(error),stage:progress.failure(error)};if(progress.aborted)throw error;await page.screenshot({path:join(out,caseName+'-failure.png'),timeout:5000}).catch(()=>{});}
     finally{if(fixtureServer)try{await step(22,()=>fixtureServer.close());}catch(error){firstError??=error;result.status='failed';(result.cleanupFailures??=[]).push(errorFacts(error));}fixtureServer=null;}
     await writeFile(join(out,'glisse-three-groups.json'),JSON.stringify({build,results,guards,videoRequired:true},null,2));

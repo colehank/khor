@@ -45,7 +45,7 @@ function toolRecords(index){
 }
 function turn(source,workspace,index,size,mark){
  const question=mark??('RC44 '+source.provider+' '+(source.shape??source.role)+' prompt '+index+' REVISION_A');
- const phrase=source.shape?'RC44 '+source.shape+' paragraph '+index+'. ':'RC44 synthetic paragraph. ';
+ const phrase=source.shape?'RC44 '+source.shape+' paragraph '+index+'. ':'RC44 '+source.provider+' '+source.role+' paragraph '+index+'. ';
  const answer=mark?'RC44 answer '+mark:phrase.repeat(Math.ceil(size/phrase.length)).slice(0,size);
  if(source.provider==='codex')return[{type:'event_msg',payload:{type:'user_message',message:question}},...(source.shape==='tools'?toolRecords(index):[]),{type:'event_msg',payload:{type:'agent_message',message:answer,phase:'final_answer'}}];
  if(source.provider==='claude')return[{type:'user',sessionId:source.id,cwd:workspace,uuid:source.id+'-u-'+index,message:{role:'user',content:question}},{type:'assistant',uuid:source.id+'-a-'+index,message:{id:source.id+'-'+index,role:'assistant',content:[{type:'text',text:answer}]}}];
@@ -164,8 +164,8 @@ async function waitReset(page,mutate){
  const trace=await page.evaluate(()=>window.__khorPerformance.stop());return{resets:trace.samples.filter(sample=>sample.stage==='history.reset').length};
 }
 async function bumpIndex(manifest,source){if(source.provider!=='acp')return;const index=JSON.parse(await readFile(manifest.index,'utf8'));index.find(row=>row.id===source.id).generation++;await writeFile(manifest.index,JSON.stringify(index));}
-async function rewriteSmall(manifest,source){
- const parts=[encoded(source.provider,prefix(source,manifest.isolation.workspace))];for(let i=0;i<8;i++)parts.push(encoded(source.provider,turn(source,manifest.isolation.workspace,i,512)));
+async function rewriteSmall(manifest,source,tailMarker){
+ const parts=[encoded(source.provider,prefix(source,manifest.isolation.workspace))];for(let i=0;i<8;i++)parts.push(encoded(source.provider,turn(source,manifest.isolation.workspace,i,512,i===7?tailMarker:undefined)));
  await writeFile(source.file,Buffer.concat(parts));await bumpIndex(manifest,source);
 }
 
@@ -206,9 +206,15 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     }
    }
    const journalOwned=source.role==='write'&&!!formal;
+   let appended;
    const open=async()=>{
     result.phase='open';
     await openRow(page,source,formal);
+    // A previous tab or a still-empty historical placeholder is not this
+    // source's initial reading position. Confirm its actual last answer.
+    await page.locator('[data-chat-scroll]:visible').getByText(
+     'RC44 '+source.provider+' '+source.role+' paragraph '+(source.turns-1)+'.',{exact:false}
+    ).first().waitFor();
     result.phase='stability';
    };
    const append=async()=>{result.phase='append';
@@ -221,7 +227,7 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     const view=page.locator('[data-chat-scroll]:visible');
     const anchor=await view.evaluate(readingAnchor);
     assert(anchor,'missing middle source row');
-    const marker='RC44_APPEND_'+randomUUID();await appendFile(source.file,encoded(source.provider,turn(source,isolation.workspace,source.turns+1,256,marker)));
+    const marker='RC44_APPEND_A_'+randomUUID();appended=marker;await appendFile(source.file,encoded(source.provider,turn(source,isolation.workspace,source.turns+1,256,marker)));
     await delay(5000);
     const after=await view.evaluate(readingAnchor,anchor.entry);
     const delta=after?after.top-anchor.top:null;
@@ -229,17 +235,40 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     await bottom(page);const text=page.locator('[data-chat-column]:visible').getByText(marker,{exact:true});await text.waitFor({timeout:20_000});assert.equal(await text.count(),1);await delay(3000);assert.equal(await text.count(),1);
     return{passed:true,middleAnchorDelta:delta,visibleCopies:1};
    };
+   // Generic ACP publishes replacement generations as new immutable bindings.
+   // An old cursor never receives page.reset. Require the actual new answer
+   // without reopening the tab, invoking follow or manually refreshing.
+   const replay=async(shorter)=>{
+    const next=shorter?'RC44_TRUNCATED_'+randomUUID():appended.replace('_A_','_B_');
+    const answer=marker=>'RC44 answer '+marker;
+    const view=page.locator('[data-chat-column]:visible');
+    const old=view.getByText(answer(appended),{exact:true}),fresh=view.getByText(answer(next),{exact:true});
+    await bottom(page);await old.waitFor();assert.equal(await old.count(),1);assert.equal(await fresh.count(),0);
+    const bytes=await readFile(source.file);
+    if(shorter)await rewriteSmall(manifest,source,next);
+    else{
+     const at=bytes.lastIndexOf(Buffer.from(answer(appended)));assert(at>=0);
+     assert.equal(Buffer.byteLength(next),Buffer.byteLength(appended));
+     Buffer.from(answer(next)).copy(bytes,at);await writeFile(source.file,bytes);await bumpIndex(manifest,source);
+    }
+    const size=(await stat(source.file)).size;assert(shorter?size<bytes.length:size===bytes.length);
+    await fresh.waitFor({timeout:20_000});await old.waitFor({state:'detached',timeout:5000});
+    await delay(3000);assert.equal(await fresh.count(),1);assert.equal(await old.count(),0);
+    appended=next;
+    return{passed:true,sameEncodedLength:!shorter,shorter,visibleCopies:1,oldCopies:0};
+   };
    const replace=async()=>{result.phase='replace';
+    if(source.provider==='acp')return replay(false);
     if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; rewriting the locked vendor source is not an authorized source change'};
     await bottom(page);const before=await stat(source.file),trace=await waitReset(page,async()=>{
      const bytes=await readFile(source.file),at=bytes.indexOf(Buffer.from('REVISION_A'));assert(at>=0);Buffer.from('REVISION_B').copy(bytes,at);await writeFile(source.file,bytes);await bumpIndex(manifest,source);
     });assert.equal((await stat(source.file)).size,before.size);assert(trace.resets>=1);return{passed:true,sameEncodedLength:true,...trace};
    };
-   const truncate=async()=>{result.phase='truncate';if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; directly truncating internal records would fabricate a reset'};await bottom(page);const old=(await stat(source.file)).size,trace=await waitReset(page,()=>rewriteSmall(manifest,source));assert((await stat(source.file)).size<old);return{passed:true,shorter:true,...trace};};
+   const truncate=async()=>{result.phase='truncate';if(source.provider==='acp')return replay(true);if(journalOwned)return{status:'not-applicable',reason:'Khor owns the live Journal; directly truncating internal records would fabricate a reset'};await bottom(page);const old=(await stat(source.file)).size,trace=await waitReset(page,()=>rewriteSmall(manifest,source));assert((await stat(source.file)).size<old);return{passed:true,shorter:true,...trace};};
    const switchAwayAndBack=async()=>{result.phase='switchAwayAndBack';
     const other=manifest.sources.find(item=>item.legacyId&&item.legacyId!==formal);assert(other,'prepare at least one alternate legacy tab');
     await openRow(page,other,other.legacyId);
-    if(formal)await page.locator('[data-tab-open='+JSON.stringify(formal)+']:visible').click();else await open();
+    if(formal)await page.locator('[data-tab-open='+JSON.stringify(formal)+']:visible').click();else await openRow(page,source,formal);
     await page.locator('[data-chat-turn-index]:visible').waitFor();
    };
    await checkInstalledTurnRail(page,{out,build,name:source.provider+'-'+source.role,open,append,replace,truncate,switchAwayAndBack,journalOwned});

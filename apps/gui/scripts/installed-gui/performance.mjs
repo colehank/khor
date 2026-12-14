@@ -93,8 +93,23 @@ export function readingAnchor(view, entry) {
 async function railBaseline(page,viewport){
  const rail=page.locator('[data-chat-turn-index]:visible');
  await rail.locator('[data-turn-index-entry][aria-current=location]').waitFor();
- await delay(1500);
- const anchor=await viewport.evaluate(readingAnchor);
+ // Wait for content instead of capturing a virtual spacer during page
+ // materialisation. This is bounded and never runs again during the idle test.
+ const readySince=Date.now();
+ let anchor,stableSince;
+ do{
+  const sample=await viewport.evaluate(readingAnchor);
+  const ready=sample&&await viewport.evaluate((el,entry)=>{
+   const row=[...el.querySelectorAll('[data-history-row]')].find(node=>node.dataset.historyEntry===entry);
+   return !!row?.textContent.trim()&&!row.querySelector('[aria-busy=true]');
+  },sample.entry);
+  if(!ready||anchor?.entry!==sample.entry||anchor?.top!==sample.top){
+   stableSince=Date.now();anchor=ready?sample:null;
+  }
+  if(anchor&&Date.now()-stableSince>=1500)break;
+  assert(Date.now()-readySince<20_000,'initial reading position did not settle');
+  await delay(250);
+ }while(true);
  assert(anchor,'fixture needs a visible measured source row');
  await rail.evaluate(node=>{
   const current=node.querySelector('[aria-current=location]')?.dataset.turnIndexEntry;
@@ -111,7 +126,7 @@ async function stableRail(page,viewport,anchor){
  const row=await viewport.evaluate(readingAnchor,anchor.entry);
  return page.locator('[data-chat-turn-index]:visible').evaluate((rail,anchorDelta)=>{
   const {target}=window.__khorInstalledRailCheck;
-  return {sameRoot:rail===target.rail,tickChanges:target.changes,sameCurrent:rail.querySelector('[aria-current=location]')?.dataset.turnIndexEntry===target.current,anchorDelta};
+  return {anchorPresent:anchorDelta!==null,sameRoot:rail===target.rail,tickChanges:target.changes,sameCurrent:rail.querySelector('[aria-current=location]')?.dataset.turnIndexEntry===target.current,anchorDelta};
  },row?row.top-anchor.top:null);
 }
 
