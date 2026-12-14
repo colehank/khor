@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -235,7 +236,7 @@ async function checkProfile(browser, usage, profile) {
       try{
         const until=Date.now()+10000;while(!existsSync(join(home,'load-held'))){assert(Date.now()<until,'load never reached controlled native writer barrier');await new Promise(resolve=>setTimeout(resolve,20));}
         const before=readFileSync(methods,'utf8');
-        await assert.rejects(bridge.api('session_import',{home:bridge.home,action:{kind:'apply',agent:third.agent,native_id:third.id,intent:'import',token:'fixture-competing-'+String(Date.now())}}),/changing|unavailable|running|owner|writer|held|busy/i);
+        await assert.rejects(bridge.api('session_import',{home:bridge.home,action:{kind:'apply',agent:third.agent,native_id:third.id,intent:'import',token:randomUUID()}}),/changing|unavailable|running|owner|writer|held|busy/i);
         assert.equal(readFileSync(methods,'utf8'),before,'contender must not reach another thread/resume');
         assert.equal((await bridge.sessions()).length,2);
       }finally{rmSync(join(home,'fault'),{force:true});}
