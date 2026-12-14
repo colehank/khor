@@ -1,10 +1,14 @@
 export const LAUNCH_STAGES=['spawn_requested','spawn_returned','debug_endpoint_ready','bundled_target_seen','cdp_connected','dom_ready','navigation_ready','first_sessions_request','first_sessions_response','first_sessions_finished','first_fixture_visible','first_fixture_raf'];
+export const STARTUP_COMMANDS=['lock_state','config','sessions','devices','face_here','window_event_listen','window_event_unlisten','window_is_focused','window_appearance_support','window_close_guard_ready','agents','agent_inventory','session_drafts','session_draft_edit','sync_now','backend_probe'];
 export function createLaunchTimeline(clock=()=>performance.now()){
- const began=clock(),events=[],seen=new Set(),pollErrors=new Map();let polls=0;
+ const began=clock(),events=[],seen=new Set(),pollErrors=new Map(),requests=[],transport=[];let polls=0,dropped=0;
  return{
   mark(stage,facts={}){const code=LAUNCH_STAGES.indexOf(stage);if(code<0)throw new Error('unknown launch stage');if(seen.has(code))return;seen.add(code);events.push({stage_code:code,at_ms:Math.max(0,clock()-began),...Object.fromEntries(['status','bytes'].filter(key=>Number.isFinite(facts[key])).map(key=>[key,facts[key]]))});},
   poll(error){polls++;if(error){const names=['TimeoutError','AbortError','TypeError','Error'];const code=names.indexOf(error.name);pollErrors.set(code,(pollErrors.get(code)??0)+1);}},
-  snapshot(){return{schema:1,events:[...events],polls,poll_errors:[...pollErrors].map(([error_type_code,count])=>({error_type_code,count})),missing_stage_codes:LAUNCH_STAGES.map((_,code)=>code).filter(code=>!seen.has(code))};}
+  begin(command){if(requests.length>=256){dropped++;return null;}const row={request:requests.length+1,command_code:STARTUP_COMMANDS.indexOf(command),at_ms:Math.max(0,clock()-began),completed:false};requests.push(row);return row;},
+  finish(row,facts={}){if(!row)return;row.completed=true;row.duration_ms=Math.max(0,clock()-began-row.at_ms);for(const key of ['status','failed','error_code'])if(Number.isFinite(facts[key])||typeof facts[key]==='boolean')row[key]=facts[key];},
+  transport(command){if(transport.length<256)transport.push({command_code:STARTUP_COMMANDS.indexOf(command),at_ms:Math.max(0,clock()-began)});else dropped++;},
+  snapshot(){return{schema:1,events:[...events],polls,poll_errors:[...pollErrors].map(([error_type_code,count])=>({error_type_code,count})),missing_stage_codes:LAUNCH_STAGES.map((_,code)=>code).filter(code=>!seen.has(code)),requests:requests.map(row=>({...row})),transport:transport.map(row=>({...row})),dropped};}
  };
 }
 

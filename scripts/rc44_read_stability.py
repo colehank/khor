@@ -52,6 +52,8 @@ class WindowsResourceAPI:
             "CreateToolhelp32Snapshot": ([w.DWORD, w.DWORD], w.HANDLE),
             "Process32FirstW": ([w.HANDLE, c.POINTER(Entry)], w.BOOL),
             "Process32NextW": ([w.HANDLE, c.POINTER(Entry)], w.BOOL),
+            "TerminateProcess": ([w.HANDLE, w.UINT], w.BOOL),
+            "GetExitCodeProcess": ([w.HANDLE, c.POINTER(w.DWORD)], w.BOOL),
         }
         for name, (args, result) in signatures.items():
             function = getattr(self.kernel, name); function.argtypes = args; function.restype = result
@@ -89,6 +91,90 @@ class WindowsResourceAPI:
                     return rows
         finally:
             self.kernel.CloseHandle(handle)
+
+    def terminate(self, pid, expected_start):
+        c,w=self.c,self.w
+        handle=self.kernel.OpenProcess(0x1000|1,False,pid)
+        if not handle:self.failed(0)
+        try:
+            times=[w.FILETIME() for _ in range(4)]
+            if not self.kernel.GetProcessTimes(handle,*(c.byref(value) for value in times)):self.failed(1)
+            observed=(times[0].dwHighDateTime<<32)|times[0].dwLowDateTime
+            if observed!=expected_start:return False
+            if not self.kernel.TerminateProcess(handle,0):self.failed(5)
+            return True
+        finally:self.kernel.CloseHandle(handle)
+
+    def identity(self,pid):
+        c,w=self.c,self.w;handle=self.kernel.OpenProcess(0x1000,False,pid)
+        if not handle:self.failed(0)
+        try:
+            code=w.DWORD()
+            if not self.kernel.GetExitCodeProcess(handle,c.byref(code)):self.failed(1)
+            if code.value!=259:raise ResourceSampleError(0,87)
+            times=[w.FILETIME() for _ in range(4)]
+            if not self.kernel.GetProcessTimes(handle,*(c.byref(value) for value in times)):self.failed(1)
+            return (times[0].dwHighDateTime<<32)|times[0].dwLowDateTime
+        finally:self.kernel.CloseHandle(handle)
+
+
+def live_owned_tree(api, known):
+    """Only follow still-owned parent generations; retired/reused PIDs cannot grant ownership."""
+    live={};errors=0
+    for pid,start in known.items():
+        try:
+            value=api.identity(pid)
+            if value==start:live[pid]=start
+        except OSError as error:
+            if getattr(error,'winerror',None) not in (87,1168):errors+=1
+    parents=api.parents()
+    while True:
+        added=False
+        for row in parents:
+            pid,parent=row[:2]
+            if parent not in live or pid in live:continue
+            try:
+                value=api.identity(pid)
+                if value>=live[parent]:live[pid]=value;known[pid]=value;added=True
+            except OSError as error:
+                if getattr(error,'winerror',None) not in (87,1168):errors+=1
+        if not added:return live,errors
+
+
+def owned_tree_control(args):
+    if sys.platform!='win32' or os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise ValueError('owned tree control requires hosted Windows')
+    root,marker=fixture(args.root)
+    path=args.tree_record.resolve();base=args.evidence_dir.resolve()
+    if path.parent!=base or not re.fullmatch(r'rc44-startup-tree-[0-9]+\.json',path.name) or not root.is_relative_to(base):
+        raise ValueError('owned tree record must remain in its isolated fixture parent')
+    api=WindowsResourceAPI()
+    if args.capture_owned_tree:
+        if path.exists() or not args.gui_pid:raise ValueError('new record and spawned GUI pid required')
+        known={args.gui_pid:api.identity(args.gui_pid)}
+        live,errors=live_owned_tree(api,known)
+        with path.open('x') as out:json.dump({'scope':SCOPE,'instance':marker['instance'],'known':list(known.items())},out)
+        print(json.dumps({'captured':len(live),'errors':errors}));return
+    value=json.loads(path.read_text())
+    if value.get('scope')!=SCOPE or value.get('instance')!=marker['instance']:raise ValueError('tree record belongs to another fixture')
+    known={int(pid):int(start) for pid,start in value['known']};ended=None;began=time.monotonic();terminated=0
+    while time.monotonic()-began<20:
+        live,errors=live_owned_tree(api,known)
+        if errors:raise ResourceSampleError(6,5)
+        if live:
+            ended=None
+            if time.monotonic()-began<3:
+                time.sleep(.1);continue  # Let the ordinary close guard retire naturally first.
+            for pid,start in live.items():
+                try:terminated+=bool(api.terminate(pid,start))
+                except OSError as error:
+                    if getattr(error,'winerror',None) not in (87,1168):raise
+        else:
+            ended=ended or time.monotonic()
+            if time.monotonic()-ended>=1:
+                path.unlink();print(json.dumps({'remaining':0,'terminated':terminated,'quiet_ms':1000,'duration_ms':round((time.monotonic()-began)*1000,3)}));return
+        time.sleep(.1)
+    raise TimeoutError('owned app tree did not retire')
 
 
 def windows_resource_sample(pid, api):
@@ -434,6 +520,9 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--resource-self-test", action="store_true", help="numeric counters for this Python process on a fresh hosted Windows runner")
+    parser.add_argument("--capture-owned-tree", action="store_true")
+    parser.add_argument("--retire-owned-tree", action="store_true")
+    parser.add_argument("--tree-record", type=Path)
     parser.add_argument("--candidate-sha")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--helper", type=Path)
@@ -463,6 +552,12 @@ def main():
             print(json.dumps({"passed":True,"sample_duration_ms":round((time.monotonic()-began)*1000,3),**values}))
         except Exception as error:
             print(json.dumps({"passed":False,**resource_error_facts(error)}));raise SystemExit(1)
+        return
+    if args.capture_owned_tree or args.retire_owned_tree:
+        if not args.root or not args.tree_record or not args.evidence_dir:parser.error('owned tree control requires root, private record and parent')
+        try:owned_tree_control(args)
+        except Exception as error:
+            print(json.dumps({'passed':False,**resource_error_facts(error)}));raise SystemExit(1)
         return
     if not args.cli or not args.helper or not args.evidence_dir:
         parser.error("--cli, --helper and --evidence-dir are required")

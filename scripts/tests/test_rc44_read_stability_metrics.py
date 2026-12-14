@@ -31,6 +31,26 @@ class Resources(unittest.TestCase):
         self.assertEqual(result["tree_skipped"], 1)
         self.assertNotIn((66, 10), result["_cpu_by_process"])
 
+    def test_retirement_does_not_follow_a_reused_parent_generation(self):
+        class Reused:
+            def identity(self,pid):return 20
+            def parents(self):return [(22,11,True)]
+        known={11:10}
+        live,errors=METRICS.live_owned_tree(Reused(),known)
+        self.assertEqual(live,{})
+        self.assertEqual(known,{11:10})
+        self.assertEqual(errors,0)
+
+    def test_retirement_captures_late_owned_children_and_skips_an_older_parent(self):
+        class Current:
+            def identity(self,pid):return {11:10,22:11,33:12,55:9}[pid]
+            def parents(self):return [(22,11,True),(33,22,True),(55,11,False)]
+        known={11:10}
+        live,errors=METRICS.live_owned_tree(Current(),known)
+        self.assertEqual(live,{11:10,22:11,33:12})
+        self.assertEqual(known,live)
+        self.assertEqual(errors,0)
+
 
 class ResourceRows(unittest.IsolatedAsyncioTestCase):
     async def test_scheduler_emits_numeric_counters_and_drops_pid_creation_keys(self):

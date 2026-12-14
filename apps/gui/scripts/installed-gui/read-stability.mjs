@@ -22,12 +22,33 @@ export async function navigate(page, destination, mark=()=>{}) {
 }
 
 export function observeLaunchRequests(page, timeline){
-    let first;
-    const request=req=>{try{if(!first&&req.method()==='POST'&&/\/(?:api\/)?sessions$/.test(new URL(req.url()).pathname)){first=req;timeline.mark('first_sessions_request');}}catch{}};
+    let first;const requests=new WeakMap();
+    const request=req=>{try{if(req.method()!=='POST')return;const command=new URL(req.url()).pathname.replace(/^\/(?:api\/)?/,'');requests.set(req,timeline.begin(command));if(!first&&command==='sessions'){first=req;timeline.mark('first_sessions_request');}}catch{}};
     const response=reply=>{if(reply.request()===first)timeline.mark('first_sessions_response',{status:reply.status()});};
-    const finished=req=>{if(req===first)timeline.mark('first_sessions_finished');};
-    page.on('request',request).on('response',response).on('requestfinished',finished);
-    return()=>page.off('request',request).off('response',response).off('requestfinished',finished);
+    const finished=async req=>{if(req===first)timeline.mark('first_sessions_finished');const row=requests.get(req);if(row){try{const reply=await req.response();timeline.finish(row,{status:reply?.status()??-1,failed:!reply?.ok()});}catch{timeline.finish(row,{failed:true,error_code:3});}}};
+    const failed=req=>{const text=req.failure()?.errorText??'';timeline.finish(requests.get(req),{failed:true,error_code:text.includes('ABORTED')?1:text.includes('TIMED_OUT')?2:0});};
+    page.on('request',request).on('response',response).on('requestfinished',finished).on('requestfailed',failed);
+    return()=>page.off('request',request).off('response',response).off('requestfinished',finished).off('requestfailed',failed);
+}
+
+export async function startupRendererObserver(page){
+    await page.evaluate(()=>{
+        const facts={installed_at_ms:performance.now(),lock_wait_seen_ms:-1,lock_wait_removed_ms:-1,navigation_dom_ms:-1,first_row_dom_ms:-1,longtask_supported:false,longtask_count:0,longtask_total_ms:0,longtask_max_ms:0};
+        let sawLock=false;
+        const inspect=()=>{
+            const at=performance.now(),lock=!!document.querySelector('[data-lock-wait]');
+            if(lock&&!sawLock){sawLock=true;facts.lock_wait_seen_ms=at;}
+            if(sawLock&&!lock&&facts.lock_wait_removed_ms<0)facts.lock_wait_removed_ms=at;
+            if(facts.navigation_dom_ms<0&&document.querySelector('[data-landing="sessions"]'))facts.navigation_dom_ms=at;
+            if(facts.first_row_dom_ms<0&&document.querySelector('[data-row^="shell/rc44-"]'))facts.first_row_dom_ms=at;
+        };
+        inspect();const mutations=new MutationObserver(inspect);mutations.observe(document,{subtree:true,childList:true});
+        let tasks;
+        const record=entries=>{for(const entry of entries){facts.longtask_count++;facts.longtask_total_ms+=entry.duration;facts.longtask_max_ms=Math.max(facts.longtask_max_ms,entry.duration);}};
+        try{tasks=new PerformanceObserver(list=>record(list.getEntries()));tasks.observe({type:'longtask',buffered:true});facts.longtask_supported=true;}catch{}
+        window.__khorStartupObservation=()=>{inspect();mutations.disconnect();if(tasks){record(tasks.takeRecords());tasks.disconnect();}return facts;};
+    });
+    return()=>page.evaluate(()=>window.__khorStartupObservation?.()??{observation_missing:true});
 }
 
 export async function checkInstalledReads(nativePage, {startWeb, out, build, cli, root, helper,

@@ -11,7 +11,7 @@ import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {checkNavigation} from './navigation.mjs';
 import {prepareInstalledReading,checkInstalledReadingMatrix} from './reading-matrix.mjs';
-import {checkInstalledReads,navigate,observeLaunchRequests} from './read-stability.mjs';
+import {checkInstalledReads,navigate,observeLaunchRequests,startupRendererObserver} from './read-stability.mjs';
 import {createLaunchTimeline} from './metrics.mjs';
 
 const exec=promisify(execFile);
@@ -114,46 +114,99 @@ async function main(){
     Object.assign(env,{KHOR_WEB_PORT:String(webPort),KHOR_RUNTIME_DIR:join(base,'runtime'),KHOR_READ_TRACE:'1',LANG:'en_US.UTF-8'});
     const appEnv={...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port='+debug,
         WEBVIEW2_USER_DATA_FOLDER:join(base,'private-webview-'+randomUUID())};
-    let browser,web,peer;
-    const start=performance.now(),startup=createLaunchTimeline();
-    startup.mark('spawn_requested');
-    const app=spawn(application,[],{env:appEnv,cwd:base,stdio:['ignore','ignore','pipe']});
-    startup.mark('spawn_returned');
-    app.once('error',error=>{app.launchError=error;});
-    const log=[];
-    let buffer='';
-    app.stderr.setEncoding('utf8').on('data',chunk=>{
-        const lines=(buffer+chunk).split('\n');buffer=lines.pop().slice(-65536);
-        for(const line of lines) if(line.startsWith('KHOR_READ_METRICS ')){
-            try{log.push(JSON.parse(line.slice('KHOR_READ_METRICS '.length)));}catch{}
-        }
-    });
-    let launchMs,rendererTiming;
-    try{
-        const target=await appPage(app,'http://127.0.0.1:'+debug,startup);
-        browser=target.browser;const page=target.page;
-        if(workload){
-            const stopObserving=observeLaunchRequests(page,startup);
-            try{
-                // Observe DOM readiness without adding a wait to the original
-                // first-visible-row gate. A missed early event remains missing.
-                const domReady=()=>startup.mark('dom_ready');
-                page.once('domcontentloaded',domReady);
-                await navigate(page,'sessions',stage=>startup.mark(stage));
-                // Keep the original first-visible-row gate and its 2s limit.
-                launchMs=performance.now()-start;
-                rendererTiming=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
-                    const timing=performance.getEntriesByType('navigation')[0];
-                    resolve({sample_at_ms:performance.now(),time_origin_ms:performance.timeOrigin,
-                        ...Object.fromEntries(['startTime','fetchStart','responseEnd','domInteractive','domContentLoadedEventEnd','loadEventEnd'].filter(key=>Number.isFinite(timing?.[key])).map(key=>[key,timing[key]]))});
-                })));
-                if(rendererTiming.domContentLoadedEventEnd>0)startup.mark('dom_ready');
-                page.off('domcontentloaded',domReady);
-                startup.mark('first_fixture_raf');
-            }finally{
-                stopObserving();
-                await writeFile(join(out,'first-list.json'),JSON.stringify({build,launchMs,startup:startup.snapshot(),rendererTiming}));
+    if(workload)appEnv.KHOR_GUI_TRACE='1';
+    let browser,web,peer,app;
+    const log=[],rounds=[],stops=[];
+    let launchMs;
+    async function saveRounds(){
+        if(workload)await writeFile(join(out,'startup-rounds.json'),JSON.stringify({schema:1,planned_rounds:3,completed_rounds:rounds.filter(row=>Number.isFinite(row.launchMs)).length,all_within_2s:rounds.length===3&&rounds.every(row=>row.launchMs>0&&row.launchMs<=2000),rounds,stops}));
+    }
+    async function launchRound(index){
+        const start=performance.now(),startup=createLaunchTimeline();
+        let measured,rendererTiming,rendererObservation,page,error_type_code=-1,collectStartup=true;
+        startup.mark('spawn_requested');
+        app=spawn(application,[],{env:appEnv,cwd:base,stdio:['ignore','ignore','pipe']});
+        const launched=app;
+        startup.mark('spawn_returned');launched.once('error',error=>{launched.launchError=error;});
+        let buffer='';
+        launched.stderr.setEncoding('utf8').on('data',chunk=>{
+            const lines=(buffer+chunk).split('\n');buffer=lines.pop().slice(-65536);
+            for(const line of lines){
+                if(line.startsWith('KHOR_READ_METRICS ')){
+                    try{log.push({...JSON.parse(line.slice('KHOR_READ_METRICS '.length)),launch_index:index});}catch{}
+                }else if(collectStartup&&line.startsWith('[transport] '))startup.transport(line.slice('[transport] '.length).trim());
             }
+        });
+        try{
+            const target=await appPage(launched,'http://127.0.0.1:'+debug,startup);
+            browser=target.browser;page=target.page;
+            if(workload){
+                const stopObserving=observeLaunchRequests(page,startup);
+                let stopRenderer;
+                const domReady=()=>startup.mark('dom_ready');page.once('domcontentloaded',domReady);
+                try{
+                    stopRenderer=await startupRendererObserver(page);
+                    await navigate(page,'sessions',stage=>startup.mark(stage));
+                    measured=performance.now()-start;
+                    rendererTiming=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
+                        const timing=performance.getEntriesByType('navigation')[0];
+                        resolve({sample_at_ms:performance.now(),time_origin_ms:performance.timeOrigin,
+                            ...Object.fromEntries(['startTime','fetchStart','responseEnd','domInteractive','domContentLoadedEventEnd','loadEventEnd'].filter(key=>Number.isFinite(timing?.[key])).map(key=>[key,timing[key]]))});
+                    })));
+                    if(rendererTiming.domContentLoadedEventEnd>0)startup.mark('dom_ready');
+                    startup.mark('first_fixture_raf');
+                }finally{
+                    stopObserving();page.off('domcontentloaded',domReady);
+                    if(stopRenderer)rendererObservation=await stopRenderer().catch(()=>({observation_missing:true}));
+                }
+            }
+        }catch(error){error_type_code=['Error','TimeoutError','TypeError','AssertionError'].indexOf(error.name);throw error;}
+        finally{
+            collectStartup=false;
+            const record={round_index:index,kind_code:index===0?0:1,profile_reused:index>0,runtime_reused:index>0,launchMs:measured,startup:startup.snapshot(),rendererTiming,rendererObservation,error_type_code,first_list_missing:measured===undefined};
+            rounds.push(record);
+            if(workload&&index===0)await writeFile(join(out,'first-list.json'),JSON.stringify({build,...record}));
+            await saveRounds();
+        }
+        return page;
+    }
+    async function stopRound(index,page){
+        const facts={round_index:index,completed:false};stops.push(facts);let stage=0;
+        try{
+        const record=join(base,'rc44-startup-tree-'+index+'.json');
+        const controlEnv={...env,GITHUB_ACTIONS:process.env.GITHUB_ACTIONS,RUNNER_ENVIRONMENT:process.env.RUNNER_ENVIRONMENT};
+        const common=[scheduler,'--root',env.KHOR_HOME,'--evidence-dir',base,'--tree-record',record];
+        const capture=JSON.parse((await exec(python,[...common,'--capture-owned-tree','--gui-pid',String(app.pid)],{env:controlEnv,timeout:15000})).stdout);
+        Object.assign(facts,capture);
+        assert.equal(capture.errors,0,'cannot establish complete owned app tree');
+        stage=1;
+        let native_close_ok=false;
+        try{native_close_ok=await page.evaluate(async()=>{
+            const transport=window.__KHOR_WINDOW_TRANSPORT__;if(!transport)return false;
+            return(await fetch(transport.url+'/window_close',{method:'POST',headers:{'content-type':'application/json','X-Khor-Window-Token':transport.token},body:'{}'})).ok;
+        });}catch{}
+        facts.native_close_ok=native_close_ok;stage=2;
+        const retired=JSON.parse((await exec(python,[...common,'--retire-owned-tree'],{env:controlEnv,timeout:25000})).stdout);
+        Object.assign(facts,retired);
+        assert.equal(retired.remaining,0,'previous app tree still alive');
+        await browser?.close().catch(()=>{});browser=null;
+        stage=3;
+        const debugClosed=await fetch('http://127.0.0.1:'+debug+'/json/list',{signal:AbortSignal.timeout(1000)}).then(()=>false,()=>true);
+        assert(debugClosed,'previous debug endpoint still alive');
+        Object.assign(facts,{completed:true,debug_closed:debugClosed});
+        }catch(error){
+            facts.error_stage_code=stage;facts.exit_code=Number.isFinite(error.code)?error.code:-1;
+            try{const detail=JSON.parse(error.stdout);for(const key of ['resource_error_code','resource_stage_code','winerror'])if(Number.isFinite(detail[key]))facts[key]=detail[key];}catch{}
+            throw error;
+        }finally{await saveRounds();}
+    }
+    try{
+        let page=await launchRound(0);
+        launchMs=rounds[0].launchMs;
+        if(workload){
+            // Preserve every first/reopen round. Reuse the exact profile and
+            // runtime, with no executable/resource pre-read between launches.
+            for(let index=1;index<3;index++){await stopRound(index-1,page);page=await launchRound(index);}
             await checkInstalledReads(page,{build,out,cli,helper,root:env.KHOR_HOME,
                 launchMs,python,scheduler,env,guiPid:app.pid,seconds:suite==='smoke'?60:1800,
                 async startWeb(){
@@ -192,14 +245,14 @@ async function main(){
             }else await checkNavigation(page,{out,build,resize});
         }
     }finally{
-        if(workload&&launchMs===undefined)await writeFile(join(out,'first-list.json'),JSON.stringify({build,startup:startup.snapshot(),first_list_missing:true}));
+        await saveRounds();
         await web?.close().catch(()=>{});
         await browser?.close().catch(()=>{});
         if(peer) {
             await exec(cli,['quit'],{env:peer.peer,timeout:10_000}).catch(()=>{});
             if(peer.serve.exitCode===null)peer.serve.kill();
         }
-        if(app.pid&&!app.launchError&&app.exitCode===null && app.signalCode===null){
+        if(app?.pid&&!app.launchError&&app.exitCode===null && app.signalCode===null){
             const done=new Promise(resolve=>app.once('exit',resolve));
             app.kill();await done;
         }

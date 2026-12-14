@@ -14,6 +14,13 @@ const report=timeline.snapshot();
 assert.equal(report.events.length,5);assert.equal(report.events[1].at_ms,5);
 assert(report.missing_stage_codes.includes(10));assert(!JSON.stringify(report).includes('private'));
 assert.equal(page.listenerCount('request'),0);
+const privateRequest=timeline.begin('private-command-token');timeline.finish(privateRequest,{status:503,failed:true});
+timeline.transport('lock_state');
+assert.equal(timeline.snapshot().requests.at(-1).command_code,-1);
+assert.equal(timeline.snapshot().transport.at(-1).command_code,0);
+const immutable=timeline.snapshot();timeline.finish(privateRequest,{status:200});
+assert.equal(immutable.requests.at(-1).status,503);
+assert(!JSON.stringify(timeline.snapshot()).includes('private'));
 const readings=[],renderSamples=[];
 for(const phase of ['single_30m','double_sync_same_phase','double_sync_offset_1s'])for(const window of phase==='single_30m'?['native']:['native','web'])for(let i=0;i<100;i++){
  readings.push({phase,window,ok:true,duration:50,at:i});renderSamples.push({phase,window,duration:70});
