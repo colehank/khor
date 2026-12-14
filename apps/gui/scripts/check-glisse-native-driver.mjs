@@ -34,7 +34,9 @@ assert.deepEqual(decodeNativeProcessReply({stdout:'{"progress":true,"stage":"req
 assert(!decodeNativeProcessReply({stdout:'private-unexpected-frame\n'+JSON.stringify({ok:true,facts}),code:0}).facts,'malformed progress cannot become a successful proof');
 assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'private-home',kind:'private-token'}),code:31}).diagnostic.stage,'process','protocol labels must belong to fixed enums');
 const source=await readFile(new URL('./installed-gui/glisse-windows-native.mjs',import.meta.url),'utf8');
-assert.deepEqual([...source.match(/StartsWith\('([^']+)'/)[1]].map(value=>value.charCodeAt(0)),[92,92,63,92],'PowerShell raw extended-path prefix');
-assert(source.includes(String.raw`--user-data-dir(?:=|\s+)(?:"([^"]+)"|(\S+))`),'PowerShell regex escapes must not be JS doubled');
-assert(source.includes('Get-NetTCPConnection')&&source.includes('Get-CimInstance')&&source.includes('Target.getTargetInfo'));
+const native=await readFile(new URL('./installed-gui/glisse-win32-proof.py',import.meta.url),'utf8');
+assert(source.includes('Target.getTargetInfo')&&source.includes("['-I','-B',script]")&&!source.includes('powershell.exe'));
+assert(native.includes('GetExtendedTcpTable')&&native.includes('QueryFullProcessImageNameW')&&native.includes('CommandLineToArgvW'));
+assert(!/CreateToolhelp32Snapshot|ReadProcessMemory|EnumProcesses/.test(native),'ownership may not enumerate process metadata or inspect remote memory');
+assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'listen-port',kind:'ownership',checkCode:9}),code:31}).diagnostic.checkCode,9);
 console.log('PASS installed Glisse native ownership, fixed private-safe process diagnostics and exact SDK segmented-vs-radio contract (not native acceptance)');
