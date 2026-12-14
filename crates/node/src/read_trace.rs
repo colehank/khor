@@ -27,6 +27,8 @@ struct Aggregate {
     errors: u64,
     total_us: u64,
     max_us: u64,
+    total_bytes: u64,
+    byte_events: u64,
     recent: VecDeque<u64>,
 }
 
@@ -37,6 +39,8 @@ pub struct StageSummary {
     pub errors: u64,
     pub total_us: u64,
     pub max_us: u64,
+    pub total_bytes: u64,
+    pub byte_events: u64,
     pub samples: usize,
     pub p50_us: u64,
     pub p95_us: u64,
@@ -59,6 +63,8 @@ pub struct Record {
     pub at_us: u64,
     pub elapsed_us: u64,
     pub related: u64,
+    /// Numeric IO volume only; unrelated to owner/admission correlation.
+    pub bytes: u64,
 }
 
 fn enabled() -> bool {
@@ -91,6 +97,11 @@ fn record(row: Record) {
         let mut stages = AGGREGATES.lock().unwrap_or_else(|e| e.into_inner());
         if stages.len() < 64 || stages.contains_key(row.stage) {
             let stage = stages.entry(row.stage).or_default();
+            if row.event == "bytes" {
+                stage.total_bytes = stage.total_bytes.saturating_add(row.bytes);
+                stage.byte_events = stage.byte_events.saturating_add(1);
+                return;
+            }
             stage.count = stage.count.saturating_add(1);
             stage.errors = stage.errors.saturating_add(u64::from(row.event != "ok"));
             stage.total_us = stage.total_us.saturating_add(row.elapsed_us);
@@ -125,6 +136,8 @@ pub fn summary(role: &'static str) -> Summary {
                 errors: values.errors,
                 total_us: values.total_us,
                 max_us: values.max_us,
+                total_bytes: values.total_bytes,
+                byte_events: values.byte_events,
                 samples: samples.len(),
                 p50_us: quantile(50),
                 p95_us: quantile(95),
@@ -213,6 +226,7 @@ impl Span {
                 at_us: started,
                 elapsed_us: 0,
                 related: 0,
+                bytes: 0,
             });
         }
         Self {
@@ -240,6 +254,7 @@ impl Span {
                 at_us: clock(),
                 elapsed_us: 0,
                 related,
+                bytes: 0,
             });
         }
     }
@@ -260,6 +275,25 @@ impl Drop for Span {
             at_us: now,
             elapsed_us: now.saturating_sub(self.started),
             related: 0,
+            bytes: 0,
+        });
+    }
+}
+
+/// Record actual bytes read by a synchronous stage, without IO or identifiers.
+/// Pair with `measure`/`timed` using the same static stage. Byte records do not
+/// increment completion/error counts or enter duration quantiles.
+pub fn bytes(stage: &'static str, value: u64) {
+    if enabled() {
+        record(Record {
+            id: CURRENT.get(),
+            parent: 0,
+            stage,
+            event: "bytes",
+            at_us: clock(),
+            elapsed_us: 0,
+            related: 0,
+            bytes: value,
         });
     }
 }
@@ -302,6 +336,36 @@ mod tests {
     }
 
     #[test]
+    fn byte_counts_preserve_completion_counts_and_duration_quantiles() {
+        let _serial = TEST_TRACE_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _capture = test_trace();
+        measure("trace_bytes_test", || {
+            bytes("trace_bytes_test", 13);
+            bytes("trace_bytes_test", 29);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        let summary = summary("test");
+        let stage = summary
+            .stages
+            .iter()
+            .find(|stage| stage.stage == "trace_bytes_test")
+            .unwrap();
+        assert_eq!((stage.total_bytes, stage.byte_events), (42, 2));
+        assert_eq!((stage.count, stage.errors, stage.samples), (1, 0, 1));
+        let rows = snapshot();
+        let done = rows
+            .iter()
+            .find(|row| row.stage == "trace_bytes_test" && row.event == "ok")
+            .unwrap();
+        assert!(
+            rows.iter()
+                .filter(|row| row.stage == "trace_bytes_test" && row.event == "bytes")
+                .all(|row| row.id == done.id && row.related == 0)
+        );
+    }
+
+    #[test]
     fn summaries_keep_cumulative_counts_and_bounded_recent_quantiles() {
         let _serial = TEST_TRACE_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         for n in 1..=200 {
@@ -313,6 +377,7 @@ mod tests {
                 at_us: n,
                 elapsed_us: n,
                 related: 0,
+                bytes: 0,
             });
         }
         let summary = summary("test");
