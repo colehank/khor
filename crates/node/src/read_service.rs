@@ -121,13 +121,18 @@ pub(crate) fn invalidate(root: &Path) {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct Generation {
+struct Authority {
     root: PathBuf,
     identity: [u8; 32],
     store_object: (u64, u64),
     owner: [u8; 32],
     principal: u64,
     anchor: Option<[u8; 32]>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Generation {
+    authority: Authority,
     trust: [u8; 32],
     pairing: [u8; 32],
     admitted: bool,
@@ -167,11 +172,8 @@ pub(crate) fn store_object(root: &Path) -> Result<(u64, u64), String> {
     }
 }
 
-impl Generation {
+impl Authority {
     fn capture(node: &Node) -> Result<Option<Self>, String> {
-        read_trace::measure("read_generation", || Self::capture_inner(node))
-    }
-    fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
         let root = node.root().canonicalize().map_err(|e| e.to_string())?;
         let store_object = store_object(&root)?;
         if store_object != node.initialized_store_object {
@@ -221,15 +223,58 @@ impl Generation {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
+        Ok(Some(Self {
+            root,
+            identity: *blake3::hash(&key.to_bytes()).as_bytes(),
+            store_object,
+            owner: *blake3::hash(&owner_bytes).as_bytes(),
+            principal,
+            anchor: anchor.map(|key| *key.as_bytes()),
+        }))
+    }
+}
+
+impl Generation {
+    fn capture(node: &Node) -> Result<Option<Self>, String> {
+        read_trace::measure("read_generation", || Self::capture_inner(node))
+    }
+    fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
+        let Some(authority) = Authority::capture(node)? else {
+            return Ok(None);
+        };
+        let root = &authority.root;
+        let anchor = authority
+            .anchor
+            .map(|bytes| iroh::PublicKey::from_bytes(&bytes))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        let process_epoch = epoch(root)?;
+        let epoch_at_capture = process_epoch.load(Ordering::SeqCst);
         let Some(pairing) =
-            crate::doc_transfer_state::pairing::settled_reader_stamp(&root, node.device().0)
+            crate::doc_transfer_state::pairing::settled_reader_stamp(root, node.device().0)
                 .map_err(String::from)?
         else {
             return Ok(None);
         };
-        let devices = node
-            .device_reader
-            .read(&khor_sync::devices::devices_dir(&root), node.writer_peer())?;
+        let devices = node.device_reader.read_guarded(
+            &khor_sync::devices::devices_dir(root),
+            node.writer_peer(),
+            || {
+                if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
+                    && Authority::capture(node)?.as_ref() == Some(&authority)
+                    && crate::doc_transfer_state::pairing::settled_reader_stamp(
+                        root,
+                        node.device().0,
+                    )
+                    .map_err(String::from)?
+                        == Some(pairing)
+                {
+                    Ok(true)
+                } else {
+                    Err(changed())
+                }
+            },
+        )?;
         let roster = anchor
             .as_ref()
             .and_then(|anchor| crate::trust::newest_in(&devices, anchor));
@@ -255,12 +300,7 @@ impl Generation {
         }
         trust.update(standing.key().as_bytes());
         Ok(Some(Self {
-            root,
-            identity: *blake3::hash(&key.to_bytes()).as_bytes(),
-            store_object,
-            owner: *blake3::hash(&owner_bytes).as_bytes(),
-            principal,
-            anchor: anchor.map(|key| *key.as_bytes()),
+            authority,
             trust: *trust.finalize().as_bytes(),
             pairing,
             admitted: standing.admitted(),
@@ -320,7 +360,7 @@ impl Reader {
             let live = services()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(&self.generation.root)
+                .get(&self.generation.authority.root)
                 .is_some_and(|entry| entry.id == id);
             if !live {
                 return Err(changed());
@@ -440,8 +480,8 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
                 if let Ok(Some(generation)) = Generation::capture(&node) {
-                    if generation.root == canonical
-                        && generation.anchor.is_some()
+                    if generation.authority.root == canonical
+                        && generation.authority.anchor.is_some()
                         && generation.admitted
                     {
                         read_trace::Span::event("read_service_hit", id);
@@ -464,7 +504,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
         read_trace::Span::event("read_service_cold", 0);
         let node = cold(root, &canonical)?;
         let generation = Generation::capture(&node)?.ok_or_else(|| changed())?;
-        if generation.root != canonical {
+        if generation.authority.root != canonical {
             return Err(changed());
         }
         let reader = Reader {
