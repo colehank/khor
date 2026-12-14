@@ -1,0 +1,16 @@
+import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import assert from 'node:assert/strict';
+const load=(path,name)=>new Function(stripTypeScriptTypes(readFileSync(path,'utf8'),{mode:'strip'}).replace(/^export /gm,'')+'\nreturn '+name+';')();
+const Feedback=load('src/lib/navigation-feedback.ts','NavigationFeedback'),Shell=load('src/lib/shell-navigation.ts','ShellNavigation');
+const feedback=new Feedback();let guard,approved;const navigation=new Shell(()=>guard??null);
+let commits=0;feedback.subscribe(()=>commits++);
+const go=next=>navigation.request(()=>{feedback.confirm('sessions',next);approved=next;});
+go('devices');assert.equal(feedback.snapshot().next,'devices');assert.equal(approved,'devices');
+feedback.settle('sessions');assert.equal(feedback.snapshot().next,'devices','old content commits cannot bounce confirmed feedback');
+feedback.settle('devices');assert.equal(feedback.snapshot(),null);
+let release;guard=proceed=>{release=proceed};go('files');assert.equal(feedback.snapshot(),null,'blocked routes never move the confirmed selection');
+go('workspaces');release();assert.equal(feedback.snapshot().next,'workspaces');
+feedback.settle('other');assert.equal(feedback.snapshot(),null,'independent programmatic routes retire stale feedback');
+assert(commits>=4);navigation.dispose();
+console.log('PASS navigation feedback: approved light selection precedes content, stale/blocked destinations cannot overwrite it');

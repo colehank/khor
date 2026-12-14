@@ -1,3 +1,4 @@
+import {measureRead,readPerformance,readPerformanceRequest} from './read-performance';
 import type {HistoryActivity} from '@/gen/bindings/HistoryActivity';
 import type {ActivityQuery} from '@/gen/bindings/ActivityQuery';
 import type { HistoryTurns } from '@/gen/bindings/HistoryTurns';
@@ -39,7 +40,10 @@ export function historySource(id: string, transport: Transport) {
     const run = async (): Promise<T | null> => {
       if (closed || signal?.aborted)
         return null;
+      const request=readPerformanceRequest(),began=performance.now();
+      readPerformance('lease.begin',{},request);
       const key = await transport.begin();
+      readPerformance('lease.ready',{duration:performance.now()-began},request);
       if (closed || signal?.aborted) {
         await cancel(key);
         return null;
@@ -53,7 +57,9 @@ export function historySource(id: string, transport: Transport) {
       let failed = false;
       let failure: unknown;
       try {
-        answer = await work(key);
+        const finished=measureRead('page.transport');
+        try{answer = await work(key);finished();}
+        catch(error){finished(signal?.aborted?'cancelled':'failed');throw error;}
       }
       catch (error) {
         // A failed transport may never have claimed the acknowledged lease.

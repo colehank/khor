@@ -2,16 +2,18 @@
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {setImmediate as tick} from 'node:timers/promises';
 import assert from 'node:assert/strict';
-const dir=mkdtempSync(join(process.env.TMPDIR??'/tmp','khor-read-retry-'));
+const dir=mkdtempSync(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-read-retry-'));
 try{
- for(const name of ['history-page-cache','history-window','history-source','history-read-retry','history-reader']){
-  const js=stripTypeScriptTypes(readFileSync('src/lib/'+name+'.ts','utf8'),{mode:'strip'}).replace(/from '(\.\/history-[a-z-]+)'/g,"from '$1.mjs'");
+ for(const name of ['read-performance','history-page-cache','history-window','history-source','history-read-retry','history-reader']){
+  const js=stripTypeScriptTypes(readFileSync('src/lib/'+name+'.ts','utf8'),{mode:'strip'}).replace(/from '(\.\/(?:history-[a-z-]+|read-performance))'/g,"from '$1.mjs'");
   writeFileSync(join(dir,name+'.mjs'),js);
  }
- const {historyReader}=await import(join(dir,'history-reader.mjs'));
- const {readHistoryWithRetry}=await import(join(dir,'history-read-retry.mjs'));
+ const {historyReader}=await import(pathToFileURL(join(dir,'history-reader.mjs')).href);
+ const {readHistoryWithRetry}=await import(pathToFileURL(join(dir,'history-read-retry.mjs')).href);
  const page=old=>({entries:[{key:old?'past':'tail',frame:{kind:'note'}}],older:old?null:'before',newer:old?'before':'tip',encoded_bytes:100,has_more:false,reset:false,references:[]});
  for(const mode of ['prefetch-success','failure-before-wait','failure-during-wait','persistent']){
   let state,reads=0;const request=Promise.withResolvers();
@@ -28,6 +30,12 @@ try{
  for(const message of ['permission denied','source changed','unreadable history']){
   let reads=0;await assert.rejects(readHistoryWithRetry(async()=>{reads++;throw Error(message)},new AbortController().signal));assert.equal(reads,1);
  }
+ for(const cause of ['TimeoutError','TypeError']){
+  let reads=0;
+  const result=await readHistoryWithRetry(async()=>{if(++reads===1)throw new Error('localized transport failure',{cause:new DOMException('fixture',cause)});return 'recovered'},new AbortController().signal,async()=>{});
+  assert.equal(result,'recovered');assert.equal(reads,2);
+ }
+ let refused=0;await assert.rejects(readHistoryWithRetry(async()=>{refused++;throw Object.assign(new Error('temporary failure'),{status:403})},new AbortController().signal));assert.equal(refused,1);
  const stopped=new AbortController();let reads=0;
  assert.equal(await readHistoryWithRetry(async()=>{reads++;throw Error('temporary error')},stopped.signal,async()=>stopped.abort()),null);assert.equal(reads,1);
  console.log('PASS history retry: prefetch reuse, failed-before/during wait, finite failure, cancellation and terminal source errors');

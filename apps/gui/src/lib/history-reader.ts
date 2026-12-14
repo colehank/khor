@@ -1,5 +1,6 @@
+import {measureRead,readPerformance} from './read-performance';
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
-import { readHistoryWithRetry } from './history-read-retry';
+import { readHistoryWithRetry,retryableHistoryRead } from './history-read-retry';
 import { historySource } from './history-source';
 import { historyPageCache } from './history-page-cache';
 import { EMPTY_HISTORY_WINDOW, receiveHistoryPage, type HistoryDirection, type HistoryWindow } from './history-window';
@@ -14,7 +15,7 @@ export type HistoryReaderState = {
   errorDirection?: HistoryDirection;
   reset: boolean;
 };
-type Source = ReturnType<typeof historySource>;
+type Source = ReturnType<typeof historySource>&{cacheKey?:string};
 type Clock = {
   schedule: (run: () => void, delay: number) => number;
   cancel: (timer: number) => void;
@@ -37,7 +38,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   // Two wire pages stay outside the rendered window. Prefetch never evicts a
   // paragraph or changes the source cursor until a reader requests that page.
   const adjacent = new Map<string, HistoryPage>();
-  const visited = historyPageCache();
+  const visited = historyPageCache(source.cacheKey);
   const attempted = new Set<string>();
   let warming: {key:string; controller:AbortController; result:Promise<HistoryPage|null>} | null = null;
   const pageKey = (direction:HistoryDirection, cursor:string|null) => `${direction}:${cursor}`;
@@ -78,7 +79,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     const key = pageKey(direction, cursor);
     const prepared = warming?.key === key ? warming : null;
     const cacheable = direction !== 'newer' || !state.window.latest;
-    const cached = cacheable ? adjacent.get(key) ?? (cursor !== null ? visited.get(key) ?? (direction === 'tail' ? visited.get(pageKey('older',cursor)) : undefined) : undefined) : undefined;
+    const cached = state.loaded && cacheable ? adjacent.get(key) ?? (cursor !== null ? visited.get(key) ?? (direction === 'tail' ? visited.get(pageKey('older',cursor)) : undefined) : undefined) : undefined;
     if (direction === 'tail') stopWarming(true);
     else if (warming && !prepared) stopWarming();
     pending?.abort();
@@ -127,8 +128,11 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       failed=null;
       initialBefore = null;
       catchingUp = !beforeCommit && direction === 'newer' && page.has_more;
+      const merged=measureRead('page.merge',{bytes:page.encoded_bytes,count:page.entries.length});
       let nextWindow = receiveHistoryPage(state.window, page, direction,cursor);
       if (followingPage) nextWindow=receiveHistoryPage(nextWindow,followingPage,'newer',page.newer);
+      merged();
+      if(reset)readPerformance('history.reset');
       // The serialized older request proves adjacency. Remember the inverse
       // edge so reversing back into an evicted page does not fetch it again.
       if (direction === 'older' && state.window.pages[0] && !reset)
@@ -143,6 +147,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if (closed || pending !== controller || controller.signal.aborted)
         return;
       failures += 1;
+      if(!retryableHistoryRead(error))visited.clear();
       failed={direction,before,positioned,beforeCommit,context};
       state = { ...state, error, errorDirection:direction };
     }
@@ -232,7 +237,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     },
     async dispose() {
       closed = true;
-      visited.clear();
+      visited.release();
       pending?.abort();
       stopWarming(true);
       if (timer !== null)

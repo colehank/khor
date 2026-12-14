@@ -1,3 +1,4 @@
+import {installReadPerformance} from './lib/read-performance';
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -24,6 +25,7 @@ import { followUpdatePreparation } from "./lib/update-lifecycle";
 // Keep Glisse's material and motion without a repainted/refraction backdrop.
 // This root policy also covers portaled menus and ignores old Lab URL flags.
 document.documentElement.dataset.glisseRefraction = "off";
+installReadPerformance();
 
 // **The theme is stamped before React is asked for a frame** (批 D2).
 //

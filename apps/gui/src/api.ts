@@ -1,3 +1,4 @@
+import {measureRead} from '@/lib/read-performance';
 import type { ContentView } from '@/lib/content';
 import type { WindowsShell } from '@/lib/new-session-choices';
 import { hasAppUpdates, hasNativeBackend } from '@/lib/backend-context';
@@ -393,9 +394,13 @@ async function reach(url: string, init: RequestInit): Promise<Response> {
     khor. */
 async function answer<T>(r: Response): Promise<T> {
   const body = await r.text();
+  const measured=measureRead('page.parse',{count:body.length});
   try {
-    return JSON.parse(body) as T;
+    const value=JSON.parse(body) as T;
+    measured();
+    return value;
   } catch (e) {
+    measured('failed');
     throw new Error(gui.backend_garbled, { cause: e });
   }
 }

@@ -1,3 +1,4 @@
+import {measureRead} from '@/lib/read-performance';
 import {fileTransferring} from '@/lib/composer-files';
 import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
@@ -128,7 +129,9 @@ function boundedLive(items: Item[]): Item[] {
   }).reverse();
 }
 function acceptHistory(previous: Painting, entries: Parameters<typeof projectHistory>[0], references: Parameters<typeof projectHistory>[1], reset: boolean): Painting {
+  const measured=measureRead('history.project',{count:entries.length});
   const projection = projectHistory(entries, references, reset ? undefined : previous.projection);
+  measured();
   if (projection === previous.projection) return previous;
   const recorded = new Set(entries.flatMap(entry => entry.frame.kind === 'prompt_recorded' ? [entry.frame.token] : []));
   return { projection, past: retainHistoryIdentity(reset ? [] : previous.past, projection.items),
