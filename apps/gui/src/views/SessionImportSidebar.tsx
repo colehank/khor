@@ -250,7 +250,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         const labels:Record<string,string>={source:gui.import_source_label,version:gui.import_adapter_version,cli:gui.import_cli,cli_version:gui.import_cli_version,desktop:gui.import_desktop,history:gui.import_history_store,authenticated:gui.import_authenticated,create:gui.import_capability_create,read:gui.import_preview,restore:gui.import_capability_restore,release:gui.import_capability_release};
         const sources:Record<string,string>={builtin:gui.import_source_builtin,registry:gui.import_source_registry,custom:gui.import_source_custom,legacy:gui.import_source_legacy};
         return <div key={item.agent} data-import-agent-facts={item.agent}>
-          <p className="font-medium">{agentPresentation(item.agent).name}</p>
+          <p className="font-label">{agentPresentation(item.agent).name}</p>
           <dl>{importAgentFacts(item).map(fact=><div key={fact.key} className="flex min-w-0 gap-in">
             <dt className="flex-none">{labels[fact.key]}</dt>
             <dd className="min-w-0 break-words">{fact.key==='source'?sources[String(fact.value)]??gui.filter_unknown:typeof fact.value==='boolean'?fact.value?gui.import_fact_yes:gui.import_fact_no:fact.value}</dd>
