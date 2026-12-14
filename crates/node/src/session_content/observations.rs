@@ -448,6 +448,58 @@ mod tests {
         let decoded: Observation = serde_json::from_value(encoded).unwrap();
         assert!(!decoded.adopt_on_open);
     }
+    #[test]
+    fn session_import_failed_upgrade_never_publishes_its_pending_reference() {
+        use crate::session_content::journal::{Identity, JournalReservation};
+        let home = DeviceId([9; 32]);
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut record = Observation::new(
+            home,
+            home,
+            ObservationNamespace::Native,
+            "dsh".into(),
+            "source-id".into(),
+            "Kept name".into(),
+            None,
+            None,
+        );
+        let reservation = JournalReservation::take(
+            root,
+            Identity {
+                home,
+                agent: "dsh".into(),
+                native_id: "source-id".into(),
+            },
+        )
+        .unwrap();
+        let original = record.clone();
+        record.import_spec = crate::agent_registry::builtin("dsh").unwrap().spec();
+        record.adopt_on_open = true;
+        record.persist_recovery(root, &reservation).unwrap();
+        assert!(Observation::all(root).unwrap().is_empty());
+        assert!(Observation::read(root, &record.id).unwrap().is_none());
+        assert!(
+            Observation::for_claim(root, &record.id)
+                .unwrap()
+                .unwrap()
+                .adopt_on_open
+        );
+        original.save(root).unwrap();
+        record.persist_recovery(root, &reservation).unwrap();
+        let legacy = Observation::read(root, &record.id).unwrap().unwrap();
+        assert!(!legacy.adopt_on_open);
+        assert_eq!(legacy.title, "Kept name");
+        Observation::complete_import(root, &record.id).unwrap();
+        Observation::complete_import(root, &record.id).unwrap();
+        let published = Observation::all(root).unwrap();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].id, original.id);
+        assert_eq!(published[0].title, original.title);
+        assert!(published[0].adopt_on_open);
+        assert!(!Observation::pending(root, &record.id).exists());
+    }
+
     struct Fixture(PathBuf);
     impl Fixture {
         fn new(name: &str) -> Self {

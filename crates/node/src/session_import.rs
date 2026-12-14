@@ -77,6 +77,8 @@ fn agent_aliases(agent: &str, spec: &AgentSpec, agents: &[(String, AgentSpec)]) 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     #[serde(default)]
+    installation: exclusive::Installation,
+    #[serde(default)]
     profile: Option<String>,
     #[serde(default)]
     exclusive_cli: Option<String>,
@@ -441,6 +443,11 @@ impl Node {
                 agent: agent.clone(),
                 source: Some(source.into()),
                 version: caps.version.clone(),
+                cli: snapshot.as_ref().and_then(|s| s.installation.cli),
+                desktop: snapshot.as_ref().and_then(|s| s.installation.desktop),
+                cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
+                history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
+                authenticated: snapshot.as_ref().and_then(|s| s.installation.authenticated),
                 create: Some(caps.initialized),
                 release: Some(caps.close),
                 at_ms: failure
@@ -517,6 +524,11 @@ impl Node {
                 if existing_id.is_some() && !legacy {
                     intent = None;
                     reason = Some("already_managed".into());
+                } else if exclusive_provider == Some("dsh")
+                    && exclusive::dsh_missing_auth(self.root())
+                {
+                    intent = None;
+                    reason = Some("auth_required".into());
                 } else if intent == Some(ImportIntent::Import)
                     && exclusive_provider.is_none()
                     && (provider.is_some() || !caps.load)
@@ -653,10 +665,12 @@ impl Node {
         } else {
             None
         };
+        let installation = exclusive::installation(self.root(), &spec, verified_adapter).await;
         let mut loaded = self.agents_loaded()?;
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
+            installation,
             profile: exclusive::profile(self.root(), &spec),
             exclusive_cli,
             spec,
@@ -995,6 +1009,7 @@ mod tests {
             let snapshot = Snapshot {
                 profile: None,
                 exclusive_cli: None,
+                installation: Default::default(),
                 external_owners: Default::default(),
                 spec: spec.clone(),
                 at_ms,
@@ -1085,6 +1100,7 @@ mod tests {
         let snapshot = Snapshot {
             profile: None,
             exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),
@@ -1323,6 +1339,7 @@ mod tests {
         let snapshot = Snapshot {
             profile: None,
             exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec: spec.clone(),
             at_ms: 1,
@@ -1374,6 +1391,7 @@ mod tests {
         let snapshot = Snapshot {
             profile: None,
             exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),

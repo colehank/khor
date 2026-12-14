@@ -64,7 +64,7 @@ impl Discovery {
         let command = history_command(spec);
         let native = native_history_agent(spec);
         if let Some(provider) = native
-            && (command.is_err() || crate::agent_fleet::program(provider).is_none())
+            && (command.is_err() || super::exclusive::program(provider).is_none())
         {
             return Self::local(node, provider).await;
         }

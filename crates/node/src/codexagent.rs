@@ -662,6 +662,38 @@ impl Shim {
     ) -> Result<(Option<String>, Option<Preset>), String> {
         self.start_appserver(cwd)?;
         self.handshake().await?;
+        if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+            let account = self
+                .request("account/read", serde_json::json!({"refreshToken":false}))
+                .await
+                .map_err(|_| "Codex account status unavailable".to_owned())?;
+            if account["account"].is_null() {
+                if account["requiresOpenaiAuth"] != false {
+                    return Err("auth_required".into());
+                }
+                // An alternate provider can deliberately require no OpenAI
+                // login. Check its configured env reference without persisting
+                // or logging account/config responses or any credential.
+                let answer = self
+                    .request(
+                        "config/read",
+                        serde_json::json!({"includeLayers":false, "cwd":cwd}),
+                    )
+                    .await
+                    .map_err(|_| "Codex provider status unavailable".to_owned())?;
+                let config = &answer["config"];
+                let active = config["model_provider"]
+                    .as_str()
+                    .ok_or("Codex provider status unavailable")?;
+                if let Some(name) = config["model_providers"][active]["env_key"].as_str()
+                    && (name.is_empty()
+                        || name.contains(['=', '\0'])
+                        || std::env::var_os(name).is_none_or(|key| key.is_empty()))
+                {
+                    return Err("auth_required".into());
+                }
+            }
+        }
         let mut params = serde_json::json!({ "threadId": sid, "cwd": cwd.display().to_string() });
         let servers = crate::acp_mcp::servers(&self.mcp.lock().unwrap(), true)?;
         if !servers.as_object().is_none_or(|m| m.is_empty()) {

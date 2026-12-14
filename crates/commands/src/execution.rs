@@ -397,7 +397,7 @@ fn grammar(word: &str) -> &'static str {
         "sessions" => "sessions [--by recent|category|device|state|place] [--all]",
         "find" => "find <word>",
         "import" => {
-            "import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--fork] [NUMBER|NATIVE_ID] [--token TOKEN]"
+            "import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [--json] [NUMBER|NATIVE_ID] [--token TOKEN]"
         }
         "tell" => "tell <machine>|@<machine>[:<dir>]... <words>...",
         "send" => {

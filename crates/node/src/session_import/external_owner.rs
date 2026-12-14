@@ -402,6 +402,7 @@ mod tests {
         Snapshot {
             profile: None,
             exclusive_cli: None,
+            installation: Default::default(),
             spec: spec("codex-acp"),
             at_ms: crate::live::now_ms(),
             external_owners: collect(root, "codex", &catalog, previous),

@@ -1171,6 +1171,7 @@ fn gui_host_main_with_timeouts(
     // before any upstream process exists. This is not an inherited-FD handoff:
     // the ghost acquires it and later moves that same File into its Journal.
     let mut replay_import = false;
+    let mut imported_provider = None;
     let mut reservation = resume
         .as_ref()
         .map(|native_id| {
@@ -1191,8 +1192,16 @@ fn gui_host_main_with_timeouts(
             reservation.check_binding(&dir)?;
             // A read-only preview lives in a separate observation cache.
             // First adoption needs a replay to seed the execution journal.
-            replay_import = !reservation.has_published_base()?
-                && crate::session_content::Observation::for_claim(&root, &id)?.is_some();
+            let observed = crate::session_content::Observation::for_claim(&root, &id)?;
+            replay_import = !reservation.has_published_base()? && observed.is_some();
+            if let Some(observed) = observed.filter(|r| {
+                r.adopt_on_open && r.reference.namespace == khor_core::ObservationNamespace::Native
+            }) {
+                imported_provider = observed
+                    .import_spec
+                    .as_ref()
+                    .and_then(crate::session_import::native_history_agent);
+            }
             Ok::<_, String>(reservation)
         })
         .transpose()
@@ -1223,6 +1232,16 @@ fn gui_host_main_with_timeouts(
         )
     } else {
         None
+    };
+    // Keep authentication checks out of ordinary discovery and generic
+    // third-party sessions. Only the built-in resume shim understands this.
+    let command = if imported_provider == Some("codex") {
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&command).map_err(|error| error.to_string())?;
+        spec["env"]["KHOR_VERIFY_IMPORT"] = serde_json::json!("1");
+        spec.to_string()
+    } else {
+        command
     };
     let (transport, birth) = match crate::acp_process::spawn_observed(&command, |pid, _control| {
         crate::live::observe_gui_birth(pid)
@@ -1400,6 +1419,9 @@ fn gui_host_main_with_timeouts(
             .ok_or("ACP opening has no physical journal reservation")?;
         if admission.identity() != &identity {
             return Err("ACP opened another identity than its reservation".into());
+        }
+        if let Some(provider) = imported_provider {
+            crate::session_import::exclusive::verify_occupied(&root, provider, &identity, &cwd)?;
         }
         retained_journal = Some(admission.open_journal(opening)?);
         new_collision = false;
