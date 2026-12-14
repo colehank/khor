@@ -10,7 +10,7 @@ globalThis.ResizeObserver=class{constructor(callback){resizes.push(callback)}obs
 globalThis.MutationObserver=class{constructor(callback){mutations.push(callback)}observe(){}disconnect(){}};
 globalThis.PerformanceObserver=class{constructor(){throw Error('unsupported')}};
 installReadPerformance();readPerformance('page.merge',{bytes:100});assert.equal(window.__khorPerformance.snapshot().samples.length,0);assert.equal(listeners,0,'disabled diagnostics have no listeners or render loop');
-window.__khorPerformance.start();assert.equal(listeners,3);
+window.__khorPerformance.start();assert.equal(listeners,6);
 for(let i=0;i<5000;i++)readPerformance('cache.hit',{bytes:100});
 const result=window.__khorPerformance.stop();assert.equal(listeners,0);assert.equal(result.samples.length,4096);assert.equal(result.units,'ms');
 for(const sample of result.samples)assert.deepEqual(Object.keys(sample).sort(),['at','bytes','request','stage']);
