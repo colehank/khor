@@ -1,14 +1,17 @@
 export const LAUNCH_STAGES=['spawn_requested','spawn_returned','debug_endpoint_ready','bundled_target_seen','cdp_connected','dom_ready','navigation_ready','first_sessions_request','first_sessions_response','first_sessions_finished','first_fixture_visible','first_fixture_raf'];
 export const STARTUP_COMMANDS=['lock_state','config','sessions','devices','face_here','window_event_listen','window_event_unlisten','window_is_focused','window_appearance_support','window_close_guard_ready','agents','agent_inventory','session_drafts','session_draft_edit','sync_now','backend_probe'];
+export const NATIVE_STARTUP_STAGES=['process_entered','window_build_started','window_created','navigation_started','navigation_finished'];
 export function createLaunchTimeline(clock=()=>performance.now()){
- const began=clock(),events=[],seen=new Set(),pollErrors=new Map(),requests=[],transport=[];let polls=0,dropped=0;
+ const began=clock(),events=[],seen=new Set(),pollErrors=new Map(),requests=[],transport=[],native=[],network=[];let polls=0,dropped=0;
  return{
   mark(stage,facts={}){const code=LAUNCH_STAGES.indexOf(stage);if(code<0)throw new Error('unknown launch stage');if(seen.has(code))return;seen.add(code);events.push({stage_code:code,at_ms:Math.max(0,clock()-began),...Object.fromEntries(['status','bytes'].filter(key=>Number.isFinite(facts[key])).map(key=>[key,facts[key]]))});},
   poll(error){polls++;if(error){const names=['TimeoutError','AbortError','TypeError','Error'];const code=names.indexOf(error.name);pollErrors.set(code,(pollErrors.get(code)??0)+1);}},
-  begin(command){if(requests.length>=256){dropped++;return null;}const row={request:requests.length+1,command_code:STARTUP_COMMANDS.indexOf(command),at_ms:Math.max(0,clock()-began),completed:false};requests.push(row);return row;},
+  begin(command,method='POST'){if(requests.length>=256){dropped++;return null;}const row={request:requests.length+1,command_code:STARTUP_COMMANDS.indexOf(command),method_code:['POST','OPTIONS'].indexOf(method),at_ms:Math.max(0,clock()-began),completed:false};requests.push(row);return row;},
   finish(row,facts={}){if(!row)return;row.completed=true;row.duration_ms=Math.max(0,clock()-began-row.at_ms);for(const key of ['status','failed','error_code'])if(Number.isFinite(facts[key])||typeof facts[key]==='boolean')row[key]=facts[key];},
   transport(command){if(transport.length<256)transport.push({command_code:STARTUP_COMMANDS.indexOf(command),at_ms:Math.max(0,clock()-began)});else dropped++;},
-  snapshot(){return{schema:1,events:[...events],polls,poll_errors:[...pollErrors].map(([error_type_code,count])=>({error_type_code,count})),missing_stage_codes:LAUNCH_STAGES.map((_,code)=>code).filter(code=>!seen.has(code)),requests:requests.map(row=>({...row})),transport:transport.map(row=>({...row})),dropped};}
+  native(line){const stage=line.startsWith('khor app ui: ')?0:line==='khor app: building the Windows main window'?1:line==='khor app: Windows main window created'?2:line==='khor app: main WebView2 navigation Started'?3:line==='khor app: main WebView2 navigation Finished'?4:-1;if(stage>=0&&native.length<64)native.push({stage_code:stage,at_ms:Math.max(0,clock()-began)});},
+  network(command,method,facts={}){if(network.length>=512){dropped++;return;}const row={command_code:STARTUP_COMMANDS.indexOf(command),method_code:['POST','OPTIONS'].indexOf(method),at_ms:Math.max(0,clock()-began)};for(const key of ['request','event_code','cdp_ms','status','error_code','cors_error_code','connection_reused','dns_start_ms','dns_end_ms','connect_start_ms','connect_end_ms','ssl_start_ms','ssl_end_ms','send_start_ms','send_end_ms','headers_start_ms','headers_end_ms'])if(Number.isFinite(facts[key])||typeof facts[key]==='boolean')row[key]=facts[key];network.push(row);},
+  snapshot(){return{schema:1,events:[...events],polls,poll_errors:[...pollErrors].map(([error_type_code,count])=>({error_type_code,count})),missing_stage_codes:LAUNCH_STAGES.map((_,code)=>code).filter(code=>!seen.has(code)),requests:requests.map(row=>({...row})),transport:transport.map(row=>({...row})),native:native.map(row=>({...row})),network:network.map(row=>({...row})),dropped};}
  };
 }
 

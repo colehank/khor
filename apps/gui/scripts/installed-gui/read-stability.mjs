@@ -23,12 +23,36 @@ export async function navigate(page, destination, mark=()=>{}) {
 
 export function observeLaunchRequests(page, timeline){
     let first;const requests=new WeakMap();
-    const request=req=>{try{if(req.method()!=='POST')return;const command=new URL(req.url()).pathname.replace(/^\/(?:api\/)?/,'');requests.set(req,timeline.begin(command));if(!first&&command==='sessions'){first=req;timeline.mark('first_sessions_request');}}catch{}};
+    const request=req=>{try{if(!['POST','OPTIONS'].includes(req.method()))return;const command=new URL(req.url()).pathname.replace(/^\/(?:api\/)?/,'');requests.set(req,timeline.begin(command,req.method()));if(req.method()==='POST'&&!first&&command==='sessions'){first=req;timeline.mark('first_sessions_request');}}catch{}};
     const response=reply=>{if(reply.request()===first)timeline.mark('first_sessions_response',{status:reply.status()});};
     const finished=async req=>{if(req===first)timeline.mark('first_sessions_finished');const row=requests.get(req);if(row){try{const reply=await req.response();timeline.finish(row,{status:reply?.status()??-1,failed:!reply?.ok()});}catch{timeline.finish(row,{failed:true,error_code:3});}}};
     const failed=req=>{const text=req.failure()?.errorText??'';timeline.finish(requests.get(req),{failed:true,error_code:text.includes('ABORTED')?1:text.includes('TIMED_OUT')?2:0});};
     page.on('request',request).on('response',response).on('requestfinished',finished).on('requestfailed',failed);
     return()=>page.off('request',request).off('response',response).off('requestfinished',finished).off('requestfailed',failed);
+}
+
+// Opt-in CDP events distinguish preflight/connection delay from application work.
+// URLs/request IDs are used only in this private in-memory map and never exported.
+export async function observeStartupNetwork(page,timeline){
+    const session=await page.context().newCDPSession(page),requests=new Map();
+    let firstTimestamp,serial=0;
+    const stamp=timestamp=>{if(!Number.isFinite(timestamp))return {};firstTimestamp??=timestamp;return {cdp_ms:(timestamp-firstTimestamp)*1000};};
+    const facts=(event,code,extra={})=>{const row=requests.get(event.requestId);if(row)timeline.network(row.command,row.method,{request:row.serial,event_code:code,...stamp(event.timestamp),...extra});};
+    session.on('Network.requestWillBeSent',event=>{
+        try{const url=new URL(event.request.url),method=event.request.method;if(url.hostname!=='127.0.0.1'||!['POST','OPTIONS'].includes(method))return;
+            const command=url.pathname.replace(/^\/(?:api\/)?/,'');requests.set(event.requestId,{command,method,serial:++serial});facts(event,0);
+        }catch{}
+    });
+    session.on('Network.responseReceived',event=>{
+        const timing=event.response.timing??{},extra={status:event.response.status,connection_reused:!!event.response.connectionReused};
+        for(const [source,target] of [['dnsStart','dns_start_ms'],['dnsEnd','dns_end_ms'],['connectStart','connect_start_ms'],['connectEnd','connect_end_ms'],['sslStart','ssl_start_ms'],['sslEnd','ssl_end_ms'],['sendStart','send_start_ms'],['sendEnd','send_end_ms'],['receiveHeadersStart','headers_start_ms'],['receiveHeadersEnd','headers_end_ms']])if(Number.isFinite(timing[source]))extra[target]=timing[source];
+        facts(event,1,extra);
+    });
+    session.on('Network.loadingFinished',event=>{facts(event,2);requests.delete(event.requestId);});
+    session.on('Network.loadingFailed',event=>{const text=event.errorText??'';facts(event,3,{error_code:text.includes('ABORTED')?1:text.includes('TIMED_OUT')?2:0,cors_error_code:event.corsErrorStatus?1:0});requests.delete(event.requestId);});
+    try{await session.send('Network.enable');}catch(error){await session.detach().catch(()=>{});throw error;}
+    timeline.network('','',{event_code:4});
+    return async()=>{await session.detach();requests.clear();timeline.network('','',{event_code:5});};
 }
 
 export async function startupRendererObserver(page){

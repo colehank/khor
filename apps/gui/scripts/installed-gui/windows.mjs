@@ -11,7 +11,7 @@ import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {checkNavigation} from './navigation.mjs';
 import {prepareInstalledReading,checkInstalledReadingMatrix} from './reading-matrix.mjs';
-import {checkInstalledReads,navigate,observeLaunchRequests,startupRendererObserver} from './read-stability.mjs';
+import {checkInstalledReads,navigate,observeLaunchRequests,observeStartupNetwork,startupRendererObserver} from './read-stability.mjs';
 import {createLaunchTimeline} from './metrics.mjs';
 
 const exec=promisify(execFile);
@@ -134,7 +134,7 @@ async function main(){
             for(const line of lines){
                 if(line.startsWith('KHOR_READ_METRICS ')){
                     try{log.push({...JSON.parse(line.slice('KHOR_READ_METRICS '.length)),launch_index:index});}catch{}
-                }else if(collectStartup&&line.startsWith('[transport] '))startup.transport(line.slice('[transport] '.length).trim());
+                }else if(collectStartup){if(line.startsWith('[transport] '))startup.transport(line.slice('[transport] '.length).trim());else startup.native(line.trim());}
             }
         });
         try{
@@ -142,9 +142,10 @@ async function main(){
             browser=target.browser;page=target.page;
             if(workload){
                 const stopObserving=observeLaunchRequests(page,startup);
-                let stopRenderer;
+                let stopRenderer,stopNetwork;
                 const domReady=()=>startup.mark('dom_ready');page.once('domcontentloaded',domReady);
                 try{
+                    if(process.env.KHOR_STARTUP_NETWORK_TRACE==='1')stopNetwork=await observeStartupNetwork(page,startup);
                     stopRenderer=await startupRendererObserver(page);
                     await navigate(page,'sessions',stage=>startup.mark(stage));
                     measured=performance.now()-start;
@@ -156,6 +157,7 @@ async function main(){
                     if(rendererTiming.domContentLoadedEventEnd>0)startup.mark('dom_ready');
                     startup.mark('first_fixture_raf');
                 }finally{
+                    if(stopNetwork)await stopNetwork().catch(()=>{});
                     stopObserving();page.off('domcontentloaded',domReady);
                     if(stopRenderer)rendererObservation=await stopRenderer().catch(()=>({observation_missing:true}));
                 }
