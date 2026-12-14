@@ -1,7 +1,8 @@
 // Only the vendor side of the boundary is synthetic. No Khor catalog, session
 // rows, cache entries, bindings or browser API responses are seeded here.
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {mkdirSync, writeFileSync,readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {zstdCompressSync} from 'node:zlib';
 
 const lines = (...entries) => Buffer.from(entries.map(entry => JSON.stringify(entry)+'\n').join(''));
@@ -44,6 +45,21 @@ export function installSources(home, profile) {
       {type:'user/message',data:{content:[{type:'text',text:body}]}})));
     rows.push({id:claude,agent:'claude-acp',text},{id:dsh,agent:'dsh',text:body});
   }
+  let writableProgram,writableCommand;
+  if(profile==='writable'){
+    for(const [id,text]of [['32345678-1234-7234-8234-123456789abc','Second original context'],['42345678-1234-7234-8234-123456789abc','Third original context']]){
+      save('.codex/sessions/2026/12/12/rollout-2026-12-12T10-00-00-'+id+'.jsonl',lines(
+        {type:'session_meta',payload:{id,cwd}},
+        {type:'event_msg',payload:{type:'agent_message',message:text}}));
+      rows.push({id,agent:'codex-acp',text});
+    }
+    const locks=join(home,'.codex/thread-writer-locks');mkdirSync(locks,{recursive:true});writeFileSync(join(locks,'.coordination.lock'),'');
+    const python=execFileSync(process.env.KHOR_TEST_PYTHON??(process.platform==='win32'?'python':'python3'),['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim();
+    const source=readFileSync(new URL('./import-codex-server.py',import.meta.url),'utf8'),bin=join(home,'bin');mkdirSync(bin,{recursive:true});
+    const script=join(bin,'codex.py');writeFileSync(script,source);writableCommand={command:python,args:[script]};
+    writableProgram=join(bin,process.platform==='win32'?'codex.cmd':'codex');
+    writeFileSync(writableProgram,process.platform==='win32'?'@"'+python+'" "%~dp0codex.py" %*\r\n':'#!'+python+'\n'+source,{mode:0o700});
+  }
   // Windows npm shims can be installed after Khor's PATH was captured.
   // Exercise that lookup too, leaving this directory off both PATHs.
   const windows = process.platform==='win32';
@@ -58,7 +74,7 @@ export function installSources(home, profile) {
     writeFileSync(join(tools,name+'.cmd'),'@"'+process.execPath+'" "%~dp0'+name+'.cjs" %*\r\n');
   };
   if (profile === 'cli' || profile === 'adapters') {
-    executable('codex', "require('node:fs').writeFileSync(process.env.HOME+'/unexpected-cli','called');process.exit(1);");
+    executable('codex', "if(process.argv.includes('--version')){console.log('codex-cli 0.0-fixture');process.exit(0);}require('node:fs').writeFileSync(process.env.HOME+'/unexpected-cli','called');process.exit(1);");
   }
   if (profile === 'adapters' || custom) {
     // A real stdio handshake with three capabilities: list + native fallback,
@@ -112,5 +128,5 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
       ? {id:'opaque-session',agent:'custom-work',text:'ACP streamed history message'}
       : {id:'foreign-1',agent:'gemini',text:'ACP streamed history message'});
   }
-  return {files,rows,customCommand:join(tools,windows?'unlisted-tool.cmd':'unlisted-tool')};
+  return {files,rows,writableProgram,writableCommand,customCommand:join(tools,windows?'unlisted-tool.cmd':'unlisted-tool')};
 }

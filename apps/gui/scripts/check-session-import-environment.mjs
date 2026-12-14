@@ -14,7 +14,7 @@ import {installSources} from './fixtures/import-environment.mjs';
 
 const gui = resolve(import.meta.dirname,'..');
 const target = resolve(process.env.CARGO_TARGET_DIR || join(gui,'../../target'),'debug');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(),'khor-import-check-')));
+const scratch = realpathSync(mkdtempSync(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-import-check-')));
 const windows = process.platform==='win32';
 const binary = name => windows ? name+'.exe' : name;
 const channel = process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined;
@@ -79,11 +79,13 @@ async function checkProfile(browser, usage, profile) {
   } : {PATH:bin+':/usr/bin:/bin',SHELL:'/bin/sh'};
   const env = {...system,...fakeHome(home,usage.url),USERPROFILE:home,KHOR_HOME:join(root,'store'),
     KHOR_VENDOR_HOME:home,KHOR_NAME:'isolated-'+profile,KHOR_PATH:bin,
-    TMPDIR:root,LANG:'en_US.UTF-8'};
+    TMPDIR:root,LANG:'en_US.UTF-8',KHOR_INSTALL_SOURCE:join(root,binary('khor'))};
   writeFileSync(join(home,'.zprofile'),'');
   for (const name of ['.claude','.codex']) rmSync(join(home,name),{recursive:true,force:true});
   for (const name of ['khor','bridge']) copyFileSync(join(target,binary(name)),join(root,binary(name)));
-  const {files,rows,customCommand} = installSources(home,profile);
+  const {files,rows,customCommand,writableProgram} = installSources(home,profile);
+  if(writableProgram)Object.assign(env,{KHOR_CODEX:writableProgram,CODEX_HOME:join(home,'.codex'),
+    KHOR_INSTALL_SOURCE:join(root,binary('khor'))});
   const custom = profile==='custom'||profile==='faults';
   if (custom) {
     // Exercise registration via the CLI. This may itself ask for a catalog.
@@ -91,7 +93,7 @@ async function checkProfile(browser, usage, profile) {
       {cwd:root,env,timeout:30000});
   }
   if(profile==='adapters') {
-    execFileSync(join(root,binary('khor')),['agents','add','codex-acp','--','npx','--offline','--no','@agentclientprotocol/codex-acp@2.13.0'],{cwd:root,env,timeout:30000});
+    execFileSync(join(root,binary('khor')),['agents','add','codex-acp','--','npx','-y','@agentclientprotocol/codex-acp@2.2.2'],{cwd:root,env,timeout:30000});
   }
   const errors = [], actions = [], diagnostics = [];
   let bridge = await startBridge(root,env);
@@ -154,8 +156,8 @@ async function checkProfile(browser, usage, profile) {
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
-    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'registry-acp'})[profile]);
-    assert.equal(!!codex.program,profile==='cli'||profile==='adapters');
+    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'registry-acp',writable:'builtin'})[profile]);
+    assert.equal(!!codex.program,profile==='cli'||profile==='adapters'||profile==='writable');
     assert.equal(!!codex.config,profile!=='empty'&&!custom);
     assert.equal(fleet.runner,profile==='adapters'?'npx':null);
     if (custom) assert(!fleet.agents.some(agent=>agent.id==='custom-work'));
@@ -199,6 +201,60 @@ async function checkProfile(browser, usage, profile) {
       assert.equal(await page.locator('[data-import-detected-agent]').count(),0);
       assert.equal(await page.locator('[data-import-row]').count(),0);
       assert(!actions.some(a=>a.kind==='refresh'));
+    } else if(profile==='writable'){
+      const [first,second,third]=rows;
+      for(const source of rows){
+        await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'import');
+        await row(source.id).locator('[data-side-open]').click();
+        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
+        await assertReadonly(page.locator('[data-import-preview]:visible'),true);
+      }
+      assert.equal((await bridge.sessions()).length,0);
+      writeFileSync(join(home,'fault'),'load-fail:'+first.id);
+      await row(first.id).locator('[data-import-select]').click();
+      await row(second.id).locator('[data-import-select]').click();
+      await page.locator('[data-import-confirm]:enabled').click();
+      await row(second.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      await row(first.id).getByRole('alert').waitFor();
+      assert.match(await row(first.id).getByRole('alert').innerText(),/unavailable|失败|启动|恢复|original/i);
+      assert.equal(await row(first.id).locator('[data-import-select]').getAttribute('aria-pressed'),'true');
+      assert(await row(second.id).locator('[data-import-select]').isDisabled());
+      assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'导入 1');
+      let saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
+      rmSync(join(home,'fault'));
+      await page.locator('[data-import-confirm]:enabled').click();
+      await row(first.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      assert.equal(await row(first.id).getByRole('alert').count(),0,'successful retry retires the per-row failure');
+      saved=await bridge.sessions();assert.equal(saved.length,2);assert(saved.every(item=>item.can_control));
+      // A second caller races a held real original-session recovery. Its
+      // different token cannot spawn another native writer or save a duplicate.
+      writeFileSync(join(home,'fault'),'load-hold:'+third.id);
+      const delivered=page.waitForResponse(res=>commandPath(res.url())==='/session_import'&&res.request().postDataJSON()?.action?.kind==='apply');
+      await row(third.id).locator('[data-import-select]').click();
+      await page.locator('[data-import-confirm]:enabled').click();
+      try{
+        const until=Date.now()+10000;while(!existsSync(join(home,'load-held'))){assert(Date.now()<until,'load never reached controlled native writer barrier');await new Promise(resolve=>setTimeout(resolve,20));}
+        const before=readFileSync(methods,'utf8');
+        await assert.rejects(bridge.api('session_import',{home:bridge.home,action:{kind:'apply',agent:third.agent,native_id:third.id,intent:'import',token:'fixture-competing-'+String(Date.now())}}),/changing|unavailable|running|owner|writer|held|busy/i);
+        assert.equal(readFileSync(methods,'utf8'),before,'contender must not reach another thread/resume');
+        assert.equal((await bridge.sessions()).length,2);
+      }finally{rmSync(join(home,'fault'),{force:true});}
+      assert((await delivered).ok());
+      await row(third.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      const catalog=await bridge.catalog(),identities=rows.map(source=>({source,id:catalog.rows.find(item=>item.agent===source.agent&&item.native_id===source.id)?.existing_id}));
+      assert(identities.every(item=>item.id));assert.equal(new Set(identities.map(item=>item.id)).size,3);
+      const applies=actions.filter(action=>action.kind==='apply'),firstTokens=applies.filter(action=>action.native_id===first.id).map(action=>action.token);
+      assert.equal(firstTokens.length,2);assert.equal(firstTokens[0],firstTokens[1],'a failed retry keeps its durable original action token');
+      assert(!actions.some(action=>action.kind==='observe'||action.kind==='apply'&&action.intent!=='import'));
+      const device=bridge.home;await close();bridge=await startBridge(root,env);assert.equal(bridge.home,device);await open();
+      saved=await bridge.sessions();assert.equal(saved.length,3);assert(saved.every(item=>item.can_control));
+      for(const {source,id}of identities){
+        await page.locator('[data-row="'+id+'"]:visible [data-row-open]').first().click();
+        await page.locator('[data-chat-column]:visible').getByText(source.text,{exact:true}).first().waitFor();
+        assert.equal(await page.locator('[data-chat-readonly]:visible').count(),0,'saved import remains writable after bridge restart');
+      }
+      await sidebar();
+      for(const {source,id}of identities){await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'open');assert(await row(source.id).locator('[data-import-select]').isDisabled());assert.equal((await bridge.catalog()).rows.find(item=>item.native_id===source.id)?.existing_id,id);}
     } else {
       for (const {id,agent,text} of rows) {
         const item = row(id);
@@ -231,6 +287,23 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
         }
         rmSync(join(home,'fault'));
+        // Keep the original read-only admission-lock counterexample. Neither
+        // contender may recover/create a writable session or save a row.
+        writeFileSync(join(home,'fault'),'read-hold');
+        const params={home:bridge.home,action:{kind:'preview',agent:'custom-work',native_id:'opaque-session'}};
+        const reading=bridge.api('session_import',params).then(value=>({value}),error=>({error}));
+        try{
+          const until=Date.now()+5000;
+          while(!existsSync(join(home,'read-held'))){assert(Date.now()<until,'synthetic read never reached its controlled barrier');await new Promise(resolve=>setTimeout(resolve,20));}
+          const before=readFileSync(methods,'utf8');
+          await assert.rejects(bridge.api('session_import',params),/already changing/);
+          assert.equal(readFileSync(methods,'utf8'),before,'contender launched another provider operation');
+          assert.equal((await bridge.sessions()).length,0);
+        }finally{rmSync(join(home,'fault'),{force:true});}
+        const finished=await reading;if(finished.error)throw finished.error;assert.equal(finished.value.kind,'previewed');
+        await page.reload();await sidebar();await row('opaque-session').waitFor();await row('opaque-session').locator('[data-side-open]').click();
+        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText('ACP streamed history message',{exact:true}).first().waitFor();
+        assert.equal(await importHeader().getByRole('alert').count(),0,'successful preview retry clears its earlier failure');
       }
       assert(await page.locator('[data-import-confirm]').isDisabled());
       assert(!actions.some(a=>['apply','observe'].includes(a.kind)),'read-only sources never persist a substitute for takeover');
@@ -256,6 +329,10 @@ async function checkProfile(browser, usage, profile) {
       assert(calls.some(c=>c.agent===reader && c.method==='_session/read'));
       assert(calls.every(c=>['initialize','session/list'].includes(c.method) ||
         (c.agent===reader && c.method==='_session/read')),'unexpected provider method '+JSON.stringify(calls));
+    } else if(profile==='writable'){
+      const calls=readFileSync(methods,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+      assert(calls.some(call=>call.method==='thread/resume'));assert(!calls.some(call=>['thread/start','turn/start'].includes(call.method)),'takeover never creates a thread or resends history');
+      for(const source of rows)assert(calls.some(call=>call.method==='thread/resume'&&call.native===source.id));
     } else assert(!existsSync(methods));
     console.log(profile+' passed. '+rows.length+' session(s) verified through the real App and Rust bridge.');
   } catch (error) {
@@ -266,6 +343,8 @@ async function checkProfile(browser, usage, profile) {
     console.error(profile,actions,errors,diagnostics.slice(-25),state);
     throw error;
   } finally {
+    rmSync(join(home,'fault'),{force:true});
+    if(profile==='writable')for(const item of await bridge.sessions().catch(()=>[]))await bridge.api('close_session',{id:item.id}).catch(()=>{});
     await close();
   }
 }
@@ -274,7 +353,7 @@ let usage;
 try {
   usage = await fakeUsage();
   const failures = [];
-  for (const profile of ['empty','desktop','cli','adapters','custom','faults']) {
+  for (const profile of (process.env.IMPORT_PROFILES??'empty,desktop,cli,adapters,custom,faults,writable').split(',')) {
     // Give each machine its own browser process as well as its own bridge.
     const browser = await (process.env.IMPORT_ENGINE==='webkit' ? webkit.launch() : chromium.launch({channel}));
     try { await checkProfile(browser,usage,profile); }
