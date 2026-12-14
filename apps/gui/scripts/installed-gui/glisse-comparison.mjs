@@ -11,6 +11,11 @@ import {summarizeInstalledControl,installedControlActions} from './metrics.mjs';
 export const GLISSE_GROUPS=['sdk','styled-empty','application'];
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const below=(root,path)=>{const rel=relative(root,path);assert(!rel.startsWith('..')&&!isAbsolute(rel),'stylesheet asset escaped compiled output');return path;};
+export function glisseControlImplementation(control){
+ // Both SDK SegmentedControl and disabled-item RadioGroup have radiogroup
+ // semantics. Only the latter lacks the shared Segments spring controller.
+ return control.hasAttribute('data-navigation-glass-native')?'native-navigation':control.matches('.lg-radio-group')||control.querySelector('.lg-radio')?'glisse-radio-group':control.querySelector('.lg-tab,.lg-tab-lens,.lg-segmented-thumb')?'glisse':'unknown';
+}
 
 /** appCss is an already-built CSS asset, assetRoot its dist root. No Vite,
  * Cargo, dependency installation or product bundle is triggered here. */
@@ -79,8 +84,9 @@ export async function sampleGlisseSurface(page,{out,build,name,caseName=name,con
  const native=await verifyNativeTarget(page);assert(['WebView2','WKWebView'].includes(native.runtime)&&native.targetProof);
  let instrumentation=group==='application'?'production':'surface-bundle';
  if(!await page.evaluate(()=>!!window.__khorPerformance)){assert(observerScript&&isAbsolute(observerScript),'the baseline requires the observation-only sampler artifact');assert.equal(hash(await readFile(observerScript)),manifest.observerSha256);await page.addScriptTag({path:observerScript});instrumentation='observer-only';}
- const context=await page.locator(selector).filter({visible:true}).first().evaluate(control=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,controlWidth:control.getBoundingClientRect().width,controlHeight:control.getBoundingClientRect().height,
-  implementation:control.hasAttribute('data-navigation-glass-native')?'native-navigation':control.matches('[role=radiogroup]')||control.querySelector('.lg-radio')?'glisse-radio-group':control.querySelector('.lg-tab,.lg-tab-lens,.lg-segmented-thumb')?'glisse':'unknown',group:window.__khorGlisseSurface?.group??'application',sdk:window.__khorGlisseSurface?.sdk??null,refraction:document.documentElement.dataset.glisseRefraction??'default'}));
+ const control=page.locator(selector).filter({visible:true}).first(),implementation=await control.evaluate(glisseControlImplementation);
+ const context={...await control.evaluate(control=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,controlWidth:control.getBoundingClientRect().width,controlHeight:control.getBoundingClientRect().height,
+  group:window.__khorGlisseSurface?.group??'application',sdk:window.__khorGlisseSurface?.sdk??null,refraction:document.documentElement.dataset.glisseRefraction??'default'})),implementation};
  assert.equal(context.group,group);if(group!=='application')assert.equal(context.sdk,'1.0.2');
  const capture=await startCapture(page);let trace,error;await delay(10_000);const baselineEnd=await rendererNow(page),actions=[];
  try{for(let iteration=0;iteration<repetitions;iteration++){const began=await rendererNow(page);await exercise(page,{iteration,selector});await delay(1200);actions.push({iteration,phase:iteration===0?'first-interaction':'repeat',began,ended:await rendererNow(page)});await capture.collect();}}

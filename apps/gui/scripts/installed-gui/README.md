@@ -88,3 +88,25 @@ S5 三组对照由 `glisse-comparison.mjs` 提供。仅在指定构建机显式�
 `compareGlisseSurfaces([sdk,styledEmpty,application])` 要求三个组齐全、同candidate/installer/native target/窗口/DPR/主题/刷新率/SDK源与CSS；空采样拒绝数值通过。三组共享SDK独立组实测空载T，不能让完整App自身慢空载抬高门槛。passedNumeric只表示帧P95≤1.5T、无>3T空档和首次反馈P95≤2T，仍要看位置回退/resize/unmount轨迹并用探针关闭的原生录屏确认玻璃、真实合成和可见回弹。macOS若完整App实际走native-navigation，或某组走disabled RadioGroup，明确标不同实现，不冒充Glisse spring同实现通过。reduced-motion单列。rc43在同设备另跑完整三组，不能把rc43本身当成其中一组。
 
 轻量验证 `node scripts/check-glisse-comparison-metrics.mjs` 只检验对照配对和统计拒绝规则，没有build fixture或运行原生页面。
+
+Windows 安装作业可直接调用 `glisse-driver.mjs`，不用再提供 exercise/verifyNativeTarget：
+
+```js
+import {checkInstalledGlisseGroups} from './installed-gui/glisse-driver.mjs';
+await checkInstalledGlisseGroups(page,{
+  out,build,guiRoot:absoluteGuiCheckout,
+  native:{endpoint:'http://127.0.0.1:'+debugPort,appPid:app.pid,
+    application:absoluteInstalledExe,webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER},
+  resize:resizeActualOwnedWindow,repetitions:30,
+});
+```
+
+此入口只接受根启动器已经连接的真实应用 page，不启动或安装应用、不连接备用浏览器、不修改 navigation/windows/YAML。必须是 Windows GitHub-hosted 作业，exe 与 `private-webview-*` profile 均位于本作业 RUNNER_TEMP；启动器使用全新隔离 KHOR_HOME、vendor home 和 WebView profile。resize(width,height) 应复用启动器基于自有 PID/exe 的原生 SetWindowPos 回调，不能传 setViewportSize。guiRoot 是依赖已装好的当前源码 apps/gui 绝对路径，独立 fixture bundling 仅在作业中显式发生。
+
+原生证明由 `glisse-windows-native.mjs` 读取实际监听调试端口的 Windows 进程：须为 msedgewebview2.exe、父链指向自有应用 PID、exe 路径一致、user-data-dir 属于新 profile；同时记录两进程创建代际及实际 CDP target ID。每组前后重新核验同一 target/进程。刷新率由应用真实 HWND 的显示 DC/GetDeviceCaps 读取；无法证明窗口或刷新率即失败，不填写假60Hz。报告仅存路径散列和匿名证明，不导出命令行、路径或环境。SDK/样式空页只准导航到驱动自建回环静态服务，返回完整 App 时必须回到原始打包 URL。
+
+驱动从实际打包页面读取唯一主 CSS 及其离线 assets/fonts/icons 引用，以同一已锁定 Glisse 1.0.2 构建两页。wide 1200 与 narrow 430 两个原生窗口，各跑 main/import/new 六个 case，三组每组先10秒空载、30次真实下一项点击并验证最终选中和 App 路由/分段状态；每组另录8次连续点按、在另一项目按下后拖离取消、ArrowRight/Home。SDK SegmentedControl 的 radiogroup 语义仍属于 spring；只有实际 lg-radio-group/.lg-radio 才记为 disabled RadioGroup 回退。特殊操作不会混入常规30轮数字门。
+
+每个尺寸还实际进入设置→会话→终端键盘行，添加纯合成但不保存的编辑项，验证切换被拦截时选中不变、拒绝保留编辑、嵌套返回被拦截、确认后到正确目的地且原设置未写入。报告 `glisse-three-groups.json` 保留每格状态、三组 trace/surface、特殊操作 trace 和两个真实守卫结果；六格/两守卫缺失或失败均使入口失败。约需20–30分钟，启动器应给足超时。rc43 可用同一设备另跑；该旧 App 的实际 DOM 若已不兼容会明确失败，不修改旧页面来制造通过。macOS 此具体驱动不适用；通用比较模块可接受由 macOS 原生启动器提供的 WKWebView 证明，native-navigation 与 Glisse 仍应单列。
+
+轻量回归 `node scripts/check-glisse-native-driver.mjs` 验证原生进程所有权拒绝、Windows raw 字符串协议和 SDK 分段/RadioGroup 的真实分类边界。它不启动 Windows，也不替代探针关闭的原生录屏与安装验收。
