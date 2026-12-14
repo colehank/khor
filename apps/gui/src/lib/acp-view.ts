@@ -274,17 +274,14 @@ export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "bounda
   items: readonly T[], awaitingReply = false,
 ) {
   const process = new Set<T>();
-  const delivered=(item:T)=>item.who==='agent'&&item.semantic!=='commentary';
   let candidate: T | undefined;
   let latest: T | undefined;
   for (const item of items) {
     if (item.who === "agent") {
       if (!item.text.trim()) continue;
-      if (candidate && !delivered(candidate)) process.add(candidate);
       if(item.semantic==='commentary'){process.add(item);candidate=undefined;continue;}
       candidate = item;
     } else if (item.who === "tool") {
-      if (candidate && !delivered(candidate)) process.add(candidate);
       candidate = undefined;
     } else if (isUserMessage(item) || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
       // Native histories may start the next prompt without an explicit turn end.

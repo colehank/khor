@@ -449,7 +449,14 @@ try{
      assert.equal(await view.getByText(/^Message 1920/).count(),0,'Warming leaves the transcript unchanged');
      const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
      await page.evaluate(()=>window.__scrollWire.hold=true);
-     await page.mouse.wheel(0,-box.height*2.5);
+     // Public replies retain their actual body height. A fixed 2.5-screen
+     // pan can now remain several screens above the older-page demand lead.
+     // Read toward that edge with native wheel input while leaving one full
+     // viewport readable; keep the cache/warming assertions below unchanged.
+     const pan=await view.evaluate(node=>({top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight}));
+     const distance=Math.max(box.height*2.5,pan.top-pan.viewport);
+     writeFileSync(join(evidence,name+'-continuity-pan.json'),JSON.stringify({...pan,distance},null,2));
+     await page.mouse.wheel(0,-distance);
      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent page warms after the cached page is admitted');
      assert.equal(await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor==='page:1984'&&!call.newer).length),1,
       'Consuming the warmed page reuses its source response');
