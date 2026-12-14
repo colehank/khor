@@ -226,7 +226,7 @@ pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf
     {
         return None;
     }
-    let header = read_session(&file).ok()?.header?;
+    let header = read_header(&file)?;
     (header.kind == "session"
         && header.id == id
         && header.parent_session.is_none()
@@ -310,7 +310,16 @@ pub(crate) fn seed_journal(
 
 /// The directory one session recorded, from its header frame alone.
 pub(crate) fn cwd_of(file: &Path) -> Option<String> {
-    read_session(file).ok()?.header.map(|header| header.cwd)
+    read_header(file).map(|header| header.cwd)
+}
+
+fn read_header(file: &Path) -> Option<Header> {
+    // A catalog ownership check needs only the first header. Never inflate
+    // half a megabyte per row just to decide whether to show an action.
+    let first = decompress(file, 16 * 1024).ok()?;
+    let end = first.iter().position(|byte| *byte == b'\n')?;
+    let header: Header = serde_json::from_slice(&first[..end]).ok()?;
+    (header.kind == "session").then_some(header)
 }
 
 /// One session by id, for a caller that has the id and needs its facts

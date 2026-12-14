@@ -476,16 +476,14 @@ impl crate::Node {
             Self::user_path()
         };
         let spec = match native.agent.as_str() {
-            crate::adaptor::claude::VENDOR => crate::AgentSpec {
-                origin: None,
-                command: crate::installed_exe()?.display().to_string(),
-                args: vec!["_cagent".into()],
-            },
-            crate::adaptor::codex::VENDOR => crate::AgentSpec {
-                origin: None,
-                command: crate::installed_exe()?.display().to_string(),
-                args: vec!["_codexagent".into()],
-            },
+            // Use the identical execution-home CLI selection for initial
+            // creation and recovery, including programs outside PATH.
+            crate::adaptor::claude::VENDOR => crate::agent_registry::builtin("claude-acp")
+                .and_then(|agent| agent.spec())
+                .ok_or("Claude adapter unavailable")?,
+            crate::adaptor::codex::VENDOR => crate::agent_registry::builtin("codex-acp")
+                .and_then(|agent| agent.spec())
+                .ok_or("Codex adapter unavailable")?,
             name if readonly => khor_sync::store::read_snapshot::<khor_sync::agents::AgentDoc>(
                 &khor_sync::agents::agents_dir(self.root()),
                 self.peer,

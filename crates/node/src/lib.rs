@@ -3445,6 +3445,19 @@ impl Node {
     /// read-only observations; explicit terminal resources retain their seat.
     /// Answers the Khor row identity, never the observed agent's control identity.
     pub fn import(&self, id: &str) -> Result<SessionId, String> {
+        self.import_resource(id, false)
+    }
+
+    /// Compatibility endpoint for the old terminal picker. Agent sessions
+    /// are always admitted through SessionImportAction::Apply.
+    pub fn import_terminal(&self, id: &str) -> Result<SessionId, String> {
+        self.import_resource(id, true)
+    }
+
+    fn import_resource(&self, id: &str, terminal_only: bool) -> Result<SessionId, String> {
+        if terminal_only && (id.starts_with(ACP_CANDIDATE) || id.starts_with(DSH_CANDIDATE)) {
+            return Err("Use the session import catalog for agent conversations".into());
+        }
         if id.starts_with(ACP_CANDIDATE) {
             return self.import_listed_observation(id);
         }
@@ -3462,6 +3475,12 @@ impl Node {
         let Some(known) = known else {
             return Err(msg::not_a_candidate(id));
         };
+        if terminal_only
+            && (known.session.observation.is_some()
+                || !self.imports_terminal_resource(&known.session))
+        {
+            return Err("Use the session import catalog for agent conversations".into());
+        }
         if known.session.observation.is_some() {
             return self.import_observed_row(&known.session);
         }

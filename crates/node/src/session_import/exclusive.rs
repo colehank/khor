@@ -107,10 +107,31 @@ fn dsh_occupied(root: &Path, row: &khor_acp::CatalogSession) -> Option<bool> {
     }
     #[cfg(windows)]
     {
-        // DSH takes its own named semaphore atomically during session/resume.
-        // It deliberately does not create a lock file on Windows.
-        let _ = file;
-        Some(false)
+        use sha2::{Digest, Sha256};
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, GetLastError},
+            System::Threading::OpenSemaphoreW,
+        };
+        // DSH 0.2.1-rc.5 names its semaphore after the absolute, case-folded
+        // lock path. Only look for an existing handle. Waiting even for zero
+        // milliseconds would acquire it and could disturb an actual writer.
+        let path = std::path::absolute(file.parent()?.join("session.lock")).ok()?;
+        let path = path.to_str()?.replace('/', "\\");
+        let path = path.strip_prefix(r"\\?\").unwrap_or(&path).to_lowercase();
+        let hash = Sha256::digest(path.as_bytes());
+        let name = format!(r"Local\dsh-session-lock-{hash:x}");
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the terminated buffer remains live through OpenSemaphoreW.
+        // Every non-null handle is closed exactly once and never retained.
+        unsafe {
+            const SYNCHRONIZE: u32 = 0x0010_0000;
+            let handle = OpenSemaphoreW(SYNCHRONIZE, 0, name.as_ptr());
+            if handle.is_null() {
+                return (GetLastError() == ERROR_FILE_NOT_FOUND).then_some(false);
+            }
+            CloseHandle(handle);
+        }
+        Some(true)
     }
     #[cfg(not(any(unix, windows)))]
     {

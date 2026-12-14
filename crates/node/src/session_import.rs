@@ -648,14 +648,14 @@ impl Node {
                 home: Some(self.device().0),
             }
         };
-        let mut loaded = self.agents_loaded()?;
-        loaded.doc.set_seen(agent, &answer)?;
-        loaded.store.flush(&loaded.doc)?;
         let exclusive_cli = if verified_adapter {
             exclusive::verified_cli(&spec).await
         } else {
             None
         };
+        let mut loaded = self.agents_loaded()?;
+        loaded.doc.set_seen(agent, &answer)?;
+        loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
             profile: exclusive::profile(self.root(), &spec),
             exclusive_cli,
