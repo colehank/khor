@@ -12,8 +12,8 @@
 //! it is not written yet (批⑦), and this file is what a reader should
 //! copy nothing from when it is.
 //!
-//! Serial except for a terminal's drop (item 71: its × must reach it)
-//! and one in-flight, read-only session preview. Measured on
+//! Serial except for terminal drops, a read-only session preview and
+//! two independent import writes. Measured on
 //! this server, 2026-08-21:
 //! a poll's own service time is ~3ms, but its p99 goes 3.5ms alone →
 //! 70ms with two clients → 107ms with four, because the 35–40ms list
@@ -109,6 +109,7 @@ fn serve() {
 
     let rt = std::sync::Arc::new(rt);
     let mut preview: Option<std::thread::JoinHandle<()>> = None;
+    let writers = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     println!("bridge listening on 127.0.0.1:{port}");
     for mut req in server.incoming_requests() {
         let url = req.url().trim_start_matches('/').to_owned();
@@ -192,6 +193,28 @@ fn serve() {
         let _ = req.as_reader().read_to_string(&mut body);
         let args: serde_json::Value =
             serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        // Waiting for a provider in this receive loop would serialize a
+        // competing write behind the very release it needs to observe. Let
+        // both reach Node's per-source lock, leaving list reads responsive.
+        match import_writer(&writers, &cmd, &args) {
+            Ok(Some(slot)) => {
+                let root = root.clone();
+                if let Err(error) = spawn_import_writer(slot, move |rt| {
+                    let result = rt.and_then(|rt| answered(&rt, &root, &cmd, &args));
+                    let _ = req.respond(json_response(result));
+                }) {
+                    // Dropping the unstarted request gives tiny_http's 500.
+                    // Never replay a write or stop serving the other callers.
+                    eprintln!("cannot start import worker: {error}");
+                }
+                continue;
+            }
+            Err(reason) => {
+                let _ = req.respond(json_response(Err(reason)));
+                continue;
+            }
+            Ok(None) => {}
+        }
         // Let a second caller reach the real admission lock while a provider
         // holds a read open. Keep one extra worker at most, sharing the loop's
         // runtime so a cached ACP reader outlives its first preview.
@@ -232,6 +255,44 @@ fn serve() {
         }
         let _ = req.respond(json_response(answered(&rt, &root, &cmd, &args)));
     }
+}
+
+fn import_writer(
+    writers: &std::sync::Arc<tokio::sync::Semaphore>,
+    cmd: &str,
+    args: &serde_json::Value,
+) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, String> {
+    if cmd == "follow_observation"
+        || (cmd == "session_import"
+            && matches!(args["action"]["kind"].as_str(), Some("apply" | "follow")))
+    {
+        return writers
+            .clone()
+            .try_acquire_owned()
+            .map(Some)
+            .map_err(|_| "Import writers are busy".to_owned());
+    }
+    Ok(None)
+}
+
+fn spawn_import_writer(
+    slot: tokio::sync::OwnedSemaphorePermit,
+    work: impl FnOnce(Result<tokio::runtime::Runtime, String>) + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    // A write owns its own executor. A long IPC wait must not depend on
+    // the loop's current-thread runtime being polled by another request.
+    std::thread::Builder::new()
+        .name("bridge-import".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let _slot = slot;
+            work(
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| error.to_string()),
+            );
+        })
 }
 
 /// Bind only after the resident constructor has released its bootstrap lease.
@@ -330,6 +391,58 @@ mod startup_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn session_import_writes_reach_independent_workers_without_queueing_reads() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+        let writers = Arc::new(tokio::sync::Semaphore::new(2));
+        let permit = |kind: &str| {
+            import_writer(
+                &writers,
+                "session_import",
+                &serde_json::json!({"action": {"kind":kind}}),
+            )
+        };
+        let (ready, entered) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let first = spawn_import_writer(permit("apply").unwrap().unwrap(), move |rt| {
+            rt.unwrap().block_on(async {
+                ready.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                done.send(()).unwrap();
+            });
+        })
+        .unwrap();
+        entered.recv_timeout(Duration::from_secs(3)).unwrap();
+        let second = permit("apply").unwrap().unwrap();
+        assert!(permit("apply").is_err());
+        assert!(permit("follow").is_err());
+        assert!(import_writer(&writers, "follow_observation", &serde_json::Value::Null).is_err());
+        for kind in ["inventory", "read", "preview", "refresh"] {
+            assert!(permit(kind).unwrap().is_none());
+        }
+        assert!(
+            import_writer(&writers, "sessions", &serde_json::Value::Null)
+                .unwrap()
+                .is_none()
+        );
+        let (answer, receive) = mpsc::channel();
+        let other = spawn_import_writer(second, move |rt| {
+            rt.unwrap().block_on(async {
+                answer.send(()).unwrap();
+            });
+        })
+        .unwrap();
+        receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(finished.try_recv().is_err());
+        release.send(()).unwrap();
+        finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        first.join().unwrap();
+        other.join().unwrap();
+        assert_eq!(writers.available_permits(), 2);
     }
 
     #[test]
