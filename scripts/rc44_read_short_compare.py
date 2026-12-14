@@ -79,6 +79,7 @@ class Arm:
         self.process = None
         self.base = None
         self.resource_start = None
+        self.readers = []
 
     def emit(self, operation, outcome, start, **facts):
         row = {"arm": self.role, "operation": operation, "outcome": outcome,
@@ -168,7 +169,9 @@ class Arm:
                     self.metrics.append({"operation": "bridge", **metric})
 
         for run in (stdout, stderr):
-            threading.Thread(target=run, daemon=True).start()
+            thread = threading.Thread(target=run, daemon=True)
+            self.readers.append(thread)
+            thread.start()
         end = time.monotonic() + self.remaining(15)
         while time.monotonic() < end and self.process.poll() is None:
             if ready.wait(timeout=min(0.05, max(0, end - time.monotonic()))):
@@ -243,6 +246,8 @@ class Arm:
             resource_end = self.resources()
             for child in list(self.children):
                 self.stop(child)
+            for reader in self.readers:
+                reader.join(timeout=0.5)
         stages = {operation: summary([row for row in self.rows if row["operation"] == operation])
                   for operation in sorted({row["operation"] for row in self.rows})}
         return {"arm": self.role, "binary_sha256": {"cli": digest(self.cli), "bridge": digest(self.bridge), "helper": digest(self.args.helper)},
