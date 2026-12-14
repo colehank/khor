@@ -3637,6 +3637,54 @@ content-expand-sheet = "Expand content panel"
 content-collapse-sheet = "Reduce content panel"
 
 # The macOS menu bar (2026-09-28).
+chat-reasoning-summary = "Reasoning summary"
+
+history-tools-loaded = "Loaded tool calls"
+
+import-legacy-readonly = "Legacy read-only"
+
+import-ready = "Ready to import"
+
+import-directory-unavailable = "Session directory unavailable"
+
+import-auth-required = "Sign-in required"
+
+import-identity-conflict = "Session identity conflict"
+
+import-source-capabilities = "Source and capabilities"
+
+import-source-label = "Launch source"
+
+import-adapter-version = "Adapter version"
+
+import-cli = "CLI"
+
+import-cli-version = "CLI version"
+
+import-desktop = "Desktop app"
+
+import-history-store = "Local history"
+
+import-authenticated = "Authenticated"
+
+import-capability-create = "Create sessions"
+
+import-capability-restore = "Restore original sessions"
+
+import-capability-release = "Release sessions"
+
+import-source-builtin = "Provided by Khor"
+
+import-source-registry = "Registry"
+
+import-source-custom = "Custom command"
+
+import-source-legacy = "Legacy registration"
+
+import-fact-yes = "Yes"
+
+import-fact-no = "No"
+
 [menu]
 about = "About khor"
 my-khor = "My khor"
@@ -3690,51 +3738,3 @@ day = "{0} day"
 up-day = "Up {0} day"
 up-hour = "Up {0} hour"
 lock-idle-after = "locks after {0} idle minute"
-
-chat-reasoning-summary = "Reasoning summary"
-
-history-tools-loaded = "Loaded tool calls"
-
-import-legacy-readonly = "Legacy read-only"
-
-import-ready = "Ready to import"
-
-import-directory-unavailable = "Directory unavailable"
-
-import-auth-required = "Sign-in required"
-
-import-identity-conflict = "Session identity conflict"
-
-import-source-capabilities = "Source and capabilities"
-
-import-source-label = "Launch source"
-
-import-adapter-version = "Adapter version"
-
-import-cli = "CLI"
-
-import-cli-version = "CLI version"
-
-import-desktop = "Desktop app"
-
-import-history-store = "Local history"
-
-import-authenticated = "Authenticated"
-
-import-capability-create = "Create sessions"
-
-import-capability-restore = "Restore original sessions"
-
-import-capability-release = "Release sessions"
-
-import-source-builtin = "Provided by Khor"
-
-import-source-registry = "Registry"
-
-import-source-custom = "Custom command"
-
-import-source-legacy = "Legacy registration"
-
-import-fact-yes = "Yes"
-
-import-fact-no = "No"
