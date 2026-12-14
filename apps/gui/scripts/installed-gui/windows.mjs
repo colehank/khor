@@ -240,7 +240,7 @@ async function main(){
             if(suite==='glisse'){
                 const {checkInstalledGlisseGroups}=await import('./glisse-driver.mjs');
                 await checkInstalledGlisseGroups(page,{out,build,guiRoot:resolve(import.meta.dirname,'../..'),resize,
-                    native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,application,
+                    native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,application,python,
                         webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER},repetitions:30});
             }else await checkNavigation(page,{out,build,resize});
         }
