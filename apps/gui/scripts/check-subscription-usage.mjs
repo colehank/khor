@@ -18,6 +18,8 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {SubscriptionUsage} from '/src/views/SubscriptionUsage';
+import {gui} from '/src/gen/catalog';
+window.expectedNoModels=gui.usage_no_models;
 import {TooltipProvider} from '/src/components/ui/tooltip';
 import '/src/styles/tokens.css';
 import '/src/styles/app.css';
@@ -68,6 +70,10 @@ window.selectHome = (home, mine) => flushSync(() => root.render(
           finished();
         } else if (mode==='missing') {
           await route.fulfill({json:{home:peer,usage:null,age_ms:null}});
+        } else if (mode==='no-models') {
+          const scoped=await (await route.fetch()).json();
+          assert(scoped.usage.days.length>0);
+          await route.fulfill({json:{...scoped,usage:{...scoped.usage,models:[]}}});
         } else if (mode==='legacy') {
           await route.fulfill({json:{models:[],days:[],unreadable:0,today:null}});
         } else await route.continue();
@@ -89,8 +95,14 @@ window.selectHome = (home, mine) => flushSync(() => root.render(
       mode='real';
       await page.getByRole('status').getByRole('button').click();
       await expectModel('source');
+      await choose(local); await expectModel('viewer');
+      mode='no-models'; await choose(peer);
+      const note=page.locator('[data-usage-mute] p');
+      await note.waitFor();
+      assert.equal(await note.textContent(),await page.evaluate(()=>window.expectedNoModels));
+      assert.equal(await page.locator('[data-usage-chart]').count(),0);
       assert.deepEqual(errors,[]);
-      console.log('PASS',engine.name(),'430px Codex local, remote, late answer, missing cache, legacy bridge, retry');
+      console.log('PASS',engine.name(),'430px Codex local, remote, late answer, missing cache, legacy bridge, retry, days without model breakdown');
     } finally {
       await browser.close();
     }

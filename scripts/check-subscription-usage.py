@@ -18,7 +18,7 @@ def bridge(binary, home, output):
     day = datetime.datetime.now(datetime.timezone.utc)
     stamp = day.isoformat().replace("+00:00", "Z")
     folder = home / ".codex/sessions" / day.strftime("%Y/%m/%d")
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     tokens = {"input_tokens": 13, "cached_input_tokens": 1,
               "output_tokens": output, "total_tokens": 13 + output}
     rows = [
@@ -26,9 +26,12 @@ def bridge(binary, home, output):
         {"type": "event_msg", "payload": {"type": "token_count",
          "info": {"last_token_usage": tokens, "total_token_usage": tokens}}},
     ]
-    (folder / "rollout-isolated.jsonl").write_text("".join(
+    # This is the same disposable transcript after restarting the source.
+    # Keep one file even if the run crosses UTC midnight.
+    history = next((home / ".codex/sessions").rglob("rollout-isolated.jsonl"), folder / "rollout-isolated.jsonl")
+    history.write_text("".join(
         json.dumps(dict(row, timestamp=stamp)) + "\n" for row in rows))
-    (home / ".khor").mkdir()
+    (home / ".khor").mkdir(exist_ok=True)
     (home / ".khor/relays.json").write_text(
         '{"relays":[{"url":"http://127.0.0.1:9"}],"only_mine":true}')
     with socket.socket() as sock:
@@ -49,11 +52,19 @@ def bridge(binary, home, output):
 
     try:
         deadline = time.monotonic() + 45
-        while not (home / ".khor/endpoint.json").is_file():
+        while True:
             if proc.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("Isolated bridge did not become ready")
+            if (home / ".khor/endpoint.json").is_file():
+                try:
+                    devices = call("devices")
+                    break
+                except urllib.error.HTTPError:
+                    raise
+                except urllib.error.URLError:
+                    pass  # The previous endpoint file may predate this process.
             time.sleep(.1)
-        yield call, call("devices")[0]["id"], port
+        yield call, next(d["id"] for d in devices if d["me"]), port
     finally:
         proc.terminate()
         try:
@@ -107,7 +118,17 @@ def check(binary, root, gui=None):
                                cwd=Path(__file__).resolve().parents[1] / "apps/gui",
                                timeout=150, check=True)
         assert viewer("usage", home=peer)["usage"] == there["usage"]
-        print("PASS paired GUI subscription detail: local 7, remote 4242, aggregate 4249, offline cache")
+        with bridge(binary, root / "source", 12345) as (restarted, restored, _):
+            assert restored == peer
+            current = restarted("usage", home=peer)["usage"]
+            assert current["models"][0]["tokens"]["output"] == 12345
+            # The source's port may have changed. It can reach the same viewer
+            # without pairing again. A stale cache cannot satisfy this check.
+            restarted("sync_now")
+            viewer("sync_now")
+            assert viewer("usage", home=peer)["usage"] == current
+            assert viewer("usage", home=local)["usage"] == here["usage"]
+        print("PASS paired GUI subscription detail: local 7, remote 4242, aggregate 4249, offline cache, reconnected 12345")
 
 
 if __name__ == "__main__":
