@@ -99,7 +99,11 @@ const results = [];
 async function checkDisclosureMotion(page, trigger) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
-  const id = await trigger.getAttribute("aria-controls");
+  // The button can commit before Radix mounts the controlled content.
+  // Require both states on this trigger within the existing transition budget.
+  const expanded = trigger.and(page.locator('[aria-expanded="true"][aria-controls]'));
+  await expanded.waitFor({ timeout: 700 });
+  const id = await expanded.getAttribute("aria-controls");
   assert(id, "expanded disclosure exposes its content relationship");
   const content = page.locator(`[id="${id}"]`);
   const checkDuration = async () => {
