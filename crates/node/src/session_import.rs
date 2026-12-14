@@ -80,6 +80,8 @@ fn agent_aliases(agent: &str, spec: &AgentSpec, agents: &[(String, AgentSpec)]) 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     #[serde(default)]
+    workspaces: std::collections::HashMap<PathBuf, String>,
+    #[serde(default)]
     installation: exclusive::Installation,
     #[serde(default)]
     profile: Option<String>,
@@ -413,6 +415,7 @@ impl Node {
         let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
+        let mut workspace_keys = std::collections::HashMap::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
             std::collections::HashMap::new();
         for (agent, spec) in &agents {
@@ -535,6 +538,25 @@ impl Node {
                     // PID release cannot prevent its next external writer.
                     intent = None;
                     reason = Some("owner_unknown".into());
+                }
+                if intent == Some(ImportIntent::Import) {
+                    let current = workspace_keys
+                        .entry(row.cwd.clone())
+                        .or_insert_with(|| binding::directory_key(&row.cwd));
+                    match snapshot.workspaces.get(&row.cwd) {
+                        Some(key) if current.as_ref() == Some(key) => (),
+                        saved => {
+                            intent = None;
+                            reason = Some(
+                                if saved.is_some() {
+                                    "identity_conflict"
+                                } else {
+                                    "stale"
+                                }
+                                .into(),
+                            );
+                        }
+                    }
                 }
                 let conflict = existing_id.as_ref().is_some_and(|id| {
                     binding::registration(self.root(), &SessionId(id.clone()), spec).is_err()
@@ -682,6 +704,7 @@ impl Node {
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
+            workspaces: binding::workspaces(&catalog),
             installation,
             profile: exclusive::profile(self.root(), &spec),
             exclusive_cli,
@@ -879,6 +902,7 @@ mod tests {
             rows[2].id = "archived".into();
             rows[2].archived = Some(true);
             let snapshot = Snapshot {
+                workspaces: Default::default(),
                 profile: None,
                 exclusive_cli: None,
                 installation: Default::default(),
@@ -971,6 +995,7 @@ mod tests {
         row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),
@@ -1210,6 +1235,7 @@ mod tests {
             args: Vec::new(),
         };
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),
@@ -1262,6 +1288,7 @@ mod tests {
         record.import_spec = Some(spec.clone());
         let id = node.register_observation(record).unwrap();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),

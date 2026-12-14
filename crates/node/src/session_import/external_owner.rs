@@ -400,6 +400,7 @@ mod tests {
     fn snapshot(root: &Path, previous: Option<&Snapshot>) -> Snapshot {
         let catalog = catalog(root);
         Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),

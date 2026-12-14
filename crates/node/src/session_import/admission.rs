@@ -141,15 +141,21 @@ impl Node {
                     .into(),
             );
         }
-        let selected = read_snapshot(self.root(), &agent, &spec)?
-            .and_then(|snapshot| {
-                snapshot
-                    .catalog
-                    .sessions
-                    .into_iter()
-                    .find(|row| row.id == native_id)
-            })
+        let previous_catalog = read_snapshot(self.root(), &agent, &spec)?
             .ok_or("Refresh this source before importing a session")?;
+        let selected = previous_catalog
+            .catalog
+            .sessions
+            .iter()
+            .find(|row| row.id == native_id)
+            .ok_or("Refresh this source before importing a session")?;
+        let workspace = previous_catalog
+            .workspaces
+            .get(&selected.cwd)
+            .ok_or("Refresh the source after restoring its working directory")?;
+        if binding::directory_key(&selected.cwd).as_ref() != Some(workspace) {
+            return Err("Session import is unavailable: identity_conflict".into());
+        }
         self.refresh_import_here(&agent).await?;
         let catalog = self.import_catalog_here()?;
         let row = catalog
@@ -166,7 +172,7 @@ impl Node {
         if !Path::new(&row.cwd).is_dir() {
             return Err("The recorded session directory is unavailable".into());
         }
-        if !stored::same_directory(&selected.cwd, Path::new(&row.cwd))
+        if binding::directory_key(Path::new(&row.cwd)).as_ref() != Some(workspace)
             || self.agent_or_refuse(&agent)? != spec
             || binding::fingerprint(self.root(), &spec)? != domain
         {
@@ -207,7 +213,7 @@ impl Node {
                 }
                 record = old;
             }
-            binding::bind(self.root(), &record.id, &agent, &spec)?;
+            binding::bind(self.root(), &record.id, &agent, &spec, workspace)?;
             record.adopt_on_open = true;
             record.import_spec = Some(spec);
             crate::live::write_whole(&request_path, &fingerprint)?;
