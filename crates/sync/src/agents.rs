@@ -76,16 +76,21 @@ const AGENTS: &str = "agents";
 /// travelling in a field the protocol reads.
 const SEEN: &str = "seen";
 
-/// How one agent starts.
-///
-/// **The field names are the protocol crate's launch JSON, not khor's
-/// invention** (`AcpAgentConfig`: `command`, `args`), because this is
-/// serialized straight into what actually spawns the child. One
-/// spelling end to end means there is no translation step to drift: a
-/// registration that round-trips through here is the very string the
-/// agent is started from.
+/// Origin and rollback argv live in a single Loro value. An older peer can
+/// ignore this field and still see the command it understands. Old untagged
+/// commands cannot prove whether a person selected a preset or typed a pin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Origin {
+    Builtin { id: String },
+    Registry { id: String, revision: String },
+    Custom,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     pub command: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
@@ -102,6 +107,7 @@ impl Spec {
             return None;
         }
         Some(Spec {
+            origin: None,
             command: command.clone(),
             args: args.to_vec(),
         })
@@ -109,7 +115,9 @@ impl Spec {
 
     /// The launch JSON, ready for the protocol crate to read.
     pub fn launch(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        let mut launch = self.clone();
+        launch.origin = None;
+        serde_json::to_string(&launch).unwrap_or_default()
     }
 
     /// What a person reads back: the command as they would type it.
@@ -199,7 +207,15 @@ impl AgentDoc {
         let LoroValue::String(json) = value else {
             return None;
         };
-        serde_json::from_str(&json).ok()
+        let spec: Spec = serde_json::from_str(&json).ok()?;
+        if let Some(Origin::Builtin { id }) = &spec.origin {
+            // A release changes the local resolution only, never the synced
+            // document. Unknown future IDs keep their compatibility argv.
+            if let Some(current) = registry::builtin(id).and_then(|entry| entry.spec()) {
+                return Some(current);
+            }
+        }
+        Some(spec)
     }
 
     /// Registers, or replaces a registration under the same name.
@@ -212,7 +228,10 @@ impl AgentDoc {
         }
         self.inner
             .get_map(AGENTS)
-            .insert(name, spec.launch())
+            .insert(
+                name,
+                serde_json::to_string(spec).map_err(|e| e.to_string())?,
+            )
             .map_err(|e| e.to_string())?;
         self.inner.commit();
         Ok(())
@@ -323,9 +342,50 @@ mod tests {
 
     fn spec(command: &str, args: &[&str]) -> Spec {
         Spec {
+            origin: None,
             command: command.to_owned(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn only_proven_builtin_registration_tracks_the_execution_release() {
+        let old = spec("npx", &["-y", "@agentclientprotocol/codex-acp@2.2.2"]);
+        let mut tagged = old.clone();
+        tagged.origin = Some(Origin::Builtin {
+            id: "codex-acp".into(),
+        });
+        let mut manual = old.clone();
+        manual.origin = Some(Origin::Custom);
+        let first = AgentDoc::new(1).unwrap();
+        first.set("auto", &tagged).unwrap();
+        first.set("codex-acp", &old).unwrap();
+        first.set("manual", &manual).unwrap();
+        let second = AgentDoc::new(2).unwrap();
+        second
+            .merge(&first.changes_since(&Default::default()).unwrap())
+            .unwrap();
+        let before = second.version();
+        let builtin = registry::builtin("codex-acp").unwrap().spec().unwrap();
+        assert_eq!(second.get("auto"), Some(builtin.clone()));
+        assert_eq!(second.get("codex-acp"), Some(old.clone()));
+        assert_eq!(second.get("manual"), Some(manual.clone()));
+        assert_eq!(manual.launch(), old.launch());
+        assert_eq!(tagged.launch(), old.launch());
+        second.set("auto", &builtin).unwrap();
+        assert_eq!(second.version(), before);
+        let raw = second
+            .inner
+            .get_map(AGENTS)
+            .get("auto")
+            .unwrap()
+            .into_value()
+            .unwrap();
+        let LoroValue::String(json) = raw else {
+            panic!("missing old spelling")
+        };
+        let stored: Spec = serde_json::from_str(&json).unwrap();
+        assert_eq!(stored, tagged);
     }
 
     /// **The stored form is the launch form.** If these two ever came
@@ -512,6 +572,7 @@ mod tests {
         doc.set(
             "gem",
             &Spec {
+                origin: None,
                 command: "gemini".into(),
                 args: vec!["--acp".into()],
             },

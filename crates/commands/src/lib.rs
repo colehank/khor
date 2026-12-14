@@ -5868,11 +5868,8 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // who typed the separator should not be told they are
             // wrong for it.
             let (name, argv) = tail.split_first().ok_or_else(|| usage_text().to_string())?;
-            let argv: Vec<String> = argv
-                .iter()
-                .filter(|a| a.as_str() != "--")
-                .cloned()
-                .collect();
+            let explicit_command = argv.first().is_some_and(|word| word == "--");
+            let argv = if explicit_command { &argv[1..] } else { argv };
             // **`@id` expands out of the snapshot.** The sigil is what
             // keeps this from being a guess: without it, a single-word
             // argv that happens to match a registry id would be
@@ -5885,13 +5882,12 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // **The expansion itself lives on `Node`** (2026-08-31):
             // the wizard expands `@id` too now, and this repo's own
             // judgment is that a rule written on two faces grows two.
-            let argv = match argv.split_first() {
-                Some((first, rest)) if rest.is_empty() && first.starts_with('@') => {
-                    n.known_argv(&first[1..])?
+            match argv {
+                [first] if !explicit_command && first.starts_with('@') => {
+                    n.register_known_agent(name, &first[1..])?
                 }
-                _ => argv,
-            };
-            n.register_agent(name, &argv)?;
+                _ => n.register_agent(name, argv)?,
+            }
             println!("{}", cli::agents_added(name));
             // **Asked once, here, because this is a moment the person
             // is already waiting on this agent.** A failure to answer

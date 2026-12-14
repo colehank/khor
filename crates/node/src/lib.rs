@@ -2365,6 +2365,12 @@ impl Node {
     /// row that is an admission of ignorance would collect rows that
     /// are not.
     pub fn register_agent(&self, name: &str, argv: &[String]) -> Result<(), String> {
+        let mut spec = AgentSpec::from_argv(argv).ok_or(msg::agent_needs_a_command())?;
+        spec.origin = Some(khor_sync::agents::Origin::Custom);
+        self.register_spec(name, spec)
+    }
+
+    fn register_spec(&self, name: &str, spec: AgentSpec) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
             return Err(msg::agent_name_blank().into());
@@ -2372,7 +2378,6 @@ impl Node {
         if Self::RESERVED_AGENT_NAMES.contains(&name) {
             return Err(msg::agent_name_reserved(name));
         }
-        let spec = AgentSpec::from_argv(argv).ok_or(msg::agent_needs_a_command())?;
         let loaded = self.agents_loaded()?;
         loaded.doc.set(name, &spec)?;
         let mut store = loaded.store;
@@ -2676,47 +2681,32 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        let mut launch: serde_json::Value = serde_json::from_str(&Self::launch_on(
-            &agent_fleet::local_launch_spec(spec),
-            Self::user_path(),
-        )?)
-        .map_err(|e| e.to_string())?;
-        // The shipped adapter translates the agent installed on this home.
-        // Paths are resolved locally, never stored in the replicated Spec.
-        for (registry, native, variable) in [
-            ("codex-acp", "codex", "CODEX_PATH"),
-            ("claude-acp", "claude", "CLAUDE_CODE_EXECUTABLE"),
-        ] {
-            let builtin = agent_registry::builtin(registry).and_then(|entry| entry.spec());
-            if builtin.as_ref() != Some(spec) {
-                continue;
-            }
-            if std::env::var_os("npm_config_cache")
-                .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
-                .is_none()
-            {
-                launch["env"]["npm_config_cache"] =
-                    serde_json::json!(Self::root_from_env().join(".khor/agent-npm"));
-            }
-            let installed = if std::env::var_os(variable).is_some() {
-                true
-            } else if let Some(program) = agent_fleet::adapter_program(native) {
-                launch["env"][variable] = serde_json::json!(program);
-                true
+        Self::agent_launch_on(spec, Self::user_path())
+    }
+
+    fn agent_launch_on(spec: &AgentSpec, path: &str) -> Result<String, String> {
+        if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
+            && let Some((provider, shim)) = agent_registry::shim(id)
+        {
+            // Do not look up an executable named "khor" on PATH. These
+            // shims and their protocol implementations ship in our own CLI.
+            let key = if provider == "codex" {
+                "KHOR_CODEX"
             } else {
-                false
+                "KHOR_CLAUDE"
             };
-            let args = launch["args"]
-                .as_array_mut()
-                .ok_or("Invalid adapter launch arguments")?;
-            args.insert(0, serde_json::json!("--prefer-offline"));
-            // An installed CLI supplies the platform binary; keep npm from
-            // downloading another set of optional native CLI distributions.
-            if installed {
-                args.insert(0, serde_json::json!("--omit=optional"));
+            let mut env = serde_json::json!({"PATH":path});
+            if std::env::var_os(key).is_none()
+                && let Some(program) = agent_fleet::adapter_program(provider)
+            {
+                env[key] = serde_json::json!(program);
             }
+            return Ok(serde_json::json!({
+                "command":installed_exe()?, "args":[shim], "env":env
+            })
+            .to_string());
         }
-        serde_json::to_string(&launch).map_err(|e| e.to_string())
+        Self::launch_on(&agent_fleet::local_launch_spec(spec), path)
     }
 
     /// [`Self::agent_launch`], against a stated `PATH`. Split out so
@@ -2756,8 +2746,15 @@ impl Node {
     /// spawn anything at all, and the browser skin is the second
     /// caller of this table (`khor_gui_core::api`'s head).
     pub fn register_known_agent(&self, name: &str, id: &str) -> Result<(), String> {
-        let argv = self.known_argv(id)?;
-        self.register_agent(name, &argv)
+        let entry = agent_registry::builtin(id)
+            .or_else(|| agent_registry::Known::find(id))
+            .ok_or_else(|| msg::agents_unknown_id(id))?;
+        self.register_spec(
+            name,
+            entry
+                .spec()
+                .ok_or_else(|| msg::agents_id_not_startable(id))?,
+        )
     }
 
     /// One conversation this agent was recorded as having, by the id it
@@ -5296,8 +5293,7 @@ impl Node {
             }
         };
         // A deliberate registration wins even if its executable is missing.
-        // Otherwise a pinned vendor executable belongs to the native shim:
-        // finding npx must not switch the program or its login context.
+        // A pinned vendor executable always belongs to the native shim.
         if let Some(spec) = self.agents_loaded()?.doc.get(alias) {
             return Ok(Picked::Registered(native.into(), spec));
         }
@@ -6808,6 +6804,7 @@ impl Picked {
         let mine = |shim: &str, vendor: &str| -> Result<(String, String), String> {
             let exe = installed_exe()?;
             let spec = AgentSpec {
+                origin: None,
                 command: exe.display().to_string(),
                 args: vec![shim.to_owned()],
             };

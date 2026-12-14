@@ -40,6 +40,22 @@ pub enum SessionImportAction {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 pub struct ImportAgent {
+    /// Execution-home registration provenance: builtin, registry, custom or legacy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<String>,
+    /// Version reported by a successful initialization, if supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// An initialized ACP endpoint can receive session/new. Login can still be required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub create: Option<bool>,
+    /// The source negotiated session/close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub release: Option<bool>,
     pub agent: String,
     #[ts(type = "number | null")]
     pub at_ms: Option<i64>,
@@ -56,6 +72,18 @@ pub struct ImportAgent {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 pub struct ImportRow {
+    /// Only an explicit true grants selection. Older homes cannot confirm a writable import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takeover: Option<bool>,
+    /// The existing logical row was saved as a read-only observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub legacy_readonly: Option<bool>,
+    /// A qualified read-only route is available independently of takeover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<bool>,
     pub agent: String,
     pub native_id: String,
     pub title: String,

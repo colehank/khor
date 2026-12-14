@@ -465,10 +465,12 @@ impl crate::Node {
         };
         let spec = match native.agent.as_str() {
             crate::adaptor::claude::VENDOR => crate::AgentSpec {
+                origin: None,
                 command: crate::installed_exe()?.display().to_string(),
                 args: vec!["_cagent".into()],
             },
             crate::adaptor::codex::VENDOR => crate::AgentSpec {
+                origin: None,
                 command: crate::installed_exe()?.display().to_string(),
                 args: vec!["_codexagent".into()],
             },
@@ -481,7 +483,7 @@ impl crate::Node {
             .ok_or("native agent is not registered")?,
             name => self.agent_or_refuse(name)?,
         };
-        let cmd = vec![Self::launch_on(&spec, path)?];
+        let cmd = vec![Self::agent_launch_on(&spec, path)?];
         let cwd =
             std::path::PathBuf::from(place.ok_or("the session has no recorded working directory")?);
         if !cwd.is_dir() {

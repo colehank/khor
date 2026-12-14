@@ -364,9 +364,14 @@ fn acp_spec_at(id: &str, home: Option<&Path>, path: &str) -> Option<crate::Agent
         .iter()
         .find(|known| known.id == id || known.registry == Some(id))
     {
+        if known.builtin.is_some() {
+            locate_program(known, home, path)?;
+            return crate::agent_registry::builtin(known.registry?)?.spec();
+        }
         if let Some(args) = known.native_acp {
             let command = locate_program(known, home, path)?;
             return Some(crate::AgentSpec {
+                origin: None,
                 command,
                 args: args.iter().map(|s| s.to_string()).collect(),
             });
@@ -516,18 +521,18 @@ fn row_of(
                 said: format!("{} {}", known.command, join(args)),
             });
             capabilities.push("acp");
+        } else if let Some(shim) = known.builtin {
+            launch = Some(Launch {
+                road: "builtin",
+                said: format!("khor {shim}"),
+            });
+            capabilities.push("acp");
         } else if let Some(registry) = known.registry
             && runner.is_some()
         {
             launch = Some(Launch {
                 road: "registry-acp",
                 said: format!("{registry} ({})", runner.unwrap_or("")),
-            });
-            capabilities.push("acp");
-        } else if let Some(shim) = known.builtin {
-            launch = Some(Launch {
-                road: "builtin",
-                said: format!("khor {shim}"),
             });
             capabilities.push("acp");
         } else {

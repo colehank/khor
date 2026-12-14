@@ -29,7 +29,10 @@ pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
         ("dsh", "dsh"),
     ] {
         let official = crate::agent_registry::builtin(registered).and_then(|known| known.spec());
-        if official.as_ref() == Some(spec) {
+        if official
+            .as_ref()
+            .is_some_and(|official| official.command == spec.command && official.args == spec.args)
+        {
             return Some(native);
         }
     }
@@ -383,8 +386,19 @@ impl Node {
                 .map(|snapshot| snapshot.catalog.capabilities.clone())
                 .unwrap_or_default();
             let provider = native_history_agent(spec);
+            use khor_sync::agents::Origin;
+            let source = match &spec.origin {
+                Some(Origin::Builtin { .. }) => "builtin",
+                Some(Origin::Registry { .. }) => "registry",
+                Some(Origin::Custom) => "custom",
+                None => "legacy",
+            };
             out.agents.push(ImportAgent {
                 agent: agent.clone(),
+                source: Some(source.into()),
+                version: caps.version.clone(),
+                create: Some(caps.initialized),
+                release: Some(caps.close),
                 at_ms: failure
                     .as_ref()
                     .map(|f| f.at_ms)
@@ -447,6 +461,9 @@ impl Node {
                     .map(|id| id.0.clone());
                 let candidate = ImportRow {
                     agent: agent.clone(),
+                    preview: Some(caps.read || provider.is_some()),
+                    legacy_readonly: None,
+                    takeover: Some(false),
                     preview_on_demand: packed
                         .is_some_and(|ids| ids.contains(&row.id))
                         .then_some(true),
@@ -1171,6 +1188,7 @@ mod tests {
         let path = snapshot_path(root.path(), "generic");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let spec = AgentSpec {
+            origin: None,
             command: "first".into(),
             args: Vec::new(),
         };
@@ -1194,6 +1212,7 @@ mod tests {
                 root.path(),
                 "generic",
                 &AgentSpec {
+                    origin: None,
                     command: "second".into(),
                     args: Vec::new()
                 }

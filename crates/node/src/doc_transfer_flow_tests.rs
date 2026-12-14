@@ -786,6 +786,7 @@ fn agent_history(node: &Node, rounds: usize, bytes: usize, mut seed: u64) {
             .set(
                 node.name(),
                 &khor_sync::agents::Spec {
+                    origin: None,
                     command: "/usr/bin/true".into(),
                     args: vec![text(&mut seed, bytes)],
                 },
@@ -797,6 +798,7 @@ fn agent_history(node: &Node, rounds: usize, bytes: usize, mut seed: u64) {
         .set(
             node.name(),
             &khor_sync::agents::Spec {
+                origin: None,
                 command: "/usr/bin/true".into(),
                 args: vec![format!("fixed-{}", node.name())],
             },
@@ -1217,6 +1219,7 @@ async fn a_pure_pull_stays_pending_when_the_first_receipt_step_hits_a_real_gate(
             && present_after
             && agent
                 == Some(khor_sync::agents::Spec {
+                    origin: None,
                     command: "/usr/bin/true".into(),
                     args: vec!["fixed-flow-b".into()]
                 })

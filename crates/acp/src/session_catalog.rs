@@ -3,7 +3,7 @@
 //! and fields are ACP's, not vendor-specific heuristics.
 use super::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogCapabilities {
@@ -14,6 +14,12 @@ pub struct CatalogCapabilities {
     pub archive: bool,
     #[serde(default)]
     pub read: bool,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub close: bool,
 }
 impl CatalogCapabilities {
     pub fn from_initialize(hello: &Value) -> Result<Self, Refusal> {
@@ -23,6 +29,17 @@ impl CatalogCapabilities {
         let caps = &hello["agentCapabilities"];
         let session = &caps["sessionCapabilities"];
         Ok(Self {
+            initialized: true,
+            version: hello["agentInfo"]["version"]
+                .as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 64
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))
+                })
+                .map(str::to_owned),
+            close: session["close"].is_object(),
             list: session["list"].is_object(),
             load: caps["loadSession"].as_bool() == Some(true),
             resume: session["resume"].is_object(),
