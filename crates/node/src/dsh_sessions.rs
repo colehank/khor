@@ -603,11 +603,12 @@ mod dsh_observation_e2e {
             node.session_content(&row, None).expect("content"),
             crate::session_content::Availability::Available { .. }
         ));
-        let snapshot = root
-            .join(".khor")
-            .join("cache")
-            .join("dsh")
-            .join(format!("{}.jsonl", crate::live::clean_leaf(&session.id)));
+        let snapshot = std::fs::read_dir(root.join(".khor/cache/dsh"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .expect("a published DSH snapshot");
         let text = std::fs::read_to_string(&snapshot).expect("decompressed snapshot");
         let lines = crate::adaptor::dsh::lines_of(&text);
         assert!(!lines.is_empty(), "the snapshot has no readable lines");

@@ -61,7 +61,6 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
     AuthMethodId, AuthenticateRequest, ClientCapabilities, CloseSessionRequest,
     CreateElicitationRequest, CreateElicitationResponse, DeleteSessionRequest, ElicitationAction,
@@ -76,6 +75,7 @@ use agent_client_protocol::schema::v1::{
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent,
     TextResourceContents,
 };
+use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo, ErrorCode};
 use tokio::sync::oneshot;
 mod configuration;
@@ -89,11 +89,11 @@ pub use lifecycle::{ProcessExit, ShutdownOutcome, TransportLifecycle};
 use std::sync::Arc;
 mod management;
 pub use interaction::validate_elicitation;
-pub use management::{Management, manage, manage_on};
+pub use management::{manage, manage_on, Management};
 pub mod session_catalog;
-pub use session_catalog::{CatalogCapabilities, CatalogSession, SessionCatalog, session_catalog};
+pub use session_catalog::{session_catalog, CatalogCapabilities, CatalogSession, SessionCatalog};
 pub mod session_read;
-pub use session_read::{ReadCapabilities, ReadSession, Reader, read_session};
+pub use session_read::{read_session, ReadCapabilities, ReadSession, Reader};
 
 /// What the handshake said about the agent on the other end.
 ///
@@ -1316,8 +1316,9 @@ async fn open_one(
     // (a face could see the mode a session was in, and had no way to
     // put it in another).
     let original = |response: &serde_json::Value, sid: &SessionId| -> Result<(), Refusal> {
-        if let Some(returned) = response.get("sessionId")
-            && returned.as_str() != Some(sid.0.as_ref())
+        if response
+            .get("sessionId")
+            .is_some_and(|returned| returned.as_str() != Some(sid.0.as_ref()))
         {
             return Err(Refusal::Wont(
                 "The agent restored a different session".into(),

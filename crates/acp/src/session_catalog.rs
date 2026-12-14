@@ -3,7 +3,7 @@
 //! and fields are ACP's, not vendor-specific heuristics.
 use super::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogCapabilities {

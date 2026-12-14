@@ -255,3 +255,64 @@ async fn only_startup_failure_can_fall_back_to_a_read_only_native_catalog() {
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+#[tokio::test]
+async fn third_party_catalog_roles_stay_independent_and_replay_cannot_substitute_identity() {
+    for mode in [
+        "create-only",
+        "fork-only",
+        "read-only",
+        "no-archive",
+        "repeat-cursor",
+        "archive-after",
+        "wrong-id",
+    ] {
+        let (root, command) = fixture(mode);
+        let found = timeout(Duration::from_secs(10), session_catalog(&command, None))
+            .await
+            .unwrap();
+        if mode == "repeat-cursor" {
+            assert!(found.is_err());
+        } else {
+            let found = found.unwrap();
+            let caps = &found.capabilities;
+            assert!(caps.initialized);
+            assert_eq!(caps.version.as_deref(), Some("fixture"));
+            match mode {
+                "create-only" => {
+                    assert!(!caps.list && !caps.read && !caps.load && !caps.resume);
+                    let (handle, _events) = khor_acp::start_configured(
+                        &command,
+                        root.clone(),
+                        None,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+                    handle.prompt("fixture").await.unwrap();
+                    handle.shutdown().await.unwrap();
+                }
+                "fork-only" => assert!(caps.fork && !caps.load && !caps.resume && !caps.read),
+                "read-only" => assert!(caps.read && !caps.load && !caps.resume && !caps.fork),
+                "no-archive" => assert!(
+                    found.sessions.len() == 2
+                        && found.sessions.iter().all(|row| row.archived.is_none())
+                ),
+                "archive-after" => assert!(found.sessions.is_empty()),
+                "wrong-id" => assert!(khor_acp::start_resume(&command, root.clone(), "original")
+                    .await
+                    .is_err()),
+                _ => unreachable!(),
+            }
+        }
+        let log = std::fs::read_to_string(root.join("methods.jsonl")).unwrap();
+        assert!(!log.contains("session/fork"));
+        if mode != "create-only" {
+            assert!(!log.contains("session/new"));
+        }
+        if mode != "wrong-id" {
+            assert!(!log.contains("session/load") && !log.contains("session/resume"));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
