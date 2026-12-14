@@ -661,6 +661,7 @@ jobs:
             echo 'channel=' >> "$GITHUB_OUTPUT"
           fi
       - name: Build the real attachment transport for full interaction checks
+        id: interaction-transport
         if: ${{ inputs.interaction_scope != 'settings' && inputs.interaction_scope != 'dsh' && inputs.suite != 'updates' }}
         working-directory: .
         run: cargo build --locked -p khor-cli --bin khor -p khor-gui-core --bin bridge
@@ -720,11 +721,25 @@ jobs:
           TERMINAL_LINK_UI_DIR: ${{ runner.temp }}/quality-terminal-links
           KEY_ROW_CHECK_DIR: ${{ runner.temp }}/quality-key-row
           NOTIFICATION_UI_DIR: ${{ runner.temp }}/quality-notifications
+      - name: Compare tool activity and message semantics across two paired devices
+        if: ${{ !cancelled() && steps.interaction-transport.outcome == 'success' }}
+        timeout-minutes: 4
+        working-directory: .
+        run: |
+          set -euo pipefail
+          probe="$PWD/apps/gui/scripts/probes/history-wire"
+          run="$RUNNER_TEMP/history-wire"
+          python3 -B "$probe/probe.py" --root "$run" --native-codex \
+            --cli "$PWD/target/debug/khor" --bridge "$PWD/target/debug/bridge" --python "$(command -v python3)"
+          node "$probe/project.mjs" "$run/projection-input.json" \
+            "$PWD/apps/gui/src/lib/acp-view.ts" "$run/projection-report.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gui-interaction-evidence
           path: |
+            ${{ runner.temp }}/history-wire/report.json
+            ${{ runner.temp }}/history-wire/projection-report.json
             /tmp/khor-attachment-ui-check/ui
             ${{ runner.temp }}/khor-conversations-ui-evidence
             ${{ runner.temp }}/khor-list-scroll-evidence

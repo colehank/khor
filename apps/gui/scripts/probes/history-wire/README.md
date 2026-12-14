@@ -1,6 +1,6 @@
 # H3/H4：隔离双节点真实线协议探针
 
-这是独立诊断入口，不接入 package.json 或既有 Quality 门。使用两个全新私有 home、实际 CLI/bridge、真实 invite/pair/sync/QUIC、同一 source 的只读会话。它不启动 GUI、不构建产品、不调度 CI。
+完整 Quality 的 GUI 作业复用同一次构建的 CLI 和 bridge 运行本检查。也可以单独运行。使用两个全新私有 home、实际 CLI/bridge、真实 invite/pair/sync/QUIC、同一 source 的只读会话。它不启动 GUI、不构建产品、不调度 CI。
 
 ## 调用
 
@@ -43,4 +43,4 @@ report 的 phase：1 fixture、2 配对、3 catalog、31 preview、32 resolve、
 
 这不是安装版 GUI/HID/WKWebView 帧率、两台物理设备/手机、弱网/三失败恢复或内建 Codex App Server 实时 delta 证明；同机隔离双节点可证明跨身份真实 QUIC 路径。既有 history-tools UI 是替换 transport 的呈现门，message-semantics 是投影门，不能代替本探针。反过来本探针也不代替 DOM 可读性、展开、复制操作和 30 轮性能门。
 
-2026-12-15 的已核实 intel3-mac binary（artifact 16811680224，candidate d9e75b06a）实测：local 初始260/追加261、双向各3页及旧快照不变通过；remote history_activity 三次均 HTTP400，正文为 ToolPresentation 解码类型错。H3 整体失败；两端 ACP 初始/追加与原生 Codex 三组 H4 replay+production projection 通过。该缺陷需在当前产品修复后用新 root 重跑，不能把旧二进制失败当作已修复候选的结论。
+工具摘要缺失可选字段时，旧版紧凑编码可能让后面的调用 ID 错位，导致远端无法解码。配套 Rust 用例 `activity_summaries_preserve_optional_fields_across_peer_and_resident_frames` 覆盖稀疏字段组合。这里继续核对真实配对后的初始目录、追加后的旧快照和新目录。
