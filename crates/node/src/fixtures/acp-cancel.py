@@ -15,7 +15,7 @@ stop = threading.Event()
 pending = None
 turns = 0
 (root / 'pid.json').write_text(json.dumps({
-    'pid': os.getpid(), 'pgid': os.getpgrp(), 'cwd': os.getcwd(),
+    'pid': os.getpid(), 'pgid': os.getpgrp() if hasattr(os, 'getpgrp') else None, 'cwd': os.getcwd(),
     'ambient': os.environ.get('KHOR_ACP_AMBIENT'),
 }))
 

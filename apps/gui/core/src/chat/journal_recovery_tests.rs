@@ -153,8 +153,10 @@ fn no_load_core_worker() {
     .unwrap();
     let marker = scratch.join("journal-no-load");
     let ready = scratch.join("core.ready");
-    let command = serde_json::json!({"command":"python3","args":[agent,"journal-no-load",marker]})
-        .to_string();
+    let python = std::env::var("KHOR_ACP_TEST_PYTHON")
+        .unwrap_or_else(|_| if cfg!(windows) { "python" } else { "python3" }.into());
+    let command =
+        serde_json::json!({"command":python,"args":[agent,"journal-no-load",marker]}).to_string();
     let host = {
         let root = root.clone();
         let ready = ready.clone();
@@ -167,9 +169,15 @@ fn no_load_core_worker() {
             )
         })
     };
-    let id = until(|| std::fs::read_to_string(&ready).ok())
-        .trim()
-        .to_owned();
+    let id = until(|| {
+        if host.is_finished() {
+            let why = std::fs::read_to_string(scratch.join("core.ready.why")).unwrap_or_default();
+            panic!("Core journal host quit before ready: {why}");
+        }
+        std::fs::read_to_string(&ready).ok()
+    })
+    .trim()
+    .to_owned();
     let a = begin_view(&root, &id).unwrap();
     assert!(chat_open(&root, &id, &a).unwrap());
     let b = begin_view(&root, &id).unwrap();

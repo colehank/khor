@@ -115,7 +115,11 @@ fn save(root: &Path, stored: &Stored) -> Result<(), String> {
         &tmp,
         &serde_json::to_vec(stored).map_err(|e| e.to_string())?,
     )?;
-    std::fs::File::open(&tmp)
+    // FlushFileBuffers on Windows requires a writable handle. Reopen
+    // the private file without truncating the serialized receipt.
+    OpenOptions::new()
+        .write(true)
+        .open(&tmp)
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
     fs::rename(tmp, &target).map_err(|e| e.to_string())?;
