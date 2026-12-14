@@ -93,7 +93,12 @@ pub(crate) fn register(node: &Arc<Node>) -> Result<Registration, String> {
     if entries.len() >= LIMIT && !entries.contains_key(&root) {
         return Err("local reader service quota exceeded".into());
     }
-    epoch.fetch_add(1, Ordering::SeqCst);
+    // First publication only makes an initialized reader discoverable. A cold
+    // read admitted before it still has the same authority. Replacing an
+    // existing service, unlike first publication, retires all prior leases.
+    if entries.contains_key(&root) {
+        epoch.fetch_add(1, Ordering::SeqCst);
+    }
     entries.insert(
         root.clone(),
         Service {
@@ -507,6 +512,46 @@ mod tests {
     }
 
     #[test]
+    fn first_registration_preserves_inflight_cold_admission_until_shutdown() {
+        let (directory, node) = fixture();
+        let held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
+        let root = directory.path().to_path_buf();
+        let worker_root = root.clone();
+        let worker = std::thread::spawn(move || open(&worker_root));
+        let key = (canonical_root(&root).unwrap(), root.clone());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let mut joined = false;
+        while std::time::Instant::now() < until {
+            joined = openings()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .and_then(Weak::upgrade)
+                .is_some();
+            if joined {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert!(
+            joined,
+            "cold open must have captured its epoch before registration"
+        );
+        let registration = register(&node).unwrap();
+        drop(held);
+        let cold = worker.join().unwrap().unwrap();
+        assert_eq!(cold.finish(Ok(42)).unwrap(), 42);
+        let warm = open(&root).unwrap();
+        assert!(Arc::ptr_eq(&warm.node, &node));
+        drop(registration);
+        assert!(
+            cold.check().is_err(),
+            "shutdown still retires a prior cold read"
+        );
+        assert!(warm.check().is_err(), "shutdown still retires a warm read");
+    }
+
+    #[test]
     fn replacement_registration_cannot_be_retired_by_old_owner() {
         let (directory, node) = fixture();
         let first = register(&node).unwrap();
@@ -590,6 +635,7 @@ mod tests {
     fn replacing_the_store_directory_cannot_revive_a_retired_reader() {
         fn copy(from: &Path, to: &Path) {
             std::fs::create_dir(to).unwrap();
+            std::fs::set_permissions(to, std::fs::metadata(from).unwrap().permissions()).unwrap();
             for entry in std::fs::read_dir(from).unwrap() {
                 let entry = entry.unwrap();
                 let target = to.join(entry.file_name());
