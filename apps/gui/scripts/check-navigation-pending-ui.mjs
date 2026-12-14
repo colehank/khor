@@ -74,11 +74,15 @@ try{
     }
     result.stageCode=6;await selected('sessions');
     const state=()=>page.locator('[data-shell-state]').evaluate(node=>({actual:node.dataset.actual,screen:node.dataset.screen,folded:node.dataset.folded,forgot:Number(node.dataset.forgot)}));
-    assert.deepEqual(await state(),{actual:'sessions',screen:'detail',folded:'false',forgot:0},'returning to old actual content is navigation, not collapse/root reset');
-    result.stageCode=7;await page.locator('[data-release]').click();await page.locator('[data-barrier][data-open=false]').waitFor();
+    // App deliberately opens a wide landing's list. Narrow navigation restores
+    // the seat's detail; only a true repeat is allowed to reset that seat.
+    const expected={actual:'sessions',screen:width<600?'detail':'list',folded:'false',forgot:0};
+    const settled=()=>page.waitForFunction(expected=>{const node=document.querySelector('[data-shell-state]');return node&&node.dataset.actual===expected.actual&&node.dataset.screen===expected.screen&&node.dataset.folded===expected.folded&&Number(node.dataset.forgot)===expected.forgot;},expected);
+    await settled();result.beforeRelease=await state();assert.deepEqual(result.beforeRelease,expected,'returning to old actual content is navigation, not collapse/root reset');
+    result.stageCode=7;await page.locator('[data-release]').click();await page.locator('[data-barrier][data-open=false]').waitFor({state:'attached'});
     await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});
     result.stageCode=8;if(guarded)await page.locator('[data-late-confirm]').click();
-    await selected('sessions');assert.deepEqual(await state(),{actual:'sessions',screen:'detail',folded:'false',forgot:0},'late content/approval cannot reclaim the newer destination');
+    await selected('sessions');await settled();result.afterRelease=await state();assert.deepEqual(result.afterRelease,expected,'late content/approval cannot reclaim the newer destination');
     assert.deepEqual(errors,[]);result.passed=true;
    }catch(error){result.kind=error.name==='TimeoutError'?'timeout':error.code==='ERR_ASSERTION'?'assertion':'operation';result.locations=[...String(error.stack).matchAll(/check-navigation-pending-ui\.mjs:(\d+):(\d+)/g)].slice(0,4).map(match=>({line:Number(match[1]),column:Number(match[2])}));await page.screenshot({path:join(out,engine+'-'+width+'-'+guarded+'-failure.png')}).catch(()=>{});}
    finally{await page.close();await writeFile(join(out,'navigation-pending.json'),JSON.stringify(results,null,2));}
