@@ -31,7 +31,7 @@ source=source.replace(/\r\n/g,'\n');
 source = stripTypeScriptTypes(source.replace(/^import .*;\n/gm, ''));
 const reactNames = 'useState,useRef,useEffect,useLayoutEffect,useMemo,useCallback';
 const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable,inspectBackendReadFailure';
-source = `const {${reactNames}}=globalThis.__shellHooks;const {${apiNames}}=globalThis.__shellApi;const {pollQueue}=globalThis.__shellReal;const HIDDEN_MS=10000;\n` + source;
+source = `const {readPerformance,readPerformanceRequest}=globalThis.__shellPerformance;const {${reactNames}}=globalThis.__shellHooks;const {${apiNames}}=globalThis.__shellApi;const {pollQueue}=globalThis.__shellReal;const HIDDEN_MS=10000;\n` + source;
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 let active;
 globalThis.__shellHooks={
@@ -46,13 +46,14 @@ class BackendUnavailable extends Error {}
 const transport={};
 globalThis.__shellApi=Object.fromEntries(apiNames.split(',').map(name=>[name,name==='BackendUnavailable'?BackendUnavailable:(...args)=>transport[name](...args)]));
 globalThis.__shellReal={pollQueue};
+globalThis.__shellPerformance={readPerformanceRequest(){return window.__sampling?++window.__perfSerial:0},readPerformance(stage,facts,request){window.__perfRecords.push({stage,facts,request})}};
 const {useShellReadings}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const originals={window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
 const turns=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 let timerId=0;
 function mount(overrides={}){
-  const timers=new Map(),events=new Map(),dispatched=[],sessions=[],devices=[],faces=[],announced=[],syncs=[];
-  globalThis.window={addEventListener(name,fn){let handlers=events.get(name);if(!handlers){handlers=new Set();events.set(name,handlers)}handlers.add(fn)},removeEventListener(name,fn){events.get(name)?.delete(fn);if(events.get(name)?.size===0)events.delete(name)},dispatchEvent(event){dispatched.push(event.type);for(const fn of [...events.get(event.type)??[]])fn(event);return true},setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
+  const timers=new Map(),frames=new Map(),events=new Map(),dispatched=[],sessions=[],devices=[],faces=[],announced=[],syncs=[];
+  globalThis.window={__sampling:overrides.sampling===true,__perfSerial:0,__perfRecords:[],requestAnimationFrame(fn){const id=++timerId;frames.set(id,fn);return id},cancelAnimationFrame(id){frames.delete(id)},addEventListener(name,fn){let handlers=events.get(name);if(!handlers){handlers=new Set();events.set(name,handlers)}handlers.add(fn)},removeEventListener(name,fn){events.get(name)?.delete(fn);if(events.get(name)?.size===0)events.delete(name)},dispatchEvent(event){dispatched.push(event.type);for(const fn of [...events.get(event.type)??[]])fn(event);return true},setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
   globalThis.setInterval=window.setInterval;globalThis.clearInterval=window.clearInterval;globalThis.setTimeout=window.setTimeout;globalThis.clearTimeout=window.clearTimeout;
   transport.fetchSessions=(order,signal)=>{const d=deferred();sessions.push({...d,order,signal});return d.promise;};
   transport.fetchDevices=()=>{const d=deferred();devices.push(d);return d.promise;};
@@ -64,7 +65,7 @@ function mount(overrides={}){
     async flush(){await turns();if(!h.closed)h.render();},
     beat(ms){for(const t of [...timers.values()])if(t.interval&&t.ms===ms)t.fn();},
   };
-  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs,events,dispatched});
+  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs,events,dispatched,frames,paint(){for(const [id,fn]of [...frames]){frames.delete(id);fn(performance.now())}}});
 }
 const results=[];
 const reported=[];const reportError=console.error;console.error=(...args)=>reported.push(args);
@@ -185,6 +186,37 @@ try {
     f.render();assert.equal(f.value.rawRows[0].id,'new');assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,1);
     f.close();assert.equal(f.events.size,0);
   });
+  if (source.includes('beginReadSample')) {
+  await check('disabled session sampling adds no frame or performance record',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'row'}]);await f.flush();
+    assert.equal(f.frames.size,0);assert.deepEqual(window.__perfRecords,[]);
+  });
+  await check('session sample ends only after list commit and its next frame',async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();
+    const begin=window.__perfRecords[0];assert.equal(begin.stage,'sessions.read');assert.equal(begin.request,1);
+    f.sessions[0].resolve([{id:'one'},{id:'two'}]);await turns();
+    assert.equal(window.__perfRecords.length,1,'transport resolution is not a React commit');assert.equal(f.frames.size,0);
+    f.render();assert.equal(f.frames.size,1);assert.equal(window.__perfRecords.length,1);
+    f.paint();const end=window.__perfRecords.at(-1);assert.equal(end.stage,'sessions.commit');assert.equal(end.request,begin.request);
+    assert.equal(end.facts.count,2);assert.equal(end.facts.result,'ready');assert.ok(end.facts.duration>=0);
+    const before=f.sessions.length;f.render();assert.equal(f.sessions.length,before);assert.equal(f.frames.size,0);
+  });
+  for(const departure of ['lock','sort','hidden','authority','unmount']) await check('session paint sample cancels on '+departure,async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();f.sessions[0].resolve([{id:'row'}]);await f.flush();
+    assert.equal(f.frames.size,1);
+    if(departure==='unmount')f.close();else if(departure==='authority')window.dispatchEvent(new Event('khor:read-authority-changed'));else f.render(departure==='lock'?{locked:true}:departure==='sort'?{arrangeBy:'name'}:{hidden:true});
+    await f.flush();f.paint();assert.ok(!window.__perfRecords.some(r=>r.stage==='sessions.commit'&&r.request===1));
+    assert.equal(window.__perfRecords.find(r=>r.request===1&&r.facts.result)?.facts.result,'cancelled');
+  });
+  await check('manual refresh and hidden reads respect anonymous sampling scope',async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();f.paint();
+    const before=window.__perfRecords.length;const refresh=f.value.refresh();await f.flush();
+    const begin=window.__perfRecords[before];assert.equal(begin.stage,'sessions.read');
+    f.sessions.at(-1).resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await refresh;await f.flush();f.paint();
+    const end=window.__perfRecords.at(-1);assert.equal(end.stage,'sessions.commit');assert.equal(end.request,begin.request);assert.equal(end.facts.count,1);
+    f.render({hidden:true});await f.flush();const hiddenCount=window.__perfRecords.length;f.sessions.at(-1).resolve([]);await f.flush();f.paint();assert.equal(window.__perfRecords.length,hiddenCount);
+  });
+  }
   await check('device refresh cannot replace a newer device poll',async own=>{
     const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
     const refresh=f.value.refresh();await f.flush();const old=f.devices.at(-1),session=f.sessions.at(-1);

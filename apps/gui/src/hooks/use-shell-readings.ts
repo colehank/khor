@@ -3,6 +3,7 @@ import { inspectBackendReadFailure, faceHere, fetchDevices, fetchSessions, syncN
 import { syncSessionDrafts } from "@/hooks/use-session-draft";
 import { HIDDEN_MS } from "@/hooks/use-hidden";
 import { pollQueue } from "@/lib/poll-queue";
+import { readPerformance, readPerformanceRequest } from "@/lib/read-performance";
 
 const POLL_MS = 2000;
 /**
@@ -42,6 +43,21 @@ const SYNC_WAIT_MS = 6_000;
     pump to its quiet pace. */
 const FACE_BEAT_MS = 10_000;
 
+type ReadSample = { request: number; start: number; done: boolean };
+function beginReadSample(visible: boolean): ReadSample | null {
+  const request = visible ? readPerformanceRequest() : 0;
+  if (!request) return null;
+  const sample = {request, start: performance.now(), done: false};
+  readPerformance('sessions.read', {}, request);
+  return sample;
+}
+function endReadSample(sample: ReadSample | null, result: 'ready' | 'failed' | 'cancelled', count?: number) {
+  if (!sample || sample.done) return;
+  sample.done = true;
+  readPerformance(result === 'ready' ? 'sessions.commit' : 'sessions.read',
+    {duration: performance.now() - sample.start, result, ...(count === undefined ? {} : {count})}, sample.request);
+}
+
 type ReadingsOptions = {
   arrangeBy: string;
   hidden: boolean;
@@ -71,6 +87,21 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const lifetime = useRef(0);
   const committedPolicy = useRef({ arrangeBy, locked, active: false });
   const deviceLifetime = useRef(0);
+  const samplingVisible = useRef(!hidden);
+  useLayoutEffect(() => { samplingVisible.current = !hidden; return () => { samplingVisible.current = false; }; }, [hidden]);
+  const pendingPaint = useRef<{sample: ReadSample; count: number; owner: number} | null>(null);
+  const paintFrame = useRef<number | null>(null);
+  const cancelPaint = useCallback(() => {
+    if (paintFrame.current !== null) window.cancelAnimationFrame(paintFrame.current);
+    paintFrame.current = null;
+    endReadSample(pendingPaint.current?.sample ?? null, 'cancelled');
+    pendingPaint.current = null;
+  }, []);
+  const queuePaint = useCallback((sample: ReadSample | null, count: number, owner: number) => {
+    cancelPaint();
+    if (sample && samplingVisible.current) pendingPaint.current = {sample, count, owner};
+    else endReadSample(sample, 'cancelled');
+  }, [cancelPaint]);
   useLayoutEffect(() => { deviceLifetime.current++; return () => { deviceLifetime.current++; }; }, [locked, readingEpoch]);
   const waits = useRef(new Set<() => void>());
   useLayoutEffect(() => {
@@ -78,24 +109,26 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     committedPolicy.current = { arrangeBy, locked, active: true };
     return () => {
       committedPolicy.current.active = false;
+      cancelPaint();
       lifetime.current++;
       for (const release of waits.current) release();
       waits.current.clear();
     };
-  }, [arrangeBy, locked, readingEpoch]);
+  }, [arrangeBy, locked, readingEpoch, cancelPaint]);
   const pollSessions = useMemo(pollQueue, [arrangeBy]);
   const pollDevices = useMemo(pollQueue, []);
   const authorityPending = useRef(false);
   const invalidateAuthority = useCallback(() => {
     if (authorityPending.current) return false;
     authorityPending.current = true;
+    cancelPaint();
     lifetime.current++; deviceLifetime.current++;
     sessionKnown.current = false; sessionFailures.current = 0;
     setRows([]); setDevices([]); setRowsRead(false); setDevicesRead(false); setSessionReadError(null);
     delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
     setReadingEpoch(value => value + 1);
     return true;
-  }, []);
+  }, [cancelPaint]);
   useEffect(() => {
     const changed = () => { invalidateAuthority(); };
     window.addEventListener('khor:read-authority-changed', changed);
@@ -109,6 +142,26 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       window.dispatchEvent(new Event('khor:read-authority-refreshed'));
     }
   }, [rawRows, rowsRead, sessionReadError]);
+  // Read sampling observes the existing row commit. It owns no React state
+  // and schedules a frame only while opt-in collection has a pending sample.
+  useEffect(() => {
+    const pending = pendingPaint.current;
+    if (!pending || !rowsRead || locked || hidden) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (pendingPaint.current !== pending) return;
+      paintFrame.current = null; pendingPaint.current = null;
+      endReadSample(pending.sample, pending.owner === lifetime.current ? 'ready' : 'cancelled', pending.count);
+    });
+    paintFrame.current = frame;
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (paintFrame.current === frame) paintFrame.current = null;
+      if (pendingPaint.current === pending) {
+        pendingPaint.current = null;
+        endReadSample(pending.sample, 'cancelled');
+      }
+    };
+  }, [rawRows, rowsRead, locked, hidden, readingEpoch]);
   // **Telling the resident a face is on screen** (round NET-6): its pump
   // syncs every 5 s while one is and every 30 s while none is, and a face
   // arriving gets a round at once — so a person coming back never reads
@@ -153,6 +206,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     const read = async () => {
       if (!live || owner !== lifetime.current) return;
       const request = ++sessionRequest.current;
+      const sample = beginReadSample(samplingVisible.current);
       // Counted where the call is made, not where it lands: a read that never
       // answers and a read that was never asked for are different bugs, and
       // the window is the only place that can tell them apart.
@@ -162,7 +216,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       // the read answers, or a draft written this instant is not yet visible).
       return (syncSessionDrafts(), fetchSessions(arrangeBy, cancellation.signal))
         .then((rows) => {
-          if (!live || owner !== lifetime.current || request < sessionApplied.current) return;
+          if (!live || owner !== lifetime.current || request < sessionApplied.current) { endReadSample(sample, 'cancelled'); return; }
           sessionApplied.current = request;
           const w = window as unknown as {
             __sessionReadError?: string;
@@ -177,6 +231,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
           // left `rowsRead` false and the list on its skeleton for ever, while
           // the error the page recorded said the read had failed when it had
           // not (measured on Windows, 2026-11-16).
+          queuePaint(sample, rows.length, owner);
           setRows(rows);
           sessionKnown.current = true;
           sessionFailures.current = 0;
@@ -193,9 +248,10 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
           }
         })
         .catch(async (error) => {
-          if (!live || owner !== lifetime.current || request < sessionApplied.current) return;
+          if (!live || owner !== lifetime.current || request < sessionApplied.current) { endReadSample(sample, 'cancelled'); return; }
           const failure = await inspectBackendReadFailure(error);
-          if (!failure || !live || owner !== lifetime.current || request < sessionApplied.current) return;
+          if (!failure || !live || owner !== lifetime.current || request < sessionApplied.current) { endReadSample(sample, 'cancelled'); return; }
+          endReadSample(sample, 'failed');
           sessionApplied.current = request;
           const key = `${failure.kind}:${failure.message}`;
           const firstFailure = lastFailure.current !== key;
@@ -233,7 +289,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     // so coming back is a fresh answer immediately rather than after a
     // wait — no extra wiring, and nothing to remember to clear.
     //
-  }, [arrangeBy, hidden, woken, locked, readingEpoch, pollSessions, invalidateAuthority]);
+  }, [arrangeBy, hidden, woken, locked, readingEpoch, pollSessions, invalidateAuthority, queuePaint]);
 
   // **The machines, at the pace of whichever screen is up.** The vitals
   // in a row move every few seconds and the machines landing draws them;
@@ -310,31 +366,39 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     const policy = committedPolicy.current;
     if (!policy.active || policy.locked) return;
     const owner = lifetime.current;
-    // The timeout belongs to this refresh. Release it when sync finishes or
-    // its owner leaves; a quick refresh must not retain a six-second timer.
-    let release = () => {};
-    const bounded = new Promise<void>(resolve => {
-      const timer = window.setTimeout(() => release(), SYNC_WAIT_MS);
-      release = () => { window.clearTimeout(timer); waits.current.delete(release); resolve(); };
-      waits.current.add(release);
-    });
-    try { await Promise.race([syncNow().catch(() => undefined), bounded]); }
-    finally { release(); }
-    if (owner !== lifetime.current) return;
-    const request = ++sessionRequest.current;
-    const device = ++deviceRequest.current;
-    const [sessions, machines] = await Promise.all([fetchSessions(policy.arrangeBy), fetchDevices()]);
-    if (owner !== lifetime.current) return;
-    if (request >= sessionApplied.current) {
-      sessionApplied.current = request;
-      setRows(sessions);setRowsRead(true);setSessionReadError(null);
-      sessionKnown.current = true; sessionFailures.current = 0; lastFailure.current = null;
-      delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
+    const sample = beginReadSample(samplingVisible.current);
+    try {
+      // The timeout belongs to this refresh. Release it when sync finishes or
+      // its owner leaves; a quick refresh must not retain a six-second timer.
+      let release = () => {};
+      const bounded = new Promise<void>(resolve => {
+        const timer = window.setTimeout(() => release(), SYNC_WAIT_MS);
+        release = () => { window.clearTimeout(timer); waits.current.delete(release); resolve(); };
+        waits.current.add(release);
+      });
+      try { await Promise.race([syncNow().catch(() => undefined), bounded]); }
+      finally { release(); }
+      if (owner !== lifetime.current) { endReadSample(sample, 'cancelled'); return; }
+      const request = ++sessionRequest.current;
+      const device = ++deviceRequest.current;
+      const [sessions, machines] = await Promise.all([fetchSessions(policy.arrangeBy), fetchDevices()]);
+      if (owner !== lifetime.current) { endReadSample(sample, 'cancelled'); return; }
+      if (request >= sessionApplied.current) {
+        sessionApplied.current = request;
+        queuePaint(sample, sessions.length, owner);
+        setRows(sessions);setRowsRead(true);setSessionReadError(null);
+        sessionKnown.current = true; sessionFailures.current = 0; lastFailure.current = null;
+        delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
+      }
+      if (request < sessionApplied.current) endReadSample(sample, 'cancelled');
+      if (device >= deviceApplied.current) {
+        deviceApplied.current = device;
+        setDevices(machines);setDevicesRead(true);
+      }
+    } catch (error) {
+      endReadSample(sample, owner === lifetime.current ? 'failed' : 'cancelled');
+      throw error;
     }
-    if (device >= deviceApplied.current) {
-      deviceApplied.current = device;
-      setDevices(machines);setDevicesRead(true);
-    }
-  }, []);
+  }, [queuePaint]);
   return { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh, refreshDevices };
 }
