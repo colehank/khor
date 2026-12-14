@@ -4155,6 +4155,7 @@ async fn preview_import(
     home: &str,
     row: &khor_node::session_import::ImportRow,
     root: &std::path::Path,
+    json: bool,
 ) -> Result<(), String> {
     use khor_node::session_content::{
         ContentEvent, ContentLocator,
@@ -4216,11 +4217,18 @@ async fn preview_import(
         else {
             continue;
         };
-        println!("{role}\t{}", text.escape_debug());
+        if !json {
+            println!("{role}\t{}", text.escape_debug());
+        }
         messages.push(serde_json::json!({"role":role,"text":text}));
     }
     let partial = page.older.is_some() || !page.references.is_empty();
-    record_data(serde_json::json!({"kind":"preview","messages":messages,"partial":partial}));
+    let data = serde_json::json!({"kind":"preview","messages":messages,"partial":partial});
+    if json {
+        println!("{}", json_output(&data)?);
+    } else {
+        record_data(data);
+    }
     Ok(())
 }
 
@@ -4235,6 +4243,7 @@ fn import(rest: &[String]) -> Result<(), String> {
     let mut which = None;
     let mut fork = false;
     let mut preview = false;
+    let mut json = false;
     let mut token = None;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
@@ -4245,8 +4254,9 @@ fn import(rest: &[String]) -> Result<(), String> {
             "--token"=>token=Some(args.next().ok_or("--token requires a value")?.clone()),
             "--fork"=>fork=true,
             "--preview"=>preview=true,
+            "--json"=>json=true,
             value if !value.starts_with('-')&&which.is_none()=>which=Some(value.to_owned()),
-            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
+            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [--json] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
         }
     }
     if preview && (fork || token.is_some() || which.is_none()) {
@@ -4271,6 +4281,17 @@ fn import(rest: &[String]) -> Result<(), String> {
         .filter(|row| agent.as_ref().is_none_or(|agent| &row.agent == agent))
         .collect();
     let Some(which) = which else {
+        if json {
+            let mut selected = value.clone();
+            selected
+                .rows
+                .retain(|row| agent.as_ref().is_none_or(|name| &row.agent == name));
+            selected
+                .agents
+                .retain(|source| agent.as_ref().is_none_or(|name| &source.agent == name));
+            println!("{}", json_output(&selected)?);
+            return Ok(());
+        }
         record_data(serde_json::to_value(&value).map_err(|error| error.to_string())?);
         for source in &value.agents {
             println!(
@@ -4340,7 +4361,7 @@ fn import(rest: &[String]) -> Result<(), String> {
         if row.preview == Some(false) {
             return Err("This agent offers no safe history reader".into());
         }
-        return rt()?.block_on(preview_import(&n, &home, row, &command_root()));
+        return rt()?.block_on(preview_import(&n, &home, row, &command_root(), json));
     }
     let intent = if fork {
         ImportIntent::Fork
@@ -4372,8 +4393,12 @@ fn import(rest: &[String]) -> Result<(), String> {
         },
     ))?;
     record_data(serde_json::to_value(&result).map_err(|error| error.to_string())?);
-    if let SessionImportReply::Imported { id, .. } = result {
-        println!("{id}");
+    if let SessionImportReply::Imported { id, .. } = &result {
+        if json {
+            println!("{}", json_output(&result)?);
+        } else {
+            println!("{id}");
+        }
         Ok(())
     } else {
         Err("Unexpected import action response".into())

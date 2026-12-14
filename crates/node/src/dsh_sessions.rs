@@ -473,6 +473,65 @@ mod tests {
     const PROVIDER_TITLE: &str = r#"{"type":"session/title","seq":18,"time":2,"data":{"title":"Clarifying questions for agent-delete safety design","messageSeqs":[8],"source":{"kind":"provider","provider":"session-title-all-prompts-llm"}}}"#;
     const LABEL: &str = r#"{"type":"subagent/descriptor","seq":0,"time":1,"data":{"version":3,"mode":"continuable","label":"Design doc buildability check"}}"#;
 
+    #[test]
+    fn dsh_resume_seeds_exact_public_history_or_refuses_an_incomplete_base() {
+        use crate::session_content::journal::{Identity, Journal, Opening, Source};
+        let root = tempfile::tempdir().unwrap();
+        let key = Identity {
+            home: khor_core::DeviceId([4; 32]),
+            agent: "dsh".into(),
+            native_id: "original".into(),
+        };
+        let file = root.path().join("session.v4.jsonl.zstd");
+        let pack = |text: &str| {
+            let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+            let size = text.len() as u32;
+            frame.extend(size.to_le_bytes());
+            frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+            frame.extend_from_slice(text.as_bytes());
+            frame
+        };
+        let header =
+            serde_json::json!({"type":"session","id":"original","version":4,"cwd":root.path()})
+                .to_string()
+                + "\n";
+        let event = |kind: &str, text: &str| {
+            serde_json::json!({"type":"user/message","data":{"source":{"kind":kind},"content":[{"type":"text","text":text}]}}).to_string()+"\n"
+        };
+        let text =
+            header + &event("runtime-context", "hidden context") + &event("user", "visible marker");
+        let middle = text.len() - 6;
+        std::fs::write(
+            &file,
+            [pack(&text[..middle]), pack(&text[middle..])].concat(),
+        )
+        .unwrap();
+        let mut journal = Journal::open(root.path(), key.clone(), Opening::Resume).unwrap();
+        assert!(journal.is_pending());
+        assert!(seed_journal(&file, "another", &mut journal).is_err());
+        seed_journal(&file, "original", &mut journal).unwrap();
+        journal.commit_base().unwrap();
+        drop(journal);
+        let source = Source::find(root.path(), key.clone()).unwrap().unwrap();
+        let mut data = String::new();
+        source.open().unwrap().read_to_string(&mut data).unwrap();
+        assert_eq!(data.matches("visible marker").count(), 1);
+        assert!(!data.contains("hidden context"));
+        for broken in [
+            pack(&text[..middle]),
+            vec![1, 2, 3],
+            pack(&(text.clone() + &text)),
+        ] {
+            std::fs::write(&file, broken).unwrap();
+            let mut pending = Journal::open(root.path(), key.clone(), Opening::Load).unwrap();
+            assert!(seed_journal(&file, "original", &mut pending).is_err());
+            pending.abort_base().unwrap();
+        }
+        let mut after = String::new();
+        source.open().unwrap().read_to_string(&mut after).unwrap();
+        assert_eq!(after, data);
+    }
+
     fn scan_all(text: &str) -> Scan {
         scan(text, &mut |_| false)
     }

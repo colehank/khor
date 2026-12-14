@@ -14,13 +14,7 @@ pub(super) async fn verified_cli(spec: &AgentSpec) -> Option<String> {
     if crate::agent_registry::builtin(id)?.spec().as_ref() != Some(spec) {
         return None;
     }
-    let program = match provider {
-        "codex" => std::env::var("KHOR_CODEX")
-            .ok()
-            .or_else(|| crate::agent_fleet::adapter_program("codex"))?,
-        "dsh" => crate::agent_fleet::program("dsh")?,
-        _ => return None,
-    };
+    let program = program(provider)?;
     let mut command = tokio::process::Command::new(program);
     command
         .arg("--version")
@@ -30,18 +24,128 @@ pub(super) async fn verified_cli(spec: &AgentSpec) -> Option<String> {
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(4), command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    // Even an accidental wrapper printing an unbounded banner cannot use
+    // the import process as an unbounded output sink.
+    use tokio::io::AsyncReadExt;
+    let mut child = command.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?.take(129);
+    let mut bytes = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        stdout.read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > 128 || !child.wait().await.ok()?.success() {
+            return None;
+        }
+        Some(())
+    })
+    .await
+    .ok()??;
+    let version = std::str::from_utf8(&bytes).ok()?.trim();
+    let version = version.strip_suffix(" (Claude Code)").unwrap_or(version);
+    let numeric = version.strip_prefix("codex-cli ").unwrap_or(version);
+    (!numeric.is_empty()
+        && numeric.len() <= 64
+        && numeric
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)))
+    .then(|| version.to_owned())
+}
+
+pub(super) fn program(provider: &str) -> Option<String> {
+    let key = match provider {
+        "codex" => "KHOR_CODEX",
+        "claude" => "KHOR_CLAUDE",
+        "dsh" => return crate::agent_fleet::program("dsh"),
+        _ => return None,
+    };
+    std::env::var(key)
+        .ok()
+        .filter(|path| !path.is_empty())
+        .or_else(|| crate::agent_fleet::adapter_program(provider))
+}
+
+/// A missing env credential and a missing managed store are conclusive for
+/// the audited default profile. Store presence alone never proves sign-in.
+/// Do not open the store or include environment values in a verdict.
+pub(super) fn dsh_missing_auth(root: &Path) -> bool {
+    std::env::var_os("DEEPSEEK_API_KEY").is_none_or(|key| key.is_empty())
+        && !crate::adaptor::dsh_home(root)
+            .join(".credentials.yaml")
+            .is_file()
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct Installation {
+    pub cli: Option<bool>,
+    pub desktop: Option<bool>,
+    pub authenticated: Option<bool>,
+}
+
+pub(super) async fn installation(root: &Path, spec: &AgentSpec, verified: bool) -> Installation {
+    let Some(provider) = native_history_agent(spec) else {
+        return Installation::default();
+    };
+    let program = program(provider);
+    let mut facts = Installation {
+        cli: Some(program.is_some()),
+        desktop: desktop(root, provider),
+        authenticated: None,
+    };
+    if !verified || !matches!(spec.origin, Some(Origin::Builtin { .. })) {
+        return facts;
     }
-    let version = std::str::from_utf8(&output.stdout).ok()?.trim();
-    match (provider, version) {
-        ("codex", "codex-cli 0.177.4") | ("dsh", "0.2.1-rc.5") => Some(version.to_owned()),
-        _ => None,
+    if provider == "dsh" && dsh_missing_auth(root) {
+        facts.authenticated = Some(false);
     }
+    if provider == "claude"
+        && let Some(bin) = program
+    {
+        // Status only. Never capture the account name, organisation, key,
+        // stderr or other identity details printed by the vendor.
+        let mut command = tokio::process::Command::new(bin);
+        command
+            .args(["auth", "status"])
+            .env("CLAUDE_CONFIG_DIR", crate::adaptor::claude_home(root))
+            .env("PATH", Node::user_path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        if let Ok(Ok(status)) =
+            tokio::time::timeout(std::time::Duration::from_secs(4), command.status()).await
+        {
+            facts.authenticated = match status.code() {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            };
+        }
+    }
+    facts
+}
+
+/// A CLI or project store does not imply that a desktop application exists.
+/// Report only positive installation evidence from known bundle layouts.
+fn desktop(root: &Path, provider: &str) -> Option<bool> {
+    let name = match provider {
+        "codex" => "Codex",
+        "claude" => "Claude",
+        _ => return None,
+    };
+    let home = crate::adaptor::vendor_home(root);
+    let bundle = format!("{name}.app/Contents/Info.plist");
+    let found = (cfg!(target_os = "macos")
+        && [home.join("Applications"), PathBuf::from("/Applications")]
+            .iter()
+            .any(|base| base.join(&bundle).is_file()))
+        || cfg!(windows)
+            && home
+                .join("AppData/Local/Programs")
+                .join(name)
+                .join(format!("{name}.exe"))
+                .is_file();
+    found.then_some(true)
 }
 
 pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
@@ -64,8 +168,12 @@ pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
         native_history_agent(&snapshot.spec)?,
         snapshot.exclusive_cli.as_deref()?,
     ) {
-        ("codex", "codex-cli 0.177.4") if snapshot.catalog.capabilities.load => Some("codex"),
-        ("dsh", "0.2.1-rc.5") if snapshot.catalog.capabilities.resume => Some("dsh"),
+        ("codex", "codex-cli 0.175.0" | "codex-cli 0.177.4")
+            if snapshot.catalog.capabilities.load =>
+        {
+            Some("codex")
+        }
+        ("dsh", "0.2.1-rc.5" | "0.3.0-rc.2") if snapshot.catalog.capabilities.resume => Some("dsh"),
         _ => None,
     }
 }
@@ -87,6 +195,27 @@ pub(super) fn execution(
         Some(false) => RecoveryExecution::Ended,
         None => RecoveryExecution::Unknown,
     }
+}
+
+/// A previously free lock is only a preflight observation. Verify that
+/// the provider now holds it before the first writable history can publish.
+pub(crate) fn verify_occupied(
+    root: &Path,
+    provider: &str,
+    identity: &crate::session_content::journal::Identity,
+    cwd: &Path,
+) -> Result<(), String> {
+    let row = khor_acp::CatalogSession {
+        id: identity.native_id.clone(),
+        cwd: cwd.to_path_buf(),
+        title: None,
+        updated_at: None,
+        archived: None,
+    };
+    if provider != identity.agent || execution(root, provider, &row) != RecoveryExecution::Live {
+        return Err("The native provider did not acquire the original writer lease".into());
+    }
+    Ok(())
 }
 
 fn dsh_occupied(root: &Path, row: &khor_acp::CatalogSession) -> Option<bool> {
@@ -182,4 +311,44 @@ pub(crate) fn recovery_allowed(
             && row.cwd.is_dir()
             && execution(root, provider, row) == RecoveryExecution::Ended
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn session_import_codex_cold_owner_requires_provider_and_both_lock_observations() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let id = "12345678-1234-7234-8234-123456789abc";
+        let base = root.join(".codex/thread-writer-locks");
+        std::fs::create_dir_all(&base).unwrap();
+        let row = khor_acp::CatalogSession {
+            id: id.into(),
+            cwd: root.to_owned(),
+            title: None,
+            updated_at: None,
+            archived: None,
+        };
+        let key = crate::session_content::journal::Identity {
+            home: khor_core::DeviceId([7; 32]),
+            agent: "codex".into(),
+            native_id: id.into(),
+        };
+        let check = || execution(root, "codex", &row);
+        assert_eq!(check(), RecoveryExecution::Unknown);
+        let coordinator = std::fs::File::create(base.join(".coordination.lock")).unwrap();
+        coordinator.try_lock().unwrap();
+        assert_eq!(check(), RecoveryExecution::Unknown);
+        drop(coordinator);
+        assert_eq!(check(), RecoveryExecution::Ended);
+        assert!(verify_occupied(root, "codex", &key, root).is_err());
+        let held = std::fs::File::create(base.join(format!("{id}.lock"))).unwrap();
+        held.try_lock().unwrap();
+        assert_eq!(check(), RecoveryExecution::Live);
+        verify_occupied(root, "codex", &key, root).unwrap();
+        drop(held);
+        assert_eq!(check(), RecoveryExecution::Ended);
+        assert!(verify_occupied(root, "dsh", &key, root).is_err());
+    }
 }

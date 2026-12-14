@@ -48,6 +48,23 @@ pub struct ImportAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
+    /// Presence, vendor version, history and sign-in are independent facts.
+    /// Absence of a field means there was no authoritative answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cli: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cli_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub desktop: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub authenticated: Option<bool>,
     /// An initialized ACP endpoint can receive session/new. Login can still be required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
