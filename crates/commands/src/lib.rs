@@ -4234,6 +4234,52 @@ async fn preview_import(
 
 /// Selection uses a fresh source catalog. A temporary preview has no action
 /// token, execution claim or roster mutation.
+/// ACP identifiers are opaque. A provider can use "1" as the original ID
+/// even when that session is no longer the first row in the filtered list.
+enum ImportTarget<'a> {
+    Number(usize),
+    Native(&'a str),
+    Positional(&'a str),
+}
+impl ImportTarget<'_> {
+    fn index<'a>(self, ids: impl Iterator<Item = &'a str>) -> Result<usize, &'static str> {
+        let text = match self {
+            Self::Number(number) => return number.checked_sub(1).ok_or("Row numbers start at one"),
+            Self::Native(text) | Self::Positional(text) => text,
+        };
+        let mut matches = ids.enumerate().filter(|(_, id)| *id == text);
+        let found = matches.next().map(|(index, _)| index);
+        if matches.next().is_some() {
+            return Err("This native ID occurs in multiple agents. Select an agent or use --row");
+        }
+        if matches!(self, Self::Positional(_))
+            && let Ok(number) = text.parse::<usize>()
+        {
+            let index = number.checked_sub(1);
+            if found.is_some() && found != index {
+                return Err("Numeric ID conflicts with row numbering. Use --native-id or --row");
+            }
+            return index.ok_or("Row numbers start at one");
+        }
+        found.ok_or("The requested session is not in this source catalog")
+    }
+}
+
+#[test]
+fn session_import_numeric_ids_never_silently_choose_another_row() {
+    let ids = ["other", "1", "0", "-a", "duplicate", "duplicate"];
+    let select = |target: ImportTarget<'_>| target.index(ids.into_iter());
+    assert!(select(ImportTarget::Positional("1")).is_err());
+    assert_eq!(select(ImportTarget::Number(1)), Ok(0));
+    assert_eq!(select(ImportTarget::Native("1")), Ok(1));
+    assert_eq!(select(ImportTarget::Native("0")), Ok(2));
+    assert_eq!(select(ImportTarget::Native("-a")), Ok(3));
+    assert!(select(ImportTarget::Native("duplicate")).is_err());
+    assert!(select(ImportTarget::Number(0)).is_err());
+    assert_eq!(select(ImportTarget::Positional("3")), Ok(2));
+    assert_eq!(select(ImportTarget::Positional("other")), Ok(0));
+}
+
 fn import(rest: &[String]) -> Result<(), String> {
     use khor_node::session_import::{ImportIntent, SessionImportAction, SessionImportReply};
     let n = node()?;
@@ -4247,16 +4293,32 @@ fn import(rest: &[String]) -> Result<(), String> {
     let mut token = None;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
-        match arg.as_str(){
-            "--machine"=>machine=args.next().ok_or("--machine requires a source")?.clone(),
-            "--refresh"=>refresh=Some(args.next().ok_or("--refresh requires an agent")?.clone()),
-            "--agent"=>agent=Some(args.next().ok_or("--agent requires a name")?.clone()),
-            "--token"=>token=Some(args.next().ok_or("--token requires a value")?.clone()),
-            "--fork"=>fork=true,
-            "--preview"=>preview=true,
-            "--json"=>json=true,
-            value if !value.starts_with('-')&&which.is_none()=>which=Some(value.to_owned()),
-            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [--json] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
+        match arg.as_str() {
+            "--machine" => machine = args.next().ok_or("--machine requires a source")?.clone(),
+            "--refresh" => {
+                refresh = Some(args.next().ok_or("--refresh requires an agent")?.clone())
+            }
+            "--agent" => agent = Some(args.next().ok_or("--agent requires a name")?.clone()),
+            "--token" => token = Some(args.next().ok_or("--token requires a value")?.clone()),
+            "--fork" => fork = true,
+            "--preview" => preview = true,
+            "--json" => json = true,
+            "--native-id" if which.is_none() => {
+                which = Some(ImportTarget::Native(
+                    args.next().ok_or("--native-id requires an identifier")?,
+                ))
+            }
+            "--row" if which.is_none() => {
+                which = Some(ImportTarget::Number(
+                    args.next()
+                        .and_then(|n| n.parse().ok())
+                        .ok_or("--row requires a row number")?,
+                ))
+            }
+            value if !value.starts_with('-') && which.is_none() => {
+                which = Some(ImportTarget::Positional(value))
+            }
+            _ => return Err(format!("Use khor {}", execution::grammar("import"))),
         }
     }
     if preview && (fork || token.is_some() || which.is_none()) {
@@ -4294,6 +4356,9 @@ fn import(rest: &[String]) -> Result<(), String> {
         }
         record_data(serde_json::to_value(&value).map_err(|error| error.to_string())?);
         for source in &value.agents {
+            if agent.as_ref().is_some_and(|name| &source.agent != name) {
+                continue;
+            }
             println!(
                 "{}\t{}\t{}\t{}",
                 source.agent,
@@ -4323,11 +4388,11 @@ fn import(rest: &[String]) -> Result<(), String> {
             println!(
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 index + 1,
-                row.agent,
-                row.title,
-                row.cwd,
+                row.agent.replace(char::is_control, " "),
+                row.title.replace(char::is_control, " "),
+                row.cwd.replace(char::is_control, " "),
                 action,
-                row.native_id,
+                row.native_id.replace(char::is_control, " "),
                 if row.preview == Some(true) {
                     "preview"
                 } else {
@@ -4342,21 +4407,11 @@ fn import(rest: &[String]) -> Result<(), String> {
         }
         return Ok(());
     };
-    let row = if let Ok(index) = which.parse::<usize>() {
-        rows.get(index.saturating_sub(1))
-            .filter(|_| index > 0)
-            .copied()
-    } else {
-        let mut matches = rows.iter().filter(|row| row.native_id == which);
-        let found = matches.next().copied();
-        if matches.next().is_some() {
-            return Err(
-                "This native ID occurs in multiple agents; select an agent or row number".into(),
-            );
-        }
-        found
-    }
-    .ok_or("The requested session is not in this source catalog")?;
+    let index = which.index(rows.iter().map(|row| row.native_id.as_str()))?;
+    let row = rows
+        .get(index)
+        .copied()
+        .ok_or("The requested session is not in this source catalog")?;
     if preview {
         if row.preview == Some(false) {
             return Err("This agent offers no safe history reader".into());
