@@ -44,7 +44,7 @@ fn snapshot_with(
         .write(true)
         .create(true)
         .truncate(false)
-        .open(dir.join("cache.lock"))?;
+        .open(dir.join(format!("{key}.lock")))?;
     lock.lock()?;
     let before = version(&source)?;
     if let Ok(bytes) = fs::read(&stamp)
@@ -137,6 +137,42 @@ mod tests {
         prepare(root.path(), &source);
         assert_ne!(replaced.file, version(&path).unwrap().file);
     }
+    #[test]
+    fn a_waiting_snapshot_does_not_block_an_unrelated_session() {
+        use std::{sync::mpsc, thread, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("source-a");
+        let b = root.path().join("source-b");
+        fs::write(&a, "a\n").unwrap();
+        fs::write(&b, "b\n").unwrap();
+        let (entered, ready) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let first_root = root.path().to_owned();
+        let first = thread::spawn(move || {
+            snapshot_with(&first_root, &a, "same-native-id", || {
+                entered.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+                Ok("a\n".into())
+            })
+            .unwrap()
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (finished, done) = mpsc::channel();
+        let second_root = root.path().to_owned();
+        let second = thread::spawn(move || {
+            let result = snapshot_with(&second_root, &b, "same-native-id", || Ok("b\n".into()));
+            finished.send(result.is_ok()).unwrap();
+        });
+        let independent = done.recv_timeout(Duration::from_secs(2)).unwrap_or(false);
+        release.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(
+            independent,
+            "unrelated DSH profiles/sessions shared a snapshot lock"
+        );
+    }
+
     #[test]
     fn incomplete_tail_is_not_published_and_identical_decoded_bytes_do_not_reset() {
         let root = tempfile::tempdir().unwrap();
