@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {controlFailure,controlNumericVerdict} from './installed-gui/control-result.mjs';
 import {summarizeInstalledControl} from './installed-gui/metrics.mjs';
-import {readFile} from 'node:fs/promises';
+import {checkInstalledControl} from './installed-gui/performance.mjs';
 import {controlNumericError} from './installed-gui/control-result.mjs';
 const metrics={baselineFrameMs:15.599999999998545,frames:{n:50,p95:15.7,max:46.80000000000291},firstFeedbackMs:{n:30,p95:25}};
 assert(controlNumericVerdict(metrics).passed);
@@ -14,9 +14,8 @@ const trace={samples:[{stage:'frame',at:1,duration:metrics.baselineFrameMs},{sta
 assert.equal(summarizeInstalledControl(trace).gapsOver3T,0,'equal 3T must not fail due only to floating subtraction');
 // Execute the real control runner's failure flow: late numeric/capture trouble
 // must not replace the original interaction timeout and its source location.
-const source=await readFile(new URL('./installed-gui/performance.mjs',import.meta.url),'utf8'),start=source.indexOf('export async function checkInstalledControl'),end=source.indexOf('\nasync function railBaseline',start);
 const output=[];let captureBroken=false;
-const run=new Function('assert','native','controlState','clickExercise','begin','delay','collect','exerciseSpecialInputs','buttons','selected','finish','summarizeInstalledControl','controlFailure','controlNumericVerdict','controlNumericError','mkdir','writeFile','join','safe',source.slice(start,end).replace('export ','')+';return checkInstalledControl;')(
+const run=new Function('assert','native','controlState','clickExercise','begin','delay','collect','exerciseSpecialInputs','buttons','selected','finish','summarizeInstalledControl','controlFailure','controlNumericVerdict','controlNumericError','mkdir','writeFile','join','safe',checkInstalledControl.toString()+';return checkInstalledControl;')(
  assert,async()=>{},async()=>({entries:[{index:0,landing:'sessions'},{index:1,landing:'devices'}]}),()=>async()=>{throw timeout},async()=>{},async()=>{},async()=>{},async()=>{},()=>{},()=>{},async()=>{if(captureBroken)throw new Error('capture failed');return trace},summarizeInstalledControl,controlFailure,controlNumericVerdict,controlNumericError,async()=>{},async(_path,text)=>output.push(JSON.parse(text)),(...parts)=>parts.join('/'),value=>value);
 const page={locator:()=>({filter(){return this},first(){return this},async waitFor(){}})};
 await assert.rejects(run(page,{out:'isolated',build:{},name:'wide-main',selector:'main'}),error=>error===timeout&&error.controlFailure.stageCode===3&&error.controlFailure.iteration===0);
