@@ -57,10 +57,12 @@ pub(crate) fn program(provider: &str) -> Option<String> {
         "dsh" => return crate::agent_fleet::program("dsh"),
         _ => return None,
     };
-    std::env::var(key)
-        .ok()
-        .filter(|path| !path.is_empty())
-        .or_else(|| crate::agent_fleet::adapter_program(provider))
+    match std::env::var(key) {
+        // Match the shim's explicit override rule. A missing override does
+        // not permit accidentally selecting a different local installation.
+        Ok(named) => crate::vendor_bin(&named, &crate::spawn_path(&named), None),
+        Err(_) => crate::agent_fleet::adapter_program(provider),
+    }
 }
 
 /// ACP can resume without an account. Require at least a nonempty credential

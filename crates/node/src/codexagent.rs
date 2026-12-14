@@ -111,6 +111,16 @@ const CODEX_ENV: &str = "KHOR_CODEX";
 /// wedged child, not a slow turn.
 const ANSWER_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
+enum ResumeFailure {
+    Login,
+    Other(String),
+}
+impl From<String> for ResumeFailure {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
 /// One codex child and the turn in flight against it.
 struct Shim {
     config: Mutex<config::Config>,
@@ -511,7 +521,14 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                         *s_load.mcp.lock().unwrap() = load.mcp_servers.clone();
                         match s_load.start_codex_resume(&cwd, &sid).await {
                             Ok((m, _)) => model = m,
-                            Err(e) => return responder.respond_with_internal_error(e),
+                            Err(ResumeFailure::Login) => {
+                                return responder.respond_with_error(
+                                    agent_client_protocol::Error::auth_required(),
+                                );
+                            }
+                            Err(ResumeFailure::Other(e)) => {
+                                return responder.respond_with_internal_error(e);
+                            }
                         }
                     }
                 }
@@ -675,7 +692,7 @@ impl Shim {
         self: &Arc<Self>,
         cwd: &std::path::Path,
         sid: &str,
-    ) -> Result<(Option<String>, Option<Preset>), String> {
+    ) -> Result<(Option<String>, Option<Preset>), ResumeFailure> {
         self.start_appserver(cwd)?;
         self.handshake().await?;
         if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
@@ -685,7 +702,7 @@ impl Shim {
                 .map_err(|_| "Codex account status unavailable".to_owned())?;
             if account["account"].is_null() {
                 if account["requiresOpenaiAuth"] != false {
-                    return Err("auth_required".into());
+                    return Err(ResumeFailure::Login);
                 }
                 // An alternate provider can deliberately require no OpenAI
                 // login. Check its configured env reference without persisting
@@ -700,13 +717,13 @@ impl Shim {
                 let config = &answer["config"];
                 let active = config["model_provider"]
                     .as_str()
-                    .ok_or("Codex provider status unavailable")?;
+                    .ok_or_else(|| "Codex provider status unavailable".to_owned())?;
                 if let Some(name) = config["model_providers"][active]["env_key"].as_str()
                     && (name.is_empty()
                         || name.contains(['=', '\0'])
                         || std::env::var_os(name).is_none_or(|key| key.is_empty()))
                 {
-                    return Err("auth_required".into());
+                    return Err(ResumeFailure::Login);
                 }
             }
         }
@@ -718,17 +735,17 @@ impl Shim {
         scheduler_into(&mut params)?;
         let resumed = self.request("thread/resume", params).await?;
         if resumed["thread"]["id"].as_str() != Some(sid) {
-            return Err(msg::codexagent_bad_answer("thread/resume"));
+            return Err(msg::codexagent_bad_answer("thread/resume").into());
         }
         if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
             let thread = &resumed["thread"];
             let Some(path) = thread["path"].as_str() else {
-                return Err(msg::codexagent_bad_answer("thread/resume"));
+                return Err(msg::codexagent_bad_answer("thread/resume").into());
             };
             if !thread["cwd"].as_str().is_some_and(|dir| {
                 crate::session_import::same_directory(cwd, std::path::Path::new(dir))
             }) {
-                return Err(msg::codexagent_bad_answer("thread/resume"));
+                return Err(msg::codexagent_bad_answer("thread/resume").into());
             }
             *self.import_rollout.lock().unwrap() = Some(PathBuf::from(path));
         }
