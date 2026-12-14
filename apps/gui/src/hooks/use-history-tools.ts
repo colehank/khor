@@ -1,6 +1,6 @@
 import {useHistoryForeground} from './use-history-foreground';
 import {useEffect,useMemo,useState} from 'react';
-import {retryableHistoryRead} from '@/lib/history-read-retry';
+import {retryableHistoryRead,historyReadAuthorityChanged} from '@/lib/history-read-retry';
 import {historyApi} from '@/lib/history-api';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import type {HistoryTool} from '@/gen/bindings/HistoryTool';
@@ -38,6 +38,7 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
      return;
     }catch(error){
      if(stop.signal.aborted)return;
+     if(historyReadAuthorityChanged(error)){window.dispatchEvent(new Event('khor:read-authority-changed'));return;}
      if(!recoveryAttempt&&attempt<2&&retryableHistoryRead(error)){await pause(250*2**attempt);continue;}
      // Keep verified facts visible, mark the range partial, and recover while
      // foregrounded. Persistent faults have a bounded low-rate probe.
