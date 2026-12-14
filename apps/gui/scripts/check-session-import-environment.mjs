@@ -107,7 +107,7 @@ async function checkProfile(browser, usage, profile) {
   const open = async () => {
     const proxy = {'/api/':{target:'http://127.0.0.1:'+bridge.port, rewrite:path=>path.slice(4)}};
     server = await preview({root:gui,preview:{host:'127.0.0.1',port:await freePort(),strictPort:true,proxy}});
-    page = await browser.newPage({viewport:{width:1260,height:940},reducedMotion:'reduce'});
+    page = await browser.newPage({locale:'en-US',viewport:{width:1260,height:940},reducedMotion:'reduce'});
     const p = page;
     p.setDefaultTimeout(20000);
     p.on('pageerror',error=>errors.push(error.message));
@@ -188,7 +188,9 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
           assert.equal(await page.locator('[data-import-row]').count(),0);
           // Failure must be visible as a failed source, not a successful empty catalog.
-          await importHeader().locator('details summary').waitFor();
+          const failedSource = importHeader().locator('details:not([data-import-capabilities]) > summary');
+          await failedSource.waitFor();
+          assert.equal(await failedSource.innerText(),'Some agents could not be queried');
         }
         rmSync(join(home,'fault'));
       }
@@ -220,7 +222,7 @@ async function checkProfile(browser, usage, profile) {
       assert.match(await row(first.id).getByRole('alert').innerText(),/unavailable|失败|启动|恢复|original/i);
       assert.equal(await row(first.id).locator('[data-import-select]').getAttribute('aria-pressed'),'true');
       assert(await row(second.id).locator('[data-import-select]').isDisabled());
-      assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'导入 1');
+      assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'Import 1');
       let saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
       rmSync(join(home,'fault'));
       await page.locator('[data-import-confirm]:enabled').click();

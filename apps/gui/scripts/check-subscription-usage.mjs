@@ -84,10 +84,10 @@ window.selectHome = (home, mine) => flushSync(() => root.render(
       await choose(peer);
       await page.locator('[data-usage-mute]').waitFor();
       mode='legacy';
-      await page.locator('[role=status] button').waitFor();
+      await page.getByRole('status').getByRole('button').waitFor();
       assert.equal(await page.locator('[data-usage-chart]').count(),0,'never substitute network totals');
       mode='real';
-      await page.locator('[role=status] button').click();
+      await page.getByRole('status').getByRole('button').click();
       await expectModel('source');
       assert.deepEqual(errors,[]);
       console.log('PASS',engine.name(),'430px Codex local, remote, late answer, missing cache, legacy bridge, retry');
