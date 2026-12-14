@@ -1637,16 +1637,18 @@ pub fn usage_answer(root: &Path, home: Option<String>) -> Result<UsageAnswer, St
     if home.len() != 64 || !home.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(khor_catalog::msg::not_a_machine_id(&home));
     }
-    let node = open(root)?;
+    // A remote report is already on disk. Do not compete with the
+    // synchronizer for constructor admission just to read its cache.
+    let node = khor_node::read_service::open(root)?;
     if !node.devices()?.iter().any(|d| d.id == home) {
         return Err(khor_catalog::msg::no_such_machine(&home, String::new()));
     }
     let (usage, age_ms) = node.usage_of(&home).unzip();
-    Ok(UsageAnswer::Machine {
+    node.finish(Ok(UsageAnswer::Machine {
         home,
         usage,
         age_ms,
-    })
+    }))
 }
 
 /// What this machine's Claude subscription has left.

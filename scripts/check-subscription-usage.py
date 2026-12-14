@@ -80,6 +80,21 @@ def check(binary, root):
                 model, = report["usage"]["models"]
                 assert model["category"] == "codex" and model["model"] == "codex-" + name
                 assert model["tokens"]["output"] == count
+            if os.name == "posix":
+                import fcntl
+                # Only this test's temporary trust gate. A cached remote read
+                # must not need a second constructor during local contention.
+                gate = root / "viewer/.khor/trust-mutation/gate"
+                with gate.open("r+b") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    try:
+                        contended = viewer("usage", home=peer)
+                    except urllib.error.HTTPError as e:
+                        detail = e.read()
+                        raise AssertionError("Scoped quota failed during contention, busy="
+                                             + str(b"busy" in detail.lower())) from e
+                    assert contended["usage"] == there["usage"]
+                    print("PASS scoped quota under isolated trust-gate contention")
             for invalid in ["", "../usage/" + peer, "f"*64, False]:
                 try:
                     viewer("usage", home=invalid)

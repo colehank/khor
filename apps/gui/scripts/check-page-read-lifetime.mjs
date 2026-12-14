@@ -21,7 +21,7 @@ let readSignal,release;
 send=async(_url,_headers,_args,signal)=>{readSignal=signal;await new Promise(resolve=>release=resolve);return 'received';};
 const pending=api('sessions');host.dispatchEvent(new Event('pagehide'));
 assert.equal(readSignal.aborted,true,'pagehide cancels active reads before hidden effects can reissue');release();await assert.rejects(pending,error=>error.name==='AbortError');
-for(const command of ['sessions','devices','session_drafts','day_strips','face_here','backend_probe','history_page']){
+for(const command of ['usage','sessions','devices','session_drafts','day_strips','face_here','backend_probe','history_page']){
  let entered=false;send=async()=>{entered=true;return 'unexpected';};
  await assert.rejects(api(command),error=>error.name==='AbortError');assert(!entered,'departed document entered transport: '+command);
  await assert.rejects(bridgeApi(command),error=>error.name==='AbortError');assert(!entered);

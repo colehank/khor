@@ -1,7 +1,7 @@
 // Only page-owned reads/ephemeral presence belong to this lifetime. Durable
 // writes, cleanup and unknown commands keep their caller's transport lifetime.
 const pageReadCommands = new Set([
-  'sessions', 'devices', 'session_drafts', 'day_strips', 'face_here',
+  'usage', 'sessions', 'devices', 'session_drafts', 'day_strips', 'face_here',
   'backend_probe', 'lock_state', 'session_content', 'session_recovery',
   'history_begin', 'history_page', 'history_record', 'history_projection',
   'history_activity', 'history_turns', 'history_seek', 'read_diagnostics',

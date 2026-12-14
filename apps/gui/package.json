@@ -215,7 +215,7 @@
     "composer-edge-ui": "node scripts/check-composer-edge-ui.mjs",
     "lab-root-paths": "node scripts/check-lab-root-paths.mjs",
     "content-path-combobox": "node scripts/check-content-path-combobox.mjs",
-    "frontend-async-lifecycle": "node scripts/check-frontend-async-lifecycle.mjs && node scripts/check-shell-readings.mjs && node scripts/check-shell-navigation.mjs && node scripts/check-update-preparation-lifecycle.mjs && node scripts/check-session-link-routing.mjs && node scripts/check-shell-bindings.mjs && node scripts/check-navigation-feedback.mjs",
+    "frontend-async-lifecycle": "node scripts/check-page-read-lifetime.mjs && node scripts/check-frontend-async-lifecycle.mjs && node scripts/check-shell-readings.mjs && node scripts/check-shell-navigation.mjs && node scripts/check-update-preparation-lifecycle.mjs && node scripts/check-session-link-routing.mjs && node scripts/check-shell-bindings.mjs && node scripts/check-navigation-feedback.mjs",
     "scroll-owner-lifecycle": "node scripts/check-scroll-owner-lifecycle.mjs",
     "deck-contact-lifecycle": "node scripts/check-deck-contact-lifecycle.mjs",
     "mermaid-lifecycle": "node scripts/check-mermaid-lifecycle.mjs",
