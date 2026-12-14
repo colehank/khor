@@ -1077,6 +1077,10 @@ pub fn restyle(
 /// the default — a typo'd preference would otherwise look like the
 /// setting silently not working.
 pub fn list_sessions(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
+    khor_node::read_trace::measure("gui_list_sessions", || list_session_rows(root, by))
+}
+
+fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
     let mode = Arrange::from_key(by).ok_or_else(|| {
         let all: Vec<&str> = Arrange::ALL.iter().map(|a| a.key()).collect();
         khor_catalog::msg::not_a_way_to_arrange(by, all.join(khor_catalog::cli::name_separator()))
@@ -1093,7 +1097,7 @@ pub fn list_sessions(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
     // A face and a name are both pure functions of a row in this table,
     // so they are derived here rather than per session row: one machine
     // owns many rows.
-    let devices = n.devices()?;
+    let devices = khor_node::read_trace::measure("list_devices_table", || n.devices())?;
     let faces: HashMap<String, Avatar> = devices
         .iter()
         .filter_map(|d| n.face_of(d).map(|f| (d.id.clone(), f)))

@@ -36,9 +36,11 @@ pub(super) static TEST_SERIAL: Mutex<()> = Mutex::new(());
 pub(super) struct Gate {
     _local: MutexGuard<'static, ()>,
     _file: File,
+    trace_owner: u64,
 }
 impl Drop for Gate {
     fn drop(&mut self) {
+        crate::read_trace::Span::event("metadata_releasing", self.trace_owner);
         METADATA_HELD.set(false);
     }
 }
@@ -47,6 +49,7 @@ struct RootOwner {
     id: u64,
     root: PathBuf,
     thread: ThreadId,
+    trace: u64,
 }
 struct WaitingRoot {
     id: u64,
@@ -77,7 +80,9 @@ impl RootAdmission {
             id,
             root: root.into(),
             thread: std::thread::current().id(),
+            trace: crate::read_trace::Span::current(),
         });
+        crate::read_trace::Span::event("root_admitted", id);
         Ok(RootPermit {
             id,
             root: root.into(),
@@ -97,9 +102,13 @@ impl RootAdmission {
                 .iter()
                 .any(|owner| owner.thread == std::thread::current().id())
         {
+            crate::read_trace::Span::event("root_order_refused", 0);
             return Err(Error::busy());
         }
         let owned = self.owners.iter().any(|owner| owner.root == root);
+        if let Some(owner) = self.owners.iter().find(|owner| owner.root == root) {
+            crate::read_trace::Span::event("root_wait_local_owner", owner.trace);
+        }
         let first = self.waiters.iter().find(|waiting| waiting.root == root);
         let our_turn = first.is_none_or(|first| {
             waiter
@@ -173,6 +182,8 @@ impl RootPermit {
         Self::acquire_with_wait(root, OPEN_WAIT)
     }
     pub(crate) fn acquire_with_wait(root: &Path, wait: Duration) -> Result<Self, Error> {
+        let mut trace = crate::read_trace::Span::new("root_admission_wait");
+        trace.outcome("busy");
         let until = Instant::now() + wait;
         // The mutex guard drops before a registered waiter's cleanup can lock it.
         let mut waiter = None;
@@ -187,6 +198,7 @@ impl RootPermit {
                 if permit.wait_remaining.is_some_and(|left| left.is_zero()) {
                     return Err(Error::busy());
                 }
+                trace.outcome("ok");
                 return Ok(permit);
             }
             let remaining = until.saturating_duration_since(Instant::now());
@@ -272,13 +284,14 @@ impl RootPermit {
             permit: self,
             file: None,
         };
-        owned.acquire_file(true)?;
+        crate::read_trace::measure("trust_fence_wait", || owned.acquire_file(true))?;
         Ok(owned)
     }
 }
 impl Drop for RootPermit {
     fn drop(&mut self) {
         roots().owners.retain(|owner| owner.id != self.id);
+        crate::read_trace::Span::event("root_released", self.id);
         root_changed();
     }
 }
@@ -316,7 +329,10 @@ impl RootGate {
                     self.file = Some(file);
                     return Ok(());
                 }
-                Err(fs::TryLockError::WouldBlock) if wait => self.permit.wait_for_lock()?,
+                Err(fs::TryLockError::WouldBlock) if wait => {
+                    crate::read_trace::Span::event("trust_wait_external_or_unknown", 0);
+                    self.permit.wait_for_lock()?;
+                }
                 Err(fs::TryLockError::WouldBlock) => return Err(Error::busy()),
                 Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
             }
@@ -510,7 +526,10 @@ fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     let local = match LOCAL.try_lock() {
         Ok(guard) => guard,
         Err(TryLockError::Poisoned(error)) => error.into_inner(),
-        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::WouldBlock) => {
+            crate::read_trace::Span::event("metadata_wait_local_owner", 0);
+            return Ok(None);
+        }
     };
     private_dir(root)?;
     let file = open(root.join("gate").as_path(), true)?;
@@ -519,13 +538,18 @@ fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     }
     match file.try_lock() {
         Ok(()) => (),
-        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::WouldBlock) => {
+            crate::read_trace::Span::event("metadata_wait_external_or_unknown", 0);
+            return Ok(None);
+        }
         Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
     }
     METADATA_HELD.set(true);
+    crate::read_trace::Span::event("metadata_acquired", crate::read_trace::Span::current());
     Ok(Some(Gate {
         _local: local,
         _file: file,
+        trace_owner: crate::read_trace::Span::current(),
     }))
 }
 
@@ -1315,6 +1339,50 @@ mod tests {
             fs::remove_file(&target).unwrap();
         }
     }
+    #[test]
+    fn read_trace_identifies_local_holder_timeout_and_recovery() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = Fixture::new();
+        let mut owner = crate::read_trace::Span::new("fixture_sync_owner");
+        let owner_id = crate::read_trace::Span::current();
+        let held = RootPermit::acquire(&fixture.0).unwrap();
+        let root = fixture.0.clone();
+        let (failed, waiter_id) = std::thread::spawn(move || {
+            let mut waiter = crate::read_trace::Span::new("fixture_list_waiter");
+            let id = crate::read_trace::Span::current();
+            let failed = RootPermit::acquire_with_wait(&root, Duration::from_millis(30))
+                .err()
+                .is_some_and(|error| error.kind == crate::proto::DocTransferFailure::Busy);
+            waiter.outcome(if failed { "busy" } else { "unexpected" });
+            (failed, id)
+        })
+        .join()
+        .unwrap();
+        drop(held);
+        owner.outcome("ok");
+        drop(owner);
+        let recovered = RootPermit::acquire(&fixture.0).unwrap();
+        drop(recovered);
+        assert!(failed);
+        let rows = crate::read_trace::snapshot();
+        let admission = rows
+            .iter()
+            .find(|row| row.parent == owner_id && row.stage == "root_admission_wait")
+            .unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.stage == "root_wait_local_owner" && row.related == admission.id)
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.id == waiter_id && row.event == "busy")
+        );
+        // Export only this fixture's anonymous records, never the temp path.
+        for row in rows.into_iter().filter(|row| row.id >= owner_id) {
+            eprintln!("KHOR_READ_TRACE {}", serde_json::to_string(&row).unwrap());
+        }
+    }
+
     #[test]
     fn ordinary_open_waits_for_a_same_root_control_lease_then_reuses_its_anchor() {
         use std::sync::mpsc;
