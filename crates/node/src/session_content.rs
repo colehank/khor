@@ -11,6 +11,7 @@ use std::{
 mod reference;
 pub use reference::{ContentLocator, ContentReference, ReadBinding};
 mod codex_archive;
+mod dsh_snapshot;
 mod configuration;
 pub use configuration::read_bound_configuration;
 #[path = "session_content/remote.rs"]
@@ -292,8 +293,8 @@ impl NativeTranscript {
         // **DSH is not a JSONL file.** Its store is a sequence of zstd
         // frames, so the reader gets a decompressed snapshot under the
         // root and everything downstream is the ordinary road. The
-        // snapshot is rewritten on every resolve, which is what makes a
-        // view that refreshes show the newest turn.
+        // snapshot is reused until the native source version changes; pure
+        // appends retain its file identity so following does not reset history.
         if provider == Provider::Dsh {
             return Self::resolve_dsh(root, leaf, exact);
         }
@@ -327,12 +328,8 @@ impl NativeTranscript {
         let Some(file) = crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), wanted) else {
             return Ok(None);
         };
-        let text =
-            crate::dsh_sessions::transcript_at(&file).map_err(|_| Unavailable::Unreadable)?;
-        let cache = root.join(".khor").join("cache").join("dsh");
-        std::fs::create_dir_all(&cache).map_err(|_| Unavailable::Unreadable)?;
-        let path = cache.join(format!("{}.jsonl", crate::live::clean_leaf(wanted)));
-        std::fs::write(&path, text).map_err(|_| Unavailable::Unreadable)?;
+        let path = dsh_snapshot::snapshot(root, &file, wanted)
+            .map_err(|_| Unavailable::Unreadable)?;
         Ok(Some(Self {
             path,
             provider: Provider::Dsh,
