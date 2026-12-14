@@ -19,6 +19,11 @@ await check('explicit cancellation stays cancellation',async()=>{
   await assert.rejects(api.post('fixture',{}),error=>error===reason);
   assert.equal(await api.inspectBackendReadFailure(reason),null);
 });
+await check('caller cancellation with a custom reason stays cancellation',async()=>{
+  const stopped=new AbortController();stopped.abort(new Error('fixture closed'));
+  fetcher=async()=>{throw new TypeError('request aborted')};
+  await assert.rejects(api.post('fixture',{},undefined,stopped.signal),error=>error.name==='AbortError'&&!(error instanceof api.BackendUnavailable));
+});
 await check('timeout is distinct from unreachable',async()=>{
   fetcher=async()=>{throw new DOMException('timed out','TimeoutError')};
   await assert.rejects(api.post('fixture',{}),error=>error instanceof api.BackendTimeout && !(error instanceof api.BackendUnavailable));

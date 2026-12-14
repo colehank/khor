@@ -433,6 +433,7 @@ static USER_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub struct Node {
     root: PathBuf,
+    pub(crate) initialized_store_object: (u64, u64),
     storage_io: storage_io::StorageIo,
     receipts: std::sync::Arc<road::Receipts>,
     device_reader: std::sync::Arc<khor_sync::store::SnapshotReader<DeviceDoc>>,
@@ -1210,6 +1211,7 @@ impl Node {
         // real (`cwd`'s head).
         cwd::pin_if_adrift();
         read_trace::measure("open_store", || claim_store(&root))?;
+        let initialized_store_object = read_service::store_object(&root)?;
         let key = read_trace::measure("open_identity", || {
             khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
                 .map_err(|e| e.to_string())
@@ -1280,6 +1282,7 @@ impl Node {
         let carry = khor_net::carry::Links::new(key.public());
         let mut node = Node {
             root,
+            initialized_store_object,
             storage_io: storage_io::StorageIo::default(),
             receipts: Default::default(),
             device_reader: Default::default(),

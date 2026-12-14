@@ -390,6 +390,9 @@ async function reach(url: string, init: RequestInit): Promise<Response> {
     return await fetch(url, init);
   } catch (e) {
     const cause = init.signal?.aborted ? init.signal.reason ?? e : e;
+    if (init.signal?.aborted && !named(cause, 'TimeoutError')) {
+      throw named(cause, 'AbortError') ? cause : new DOMException('Request cancelled', 'AbortError');
+    }
     if (named(cause, 'AbortError')) throw cause;
     if (named(cause, 'TimeoutError')) throw new BackendTimeout(gui.backend_read_timeout, { cause });
     throw new BackendUnavailable(gui.backend_unreachable, { cause });

@@ -215,8 +215,10 @@ class Run:
         self.phase = name
         self.emit(operation="phase_begin", duration_s=seconds, readers=readers, sync_offset_s=sync_offset)
         until = time.monotonic() + seconds
-        tasks = [self.beat(2, until, lambda i=i: self.read("sessions", {"by": "recent" if i == 0 else "category"}, i)) for i in range(readers)]
-        tasks += [self.beat(2, until, lambda: self.read("session_drafts")), self.beat(10, until, lambda: self.read("devices"))]
+        tasks = []
+        if not self.args.gui_owned_readers:
+            tasks = [self.beat(2, until, lambda i=i: self.read("sessions", {"by": "recent" if i == 0 else "category"}, i)) for i in range(readers)]
+            tasks += [self.beat(2, until, lambda: self.read("session_drafts")), self.beat(10, until, lambda: self.read("devices"))]
         if self.args.gui_pid:
             tasks += [self.beat(10, until, self.resources)]
         if sync_offset is not None:
@@ -264,7 +266,7 @@ class Run:
                 await process.wait()
 
     async def run(self):
-        self.emit(operation="scope", candidate=self.marker["candidate"], evidence_kind="installed_backend_and_cli_equivalent_readers", gui_render_verified=False, provider_history=False)
+        self.emit(operation="scope", candidate=self.marker["candidate"], evidence_kind="gui_owned_readers_external_evidence_required" if self.args.gui_owned_readers else "installed_backend_and_cli_equivalent_readers", gui_render_verified=False, provider_history=False)
         await self.phase_run("single_30m", self.args.single_seconds, 1, cli_count=20)
         await self.phase_run("double_sync_same_phase", self.args.stress_seconds / 2, 2, 0, 10)
         await self.phase_run("double_sync_offset_1s", self.args.stress_seconds / 2, 2, 1, 10)
@@ -283,15 +285,16 @@ class Run:
                 summary["phases"][phase][transport] = {"requests": len(readings), "success": len(durations), "busy": sum(row["outcome"] == "busy" for row in readings), "failures": sum(row["outcome"] != "ok" for row in readings), "row_integrity_failures": sum(bool(row.get("duplicates", 0) or row.get("missing_fixture_rows", 0)) for row in readings), "p50_ms": percentile(durations, 50), "p95_ms": percentile(durations, 95), "max_ms": max(durations, default=None)}
         normal = [row for row in self.samples if row["phase"] != "forced_lock_22s"]
         summaries = list(summary["phases"].values())
-        summary["backend_gate_pass"] = (all(row["outcome"] == "ok" for row in normal)
-            and all(phase["http"]["success"] >= 100 and phase["http"]["p95_ms"] <= 500 and phase["http"]["row_integrity_failures"] == 0 for phase in summaries)
+        summary["background_checks_pass"] = (all(row["outcome"] == "ok" for row in normal)
             and summary["phases"]["single_30m"]["cli"]["success"] >= 20
             and all(phase["cli"]["p95_ms"] is not None and phase["cli"]["p95_ms"] <= 2000 for phase in summaries)
             and self.write_attempts > 0 and self.write_unconfirmed == 0 and self.final_draft_confirmed and self.lock_recovered)
+        summary["backend_gate_pass"] = None if self.args.gui_owned_readers else summary["background_checks_pass"] and all(phase["http"]["success"] >= 100 and phase["http"]["p95_ms"] <= 500 and phase["http"]["row_integrity_failures"] == 0 for phase in summaries)
+        summary["gui_read_metrics_required"] = self.args.gui_owned_readers
         (self.args.evidence_dir / "read-stability-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         self.output.close()
         print(json.dumps(summary, indent=2))
-        if not summary["backend_gate_pass"]:
+        if not summary["background_checks_pass"] or summary["backend_gate_pass"] is False:
             raise SystemExit(1)
 
 
@@ -307,6 +310,7 @@ def main():
     parser.add_argument("--rows", type=int, default=139)
     parser.add_argument("--backend-url")
     parser.add_argument("--gui-pid", type=int)
+    parser.add_argument("--gui-owned-readers", action="store_true", help="real GUI owns periodic reads; frontend evidence is required separately")
     parser.add_argument("--transport", choices=("web", "window", "bridge"), default="web")
     parser.add_argument("--single-seconds", type=float, default=1800)
     parser.add_argument("--stress-seconds", type=float, default=1800)
