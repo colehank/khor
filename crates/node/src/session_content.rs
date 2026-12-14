@@ -11,8 +11,8 @@ use std::{
 mod reference;
 pub use reference::{ContentLocator, ContentReference, ReadBinding};
 mod codex_archive;
-mod dsh_snapshot;
 mod configuration;
+mod dsh_snapshot;
 pub use configuration::read_bound_configuration;
 #[path = "session_content/remote.rs"]
 pub mod remote;
@@ -328,8 +328,8 @@ impl NativeTranscript {
         let Some(file) = crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), wanted) else {
             return Ok(None);
         };
-        let path = dsh_snapshot::snapshot(root, &file, wanted)
-            .map_err(|_| Unavailable::Unreadable)?;
+        let path =
+            dsh_snapshot::snapshot(root, &file, wanted).map_err(|_| Unavailable::Unreadable)?;
         Ok(Some(Self {
             path,
             provider: Provider::Dsh,
