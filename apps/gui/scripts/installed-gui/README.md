@@ -96,7 +96,7 @@ import {checkInstalledGlisseGroups} from './installed-gui/glisse-driver.mjs';
 await checkInstalledGlisseGroups(page,{
   out,build,guiRoot:absoluteGuiCheckout,
   native:{endpoint:'http://127.0.0.1:'+debugPort,appPid:app.pid,
-    application:absoluteInstalledExe,webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER},
+    application:absoluteInstalledExe,webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER,python:absolutePython},
   resize:resizeActualOwnedWindow,repetitions:30,
 });
 ```
@@ -109,11 +109,15 @@ await checkInstalledGlisseGroups(page,{
 
 每个尺寸还实际进入设置→会话→终端键盘行，添加纯合成但不保存的编辑项，验证切换被拦截时选中不变、拒绝保留编辑、嵌套返回被拦截、确认后到正确目的地且原设置未写入。报告 `glisse-three-groups.json` 保留每格状态、三组 trace/surface、特殊操作 trace 和两个真实守卫结果；六格/两守卫缺失或失败均使入口失败。约需20–30分钟，启动器应给足超时。rc43 可用同一设备另跑；该旧 App 的实际 DOM 若已不兼容会明确失败，不修改旧页面来制造通过。macOS 此具体驱动不适用；通用比较模块可接受由 macOS 原生启动器提供的 WKWebView 证明，native-navigation 与 Glisse 仍应单列。
 
-轻量回归 `node scripts/check-glisse-native-driver.mjs` 验证原生进程所有权拒绝、Windows raw 字符串协议和 SDK 分段/RadioGroup 的真实分类边界。它不启动 Windows，也不替代探针关闭的原生录屏与安装验收。
+轻量回归 `node scripts/check-glisse-native-driver.mjs` 验证原生进程所有权拒绝、固定阶段协议与受限Win32查询边界和 SDK 分段/RadioGroup 的真实分类边界。它不启动 Windows，也不替代探针关闭的原生录屏与安装验收。
 
-原生 PowerShell 证明失败会先写 `glisse-native-proof.json` 的固定协议：`{schema:1,events:[{ok,stage,kind,categoryCode,hresult,exitCode,signalCode,timedOut,stdinFailed,stdoutBytes,stderrBytes,durationMs,checkCode}]}`。stage 固定为 request/app-process/listen-port/browser-process/parent-chain/profile/display-type/window/display-rate/facts/ownership/spawn/stdin/process/protocol/complete，kind 固定为 ok/operation/permission/command-unavailable/missing-value/type-unavailable/compile/argument/not-found/resource/timeout/parse/exit/invalid-reply/ownership。categoryCode 为0未知、1权限、2未找到、3参数、4非法操作、5数据、6资源、7语法、8超时；checkCode 为0无、1应用存在、2路径一致、3祖先链、4profile、5窗口、6应用PID、7WebView进程名、8进程代际。signalCode 为0无、1TERM、2KILL、3其他。HRESULT/exit为数值，不输出任意异常文字。Node等close排空管道再解析，保留真实PS失败阶段；stdin/EPIPE、spawn和超时另列，不能用它们覆盖已有PS失败帧。stdout/stderr只在内存分类并记字节数，不存原文、命令行、路径或凭据。文件在首次证明失败时也会生成，证据导出应保留上述固定字段；不存在有效事实时仍立即拒绝运行三组。
+原生进程证明失败会先写 `glisse-native-proof.json` 的固定协议：`{schema:1,events:[{ok,stage,kind,categoryCode,hresult,exitCode,signalCode,timedOut,stdinFailed,stdoutBytes,stderrBytes,durationMs,checkCode}]}`。stage 固定为 request/app-process/listen-port/browser-process/parent-chain/profile/display-type/window/display-rate/facts/ownership/spawn/stdin/process/protocol/complete，kind 固定为 ok/operation/permission/command-unavailable/missing-value/type-unavailable/compile/argument/not-found/resource/timeout/parse/exit/invalid-reply/ownership。categoryCode 为0未知、1权限、2未找到、3参数、4非法操作、5数据、6资源、7语法、8超时；checkCode 为0无、1应用存在、2路径一致、3祖先链、4profile、5窗口、6应用PID、7WebView进程名、8进程代际、9唯一端口owner。signalCode 为0无、1TERM、2KILL、3其他。HRESULT/exit为数值，不输出任意异常文字。Node等close排空管道再解析，保留真实helper失败阶段；stdin/EPIPE、spawn和超时另列，不能用它们覆盖已有helper失败帧。stdout/stderr只在内存分类并记字节数，不存原文、命令行、路径或凭据。文件在首次证明失败时也会生成，证据导出应保留上述固定字段；不存在有效事实时仍立即拒绝运行三组。
 
-PowerShell请求改为仅子进程的KHOR_NATIVE_PROOF_REQUEST JSON环境值、stdin=ignore，解析后立即清除该环境值，不再竞争powershell.exe的输入泵/Console.In.ReadToEnd。每个固定stage入口实际Flush一个白名单progress帧；超时报告最后已到达的stage，仍20秒上限且不跳过任何CIM/端口/祖先/profile/HWND检查。若启动即卡住，则仍是process/零输出，不能猜成某个后续检查。小开销Windows对照：`KHOR_PROOF_INPUT_OUT=/绝对证据文件.json node scripts/check-glisse-powershell-input.mjs`，真实顺序运行noop启动、environment输入、旧stdin-read-to-end，每项最多3秒；仅静态合成JSON，无App/编译/网络/凭据，输出固定mode/ok/exit/signal/超时/字节数/耗时。noop和environment控制必须成功，旧stdin结果如实保留；这只诊断输入路径，不是native证明或S5通过。开发机不启动PowerShell。
+当前运行证明已完全移除PowerShell/CIM/Add-Type依赖，使用绝对python的标准库ctypes（-I -B隔离启动）调用Win32 API。输入仍只在子进程私有环境，读取后清除。只按本次loopback debug listen port匹配OS TCP owner表；归属判断先读必要父PID/创建代际，证明属于自有App子树后才读浏览器镜像与命令行。没有全进程枚举、无关程序命令行、ReadProcessMemory或PEB/VM读取。NtQueryInformationProcess只查询父关系与ProcessCommandLineInformation本地副本，不支持时严格拒绝，不能弱化profile门。父代际逆序/PID复用/死亡、重复端口owner、错误profile均拒绝；CommandLineToArgvW真实解析带空格路径，HWND/刷新率来自同一自有App，CDP target验证照常保留。GetExtendedTcpTable与进程信息ABI依据Microsoft文档审阅，原生运行仍需Windows实测。
+
+小开销真实单次证明：root可直接 `probeWindowsNativeProcess({endpoint,appPid,application,webviewProfile,python},onDiagnostic)`，或设置KHOR_NATIVE_PROOF_OPTIONS为同一私有JSON、KHOR_NATIVE_PROOF_OUT为绝对glisse-native-proof.json后运行 `node scripts/check-glisse-native-proof.mjs`。它不加载SDK，只存固定诊断；成功也只代表进程归属，完整S5仍需同一CDP target与三组。native.python为现有runner传入的绝对解释器，不能依赖PATH找另一Python。轻量portable `python -B scripts/check-glisse-win32-proof.py`只验父链边界/PID复用/退出与数值拒绝协议，不调用Windows API。
+
+旧PowerShell输入对照脚本只保留诊断历史：noop/environment/stdin三项在49392149633均约3秒、双流零字节超时，未证实ReadToEnd专有故障；它已不参与运行证明或放行。开发机没有启动PowerShell或Win32。
 
 `navigation.mjs` 与三组驱动共用真实click/route/特殊手势助手；main常规循环只走实际landing，More菜单不冒充可持久选中的目的地。`checkInstalledControl` 不再在finally用数值assert覆盖原始交互错误。每个 `*-metrics.json` 与 navigation失败row保留 `failure:{stageCode,kindCode,iteration,locations:[{source,line,column}]}`、`numeric:{passed,gates:{baseline,frames,frameP95,frameMax,feedbackCount,feedbackP95},failedCodes}`；捕获阶段另错时保留secondaryFailures，最初Error.stack仍原样抛给调用者。source只准固定installed-gui模块名，无任意路径或DOM文字。stageCode 1准备/2空载/3常规/4连续/5拖离/6守卫/7采样/8数值/9键盘/10返回清理；kindCode 1超时/2断言/3数值/4传输/0其他。failedCodes 1–6依次对应上述六个gate，不改1.5T/3T/2T上限。仅1e-6ms（一纳秒）浮点算术容差，避免同一个46.8ms与3×15.6ms因减法误差被判严格大于；实测42ms反馈、46.8ms帧P95等真实超限仍失败。轻量 `node scripts/check-installed-control-result.mjs` 验真实失败保留、二次采样失败、数值拒绝及脱敏来源位置，不算原生通过。
 
