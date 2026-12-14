@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -22,6 +23,45 @@ WINDOWS_PEER_READY_MARKER = "KHOR_PEER_TERMINAL_READY"
 
 def run(*args):
     return subprocess.run(list(map(str, args)), check=True, capture_output=True, text=True, timeout=600)
+
+
+def bundled_adapter_version():
+    registry = Path(__file__).resolve().parents[1] / "crates/sync/src/agents/registry.rs"
+    versions = re.findall(r'^pub const ADAPTER_VERSION: &str = "([^"]+)";$',
+                          registry.read_text(encoding="utf-8"), re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError("Expected a single version for the bundled adapters")
+    return versions[0]
+
+
+def installed_adapters(cli, version):
+    """Exercise the packaged entry points without global ACP tools or user credentials."""
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": 1, "clientCapabilities": {}}}
+    proof = {}
+    for flag, name in (("_codexagent", "khor-codex"), ("_cagent", "khor-claude")):
+        with tempfile.TemporaryDirectory(prefix="khor-adapter-") as temporary:
+            root = Path(temporary).resolve()
+            (root / "bin").mkdir()
+            env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
+            env.update({key: str(root) for key in ("HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
+                                                   "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME")})
+            env.update(PATH=str(root / "bin"), KHOR_HOME=str(root / "node"),
+                       KHOR_VENDOR_HOME=str(root / "vendor"), KHOR_RUNTIME_DIR=str(root / "runtime"))
+            process = subprocess.run([str(cli.resolve()), flag], env=env, cwd=root,
+                                     input=json.dumps(request) + "\n", timeout=20,
+                                     capture_output=True, text=True, check=True)
+            packet = json.loads(process.stdout)
+            result = packet.get("result") or {}
+            info = result.get("agentInfo") or {}
+            capabilities = result.get("agentCapabilities") or {}
+            if (packet.get("jsonrpc") != "2.0" or packet.get("id") != request["id"]
+                    or "error" in packet or result.get("protocolVersion") != 1
+                    or info.get("name") != name or info.get("version") != version
+                    or capabilities.get("loadSession") is not True):
+                raise ValueError(f"{name} did not advertise the packaged version and session loading")
+            proof[name] = info["version"]
+    return proof
 
 
 def same_programs(directory, expected_source, require_server=True):
@@ -45,7 +85,12 @@ def same_programs(directory, expected_source, require_server=True):
         assert "settings" in guidance or "installer" in guidance, guidance
     else:
         assert "installer" in guidance or "安装包" in guidance, guidance
-    return {"cli": command, "app": application}
+    proof = {"cli": command, "app": application}
+    # An older MSI replayed by windows-validation can predate agentInfo.
+    # Compare the version only to the matching candidate's registry.
+    if require_server and expected_source == source_sha():
+        proof["bundled_adapters"] = installed_adapters(cli, bundled_adapter_version())
+    return proof
 
 
 def retire_processes(processes, terminate, *, timeout=10, quiet=1,

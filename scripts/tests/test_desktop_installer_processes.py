@@ -1,5 +1,6 @@
 """Installer cleanup must handle the App's asynchronous resident startup."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,35 @@ spec = importlib.util.spec_from_file_location(
     "desktop_installer", Path(__file__).resolve().parents[1] / "check-desktop-installer.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
+
+
+class InstalledAdapterTests(unittest.TestCase):
+    def probe(self, *, version="expected", load=True, error=False):
+        def run(command, *, env, input, cwd, **kwargs):
+            self.assertTrue(Path(command[0]).is_absolute())
+            self.assertEqual(list(Path(env["PATH"]).iterdir()), [])
+            self.assertFalse("OPENAI_API_KEY" in env or "ANTHROPIC_API_KEY" in env)
+            self.assertEqual(Path(env["HOME"]), cwd)
+            self.assertEqual(json.loads(input)["method"], "initialize")
+            name = {"_codexagent": "khor-codex", "_cagent": "khor-claude"}[command[1]]
+            result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": load},
+                      "agentInfo": {"name": name, "version": version}}
+            packet = {"id": 1, "jsonrpc": "2.0", "result": result}
+            if error:
+                packet["error"] = {"code": -32601, "message": "unavailable"}
+            return subprocess.CompletedProcess(command, 0, json.dumps(packet))
+
+        with patch.dict(os.environ, OPENAI_API_KEY="must-not-inherit", ANTHROPIC_API_KEY="same"), \
+                patch.object(installer.subprocess, "run", side_effect=run):
+            return installer.installed_adapters(Path(sys.executable), "expected")
+
+    def test_private_adapters_start_without_global_tools(self):
+        self.assertEqual(self.probe(), {"khor-codex": "expected", "khor-claude": "expected"})
+
+    def test_stale_or_unusable_adapters_fail_installation_check(self):
+        for case in ({"version": "old"}, {"load": False}, {"error": True}):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.probe(**case)
 
 
 class ProcessRetirementTests(unittest.TestCase):
