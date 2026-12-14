@@ -29,6 +29,9 @@ assert.equal(decodeNativeProcessReply({stdout:'',code:1,stdinFailed:true}).diagn
 assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'request',kind:'argument'}),code:31,stdinFailed:true}).diagnostic.stage,'request','late EPIPE must not hide the actual PowerShell stage');
 assert.equal(decodeNativeProcessReply({spawnCode:'ENOENT'}).diagnostic.kind,'not-found');
 assert.equal(decodeNativeProcessReply({timedOut:true,signal:'SIGTERM'}).diagnostic.kind,'timeout');
+assert.equal(decodeNativeProcessReply({stdout:'{"progress":true,"stage":"request"}\n{"progress":true,"stage":"listen-port"}\n',timedOut:true}).diagnostic.stage,'listen-port','timeouts retain the last flushed real PowerShell stage');
+assert.deepEqual(decodeNativeProcessReply({stdout:'{"progress":true,"stage":"request"}\n'+JSON.stringify({ok:true,facts}),code:0}).facts,facts);
+assert(!decodeNativeProcessReply({stdout:'private-unexpected-frame\n'+JSON.stringify({ok:true,facts}),code:0}).facts,'malformed progress cannot become a successful proof');
 assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'private-home',kind:'private-token'}),code:31}).diagnostic.stage,'process','protocol labels must belong to fixed enums');
 const source=await readFile(new URL('./installed-gui/glisse-windows-native.mjs',import.meta.url),'utf8');
 assert.deepEqual([...source.match(/StartsWith\('([^']+)'/)[1]].map(value=>value.charCodeAt(0)),[92,92,63,92],'PowerShell raw extended-path prefix');

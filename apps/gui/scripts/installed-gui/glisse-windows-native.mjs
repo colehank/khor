@@ -9,18 +9,24 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 const processScript=String.raw`
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+function WriteProofStage([string]$value){[Console]::Out.WriteLine(([pscustomobject]@{progress=$true;stage=$value}|ConvertTo-Json -Compress));[Console]::Out.Flush()}
 $taskStage='request'
 try {
-[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
-$taskRequest=[Console]::In.ReadToEnd()|ConvertFrom-Json
+WriteProofStage $taskStage
+$taskRequest=$env:KHOR_NATIVE_PROOF_REQUEST|ConvertFrom-Json
+[Environment]::SetEnvironmentVariable('KHOR_NATIVE_PROOF_REQUEST',$null,'Process')
 function FullPath([string]$value){if($value.StartsWith('\\?\')){$value=$value.Substring(4)};return [IO.Path]::GetFullPath($value).TrimEnd('\')}
 $taskStage='app-process'
+WriteProofStage $taskStage
 $taskApp=Get-CimInstance Win32_Process -Filter ('ProcessId='+[uint32]$taskRequest.appPid)
 $taskStage='listen-port'
+WriteProofStage $taskStage
 $taskConnection=Get-NetTCPConnection -State Listen -LocalPort ([int]$taskRequest.port)|Sort-Object OwningProcess|Select-Object -First 1
 $taskStage='browser-process'
+WriteProofStage $taskStage
 $taskBrowser=Get-CimInstance Win32_Process -Filter ('ProcessId='+[uint32]$taskConnection.OwningProcess)
 $taskStage='parent-chain'
+WriteProofStage $taskStage
 $taskDescendant=$false;$taskWalk=$taskBrowser;$taskVisited=@{}
 for($taskStep=0;$taskStep -lt 64 -and $null -ne $taskWalk;$taskStep++){
  if([uint32]$taskWalk.ProcessId -eq [uint32]$taskRequest.appPid){$taskDescendant=$true;break}
@@ -30,6 +36,7 @@ for($taskStep=0;$taskStep -lt 64 -and $null -ne $taskWalk;$taskStep++){
  $taskWalk=Get-CimInstance Win32_Process -Filter ('ProcessId='+$taskParent)
 }
 $taskStage='profile'
+WriteProofStage $taskStage
 $taskProfileMatch=$false
 $taskMatch=[regex]::Match([string]$taskBrowser.CommandLine,'--user-data-dir(?:=|\s+)(?:"([^"]+)"|(\S+))',[Text.RegularExpressions.RegexOptions]::IgnoreCase)
 if($taskMatch.Success){
@@ -38,6 +45,7 @@ if($taskMatch.Success){
  $taskProfileMatch=$taskActual.Equals($taskExpected,[StringComparison]::OrdinalIgnoreCase) -or $taskActual.StartsWith($taskExpected+'\',[StringComparison]::OrdinalIgnoreCase)
 }
 $taskStage='display-type'
+WriteProofStage $taskStage
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -48,12 +56,15 @@ public static class Rc44DisplayCaps {
 }
 '@
 $taskStage='window'
+WriteProofStage $taskStage
 $taskWindow=[Diagnostics.Process]::GetProcessById([int]$taskRequest.appPid).MainWindowHandle
 $taskStage='display-rate'
+WriteProofStage $taskStage
 $taskDC=[Rc44DisplayCaps]::GetDC($taskWindow)
 $taskRefresh=$null
 if($taskDC -ne [IntPtr]::Zero){try{$taskRate=[Rc44DisplayCaps]::GetDeviceCaps($taskDC,116);if($taskRate -gt 1 -and $taskRate -le 1000){$taskRefresh=$taskRate}}finally{[void][Rc44DisplayCaps]::ReleaseDC($taskWindow,$taskDC)}}
 $taskStage='facts'
+WriteProofStage $taskStage
 $taskFacts=[pscustomobject]@{
  windowFound=($taskWindow -ne [IntPtr]::Zero)
  refreshHz=$taskRefresh
@@ -105,28 +116,37 @@ export function validateNativeProcessFacts(value,appPid){
 /** Parse only our fixed protocol. stderr is classified in memory, never emitted. */
 export function decodeNativeProcessReply({stdout='',stderr='',code=null,signal=null,timedOut=false,stdinFailed=false,spawnCode=null,durationMs=0}){
  const diagnostic={ok:false,stage:'process',kind:'exit',categoryCode:0,hresult:0,exitCode:integer(code,null),signalCode:signal==='SIGTERM'?1:signal==='SIGKILL'?2:signal?3:0,timedOut:!!timedOut,stdinFailed:!!stdinFailed,stdoutBytes:Buffer.byteLength(stdout),stderrBytes:Buffer.byteLength(stderr),durationMs:Number.isFinite(durationMs)&&durationMs>=0?durationMs:0,checkCode:0};
+ let reply,malformed=false;
+ for(const line of stdout.replace(/^\uFEFF/,'').trim().split(/\r?\n/)){
+  if(!line.trim())continue;
+  let frame;try{frame=JSON.parse(line);}catch{malformed=true;continue;}
+  if(frame?.progress===true&&stages.has(frame.stage))diagnostic.stage=frame.stage;
+  else if(typeof frame?.ok==='boolean')reply=frame;
+  else malformed=true;
+ }
  if(timedOut)return{diagnostic:{...diagnostic,kind:'timeout'}};
  if(spawnCode)return{diagnostic:{...diagnostic,stage:'spawn',kind:spawnCode==='EACCES'?'permission':spawnCode==='ENOENT'?'not-found':'operation'}};
- let reply;try{reply=JSON.parse(stdout.replace(/^\uFEFF/,'').trim());}catch{}
  if(reply?.ok===false&&stages.has(reply.stage)&&kinds.has(reply.kind)&&reply.kind!=='ok')return{diagnostic:{...diagnostic,stage:reply.stage,kind:reply.kind,categoryCode:integer(reply.categoryCode),hresult:integer(reply.hresult)}};
- if(code===0&&reply?.ok===true&&reply.facts&&typeof reply.facts==='object')return{facts:reply.facts,diagnostic:{...diagnostic,ok:true,stage:'complete',kind:'ok'}};
+ if(!malformed&&code===0&&reply?.ok===true&&reply.facts&&typeof reply.facts==='object')return{facts:reply.facts,diagnostic:{...diagnostic,ok:true,stage:'complete',kind:'ok'}};
  if(/ParserError|ParseException/.test(stderr))return{diagnostic:{...diagnostic,stage:'protocol',kind:'parse'}};
  if(/CommandNotFoundException/.test(stderr))return{diagnostic:{...diagnostic,kind:'command-unavailable'}};
  if(/UnauthorizedAccess|PSSecurityException/.test(stderr))return{diagnostic:{...diagnostic,kind:'permission'}};
- return{diagnostic:{...diagnostic,stage:stdinFailed?'stdin':code===0?'protocol':'process',kind:code===0?'invalid-reply':'exit'}};
+ return{diagnostic:{...diagnostic,stage:stdinFailed?'stdin':code===0?'protocol':diagnostic.stage,kind:code===0?'invalid-reply':'exit'}};
 }
 async function processFacts(request,onDiagnostic){
  const executable=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
  const system=Object.fromEntries(Object.entries(process.env).filter(([key])=>/^(SystemRoot|WinDir|ComSpec|TEMP|TMP|Path|PATHEXT)$/i.test(key)));
- const child=spawn(executable,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(processScript,'utf16le').toString('base64')],{env:system,stdio:['pipe','pipe','pipe'],windowsHide:true});
+ // powershell.exe owns its stdin reader. Use a private child environment for
+ // structured metadata rather than competing with its input pump/ReadToEnd.
+ const child=spawn(executable,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(processScript,'utf16le').toString('base64')],{env:{...system,KHOR_NATIVE_PROOF_REQUEST:JSON.stringify(request)},stdio:['ignore','pipe','pipe'],windowsHide:true});
  let stdout='',stderr='',stdoutBytes=0,stderrBytes=0,spawnCode=null,stdinFailed=false,timedOut=false;
  const began=performance.now();
  child.stdout.setEncoding('utf8').on('data',chunk=>{stdoutBytes+=Buffer.byteLength(chunk);stdout=(stdout+chunk).slice(-16384)});
  child.stderr.setEncoding('utf8').on('data',chunk=>{stderrBytes+=Buffer.byteLength(chunk);stderr=(stderr+chunk).slice(-16384)});
- child.once('error',error=>{spawnCode=error.code??'unknown';});child.stdin.on('error',()=>{stdinFailed=true;});
+ child.once('error',error=>{spawnCode=error.code??'unknown';});
  // close follows stream drain; exit alone can lose the final JSON error frame.
  const result=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
- const timer=setTimeout(()=>{timedOut=true;child.kill();},20_000);child.stdin.end(JSON.stringify(request));
+ const timer=setTimeout(()=>{timedOut=true;child.kill();},20_000);
  let decoded;
  try{decoded=decodeNativeProcessReply({...await result,stdout,stderr,spawnCode,stdinFailed,timedOut,durationMs:performance.now()-began});}
  finally{clearTimeout(timer);}
