@@ -1,4 +1,5 @@
 import {measureRead} from '@/lib/read-performance';
+import {createPageReadLifetime} from '@/lib/page-read-lifetime';
 import type { ContentView } from '@/lib/content';
 import type { WindowsShell } from '@/lib/new-session-choices';
 import { hasAppUpdates, hasNativeBackend } from '@/lib/backend-context';
@@ -404,6 +405,8 @@ const desktopCommands = new Set([
   "face_note", "bell_haptic", "joy_haptic", "haptic",
 ]);
 
+const pageReads = createPageReadLifetime(window);
+
 async function call<T>(
   cmd: string,
   args?: Record<string, unknown>,
@@ -414,7 +417,8 @@ async function call<T>(
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<T>(cmd, invokeArgs ? { ...args, ...invokeArgs() } : args);
   }
-  if (bridge) return post<T>(`${bridge}/${cmd}`, bridgeHeaders(), args, signal);
+  if (bridge) return pageReads.request(cmd, signal,
+    signal => post<T>(`${bridge}/${cmd}`, bridgeHeaders(), args, signal));
   // The web face. Same origin — the page came from here — so the
   // address is relative and no CORS is involved in either direction.
   //
@@ -424,12 +428,12 @@ async function call<T>(
   // which same-origin fetches carry on their own. The Bearer header
   // rides along only when this page also holds the key; the server
   // treats the two channels as one credential.
-  return post<T>(
+  return pageReads.request(cmd, signal, signal => post<T>(
     `/api/${cmd}`,
     webKey === null ? {} : { authorization: `Bearer ${webKey}` },
     args,
     signal,
-  );
+  ));
 }
 
 /** Every workspace, pinned first then by path
