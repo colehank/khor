@@ -1,3 +1,4 @@
+import {historyReadAuthorityChanged} from '@/lib/history-read-retry';
 import type { SessionReading } from "@/hooks/use-session-attention";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -31,23 +32,36 @@ import {sessionCwd} from '@/lib/session-cwd';
 
 export function ObservedSession({ row, onReading, preview=false }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean }) {
   const viewport=useRef<HTMLDivElement|null>(null);
+  const authority=useRef({generation:0,invalid:false});
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
   const [fault, setFault] = useState<{key: string; message: string} | null>(null);
   const [attempt, setAttempt] = useState(0);
+  useEffect(()=>{
+    const changed=()=>{authority.current.generation++;authority.current.invalid=true;setAnswer(null);setFault(null);};
+    const refreshed=()=>{if(authority.current.invalid){authority.current.invalid=false;setAttempt(value=>value+1);}};
+    window.addEventListener('khor:read-authority-changed',changed);window.addEventListener('khor:read-authority-refreshed',refreshed);
+    return()=>{window.removeEventListener('khor:read-authority-changed',changed);window.removeEventListener('khor:read-authority-refreshed',refreshed);};
+  },[]);
   const locator = row.content_locator;
   const queryKey = JSON.stringify([row.id, locator]);
   const content = answer?.key === queryKey ? answer.content : null;
   const failure = fault?.key === queryKey ? fault.message : null;
   useEffect(() => {
     let stopped = false;
+    const generation=authority.current.generation;
     setAnswer(null); setFault(null);
+    if(authority.current.invalid)return;
     if (!locator) {
       setAnswer({ key: queryKey, content: { kind: 'unavailable', reason: 'no_source' } });
       return;
     }
     fetchSessionContent(row.id, locator).then(answer => {
-      if (!stopped) setAnswer({key: queryKey, content: answer});
-    }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
+      if (!stopped&&generation===authority.current.generation) setAnswer({key: queryKey, content: answer});
+    }, error => {
+      if(stopped||generation!==authority.current.generation)return;
+      if(historyReadAuthorityChanged(error))window.dispatchEvent(new Event('khor:read-authority-changed'));
+      else setFault({key: queryKey, message: String(error)});
+    });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
   const readBinding=!preview&&content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
@@ -55,20 +69,26 @@ export function ObservedSession({ row, onReading, preview=false }: { row: Pick<S
   useEffect(()=>{
     if(!readBinding||!locator)return;
     let stopped=false,asking=false;
+    const generation=authority.current.generation;
     let timer:ReturnType<typeof setTimeout>|undefined;
     const tick=async()=>{
-      if(stopped||asking)return;
+      if(stopped||asking||authority.current.invalid||generation!==authority.current.generation)return;
       if(document.hidden){timer=setTimeout(tick,4000);return;}
       asking=true;
       try{
         if(readRefresh)await followObservation(row.id,readBinding);
-        if(stopped)return;
+        if(stopped||generation!==authority.current.generation)return;
         // Configuration may change without a transcript chunk. The source's
         // bounded metadata cache makes unchanged refreshes a stat-only read.
         const next=await fetchSessionContent(row.id,locator);
-        if(!stopped)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
+        if(!stopped&&generation===authority.current.generation)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
         if(!stopped)setFault(null);
-      }catch(error){if(!stopped)setFault({key:queryKey,message:String(error)});}
+      }catch(error){
+        if(!stopped&&generation===authority.current.generation){
+          if(historyReadAuthorityChanged(error))window.dispatchEvent(new Event('khor:read-authority-changed'));
+          else setFault({key:queryKey,message:String(error)});
+        }
+      }
       finally{asking=false;if(!stopped)timer=setTimeout(tick,1600);}
     };
     timer=setTimeout(tick,800);

@@ -1,6 +1,6 @@
 import {measureRead,readPerformance} from './read-performance';
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
-import { readHistoryWithRetry,retryableHistoryRead } from './history-read-retry';
+import { readHistoryWithRetry,retryableHistoryRead,historyReadAuthorityChanged } from './history-read-retry';
 import { historySource } from './history-source';
 import { historyPageCache } from './history-page-cache';
 import { EMPTY_HISTORY_WINDOW, receiveHistoryPage, type HistoryDirection, type HistoryWindow } from './history-window';
@@ -13,6 +13,7 @@ export type HistoryReaderState = {
   pageLatencyMs?: number;
   error: unknown;
   errorDirection?: HistoryDirection;
+  authorityChanged?:boolean;
   reset: boolean;
 };
 type Source = ReturnType<typeof historySource>&{cacheKey?:string};
@@ -26,6 +27,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   let state: HistoryReaderState = { window: EMPTY_HISTORY_WINDOW, loaded: false, busy: false, error: null, reset: false };
   let closed = false;
   let paused = false;
+  let authorityRetired=false;
   let pending: AbortController | null = null;
   let timer: number | null = null;
   let failures = 0;
@@ -54,6 +56,15 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   };
   const publish = () => {
     if (!closed) changed(state);
+  };
+  const invalidate=(error:unknown)=>{
+    if(closed||authorityRetired)return;
+    authorityRetired=true;paused=true;pending?.abort();pending=null;
+    stopWarming(true);visited.clear();liveWindow=null;failed=null;catchingUp=false;
+    if(timer!==null){clock.cancel(timer);timer=null;}
+    state={...state,window:EMPTY_HISTORY_WINDOW,loaded:false,busy:false,loading:undefined,
+      error,authorityChanged:true,reset:true};
+    void source.dispose();publish();
   };
   const schedule = () => {
     if (timer !== null)
@@ -146,6 +157,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     catch (error) {
       if (closed || pending !== controller || controller.signal.aborted)
         return;
+      if(historyReadAuthorityChanged(error)){invalidate(error);return;}
       failures += 1;
       if(!retryableHistoryRead(error))visited.clear();
       failed={direction,before,positioned,beforeCommit,context};
@@ -163,6 +175,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     }
   }
   return {
+    invalidate,
     start: (before?: string) => {
       initialBefore = before ?? null;
       if (canFollow(state)) return load('tail', before);
@@ -205,6 +218,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       });
     },
     latest(preferCached = false) {
+      if(authorityRetired)return;
       if (!preferCached || !liveWindow) return load('tail', null);
       pending?.abort();
       stopWarming(true);
@@ -231,6 +245,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       schedule();
     },
     resume() {
+      if(authorityRetired)return;
       paused = false;
       if (!pending && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
         void load(state.loaded ? 'newer' : 'tail');
