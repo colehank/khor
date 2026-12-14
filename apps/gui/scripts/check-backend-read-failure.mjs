@@ -9,7 +9,7 @@ const end = source.indexOf('if (windowTransport) {', start);
 const seam = stripTypeScriptTypes(source.slice(start, end).replaceAll('export ', ''));
 const gui = {backend_unreachable:'unreachable', backend_garbled:'garbled', backend_read_timeout:'read timeout', backend_unresponsive:'unresponsive', backend_bridge_failed:'bridge failed'};
 let fetcher, caller;const timers=new Map();let timerId=0;
-const build = new Function('fetch','gui','unwrap','call','setTimeout','clearTimeout',seam+'\nreturn {post,BackendUnavailable,BackendTimeout:typeof BackendTimeout==="undefined"?null:BackendTimeout,BackendBusinessError:typeof BackendBusinessError==="undefined"?null:BackendBusinessError,inspectBackendReadFailure:typeof inspectBackendReadFailure==="undefined"?null:inspectBackendReadFailure};');
+const build = new Function('fetch','gui','unwrap','call','setTimeout','clearTimeout',seam+'\nreturn {post,BackendUnavailable,BackendReadChanged:typeof BackendReadChanged==="undefined"?null:BackendReadChanged,BackendTimeout:typeof BackendTimeout==="undefined"?null:BackendTimeout,BackendBusinessError:typeof BackendBusinessError==="undefined"?null:BackendBusinessError,inspectBackendReadFailure:typeof inspectBackendReadFailure==="undefined"?null:inspectBackendReadFailure};');
 const api = build((...args)=>fetcher(...args), gui, x=>x, (...args)=>caller(...args),(fn)=>{const id=++timerId;timers.set(id,fn);return id},id=>timers.delete(id));
 const results=[];
 async function check(name, run) {await run();results.push({name,pass:true});}
@@ -43,6 +43,13 @@ await check('probe timeout is unresponsive, not evidence of offline',async()=>{
   caller=async()=>{throw new api.BackendTimeout('slow')};
   const failure=await api.inspectBackendReadFailure(new api.BackendUnavailable('lost'));
   assert.equal(failure.kind,'unresponsive');assert.equal(failure.unavailable,false);
+});
+await check('read generation change has a stable machine-readable class',async()=>{
+  fetcher=async()=>new Response('read-generation-changed: identity changed',{status:400});
+  let probes=0;caller=async()=>{probes++};let reason;
+  try{await api.post('fixture',{})}catch(error){reason=error}
+  assert.ok(reason instanceof api.BackendReadChanged);assert.equal(reason.name,'BackendReadChanged');
+  const failure=await api.inspectBackendReadFailure(reason);assert.equal(failure.kind,'identity');assert.equal(failure.message,'identity changed');assert.equal(probes,0);
 });
 await check('parallel failed reads share one independent probe',async()=>{
   let release,probes=0;caller=()=>{probes++;return new Promise(resolve=>release=resolve)};

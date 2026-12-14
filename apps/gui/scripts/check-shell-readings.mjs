@@ -162,6 +162,18 @@ try {
     const fresh=f.value.refresh();await f.flush();f.sessions.at(-1).resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await fresh;await f.flush();
     probe.resolve({message:'old failure',unavailable:true,kind:'unreachable'});await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(window.__sessionReadError,undefined);assert.equal(f.value.rawRows[0].id,'fresh');
   });
+  for(const kind of ['identity','permission']) await check(kind+' change clears previous identity and restarts once',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old-person'}]);f.devices[0].resolve([{id:'old-machine'}]);await f.flush();
+    f.beat(10000);await f.flush();const oldDevices=f.devices.at(-1);
+    transport.inspectBackendReadFailure=async()=>({message:'read access changed',unavailable:false,kind});
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('changed'));await f.flush();await f.flush();
+    assert.deepEqual(f.value.rawRows,[]);assert.deepEqual(f.value.devices,[]);assert.equal(f.value.rowsRead,false);assert.equal(f.value.devicesRead,false);
+    const after=f.sessions.length;assert.equal(after,3,'one new committed identity should immediately read again');
+    f.sessions.at(-1).reject(Error('changed'));await f.flush();await f.flush();assert.equal(f.sessions.length,after,'persistent identity error must retain the ordinary bounded beat');
+    oldDevices.resolve([{id:'old-machine-late'}]);await f.flush();assert.deepEqual(f.value.devices,[]);
+    f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'new-person'}]);f.devices.at(-1).resolve([{id:'new-machine'}]);await f.flush();
+    assert.equal(f.value.rawRows[0].id,'new-person');assert.equal(f.value.devices[0].id,'new-machine');assert.equal(f.value.sessionReadError,null);
+  });
   await check('device refresh cannot replace a newer device poll',async own=>{
     const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
     const refresh=f.value.refresh();await f.flush();const old=f.devices.at(-1),session=f.sessions.at(-1);

@@ -222,6 +222,13 @@ impl Generation {
     }
 }
 
+fn changed() -> String {
+    format!(
+        "read-generation-changed: {}",
+        khor_catalog::msg::local_read_changed()
+    )
+}
+
 /// No mutating operation may use this lease or be retried through it.
 #[derive(Clone)]
 pub struct Reader {
@@ -243,7 +250,7 @@ impl Reader {
     }
     fn check_generation(&self) -> Result<(), String> {
         if self.epoch.load(Ordering::SeqCst) != self.epoch_at_open {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         if let Some(id) = self.registration {
             let live = services()
@@ -252,13 +259,13 @@ impl Reader {
                 .get(&self.generation.root)
                 .is_some_and(|entry| entry.id == id);
             if !live {
-                return Err(khor_catalog::msg::local_read_changed().into());
+                return Err(changed());
             }
         }
         if Generation::capture(&self.node)?.as_ref() != Some(&self.generation)
             || self.epoch.load(Ordering::SeqCst) != self.epoch_at_open
         {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         Ok(())
     }
@@ -379,7 +386,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                             registration: Some(id),
                         };
                         if reader.epoch.load(Ordering::SeqCst) != epoch_at_open {
-                            return Err(khor_catalog::msg::local_read_changed().into());
+                            return Err(changed());
                         }
                         return Ok(reader);
                     }
@@ -388,8 +395,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
         }
         read_trace::Span::event("read_service_cold", 0);
         let node = cold(root, &canonical)?;
-        let generation = Generation::capture(&node)?
-            .ok_or_else(|| khor_catalog::msg::local_read_changed().to_owned())?;
+        let generation = Generation::capture(&node)?.ok_or_else(|| changed())?;
         let reader = Reader {
             epoch,
             epoch_at_open,
@@ -398,7 +404,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             registration: None,
         };
         if reader.epoch.load(Ordering::SeqCst) != epoch_at_open {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         Ok(reader)
     })

@@ -320,6 +320,12 @@ const unwrap = (body: string): string => {
  * whoever debugs it.
  */
 export class BackendUnavailable extends Error {}
+export class BackendReadChanged extends Error { name = 'BackendReadChanged'; }
+function readChanged(error: unknown): BackendReadChanged | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const prefix = 'read-generation-changed: ';
+  return message.startsWith(prefix) ? new BackendReadChanged(message.slice(prefix.length)) : null;
+}
 export class BackendTimeout extends Error {}
 export class BackendBusinessError extends Error {
   readonly status: number;
@@ -329,7 +335,7 @@ export class BackendBusinessError extends Error {
 export type BackendReadFailure = {
   message: string;
   unavailable: boolean;
-  kind: 'business' | 'permission' | 'timeout' | 'bridge' | 'unresponsive' | 'unreachable';
+  kind: 'identity' | 'business' | 'permission' | 'timeout' | 'bridge' | 'unresponsive' | 'unreachable';
 };
 
 function named(error: unknown, name: string): boolean {
@@ -359,6 +365,7 @@ export function probeBackend(): Promise<void> {
  * independent, bounded probe before the shell declares the local service down. */
 export async function inspectBackendReadFailure(error: unknown): Promise<BackendReadFailure | null> {
   if (named(error, 'AbortError')) return null;
+  if (error instanceof BackendReadChanged) return {message: error.message, unavailable: false, kind: 'identity'};
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof BackendBusinessError) return {
     message, unavailable: false,
@@ -407,7 +414,10 @@ async function post<T>(url: string, headers: Record<string, string>, args?: Reco
     body: JSON.stringify(args ?? {}),
     signal,
   });
-  if (!r.ok) throw new BackendBusinessError(unwrap(await r.text()), r.status);
+  if (!r.ok) {
+    const message = unwrap(await r.text());
+    throw readChanged(message) ?? new BackendBusinessError(message, r.status);
+  }
   return answer<T>(r);
 }
 
@@ -465,7 +475,8 @@ async function call<T>(
 ): Promise<T> {
   if (inApp && (!bridge || (windowTransport && desktopCommands.has(cmd)))) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<T>(cmd, invokeArgs ? { ...args, ...invokeArgs() } : args);
+    try { return await invoke<T>(cmd, invokeArgs ? { ...args, ...invokeArgs() } : args); }
+    catch (error) { throw readChanged(error) ?? error; }
   }
   if (bridge) return post<T>(`${bridge}/${cmd}`, bridgeHeaders(), args, signal);
   // The web face. Same origin — the page came from here — so the
