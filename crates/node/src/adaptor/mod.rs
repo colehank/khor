@@ -914,7 +914,7 @@ impl Discovery {
     pub fn sweep(&self) -> Findings {
         let procs = match &self.procs {
             Some(procs) => procs.clone(),
-            None => Procs::snapshot(),
+            None => crate::read_trace::timed("discovery_processes", Procs::snapshot),
         };
         let mut found = self.sweep_with(&procs);
         found.procs = procs;
@@ -932,10 +932,13 @@ impl Discovery {
             ..Findings::default()
         };
         for a in &self.adaptors {
-            all.absorb(a.vendor(), a.sweep(procs));
+            all.absorb(
+                a.vendor(),
+                crate::read_trace::timed(a.vendor(), || a.sweep(procs)),
+            );
         }
         if let Some(t) = &self.tmux {
-            let listing = t.sweep(procs);
+            let listing = crate::read_trace::timed("discovery_tmux", || t.sweep(procs));
             all.multiplexed = listing.rows;
             all.unmapped += listing.unmapped;
         }

@@ -95,6 +95,7 @@ pub mod proto;
 pub mod quota;
 pub mod reach;
 pub mod reactor;
+pub mod read_trace;
 pub mod recognition;
 pub(crate) mod remote_cancel;
 pub mod road;
@@ -1187,8 +1188,10 @@ impl Node {
     /// asked, no session started, the row says so) is about the node,
     /// not about the build.
     pub fn open_hosting(root: PathBuf, name: &str, hosts: bool) -> Result<Node, String> {
-        let permit = doc_transfer_state::RootPermit::acquire(&root).map_err(String::from)?;
-        Self::open_admitted(root, name, hosts, permit)
+        read_trace::measure("node_open", || {
+            let permit = doc_transfer_state::RootPermit::acquire(&root).map_err(String::from)?;
+            Self::open_admitted(root, name, hosts, permit)
+        })
     }
 
     fn open_admitted(
@@ -1205,9 +1208,11 @@ impl Node {
         // not a reason to move a process that is standing somewhere
         // real (`cwd`'s head).
         cwd::pin_if_adrift();
-        claim_store(&root)?;
-        let key = khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
-            .map_err(|e| e.to_string())?;
+        read_trace::measure("open_store", || claim_store(&root))?;
+        let key = read_trace::measure("open_identity", || {
+            khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
+                .map_err(|e| e.to_string())
+        })?;
         let public = key.public();
         let device = DeviceId(*public.as_bytes());
         let device_str = public.to_string();
@@ -1234,9 +1239,9 @@ impl Node {
         // skipped, so every reader of `live` keeps working and simply
         // finds nothing here.
         let discovery = if hosts {
-            if let Err(error) =
+            if let Err(error) = read_trace::measure("open_legacy_hooks", || {
                 recognition::retire_status_hooks(&root, &adaptor::vendor_home(&root))
-            {
+            }) {
                 eprintln!("retiring legacy Khor status hooks: {error}");
             }
             adaptor::Discovery::for_root(&root)
@@ -1258,10 +1263,13 @@ impl Node {
         // The ledger is this khor home's, not the vendor home's: it is
         // khor's own record of what it counted, and it outlives the
         // transcripts it was counted from (`usage::ledger`).
+        let mut usage_trace = read_trace::Span::new("open_usage");
         let usage = usage::meters_for(
             &adaptor::vendor_home(&root),
             &root.join(".khor").join(usage::ledger::FILE),
         );
+        usage_trace.outcome("ok");
+        drop(usage_trace);
         // Read before `root` moves into the struct, not after — the
         // list is settled once, when the node opens, and every caller
         // that wants a changed list gets it by opening another node.
@@ -1321,11 +1329,14 @@ impl Node {
         };
         {
             let mut recovered = permit.attach().map_err(String::from)?;
-            node.recover_pairing_before_bootstrap(&mut recovered)?;
-            node.register_self()?;
+            read_trace::measure("open_pairing_recovery", || {
+                node.recover_pairing_before_bootstrap(&mut recovered)
+            })?;
+            read_trace::measure("open_register_self", || node.register_self())?;
             // After the row exists: the first machine's root certifies the
             // machine the table now holds (docs/CONNECT.md 身份).
-            node.root_born = node.bootstrap_trust(&recovered)?;
+            node.root_born =
+                read_trace::measure("open_bootstrap_trust", || node.bootstrap_trust(&recovered))?;
         }
         Ok(node)
     }
@@ -2998,8 +3009,13 @@ impl Node {
         let seen = self.seen_loaded()?;
         let now = crate::live::now_ms().max(0) as u64;
         let mut views: Vec<SessionView> = Vec::new();
-        for k in self.kinds() {
-            for row in k.rows(self)? {
+        for (k, stage) in self.kinds().into_iter().zip([
+            "rows_transfer",
+            "rows_live",
+            "rows_wide",
+            "rows_observation",
+        ]) {
+            for row in read_trace::measure(stage, || k.rows(self))? {
                 views.push(SessionView {
                     pinned: pins.doc.pinned(&row.id.0),
                     stale: false,
@@ -3119,8 +3135,9 @@ impl Node {
         mode: list::Arrange,
         by_id: &std::collections::BTreeMap<String, String>,
     ) -> Result<Vec<list::Arranged>, String> {
-        let views = self.sessions()?;
-        let (drafts, children) = self.session_attention()?;
+        let views = read_trace::measure("sessions", || self.sessions())?;
+        let (drafts, children) =
+            read_trace::measure("session_attention", || self.session_attention())?;
         Ok(list::arrange_with_attention(
             views,
             mode,
