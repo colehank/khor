@@ -223,9 +223,12 @@ pub(crate) fn verify_occupied(
 fn dsh_occupied(root: &Path, row: &khor_acp::CatalogSession) -> Option<bool> {
     let file =
         crate::dsh_sessions::verified_file(&crate::adaptor::dsh_home(root), &row.id, &row.cwd)?;
+    dsh_lock(&file.parent()?.join("session.lock"))
+}
+
+fn dsh_lock(path: &Path) -> Option<bool> {
     #[cfg(unix)]
     {
-        let path = file.parent()?.join("session.lock");
         if !path.symlink_metadata().ok()?.is_file() {
             return None;
         }
@@ -246,9 +249,25 @@ fn dsh_occupied(root: &Path, row: &khor_acp::CatalogSession) -> Option<bool> {
         // DSH 0.2.1-rc.5 names its semaphore after the absolute, case-folded
         // lock path. Only look for an existing handle. Waiting even for zero
         // milliseconds would acquire it and could disturb an actual writer.
-        let path = std::path::absolute(file.parent()?.join("session.lock")).ok()?;
-        let path = path.to_str()?.replace('/', "\\");
-        let path = path.strip_prefix(r"\\?\").unwrap_or(&path).to_lowercase();
+        let normalize = |path: &Path| {
+            let path = path.to_str()?.replace('/', "\\");
+            Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_lowercase())
+        };
+        let path = std::path::absolute(path).ok()?;
+        let directory = path.parent()?;
+        // Local named objects cannot certify access to shares or an
+        // equivalent junction spelling used by another provider process.
+        if normalize(directory)? != normalize(&directory.canonicalize().ok()?)? {
+            return None;
+        }
+        let path = normalize(&path)?;
+        if path
+            .as_bytes()
+            .get(1..3)
+            .is_none_or(|prefix| prefix != b":\\")
+        {
+            return None;
+        }
         let hash = Sha256::digest(path.as_bytes());
         let name = format!(r"Local\dsh-session-lock-{hash:x}");
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -266,7 +285,7 @@ fn dsh_occupied(root: &Path, row: &khor_acp::CatalogSession) -> Option<bool> {
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = file;
+        let _ = path;
         None
     }
 }
@@ -325,6 +344,53 @@ pub(crate) fn recovery_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn session_import_dsh_requires_a_real_lock_file_on_unix() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.lock");
+        assert_eq!(dsh_lock(&path), None);
+        let owner = std::fs::File::create(&path).unwrap();
+        owner.try_lock().unwrap();
+        assert_eq!(dsh_lock(&path), Some(true));
+        drop(owner);
+        assert_eq!(dsh_lock(&path), Some(false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn session_import_dsh_windows_detects_an_owner_without_a_lock_file() {
+        use sha2::{Digest, Sha256};
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::CreateSemaphoreW};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap().join("session.lock");
+        let spelling = path
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .to_lowercase();
+        let digest = Sha256::digest(spelling.as_bytes());
+        let name: Vec<u16> = format!(r"Local\dsh-session-lock-{digest:x}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // SAFETY: the name is allocated and terminated. The test closes
+        // its one handle before verifying provider release.
+        let owner = unsafe { CreateSemaphoreW(std::ptr::null(), 0, 1, name.as_ptr()) };
+        assert!(!owner.is_null());
+        assert!(
+            !path.exists(),
+            "DSH on Windows names a semaphore, not a file"
+        );
+        let occupied = dsh_lock(&path);
+        unsafe {
+            CloseHandle(owner);
+        }
+        assert_eq!(occupied, Some(true));
+        assert_eq!(dsh_lock(&path), Some(false));
+        assert!(!path.exists());
+    }
+
     #[test]
     fn session_import_codex_cold_owner_requires_provider_and_both_lock_observations() {
         let root = tempfile::tempdir().unwrap();
