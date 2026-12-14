@@ -11,6 +11,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_import_claim_resolves_same_directory_but_keeps_exact_arguments() {
+        use crate::gui_host::recovery_launch_bytes as launch;
+
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project one");
+        let other = root.path().join("project two");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&other).unwrap();
+        let cmd = vec![r#"{"command":"C:\\Program Files\\agent.exe"}"#.to_owned()];
+        let title = "会话 one";
+        let mut context = khor_acp::Environment::default();
+        let canonical = fs::canonicalize(&project).unwrap();
+        let (_, claim) = launch(&canonical, title, &cmd, &context).unwrap();
+        // Plain drive path on Windows, even if the temp root was verbatim.
+        #[cfg(windows)]
+        let project = std::path::PathBuf::from(
+            canonical
+                .to_str()
+                .unwrap()
+                .strip_prefix(r"\\?\")
+                .filter(|plain| std::path::Path::new(plain).is_absolute())
+                .unwrap_or(project.to_str().unwrap()),
+        );
+        let child = |path: &std::path::Path,
+                     title: &str,
+                     cmd: &[String],
+                     context: &khor_acp::Environment| {
+            launch(path, title, cmd, context).unwrap().1
+        };
+        assert_eq!(claim, child(&project, title, &cmd, &context));
+        assert_eq!(
+            claim,
+            child(&other.join("../project one"), title, &cmd, &context)
+        );
+        assert_ne!(claim, child(&other, title, &cmd, &context));
+        assert_ne!(claim, child(&project, "different", &cmd, &context));
+        assert_ne!(claim, child(&project, title, &["other".into()], &context));
+        context.additional_directories.push(other);
+        assert_ne!(claim, child(&project, title, &cmd, &context));
+        fs::remove_dir(&project).unwrap();
+        assert!(launch(&project, title, &cmd, &context).is_err());
+    }
+
+    #[test]
     fn session_import_login_only_refines_a_confirmed_setup_refusal() {
         let login = crate::session_import::public_refusal(khor_acp::Refusal::Login(
             "private agent output".into(),
@@ -556,11 +600,9 @@ impl crate::Node {
         if !cwd.is_dir() {
             return Err(msg::no_such_dir(cwd.display()));
         }
-        let cwd = fs::canonicalize(cwd).map_err(|error| error.to_string())?;
         let title = title.to_owned();
         let context = crate::gui_host::saved_environment(self.root(), &native.native_id)?;
-        let encoded = serde_json::to_vec(&(&cwd, &title, &cmd, &context))
-            .map_err(|error| error.to_string())?;
+        let (cwd, encoded) = crate::gui_host::recovery_launch_bytes(&cwd, &title, &cmd, &context)?;
         Ok(NativeLaunch {
             native,
             cwd,

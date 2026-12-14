@@ -24,6 +24,37 @@ impl Drop for Joining {
     }
 }
 
+/// An import may publish new rows even if its reply is lost. Callers
+/// already waiting on a list still own that request. Later requests must
+/// read the post-import state, including after partial batch success.
+pub(super) struct ImportBoundary(std::path::PathBuf);
+
+impl ImportBoundary {
+    pub(super) fn enter(root: &std::path::Path) -> Result<Self, String> {
+        root.canonicalize()
+            .map(Self)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl Drop for ImportBoundary {
+    fn drop(&mut self) {
+        // Resolve the root before the write, never under this lock. Keep
+        // temporary strong references until after releasing the index.
+        let mut retained = Vec::new();
+        let mut pending = PENDING.lock().unwrap_or_else(|error| error.into_inner());
+        pending.retain(|weak| {
+            let Some(entry) = weak.upgrade() else {
+                return false;
+            };
+            let other_root = !entry.reader.is_root(&self.0);
+            retained.push(entry);
+            other_root
+        });
+        drop(pending);
+    }
+}
+
 pub(super) fn shared(
     reader: &Reader,
     by: &str,
@@ -184,6 +215,95 @@ mod tests {
             2,
             "a completed result is not a cache"
         );
+    }
+
+    #[tokio::test]
+    async fn session_import_retirement_does_not_join_old_rows_or_clear_another_root() {
+        use crate::import::{ImportIntent, SessionImportAction, session_import};
+        let first = Fixture::new();
+        let other = Fixture::new();
+        let a = khor_node::read_service::open(&first.0).unwrap();
+        let b = khor_node::read_service::open(&other.0).unwrap();
+        let hold = |reader: Reader| {
+            let (started, entered) = mpsc::channel();
+            let (release, wait) = mpsc::channel();
+            let task = std::thread::spawn(move || {
+                shared(&reader, "recent", || {
+                    started.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                    Ok(vec![])
+                })
+            });
+            entered.recv_timeout(Duration::from_secs(5)).unwrap();
+            (task, release)
+        };
+        let (first_query, release_a) = hold(a.clone());
+        let (other_query, release_b) = hold(b.clone());
+        let indexed = |reader: &Reader| {
+            PENDING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|query| query.reader.shares_generation(reader))
+        };
+        assert!(indexed(&a) && indexed(&b));
+        assert!(ImportBoundary::enter(&first.0.join("absent")).is_err());
+        assert!(indexed(&a) && indexed(&b));
+        // The source registration is deliberately absent. Each attempt must
+        // independently reserve its caller's token, then fail before any
+        // command can launch. A refused write also retires its in-flight list.
+        let tokens = ["first-request-0001", "other-request-0002"];
+        let submit = |token: &str| {
+            session_import(
+                &first.0,
+                a.device_str(),
+                SessionImportAction::Apply {
+                    agent: "unregistered-test-provider".into(),
+                    native_id: "same-source".into(),
+                    intent: ImportIntent::Import,
+                    token: token.into(),
+                },
+            )
+        };
+        let (one, two) = tokio::join!(submit(tokens[0]), submit(tokens[1]));
+        assert!(one.is_err() && two.is_err());
+        for token in tokens {
+            assert!(first.0.join(".khor/import-actions").join(token).is_dir());
+            assert!(!other.0.join(".khor/import-actions").join(token).exists());
+        }
+        assert!(!indexed(&a) && indexed(&b));
+        let mut fresh = false;
+        let result = shared(&a, "recent", || {
+            fresh = true;
+            Ok(vec![])
+        });
+        release_a.send(()).unwrap();
+        release_b.send(()).unwrap();
+        first_query.join().unwrap().unwrap();
+        other_query.join().unwrap().unwrap();
+        assert!(result.is_ok());
+        assert!(fresh);
+    }
+
+    #[test]
+    fn session_import_retirement_cannot_resurrect_an_unauthorized_reader() {
+        let fixture = Fixture::new();
+        let reader = khor_node::read_service::open(&fixture.0).unwrap();
+        let owner = fixture.0.join(".khor/owner");
+        let original = std::fs::read(&owner).unwrap();
+        let read = shared(&reader, "recent", || {
+            let _write = ImportBoundary::enter(&fixture.0).unwrap();
+            std::fs::write(&owner, b"another owner").unwrap();
+            Ok(vec![])
+        });
+        assert!(read.is_err());
+        std::fs::write(&owner, original).unwrap();
+        assert!(reader.check().is_err());
+        khor_node::read_service::open(&fixture.0)
+            .unwrap()
+            .check()
+            .unwrap();
     }
 
     #[test]

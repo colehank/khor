@@ -332,6 +332,12 @@ impl Deref for Reader {
     }
 }
 impl Reader {
+    /// Compare an already canonicalized query domain without touching the
+    /// filesystem or treating this comparison as an authorization check.
+    pub fn is_root(&self, canonical: &Path) -> bool {
+        self.generation.authority.root == canonical
+    }
+
     /// Memory-only query admission. A completed result must never be retained
     /// just because two readers still share the same authorization generation.
     pub fn shares_generation(&self, other: &Self) -> bool {
