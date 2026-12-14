@@ -405,6 +405,7 @@ struct HopGeneration {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RequestClass {
     Interactive,
+    Content,
     Ordinary,
 }
 
@@ -767,8 +768,9 @@ impl Wires {
     }
 
     /// Admission follows this peer between successive held Main wires.
-    /// Keep both classes below the peer's normal 32 request seats and leave
-    /// room for other users of the QUIC connection.
+    /// Interactive and ordinary calls share the peer's normal request seats.
+    /// Admitted windows and records release that seat and instead retain a
+    /// bounded content response permit, including while the reader stalls.
     pub(crate) fn request_slots(
         &self,
         id: &str,
@@ -783,6 +785,7 @@ impl Wires {
         let limit = match class {
             RequestClass::Interactive => 8,
             RequestClass::Ordinary => 16,
+            RequestClass::Content => crate::link::CONTENT_RESPONSES,
         };
         let gate = Arc::new(tokio::sync::Semaphore::new(limit));
         slots.insert(key, Arc::downgrade(&gate));
@@ -2558,6 +2561,22 @@ mod tests_retirement_epoch;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_slots_do_not_block_control_or_metadata() {
+        use super::{RequestClass, Wires};
+        let wires = Wires::default();
+        let capacity = crate::link::CONTENT_RESPONSES as u32;
+        let gate = wires.request_slots("home", RequestClass::Content);
+        let held = gate.try_acquire_many(capacity).unwrap();
+        let available = |peer, class| wires.request_slots(peer, class).available_permits();
+        assert_eq!(available("home", RequestClass::Content), 0);
+        assert!(available("home", RequestClass::Interactive) > 0);
+        assert!(available("home", RequestClass::Ordinary) > 0);
+        assert_eq!(available("other", RequestClass::Content), capacity as usize);
+        drop(held);
+        assert_eq!(available("home", RequestClass::Content), capacity as usize);
+    }
+
     /// A carrier belongs to the peer, while measurements belong to each
     /// connection. A direct outgoing wire cannot release the stream under
     /// an incoming wire that still uses it. Two endpoints with the same

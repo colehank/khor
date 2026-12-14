@@ -14346,6 +14346,11 @@ async fn exchange(
 
 fn request_class(req: &Request) -> wires::RequestClass {
     match req {
+        Request::ContentRead {
+            action:
+                crate::session_content::remote::Action::Window { .. }
+                | crate::session_content::remote::Action::Record { .. },
+        } => wires::RequestClass::Content,
         Request::Ls { .. }
         | Request::SatLs { .. }
         | Request::Open { .. }
