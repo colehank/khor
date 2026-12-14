@@ -1,6 +1,6 @@
 /** Explicitly enabled, bounded measurements. Never accepts content, source
  * identifiers, paths, commands, tokens or error messages. Times are ms. */
-type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'longtask'|'sessions.read'|'sessions.commit';
+type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'cache.size'|'longtask'|'sessions.read'|'sessions.commit'|'reading.wheel'|'reading.scroll'|'reading.selection'|'reading.pointer'|'reading.key';
 type Facts={duration?:number;count?:number;bytes?:number;width?:number;height?:number;x?:number;result?:'ready'|'failed'|'cancelled';cached?:boolean};
 type Sample=Facts&{request:number;stage:Stage;at:number};
 const LIMIT=4096;
@@ -26,13 +26,18 @@ export function installReadPerformance(){
   const capture=generation,active=()=>enabled&&generation===capture;
   let frame=0,previous=0;
   const known=new Map<Element,number>();
-  const controls='[data-segmented],[data-float-nav],[data-landing-strip],[data-chat-turn-index],[data-turn-index-empty]';
+  const reading='[data-chat-scroll],[data-history-scrollbar]';
+  const controls='[data-segmented],[data-float-nav],[data-landing-strip],[data-chat-turn-index],[data-turn-index-empty],[data-history-scrollbar]';
   const paint=(now:number)=>{if(!active())return;if(previous)readPerformance('frame',{duration:now-previous});previous=now;frame=requestAnimationFrame(paint)};
   frame=requestAnimationFrame(paint);
-  const down=(event:Event)=>{if(!active())return;if((event.target as Element|null)?.closest?.(controls))readPerformance('input.down')};
+  const down=(event:Event)=>{if(!active())return;if((event.target as Element|null)?.closest?.(reading))readPerformance('reading.pointer');if((event.target as Element|null)?.closest?.(controls))readPerformance('input.down')};
   const up=(event:Event)=>{if(!active())return;if((event.target as Element|null)?.closest?.(controls))readPerformance('input.up')};
-  const key=(event:KeyboardEvent)=>{if(!active())return;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','Enter',' '].includes(event.key)&&(event.target as Element|null)?.closest?.(controls))readPerformance('input.key')};
+  const key=(event:KeyboardEvent)=>{if(!active())return;if((event.target as Element|null)?.closest?.(reading))readPerformance('reading.key');if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','Enter',' '].includes(event.key)&&(event.target as Element|null)?.closest?.(controls))readPerformance('input.key')};
+  const wheel=(event:Event)=>{if(active()&&(event.target as Element|null)?.closest?.(reading))readPerformance('reading.wheel')};
+  const scroll=(event:Event)=>{if(active()&&(event.target as Element|null)?.closest?.(reading))readPerformance('reading.scroll')};
+  const selection=()=>{if(!active())return;const node=document.getSelection()?.anchorNode,element=node?.nodeType===1?node as Element:node?.parentElement;if(element?.closest(reading))readPerformance('reading.selection')};
   document.addEventListener('pointerdown',down,true);document.addEventListener('pointerup',up,true);document.addEventListener('keydown',key,true);
+  document.addEventListener('wheel',wheel,{capture:true,passive:true});document.addEventListener('scroll',scroll,{capture:true,passive:true});document.addEventListener('selectionchange',selection,true);
   const resize=new ResizeObserver(entries=>{if(!active())return;for(const entry of entries)readPerformance('control.resize',{width:entry.contentRect.width,height:entry.contentRect.height},known.get(entry.target))});
   // The SDK writes its lens transform inline. Observe numeric writes rather
   // than reading computed style/bounds in each animation frame.
@@ -54,7 +59,7 @@ export function installReadPerformance(){
   const changes=new MutationObserver(()=>{if(!active()||scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;if(active())scan()})});changes.observe(document.body,{childList:true,subtree:true});
   let tasks:PerformanceObserver|undefined;
   try{tasks=new PerformanceObserver(list=>{if(!active())return;for(const task of list.getEntries())readPerformance('longtask',{duration:task.duration})});tasks.observe({entryTypes:['longtask']});}catch{/* WKWebView may not expose longtask. Frame gaps remain measured. */}
-  cleanup=()=>{cancelAnimationFrame(frame);resize.disconnect();lens.disconnect();changes.disconnect();tasks?.disconnect();document.removeEventListener('pointerdown',down,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('keydown',key,true)};
+  cleanup=()=>{cancelAnimationFrame(frame);resize.disconnect();lens.disconnect();changes.disconnect();tasks?.disconnect();document.removeEventListener('pointerdown',down,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('keydown',key,true);document.removeEventListener('wheel',wheel,true);document.removeEventListener('scroll',scroll,true);document.removeEventListener('selectionchange',selection,true)};
   return snapshot();
  };
  window.__khorPerformance={start,stop,snapshot};
