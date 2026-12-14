@@ -55,3 +55,26 @@ prepare 要求新建的空 root，home/store/workspace 均在其内，不覆盖�
 Codex成功接管后数据源是Khor Journal：追加经实际聊天UI → chat_say → 隔离native owner响应，再验Journal呈现；原生文件的替换/截断记 `not-applicable`，格状态为 `passed-with-exclusions`，不会改有活动写者的vendor或Khor内部存储来造reset。Claude与独立ACP目前缺可证明排他，按只读及拒绝接管验。DSH若候选实际证明可写但本fixture未实现安全运行，则该格失败，不能自动放行。
 
 每格输出Turn Rail末尾/中段匿名trace、稳定性与源变化结果，失败另存截图；总表 `reading-matrix-results.json` 保留passed/failed/blocked及排除项。12格约48分钟静置，加真实交互与准备时间；请为远程安装作业留足时间。轻量来源/协议检查：`node scripts/check-installed-reading-fixture.mjs`（macOS/Linux不启动Khor；Windows仅做参数契约，其余在真实exe准备阶段验），另运行 `node scripts/check-import-writable-fixture.mjs` 验原生锁冲突/释放。它们不能替代安装验收。
+
+H1–H4 的30轮入口是 `reading-performance.mjs`：
+
+```js
+import {checkInstalledReadingPath,scrollLoadedRoundtrip} from './installed-gui/reading-performance.mjs';
+await checkInstalledReadingPath(page,{
+  out,build,isolatedHomeId:manifest.homeId,name:'long-revisit',kind:'tab-return',
+  repetitions:30,open:openKnownHistoryViaRealUi,settle:waitForActualReadingReady,
+  exercise:async(page,context)=>{await roundtripRealTabs(page);await scrollLoadedRoundtrip(page);},
+  expectCacheHits:true,memory:readActualNativeProcessMemory,
+  diagnostics:readActualAnonymousBackendSummary,
+});
+```
+
+open/exercise/settle由原生runner提供真实UI触发，不置换fetch/IPC。入口先核对真实/devices身份，错误profile拒绝运行；每轮记录首屏就绪、真实wheel/key/pointer后的帧、锚点、选区、缺页侧控件、缓存命中/逐出/当前占用、transport/parse/merge/project阶段及内存。使用固定尺寸的已测量正文时默认锚点≤1px；明确滚动/换身份的场景传anchorPolicy:'movement'，合法更换正文传bodyPolicy:'replace'及selectionPolicy:'clear'，不能把新会话当原锚点通过。requireSelection:true会实际双击可见文本；未选择时不能声称选区保留。
+
+自动每秒排空生产4096环，长时间故障不会丢前段。先10s实际空载T；已加载阅读帧P95≤1.5T、无>3T空档，缺页等待/首次打开另列。cache.size记录实际共享预算，不超过8MiB/128键。`page.merge.bytes`是逻辑编码字节；HTTP `page.parse.history`仅区分静态history_*命令，bytes为可用Content-Length，count为UTF-16代码单元。Tauri IPC序列化字节不由此推算，不能把JSON.stringify测量开销混入产品或把代码单元冒充wire bytes。backend匿名summary仅保存stage与数值字段，dsh_prefix_scan bytes/耗时可关联。Chromium支持时记JS heap；WKWebView无该API时标unsupported，必须由memory hook提供RSS/workingSet/private字节以完成内存验收，不伪造零值。
+
+`kind`为weak-network/single-read-failure/persistent-read-failure/index-wait/tools-three-failures时，必须传condition.enter/leave/applied；缺失明确blocked。applied返回真实控制器计数：observedRequests、failedRequests或delayedRequests/minDelayMs/pendingResponses。弱网layer必须是http-proxy/quic-netem/link-throttle；provider自行延迟不能冒充网络节流。source替身只能控制独占合成来源，不能修改Khor内部存储。单次故障必须实际恰一失败，持续故障至少三次；持续错误还检查真实缺页侧控件。automaticRecovery:true要求未点击retry。root负责网络/安装编排，B只采事实与断言。
+
+`message-facts.mjs` 提供 installedToolFacts(page,{knownToolIds,knownNames})、compareToolSurfaces(records)、verifyInstalledMessageSemantics(page,{answers,publicSummaries,quotedUser,forbiddenOutsideUser,genericActivitiesAtLeast})。只允许独立合成fixture的已知ID/标记；不导出任意消息文本。工具跨宿主/远端对照必须同fixtureDigest与同已加载range，比较count/partial/latest/status/order。消息助手真实展开公开摘要，确认partial/final仍可见、通用活动分类、用户引用保留、非用户区域无原始/内部标记、无空标题。将它们作为verify hook用于对应App Server/外部ACP/原生回放30轮，不能用一个来源的通过替代其他来源。
+
+轻量数值约减测试：`node scripts/check-installed-reading-metrics.mjs`。它只验证统计、等待区分、预算门与脱敏字段，不是原生验收。
