@@ -127,7 +127,7 @@ struct Generation {
     pairing: [u8; 32],
     admitted: bool,
 }
-fn store_object(root: &Path) -> Result<(u64, u64), String> {
+pub(crate) fn store_object(root: &Path) -> Result<(u64, u64), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -169,6 +169,9 @@ impl Generation {
     fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
         let root = node.root().canonicalize().map_err(|e| e.to_string())?;
         let store_object = store_object(&root)?;
+        if store_object != node.initialized_store_object {
+            return Ok(None);
+        }
         let mut owner_bytes = Vec::with_capacity(512);
         std::fs::File::open(root.join(".khor/owner"))
             .map_err(|e| e.to_string())?
@@ -605,6 +608,11 @@ mod tests {
         let original = directory.path().join(".khor-original");
         std::fs::rename(&store, &original).unwrap();
         copy(&original, &store);
+        let replacement = open(directory.path()).unwrap();
+        assert!(
+            !Arc::ptr_eq(&replacement.node, &node),
+            "a replacement body requires fresh Node initialization"
+        );
         assert!(
             reader.check().is_err(),
             "equal key/roster content does not identify a directory object"
@@ -613,6 +621,7 @@ mod tests {
         std::fs::rename(&original, &store).unwrap();
         assert!(reader.check().is_err());
         assert!(cloned.check().is_err());
+        assert!(replacement.check().is_err());
         open(directory.path()).unwrap().check().unwrap();
     }
 
