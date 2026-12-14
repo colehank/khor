@@ -1,3 +1,13 @@
+export const LAUNCH_STAGES=['spawn_requested','spawn_returned','debug_endpoint_ready','bundled_target_seen','cdp_connected','dom_ready','navigation_ready','first_sessions_request','first_sessions_response','first_sessions_finished','first_fixture_visible','first_fixture_raf'];
+export function createLaunchTimeline(clock=()=>performance.now()){
+ const began=clock(),events=[],seen=new Set(),pollErrors=new Map();let polls=0;
+ return{
+  mark(stage,facts={}){const code=LAUNCH_STAGES.indexOf(stage);if(code<0)throw new Error('unknown launch stage');if(seen.has(code))return;seen.add(code);events.push({stage_code:code,at_ms:Math.max(0,clock()-began),...Object.fromEntries(['status','bytes'].filter(key=>Number.isFinite(facts[key])).map(key=>[key,facts[key]]))});},
+  poll(error){polls++;if(error){const names=['TimeoutError','AbortError','TypeError','Error'];const code=names.indexOf(error.name);pollErrors.set(code,(pollErrors.get(code)??0)+1);}},
+  snapshot(){return{schema:1,events:[...events],polls,poll_errors:[...pollErrors].map(([error_type_code,count])=>({error_type_code,count})),missing_stage_codes:LAUNCH_STAGES.map((_,code)=>code).filter(code=>!seen.has(code))};}
+ };
+}
+
 export function summarizeInstalledControl(trace){
  const percentile=(values,q)=>values.length?[...values].sort((a,b)=>a-b)[Math.max(0,Math.ceil(values.length*q)-1)]:null;
  const stats=values=>({n:values.length,p50:percentile(values,.5),p95:percentile(values,.95),max:values.length?Math.max(...values):null});

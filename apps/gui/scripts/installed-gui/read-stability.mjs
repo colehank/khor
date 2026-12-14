@@ -8,12 +8,26 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {assessReadStability} from './stability-metrics.mjs';
 
 const now=()=>Math.round(performance.now());
-export async function navigate(page, destination) {
+const errorType=error=>['Error','AbortError','TimeoutError','TypeError','SyntaxError','AssertionError'].indexOf(error?.name);
+export async function navigate(page, destination, mark=()=>{}) {
     const item = page.locator('[data-landing="'+destination+'"]:visible').first();
     await item.waitFor({timeout:20_000});
+    mark('navigation_ready');
     if (await item.getAttribute('data-on')!=='true') await item.click();
     await page.locator('[data-landing="'+destination+'"][data-on=true]:visible').first().waitFor();
-    if(destination==='sessions') await page.locator('[data-row^="shell/rc44-"]:visible').first().waitFor();
+    if(destination==='sessions'){
+        await page.locator('[data-row^="shell/rc44-"]:visible').first().waitFor();
+        mark('first_fixture_visible');
+    }
+}
+
+export function observeLaunchRequests(page, timeline){
+    let first;
+    const request=req=>{try{if(!first&&req.method()==='POST'&&/\/(?:api\/)?sessions$/.test(new URL(req.url()).pathname)){first=req;timeline.mark('first_sessions_request');}}catch{}};
+    const response=reply=>{if(reply.request()===first)timeline.mark('first_sessions_response',{status:reply.status()});};
+    const finished=req=>{if(req===first)timeline.mark('first_sessions_finished');};
+    page.on('request',request).on('response',response).on('requestfinished',finished);
+    return()=>page.off('request',request).off('response',response).off('requestfinished',finished);
 }
 
 export async function checkInstalledReads(nativePage, {startWeb, out, build, cli, root, helper,
@@ -38,31 +52,39 @@ export async function checkInstalledReads(nativePage, {startWeb, out, build, cli
         }
         function failed(req) {
             const record=requests.get(req);
-            if(record) readings.push({...record,at:now(),ok:false,failed:true});
+            if(record){
+                const reason=req.failure()?.errorText??'';
+                const request_error_code=reason.includes('ABORTED')?1:reason.includes('TIMED_OUT')?2:reason.includes('CONNECTION_REFUSED')?3:reason.includes('CONNECTION_RESET')?4:0;
+                readings.push({...record,at:now(),ok:false,failed:true,failure_code:1,request_error_code});
+            }
         }
         async function response(req) {
             const record=requests.get(req);
             if(!record) return;
-            let ok=false, stale=true, rows=0;
+            let ok=false, stale=true, rows=0,status=-1,failure_code=0,error_type_code=-1,step=2;
             try {
                 const result=await req.response();
+                status=result?.status()??-1;
                 if(result?.ok()) {
+                    step=3;
                     const ids=(await result.json()).map(row=>row.id);
                     const unique=new Set(ids); rows=ids.length;
                     ok=unique.size===ids.length && expected.every(id=>unique.has(id));
-                }
+                    if(!ok)failure_code=4;
+                }else failure_code=2;
+                step=5;
                 stale=await page.evaluate(()=>document.body.innerText.includes('document transfer state busy') ||
                     /Couldn.t refresh sessions|Can.t reach khor on this machine|会话刷新失败|无法连接本机/.test(document.body.innerText));
                 if(normal() && stale) faults.push({window,phase,kind:'status',at:now()});
-            } catch {ok=false;}
+            } catch(error) {ok=false;failure_code=step;error_type_code=errorType(error);}
             const at=now();
-            readings.push({...record,at,ok,stale,rows,duration:Math.max(0,at-record.start)});
+            readings.push({...record,at,ok,stale,rows,status,failure_code,error_type_code,duration:Math.max(0,at-record.start)});
         }
         function finished(req) {
             if(!requests.has(req)) return;
             const promise=response(req).finally(()=>pending.delete(promise));pending.add(promise);
         }
-        const error=()=>faults.push({window,phase,kind:'page',at:now()});
+        const error=error=>faults.push({window,phase,kind:'page',at:now(),error_type_code:errorType(error)});
         page.on('request',request).on('requestfinished',finished).on('requestfailed',failed).on('pageerror',error);
         await page.evaluate(()=>window.__khorPerformance.start());
         monitors.push({

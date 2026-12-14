@@ -23,6 +23,111 @@ import urllib.request
 SCOPE = "rc44-isolated-read-fixture-v1"
 
 
+class ResourceSampleError(OSError):
+    def __init__(self, stage, code):
+        super().__init__(code, "resource sampling failed")
+        self.stage_code, self.winerror = stage, code
+
+
+class WindowsResourceAPI:
+    """Numeric Win32 counters only; no shell, command lines or process memory."""
+    def __init__(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        self.c, self.w = c, w
+        self.kernel = c.WinDLL("kernel32", use_last_error=True)
+        class Memory(c.Structure):
+            _fields_ = [("cb", w.DWORD), ("PageFaultCount", w.DWORD)] + [(name, c.c_size_t) for name in
+                ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+        class Entry(c.Structure):
+            _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("pid", w.DWORD), ("heap", c.c_size_t),
+                ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG),
+                ("flags", w.DWORD), ("name", w.WCHAR * 260)]
+        self.Memory, self.Entry = Memory, Entry
+        signatures = {
+            "OpenProcess": ([w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+            "CloseHandle": ([w.HANDLE], w.BOOL),
+            "GetProcessTimes": ([w.HANDLE] + [c.POINTER(w.FILETIME)] * 4, w.BOOL),
+            "K32GetProcessMemoryInfo": ([w.HANDLE, c.POINTER(Memory), w.DWORD], w.BOOL),
+            "CreateToolhelp32Snapshot": ([w.DWORD, w.DWORD], w.HANDLE),
+            "Process32FirstW": ([w.HANDLE, c.POINTER(Entry)], w.BOOL),
+            "Process32NextW": ([w.HANDLE, c.POINTER(Entry)], w.BOOL),
+        }
+        for name, (args, result) in signatures.items():
+            function = getattr(self.kernel, name); function.argtypes = args; function.restype = result
+
+    def failed(self, stage):
+        raise ResourceSampleError(stage, self.c.get_last_error())
+
+    def process(self, pid):
+        c, w = self.c, self.w
+        handle = self.kernel.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION suffices on Windows 2022.
+        if not handle: self.failed(0)
+        try:
+            times = [w.FILETIME() for _ in range(4)]
+            if not self.kernel.GetProcessTimes(handle, *(c.byref(value) for value in times)): self.failed(1)
+            memory = self.Memory(); memory.cb = c.sizeof(memory)
+            if not self.kernel.K32GetProcessMemoryInfo(handle, c.byref(memory), memory.cb): self.failed(2)
+            ticks = lambda value: (value.dwHighDateTime << 32) | value.dwLowDateTime
+            return {"start": ticks(times[0]), "cpu_seconds": (ticks(times[2]) + ticks(times[3])) / 10_000_000,
+                    "rss_bytes": memory.WorkingSetSize}
+        finally:
+            self.kernel.CloseHandle(handle)
+
+    def parents(self):
+        c = self.c
+        handle = self.kernel.CreateToolhelp32Snapshot(2, 0)
+        if handle == c.c_void_p(-1).value: self.failed(3)
+        try:
+            entry = self.Entry(); entry.dwSize = c.sizeof(entry)
+            if not self.kernel.Process32FirstW(handle, c.byref(entry)): self.failed(4)
+            rows = []
+            while True:
+                rows.append((entry.pid, entry.parent))
+                if not self.kernel.Process32NextW(handle, c.byref(entry)):
+                    if c.get_last_error() != 18: self.failed(4)  # ERROR_NO_MORE_FILES
+                    return rows
+        finally:
+            self.kernel.CloseHandle(handle)
+
+
+def windows_resource_sample(pid, api):
+    root = api.process(pid)
+    descendants = {pid}
+    parents = api.parents()
+    while True:
+        added = {child for child, parent in parents if parent in descendants} - descendants
+        if not added: break
+        descendants.update(added)
+    cpu = {(pid, root["start"]): root["cpu_seconds"]}
+    values = {**root, "tree_cpu_seconds": root["cpu_seconds"], "tree_rss_bytes": root["rss_bytes"],
+              "process_count": 1, "tree_errors": 0, "tree_skipped": 0}
+    for child in descendants - {pid}:
+        try:
+            row = api.process(child)
+            if row["start"] < root["start"]:
+                values["tree_skipped"] += 1  # Parent PID reuse, not this app's child.
+                continue
+            cpu[(child, row["start"])] = row["cpu_seconds"]
+            values["tree_cpu_seconds"] += row["cpu_seconds"]
+            values["tree_rss_bytes"] += row["rss_bytes"]
+            values["process_count"] += 1
+        except OSError as error:
+            if getattr(error, "winerror", None) in (87, 1168): values["tree_skipped"] += 1
+            else: values["tree_errors"] += 1
+    values["_cpu_by_process"] = cpu
+    return values
+
+
+def resource_error_facts(error):
+    winerror = getattr(error, "winerror", 0) or 0
+    code = (1 if isinstance(error, subprocess.TimeoutExpired) else 2 if isinstance(error, PermissionError) or winerror == 5
+            else 3 if isinstance(error, ProcessLookupError) or winerror in (87, 1168)
+            else 4 if isinstance(error, (ValueError, IndexError)) else 6 if isinstance(error, ResourceSampleError)
+            else 5 if isinstance(error, OSError) else 9)
+    return {"resource_error_code": code, "resource_stage_code": getattr(error, "stage_code", -1), "winerror": winerror}
+
+
 def percentile(values, percent):
     return sorted(values)[max(0, math.ceil(len(values) * percent / 100) - 1)] if values else None
 
@@ -94,6 +199,9 @@ class Run:
         self.write_unconfirmed = 0
         self.metrics = []
         self.process_start = None
+        self.resource_api = None
+        self.resource_samples = []
+        self.resource_previous = None
         self.lock_recovered = False
         self.final_draft_confirmed = False
 
@@ -192,24 +300,36 @@ class Run:
     async def resources(self):
         if not self.args.gui_pid:
             return
+        began = time.monotonic()
         def sample():
             if sys.platform == "win32":
-                command = f"$rc44p=Get-Process -Id {int(self.args.gui_pid)}; @{{start=$rc44p.StartTime.Ticks;cpu_seconds=$rc44p.CPU;rss_bytes=$rc44p.WorkingSet64}} | ConvertTo-Json -Compress"
-                body = subprocess.check_output(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], stderr=subprocess.DEVNULL, timeout=3)
-                return json.loads(body)
+                if self.resource_api is None: self.resource_api = WindowsResourceAPI()
+                return windows_resource_sample(int(self.args.gui_pid), self.resource_api)
             fields = subprocess.check_output(["ps", "-p", str(self.args.gui_pid), "-o", "lstart=", "-o", "%cpu=", "-o", "rss="], stderr=subprocess.DEVNULL, timeout=3).decode().split()
             return {"start": " ".join(fields[:-2]), "cpu_percent": float(fields[-2]), "rss_bytes": int(fields[-1]) * 1024}
         try:
             values = await asyncio.to_thread(sample)
             start = values.pop("start")
+            cpu = values.pop("_cpu_by_process", None)
+            sampled = time.monotonic()
+            if self.resource_previous is not None and cpu is not None:
+                previous_at, previous_cpu, previous_root = self.resource_previous
+                elapsed = sampled - previous_at
+                if elapsed > 0 and self.process_start == start:
+                    values["cpu_percent"] = max(0, values["cpu_seconds"] - previous_root) / elapsed * 100
+                    values["tree_cpu_percent"] = sum(max(0, total - previous_cpu.get(key, 0)) for key, total in cpu.items()) / elapsed * 100
+                    values["tree_exited_count"] = len(previous_cpu.keys() - cpu.keys())
+            if cpu is not None: self.resource_previous = (sampled, cpu, values["cpu_seconds"])
+            values["sample_duration_ms"] = round((sampled - began) * 1000, 3)
             if self.process_start is None:
                 self.process_start = start
             if self.process_start != start:
-                self.emit(operation="resources", outcome="process_replaced")
+                row = self.emit(operation="resources", outcome="process_replaced", resource_error_code=7, **values)
             else:
-                self.emit(operation="resources", process_role="gui", outcome="ok", **values)
-        except (subprocess.SubprocessError, ValueError, IndexError, OSError):
-            self.emit(operation="resources", outcome="unavailable")
+                row = self.emit(operation="resources", process_role="gui", outcome="ok", resource_error_code=0, **values)
+        except Exception as error:
+            row = self.emit(operation="resources", outcome="unavailable", sample_duration_ms=round((time.monotonic()-began)*1000,3), **resource_error_facts(error))
+        self.resource_samples.append(row)
 
     async def phase_run(self, name, seconds, readers, sync_offset=None, cli_count=0):
         self.phase = name
@@ -291,6 +411,14 @@ class Run:
             and self.write_attempts > 0 and self.write_unconfirmed == 0 and self.final_draft_confirmed and self.lock_recovered)
         summary["backend_gate_pass"] = None if self.args.gui_owned_readers else summary["background_checks_pass"] and all(phase["http"]["success"] >= 100 and phase["http"]["p95_ms"] <= 500 and phase["http"]["row_integrity_failures"] == 0 for phase in summaries)
         summary["gui_read_metrics_required"] = self.args.gui_owned_readers
+        summary["resources"] = {"attempts":len(self.resource_samples), "success":sum(row["outcome"]=="ok" for row in self.resource_samples),
+            "failures":sum(row["outcome"]!="ok" for row in self.resource_samples),
+            "error_counts":[{"code":code,"count":sum(row.get("resource_error_code")==code for row in self.resource_samples)} for code in range(10)],
+            "tree_errors":sum(row.get("tree_errors",0) for row in self.resource_samples)}
+        summary["resource_metrics_complete"] = bool(self.resource_samples) and summary["resources"]["failures"]==0 and summary["resources"]["tree_errors"]==0 if self.args.gui_pid else False
+        summary["failure_counts"] = [{"phase_code":phase_code,"outcome_code":code,"count":sum(row["outcome"]==outcome and row["phase"]==phase for row in self.samples)}
+            for phase_code,phase in enumerate(("starting","single_30m","double_sync_same_phase","double_sync_offset_1s","forced_lock_22s"))
+            for code,outcome in enumerate(("ok","busy","error","timeout","transport","business"))]
         (self.args.evidence_dir / "read-stability-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         self.output.close()
         print(json.dumps(summary, indent=2))
@@ -302,6 +430,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--resource-self-test", action="store_true", help="numeric counters for this Python process on a fresh hosted Windows runner")
     parser.add_argument("--candidate-sha")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--helper", type=Path)
@@ -320,6 +449,17 @@ def main():
         assert percentile([], 95) is None
         assert environment(Path("isolated"))["KHOR_VENDOR_HOME"] == str(Path("isolated/vendors"))
         print("scheduler pure helpers passed; no backend, process, lock or user data was touched")
+        return
+    if args.resource_self_test:
+        if sys.platform!="win32" or os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
+            parser.error("native resource self-test requires fresh hosted Windows")
+        began=time.monotonic()
+        try:
+            values=windows_resource_sample(os.getpid(),WindowsResourceAPI())
+            values.pop("_cpu_by_process");values.pop("start")
+            print(json.dumps({"passed":True,"sample_duration_ms":round((time.monotonic()-began)*1000,3),**values}))
+        except Exception as error:
+            print(json.dumps({"passed":False,**resource_error_facts(error)}));raise SystemExit(1)
         return
     if not args.cli or not args.helper or not args.evidence_dir:
         parser.error("--cli, --helper and --evidence-dir are required")
