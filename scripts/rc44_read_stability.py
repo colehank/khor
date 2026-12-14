@@ -83,7 +83,7 @@ class WindowsResourceAPI:
             if not self.kernel.Process32FirstW(handle, c.byref(entry)): self.failed(4)
             rows = []
             while True:
-                rows.append((entry.pid, entry.parent))
+                rows.append((entry.pid, entry.parent, entry.name.casefold()=="msedgewebview2.exe"))
                 if not self.kernel.Process32NextW(handle, c.byref(entry)):
                     if c.get_last_error() != 18: self.failed(4)  # ERROR_NO_MORE_FILES
                     return rows
@@ -96,12 +96,13 @@ def windows_resource_sample(pid, api):
     descendants = {pid}
     parents = api.parents()
     while True:
-        added = {child for child, parent in parents if parent in descendants} - descendants
+        added = {row[0] for row in parents if row[1] in descendants} - descendants
         if not added: break
         descendants.update(added)
     cpu = {(pid, root["start"]): root["cpu_seconds"]}
     values = {**root, "tree_cpu_seconds": root["cpu_seconds"], "tree_rss_bytes": root["rss_bytes"],
-              "process_count": 1, "tree_errors": 0, "tree_skipped": 0}
+              "process_count": 1, "tree_errors": 0, "tree_skipped": 0, "tree_webview_processes":0}
+    webview={row[0] for row in parents if len(row)>2 and row[2]}
     for child in descendants - {pid}:
         try:
             row = api.process(child)
@@ -112,6 +113,7 @@ def windows_resource_sample(pid, api):
             values["tree_cpu_seconds"] += row["cpu_seconds"]
             values["tree_rss_bytes"] += row["rss_bytes"]
             values["process_count"] += 1
+            values["tree_webview_processes"] += child in webview
         except OSError as error:
             if getattr(error, "winerror", None) in (87, 1168): values["tree_skipped"] += 1
             else: values["tree_errors"] += 1
@@ -414,8 +416,9 @@ class Run:
         summary["resources"] = {"attempts":len(self.resource_samples), "success":sum(row["outcome"]=="ok" for row in self.resource_samples),
             "failures":sum(row["outcome"]!="ok" for row in self.resource_samples),
             "error_counts":[{"code":code,"count":sum(row.get("resource_error_code")==code for row in self.resource_samples)} for code in range(10)],
-            "tree_errors":sum(row.get("tree_errors",0) for row in self.resource_samples)}
-        summary["resource_metrics_complete"] = bool(self.resource_samples) and summary["resources"]["failures"]==0 and summary["resources"]["tree_errors"]==0 if self.args.gui_pid else False
+            "tree_errors":sum(row.get("tree_errors",0) for row in self.resource_samples),
+            "webview_missing_samples":sum(row.get("tree_webview_processes")==0 for row in self.resource_samples)}
+        summary["resource_metrics_complete"] = bool(self.resource_samples) and summary["resources"]["failures"]==0 and summary["resources"]["tree_errors"]==0 and summary["resources"]["webview_missing_samples"]==0 if self.args.gui_pid else False
         summary["failure_counts"] = [{"phase_code":phase_code,"outcome_code":code,"count":sum(row["outcome"]==outcome and row["phase"]==phase for row in self.samples)}
             for phase_code,phase in enumerate(("starting","single_30m","double_sync_same_phase","double_sync_offset_1s","forced_lock_22s"))
             for code,outcome in enumerate(("ok","busy","error","timeout","transport","business"))]

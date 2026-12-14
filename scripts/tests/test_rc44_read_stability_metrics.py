@@ -13,7 +13,7 @@ SPEC.loader.exec_module(METRICS)
 
 class API:
     def parents(self):
-        return [(11, 1), (22, 11), (33, 22), (44, 11), (55, 11), (66, 1)]
+        return [(11, 1, False), (22, 11, True), (33, 22, True), (44, 11, True), (55, 11, True), (66, 1, True)]
 
     def process(self, pid):
         if pid == 44: raise METRICS.ResourceSampleError(0, 5)
@@ -27,6 +27,7 @@ class Resources(unittest.TestCase):
         self.assertEqual(result["tree_cpu_seconds"], 6)
         self.assertEqual(result["tree_rss_bytes"], 660)
         self.assertEqual(result["tree_errors"], 1)
+        self.assertEqual(result["tree_webview_processes"],2)
         self.assertEqual(result["tree_skipped"], 1)
         self.assertNotIn((66, 10), result["_cpu_by_process"])
 
