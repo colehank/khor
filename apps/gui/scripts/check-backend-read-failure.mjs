@@ -62,6 +62,12 @@ await check('explicit read authority refusal is permission, independent of HTTP 
   assert.ok(reason instanceof api.BackendBusinessError);assert.equal(reason.status,403);assert.equal(reason.message,'access revoked');
   const failure=await api.inspectBackendReadFailure(reason);assert.equal(failure.kind,'permission');assert.equal(probes,0);
 });
+await check('retired page probe does not report a disconnected machine',async()=>{
+  caller=async()=>{throw new DOMException('Page read cancelled','AbortError')};
+  const result=await api.inspectBackendReadFailure(new api.BackendUnavailable('lost'));
+  assert.equal(result,null);
+  assert.equal(timers.size,0);
+});
 await check('parallel failed reads share one independent probe',async()=>{
   let release,probes=0;caller=()=>{probes++;return new Promise(resolve=>release=resolve)};
   const first=api.inspectBackendReadFailure(new api.BackendUnavailable('lost'));

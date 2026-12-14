@@ -384,6 +384,7 @@ export async function inspectBackendReadFailure(error: unknown): Promise<Backend
     if (error instanceof BackendUnavailable) return {message: gui.backend_bridge_failed, unavailable: false, kind: 'bridge'};
     return {message, unavailable: false, kind: error instanceof BackendTimeout ? 'timeout' : 'business'};
   } catch (probe) {
+    if (named(probe, 'AbortError')) return null;
     if (probe instanceof BackendBusinessError) return {message: probe.message, unavailable: false, kind: 'permission'};
     if (probe instanceof BackendTimeout || named(probe, 'TimeoutError')) return {
       message: gui.backend_unresponsive, unavailable: false, kind: 'unresponsive',
