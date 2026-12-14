@@ -82,9 +82,10 @@ const thought = (text) => note("agent_thought_chunk", { content: { type: "text",
 const longPath = `/work/${"nested-project/".repeat(12)}src/session.ts`;
 const messageTime = Date.UTC(2026, 10, 28, 9, 14);
 const history = (sessionUpdate, rest) => ({ ...note(sessionUpdate, rest), at_ms: messageTime });
+const commentary = { "io.khor.message": { source: "codex-app-server", kind: "commentary" } };
 const reviewFrames = () => [
   history("user_message_chunk", { content: { type: "text", text: "修一下工作区里的撤销快捷键，切换文件后也要保留编辑状态。" } }),
-  history("agent_message_chunk", { content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
+  history("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
   history("agent_thought_chunk", { content: { type: "text", text: "撤销应当由当前编辑器处理。先确认系统快捷键有没有被全局菜单截获，再检查每个文件的历史是否独立保存。" } }),
   history("tool_call", { toolCallId: "review-read", title: "Read /work/khor/apps/gui/src/components/CodeEditor.tsx", kind: "read", status: "completed", rawInput: { file_path: "/work/khor/apps/gui/src/components/CodeEditor.tsx" } }),
   history("tool_call", { toolCallId: "review-search", title: "检查全局快捷键与编辑器焦点", kind: "search", status: "completed", rawInput: { pattern: "Mod-z|historyKeymap", path: "/work/khor/apps/gui/src" }, content: [{ type: "content", content: { type: "text", text: "CodeEditor.tsx: historyKeymap\nnative_edit.rs: focused editor dispatch" } }] }),
@@ -287,6 +288,8 @@ try {
     queue.push(note("tool_call", { toolCallId: "read-long", title: `Read ${longPath}`, kind: "read", status: "in_progress", rawInput: { path: longPath } }));
     const initialActivity=page.locator("[data-chat-older-tools]");await initialActivity.waitFor();await initialActivity.click();
     const tool = page.locator("[data-chat-tool]"); await tool.waitFor();
+    const earlierAnswer = page.locator("[data-chat-message]").filter({hasText:"我会先读文件，再运行测试。"});
+    assert.equal(await earlierAnswer.locator("[data-message-actions]").count(), 1, "a later tool cannot reclassify unlabelled public prose");
     assert.equal(await second.getAttribute("aria-expanded"), "false", "automatic reasoning closes on next activity");
     const toggle = tool.locator("[data-tool-toggle]"); await toggle.click();
     const header = await toggle.boundingBox();
@@ -623,7 +626,7 @@ try {
     queue.push(
       note("user_message_chunk", { content: { type: "text", text: "验证完成后的工具分组" } }),
       note("tool_call", { toolCallId: "archived-read", title: "Read report", kind: "read", status: "completed" }),
-      note("agent_message_chunk", { content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
+      note("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
       note("tool_call", { toolCallId: "archived-search", title: "Search report", kind: "search", status: "completed" }),
       note("tool_call", { toolCallId: "archived-check", title: "Run check", kind: "execute", status: "completed" }),
       note("agent_message_chunk", { content: { type: "text", text: "报告核对完成。" } }),
