@@ -73,25 +73,46 @@ export async function checkInstalledControl(page,{out,build,name,selector,prepar
  return checks;
 }
 
-async function railBaseline(page){
- await page.waitForFunction(()=>{const rail=document.querySelector('[data-chat-turn-index]');return rail&&rail.querySelectorAll('[data-turn-index-entry]').length>1&&rail.querySelector('[aria-current=location]')&&!rail.querySelector('[aria-busy=true]')});
+// Both ordinary items and lazily materialized large records have a source
+// entry on their virtual row. Only ordinary messages have a data-history-key.
+// Never fall back to an array index or a different row on a missing anchor.
+export function readingAnchor(view, entry) {
+ const bounds=view.getBoundingClientRect();
+ const room=parseFloat(view.closest('[data-session-screen],[data-chat-surface]')?.style.getPropertyValue('--chat-composer-room'))||0;
+ const rows=view.querySelectorAll('[data-history-row][data-history-entry]');
+ for(const row of rows){
+  if(!row.dataset.historyEntry||row.hasAttribute('data-history-space'))continue;
+  if(entry!==undefined&&row.dataset.historyEntry!==entry)continue;
+  const rect=row.getBoundingClientRect();
+  if(rect.height<1||rect.top>=bounds.bottom-room-30||rect.bottom<=bounds.top+30)continue;
+  return {entry:row.dataset.historyEntry,top:rect.top-bounds.top};
+ }
+ return null;
+}
+
+async function railBaseline(page,viewport){
+ const rail=page.locator('[data-chat-turn-index]:visible');
+ await rail.locator('[data-turn-index-entry][aria-current=location]').waitFor();
  await delay(1500);
- await page.evaluate(()=>{
-  const rail=document.querySelector('[data-chat-turn-index]'),viewport=document.querySelector('[data-chat-scroll]');
-  const bounds=viewport.getBoundingClientRect(),row=[...viewport.querySelectorAll('[data-history-key]')].find(node=>{const r=node.getBoundingClientRect();return r.top<bounds.bottom-30&&r.bottom>bounds.top+30});
-  if(!row)throw Error('fixture needs a visible measured body row');
-  const target={key:row.dataset.historyKey,top:row.getBoundingClientRect().top,rail,current:rail.querySelector('[aria-current=location]')?.dataset.turnIndexEntry,changes:0};
+ const anchor=await viewport.evaluate(readingAnchor);
+ assert(anchor,'fixture needs a visible measured source row');
+ await rail.evaluate(node=>{
+  const current=node.querySelector('[aria-current=location]')?.dataset.turnIndexEntry;
+  if(!current||node.querySelectorAll('[data-turn-index-entry]').length<2||node.querySelector('[aria-busy=true]'))throw Error('rail has not settled');
+  const target={rail:node,current,changes:0};
   const ticks=node=>node.nodeType===1&&(node.matches?.('[data-turn-index-entry]')||node.querySelector?.('[data-turn-index-entry]'));
   const observer=new MutationObserver(records=>{for(const record of records)if([...record.addedNodes,...record.removedNodes].some(ticks))target.changes++;});
-  observer.observe(rail,{childList:true,subtree:true});
+  observer.observe(node,{childList:true,subtree:true});
   window.__khorInstalledRailCheck={target,observer};
  });
+ return anchor;
 }
-async function stableRail(page){
- return page.evaluate(()=>{
-  const {target}=window.__khorInstalledRailCheck,rail=document.querySelector('[data-chat-turn-index]'),row=[...document.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===target.key);
-  return {sameRoot:rail===target.rail,tickChanges:target.changes,sameCurrent:rail?.querySelector('[aria-current=location]')?.dataset.turnIndexEntry===target.current,anchorDelta:row?row.getBoundingClientRect().top-target.top:null};
- });
+async function stableRail(page,viewport,anchor){
+ const row=await viewport.evaluate(readingAnchor,anchor.entry);
+ return page.locator('[data-chat-turn-index]:visible').evaluate((rail,anchorDelta)=>{
+  const {target}=window.__khorInstalledRailCheck;
+  return {sameRoot:rail===target.rail,tickChanges:target.changes,sameCurrent:rail.querySelector('[aria-current=location]')?.dataset.turnIndexEntry===target.current,anchorDelta};
+ },row?row.top-anchor.top:null);
 }
 
 /** An unchanged source is read through the installed App for two minutes at
@@ -113,13 +134,13 @@ export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=12
    await page.waitForFunction(()=>{const bar=document.querySelector('[data-history-scrollbar]');return bar&&!bar.hasAttribute('data-dragging')&&Number(bar.getAttribute('aria-valuenow'))>=35&&Number(bar.getAttribute('aria-valuenow'))<=65});
    await viewport.hover();await page.mouse.wheel(0,-120);
   }
-  await frame(page);await railBaseline(page);
+  await frame(page);const anchor=await railBaseline(page,viewport);
   const events=new Map();await begin(page);const start=Date.now();
   let check;
   try{
    while(Date.now()-start<idleMs){
     await delay(Math.min(5000,idleMs-(Date.now()-start)));await collect(page,events);
-    check=await stableRail(page);
+    check=await stableRail(page,viewport,anchor);
     assert(check.sameRoot,'unchanged history remounted the Turn Rail');
     assert.equal(check.tickChanges,0,'unchanged source rebuilt visible turn ticks');
     assert(check.sameCurrent,'unchanged history drifted the current turn');

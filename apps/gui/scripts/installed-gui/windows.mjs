@@ -39,10 +39,19 @@ async function appPage(launcher,endpoint,timeline){
             timeline.mark('bundled_target_seen');
             const browser=await chromium.connectOverCDP(endpoint,{timeout:15_000});
             timeline.mark('cdp_connected');
-            const page=browser.contexts().flatMap(c=>c.pages()).find(p=>isBundled(p.url()));
-            assert(page,'isolated WebView2 page missing');
-            page.setDefaultTimeout(25_000);
-            return {browser,page};
+            // A target can appear on /json/list before Playwright observes
+            // its initial navigation. Stay on the same private endpoint and
+            // count the wait against the original startup deadline.
+            while(browser.isConnected()&&Date.now()<deadline&&launcher.exitCode===null){
+                const page=browser.contexts().flatMap(c=>c.pages()).find(p=>!p.isClosed()&&isBundled(p.url()));
+                if(page){
+                    page.setDefaultTimeout(25_000);
+                    return {browser,page};
+                }
+                await delay(50);
+            }
+            await browser.close().catch(()=>{});
+            throw new Error('isolated WebView2 page missing');
         }
         await delay(50);
     }

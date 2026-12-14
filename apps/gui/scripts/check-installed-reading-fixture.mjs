@@ -9,6 +9,22 @@ import {once} from 'node:events';
 import readline from 'node:readline';
 import {zstdDecompressSync} from 'node:zlib';
 import {prepareInstalledReading} from './installed-gui/reading-matrix.mjs';
+import {readingAnchor} from './installed-gui/performance.mjs';
+// Large source records have no ordinary message wrapper. A sample must
+// track their exact native entry, even when the virtual list is recycled.
+{
+ const row=(entry,top,height)=>({dataset:{historyEntry:entry},hasAttribute:()=>false,getBoundingClientRect:()=>({top,bottom:top+height,height})});
+ const rows=[row('pre',0,15),row('not-mounted',64,0),row('75776:2',-1500,2050),row('next',550,80)];
+ const view={getBoundingClientRect:()=>({top:20,bottom:640}),closest:()=>null,querySelectorAll:selector=>{
+  assert.equal(selector,'[data-history-row][data-history-entry]');return rows;
+ }};
+ const anchor=readingAnchor(view);
+ assert.deepEqual(anchor,{entry:'75776:2',top:-1520});
+ rows.splice(2,1,row('75776:2',-1494,2050));
+ assert.equal(readingAnchor(view,anchor.entry).top-anchor.top,6);
+ rows.splice(2,1);
+ assert.equal(readingAnchor(view,anchor.entry),null);
+}
 const root=await mkdtemp(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-reading-fixture-'));
 try{
  const fixture=join(root,'isolated');await mkdir(fixture);

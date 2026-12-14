@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {isAbsolute,join,relative,dirname} from 'node:path';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
-import {checkInstalledTurnRail} from './performance.mjs';
+import {checkInstalledTurnRail,readingAnchor} from './performance.mjs';
 const execute=promisify(execFile),AGENT='rc44-matrix-acp',OWNER='.rc44-reading-fixture-owner';
 const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
 const json=rows=>Buffer.from(rows.map(row=>JSON.stringify(row)+'\n').join(''));
@@ -198,10 +198,13 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
      return{passed:true,origin:'UI chat_say through native owner and Journal',visibleUserCopies:1,middleAnchor:'not applicable: explicit user send navigates to the new turn'};
     }
     await midpoint(page);
-    const anchor=await page.evaluate(()=>{const view=document.querySelector('[data-chat-scroll]'),bounds=view.getBoundingClientRect(),node=[...view.querySelectorAll('[data-history-key]')].find(node=>{const box=node.getBoundingClientRect();return box.top<bounds.bottom-30&&box.bottom>bounds.top+30});if(!node)throw Error('missing middle anchor');return{key:node.dataset.historyKey,top:node.getBoundingClientRect().top}});
+    const view=page.locator('[data-chat-scroll]:visible');
+    const anchor=await view.evaluate(readingAnchor);
+    assert(anchor,'missing middle source row');
     const marker='RC44_APPEND_'+randomUUID();await appendFile(source.file,encoded(source.provider,turn(source,isolation.workspace,source.turns+1,256,marker)));
     await delay(5000);
-    const delta=await page.evaluate(anchor=>{const node=[...document.querySelectorAll('[data-history-key]')].find(node=>node.dataset.historyKey===anchor.key);return node?node.getBoundingClientRect().top-anchor.top:null},anchor);
+    const after=await view.evaluate(readingAnchor,anchor.entry);
+    const delta=after?after.top-anchor.top:null;
     assert(delta!==null&&Math.abs(delta)<=1,'append jumped or evicted the middle reading anchor');
     await bottom(page);const text=page.locator('[data-chat-column]:visible').getByText(marker,{exact:true});await text.waitFor({timeout:20_000});assert.equal(await text.count(),1);await delay(3000);assert.equal(await text.count(),1);
     return{passed:true,middleAnchorDelta:delta,visibleCopies:1};
@@ -230,7 +233,7 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
      return {ready:document.readyState==='complete',sample:!!window.__khorPerformance,
       sessions:count('[data-landing="sessions"][data-on=true]'),newButtons:count('[data-pane-new]'),saved:count('[data-row]'),
       imports:count('[data-import-row]'),preview:count('[data-import-preview]'),alerts:count('[role=alert]'),
-      chats:count('[data-chat-column]'),viewport:count('[data-chat-scroll]'),ticks:count('[data-turn-index-entry]'),active:count('[data-turn-index-entry][aria-current=location]')};
+      rows:count('[data-history-row]'),entries:count('[data-history-row][data-history-entry]'),keys:count('[data-history-key]'),chats:count('[data-chat-column]'),viewport:count('[data-chat-scroll]'),ticks:count('[data-turn-index-entry]'),active:count('[data-turn-index-entry][aria-current=location]')};
     }).catch(()=>null),
    };
    await page.screenshot({path:join(out,source.provider+'-'+source.role+'-failure.png')}).catch(()=>{});}
