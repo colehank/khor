@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
+import {startStyleAudit,styleAuditSnapshot} from './style-audit.mjs';
 import {stats} from './sampler.mjs';
 import {windowsNativeTargetVerifier} from './glisse-windows-native.mjs';
 import {openRow} from './reading-matrix.mjs';
@@ -17,9 +18,18 @@ async function counters(session){
  return Object.fromEntries(metrics.filter(m=>fields.includes(m.name)).map(m=>[m.name,m.value]));
 }
 async function measure(page,selector,session){
+ await startStyleAudit(page);
+ try{
+  return await measureWithAudit(page,selector,session);
+ }finally{
+  await styleAuditSnapshot(page,{stop:true}).catch(()=>{});
+ }
+}
+async function measureWithAudit(page,selector,session){
  const view=page.locator(selector).first();
  await view.waitFor();await view.hover();
  await page.mouse.wheel(0,-360);await delay(1500);
+ await styleAuditSnapshot(page,{reset:true});
  const start=await view.evaluate(el=>{
   if(Math.min(el.scrollTop,el.scrollHeight-el.clientHeight-el.scrollTop)<180)throw Error('insufficient scroll range');
   const data={frames:[],scrolls:0,wheels:0,peak:0},offset=el.scrollTop;
@@ -37,6 +47,7 @@ async function measure(page,selector,session){
  });
  await delay(10000);
  const idle=await page.evaluate(()=>window.__rc44ScrollControl(false));
+ const idleStyle=await styleAuditSnapshot(page,{reset:true});
  const before=await counters(session);
  const deltas=[];
  for(let i=0;i<30;i++){
@@ -49,8 +60,9 @@ async function measure(page,selector,session){
  }
  const {frames,...activity}=await page.evaluate(()=>window.__rc44ScrollControl(true));
  const after=await counters(session);
+ const activeStyle=await styleAuditSnapshot(page);
  const baseline=stats(idle.frames);
- return {...start,...activity,baseline,active:stats(frames),before,after,
+ return {...start,...activity,idleStyle,activeStyle,baseline,active:stats(frames),before,after,
   moved:deltas.filter((d,i)=>i%2===0&&d>=100).length,returned:deltas.filter((d,i)=>i%2===1&&Math.abs(d)<=1).length,
   gaps:frames.filter(t=>t>3*baseline.p50).length};
 }
