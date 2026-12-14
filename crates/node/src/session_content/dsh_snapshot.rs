@@ -19,6 +19,8 @@ struct Version {
     snapshot: FileVersion,
     #[serde(default)]
     compressed_end: Option<u64>,
+    #[serde(default)]
+    snapshot_name: Option<String>,
 }
 struct Decoded {
     compressed_end: Option<u64>,
@@ -169,7 +171,7 @@ fn snapshot_with(
     let dir = root.join(".khor/cache/dsh");
     fs::create_dir_all(&dir)?;
     let key = hash.finalize().to_hex().to_string();
-    let path = dir.join(format!("{key}.jsonl"));
+    let mut path = dir.join(format!("{key}.jsonl"));
     let stamp = dir.join(format!("{key}.version"));
     // Other sources have independent gates; no native writer/state lock is held.
     let lock = File::options()
@@ -181,12 +183,26 @@ fn snapshot_with(
     let before = version(&source)?;
     let saved = fs::read(&stamp)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Version>(&bytes).ok())
-        .filter(|old| old.format == 1 && version(&path).is_ok_and(|now| now == old.snapshot));
+        .and_then(|bytes| serde_json::from_slice::<Version>(&bytes).ok());
+    if let Some(name) = saved.as_ref().and_then(|old| old.snapshot_name.as_ref()) {
+        // A cache marker is data, never a path supplied by the native source.
+        if Path::new(name).file_name().and_then(|part| part.to_str()) == Some(name)
+            && name.starts_with(&format!("{key}-"))
+            && name.ends_with(".jsonl")
+        {
+            path = dir.join(name);
+        }
+    }
+    let saved = saved.filter(|old| {
+        matches!(old.format, 1 | 2) && version(&path).is_ok_and(|now| now == old.snapshot)
+    });
     if saved.as_ref().is_some_and(|old| old.source == before) {
         return Ok(path);
     }
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(&format!("{key}-"))
+        .suffix(".jsonl")
+        .tempfile_in(&dir)?;
     let decoded = decode(&source, saved.as_ref(), &before, temp.as_file_mut())?;
     if version(&source)? != before {
         return Err(io::Error::other(
@@ -198,6 +214,7 @@ fn snapshot_with(
     } else {
         append_offset(&path, temp.as_file_mut())?
     };
+    let mut obsolete = None;
     if let Some(offset) = offset {
         temp.as_file_mut().seek(SeekFrom::Start(offset))?;
         if offset < temp.as_file().metadata()?.len() {
@@ -207,17 +224,37 @@ fn snapshot_with(
         }
     } else {
         temp.flush()?;
-        temp.persist(&path).map_err(|error| error.error)?;
+        if path.try_exists()? {
+            // ReplaceFileW can preserve the destination FileID and reject an
+            // open reader. Publish a different pathname on every replacement;
+            // readers holding the previous file keep its immutable bytes.
+            obsolete = Some(path);
+            let (file, published) = temp.keep().map_err(|error| error.error)?;
+            drop(file);
+            path = published;
+        } else {
+            temp.persist_noclobber(&path).map_err(|error| error.error)?;
+        }
     }
     let saved = Version {
-        format: 1,
+        format: 2,
         source: before,
         snapshot: version(&path)?,
         compressed_end: decoded.compressed_end,
+        snapshot_name: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned),
     };
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     serde_json::to_writer(&mut temp, &saved)?;
     temp.persist(&stamp).map_err(|error| error.error)?;
+    // Do not retire the previous pathname before the marker has committed.
+    // A Windows reader can deny deletion; its old cache file may remain until
+    // normal cache cleanup, but it cannot prevent publication of the new one.
+    if let Some(previous) = obsolete {
+        let _ = fs::remove_file(previous);
+    }
     Ok(path)
 }
 
@@ -334,12 +371,19 @@ mod tests {
         let path = snapshot(root.path(), &source, "fixture").unwrap();
         let first = version(&path).unwrap();
         fs::write(&source, frame(&[header(), b"omega\n"].concat())).unwrap();
-        snapshot(root.path(), &source, "fixture").unwrap();
-        assert_ne!(first.file, version(&path).unwrap().file);
-        let changed = version(&path).unwrap();
+        let replaced = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_ne!(path, replaced);
+        assert_ne!(first.file, version(&replaced).unwrap().file);
+        let changed = version(&replaced).unwrap();
         fs::write(&source, frame(header())).unwrap();
-        snapshot(root.path(), &source, "fixture").unwrap();
-        assert_ne!(changed.file, version(&path).unwrap().file);
+        let truncated = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_ne!(replaced, truncated);
+        assert_ne!(changed.file, version(&truncated).unwrap().file);
+        assert_eq!(fs::read(&truncated).unwrap(), header());
+        assert_eq!(
+            snapshot(root.path(), &source, "fixture").unwrap(),
+            truncated
+        );
         assert!(snapshot(root.path(), &source, "wrong-native").is_err());
     }
     #[test]
@@ -374,14 +418,15 @@ mod tests {
             source: version(&source).unwrap(),
             snapshot: version(&path).unwrap(),
             compressed_end: None,
+            snapshot_name: None,
         };
         fs::write(
             path.with_extension("version"),
             serde_json::to_vec(&old).unwrap(),
         )
         .unwrap();
-        snapshot(root.path(), &source, "fixture").unwrap();
-        assert_eq!(fs::read(path).unwrap(), expected);
+        let rebuilt = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_eq!(fs::read(rebuilt).unwrap(), expected);
     }
 
     #[test]
@@ -410,19 +455,43 @@ mod tests {
         let source = root.path().join("source");
         fs::write(&source, "first\n").unwrap();
         let path = prepare(root.path(), &source);
+        #[cfg(not(windows))]
         let held = File::open(&path).unwrap();
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+            // Simulate a reader which explicitly denies deleting its file.
+            File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(&path)
+                .unwrap()
+        };
         let first = version(&path).unwrap();
         fs::write(&source, "other\n").unwrap();
-        prepare(root.path(), &source);
-        assert_ne!(first.file, version(&path).unwrap().file);
+        let replacement = prepare(root.path(), &source);
+        assert_ne!(path, replacement);
+        assert_ne!(first.file, version(&replacement).unwrap().file);
+        assert_eq!(fs::read_to_string(&replacement).unwrap(), "other\n");
         use std::io::Read;
         let mut old = String::new();
         (&held).read_to_string(&mut old).unwrap();
         assert_eq!(old, "first\n");
-        let replaced = version(&path).unwrap();
+        let replaced = version(&replacement).unwrap();
         fs::write(&source, "x\n").unwrap();
-        prepare(root.path(), &source);
-        assert_ne!(replaced.file, version(&path).unwrap().file);
+        let truncated = prepare(root.path(), &source);
+        assert_ne!(replacement, truncated);
+        assert_ne!(replaced.file, version(&truncated).unwrap().file);
+        assert_eq!(fs::read_to_string(&truncated).unwrap(), "x\n");
+        assert_eq!(prepare(root.path(), &source), truncated);
+        let current = version(&truncated).unwrap();
+        fs::write(&source, "x\ny\n").unwrap();
+        assert_eq!(prepare(root.path(), &source), truncated);
+        assert_eq!(current.file, version(&truncated).unwrap().file);
+        assert_eq!(fs::read_to_string(&truncated).unwrap(), "x\ny\n");
+        // The first reader still holds the initial file across two publications.
+        assert_eq!(FileVersion::of(&held).unwrap().len, first.len);
     }
     #[test]
     fn a_waiting_snapshot_does_not_block_an_unrelated_session() {
