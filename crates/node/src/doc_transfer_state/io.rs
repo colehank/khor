@@ -494,7 +494,7 @@ pub(super) fn reader_stamp(root: &Path) -> Result<Option<[u8; 32]>, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = match options.open(path) {
+    let mut file = match options.open(path) {
         Ok(file) => file,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Some(*blake3::hash(b"absent transfer journal").as_bytes()));
@@ -507,7 +507,8 @@ pub(super) fn reader_stamp(root: &Path) -> Result<Option<[u8; 32]>, String> {
     }
     private_snapshot(&metadata)?;
     let mut header = [0; HEADER];
-    file.take(HEADER as u64)
+    (&mut file)
+        .take(HEADER as u64)
         .read_exact(&mut header)
         .map_err(error)?;
     let length = u64::from_be_bytes(header[16..24].try_into().unwrap());
@@ -537,6 +538,20 @@ pub(super) fn reader_stamp(root: &Path) -> Result<Option<[u8; 32]>, String> {
         use std::os::unix::fs::MetadataExt;
         stamp.update(&metadata.dev().to_be_bytes());
         stamp.update(&metadata.ino().to_be_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        stamp.update(&information.dwVolumeSerialNumber.to_be_bytes());
+        stamp.update(&information.nFileIndexHigh.to_be_bytes());
+        stamp.update(&information.nFileIndexLow.to_be_bytes());
     }
     Ok(Some(*stamp.finalize().as_bytes()))
 }
