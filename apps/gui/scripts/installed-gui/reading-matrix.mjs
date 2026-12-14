@@ -148,7 +148,7 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
  isolation={...isolation,root:await realpath(isolation.root)};
  assert.equal(isolation.root,await realpath(manifest.isolation.root));assert(await readFile(join(isolation.root,OWNER),'utf8'));
  for(const source of manifest.sources)inside(isolation.root,await realpath(source.file));
- await mkdir(out,{recursive:true});const devices=await command(page,'devices',{}),home=devices.find(device=>device.me)?.id;assert.equal(home,manifest.homeId,'installed App is bound to a different home; refusing fixture writes');
+ await mkdir(out,{recursive:true});const devices=await command(page,'devices',{}),home=devices.find(device=>device.me)?.id;assert(home===manifest.homeId,'installed App is bound to a different home; refusing fixture writes');
  const results=[];
  for(const source of manifest.sources){
   const result={provider:source.provider,surface:source.role,source:'isolated synthetic vendor history',status:'unmeasured'};

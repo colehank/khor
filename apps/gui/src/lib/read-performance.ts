@@ -1,6 +1,6 @@
 /** Explicitly enabled, bounded measurements. Never accepts content, source
  * identifiers, paths, commands, tokens or error messages. Times are ms. */
-type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'cache.size'|'longtask'|'sessions.read'|'sessions.commit'|'reading.wheel'|'reading.scroll'|'reading.selection'|'reading.pointer'|'reading.key';
+type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'selection.dom'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'cache.size'|'longtask'|'sessions.read'|'sessions.commit'|'reading.wheel'|'reading.scroll'|'reading.selection'|'reading.pointer'|'reading.key';
 type Facts={duration?:number;count?:number;bytes?:number;width?:number;height?:number;x?:number;result?:'ready'|'failed'|'cancelled';cached?:boolean;history?:boolean};
 type Sample=Facts&{request:number;stage:Stage;at:number};
 const LIMIT=4096;
@@ -48,18 +48,28 @@ export function installReadPerformance(){
     if(x)readPerformance('lens.position',{x:Number(x[1])},known.get(target.closest(controls)!));
    }
   });
+  // Observation-only baselines (for example rc43) have no React timing hook.
+  // Record actual committed selection attributes without changing the control.
+  const committed=new MutationObserver(records=>{
+   if(!active())return;
+   for(const target of new Set(records.map(record=>record.target as Element))){
+    const controller=target.closest(controls);
+    if(controller&&!target.closest('[aria-hidden=true]'))readPerformance('selection.dom',{},known.get(controller));
+   }
+  });
   const scan=()=>{
    if(!active())return;
    const current=new Set(document.querySelectorAll(controls));
    for(const element of current)if(!known.has(element)){const id=readPerformanceRequest();known.set(element,id);resize.observe(element);readPerformance('control.mount',{},id);}
    for(const [element,id]of known)if(!current.has(element)){resize.unobserve(element);known.delete(element);readPerformance('control.unmount',{},id);}
+   committed.disconnect();for(const element of current)committed.observe(element,{attributes:true,attributeFilter:['aria-selected','data-selected','data-on'],subtree:true});
    lens.disconnect();for(const element of current)for(const node of element.querySelectorAll('.lg-tab-lens,.lg-segmented-thumb'))lens.observe(node,{attributes:true,attributeFilter:['style']});
   };
   scan();let scheduled=false;
   const changes=new MutationObserver(()=>{if(!active()||scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;if(active())scan()})});changes.observe(document.body,{childList:true,subtree:true});
   let tasks:PerformanceObserver|undefined;
   try{tasks=new PerformanceObserver(list=>{if(!active())return;for(const task of list.getEntries())readPerformance('longtask',{duration:task.duration})});tasks.observe({entryTypes:['longtask']});}catch{/* WKWebView may not expose longtask. Frame gaps remain measured. */}
-  cleanup=()=>{cancelAnimationFrame(frame);resize.disconnect();lens.disconnect();changes.disconnect();tasks?.disconnect();document.removeEventListener('pointerdown',down,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('keydown',key,true);document.removeEventListener('wheel',wheel,true);document.removeEventListener('scroll',scroll,true);document.removeEventListener('selectionchange',selection,true)};
+  cleanup=()=>{cancelAnimationFrame(frame);resize.disconnect();lens.disconnect();committed.disconnect();changes.disconnect();tasks?.disconnect();document.removeEventListener('pointerdown',down,true);document.removeEventListener('pointerup',up,true);document.removeEventListener('keydown',key,true);document.removeEventListener('wheel',wheel,true);document.removeEventListener('scroll',scroll,true);document.removeEventListener('selectionchange',selection,true)};
   return snapshot();
  };
  window.__khorPerformance={start,stop,snapshot};

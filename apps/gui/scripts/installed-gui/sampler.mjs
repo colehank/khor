@@ -11,7 +11,7 @@ export async function installedPage(page,build){
 export async function assertIsolatedHome(page,homeId){
  assert(typeof homeId==='string'&&homeId.length>=16,'supply the prepared isolated home identity');
  const actual=await page.evaluate(async()=>{const bridge=window.__KHOR_WINDOW_TRANSPORT__;let rows;if(bridge){const response=await fetch(bridge.url+'/devices',{method:'POST',headers:{'content-type':'application/json','X-Khor-Window-Token':bridge.token},body:'{}'});if(!response.ok)throw Error('isolated identity probe failed');rows=await response.json();}else rows=await window.__TAURI_INTERNALS__.invoke('devices',{});return rows.find(row=>row.me)?.id;});
- assert.equal(actual,homeId,'native App is bound to a different home; refusing this scenario');
+ assert(actual===homeId,'native App is bound to a different home; refusing this scenario');
 }
 export async function memorySnapshot(page,processMemory){
  const renderer=await page.evaluate(()=>({heapUsedBytes:performance.memory?.usedJSHeapSize??null,heapLimitBytes:performance.memory?.jsHeapSizeLimit??null,domNodes:document.getElementsByTagName('*').length}));

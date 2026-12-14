@@ -78,3 +78,13 @@ open/exercise/settle由原生runner提供真实UI触发，不置换fetch/IPC。�
 `message-facts.mjs` 提供 installedToolFacts(page,{knownToolIds,knownNames})、compareToolSurfaces(records)、verifyInstalledMessageSemantics(page,{answers,publicSummaries,quotedUser,forbiddenOutsideUser,genericActivitiesAtLeast})。只允许独立合成fixture的已知ID/标记；不导出任意消息文本。工具跨宿主/远端对照必须同fixtureDigest与同已加载range，比较count/partial/latest/status/order。消息助手真实展开公开摘要，确认partial/final仍可见、通用活动分类、用户引用保留、非用户区域无原始/内部标记、无空标题。将它们作为verify hook用于对应App Server/外部ACP/原生回放30轮，不能用一个来源的通过替代其他来源。
 
 轻量数值约减测试：`node scripts/check-installed-reading-metrics.mjs`。它只验证统计、等待区分、预算门与脱敏字段，不是原生验收。
+
+S5 三组对照由 `glisse-comparison.mjs` 提供。仅在指定构建机显式调用 `buildGlisseSurfaces({guiRoot,appCss,assetRoot,out,geometry:{tabWidth,segmentedWidth,itemCount,segmentCount},theme,coarse,refraction:'off'})`：读取已构建候选CSS，校验Glisse1.0.2锁版本，记录SDK源/锁/CSS散列，离线复制CSS引用资产，生成sdk.html、styled-empty.html和observer-sampler.js。out必须是新的空目录。只bundle独立fixture/观察器，不调用Cargo/Vite/npm安装；开发机不执行该函数。
+
+原生runner负责先确认实际安装进程和其WebView target，再在同一个target依次加载SDK独立页、Khor样式空页、完整App。不得用Chromium/WebKit普通浏览器窗口冒充WebView2/WKWebView。`sampleGlisseSurface(page,{out,build,name,caseName,controlKind:'tab-bar'|'segmented',group:'sdk'|'styled-empty'|'application',selector,manifest,repetitions:30,exercise,verifyNativeTarget,observerScript})` 只负责采样，exercise由根已有导航/分段触发器实现真实点击/键盘，并断言选中、路由、取消/守卫/返回。verifyNativeTarget必须检查原生启动器的真实连接/进程，返回稳定runtime与targetProof；不能靠给DOM写一个native标记通过。SDK/空页由生成HTML自带精确源观察器；rc43完整App若没有生产探针，可加载散列校验过的observer-sampler.js，只观察实际输入/DOM属性/RAF/SDK位置，不修改旧控制逻辑或时钟。
+
+每组先10s真实空载T，再至少30轮，逐轮1200ms收完整spring。输出surface/trace JSON含实际尺寸/主题/coarse/reduced-motion/refraction、原生target证明、首次/重复动作、选中提交/DOM提交、帧/首次反馈、位置轨迹/回退、重挂载/resize。selection.dom是对实际aria-selected/data-selected/data-on变更的观测，不能与React layout hook的时点混称；原始trace保留两者。键盘与pointer均计入反馈。连续点按、拖离取消、拦截和返回仍用根的触发/断言，常规30轮与这些特殊操作分开记录。
+
+`compareGlisseSurfaces([sdk,styledEmpty,application])` 要求三个组齐全、同candidate/installer/native target/窗口/DPR/主题/刷新率/SDK源与CSS；空采样拒绝数值通过。passedNumeric只表示帧P95≤1.5T、无>3T空档和首次反馈P95≤2T，仍要看位置回退/resize/unmount轨迹并用探针关闭的原生录屏确认玻璃、真实合成和可见回弹。macOS若完整App实际走native-navigation，或某组走disabled RadioGroup，明确标不同实现，不冒充Glisse spring同实现通过。reduced-motion单列。rc43在同设备另跑完整三组，不能把rc43本身当成其中一组。
+
+轻量验证 `node scripts/check-glisse-comparison-metrics.mjs` 只检验对照配对和统计拒绝规则，没有build fixture或运行原生页面。
