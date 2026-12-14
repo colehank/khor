@@ -1,5 +1,6 @@
 import {createContext, forwardRef, useContext, type ComponentProps} from 'react';
-import {Glass, Button as GlassButton, type GlassProps} from 'glisse';
+import {Button as GlassButton, type GlassProps} from 'glisse';
+import {GlassMaterial} from '@/components/GlassMaterial';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 import {useCoarse} from '@/hooks/use-coarse';
@@ -15,7 +16,7 @@ export const ConversationGlass = forwardRef<HTMLDivElement,GlassProps>(function 
   {children,className,variant,interactive,tint,...props},ref,
 ){
   return <div {...props} ref={ref} className={cn('conversation-glass',className)}>
-    <Glass data-session-glass-material data-session-glass-decoration aria-hidden="true" variant={variant} interactive={interactive} tint={tint}/>
+    <GlassMaterial data-session-glass-material data-session-glass-decoration aria-hidden="true" variant={variant} interactive={interactive} tint={tint}/>
     {children}
   </div>;
 });

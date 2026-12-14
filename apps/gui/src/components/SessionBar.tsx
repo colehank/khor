@@ -71,6 +71,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { createPortal } from "react-dom";
 import {Button as GlassButton} from 'glisse';
 import {NavigationGlass} from '@/components/NavigationGlass';
+import {GLASS_DECORATION_STYLE} from '@/components/GlassMaterial';
 import {ContentDeck,PillRow} from '@/components/ContentDeck';
 import { DeckBand } from "@/components/DeckBand";
 
@@ -448,7 +449,7 @@ export function SessionScreen({
               onClick={unfold}
               className="isolate absolute bottom-[var(--gap-in)] flex h-deck-strip max-w-[calc(100%-2*var(--page-inset))] animate-in items-center justify-center overflow-hidden rounded-full px-row text-callout fade-in"
             >
-              <NavigationGlass data-deck-strip-material aria-hidden="true" style={{position:'absolute',inset:0,zIndex:-1,borderRadius:'inherit',pointerEvents:'none'}}/>
+              <NavigationGlass data-deck-strip-material aria-hidden="true" style={GLASS_DECORATION_STYLE}/>
               <span className="min-w-0 truncate">{face?.label ?? ""}</span>
               {/* **One steady pulse** (UX-22): drawn the whole time and
                   lit while the page loads, so a load that hops does not
