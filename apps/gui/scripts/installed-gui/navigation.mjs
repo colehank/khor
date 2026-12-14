@@ -10,11 +10,12 @@ import {openApplicationControl,closeApplicationControl,ensureSessions} from './g
 // a separate layout or selection issue on a narrow one.
 export async function checkNavigation(page,{out,build,resize}){
     const results=[];
-    async function check(name, selector, view,kind){
+    const save=()=>writeFile(join(out,'navigation.json'),JSON.stringify(results,null,2));
+    async function check(name, selector, view,kind,prepare){
         const result={name,view,passed:false};
         results.push(result);
         try{
-            result.checks=await checkInstalledControl(page,{out,build:{...build,...view},name,selector,kind});
+            result.checks=await checkInstalledControl(page,{out,build:{...build,...view},name,selector,kind,prepare});
             result.passed=true;
         }catch(error){
             result.error=error.code??error.name;
@@ -23,6 +24,8 @@ export async function checkNavigation(page,{out,build,resize}){
             result.at=String(error.stack).split('\n').filter(s=>/^\s*at .*installed-gui[/\\]/.test(s))
                 .slice(0,3).map(s=>s.split(/installed-gui[/\\]/).pop().replace(/[^a-z0-9.:-]/gi,''));
         }
+        await save();
+        return result;
     }
     for(const [size,width,nav] of [['wide',1200,'[data-landing-strip]'],['narrow',430,'[data-float-nav]']]){
         const outer=await resize(width,740);
@@ -30,14 +33,18 @@ export async function checkNavigation(page,{out,build,resize}){
         await delay(600);
         const view={...outer,...await page.evaluate(()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio}))};
         assert(size==='wide'?view.width>=900:view.width<600,'native resize did not reach requested layout');
-        await ensureSessions(page,nav);
-        await check(size+'-main',nav,view,'main');
+        await check(size+'-main',nav,view,'main',()=>ensureSessions(page,nav));
         for(const key of ['import','new']){
-            const selector=await openApplicationControl(page,{nav,kind:key});
-            await check(size+'-'+key,selector,view,key);
-            await closeApplicationControl(page,key);
+            const selector=(key==='import'?'[data-import-header]':'[data-new-session-header]')+' [data-segmented]';
+            const result=await check(size+'-'+key,selector,view,key,()=>openApplicationControl(page,{nav,kind:key}));
+            try{await closeApplicationControl(page,key);}
+            catch(error){
+                const failure=controlFailure(error,10);
+                if(result.failure)(result.secondaryFailures??=[]).push(failure);else result.failure=failure;
+                result.passed=false;await save();
+            }
         }
-        await writeFile(join(out,'navigation.json'),JSON.stringify(results,null,2));
+        await save();
     }
     assert(results.length===6 && results.every(row=>row.passed),'one or more motion checks failed');
 }
