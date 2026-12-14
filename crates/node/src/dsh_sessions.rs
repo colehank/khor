@@ -577,8 +577,9 @@ mod tests {
         let event = |kind: &str, text: &str| {
             serde_json::json!({"type":"user/message","data":{"source":{"kind":kind},"content":[{"type":"text","text":text}]}}).to_string()+"\n"
         };
-        let text =
-            header + &event("runtime-context", "hidden context") + &event("user", "visible marker");
+        let text = header.clone()
+            + &event("runtime-context", "hidden context")
+            + &event("user", "visible marker");
         let middle = text.len() - 6;
         std::fs::write(
             &file,
@@ -606,6 +607,28 @@ mod tests {
             assert!(seed_journal(&file, "original", &mut pending).is_err());
             pending.abort_base().unwrap();
         }
+        // A valid JSON object split across zstd frames. The braces and
+        // padding occupy exactly 16 MiB, so the terminating LF is byte
+        // 16 MiB + 1. Each single-block RLE frame encodes at most 64 KiB
+        // of spaces in 13 bytes. No oversized fixture on disk.
+        let mut oversized = pack(&header);
+        oversized.extend(pack("{"));
+        for i in 0..256 {
+            let padding: u32 = if i == 255 { 65_534 } else { 65_536 };
+            oversized.extend([0x28, 0xb5, 0x2f, 0xfd, 0xa0]);
+            oversized.extend(padding.to_le_bytes());
+            oversized.extend_from_slice(&((padding << 3) | 3).to_le_bytes()[..3]);
+            oversized.push(b' ');
+        }
+        oversized.extend(pack("}\n"));
+        std::fs::write(&file, oversized).unwrap();
+        let mut pending = Journal::open(root.path(), key.clone(), Opening::Load).unwrap();
+        assert_eq!(
+            seed_journal(&file, "original", &mut pending).unwrap_err(),
+            "DSH history exceeds the writable replay budget"
+        );
+        pending.abort_base().unwrap();
+        drop(pending);
         let mut after = String::new();
         source.open().unwrap().read_to_string(&mut after).unwrap();
         assert_eq!(after, data);
