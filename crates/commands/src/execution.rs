@@ -363,7 +363,7 @@ pub fn catalog() -> Vec<CommandSpec> {
         .collect()
 }
 
-fn grammar(word: &str) -> &'static str {
+pub(super) fn grammar(word: &str) -> &'static str {
     match word {
         "id" => "id [--reset <machine>]",
         "avatar" => {
@@ -397,7 +397,7 @@ fn grammar(word: &str) -> &'static str {
         "sessions" => "sessions [--by recent|category|device|state|place] [--all]",
         "find" => "find <word>",
         "import" => {
-            "import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [--json] [NUMBER|NATIVE_ID] [--token TOKEN]"
+            "import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--preview|--fork] [--json] [NUMBER|NATIVE_ID|--native-id ID|--row NUMBER] [--token TOKEN]"
         }
         "tell" => "tell <machine>|@<machine>[:<dir>]... <words>...",
         "send" => {

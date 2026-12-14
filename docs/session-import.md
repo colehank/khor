@@ -53,6 +53,9 @@ Use a unique token per operation, 16–64 ASCII letters, digits, underscores or
 hyphens. Keep that token for any retry after a lost reply. For interactive use
 the CLI generates one when omitted. You can also use a row number from the
 same filtered list. Select an agent when several providers have the same ID.
+Use `--native-id ID` for numeric IDs or an ID starting with a dash. Use
+`--row NUMBER` to explicitly select a one-based row from the filtered list.
+A bare number that could select a different conversation by ID is refused.
 
 The execution machine rechecks the source, serializes competing admissions,
 and starts recovery under an execution reservation. It publishes the session
