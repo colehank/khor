@@ -3703,3 +3703,37 @@ import-directory-unavailable = "Directory unavailable"
 import-auth-required = "Sign-in required"
 
 import-identity-conflict = "Session identity conflict"
+
+import-source-capabilities = "Source and capabilities"
+
+import-source-label = "Launch source"
+
+import-adapter-version = "Adapter version"
+
+import-cli = "CLI"
+
+import-cli-version = "CLI version"
+
+import-desktop = "Desktop app"
+
+import-history-store = "Local history"
+
+import-authenticated = "Authenticated"
+
+import-capability-create = "Create sessions"
+
+import-capability-restore = "Restore original sessions"
+
+import-capability-release = "Release sessions"
+
+import-source-builtin = "Provided by Khor"
+
+import-source-registry = "Registry"
+
+import-source-custom = "Custom command"
+
+import-source-legacy = "Legacy registration"
+
+import-fact-yes = "Yes"
+
+import-fact-no = "No"

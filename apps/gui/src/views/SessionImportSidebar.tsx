@@ -1,3 +1,4 @@
+import {importAgentFacts} from '@/lib/import-agent-facts';
 import {useFocusedPage} from "@/lib/focused-page";
 /** Discovery stays in the sidebar. Reading owns one ephemeral content tab. */
 import {useCallback,useContext,useEffect,useMemo,useRef,useState} from 'react';
@@ -234,6 +235,20 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
     </div>
     {picked.size>eligible.length&&!batch&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
+    {agents.length>0&&<details data-import-capabilities className="text-caption text-muted-foreground">
+      <summary>{gui.import_source_capabilities}</summary>
+      <div className="space-y-in py-in">{agents.map(item=>{
+        const labels:Record<string,string>={source:gui.import_source_label,version:gui.import_adapter_version,cli:gui.import_cli,cli_version:gui.import_cli_version,desktop:gui.import_desktop,history:gui.import_history_store,authenticated:gui.import_authenticated,create:gui.import_capability_create,read:gui.import_preview,restore:gui.import_capability_restore,release:gui.import_capability_release};
+        const sources:Record<string,string>={builtin:gui.import_source_builtin,registry:gui.import_source_registry,custom:gui.import_source_custom,legacy:gui.import_source_legacy};
+        return <div key={item.agent} data-import-agent-facts={item.agent}>
+          <p className="font-medium">{agentPresentation(item.agent).name}</p>
+          <dl>{importAgentFacts(item).map(fact=><div key={fact.key} className="flex min-w-0 gap-in">
+            <dt className="flex-none">{labels[fact.key]}</dt>
+            <dd className="min-w-0 break-words">{fact.key==='source'?sources[String(fact.value)]??gui.filter_unknown:typeof fact.value==='boolean'?fact.value?gui.import_fact_yes:gui.import_fact_no:fact.value}</dd>
+          </div>)}</dl>
+        </div>;
+      })}</div>
+    </details>}
     {(Object.keys(problems).length>0||agents.some(item=>item.status==='cannot'||item.status==='failed'))&&<details className="text-caption text-muted-foreground"><summary>{gui.import_discovery_status}</summary>
       {Object.entries(problems).map(([agent,reason])=><p key={agent}>{agent==='inventory'?gui.agent_recognition:agentPresentation(agent).name} · {reason}</p>)}
       {agents.filter(item=>!problems[item.agent]&&(item.status==='cannot'||item.status==='failed')).map(item=><p key={item.agent}>{agentPresentation(item.agent).name} · {item.reason??gui.import_read_unsupported}</p>)}
