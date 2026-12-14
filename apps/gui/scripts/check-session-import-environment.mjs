@@ -110,8 +110,12 @@ async function checkProfile(browser, usage, profile) {
     page = await browser.newPage({locale:'en-US',viewport:{width:1260,height:940},reducedMotion:'reduce'});
     const p = page;
     p.setDefaultTimeout(20000);
-    p.on('pageerror',error=>errors.push(error.message));
-    p.on('console',msg=>{if(msg.type()==='error') diagnostics.push(msg.text().slice(0,300));});
+    const start = Date.now();
+    const event = (name, ...details) => diagnostics.push([Date.now()-start,name,p.url(),...details]);
+    p.on('pageerror',error=>errors.push([Date.now()-start,p.url(),error.name,error.message,error.stack?.slice(0,500)]));
+    p.on('framenavigated',frame=>{if(frame===p.mainFrame())event('commit');});
+    p.on('load',()=>event('load'));
+    p.on('console',msg=>{if(msg.type()==='error' || msg.text().startsWith('import-lifecycle ')) event(msg.type(),msg.text().slice(0,300));});
     p.on('requestfailed',req=>diagnostics.push([commandPath(req.url()),req.failure()?.errorText]));
     p.on('response',async res=>{
       const path = commandPath(res.url());
@@ -126,6 +130,10 @@ async function checkProfile(browser, usage, profile) {
         actions.push(req.postDataJSON().action);
     });
     await p.addInitScript(()=>{
+      for(const type of ['pagehide','unhandledrejection','error']) {
+        window.addEventListener(type,e=>console.debug('import-lifecycle '+type,
+          e.reason?.name??'',e.reason?.message??e.message??''));
+      }
       localStorage.setItem('khor.place',JSON.stringify({landing:'sessions',screen:'list'}));
       localStorage.setItem('khor.lang','zh');
     });
@@ -157,15 +165,38 @@ async function checkProfile(browser, usage, profile) {
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
-    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'registry-acp',writable:'builtin'})[profile]);
+    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'builtin',writable:'builtin'})[profile]);
     assert.equal(!!codex.program,profile==='cli'||profile==='adapters'||profile==='writable');
     assert.equal(!!codex.config,profile!=='empty'&&!custom);
     assert.equal(fleet.runner,profile==='adapters'?'npx':null);
     if (custom) assert(!fleet.agents.some(agent=>agent.id==='custom-work'));
-    else assert.equal((await bridge.catalog()).rows.length,0);
+    else if (profile==='adapters') {
+      // Explicit registration already listed this history. Installed Codex
+      // can use the builtin while its manually pinned ACP source stays intact.
+      const cached = await bridge.catalog();
+      const source = cached.agents.find(item=>item.agent==='codex-acp');
+      assert.equal(source.source,'custom');
+      assert.equal(source.status,'sessions');
+      assert.deepEqual(cached.rows.map(item=>[item.agent,item.native_id,item.preview,item.takeover]),
+        [['codex-acp',rows[0].id,true,false]]);
+    } else assert.equal((await bridge.catalog()).rows.length,0);
     assert.equal((await bridge.sessions()).length,0);
     await open();
     await sidebar();
+    if (profile==='adapters') {
+      await row(rows[0].id).waitFor();
+      // Fresh lists are reused on open. Explicit refresh must still go
+      // through the registered command and preserve its offline policy.
+      const fresh = page.waitForResponse(res=>{
+        const req=res.request();
+        if(req.method()!=='POST'||commandPath(req.url())!=='/session_import') return false;
+        const {action}=req.postDataJSON();
+        return action.kind==='refresh'&&action.agent==='codex-acp';
+      });
+      await page.locator('[data-import-refresh]:enabled').click();
+      assert((await fresh).ok());
+      await page.locator('[data-import-refresh]:enabled').waitFor();
+    }
     if (custom) {
       // A manually registered command can be absent from automatic detection.
       await page.locator('[data-import-detect]:enabled').click();
@@ -343,7 +374,8 @@ async function checkProfile(browser, usage, profile) {
       ready:document.readyState, lock:!!document.querySelector('[data-lock-wait]'),
       root:document.querySelector('#root')?.childElementCount, text:document.body.innerText.slice(0,1200),
     })).catch(()=>null);
-    console.error(profile,actions,errors,diagnostics.slice(-25),state);
+    console.error(profile,actions,errors,diagnostics.filter(record=>typeof record[0]==='number' &&
+      ['commit','load','debug','error'].includes(record[1])).slice(-60),diagnostics.slice(-25),state);
     throw error;
   } finally {
     rmSync(join(home,'fault'),{force:true});
