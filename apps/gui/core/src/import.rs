@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use crate::session_reading::ImportBoundary;
 pub use khor_core::session_import::{
     ImportAgent, ImportCatalog, ImportIntent, ImportRow, SessionImportAction, SessionImportReply,
 };
@@ -16,9 +17,32 @@ pub async fn session_import(
     home: &str,
     action: SessionImportAction,
 ) -> Result<SessionImportReply, String> {
-    Node::open(root.to_path_buf())?
-        .session_import_on(home, action)
-        .await
+    match action {
+        SessionImportAction::Read
+        | SessionImportAction::Inventory
+        | SessionImportAction::Preview { .. } => {
+            let root = root.to_path_buf();
+            let reader = tokio::task::spawn_blocking(move || khor_node::read_service::open(&root))
+                .await
+                .map_err(|error| error.to_string())??;
+            let result = reader.session_import_on(home, action).await;
+            reader.check_async().await?;
+            result
+        }
+        SessionImportAction::Apply { .. } | SessionImportAction::Follow { .. } => {
+            // Each request keeps its own token and write admission. Do not
+            // share, replay or turn a lost reply into another Apply.
+            let node = Node::open_foreground_async(root.to_path_buf()).await?;
+            let _boundary = ImportBoundary::enter(root)?;
+            node.session_import_on(home, action).await
+        }
+        SessionImportAction::Refresh { .. } | SessionImportAction::Observe { .. } => {
+            Node::open_async(root.to_path_buf())
+                .await?
+                .session_import_on(home, action)
+                .await
+        }
+    }
 }
 
 /// The opaque read binding supplies source authority; a human-facing machine
@@ -30,12 +54,12 @@ pub async fn follow_observation(
 ) -> Result<SessionImportReply, String> {
     let session = khor_node::SessionId(id.into());
     let binding = khor_node::session_content::ReadBinding::decode(binding, &session)?;
-    Node::open(root.to_path_buf())?
-        .session_import_on(
-            &binding.home().hex(),
-            SessionImportAction::Follow { id: id.into() },
-        )
-        .await
+    session_import(
+        root,
+        &binding.home().hex(),
+        SessionImportAction::Follow { id: id.into() },
+    )
+    .await
 }
 
 /// One candidate, as the import panel draws it.
@@ -91,7 +115,8 @@ pub fn import_candidates(root: &Path) -> Result<Vec<CandidateRow>, String> {
 /// five and reported success would leave two rows the person thinks are
 /// on the list.
 pub fn import_sessions(root: &Path, ids: &[String]) -> Result<Vec<String>, String> {
-    let n = Node::open(root.to_path_buf())?;
+    let n = Node::open_foreground(root.to_path_buf())?;
+    let _boundary = ImportBoundary::enter(root)?;
     ids.iter()
         .map(|id| n.import_terminal(id).map(|s| s.0))
         .collect()
