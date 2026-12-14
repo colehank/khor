@@ -552,6 +552,23 @@ fn public_diagnostic(payload: &serde_json::Value) -> Option<super::claude::Utter
     })
 }
 
+/// Only source-proven public message semantics travel with the visible block.
+fn public_message(text: String, phase: Option<&str>, id: Option<&str>) -> super::claude::Utterance {
+    use super::claude::Utterance;
+    let kind = match phase {
+        Some("commentary") => "commentary",
+        Some("partial_answer") => "partial_answer",
+        Some("final_answer") => "final_answer",
+        Some("reasoning_summary") => "reasoning_summary",
+        _ => return Utterance::Agent(text),
+    };
+    Utterance::Content {
+        user: false,
+        block: serde_json::json!({"type":"text","text":text,
+        "_meta":{"io.khor.message":{"source":"codex-rollout","kind":kind,"id":id}}}),
+    }
+}
+
 /// The rollout's lines as the shared replay shapes — **the one place
 /// codex's file format is read**, so the whole record and a followed
 /// tail cannot drift into two readings of the same bytes.
@@ -575,9 +592,11 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                     }
                     match (p["type"].as_str(), p["message"].as_str()) {
                         (Some("user_message"), Some(m)) => out.push(Utterance::User(m.to_owned())),
-                        (Some("agent_message"), Some(m)) => {
-                            out.push(Utterance::Agent(m.to_owned()))
-                        }
+                        (Some("agent_message"), Some(m)) => out.push(public_message(
+                            m.to_owned(),
+                            p["phase"].as_str(),
+                            p["id"].as_str(),
+                        )),
                         (Some("item_completed"), _) => {
                             let item = &p["item"];
                             let kind = item["type"].as_str();
@@ -599,7 +618,11 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                     out.push(if kind == Some("UserMessage") {
                                         Utterance::User(text)
                                     } else {
-                                        Utterance::Agent(text)
+                                        public_message(
+                                            text,
+                                            item["phase"].as_str(),
+                                            item["id"].as_str(),
+                                        )
                                     });
                                 }
                                 for content in item["content"].as_array().into_iter().flatten() {
@@ -664,6 +687,20 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                 "type":"tool_result","tool_use_id":id,"is_error":failed,
                                 "content":if content.is_string() || content.is_array() { content.clone() } else { serde_json::Value::String(content.to_string()) }
                             })));
+                        }
+                    } else if p["type"] == "reasoning" {
+                        // Raw content and encrypted_content are never display data.
+                        for summary in p["summary"].as_array().into_iter().flatten() {
+                            if matches!(summary["type"].as_str(), Some("summary_text" | "text"))
+                                && let Some(text) =
+                                    summary["text"].as_str().filter(|s| !s.trim().is_empty())
+                            {
+                                out.push(public_message(
+                                    text.to_owned(),
+                                    Some("reasoning_summary"),
+                                    p["id"].as_str(),
+                                ));
+                            }
                         }
                     } else if p["type"] == "message" {
                         for content in p["content"].as_array().into_iter().flatten() {
@@ -2056,6 +2093,25 @@ mod current {
             {"type":tag,"text":text}, {"type":"image","image_url":"hidden"}
         ]}}})
         .to_string()
+    }
+
+    #[test]
+    fn replay_preserves_public_phases_and_summaries_without_reading_private_content() {
+        let text = concat!(
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"part\",\"phase\":\"partial_answer\"}}\n",
+            "{\"type\":\"response_item\",\"payload\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"public\"}],\"content\":[{\"text\":\"private\"}],\"encrypted_content\":\"ciphertext\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"private\"}}\n"
+        );
+        let messages = utterances_of(text);
+        assert_eq!(messages.len(), 3);
+        for (index, kind) in [(0, "partial_answer"), (1, "reasoning_summary")] {
+            let Utterance::Content { block, .. } = &messages[index] else {
+                panic!("semantic block missing")
+            };
+            assert_eq!(block["_meta"]["io.khor.message"]["kind"], kind);
+            assert!(!block.to_string().contains("private"));
+        }
+        assert_eq!(messages[2], Utterance::User("private".into()));
     }
 
     #[test]

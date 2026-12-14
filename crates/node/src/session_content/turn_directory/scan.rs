@@ -212,6 +212,14 @@ impl Context {
                 ContentEvent::Native(Utterance::Agent(text)) => {
                     self.agent(db, end, &text, None, true)?
                 }
+                ContentEvent::Native(Utterance::Content { user: false, block })
+                    if block["type"] == "text"
+                        && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
+                {
+                    if let Some(text) = block["text"].as_str() {
+                        self.agent(db, end, text, None, true)?;
+                    }
+                }
                 ContentEvent::Native(_) => self.boundary(),
                 ContentEvent::Turn { .. } | ContentEvent::CaptureGap { .. } => {
                     *self = Self {

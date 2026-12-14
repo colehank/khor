@@ -4,12 +4,14 @@ import {pathKey} from '@/lib/session-cwd';
 
 export const importRowKey=(home:string,row:ImportRow)=>JSON.stringify([home,row.agent,row.native_id]);
 
-/** The source's explicit import offer may resume a history. Reading capability
- * alone never grants control, and a fork is always a separate explicit act. */
+/** Only the execution machine's positive takeover verdict grants a write.
+ * Preview capability and legacy saved observations never imply admission. */
+export const canPreviewImport=(row:ImportRow,agent:ImportAgent|undefined)=>row.preview??agent?.read??false;
 export function importAction(row:ImportRow,agent:ImportAgent|undefined){
+  if(row.existing_id&&!row.legacy_readonly)return 'open';
+  if(row.takeover===true&&row.intent==='import'&&row.execution!=='live')return 'import';
   if(row.existing_id)return 'open';
-  if(row.intent==='import'&&row.execution!=='live')return 'import';
-  if(agent?.read)return 'observe';
+  if(canPreviewImport(row,agent))return 'preview';
   return 'unavailable';
 }
 const time=(row:ImportRow)=>{const value=Date.parse(row.updated_at??'');return Number.isFinite(value)?value:0;};

@@ -5528,7 +5528,7 @@ chat-needs-login = "这个智能体需要先登录才能开始对话"
 chat-empty = "这里还没有可显示的消息"
 # The agent's own plan (ACP `plan`). 一行标题,底下是条目——不写「计划」两个字
 # 当标签,因为条目本身就长得像计划,一个说明它是什么的标签是在解释实现。
-chat-reasoning-active = "正在思考"
+chat-reasoning-active = "智能体活动"
 chat-tool-read = "读取"
 chat-tool-edit = "修改"
 chat-tool-image-view = "查看图片"
@@ -5544,7 +5544,7 @@ agent-detail-cut = "部分过程详情超出显示上限"
 chat-confirmation-sending = "正在提交"
 chat-confirmation-waiting = "已提交，等待会话确认"
 chat-request-closed = "请求已结束"
-chat-reasoning = "思考过程"
+chat-reasoning = "智能体活动"
 chat-plan = "计划"
 # The agent's current mode, when it is not the ordinary one. **只在不是
 # 默认档的时候出现**——一个常年挂着的标记等于没有标记,而这三档恰恰是
@@ -6273,3 +6273,17 @@ day = "{0} 天"
 up-day = "已运行 {0} 天"
 up-hour = "已运行 {0} 小时"
 lock-idle-after = "闲置 {0} 分钟后自动锁定"
+
+chat-reasoning-summary = "推理摘要"
+
+history-tools-loaded = "已加载工具调用"
+
+import-legacy-readonly = "旧版只读"
+
+import-ready = "可导入"
+
+import-directory-unavailable = "目录不可用"
+
+import-auth-required = "需登录"
+
+import-identity-conflict = "会话身份冲突"

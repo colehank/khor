@@ -43,7 +43,7 @@ export function AgentContent({ item, streaming, process = false, active = true, 
     </details>;
   }
   if(item.who==='resource')return <AgentResource item={item} onOpenFile={onOpenFile}/>;
-  if (item.who === "thought") return <AgentReasoning text={item.text} isStreaming={streaming} />;
+  if (item.who === "thought") return <AgentReasoning text={item.text} isStreaming={streaming} summary={item.semantic==='reasoning_summary'} />;
   if (item.who === "tool") return <AgentTool tool={item} active={active} open={open} onOpenChange={onOpenChange} onOpenFile={onOpenFile} />;
   return <AgentMessage text={item.text} compact={item.who !== "agent" || streaming || process} atMs={atMs} latestReply={latestReply} />;
 }

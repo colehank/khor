@@ -3371,7 +3371,7 @@ chat-stop = "Interrupt"
 chat-no-replay = "This agent doesn't replay earlier conversations — whatever was said before isn't visible here"
 chat-needs-login = "This agent needs to log in before it can start a conversation"
 chat-empty = "No messages to show here yet"
-chat-reasoning-active = "Thinking"
+chat-reasoning-active = "Agent activity"
 chat-tool-read = "Read"
 chat-tool-edit = "Edit file"
 chat-tool-image-view = "View image"
@@ -3387,7 +3387,7 @@ agent-detail-cut = "Some activity details exceeded the display limit"
 chat-confirmation-sending = "Submitting"
 chat-confirmation-waiting = "Submitted, waiting for session confirmation"
 chat-request-closed = "Request closed"
-chat-reasoning = "Reasoning"
+chat-reasoning = "Agent activity"
 chat-plan = "Plan"
 chat-access-current = "Execution permissions: {0}"
 chat-access-per-tool = "Ask before changes"
@@ -3685,3 +3685,17 @@ day = "{0} day"
 up-day = "Up {0} day"
 up-hour = "Up {0} hour"
 lock-idle-after = "locks after {0} idle minute"
+
+chat-reasoning-summary = "Reasoning summary"
+
+history-tools-loaded = "Loaded tool calls"
+
+import-legacy-readonly = "Legacy read-only"
+
+import-ready = "Ready to import"
+
+import-directory-unavailable = "Directory unavailable"
+
+import-auth-required = "Sign-in required"
+
+import-identity-conflict = "Session identity conflict"

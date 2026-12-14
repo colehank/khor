@@ -15,11 +15,13 @@ export function sessionImportFixture(homes:readonly string[]){
       {agent:'claude-acp',native_id:'original-a',title:'项目讨论',cwd:'/preview/project',updated_at:'2026-11-17T08:00:00Z',intent:'import',reason:null,execution:'ended',existing_id:null},
       {agent:'claude-acp',native_id:'original-b',title:'项目讨论',cwd:'/preview/other',updated_at:'2026-11-17T07:00:00Z',intent:'import',reason:null},
       {agent:'codex-acp',native_id:'external-running',title:'其他宿主运行中的任务',cwd:'/preview/project',updated_at:null,intent:'fork',reason:null},
-      {agent:'dsh',native_id:'dsh-history',title:'DeepSeek Harness 历史',cwd:'/preview/project',updated_at:null,intent:null,reason:'archive_unknown'},
+      {agent:'codex-acp',native_id:'legacy-readonly',title:'旧版只读记录',cwd:'/preview/project',updated_at:null,intent:null,reason:'running_elsewhere',existing_id:'observe/lab-watch-legacy',legacy_readonly:true},
+      {agent:'dsh',native_id:'dsh-history',title:'DeepSeek Harness 历史',cwd:'/preview/project',updated_at:null,intent:null,reason:'restore_unsupported'},
       {agent:'generic-acp',native_id:'generic-history',title:'自定义智能体历史',cwd:'/preview/project',updated_at:null,intent:'import',reason:null},
       {agent:'generic-acp',native_id:'unknown-owner',title:'占用状态未知',cwd:'/preview/project',updated_at:null,intent:null,reason:'owner_unknown'},
-    ] as const).map((row):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,...row}))
+    ] as const).map((row):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,legacy_readonly:false,takeover:row.intent==='import',preview:row.agent==='claude-acp'||row.agent==='codex-acp',...row}))
   } satisfies ImportCatalog]));
+  for(const home of homes){const id='observe/lab-watch-legacy-'+home.slice(0,12);catalogs.get(home)!.rows.find(row=>row.native_id==='legacy-readonly')!.existing_id=id;managed.set(JSON.stringify([home,'codex-acp','legacy-readonly']),{home,id,agent:'codex-acp',title:'旧版只读记录',intent:'observe'});}
   return {
     rows:()=>[...managed.values()],
     calls,
@@ -56,11 +58,11 @@ export function sessionImportFixture(homes:readonly string[]){
       const previous=receipts.get(action.token);
       if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Token belongs to another import');return structuredClone(previous.value);}
       const row=value.rows.find(row=>row.agent===action.agent&&row.native_id===action.native_id);
-      if(!row||row.intent!==action.intent)throw new Error('Session is no longer importable');
+      if(!row||row.takeover!==true||row.intent!==action.intent)throw new Error('Session is no longer importable');
       const sourceKey=JSON.stringify([home,row.agent,row.native_id]);
-      const id=(action.intent==='import'?managed.get(sourceKey)?.id:undefined)??(action.intent==='fork'?'gui':'observe')+'/lab-import-'+managed.size;
+      const id=(action.intent==='import'?managed.get(sourceKey)?.id:undefined)??'gui/lab-import-'+managed.size;
       managed.set(action.intent==='fork'?fingerprint:sourceKey,{home,id,agent:row.agent,intent:action.intent,title:row.title+(action.intent==='fork'?' · 分支':'')});
-      if(action.intent==='import')row.existing_id=id;
+      if(action.intent==='import'){row.existing_id=id;row.legacy_readonly=false;row.takeover=false;}
       const result:SessionImportReply={kind:'imported',home,id,intent:action.intent as ImportIntent};
       receipts.set(action.token,{fingerprint,value:result});return result;
     }

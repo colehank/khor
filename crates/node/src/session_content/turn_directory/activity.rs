@@ -517,6 +517,13 @@ impl Context {
                 }
                 return Ok(());
             }
+            ContentEvent::Native(Utterance::Content { user: false, block })
+                if block["type"] == "text"
+                    && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
+            {
+                self.close(db, end, true)?;
+                return Ok(());
+            }
             ContentEvent::Native(_) => {
                 self.close(db, end, false)?;
                 return Ok(());

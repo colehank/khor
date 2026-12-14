@@ -19,7 +19,7 @@ import {IconBack,IconCheck,IconClose,IconFiles,IconHistory,IconSearch,IconReload
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {agentPresentation} from '@/lib/acp-session';
-import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,discoveredImportAgents} from '@/lib/session-import';
+import {importAction,canPreviewImport,importAgentChoices,importRows,importRowKey,importWorkspaces,discoveredImportAgents} from '@/lib/session-import';
 import {readImportCatalog,refreshImportCatalog,receiveImportCatalog} from '@/lib/session-import-source';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
@@ -46,9 +46,9 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,onPreview,onImported}:{
+export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,onPreview,onImported,onOpen}:{
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;previewKey:string|null;
-  onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;
+  onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
 }){
   useFocusedPage();
   const machines=useMemo(()=>devices.filter(machine=>machine.hosts&&!machine.sponsor),[devices]);
@@ -66,7 +66,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
   const [picked,setPicked]=useState(new Map<string,Choice>());
   const [error,setError]=useState<string|null>(null),[problems,setProblems]=useState<Record<string,string>>({});
-  const [imported,setImported]=useState(0);
+  const [imported,setImported]=useState(0),[failures,setFailures]=useState<Record<string,string>>({});
   const epoch=useRef(0),previewEpoch=useRef(0),live=useRef(true),applying=useRef(false);
   const deliveries=useRef(new Map<string,string>());
   const admitted=useRef(new Map<string,string>());
@@ -79,7 +79,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   // Sort with the same receipt that owns the row's displayed imported state.
   const rows=useMemo(()=>importRows(catalog?.rows.filter(row=>catalog.agents.some(item=>item.agent===row.agent&&item.status==='sessions')).map(row=>{
     const id=admitted.current.get(importRowKey(home!,row));
-    return id&&!row.existing_id?{...row,existing_id:id}:row;
+    return id?{...row,existing_id:id,legacy_readonly:false,takeover:false}:row;
   })??[],agent,'',query),[catalog,home,agent,query]);
   const workspaces=useMemo(()=>importWorkspaces(rows),[rows]);
   // The count, filter and disclosure must describe the very same discovered
@@ -146,28 +146,29 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   },[getPreview]);
   const showPreview=async(row:ImportRow)=>{
     if(!home||offline)return;
+    if(row.existing_id){previewEpoch.current++;onOpen(row.existing_id);return;}
     const request=++previewEpoch.current;setError(null);
     try{const preview=await getPreview(home,row);if(live.current&&request===previewEpoch.current)onPreview(preview);}
     catch(error){if(live.current&&request===previewEpoch.current)setError(why(error));}
   };
   const selected=[...picked.values()];
-  const canImport=selected.length>0&&selected.every(choice=>{
+  const eligible=selected.filter(choice=>{
     const machine=devices.find(device=>device.id===choice.home),catalog=sources[choice.home]?.catalog;
     const row=catalog?.rows.find(row=>importRowKey(choice.home,row)===importRowKey(choice.home,choice.row));
-    return machine&&!importMachineAway(machine)&&row&&!admitted.current.has(importRowKey(choice.home,row))&&['import','observe'].includes(importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent)));
+    return machine&&!importMachineAway(machine)&&row&&!admitted.current.has(importRowKey(choice.home,row))&&importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent))==='import';
   });
+  const canImport=eligible.length>0;
   const apply=async()=>{
     if(!canImport||applying.current)return;
     applying.current=true;previewEpoch.current++;setBatch(true);setError(null);setImported(0);
-    for(const choice of selected){
+    setFailures(was=>Object.fromEntries(Object.entries(was).filter(([key])=>!eligible.some(choice=>importRowKey(choice.home,choice.row)===key))));
+    for(const choice of eligible){
+      if(!live.current)break;
       const key=importRowKey(choice.home,choice.row),row=sources[choice.home]?.catalog.rows.find(row=>importRowKey(choice.home,row)===key);
-      if(!row)break;
+      if(!row)continue;
       try{
         const action=importAction(row,sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent));let id:string;
-        if(action==='observe'){
-          const reply=await sessionImport(choice.home,{kind:'observe',agent:row.agent,native_id:row.native_id});
-          if(reply.kind!=='observed'||reply.home!==choice.home)throw new Error(gui.import_source_changed);id=reply.id;
-        }else if(action==='import'){
+        if(action==='import'){
           const token=deliveries.current.get(key)??await claimImportIntent(choice.home,row.agent,row.native_id,'import');deliveries.current.set(key,token);
           const reply=await sessionImport(choice.home,{kind:'apply',agent:row.agent,native_id:row.native_id,intent:'import',token});
           if(reply.kind!=='imported'||reply.home!==choice.home||reply.intent!=='import')throw new Error(gui.import_source_changed);id=reply.id;
@@ -176,9 +177,9 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         if(!live.current)break;
         admitted.current.set(key,id);
         setPicked(was=>{const next=new Map(was);next.delete(key);return next;});setImported(count=>count+1);
-        setSources(was=>{const old=was[choice.home];return old?{...was,[choice.home]:{...old,catalog:{...old.catalog,rows:old.catalog.rows.map(item=>importRowKey(choice.home,item)===key?{...item,existing_id:id}:item)}}}:was;});
+        setSources(was=>{const old=was[choice.home];return old?{...was,[choice.home]:{...old,catalog:{...old.catalog,rows:old.catalog.rows.map(item=>importRowKey(choice.home,item)===key?{...item,existing_id:id,legacy_readonly:false,takeover:false}:item)}}}:was;});
         onImported(choice,id);
-      }catch(error){if(live.current)setError(`${row.title}: ${why(error)}`);break;}
+      }catch(error){if(live.current)setFailures(was=>({...was,[key]:why(error)}));}
     }
     applying.current=false;if(live.current)setBatch(false);
   };
@@ -187,14 +188,16 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   const sideRows:SideRow[]=ordered.map(({row,group})=>{
     const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
     const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
-    const state=row.execution==='live'?gui.recovery_live:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
+    const readable=canPreviewImport(row,sourceAgent),failure=failures[key];
+    const reasons:Record<string,string>={stale:gui.import_refresh_required,directory_unknown:gui.import_directory_unknown,directory_unavailable:gui.import_directory_unavailable,running_elsewhere:gui.import_external_readonly,restore_unsupported:gui.import_restore_unsupported,owner_unknown:gui.import_owner_unknown,auth_required:gui.import_auth_required,identity_conflict:gui.import_identity_conflict,already_managed:gui.import_existing};
+    const state=row.legacy_readonly?gui.import_legacy_readonly:action==='import'?gui.import_ready:row.reason&&reasons[row.reason]||row.execution==='live'&&gui.import_external_readonly||row.execution==='offline'&&gui.import_status_offline||gui.import_unknown_readonly;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
-      sub:!sourceAgent?.read?gui.import_read_unsupported:row.preview_on_demand?undefined:
+      sub:failure?<span role="alert" className="text-destructive">{failure}</span>:!readable?gui.import_read_unsupported:row.preview_on_demand?undefined:
         <ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>,
-      corners:{top:row.existing_id||admitted.current.has(key)?gui.import_existing:state,bottom:row.updated_at&&Number.isFinite(Date.parse(row.updated_at))?<span title={gui.import_updated_at}>{ago(Date.parse(row.updated_at))}</span>:undefined},
-      menu:[],onOpen:sourceAgent?.read?()=>void showPreview(row):undefined,rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
-      after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={!['import','observe'].includes(action)||batch}
+      corners:{top:admitted.current.has(key)||row.existing_id&&!row.legacy_readonly?gui.import_existing:state,bottom:row.updated_at&&Number.isFinite(Date.parse(row.updated_at))?<span title={gui.import_updated_at}>{ago(Date.parse(row.updated_at))}</span>:undefined},
+      menu:[],onOpen:row.existing_id||readable?()=>void showPreview(row):undefined,rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
+      after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={action!=='import'||batch}
         onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
         className="flex min-h-touch w-touch flex-none items-center justify-center rounded-md disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring">
         <span className={`grid size-4 place-items-center rounded-full border ${picked.has(key)?'border-brand-strong bg-brand-strong text-on-brand':''}`}>{picked.has(key)&&<IconCheck className="size-3"/>}</span>
@@ -227,9 +230,9 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         {key:'workspace',label:gui.new_session_dir,icon:<IconFiles/>},{key:'recent',label:gui.group_recent,icon:<IconHistory/>},
       ]}/>
       <div data-import-actions className="flex flex-none items-center gap-in"><GlassCircle data-import-refresh aria-label={gui.import_refresh} loading={refreshing} disabled={!home||offline||batch} onClick={()=>home&&void refresh(home,true)}><IconReload/></GlassCircle>
-      <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={()=>void apply()}>{imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(picked.size)}</Button></div>
+      <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={()=>void apply()}>{imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(eligible.length)}</Button></div>
     </div>
-    {picked.size>0&&!canImport&&!batch&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
+    {picked.size>eligible.length&&!batch&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
     {(Object.keys(problems).length>0||agents.some(item=>item.status==='cannot'||item.status==='failed'))&&<details className="text-caption text-muted-foreground"><summary>{gui.import_discovery_status}</summary>
       {Object.entries(problems).map(([agent,reason])=><p key={agent}>{agent==='inventory'?gui.agent_recognition:agentPresentation(agent).name} · {reason}</p>)}
