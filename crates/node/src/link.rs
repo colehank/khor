@@ -1612,6 +1612,7 @@ impl Node {
         // One task per connection: a client that vanishes without
         // closing must not block the accept loop until QUIC times out.
         let node = std::sync::Arc::new(self);
+        let _read_service = crate::read_service::register(&node)?;
         // The resident's handle on itself and on its current ears, for
         // the tasks it spawns that outlive one call (`Node::me`).
         let _ = node.me.set(std::sync::Arc::downgrade(&node));

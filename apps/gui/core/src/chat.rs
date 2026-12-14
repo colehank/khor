@@ -1208,13 +1208,13 @@ pub enum ContentUnavailable {
 async fn content_node(
     root: &Path,
     request: Option<std::sync::Arc<khor_node::session_content::remote::ClientRead>>,
-) -> Result<Node, String> {
+) -> Result<khor_node::read_service::Reader, String> {
     let root = root.to_path_buf();
     tokio::task::spawn_blocking(move || {
         if let Some(request) = &request {
             request.check()?;
         }
-        let node = Node::open(root)?;
+        let node = khor_node::read_service::open(&root)?;
         if let Some(request) = &request {
             request.check()?;
         }
@@ -1243,7 +1243,7 @@ pub async fn session_content(
     };
     let locator = ContentLocator::decode(locator, &SessionId(id.to_owned()))?;
     let node = content_node(root, None).await?;
-    match node.content_read(Action::Resolve { locator }).await? {
+    let result = match node.content_read(Action::Resolve { locator }).await? {
         Reply::Resolved(Resolution::Available {
             binding,
             following,
@@ -1268,7 +1268,9 @@ pub async fn session_content(
             },
         }),
         _ => Err("content resolver returned another reply".into()),
-    }
+    };
+    node.check_async().await?;
+    result
 }
 
 /// One bounded history response. Record references explicitly retain
@@ -1560,6 +1562,7 @@ pub async fn history_record(
             next: chunk.next,
         };
         request.check()?;
+        node.check()?;
         Ok::<_, String>((response, request))
     })
     .await
@@ -1653,6 +1656,7 @@ pub async fn history_page_view(
             tool_summaries,
         )?;
         request.check()?;
+        node.check()?;
         Ok::<_, String>((response, request))
     })
     .await

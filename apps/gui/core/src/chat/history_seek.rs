@@ -51,9 +51,11 @@ pub async fn history_seek(
         // A before cursor ends the page at the chosen newline. The start of
         // the file instead needs a forward page so the very first rows remain visible.
         if let Some(end) = nearest_boundary(&bytes, offset, target) {
+            node.check_async().await?;
             return encode(&snapshot.seek_range(&source, end, end)?);
         }
         if first || (offset == 0 && (left || bytes.len() as u64 == len)) {
+            node.check_async().await?;
             return Ok(format!(
                 "{FIRST_PAGE}{}",
                 encode(&snapshot.seek_range(&source, 0, 0)?)?

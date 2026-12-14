@@ -482,11 +482,11 @@ pub(crate) fn execute_here(
     let scope = Scope::new(home, reader);
     let reply = match action {
         Action::Resolve { locator } => {
-            let node = crate::Node::open(root.to_path_buf())?;
+            let node = crate::read_service::open(root)?;
             if node.device() != home {
                 return Err("content home identity changed".into());
             }
-            Reply::Resolved(resolve_here(&node, &locator)?)
+            node.finish(Ok(Reply::Resolved(resolve_here(&node, &locator)?)))?
         }
         Action::Begin { binding, request } => {
             requests::begin(&scope, &request, &binding.source_id())?;
