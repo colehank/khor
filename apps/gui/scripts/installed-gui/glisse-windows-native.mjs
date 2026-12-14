@@ -95,5 +95,5 @@ export async function windowsNativeTargetVerifier(page,options){
   return proof;
  };
  await verify(page);
- return{verify,session,originalUrl,allowFixture(origin){const parsed=new URL(origin);assert(parsed.protocol==='http:'&&parsed.hostname==='127.0.0.1');for(const file of ['sdk.html','styled-empty.html'])allowed.add(parsed.origin+'/'+file);},async close(){await session.detach();}};
+ return{verify,session,originalUrl,allowFixture(origin){const parsed=new URL(origin);assert(parsed.protocol==='http:'&&parsed.hostname==='127.0.0.1');for(const file of ['sdk.html','styled-empty.html','scroll-control.html'])allowed.add(parsed.origin+'/'+file);},async close(){await session.detach();}};
 }
