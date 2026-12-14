@@ -58,14 +58,19 @@ pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
             .or_insert(Some(row));
     }
     for row in &mut catalog.sessions {
-        if row
-            .title
-            .as_deref()
-            .is_none_or(|title| title.trim().is_empty())
-            && let Some(Some(original)) = unique.get(&row.id)
+        if let Some(Some(original)) = unique.get(&row.id)
             && same_directory(&original.cwd, &row.cwd)
         {
-            row.title.clone_from(&original.title);
+            if row
+                .title
+                .as_deref()
+                .is_none_or(|title| title.trim().is_empty())
+            {
+                row.title.clone_from(&original.title);
+            }
+            if row.updated_at.is_none() {
+                row.updated_at.clone_from(&original.updated_at);
+            }
         }
     }
 }

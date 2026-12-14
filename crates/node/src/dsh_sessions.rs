@@ -60,6 +60,10 @@ struct Header {
     #[serde(rename = "type")]
     kind: String,
     id: String,
+    #[serde(default)]
+    version: u32,
+    #[serde(rename = "isSeeded", default)]
+    seeded: bool,
     #[serde(rename = "createdAt", default)]
     created_at: i64,
     cwd: String,
@@ -373,7 +377,82 @@ fn file_in(session: &Path) -> Option<PathBuf> {
 /// The header and the name, from the first [`SCAN`] decompressed bytes.
 fn read_session(file: &Path) -> Result<Scan, String> {
     let text = decompress(file, SCAN)?;
-    Ok(scan(&String::from_utf8_lossy(&text), &mut |_| false))
+    let mut scanned = scan(&String::from_utf8_lossy(&text), &mut |_| false);
+    if text.len() == SCAN
+        && let Some(header) = scanned.header.as_ref()
+        && let Some(title) = projected_title(file, header)
+    {
+        // DSH's own projection can include a later user rename outside
+        // the bounded prefix. A short complete log is always authoritative.
+        scanned.renamed = Some(title);
+    }
+    Ok(scanned)
+}
+
+/// DSH stores v7 title checkpoints by session slot. The ID alone survives
+/// deletion and recreation. Accept only the same unseeded v4 lifecycle.
+/// A projection supplies display text only, never a transcript or access.
+fn projected_title(file: &Path, header: &Header) -> Option<String> {
+    const MAX_PROJECTION: u64 = 256 * 1024;
+    if header.version != 4
+        || header.created_at <= 0
+        || header.seeded
+        || header.parent_session.is_some()
+        || header.origin.as_deref() == Some("subagent")
+        || header.id.is_empty()
+        || !header
+            .id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        || file.parent()?.file_name()?.to_str()? != header.id
+    {
+        return None;
+    }
+    let sessions = file.parent()?.parent()?.parent()?;
+    if sessions.file_name()? != "sessions" {
+        return None;
+    }
+    let home = sessions.parent()?;
+    let cache = home
+        .join("storages/session_projcache/sessions")
+        .join(format!("{}.json", header.id));
+    let metadata = cache.symlink_metadata().ok()?;
+    if !metadata.is_file()
+        || metadata.len() > MAX_PROJECTION
+        || metadata.modified().ok()? < file.metadata().ok()?.modified().ok()?
+        || !cache
+            .canonicalize()
+            .ok()?
+            .starts_with(home.canonicalize().ok()?)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(cache)
+        .ok()?
+        .take(MAX_PROJECTION + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != metadata.len() {
+        return None;
+    }
+    let checkpoint: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let identity = &checkpoint["record"]["identity"];
+    let title = &checkpoint["record"]["rows"]["title"];
+    if checkpoint["version"] != 7
+        || identity["formatVersion"] != 4
+        || identity["createdAt"] != header.created_at
+        || identity["cwd"] != header.cwd
+        || identity["isSeeded"] != false
+        || identity["inheritedEventCount"] != 0
+        || title["ver"] != 1
+        || title["seq"].as_u64()? == 0
+    {
+        return None;
+    }
+    let title = title["val"].as_str()?.trim();
+    (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
+        .then(|| title.to_owned())
 }
 
 /// Reads lines out of `text` into a [`Scan`], calling `stop` after each one
@@ -539,6 +618,44 @@ mod tests {
     /// The header is parsed from its fields, not by position: DSH adds
     /// fields over time and a reader that assumed an order would break on
     /// the next release.
+    #[test]
+    fn dsh_projection_title_requires_the_exact_log_lifecycle() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let log = root.join("sessions/project/abc/session.v4.jsonl.zstd");
+        let index = root.join("storages/session_projcache/sessions/abc.json");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(&log, []).unwrap();
+        let header: Header = serde_json::from_value(serde_json::json!({
+            "type":"session", "id":"abc", "cwd":root, "version":4, "createdAt":1000
+        }))
+        .unwrap();
+        let record = serde_json::json!({"version":7,"record":{
+            "identity":{"formatVersion":4,"cwd":root,"createdAt":1000,"isSeeded":false,"inheritedEventCount":0},
+            "rows":{"title":{"ver":1,"seq":5,"val":"Last rename"}}
+        }});
+        std::fs::write(&index, record.to_string()).unwrap();
+        assert_eq!(
+            projected_title(&log, &header).as_deref(),
+            Some("Last rename")
+        );
+        for (field, changed) in [
+            ("formatVersion", serde_json::json!(3)),
+            ("cwd", serde_json::json!("other")),
+            ("createdAt", serde_json::json!(1001)),
+            ("isSeeded", serde_json::json!(true)),
+            ("inheritedEventCount", serde_json::json!(1)),
+        ] {
+            let mut other = record.clone();
+            other["record"]["identity"][field] = changed;
+            std::fs::write(&index, other.to_string()).unwrap();
+            assert!(projected_title(&log, &header).is_none(), "{field}");
+        }
+        std::fs::write(&index, b"incomplete").unwrap();
+        assert!(projected_title(&log, &header).is_none());
+    }
+
     #[test]
     fn a_header_is_read_from_its_fields() {
         let header = scan_all(HEADER).header.expect("a real header shape");
