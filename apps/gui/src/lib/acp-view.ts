@@ -292,8 +292,10 @@ export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "bounda
       candidate = undefined;
     }
   }
-  if (awaitingReply && candidate && !delivered(candidate)) process.add(candidate);
-  else if (candidate) latest = candidate;
+  // Visible public prose is never retroactively progress. For legacy streams
+  // without a source phase, however, the unfinished next turn does not replace
+  // the last delivered reply's marker (including after an image-only prompt).
+  if (candidate && (!awaitingReply || (candidate.who === 'agent' && candidate.semantic))) latest = candidate;
   return { process, latest };
 }
 

@@ -19,6 +19,12 @@ const reply={who:'agent',text:'Previous answer'},next={who:'agent',text:'New res
 const replies=agentReplies([reply,items[0],next],true);
 assert.equal(replies.latest,reply,'An image-only user message closes the previous reply');
 assert(!replies.process.has(reply),'A previous answer is not folded into the next process');
+assert(!replies.process.has(next),'An unlabelled new response remains visible even before its turn completes');
+for(const semantic of ['partial_answer','final_answer','answer']){
+ const delivered={...next,semantic};
+ assert.equal(agentReplies([reply,items[0],delivered],true).latest,delivered,'An explicit public answer is delivered without waiting for a turn boundary');
+}
+assert.equal(agentReplies([reply,items[0],next],false).latest,next,'Finishing the current turn admits its unlabelled answer');
 console.log('Message author checks passed: user, agent, tool, audience, echo and image-only turn boundaries');
 
 assert.equal(publicToolMedia({media:[{who:'resource',kind:'image',name:'result',audience:['user']},{who:'resource',kind:'image',name:'internal',audience:['assistant']},{who:'resource',kind:'image',name:'legacy-result'}]}).length,2,'Public and legacy result images remain visible while assistant-only previews stay internal');
