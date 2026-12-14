@@ -440,6 +440,26 @@ try{
      assert.deepEqual(errors,[]);results.push(name+' sparse pages retain the same visible text during an iPhone touch');continue;
     }
     if(scene==='continuity'){
+     const boundaryGeometry=()=>page.evaluate(()=>{
+      const view=document.querySelector('[data-chat-scroll]'),pane=view.getBoundingClientRect(),slot=view.querySelector('[data-history-boundary=older]'),list=view.querySelector('[data-virtual-list]'),header=document.querySelector('[data-band]').getBoundingClientRect();
+      if(!slot||!list)throw Error('A reserved source-side slot must exist outside the virtual body');
+      const bounds=slot.getBoundingClientRect(),body=list.getBoundingClientRect(),status=slot.querySelector('[data-history-edge-loading=older]'),loading=status?.getBoundingClientRect();
+      const paragraphs=[...view.querySelectorAll('[data-history-key] p')].map(node=>({node,rect:node.getBoundingClientRect()}));
+      const visible=paragraphs.filter(({rect})=>rect.bottom>Math.max(pane.top,header.bottom)&&rect.top<pane.bottom&&rect.height>0);
+      const overlap=!!loading&&visible.some(({rect})=>rect.top<loading.bottom&&rect.bottom>loading.top&&rect.left<loading.right&&rect.right>loading.left);
+      const sample=visible[0],top=sample&&Math.max(sample.rect.top,pane.top,header.bottom),bottom=sample&&Math.min(sample.rect.bottom,pane.bottom);
+      const hit=sample&&document.elementFromPoint((sample.rect.left+sample.rect.right)/2,(top+bottom)/2);
+      return{height:view.scrollHeight,scrollTop:view.scrollTop,slotHeight:bounds.height,hitFloor:parseFloat(getComputedStyle(slot).getPropertyValue('--hit')),
+       slotOrigin:bounds.top-pane.top+view.scrollTop,bodyOrigin:body.top-pane.top+view.scrollTop,outsideVirtualBody:!slot.closest('[data-virtual-list]'),bodyAfterSlot:body.top>=bounds.bottom-1,
+       status:!!status,statusContained:!loading||(loading.top>=bounds.top-1&&loading.bottom<=bounds.bottom+1&&loading.left>=bounds.left-1&&loading.right<=bounds.right+1),
+       belowHeader:!loading||loading.top>=header.bottom-1,overlap,visibleParagraphs:visible.length,paragraphHit:!!hit?.closest('[data-history-key]')};
+     });
+     const fixedSlot=(actual,prior)=>{
+      assert(actual.outsideVirtualBody&&actual.bodyAfterSlot,'The reserved feedback slot stays outside and before the virtual reading body');
+      assert(Number.isFinite(actual.hitFloor)&&actual.hitFloor>0&&Math.abs(actual.slotHeight-actual.hitFloor)<=1,'The reserved side uses exactly the normal hit height');
+      assert(Math.abs(actual.slotHeight-prior.slotHeight)<=1&&Math.abs(actual.bodyOrigin-prior.bodyOrigin)<=1,'Showing/hiding feedback keeps the fixed slot and body origin');
+      assert(actual.statusContained&&actual.belowHeader&&!actual.overlap&&actual.visibleParagraphs>0&&actual.paragraphHit,'Feedback is contained below the header and cannot cover or intercept visible reading text');
+     };
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=continuity');
      const view=page.locator('[data-chat-scroll]');await view.getByText(/^Message 2047/).waitFor();
      await emptyTurnIndex(page);
@@ -462,21 +482,30 @@ try{
       'Consuming the warmed page reuses its source response');
      await settleWheel(view);
      assert.equal(await page.locator('[data-history-edge-loading]').count(),0,'Background IO stays quiet while readable content remains');
+     const quiet=await boundaryGeometry();
      await page.mouse.wheel(0,-100000);await settleWheel(view);
      const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
      const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
-     assert.equal(await loading.evaluate(node=>getComputedStyle(node).position),'absolute');
-     assert((await loading.boundingBox()).y>=(await page.locator('[data-band]').boundingBox()).y+(await page.locator('[data-band]').boundingBox()).height,'Loading feedback stays below the complete header');
+     const waiting=await boundaryGeometry();fixedSlot(waiting,quiet);assert(waiting.status);
      const edge=await view.evaluate(node=>parseFloat(getComputedStyle(node.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]')).height));
      assert(edge>=(await page.locator('[data-band]').boundingBox()).height,'The SDK edge continues to cover the complete header while an unloaded page waits');
      assert.equal(await view.evaluate(node=>node.scrollHeight),height,'Loading feedback never adds a transcript row');
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Showing the loading indicator preserves the reading line');
      await page.screenshot({path:join(evidence,name+'-waiting.png')});
      await page.mouse.wheel(0,100);await loading.waitFor({state:'detached'});await settleWheel(view);
+     const away=await boundaryGeometry();fixedSlot(away,waiting);assert(!away.status);
+     // The real pan may measure another virtual row. The reserved slot and
+     // body origin, rather than that newly measured row's total, stay fixed.
+     const awayPoint=await page.evaluate(point,before);
+     assert(Math.abs(awayPoint.top+away.scrollTop-before.top-waiting.scrollTop)<=2,'Only the real pan moves the paragraph while status hides');
      assert(await page.evaluate(()=>!!window.__scrollWire.held),'Leaving the edge hides feedback while its IO remains pending');
      await page.mouse.wheel(0,-100000);await settleWheel(view);await loading.waitFor();
+     const returned=await boundaryGeometry();fixedSlot(returned,waiting);assert(returned.status);
+     assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Returning to the waiting edge does not move the reading line');
      await page.evaluate(()=>window.__scrollWire.held());
      await loading.waitFor({state:'detached'});await settleWheel(view);
+     const admitted=await boundaryGeometry();fixedSlot(admitted,waiting);assert(!admitted.status);
+     writeFileSync(join(evidence,name+'-continuity-boundary.json'),JSON.stringify({quiet,waiting,away,returned,admitted},null,2));
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'The awaited page joins without moving the settled reading line');
      assert.deepEqual(errors,[]);
      results.push(name+' adjacent cache avoids duplicate reads and slow edges report progress without layout movement');
