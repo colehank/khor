@@ -6,11 +6,14 @@ use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod admission;
+pub(crate) mod binding;
 mod discovery;
 pub(crate) mod exclusive;
 mod external_owner;
 pub(crate) use discovery::history_command;
 mod stored;
+pub(crate) use stored::same_directory;
 
 type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
@@ -301,15 +304,7 @@ impl Node {
         }
     }
 
-    fn import_managed_sources(&self) -> Result<ImportSources, String> {
-        // A live terminal match is for display only. It cannot satisfy Apply.
-        self.import_sources(false).map(|(sources, _)| sources)
-    }
-
-    fn import_sources(
-        &self,
-        include_watching: bool,
-    ) -> Result<(ImportSources, crate::live::ImportActivity), String> {
+    fn import_sources(&self) -> Result<(ImportSources, crate::live::ImportActivity), String> {
         let mut out = ImportSources::new();
         let roster = self.roster_loaded()?;
         // Only local live rows and saved observations carry a native identity.
@@ -325,13 +320,10 @@ impl Node {
                 .as_ref()
                 .filter(|reference| reference.home == self.device())
             {
-                let viewing = row.kind.0 == khor_core::kind::OBSERVE;
-                if include_watching || !viewing {
-                    out.insert(
-                        (reference.agent.clone(), reference.native_id.clone()),
-                        row.id.clone(),
-                    );
-                }
+                out.insert(
+                    (reference.agent.clone(), reference.native_id.clone()),
+                    row.id.clone(),
+                );
             }
             if let Some(directory) = self.live.dir_of(&row.id) {
                 if let Some(identity) = crate::session_content::journal::bound_identity(&directory)?
@@ -418,7 +410,7 @@ impl Node {
             agents: Vec::new(),
             rows: Vec::new(),
         };
-        let (existing, activity) = self.import_sources(true)?;
+        let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
@@ -538,10 +530,17 @@ impl Node {
                     intent = None;
                     reason = Some("owner_unknown".into());
                 }
+                let conflict = existing_id.as_ref().is_some_and(|id| {
+                    binding::registration(self.root(), &SessionId(id.clone()), spec).is_err()
+                });
+                if conflict {
+                    intent = None;
+                    reason = Some("identity_conflict".into());
+                }
                 let candidate = ImportRow {
                     agent: agent.clone(),
-                    preview: Some(caps.read || provider.is_some()),
-                    legacy_readonly: Some(legacy),
+                    preview: Some(!conflict && (caps.read || provider.is_some())),
+                    legacy_readonly: Some(!conflict && legacy),
                     takeover: Some(intent == Some(ImportIntent::Import)),
                     preview_on_demand: packed
                         .is_some_and(|ids| ids.contains(&row.id))
@@ -553,7 +552,7 @@ impl Node {
                     intent,
                     reason,
                     execution: Some(execution),
-                    existing_id,
+                    existing_id: existing_id.filter(|_| !conflict),
                 };
                 if let Some((index, at)) = sources.get_mut(&source) {
                     out.rows[*index] = candidate;
@@ -723,147 +722,7 @@ impl Node {
                 intent: requested,
                 token,
             } => {
-                self.refuse_unless_hosting()?;
-                if !crate::once::valid(&token)
-                    || agent.is_empty()
-                    || agent.len() > 256
-                    || native_id.is_empty()
-                    || native_id.len() > 4096
-                {
-                    return Err("Invalid session import action".into());
-                }
-                let directory = self.root().join(".khor/import-actions").join(&token);
-                std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-                let fingerprint = serde_json::to_vec(&(&agent, &native_id, requested))
-                    .map_err(|error| error.to_string())?;
-                // The cross-process action gate is held through publication.
-                // A crash after a fork started is uncertain, never a new fork.
-                let lock = std::fs::OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(directory.join("action.lock"))
-                    .map_err(|error| error.to_string())?;
-                lock.try_lock()
-                    .map_err(|_| "This import action is already in progress".to_owned())?;
-                let request_path = directory.join("request.json");
-                let previous = match std::fs::read(&request_path) {
-                    Ok(previous) if previous != fingerprint => return Err("Import token was used for another action".into()),
-                    Ok(_) => true,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                    Err(error) => return Err(error.to_string()),
-                };
-                if previous {
-                    match std::fs::read(directory.join("result.json")) {
-                        Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|error|error.to_string()),
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(error.to_string()),
-                    }
-                }
-                let spec = self.agent_or_refuse(&agent)?;
-                let canonical = native_history_agent(&spec).unwrap_or(&agent);
-                let _admission = (requested == ImportIntent::Import)
-                    .then(|| crate::observation_read::admission_lock(self.root(), canonical, &native_id))
-                    .transpose()?;
-                if requested == ImportIntent::Import {
-                    let aliases = agent_aliases(&agent, &spec, &self.agents()?);
-                    let managed = self.import_managed_sources()?;
-                    if let Some(id) = aliases.iter().find_map(|alias| managed.get(&(alias.clone(), native_id.clone()))) {
-                        if self.live.published_observation(id)?.is_some() {
-                            crate::session_content::Observation::complete_import(self.root(),id)?;
-                        }
-                        return Ok(SessionImportReply::Imported { home: self.device_str().into(), id:id.0.clone(), intent:requested });
-                    }
-                }
-                if previous {
-                    return Err("Previous import result is uncertain. Refresh the session list before retrying.".into());
-                }
-                let selected = read_snapshot(self.root(), &agent, &spec)?
-                    .and_then(|snapshot| snapshot.catalog.sessions.into_iter().find(|row| row.id == native_id))
-                    .ok_or("Refresh this source before importing a session")?;
-                self.refresh_import_here(&agent).await?;
-                let catalog = self.import_catalog_here()?;
-                let row = catalog
-                    .rows
-                    .into_iter()
-                    .find(|row| row.agent == agent && row.native_id == native_id)
-                    .ok_or("This session is archived, already managed, or no longer listed")?;
-                if row.intent != Some(requested) {
-                    return Err(format!(
-                        "Session import is unavailable: {}",
-                        row.reason.as_deref().unwrap_or("action_changed")
-                    ));
-                }
-                if !Path::new(&row.cwd).is_dir() {
-                    return Err("The recorded session directory is unavailable".into());
-                }
-                if !stored::same_directory(&selected.cwd,Path::new(&row.cwd)) || self.agent_or_refuse(&agent)? != spec {
-                    return Err("Session import is unavailable: identity_conflict".into());
-                }
-                let id = if requested == ImportIntent::Import {
-                    if row.takeover != Some(true) { return Err("The source cannot confirm a writable import".into()); }
-                    let (namespace, identity_agent) = if let Some(native) = native_history_agent(&spec) {
-                        (ObservationNamespace::Native, native.to_owned())
-                    } else { (ObservationNamespace::Acp, agent.clone()) };
-                    let mut record = crate::session_content::Observation::new(
-                        self.device(),self.device(),namespace,identity_agent,native_id.clone(),
-                        row.title,Some(row.cwd.clone()),None,
-                    );
-                    if let Some(existing) = row.existing_id {
-                        if row.legacy_readonly != Some(true) || existing != record.id.0 {
-                            return Err("Session import is unavailable: identity_conflict".into());
-                        }
-                        let old = crate::session_content::Observation::read(self.root(),&record.id)?
-                            .ok_or("The previous read-only session disappeared")?;
-                        if old.cwd.as_deref().is_none_or(|cwd| !stored::same_directory(Path::new(cwd),Path::new(&row.cwd)))
-                            || old.import_spec.as_ref().is_some_and(|old| old != &spec) {
-                            return Err("Session import is unavailable: identity_conflict".into());
-                        }
-                        record = old;
-                    }
-                    record.adopt_on_open = true;
-                    record.import_spec = Some(spec);
-                    crate::live::write_whole(&request_path,&fingerprint)?;
-                    let nonce = blake3::hash(token.as_bytes()).to_hex()[..32].to_owned();
-                    self.import_writable(record, nonce).await?
-                } else {
-                    crate::live::write_whole(&request_path,&fingerprint)?;
-                    let command = Self::agent_launch(&spec)?;
-                    let root = self.root().to_path_buf();
-                    let parent = native_id.clone();
-                    let title = if row.title.is_empty() {
-                        agent.clone()
-                    } else {
-                        format!("{} · 分支", row.title)
-                    };
-                    let vendor = agent.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::gui_host::spawn_gui_host_context(
-                            &root,
-                            Path::new(&row.cwd),
-                            &title,
-                            &[command],
-                            &vendor,
-                            &khor_acp::Environment {
-                                fork_from: Some(parent),
-                                ..Default::default()
-                            },
-                        )
-                    })
-                    .await
-                    .map_err(|error| error.to_string())??
-                };
-                let result = SessionImportReply::Imported {
-                    home: self.device_str().into(),
-                    id: id.0,
-                    intent: requested,
-                };
-                crate::live::write_whole(
-                    &directory.join("result.json"),
-                    &serde_json::to_vec(&result).map_err(|error| error.to_string())?,
-                )?;
-                Ok(result)
+                self.apply_import(agent,native_id,requested,token).await
             }
         }
     }
@@ -1096,6 +955,7 @@ mod tests {
         )
         .unwrap();
         let mut row = record();
+        row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
             profile: None,

@@ -382,9 +382,9 @@ fn acp_spec_at(id: &str, home: Option<&Path>, path: &str) -> Option<crate::Agent
     registry_spec(registry.as_ref().copied()?, home, path)
 }
 fn registry_spec(id: &str, home: Option<&Path>, path: &str) -> Option<crate::AgentSpec> {
-    let argv = crate::agent_registry::Known::find(id)?.argv?;
-    installed_program(argv.first()?, home, path)?;
-    crate::AgentSpec::from_argv(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    let entry = crate::agent_registry::Known::find(id)?;
+    installed_program(entry.argv?.first()?, home, path)?;
+    entry.spec()
 }
 
 /// Resolve only the local launch copy: replicated/default specifications stay

@@ -203,6 +203,16 @@ impl LiveKind {
         Ok(true)
     }
 
+    pub(crate) fn refused_import(
+        &self,
+        id: &SessionId,
+        native: &Identity,
+        nonce: &str,
+    ) -> Result<bool, String> {
+        let directory = self.dir(id).ok_or("invalid import session identity")?;
+        recovery_attempt::refused_import(&directory, id, native, nonce)
+    }
+
     fn observed_record_ended(
         &self,
         native: &Identity,
@@ -862,20 +872,14 @@ impl crate::Node {
                 return Ok(reply);
             }
             let (_, meta) = self.recovery_row(id)?;
-            let observed =
-                crate::session_content::Observation::read(self.root(), id)?.filter(|record| {
-                    record.adopt_on_open
-                        && record.import_spec.as_ref().is_some_and(|spec| {
-                            crate::session_import::audited_external_source(&native.agent, spec)
-                        })
-                });
-            if observed.is_some() {
-                if let Err(reason) = self
-                    .recheck_import_recovery(&native.agent, &native.native_id)
-                    .await
-                {
-                    return Ok(RecoveryResult::Refused { reason });
-                }
+            // A lost Apply reply can leave a published run with pending
+            // metadata. Recover its exact source before checking the lease.
+            let observed = crate::session_content::Observation::for_claim(self.root(), id)?
+                .filter(|record| record.adopt_on_open && record.import_spec.is_some());
+            if let Some(record) = observed.as_ref()
+                && let Err(reason) = self.recheck_record_source(record, &native).await
+            {
+                return Ok(RecoveryResult::Refused { reason });
             }
             (
                 self.recovery_launch(&meta.title, meta.place.as_deref(), native, false)?,
@@ -894,10 +898,7 @@ impl crate::Node {
                 native_id: record.reference.native_id.clone(),
             };
             if record.adopt_on_open {
-                if let Err(reason) = self
-                    .recheck_import_recovery(&native.agent, &native.native_id)
-                    .await
-                {
+                if let Err(reason) = self.recheck_record_source(&record, &native).await {
                     return Ok(RecoveryResult::Refused { reason });
                 }
             }
@@ -915,6 +916,24 @@ impl crate::Node {
         };
         self.finish_recovery(id, directory, expected, supplied, launch, observed)
             .await
+    }
+
+    async fn recheck_record_source(
+        &self,
+        record: &crate::session_content::Observation,
+        native: &Identity,
+    ) -> Result<(), String> {
+        if record.reference.namespace == khor_core::ObservationNamespace::Native {
+            let agent = crate::session_import::binding::require_native(self.root(), record)?;
+            self.refresh_import_here(&agent).await?;
+            if !self.live.observed_record_ended(native, record, true)? {
+                return Err("The original provider has not released its writer".into());
+            }
+        } else {
+            self.recheck_import_recovery(&native.agent, &native.native_id)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Same physical reservation, epoch and publication path as a normal

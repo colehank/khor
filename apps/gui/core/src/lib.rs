@@ -2279,7 +2279,7 @@ pub fn agents(root: &Path) -> Result<Vec<AgentRow>, String> {
         .map(|(name, spec)| AgentRow {
             registered: registered.contains(&name),
             name,
-            command: spec.typed(),
+            command: spec.display_launch(),
         })
         .collect())
 }

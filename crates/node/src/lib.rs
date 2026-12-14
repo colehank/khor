@@ -2758,15 +2758,14 @@ impl Node {
     /// spawn anything at all, and the browser skin is the second
     /// caller of this table (`khor_gui_core::api`'s head).
     pub fn register_known_agent(&self, name: &str, id: &str) -> Result<(), String> {
-        let entry = agent_registry::builtin(id)
-            .or_else(|| agent_registry::Known::find(id))
-            .ok_or_else(|| msg::agents_unknown_id(id))?;
-        self.register_spec(
-            name,
-            entry
+        let spec = if let Some(entry) = agent_registry::builtin(id) {
+            entry.spec()
+        } else {
+            agent_registry::Known::find(id)
+                .ok_or_else(|| msg::agents_unknown_id(id))?
                 .spec()
-                .ok_or_else(|| msg::agents_id_not_startable(id))?,
-        )
+        };
+        self.register_spec(name, spec.ok_or_else(|| msg::agents_id_not_startable(id))?)
     }
 
     /// One conversation this agent was recorded as having, by the id it

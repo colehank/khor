@@ -156,11 +156,15 @@ pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
         _ => return None,
     };
     let canonical = path.canonicalize().unwrap_or(path);
-    Some(
-        blake3::hash(canonical.as_os_str().as_encoded_bytes())
-            .to_hex()
-            .to_string(),
-    )
+    let mut hash = blake3::Hasher::new();
+    hash.update(canonical.as_os_str().as_encoded_bytes());
+    #[cfg(unix)]
+    if let Ok(metadata) = canonical.metadata() {
+        use std::os::unix::fs::MetadataExt;
+        hash.update(&metadata.dev().to_le_bytes());
+        hash.update(&metadata.ino().to_le_bytes());
+    }
+    Some(hash.finalize().to_hex().to_string())
 }
 
 pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
@@ -173,7 +177,11 @@ pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
         {
             Some("codex")
         }
-        ("dsh", "0.2.1-rc.5" | "0.3.0-rc.2") if snapshot.catalog.capabilities.resume => Some("dsh"),
+        ("dsh", "0.2.1-rc.5" | "0.2.2-rc.5" | "0.3.0-rc.2")
+            if snapshot.catalog.capabilities.resume =>
+        {
+            Some("dsh")
+        }
         _ => None,
     }
 }
@@ -278,9 +286,11 @@ pub(crate) fn recovery_allowed(
     let Some(spec) = record.import_spec.as_ref() else {
         return Ok(false);
     };
-    let Some(Origin::Builtin { id }) = &spec.origin else {
+    let Some(Origin::Builtin { .. }) = &spec.origin else {
         return Ok(false);
     };
+    let registration = binding::require_native(root, record)?;
+    let id = registration.as_str();
     let registry = khor_sync::store::read_snapshot::<khor_sync::agents::AgentDoc>(
         &khor_sync::agents::agents_dir(root),
         0,
@@ -297,6 +307,11 @@ pub(crate) fn recovery_allowed(
     let Some(provider) = provider(&snapshot) else {
         return Ok(false);
     };
+    if provider == "dsh"
+        && (dsh_missing_auth(root) || registry.get("dsh").is_some_and(|current| current != *spec))
+    {
+        return Ok(false);
+    }
     let age = crate::live::now_ms().saturating_sub(snapshot.at_ms);
     if identity.agent != provider || age < 0 || (fresh && age > FRESH_MS) {
         return Ok(false);

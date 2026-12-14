@@ -1910,6 +1910,31 @@ pub(super) fn has_document(directory: &Path) -> Result<bool, String> {
     read(directory).map(|document| document.is_some())
 }
 
+/// An identical import may start a later epoch only after the previous
+/// exact action has a durable refusal and a confirmed provider boundary.
+pub(super) fn refused_import(
+    directory: &Path,
+    id: &SessionId,
+    native: &Identity,
+    nonce: &str,
+) -> Result<bool, String> {
+    let Some(document) = read(directory)? else {
+        return Ok(false);
+    };
+    Ok(document.cleanup_barrier.is_none()
+        && document.latest.as_ref().is_some_and(|latest| {
+            latest.arguments.id == *id
+                && latest.arguments.native == *native
+                && latest.arguments.expected_run.is_none()
+                && latest.arguments.operation == Operation::RecoverNative
+                && latest.token.nonce == nonce
+                && latest.token.epoch == document.high_water
+                && latest.phase == Phase::Refused
+                && matches!(latest.result, Some(Recorded::Refused { .. }))
+                && latest.provider.no_foreground_owner()
+        }))
+}
+
 /// A read-only publication projection, not provider ownership or an endpoint
 /// authorization. The actual attach still authenticates GUI2 and its lease.
 pub(super) fn published_run(
@@ -2215,6 +2240,34 @@ mod tests {
             _ => panic!("expected one new attempt"),
         }
     }
+    #[test]
+    fn session_import_retry_requires_clean_refusal_of_the_exact_previous_action() {
+        let root = Scratch::new();
+        let native = Identity {
+            home: DeviceId([7; 32]),
+            agent: "dsh".into(),
+            native_id: "original".into(),
+        };
+        let args = Arguments::native(native.clone(), None, b"original").unwrap();
+        let id = args.id.clone();
+        let nonce = "a".repeat(32);
+        let check = || refused_import(&root.0, &id, &native, &nonce).unwrap();
+        assert!(!check());
+        let mut gate = RowGate::acquire(&root.0).unwrap();
+        let mut held = Held::load(&mut gate).unwrap();
+        let attempt = start(held.reserve(args.clone(), token(1, 'a'), None).unwrap());
+        assert!(!check());
+        held.refuse(&attempt, Reason::InitializationRefused)
+            .unwrap();
+        assert!(check());
+        assert!(!refused_import(&root.0, &id, &native, &"b".repeat(32)).unwrap());
+        let mut different = native.clone();
+        different.native_id = "different".into();
+        assert!(!refused_import(&root.0, &id, &different, &nonce).unwrap());
+        start(held.reserve(args, token(2, 'a'), None).unwrap());
+        assert!(!check());
+    }
+
     #[test]
     fn bounded_attempt_tokens_keep_arguments_results_and_unknown_owners_fenced() {
         let supplied = khor_core::recovery::RecoveryToken {
