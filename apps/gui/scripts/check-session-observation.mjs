@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import {historyReadAuthorityChanged} from '../src/lib/history-read-retry.ts';
 const path = new URL('../src/views/DetailPane.tsx', import.meta.url);
 const source = readFileSync(path, 'utf8');
 const file = ts.createSourceFile(path.pathname, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -65,14 +66,24 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function fixture(row = {}, preview = false) {
   const values = [], dependencies = [], cleanups = [], effects = [], requests = [], calls = [];
   let stateIndex = 0, effectIndex = 0, updates = 0, serial=0, follows=0;
-  const timers=new Map();
+  const timers=new Map(), previews=[];
+  const previewSource=preview?{home:"local",agent:"custom-acp-agent",native:"native-id"}:undefined;
   let currentRow = {id: 'tui/session', home: 'local', content_locator: 'locator:local', word: 'idle', category: 'custom-acp-agent', ...row};
   const bindings = {
+    window: new EventTarget(), historyReadAuthorityChanged,
+    isImportApplying:()=>false,
+    sessionImport:async(home,action)=>{
+      previews.push([home,action]);
+      return {kind:'previewed',home,id:currentRow.id,locator:currentRow.content_locator};
+    },
     document:{hidden:false},
     setTimeout:run=>{const key=++serial;timers.set(key,run);return key;},
     clearTimeout:key=>timers.delete(key),
     followObservation:async()=>{follows++;return {kind:'observed',changed:false};},
-    useRef:initial=>({current:initial}),
+    useRef(initial) {
+      const index = stateIndex++;
+      return values[index] ??= {current:initial};
+    },
     useState(initial) {
       const index = stateIndex++;
       if (!(index in values)) values[index] = initial;
@@ -99,13 +110,14 @@ function fixture(row = {}, preview = false) {
   };
   const component = Function(...Object.keys(bindings), compiled + '\nreturn ObservedSession;')(...Object.values(bindings));
   return {
-    requests, calls, updates: () => updates, follows:()=>follows,
+    dispatch: type => bindings.window.dispatchEvent(new Event('khor:read-authority-'+type)),
+    requests, calls, previews, updates: () => updates, follows:()=>follows,
     async tick(){const next=timers.entries().next().value;if(next){timers.delete(next[0]);await next[1]();}},
     timers:()=>timers.size,
     updateRow: next => { currentRow = {...currentRow, ...next}; },
     render() {
       stateIndex = 0; effectIndex = 0;
-      const result = component({ row: currentRow, preview });
+      const result = component({ row: currentRow, preview, previewSource });
       for (const effect of effects.splice(0)) effect();
       return result;
     },
@@ -239,9 +251,19 @@ const cases = [
     const view = findReader(f.render()); assert(view); assert.equal(view.props.still, true);
     assert.equal(view.props.category, 'custom-acp-agent'); assert.equal(view.props.watch, true); assert.deepEqual(f.calls, [['tui/session', 'locator:local']]);
   }],
-  ['a preview uses the same rich reader without following, importing or sending',async()=>{
+  ['a live preview refreshes only its own source without saving or taking execution',async()=>{
     const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
-    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,false);assert.equal(view.props.hideComposer,true);assert.equal(f.timers(),0);assert.equal(f.follows(),0);f.dispose();
+    const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,true);assert.equal(view.props.hideComposer,true);
+    const tick=f.tick();await flush();
+    assert.deepEqual(f.previews,[['local',{kind:'preview',agent:'custom-acp-agent',native_id:'native-id'}]]);
+    assert.equal(f.follows(),0);
+    f.requests[1].resolve({kind:'available',binding:'new-preview',following:true,read_refresh:true});await tick;
+    assert.equal(findReader(f.render()).props.binding,'new-preview');f.dispose();assert.equal(f.timers(),0);
+  }],
+  ['a static preview does not poll, follow or send',async()=>{
+    const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'static',following:false});await flush();
+    const view=findReader(f.render());assert.equal(view.props.watch,false);assert.equal(view.props.hideComposer,true);
+    assert.equal(f.timers(),0);assert.equal(f.follows(),0);assert.deepEqual(f.previews,[]);f.dispose();
   }],
   ['snapshot source renders existing content without claiming a follow capability', async () => {
     const f = fixture(); f.render(); f.requests[0].resolve({kind: 'available', binding: 'binding:local', following: false}); await flush();
@@ -298,6 +320,21 @@ const cases = [
     const tick=f.tick();await flush();assert.equal(f.follows(),0);assert.equal(f.requests.length,2);
     f.requests[1].reject(Error('temporary metadata error'));await tick;
     assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'recorded','last good configuration survives a failed refresh');f.dispose();
+  }],
+  ['a revoked observation cannot publish its late answer and needs fresh authority', async () => {
+    const f = fixture();
+    f.render(); f.dispatch('changed');
+    f.requests[0].resolve({kind:'available',binding:'retired',following:true}); await flush();
+    assert(!findReader(f.render())); assert.equal(f.requests.length,1);
+    f.dispatch('refreshed'); f.render();
+    assert.equal(f.requests.length,2);
+    f.requests[1].resolve({kind:'available',binding:'new',following:true}); await flush();
+    assert.equal(findReader(f.render()).props.binding,'new');
+    const tick=f.tick(); await flush();
+    f.requests[2].reject(Object.assign(new Error('access changed'),{status:403})); await tick;
+    assert(!findReader(f.render())); assert.equal(f.timers(),0);
+    f.dispose();
+    const updates=f.updates(); f.dispatch('refreshed'); assert.equal(f.updates(),updates);
   }],
   ['query failure is visible and remains retryable', async () => {
     const f = fixture(); f.render(); f.requests[0].reject(new Error('home unavailable')); await flush();
