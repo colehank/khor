@@ -284,6 +284,16 @@ impl Deref for Reader {
     }
 }
 impl Reader {
+    /// Memory-only query admission. A completed result must never be retained
+    /// just because two readers still share the same authorization generation.
+    pub fn shares_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.epoch, &other.epoch)
+            && self.epoch_at_open == other.epoch_at_open
+            && self.node.root() == other.node.root()
+            && self.generation == other.generation
+            && self.valid.load(Ordering::SeqCst)
+            && other.valid.load(Ordering::SeqCst)
+    }
     pub fn check(&self) -> Result<(), String> {
         if !self.valid.load(Ordering::SeqCst) {
             return Err(changed());

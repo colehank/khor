@@ -32,6 +32,7 @@ pub mod qr;
 pub mod recents;
 pub mod rejoin;
 pub mod resource_preview;
+mod session_reading;
 pub mod subscriptions;
 pub mod tabs;
 pub mod term;
@@ -1089,6 +1090,10 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
         khor_catalog::msg::not_a_way_to_arrange(by, all.join(khor_catalog::cli::name_separator()))
     })?;
     let n = khor_node::read_service::open(root)?;
+    session_reading::shared(&n, by, || project_session_rows(&n, mode))
+}
+
+fn project_session_rows(n: &Node, mode: Arrange) -> Result<Vec<SessionRow>, String> {
     // ⚠️ **One reading of the device table, three things derived from
     // it.** Until 2026-09-11 this line was three separate reads —
     // `faces_by_id` called `Node::devices`, the name table below called
@@ -1106,8 +1111,7 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
         .filter_map(|d| n.face_of(d).map(|f| (d.id.clone(), f)))
         .collect();
     let machines: BTreeMap<String, String> = devices.into_iter().map(|d| (d.id, d.name)).collect();
-    n.finish(Ok(n
-        .sessions_arranged_with(mode, &machines)?
+    Ok(n.sessions_arranged_with(mode, &machines)?
         .into_iter()
         .map(|a| {
             let (v, group) = (a.view, a.group);
@@ -1190,7 +1194,7 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
                 group,
             }
         })
-        .collect()))
+        .collect())
 }
 
 /// One hit from the global search (`Node::find`, docs/SHELL.md 第十轮).
