@@ -1,4 +1,5 @@
 """Two isolated GUI bridges, real pairing, different Codex usage on each side."""
+import argparse
 import contextlib
 import datetime
 import json
@@ -6,7 +7,6 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -63,7 +63,7 @@ def bridge(binary, home, output):
             proc.wait()
 
 
-def check(binary, root):
+def check(binary, root, gui=None):
     with bridge(binary, root / "viewer", 7) as (viewer, local, port):
         with bridge(binary, root / "source", 4242) as (source, peer, _):
             viewer("pair", ticket=source("invite")["token"])
@@ -102,8 +102,8 @@ def check(binary, root):
                     assert e.code == 400
                 else:
                     raise AssertionError("Invalid or unknown machine accepted")
-            if "--gui" in sys.argv[2:]:
-                subprocess.run(["node", "scripts/check-subscription-usage.mjs", str(port), local, peer],
+            if gui:
+                subprocess.run(["node", gui, str(port), local, peer],
                                cwd=Path(__file__).resolve().parents[1] / "apps/gui",
                                timeout=150, check=True)
         assert viewer("usage", home=peer)["usage"] == there["usage"]
@@ -111,5 +111,10 @@ def check(binary, root):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bridge", type=Path)
+    probe = "scripts/check-subscription-usage.mjs"
+    parser.add_argument("--gui", nargs="?", const=probe, choices=[probe])
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="subscription-usage-") as tmp:
-        check(Path(sys.argv[1]).resolve(strict=True), Path(tmp))
+        check(args.bridge.resolve(strict=True), Path(tmp), args.gui)
