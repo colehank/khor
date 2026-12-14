@@ -202,6 +202,7 @@
     "session-import": "node scripts/check-session-import.mjs && node scripts/check-session-import-verdict.mjs && node scripts/check-import-agent-facts.mjs",
     "session-import-ui": "node scripts/check-session-import-ui.mjs",
     "subscription-usage": "python3 ../../scripts/check-subscription-usage.py ../../target/debug/bridge --gui scripts/check-subscription-usage.mjs",
+    "glass-material-ui": "node scripts/check-glass-material-ui.mjs",
     "navigation-pending-ui": "node scripts/check-navigation-pending-ui.mjs",
     "navigation-webkit-transport": "node scripts/check-webkit-navigation-transport.mjs",
     "reading-fixtures": "node scripts/check-import-writable-fixture.mjs && node scripts/check-installed-reading-fixture.mjs",

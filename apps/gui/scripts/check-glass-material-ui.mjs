@@ -32,7 +32,7 @@ try{
  for(const engine of engines){const browser=await({chromium,webkit}[engine]).launch({headless:true});try{
   const page=await browser.newPage({viewport:{width:900,height:740}}),result={engine,passed:false};results.push(result);const errors=[];page.on('pageerror',error=>errors.push(error.name));
   try{
-   await page.goto(origin.replace(/\/$/,'')+path);await page.waitForFunction(()=>['[data-baseline]','[data-material]'].every(selector=>document.querySelector(selector)?.style.getPropertyValue('--lg-rim')));
+   await page.goto(new URL(path,origin).href);await page.waitForFunction(()=>['[data-baseline]','[data-material]'].every(selector=>document.querySelector(selector)?.style.getPropertyValue('--lg-rim')));
    await page.waitForTimeout(1000);
    await page.evaluate(()=>{const a=document.querySelector('[data-baseline]'),b=document.querySelector('[data-material]'),facts={baseline:0,material:0},watch=new MutationObserver(rows=>{for(const row of rows)facts[row.target===a?'baseline':'material']++});watch.observe(a,{attributes:true,attributeFilter:['style','data-rim']});watch.observe(b,{attributes:true,attributeFilter:['style','data-rim']});window.materialProbe={a,b,facts,watch};});
    for(let i=1;i<=30;i++){await page.locator('[data-update]').click();await page.locator('[data-prose]').filter({hasText:i+' synthetic'}).waitFor();}

@@ -854,6 +854,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run history-reader` 验证分页、缓存、权限变化、滚动锚点、采样器生命周期和匿名统计。安装版流畅度另测。
 - `npm run reading-fixtures` 在临时目录验证可写导入、长历史和第三方 ACP 测试数据。
 - `npm run reading-report -- <trace.json>` 从匿名采样文件计算帧间隔和耗时。
+- `npm run glass-material-ui` 在 Chromium 和 WebKit 对照相同内容更新时的材质重绘，复查缩放、主题、着色和按压。用 `GLASS_MATERIAL_OUT` 指定证据目录。
 - `npm run navigation-pending-ui` 在 Chromium 和 WebKit 中验证快速切页、撤销和延迟加载。用 `NAV_PENDING_OUT` 指定证据目录。
 - `npm run navigation-webkit-transport` 诊断请求被新导航替换时 WebKit 的行为。用 `KHOR_PROBE_OUT` 指定绝对输出目录。
 - `npm run subscription-usage` 需要调试版 bridge。测试隔离配对设备的用量明细、离线缓存和切换设备时的迟到响应。
