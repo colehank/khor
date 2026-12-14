@@ -6140,6 +6140,9 @@ usage-sum-days = "窗口天数"
 usage-no-report = "这家只报告费用，不报告 token"
 # 答话那台 khor 比「按模型切分」这件事旧(`Usage::models` 空着,而
 # `Usage::days` 不空)。**它和「没花过」区别得开**,后者两个都空。
+usage-pending-sync = "这台机器的用量明细尚未同步"
+usage-read-failed = "未能读取用量明细"
+usage-synced = "用量明细同步于 {0}"
 usage-no-models = "那台机器无法按模型拆分"
 # 这一窗里一行都没有,而别的窗里有。2026-09-09 加,在这之前它**根本没有词**
 # ——那种屏幕上整块什么都不画,而「还没答」也是什么都不画,于是**一个还在

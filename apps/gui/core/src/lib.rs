@@ -1617,6 +1617,38 @@ pub fn usage(root: &Path) -> Result<Usage, String> {
     open(root)?.usage_everywhere()
 }
 
+/// Keep the original unscoped wire shape for older clients. An explicit
+/// home may never fall back to the aggregate, even before the first sync.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum UsageAnswer {
+    Network(Usage),
+    Machine {
+        home: String,
+        usage: Option<Usage>,
+        age_ms: Option<u64>,
+    },
+}
+
+pub fn usage_answer(root: &Path, home: Option<String>) -> Result<UsageAnswer, String> {
+    let Some(home) = home else {
+        return usage(root).map(UsageAnswer::Network);
+    };
+    if home.len() != 64 || !home.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(khor_catalog::msg::not_a_machine_id(&home));
+    }
+    let node = open(root)?;
+    if !node.devices()?.iter().any(|d| d.id == home) {
+        return Err(khor_catalog::msg::no_such_machine(&home, String::new()));
+    }
+    let (usage, age_ms) = node.usage_of(&home).unzip();
+    Ok(UsageAnswer::Machine {
+        home,
+        usage,
+        age_ms,
+    })
+}
+
 /// What this machine's Claude subscription has left.
 ///
 /// **Never fails.** Every way this can go wrong is something the person

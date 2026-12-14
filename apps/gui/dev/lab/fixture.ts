@@ -868,7 +868,9 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           // Explicit no-PIN fixture facts; a failed read never unlocks production.
           case "lock_state": answer = {on: false, has_pin: false, timeout_min: 0, timeouts: [0, 1, 5, 15, 60], pin_min: 6, system_door: false}; break;
           case "quota_board": answer = quota; break;
-          case "usage": answer = labUsage(); break;
+          case "usage": answer = typeof body.home === "string"
+            ? {home: body.home, usage: labUsage(), age_ms: 0}
+            : labUsage(); break;
           case "quota": answer = { quota:quota[0] ? {windows:quota[0].reading.windows,as_of:null,plan:'Max 20x',credits:null,fill:.36,source:'lab',limit_reached:false} : null,trouble:null }; break;
           case "agent_fleet": answer = { runner: null, agents: [] }; break;
           case "agents": answer = [{name:'codex-acp',command:'npx -y @agentclientprotocol/codex-acp@2.2.2',registered:false},

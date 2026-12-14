@@ -929,7 +929,7 @@ export const updateAccount = (a: {
       so an empty box travels as absent rather than as `""`. */
   unit?: string;
 }) => call<null>("update_account", a);
-/** What this machine's agents have spent, by day, by vendor and by
+/** What the subscription host has spent, by day, by vendor and by
     model (`khor_node::usage`).
  *
  * ⚠️ **This was deleted on 2026-08-29 and is back on 2026-09-08.** The
@@ -952,7 +952,17 @@ export const updateAccount = (a: {
  * changed. **The cold pass is a state a person sits in**, which is why
  * `UsageHalf` draws nothing at all rather than an empty frame while
  * this is out. */
-export const fetchUsage = () => call<Usage>("usage");
+export type MachineUsage = { home: string; usage: Usage | null; age_ms: number | null };
+export async function fetchUsage(home: string): Promise<MachineUsage> {
+  const result = await call<MachineUsage>("usage", { home });
+  // An old bridge can ignore the parameter and return a network total.
+  if (result?.home !== home || result.usage === undefined ||
+      (result.usage === null ? result.age_ms !== null : !Number.isFinite(result.age_ms)) ||
+      (result.usage !== null && (!Array.isArray(result.usage.models) || !Array.isArray(result.usage.days)))) {
+    throw new Error("Expected a device-scoped usage report");
+  }
+  return result;
+}
 /** What this machine's Claude subscription has left — read through the
     login Claude Code already stored here. Never rejects: every way it
     can come back empty is a reason the person might act on, so the

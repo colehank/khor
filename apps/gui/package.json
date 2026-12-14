@@ -201,6 +201,7 @@
     "menu-interaction": "node scripts/check-menu-interaction.mjs",
     "session-import": "node scripts/check-session-import.mjs && node scripts/check-session-import-verdict.mjs && node scripts/check-import-agent-facts.mjs",
     "session-import-ui": "node scripts/check-session-import-ui.mjs",
+    "subscription-usage": "python3 ../../scripts/check-subscription-usage.py ../../target/debug/bridge --gui",
     "session-import-environment": "node scripts/check-session-import-environment.mjs",
     "new-session-sidebar": "node scripts/check-new-session-sidebar.mjs",
     "focused-navigation-ui": "node scripts/check-focused-navigation-ui.mjs",

@@ -668,8 +668,8 @@ async fn load(
 /// tauri already ran every command on a worker thread; it runs a sync
 /// one on the main thread, and the first read froze the window.
 #[tauri::command]
-async fn usage() -> Result<khor_node::Usage, String> {
-    off_main(|| khor_gui_core::usage(&Node::root_from_env())).await
+async fn usage(home: Option<String>) -> Result<khor_gui_core::UsageAnswer, String> {
+    off_main(move || khor_gui_core::usage_answer(&Node::root_from_env(), home)).await
 }
 
 /// The subscription's remaining windows. Answers a shape carrying its own

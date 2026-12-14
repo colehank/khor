@@ -511,7 +511,7 @@ pub fn answer(
             )?;
             Ok("null".to_owned())
         }
-        "usage" => to_json(&crate::usage(root)?),
+        "usage" => to_json(&crate::usage_answer(root, opt_str("home")?)?),
         // No `root`: a subscription is an account's, not an
         // installation's. And no `?` — every failure here is a reason
         // the person can act on, so it rides back as data.

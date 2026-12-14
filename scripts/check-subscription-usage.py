@@ -1,0 +1,100 @@
+"""Two isolated GUI bridges, real pairing, different Codex usage on each side."""
+import contextlib
+import datetime
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+@contextlib.contextmanager
+def bridge(binary, home, output):
+    day = datetime.datetime.now(datetime.timezone.utc)
+    stamp = day.isoformat().replace("+00:00", "Z")
+    folder = home / ".codex/sessions" / day.strftime("%Y/%m/%d")
+    folder.mkdir(parents=True)
+    tokens = {"input_tokens": 13, "cached_input_tokens": 1,
+              "output_tokens": output, "total_tokens": 13 + output}
+    rows = [
+        {"type": "turn_context", "payload": {"model": "codex-" + home.name}},
+        {"type": "event_msg", "payload": {"type": "token_count",
+         "info": {"last_token_usage": tokens, "total_token_usage": tokens}}},
+    ]
+    (folder / "rollout-isolated.jsonl").write_text("".join(
+        json.dumps(dict(row, timestamp=stamp)) + "\n" for row in rows))
+    (home / ".khor").mkdir()
+    (home / ".khor/relays.json").write_text(
+        '{"relays":[{"url":"http://127.0.0.1:9"}],"only_mine":true}')
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR") if k in os.environ}
+    env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(home),
+               KHOR_HOME=str(home), KHOR_VENDOR_HOME=str(home), KHOR_NAME=home.name,
+               KHOR_NO_MDNS="1", KHOR_RUNTIME_DIR=str(home / "runtime"), BRIDGE_PORT=str(port))
+    proc = subprocess.Popen([binary], env=env, cwd=home, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(command, **kwargs):
+        with client.open(f"http://127.0.0.1:{port}/{command}",
+                         json.dumps(kwargs).encode(), timeout=60) as r:
+            return json.load(r)
+
+    try:
+        deadline = time.monotonic() + 45
+        while not (home / ".khor/endpoint.json").is_file():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Isolated bridge did not become ready")
+            time.sleep(.1)
+        yield call, call("devices")[0]["id"], port
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def check(binary, root):
+    with bridge(binary, root / "viewer", 7) as (viewer, local, port):
+        with bridge(binary, root / "source", 4242) as (source, peer, _):
+            viewer("pair", ticket=source("invite")["token"])
+            viewer("sync_now")
+            aggregate = viewer("usage")
+            assert sum(m["tokens"]["output"] for m in aggregate["models"]) == 4249
+            here = viewer("usage", home=local)
+            there = viewer("usage", home=peer)
+            original = source("usage", home=peer)
+            assert there.get("home") == peer, "Scoped GUI request returned a network aggregate"
+            assert here["home"] == local and here["age_ms"] == 0
+            assert there["usage"] == original["usage"] and there["age_ms"] >= 0
+            for report, count, name in [(here, 7, "viewer"), (there, 4242, "source")]:
+                model, = report["usage"]["models"]
+                assert model["category"] == "codex" and model["model"] == "codex-" + name
+                assert model["tokens"]["output"] == count
+            for invalid in ["", "../usage/" + peer, "f"*64, False]:
+                try:
+                    viewer("usage", home=invalid)
+                except urllib.error.HTTPError as e:
+                    assert e.code == 400
+                else:
+                    raise AssertionError("Invalid or unknown machine accepted")
+            if "--gui" in sys.argv[2:]:
+                subprocess.run(["node", "scripts/check-subscription-usage.mjs", str(port), local, peer],
+                               cwd=Path(__file__).resolve().parents[1] / "apps/gui",
+                               timeout=150, check=True)
+        assert viewer("usage", home=peer)["usage"] == there["usage"]
+        print("PASS paired GUI subscription detail: local 7, remote 4242, aggregate 4249, offline cache")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="subscription-usage-") as tmp:
+        check(Path(sys.argv[1]).resolve(strict=True), Path(tmp))

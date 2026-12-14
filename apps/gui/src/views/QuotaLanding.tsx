@@ -36,7 +36,6 @@ import { useCallback, useContext, useEffect, useRef, useMemo, useState, type Rea
 import {
   fetchQuotaBoard,
   khorAgent,
-  fetchUsage,
   pinAccount,
   removeAccount,
   type AccountRing,
@@ -44,7 +43,6 @@ import {
   type QuotaCredits,
   type QuotaWindow,
   type Strain,
-  type Usage,
 } from "@/api";
 import { EmptyState, RegionState } from "@/components/RegionState";
 import { DetailFrame } from "@/components/DetailFrame";
@@ -75,7 +73,8 @@ import { gui, state } from "@/gen/catalog";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import type { PaneWidth } from "@/hooks/use-list-width";
 import { cn } from "@/lib/utils";
-import { UsageHalf, fromReading, fromUsage } from "@/views/UsageHalf";
+import { SubscriptionUsage } from "@/views/SubscriptionUsage";
+import { UsageHalf, fromReading } from "@/views/UsageHalf";
 
 import { QUOTA_AXES, agoOf, groupLabel, markOfCode, money, moneyIn, until, untilBare } from "@/words";
 
@@ -1149,15 +1148,6 @@ export function QuotaLanding({
       fills itself from what the list already knows, so opening it costs
       no round trip. */
   const [error, setError] = useState<string | null>(null);
-  /** This machine's own token spend, or `null` for 「not asked yet」.
-      **Fetched when a subscription's detail is opened, never on a
-      beat** — `api`'s `fetchUsage` carries why, and the short of it is
-      that the first pass over the transcripts is 18.5 s. `null` is the
-      state `UsageHalf` draws nothing at all for. */
-  // Kept across a remount (`lib/kept`, 第十六轮): coming back to a
-  // subscription's detail draws the last tally at once and asks again
-  // in place, instead of an empty chart for the length of the walk.
-  const [usage, setUsage] = useKept<Usage | null>("quota.usage", null);
   const hidden = useHidden();
 
   useEffect(() => {
@@ -1437,25 +1427,6 @@ export function QuotaLanding({
   // 「每个窗口各是多少」 in words beside it — one drawing, read twice,
   // instead of a second vocabulary on the second screen.
   const acc = current?.account ?? null;
-  const isSubRow = current?.kind === "sub";
-  // **Asked once, when a subscription card is on screen.** Not on the
-  // page's poll: a tally of every transcript on the machine is not a
-  // thing to run every two seconds for a chart nobody is looking at,
-  // which is exactly what got this call deleted once already.
-  //
-  // Keyed on the row's id rather than on 「is a sub open」 so that
-  // hopping between two subscriptions re-asks; the node's own cache
-  // makes the second ask a directory walk (`Meters::tally`).
-  useEffect(() => {
-    if (!isSubRow||!current?.account?.mine) return;
-    let live = true;
-    fetchUsage()
-      .then((u) => live && setUsage(u))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [isSubRow, current?.id]);
   // **By kind, and that is the whole change here.** 「Has an account」
   // used to mean 「is not a subscription」; a registered subscription
   // has one, so asking the old question would draw *both* cards for it
@@ -1546,13 +1517,10 @@ export function QuotaLanding({
         dials.map((d) => ({ id: d.id, word: d.word, pct: d.pct, resets_at: d.resets_at, window: d.window })),
         creditsShown(current.credits) ? creditFigures(current.credits) : [],
       )}
-      {/* **The lower half — the same subscription in tokens.** It draws
-          nothing while the answer is out and a sentence when there is
-          none, so the seam below never becomes an empty chart. */}
-      {(() => {
-        const u = fromUsage(current.account?.mine?usage:null, current.provider);
-        return <UsageHalf rows={u.rows} why={u.why} today={u.today} cacheKnown={u.cacheKnown} source="transcript" board={boardModels} />;
-      })()}
+      {acc && <SubscriptionUsage
+        key={JSON.stringify([acc.reading.home, current.id, current.provider])}
+        account={acc} board={boardModels} hidden={hidden}
+      />}
     </DetailFrame>
   );
 
