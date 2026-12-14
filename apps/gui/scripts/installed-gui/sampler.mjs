@@ -19,13 +19,16 @@ export async function memorySnapshot(page,processMemory){
  if(process)for(const [name,value]of Object.entries(process))assert(['rssBytes','workingSetBytes','privateBytes'].includes(name)&&Number.isFinite(value)&&value>=0,'process memory must contain numeric byte counters only');
  return{renderer,process,support:{rendererHeap:renderer.heapUsedBytes!==null,process:!!process}};
 }
-export async function startCapture(page){
+export async function startCapture(page,{signal}={}){
+ signal?.throwIfAborted();
  const initial=await page.evaluate(()=>window.__khorPerformance.start()),samples=new Map();let failure,pending=null,cursor,collections=0;
+ signal?.throwIfAborted();
  const merge=value=>{assert.equal(value.schema,1);assert.equal(value.units,'ms');assert.equal(value.timeOrigin,initial.timeOrigin,'the native document changed during one capture');assert.equal(value.dropped??0,0,'numeric trace ring overflowed between exports');if(Number.isSafeInteger(value.cursor)){if(cursor!==undefined)assert(value.cursor>=cursor&&value.cursor-cursor<=value.samples.length,'numeric trace ring overflowed between exports');cursor=value.cursor;}for(const sample of value.samples)samples.set(sample.request+':'+sample.stage+':'+sample.at,sample);return value;};
  merge(initial);
  const collect=()=>pending??=(async()=>{try{collections++;return merge(await page.evaluate(after=>window.__khorPerformance.snapshot(after),cursor));}catch(error){failure??=error;throw error;}finally{pending=null;}})();
  const timer=setInterval(()=>{void collect().catch(error=>{failure??=error;});},1000);
- return{collect,get collections(){return collections},async stop(){clearInterval(timer);await pending?.catch(()=>{});const last=merge(await page.evaluate(()=>window.__khorPerformance.stop()));if(failure)throw failure;return{...last,samples:[...samples.values()].sort((a,b)=>a.at-b.at)};}};
+ const cancel=()=>clearInterval(timer);signal?.addEventListener('abort',cancel,{once:true});
+ return{collect,get collections(){return collections},async stop(){cancel();signal?.removeEventListener('abort',cancel);await pending?.catch(()=>{});const last=merge(await page.evaluate(()=>window.__khorPerformance.stop()));if(failure)throw failure;return{...last,samples:[...samples.values()].sort((a,b)=>a.at-b.at)};}};
 }
 export const rendererNow=page=>page.evaluate(()=>performance.now());
 export function anonymousStages(summary){
