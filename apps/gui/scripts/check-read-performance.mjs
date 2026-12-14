@@ -17,13 +17,13 @@ for(const sample of result.samples)assert.deepEqual(Object.keys(sample).sort(),[
 readPerformance('page.merge');assert.equal(window.__khorPerformance.snapshot().samples.length,4096);
 const disabled=readPerformanceRequest();assert.equal(disabled,0);
 const oldControl={querySelectorAll:()=>[]},newControl={querySelectorAll:()=>[]};controls=[oldControl];
-window.__khorPerformance.start();const oldRequest=readPerformanceRequest(),finishOld=measureRead('sessions.commit'),oldFrame=frames.at(-1),oldResize=resizes.at(-1),oldChanges=mutations.at(-1);
+window.__khorPerformance.start();const oldRequest=readPerformanceRequest(),finishOld=measureRead('sessions.commit'),oldFrame=frames.at(-1),oldResize=resizes.at(-1),oldCommitted=mutations.at(-2),oldChanges=mutations.at(-1);
 oldChanges([]); // Queue a scan immediately before the capture is replaced.
 window.__khorPerformance.stop();controls=[newControl];window.__khorPerformance.start();
 const nextRequest=readPerformanceRequest();assert(nextRequest>oldRequest,'restarting diagnostics reused an anonymous request ID');
 const before=window.__khorPerformance.snapshot().samples.length,scheduled=frames.length;
 readPerformance('sessions.commit',{duration:12},oldRequest);readPerformance('sessions.commit',{duration:12},disabled);finishOld();
-oldResize([{target:oldControl,contentRect:{width:1,height:1}}]);oldFrame(10);oldFrame(20);oldChanges([]);
+oldResize([{target:oldControl,contentRect:{width:1,height:1}}]);oldCommitted([{target:oldControl}]);oldFrame(10);oldFrame(20);oldChanges([]);
 await Promise.resolve();
 assert.equal(window.__khorPerformance.snapshot().samples.length,before,'late callbacks polluted a restarted capture');assert.equal(frames.length,scheduled,'old frame callback restarted its loop');
 resizes.at(-1)([{target:newControl,contentRect:{width:2,height:2}}]);

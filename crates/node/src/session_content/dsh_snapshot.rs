@@ -11,7 +11,7 @@ use std::{
 const MAX_HISTORY: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_WINDOW: u64 = 64 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Version {
     #[serde(default)]
     format: u8,
@@ -36,9 +36,33 @@ fn version(path: &Path) -> io::Result<FileVersion> {
 
 /// Keep the filesystem change stamp separate from file identity: append must
 /// preserve identity, while a same-length rewrite with restored mtime must
-/// still invalidate the unchanged-source fast path.
+/// still invalidate the unchanged-source fast path. Unsupported Windows file
+/// journals return no proof, even if their timestamps appear unchanged.
 fn source_observation(path: &Path) -> io::Result<(FileVersion, Option<String>)> {
+    #[cfg(not(windows))]
     let file = File::open(path)?;
+    #[cfg(windows)]
+    let (file, no_writer) = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::{
+            Foundation::ERROR_SHARING_VIOLATION,
+            Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ},
+        };
+        // A still-open writer can coalesce journal reasons. Denying write
+        // sharing proves that the queried USN is not from that unfinished
+        // lifetime; active writers use the content-proof fallback instead.
+        match File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(path)
+        {
+            Ok(file) => (file, true),
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
+                (File::open(path)?, false)
+            }
+            Err(error) => return Err(error),
+        }
+    };
     let version = FileVersion::of(&file)?;
     #[cfg(unix)]
     let change = {
@@ -47,28 +71,70 @@ fn source_observation(path: &Path) -> io::Result<(FileVersion, Option<String>)> 
         Some(format!("{}:{}", metadata.ctime(), metadata.ctime_nsec()))
     };
     #[cfg(windows)]
-    let change = {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
-        };
-        let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-        if unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FileBasicInfo,
-                (&mut info as *mut FILE_BASIC_INFO).cast(),
-                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Some(info.ChangeTime.to_string())
-    };
+    let change = no_writer.then(|| windows_usn(&file)).flatten();
     #[cfg(not(any(unix, windows)))]
     let change = None;
     Ok((version, change))
+}
+
+/// NTFS timestamps can collide across rapid writes or be restored. A journal
+/// sequence is the generation proof; unsupported volumes fall back to hashing.
+#[cfg(windows)]
+fn windows_usn(file: &File) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::{
+        IO::DeviceIoControl,
+        Ioctl::{FSCTL_READ_FILE_USN_DATA, READ_FILE_USN_DATA, USN_RECORD_V2, USN_RECORD_V3},
+    };
+    crate::read_trace::timed("dsh_source_generation", || {
+        let request = READ_FILE_USN_DATA {
+            MinMajorVersion: 2,
+            MaxMajorVersion: 3,
+        };
+        #[repr(align(8))]
+        struct Buffer([u8; 4096]);
+        let mut buffer = Buffer([0_u8; 4096]);
+        let mut returned = 0;
+        // SAFETY: synchronous IOCTL; both buffers live through the call. Parse
+        // only the returned bounds and never export the journal's file name.
+        let ok = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_READ_FILE_USN_DATA,
+                (&request as *const READ_FILE_USN_DATA).cast(),
+                std::mem::size_of::<READ_FILE_USN_DATA>() as u32,
+                buffer.0.as_mut_ptr().cast(),
+                buffer.0.len() as u32,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        crate::read_trace::bytes("dsh_source_generation", u64::from(returned));
+        if ok == 0 || returned as usize > buffer.0.len() {
+            return None;
+        }
+        let bytes = &buffer.0[..returned as usize];
+        let length = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+        if length > bytes.len() {
+            return None;
+        }
+        let bytes = &bytes[..length];
+        let major = u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?);
+        let offset = match major {
+            2 => std::mem::offset_of!(USN_RECORD_V2, Usn),
+            3 => std::mem::offset_of!(USN_RECORD_V3, Usn),
+            _ => return None,
+        };
+        let usn = i64::from_le_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?);
+        (usn > 0).then(|| format!("usn:{usn}"))
+    })
+}
+
+fn save_version(stamp: &Path, saved: &Version) -> io::Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(stamp.parent().expect("cache stamp parent"))?;
+    serde_json::to_writer(&mut temp, saved)?;
+    temp.persist(stamp).map_err(|error| error.error)?;
+    Ok(())
 }
 
 pub(super) fn snapshot(root: &Path, source: &Path, native: &str) -> io::Result<PathBuf> {
@@ -278,17 +344,43 @@ fn snapshot_with(
     let saved = saved.filter(|old| {
         matches!(old.format, 1 | 2) && version(&path).is_ok_and(|now| now == old.snapshot)
     });
-    if saved
+    let same_metadata = saved
         .as_ref()
-        .is_some_and(|old| old.source == before && old.source_change == source_change)
-    {
+        .is_some_and(|old| old.source == before && old.source_change == source_change);
+    // A missing generation proof never authorizes metadata-only reuse. In
+    // particular, equal Windows LastWriteTime/ChangeTime is not such a proof.
+    if same_metadata && source_change.is_some() {
         return Ok(path);
+    }
+    if source_change.is_none() {
+        crate::read_trace::timed("dsh_generation_unavailable", || {});
     }
     let growing = saved.as_ref().filter(|old| {
         old.source.file == before.file && old.source.len < before.len && old.source_hash.is_some()
     });
     let (prefix_hash, source_hash) =
         source_hashes(&source, before.len, growing.map(|old| old.source.len))?;
+    if let Some(old) = saved
+        .as_ref()
+        .filter(|old| old.source_hash.as_ref() == Some(&source_hash))
+    {
+        if source_observation(&source)? != (before.clone(), source_change.clone()) {
+            return Err(io::Error::other(
+                "DSH history changed while validating its snapshot",
+            ));
+        }
+        if !same_metadata {
+            save_version(
+                &stamp,
+                &Version {
+                    source: before,
+                    source_change,
+                    ..old.clone()
+                },
+            )?;
+        }
+        return Ok(path);
+    }
     let previous = growing.filter(|old| old.source_hash == prefix_hash);
     let mut temp = tempfile::Builder::new()
         .prefix(&format!("{key}-"))
@@ -339,9 +431,7 @@ fn snapshot_with(
         source_hash: Some(source_hash),
         source_change,
     };
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-    serde_json::to_writer(&mut temp, &saved)?;
-    temp.persist(&stamp).map_err(|error| error.error)?;
+    save_version(&stamp, &saved)?;
     // Do not retire the previous pathname before the marker has committed.
     // A Windows reader can deny deletion; its old cache file may remain until
     // normal cache cleanup, but it cannot prevent publication of the new one.
@@ -500,6 +590,34 @@ mod tests {
             fs::read(replacement).unwrap(),
             [header(), b"omega\n"].concat()
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_open_writer_cannot_hide_a_same_length_rewrite_behind_a_coalesced_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(&[header(), b"alpha\n"].concat())).unwrap();
+        let first = snapshot(root.path(), &source, "fixture").unwrap();
+        let modified = fs::metadata(&source).unwrap().modified().unwrap();
+        let mut writer = File::options().write(true).open(&source).unwrap();
+        writer
+            .write_all(&frame(&[header(), b"omega\n"].concat()))
+            .unwrap();
+        writer.set_modified(modified).unwrap();
+        writer.flush().unwrap();
+        assert!(source_observation(&source).unwrap().1.is_none());
+        let replacement = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_ne!(first, replacement);
+        assert_eq!(
+            fs::read(&replacement).unwrap(),
+            [header(), b"omega\n"].concat()
+        );
+        let unchanged = snapshot_with(root.path(), &source, "fixture", |_, _, _, _| {
+            panic!("equal source bytes were decoded while no generation proof was available")
+        })
+        .unwrap();
+        assert_eq!(replacement, unchanged);
     }
 
     #[test]

@@ -30,7 +30,7 @@ export function AgentReasoning({ text, isStreaming, summary=false }: { text: str
   const [open, setOpen] = useState<boolean>();
   if(!text.trim())return null;
   return (
-    <Trace data-chat-reasoning>
+    <Trace data-chat-reasoning data-reasoning-kind={summary?"summary":"activity"}>
       <TraceCollapsible open={open ?? isStreaming} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger data-reasoning-toggle>
           <TraceLine className="text-callout" status={isStreaming ? "running" : undefined}>
@@ -150,7 +150,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
   const joining = active && recent.previousCount === 1 && value > 1;
   const Icon = tools ? IconHistory : IconShield;
   const previewLine = "flex min-w-0 items-center gap-in text-body transition-colors data-[tool-status=failed]:text-destructive motion-reduce:transition-none";
-  return <Trace>
+  return <Trace data-chat-activity-kind={kind} data-chat-activity-partial={partial?"true":"false"}>
     <TraceCollapsible open={open} onOpenChange={onOpenChange}>
       <TraceCollapsibleTrigger data-chat-older-tools={tools ? "" : undefined}
         data-chat-archived-tools={archived ? "" : undefined} data-chat-permissions-toggle={tools ? undefined : ""}>

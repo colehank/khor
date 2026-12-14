@@ -410,7 +410,8 @@ async function reach(url: string, init: RequestInit): Promise<Response> {
     khor. */
 async function answer<T>(r: Response): Promise<T> {
   const body = await r.text();
-  const measured=measureRead('page.parse',{count:body.length});
+  const length=r.headers.get('content-length');
+  const measured=measureRead('page.parse',{count:body.length,history:/\/history_(?:page|record|project|activity|turns)$/.test(r.url),...(length!==null&&/^\d+$/.test(length)?{bytes:Number(length)}:{})});
   try {
     const value=JSON.parse(body) as T;
     measured();

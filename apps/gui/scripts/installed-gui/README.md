@@ -55,3 +55,36 @@ prepare 要求新建的空 root，home/store/workspace 均在其内，不覆盖�
 Codex成功接管后数据源是Khor Journal：追加经实际聊天UI → chat_say → 隔离native owner响应，再验Journal呈现；原生文件的替换/截断记 `not-applicable`，格状态为 `passed-with-exclusions`，不会改有活动写者的vendor或Khor内部存储来造reset。Claude与独立ACP目前缺可证明排他，按只读及拒绝接管验。DSH若候选实际证明可写但本fixture未实现安全运行，则该格失败，不能自动放行。
 
 每格输出Turn Rail末尾/中段匿名trace、稳定性与源变化结果，失败另存截图；总表 `reading-matrix-results.json` 保留passed/failed/blocked及排除项。12格约48分钟静置，加真实交互与准备时间；请为远程安装作业留足时间。轻量来源/协议检查：`node scripts/check-installed-reading-fixture.mjs`（macOS/Linux不启动Khor；Windows仅做参数契约，其余在真实exe准备阶段验），另运行 `node scripts/check-import-writable-fixture.mjs` 验原生锁冲突/释放。它们不能替代安装验收。
+
+H1–H4 的30轮入口是 `reading-performance.mjs`：
+
+```js
+import {checkInstalledReadingPath,scrollLoadedRoundtrip} from './installed-gui/reading-performance.mjs';
+await checkInstalledReadingPath(page,{
+  out,build,isolatedHomeId:manifest.homeId,name:'long-revisit',kind:'tab-return',
+  repetitions:30,open:openKnownHistoryViaRealUi,settle:waitForActualReadingReady,
+  exercise:async(page,context)=>{await roundtripRealTabs(page);await scrollLoadedRoundtrip(page);},
+  expectCacheHits:true,memory:readActualNativeProcessMemory,
+  diagnostics:readActualAnonymousBackendSummary,
+});
+```
+
+open/exercise/settle由原生runner提供真实UI触发，不置换fetch/IPC。入口先核对真实/devices身份，错误profile拒绝运行；每轮记录首屏就绪、真实wheel/key/pointer后的帧、锚点、选区、缺页侧控件、缓存命中/逐出/当前占用、transport/parse/merge/project阶段及内存。使用固定尺寸的已测量正文时默认锚点≤1px；明确滚动/换身份的场景传anchorPolicy:'movement'，合法更换正文传bodyPolicy:'replace'及selectionPolicy:'clear'，不能把新会话当原锚点通过。requireSelection:true会实际双击可见文本；未选择时不能声称选区保留。
+
+自动每秒排空生产4096环，长时间故障不会丢前段。先10s实际空载T；已加载阅读帧P95≤1.5T、无>3T空档，缺页等待/首次打开另列。cache.size记录实际共享预算，不超过8MiB/128键。`page.merge.bytes`是逻辑编码字节；HTTP `page.parse.history`仅区分静态history_*命令，bytes为可用Content-Length，count为UTF-16代码单元。Tauri IPC序列化字节不由此推算，不能把JSON.stringify测量开销混入产品或把代码单元冒充wire bytes。backend匿名summary仅保存stage与数值字段，dsh_prefix_scan bytes/耗时可关联。Chromium支持时记JS heap；WKWebView无该API时标unsupported，必须由memory hook提供RSS/workingSet/private字节以完成内存验收，不伪造零值。
+
+`kind`为weak-network/single-read-failure/persistent-read-failure/index-wait/tools-three-failures时，必须传condition.enter/leave/applied；缺失明确blocked。applied返回真实控制器计数：observedRequests、failedRequests或delayedRequests/minDelayMs/pendingResponses。弱网layer必须是http-proxy/quic-netem/link-throttle；provider自行延迟不能冒充网络节流。source替身只能控制独占合成来源，不能修改Khor内部存储。单次故障必须实际恰一失败，持续故障至少三次；持续错误还检查真实缺页侧控件。automaticRecovery:true要求未点击retry。root负责网络/安装编排，B只采事实与断言。
+
+`message-facts.mjs` 提供 installedToolFacts(page,{knownToolIds,knownNames})、compareToolSurfaces(records)、verifyInstalledMessageSemantics(page,{answers,publicSummaries,quotedUser,forbiddenOutsideUser,genericActivitiesAtLeast})。只允许独立合成fixture的已知ID/标记；不导出任意消息文本。工具跨宿主/远端对照必须同fixtureDigest与同已加载range，比较count/partial/latest/status/order。消息助手真实展开公开摘要，确认partial/final仍可见、通用活动分类、用户引用保留、非用户区域无原始/内部标记、无空标题。将它们作为verify hook用于对应App Server/外部ACP/原生回放30轮，不能用一个来源的通过替代其他来源。
+
+轻量数值约减测试：`node scripts/check-installed-reading-metrics.mjs`。它只验证统计、等待区分、预算门与脱敏字段，不是原生验收。
+
+S5 三组对照由 `glisse-comparison.mjs` 提供。仅在指定构建机显式调用 `buildGlisseSurfaces({guiRoot,appCss,assetRoot,out,geometry:{tabWidth,segmentedWidth,itemCount,segmentCount},theme,coarse,refraction:'off'})`：读取已构建候选CSS，校验Glisse1.0.2锁版本，记录SDK源/锁/CSS散列，离线复制CSS引用资产，生成sdk.html、styled-empty.html和observer-sampler.js。out必须是新的空目录。只bundle独立fixture/观察器，不调用Cargo/Vite/npm安装；开发机不执行该函数。
+
+原生runner负责先确认实际安装进程和其WebView target，再在同一个target依次加载SDK独立页、Khor样式空页、完整App。不得用Chromium/WebKit普通浏览器窗口冒充WebView2/WKWebView。`sampleGlisseSurface(page,{out,build,name,caseName,controlKind:'tab-bar'|'segmented',group:'sdk'|'styled-empty'|'application',selector,manifest,repetitions:30,exercise,verifyNativeTarget,observerScript})` 只负责采样，exercise由根已有导航/分段触发器实现真实点击/键盘，并断言选中、路由、取消/守卫/返回。verifyNativeTarget必须检查原生启动器的真实连接/进程，返回稳定runtime与targetProof；不能靠给DOM写一个native标记通过。SDK/空页由生成HTML自带精确源观察器；rc43完整App若没有生产探针，可加载散列校验过的observer-sampler.js，只观察实际输入/DOM属性/RAF/SDK位置，不修改旧控制逻辑或时钟。
+
+每组先10s真实空载T，再至少30轮，逐轮1200ms收完整spring。输出surface/trace JSON含实际尺寸/主题/coarse/reduced-motion/refraction、原生target证明、首次/重复动作、选中提交/DOM提交、帧/首次反馈、位置轨迹/回退、重挂载/resize。selection.dom是对实际aria-selected/data-selected/data-on变更的观测，不能与React layout hook的时点混称；原始trace保留两者。键盘与pointer均计入反馈。连续点按、拖离取消、拦截和返回仍用根的触发/断言，常规30轮与这些特殊操作分开记录。
+
+`compareGlisseSurfaces([sdk,styledEmpty,application])` 要求三个组齐全、同candidate/installer/native target/窗口/DPR/主题/刷新率/SDK源与CSS；空采样拒绝数值通过。三组共享SDK独立组实测空载T，不能让完整App自身慢空载抬高门槛。passedNumeric只表示帧P95≤1.5T、无>3T空档和首次反馈P95≤2T，仍要看位置回退/resize/unmount轨迹并用探针关闭的原生录屏确认玻璃、真实合成和可见回弹。macOS若完整App实际走native-navigation，或某组走disabled RadioGroup，明确标不同实现，不冒充Glisse spring同实现通过。reduced-motion单列。rc43在同设备另跑完整三组，不能把rc43本身当成其中一组。
+
+轻量验证 `node scripts/check-glisse-comparison-metrics.mjs` 只检验对照配对和统计拒绝规则，没有build fixture或运行原生页面。
