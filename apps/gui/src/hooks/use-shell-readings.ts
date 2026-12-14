@@ -58,6 +58,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const [rowsRead, setRowsRead] = useState(false);
   const [devicesRead, setDevicesRead] = useState(false);
   const [sessionReadError, setSessionReadError] = useState<BackendReadFailure | null>(null);
+  const [readingEpoch, setReadingEpoch] = useState(0);
   const sessionRequest = useRef(0);
   const sessionApplied = useRef(0);
   const sessionKnown = useRef(false);
@@ -70,7 +71,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const lifetime = useRef(0);
   const committedPolicy = useRef({ arrangeBy, locked, active: false });
   const deviceLifetime = useRef(0);
-  useLayoutEffect(() => { deviceLifetime.current++; return () => { deviceLifetime.current++; }; }, [locked]);
+  useLayoutEffect(() => { deviceLifetime.current++; return () => { deviceLifetime.current++; }; }, [locked, readingEpoch]);
   const waits = useRef(new Set<() => void>());
   useLayoutEffect(() => {
     lifetime.current++;
@@ -81,9 +82,33 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       for (const release of waits.current) release();
       waits.current.clear();
     };
-  }, [arrangeBy, locked]);
+  }, [arrangeBy, locked, readingEpoch]);
   const pollSessions = useMemo(pollQueue, [arrangeBy]);
   const pollDevices = useMemo(pollQueue, []);
+  const authorityPending = useRef(false);
+  const invalidateAuthority = useCallback(() => {
+    if (authorityPending.current) return false;
+    authorityPending.current = true;
+    lifetime.current++; deviceLifetime.current++;
+    sessionKnown.current = false; sessionFailures.current = 0;
+    setRows([]); setDevices([]); setRowsRead(false); setDevicesRead(false); setSessionReadError(null);
+    delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
+    setReadingEpoch(value => value + 1);
+    return true;
+  }, []);
+  useEffect(() => {
+    const changed = () => { invalidateAuthority(); };
+    window.addEventListener('khor:read-authority-changed', changed);
+    return () => window.removeEventListener('khor:read-authority-changed', changed);
+  }, [invalidateAuthority]);
+  useEffect(() => {
+    // This is after React committed the new shell rows. History owners may
+    // now resolve using the new row's locator, never a prior binding.
+    if (authorityPending.current && rowsRead && sessionReadError === null) {
+      authorityPending.current = false;
+      window.dispatchEvent(new Event('khor:read-authority-refreshed'));
+    }
+  }, [rawRows, rowsRead, sessionReadError]);
   // **Telling the resident a face is on screen** (round NET-6): its pump
   // syncs every 5 s while one is and every 30 s while none is, and a face
   // arriving gets a round at once — so a person coming back never reads
@@ -173,9 +198,13 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
           if (!failure || !live || owner !== lifetime.current || request < sessionApplied.current) return;
           sessionApplied.current = request;
           const key = `${failure.kind}:${failure.message}`;
-          if (lastFailure.current !== key) {
+          const firstFailure = lastFailure.current !== key;
+          if (firstFailure) {
             console.error("khor: session list read failed", error);
             lastFailure.current = key;
+          }
+          if ((failure.kind === 'identity' || failure.kind === 'permission') && invalidateAuthority()) {
+            window.dispatchEvent(new Event('khor:read-authority-changed'));
           }
           const w = window as unknown as { __sessionReadError?: string };
           w.__sessionReadError = failure.message;
@@ -204,7 +233,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     // so coming back is a fresh answer immediately rather than after a
     // wait — no extra wiring, and nothing to remember to clear.
     //
-  }, [arrangeBy, hidden, woken, locked, pollSessions]);
+  }, [arrangeBy, hidden, woken, locked, readingEpoch, pollSessions, invalidateAuthority]);
 
   // **The machines, at the pace of whichever screen is up.** The vitals
   // in a row move every few seconds and the machines landing draws them;
@@ -246,7 +275,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     // property the rows rely on for `hidden`, and it is why the slow
     // beat is not felt on arrival — only by a card left open, which is
     // the machines landing and therefore fast again.
-  }, [hidden, woken, watchDevices, locked, pollDevices]);
+  }, [hidden, woken, watchDevices, locked, readingEpoch, pollDevices]);
 
 
   /** A successful machine mutation refreshes its list immediately, without

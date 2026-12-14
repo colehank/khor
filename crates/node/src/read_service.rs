@@ -119,6 +119,7 @@ pub(crate) fn invalidate(root: &Path) {
 struct Generation {
     root: PathBuf,
     identity: [u8; 32],
+    store_object: (u64, u64),
     owner: [u8; 32],
     principal: u64,
     anchor: Option<[u8; 32]>,
@@ -126,12 +127,48 @@ struct Generation {
     pairing: [u8; 32],
     admitted: bool,
 }
+fn store_object(root: &Path) -> Result<(u64, u64), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(root.join(".khor")).map_err(|e| e.to_string())?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+            GetFileInformationByHandle,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(root.join(".khor"))
+            .map_err(|e| e.to_string())?;
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok((
+            u64::from(information.dwVolumeSerialNumber),
+            (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root;
+        Err("local reader object identity is unsupported".into())
+    }
+}
+
 impl Generation {
     fn capture(node: &Node) -> Result<Option<Self>, String> {
         read_trace::measure("read_generation", || Self::capture_inner(node))
     }
     fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
         let root = node.root().canonicalize().map_err(|e| e.to_string())?;
+        let store_object = store_object(&root)?;
         let mut owner_bytes = Vec::with_capacity(512);
         std::fs::File::open(root.join(".khor/owner"))
             .map_err(|e| e.to_string())?
@@ -212,6 +249,7 @@ impl Generation {
         Ok(Some(Self {
             root,
             identity: *blake3::hash(&key.to_bytes()).as_bytes(),
+            store_object,
             owner: *blake3::hash(&owner_bytes).as_bytes(),
             principal,
             anchor: anchor.map(|key| *key.as_bytes()),
@@ -222,9 +260,17 @@ impl Generation {
     }
 }
 
+fn changed() -> String {
+    format!(
+        "read-generation-changed: {}",
+        khor_catalog::msg::local_read_changed()
+    )
+}
+
 /// No mutating operation may use this lease or be retried through it.
 #[derive(Clone)]
 pub struct Reader {
+    valid: Arc<std::sync::atomic::AtomicBool>,
     epoch: Arc<AtomicU64>,
     epoch_at_open: u64,
     node: Arc<Node>,
@@ -239,11 +285,18 @@ impl Deref for Reader {
 }
 impl Reader {
     pub fn check(&self) -> Result<(), String> {
-        read_trace::measure("read_service_finish", || self.check_generation())
+        if !self.valid.load(Ordering::SeqCst) {
+            return Err(changed());
+        }
+        let result = read_trace::measure("read_service_finish", || self.check_generation());
+        if result.is_err() {
+            self.valid.store(false, Ordering::SeqCst);
+        }
+        result
     }
     fn check_generation(&self) -> Result<(), String> {
         if self.epoch.load(Ordering::SeqCst) != self.epoch_at_open {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         if let Some(id) = self.registration {
             let live = services()
@@ -252,13 +305,13 @@ impl Reader {
                 .get(&self.generation.root)
                 .is_some_and(|entry| entry.id == id);
             if !live {
-                return Err(khor_catalog::msg::local_read_changed().into());
+                return Err(changed());
             }
         }
         if Generation::capture(&self.node)?.as_ref() != Some(&self.generation)
             || self.epoch.load(Ordering::SeqCst) != self.epoch_at_open
         {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         Ok(())
     }
@@ -369,9 +422,13 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
                 if let Ok(Some(generation)) = Generation::capture(&node) {
-                    if generation.anchor.is_some() && generation.admitted {
+                    if generation.root == canonical
+                        && generation.anchor.is_some()
+                        && generation.admitted
+                    {
                         read_trace::Span::event("read_service_hit", id);
                         let reader = Reader {
+                            valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
                             epoch,
                             epoch_at_open,
                             node,
@@ -379,7 +436,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                             registration: Some(id),
                         };
                         if reader.epoch.load(Ordering::SeqCst) != epoch_at_open {
-                            return Err(khor_catalog::msg::local_read_changed().into());
+                            return Err(changed());
                         }
                         return Ok(reader);
                     }
@@ -388,9 +445,12 @@ pub fn open(root: &Path) -> Result<Reader, String> {
         }
         read_trace::Span::event("read_service_cold", 0);
         let node = cold(root, &canonical)?;
-        let generation = Generation::capture(&node)?
-            .ok_or_else(|| khor_catalog::msg::local_read_changed().to_owned())?;
+        let generation = Generation::capture(&node)?.ok_or_else(|| changed())?;
+        if generation.root != canonical {
+            return Err(changed());
+        }
         let reader = Reader {
+            valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             epoch,
             epoch_at_open,
             node,
@@ -398,7 +458,7 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             registration: None,
         };
         if reader.epoch.load(Ordering::SeqCst) != epoch_at_open {
-            return Err(khor_catalog::msg::local_read_changed().into());
+            return Err(changed());
         }
         Ok(reader)
     })
@@ -463,7 +523,11 @@ mod tests {
         std::fs::write(&identity, iroh::SecretKey::generate().to_bytes()).unwrap();
         assert!(reader.check().is_err());
         std::fs::write(&identity, original).unwrap();
-        reader.check().unwrap();
+        assert!(
+            reader.check().is_err(),
+            "observed identity mismatch must retire the old lease permanently"
+        );
+        let reader = open(directory.path()).unwrap();
         let anchor = directory.path().join(".khor/root.pub");
         let original = std::fs::read(&anchor).unwrap();
         std::fs::write(
@@ -473,7 +537,8 @@ mod tests {
         .unwrap();
         assert!(reader.check().is_err());
         std::fs::write(&anchor, original).unwrap();
-        reader.check().unwrap();
+        assert!(reader.check().is_err());
+        let reader = open(directory.path()).unwrap();
         std::fs::write(
             directory.path().join(".khor/owner"),
             "machine foreign\nname foreign\n",
@@ -506,6 +571,80 @@ mod tests {
         let reader = open(directory.path()).unwrap();
         invalidate(directory.path());
         assert!(reader.check().is_err());
+    }
+
+    #[test]
+    fn replacing_the_store_directory_cannot_revive_a_retired_reader() {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let (directory, node) = fixture();
+        let _registration = register(&node).unwrap();
+        let reader = open(directory.path()).unwrap();
+        let cloned = reader.clone();
+        let store = directory.path().join(".khor");
+        let original = directory.path().join(".khor-original");
+        std::fs::rename(&store, &original).unwrap();
+        copy(&original, &store);
+        assert!(
+            reader.check().is_err(),
+            "equal key/roster content does not identify a directory object"
+        );
+        std::fs::rename(&store, directory.path().join(".khor-replacement")).unwrap();
+        std::fs::rename(&original, &store).unwrap();
+        assert!(reader.check().is_err());
+        assert!(cloned.check().is_err());
+        open(directory.path()).unwrap().check().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_symlink_pivot_during_cold_admission_cannot_publish_another_domain() {
+        let (first_directory, _first) = fixture();
+        let (second_directory, _second) = fixture();
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("home");
+        std::os::unix::fs::symlink(first_directory.path(), &link).unwrap();
+        let held = crate::doc_transfer_state::RootPermit::acquire(&link).unwrap();
+        let root = link.clone();
+        let worker = std::thread::spawn(move || open(&root));
+        let key = (
+            canonical_root(first_directory.path()).unwrap(),
+            link.clone(),
+        );
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let mut waiting = false;
+        while std::time::Instant::now() < until {
+            waiting = openings()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .and_then(Weak::upgrade)
+                .is_some();
+            if waiting {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(second_directory.path(), &link).unwrap();
+        drop(held);
+        let result = worker.join().unwrap();
+        assert!(waiting);
+        assert!(
+            result
+                .err()
+                .is_some_and(|error| error.starts_with("read-generation-changed: "))
+        );
     }
 
     #[test]

@@ -415,7 +415,7 @@ pub(crate) fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>,
     };
     let key = (root.to_path_buf(), local);
     if cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&before) {
-        return Ok(Some(before));
+        return Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()));
     }
     let io::BootstrapView::Images(images) = io::bootstrap_view(&directory)? else {
         return Ok(None);
@@ -440,7 +440,10 @@ pub(crate) fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>,
         settled.clear();
     }
     settled.insert(key, before);
-    Ok(Some(before))
+    // Ordinary Doc receipts advance the publication without changing read
+    // authority. Both endpoints must prove settled, while identity/anchor and
+    // signed trust are compared separately by the Reader generation.
+    Ok(Some(*blake3::hash(b"settled reader trust").as_bytes()))
 }
 pub(crate) fn root_fence(root: &Path) -> Result<io::RootGate, Error> {
     io::root_gate(root)
@@ -1158,6 +1161,31 @@ mod tests {
         super::super::validate_records(&rmp_serde::to_vec(&records).unwrap(), local).unwrap();
         records
     }
+    #[test]
+    fn ordinary_metadata_publication_keeps_settled_read_authority() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = Fixture::new(&AllRecords::default(), &settlement(false, false));
+        let directory = fixture.directory();
+        let next = fs::read(directory.join("registry.next")).unwrap();
+        fs::remove_file(directory.join("registry.next")).unwrap();
+        let before = settled_reader_stamp(&fixture.0, [42; 32]).unwrap().unwrap();
+        fs::write(directory.join("registry.next"), next).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                directory.join("registry.next"),
+                fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+        }
+        fs::rename(directory.join("registry.next"), directory.join("registry")).unwrap();
+        assert_eq!(
+            settled_reader_stamp(&fixture.0, [42; 32]).unwrap(),
+            Some(before)
+        );
+    }
+
     #[test]
     fn reader_generation_rejects_pending_ready_and_corrupt_images_without_recovery() {
         let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
