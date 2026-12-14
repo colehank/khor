@@ -362,6 +362,7 @@ mod tests {
     }
     fn catalog(cwd: &Path) -> khor_acp::SessionCatalog {
         khor_acp::SessionCatalog {
+            conflicts: Default::default(),
             capabilities: khor_acp::CatalogCapabilities {
                 list: true,
                 load: true,

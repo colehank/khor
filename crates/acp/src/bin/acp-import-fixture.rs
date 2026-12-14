@@ -121,6 +121,13 @@ fn main() {
                 }
             }
             "session/list" if mode == "repeat-cursor" => json!({"sessions":[],"nextCursor":"next"}),
+            "session/list" if mode == "conflicting-pages" => {
+                if request["params"]["cursor"].is_null() {
+                    json!({"sessions":[{"sessionId":"a","cwd":directory}],"nextCursor":"next"})
+                } else {
+                    json!({"sessions":[{"sessionId":"a","cwd":directory.join("different")},{"sessionId":"b","cwd":directory}]})
+                }
+            }
             "session/list" if mode == "archive-after" => {
                 if request["params"]["cursor"].is_null() {
                     json!({"sessions":[{"sessionId":"a","cwd":directory}],"nextCursor":"next"})

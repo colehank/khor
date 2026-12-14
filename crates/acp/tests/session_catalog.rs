@@ -265,6 +265,7 @@ async fn third_party_catalog_roles_stay_independent_and_replay_cannot_substitute
         "no-archive",
         "repeat-cursor",
         "archive-after",
+        "conflicting-pages",
         "wrong-id",
     ] {
         let (root, command) = fixture(mode);
@@ -299,6 +300,11 @@ async fn third_party_catalog_roles_stay_independent_and_replay_cannot_substitute
                         && found.sessions.iter().all(|row| row.archived.is_none())
                 ),
                 "archive-after" => assert!(found.sessions.is_empty()),
+                "conflicting-pages" => {
+                    assert_eq!(found.sessions.len(), 1);
+                    assert_eq!(found.sessions[0].id, "b");
+                    assert!(found.conflicts.contains("a"));
+                }
                 "wrong-id" => assert!(khor_acp::start_resume(&command, root.clone(), "original")
                     .await
                     .is_err()),
