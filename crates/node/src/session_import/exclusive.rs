@@ -157,19 +157,11 @@ pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
     };
     // An uninitialized CLI can create its store during first discovery.
     // A missing directory has no profile identity to transfer.
-    let canonical = path.canonicalize().ok()?;
-    let mut hash = blake3::Hasher::new();
-    hash.update(canonical.as_os_str().as_encoded_bytes());
-    #[cfg(unix)]
-    if let Ok(metadata) = canonical.metadata() {
-        use std::os::unix::fs::MetadataExt;
-        hash.update(&metadata.dev().to_le_bytes());
-        hash.update(&metadata.ino().to_le_bytes());
-    }
-    Some(hash.finalize().to_hex().to_string())
+    binding::directory_key(&path)
 }
 
 pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
+    snapshot.profile.as_ref()?;
     match (
         native_history_agent(&snapshot.spec)?,
         snapshot.exclusive_cli.as_deref()?,

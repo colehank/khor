@@ -2305,7 +2305,7 @@ impl Node {
         cwd: Option<std::path::PathBuf>,
     ) -> Result<khor_acp::Listing, String> {
         let spec = self.agent_or_refuse(name)?;
-        let launch = session_import::history_command(&spec)?;
+        let launch = session_import::history_command(self.root(), &spec)?;
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2675,10 +2675,14 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        Self::agent_launch_on(spec, Self::user_path())
+        Self::agent_launch_on(spec, Self::user_path(), &Self::root_from_env())
     }
 
-    fn agent_launch_on(spec: &AgentSpec, path: &str) -> Result<String, String> {
+    fn agent_launch_on(
+        spec: &AgentSpec,
+        path: &str,
+        root: &std::path::Path,
+    ) -> Result<String, String> {
         if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
             && let Some((provider, shim)) = agent_registry::shim(id)
         {
@@ -2700,7 +2704,16 @@ impl Node {
             })
             .to_string());
         }
-        Self::launch_on(&agent_fleet::local_launch_spec(spec), path)
+        let launch = Self::launch_on(&agent_fleet::local_launch_spec(spec), path)?;
+        if matches!(&spec.origin, Some(khor_sync::agents::Origin::Builtin { id }) if id == "dsh") {
+            // Like the Codex and Claude shims, the native DSH ACP process
+            // must use the same profile that supplied the local transcript.
+            let mut scoped: serde_json::Value =
+                serde_json::from_str(&launch).map_err(|e| e.to_string())?;
+            scoped["env"]["DSH_HOME"] = serde_json::json!(adaptor::dsh_home(root));
+            return Ok(scoped.to_string());
+        }
+        Ok(launch)
     }
 
     /// [`Self::agent_launch`], against a stated `PATH`. Split out so
@@ -3139,6 +3152,14 @@ impl Node {
             return Ok(false);
         }
         if id.0.starts_with("observe/") {
+            // An upgrade keeps the old roster entry and SID. Retire its
+            // published host through LiveKind, never as a read-only cache.
+            if self.live.published_observation(id)?.is_some() {
+                loaded.doc.take_off(&id.0)?;
+                let mut store = loaded.store;
+                store.flush(&loaded.doc)?;
+                return Ok(false);
+            }
             self.live.remove_readonly_observation(id)?;
             loaded.doc.take_off(&id.0)?;
             let mut store = loaded.store;

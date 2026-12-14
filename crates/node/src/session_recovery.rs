@@ -503,7 +503,7 @@ impl crate::Node {
             .ok_or("native agent is not registered")?,
             name => self.agent_or_refuse(name)?,
         };
-        let cmd = vec![Self::agent_launch_on(&spec, path)?];
+        let cmd = vec![Self::agent_launch_on(&spec, path, self.root())?];
         let cwd =
             std::path::PathBuf::from(place.ok_or("the session has no recorded working directory")?);
         if !cwd.is_dir() {

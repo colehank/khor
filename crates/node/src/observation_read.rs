@@ -245,7 +245,7 @@ impl Node {
                             .is_ok_and(|meta| meta.len() == receipt.bytes)
                 })
         });
-        let command = crate::session_import::history_command(&spec)?;
+        let command = crate::session_import::history_command(self.root(), &spec)?;
         let key = serde_json::to_string(&(self.root(), &spec)).map_err(|e| e.to_string())?;
         let reader = cached_reader(&key, &command).await?;
         let mut read = reader
@@ -258,7 +258,7 @@ impl Node {
                     .and_then(|r| r.cursor.clone()),
             )
             .await
-            .map_err(|e| e.said().to_owned())?;
+            .map_err(crate::session_import::public_refusal)?;
         let mut digest = if read.replace {
             String::new()
         } else {
@@ -289,7 +289,7 @@ impl Node {
         if let Some(configuration) = &read.configuration {
             settings
                 .merge_response(configuration)
-                .map_err(|e| e.said().to_owned())?;
+                .map_err(crate::session_import::public_refusal)?;
             has_settings = true;
         }
         let configuration = has_settings.then(|| settings.snapshot());
@@ -402,7 +402,7 @@ async fn cached_reader(key: &str, command: &str) -> Result<khor_acp::Reader, Str
     cell.get_or_try_init(|| async {
         khor_acp::Reader::connect(command)
             .await
-            .map_err(|e| e.said().to_owned())
+            .map_err(crate::session_import::public_refusal)
     })
     .await
     .cloned()

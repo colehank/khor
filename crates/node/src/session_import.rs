@@ -11,7 +11,7 @@ pub(crate) mod binding;
 mod discovery;
 pub(crate) mod exclusive;
 mod external_owner;
-pub(crate) use discovery::history_command;
+pub(crate) use discovery::{history_command, public_refusal};
 mod stored;
 pub(crate) use stored::same_directory;
 
@@ -79,6 +79,8 @@ fn agent_aliases(agent: &str, spec: &AgentSpec, agents: &[(String, AgentSpec)]) 
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
+    #[serde(default)]
+    workspaces: std::collections::HashMap<PathBuf, String>,
     #[serde(default)]
     installation: exclusive::Installation,
     #[serde(default)]
@@ -413,6 +415,7 @@ impl Node {
         let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
+        let mut workspace_keys = std::collections::HashMap::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
             std::collections::HashMap::new();
         for (agent, spec) in &agents {
@@ -439,7 +442,10 @@ impl Node {
                 desktop: snapshot.as_ref().and_then(|s| s.installation.desktop),
                 cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
                 history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
-                authenticated: snapshot.as_ref().and_then(|s| s.installation.authenticated),
+                authenticated: match &failure {
+                    Some(failure) => (failure.reason == discovery::LOGIN).then_some(false),
+                    None => snapshot.as_ref().and_then(|s| s.installation.authenticated),
+                },
                 create: snapshot.as_ref().map(|_| caps.initialized),
                 release: snapshot.as_ref().map(|_| caps.close),
                 at_ms: failure
@@ -516,8 +522,11 @@ impl Node {
                 if existing_id.is_some() && !legacy {
                     intent = None;
                     reason = Some("already_managed".into());
-                } else if exclusive_provider == Some("dsh")
-                    && exclusive::dsh_missing_auth(self.root())
+                } else if snapshot.installation.authenticated == Some(false)
+                    || failure
+                        .as_ref()
+                        .is_some_and(|f| f.reason == discovery::LOGIN)
+                    || exclusive_provider == Some("dsh") && exclusive::dsh_missing_auth(self.root())
                 {
                     intent = None;
                     reason = Some("auth_required".into());
@@ -529,6 +538,25 @@ impl Node {
                     // PID release cannot prevent its next external writer.
                     intent = None;
                     reason = Some("owner_unknown".into());
+                }
+                if intent == Some(ImportIntent::Import) {
+                    let current = workspace_keys
+                        .entry(row.cwd.clone())
+                        .or_insert_with(|| binding::directory_key(&row.cwd));
+                    match snapshot.workspaces.get(&row.cwd) {
+                        Some(key) if current.as_ref() == Some(key) => (),
+                        saved => {
+                            intent = None;
+                            reason = Some(
+                                if saved.is_some() {
+                                    "identity_conflict"
+                                } else {
+                                    "stale"
+                                }
+                                .into(),
+                            );
+                        }
+                    }
                 }
                 let conflict = existing_id.as_ref().is_some_and(|id| {
                     binding::registration(self.root(), &SessionId(id.clone()), spec).is_err()
@@ -546,7 +574,7 @@ impl Node {
                         .is_some_and(|ids| ids.contains(&row.id))
                         .then_some(true),
                     native_id: row.id,
-                    title: row.title.unwrap_or_default(),
+                    title: stored::display_title(row.title, row.updated_at.as_deref()),
                     cwd: row.cwd.display().to_string(),
                     updated_at: row.updated_at,
                     intent,
@@ -676,6 +704,7 @@ impl Node {
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
+            workspaces: binding::workspaces(&catalog),
             installation,
             profile: exclusive::profile(self.root(), &spec),
             exclusive_cli,
@@ -873,6 +902,7 @@ mod tests {
             rows[2].id = "archived".into();
             rows[2].archived = Some(true);
             let snapshot = Snapshot {
+                workspaces: Default::default(),
                 profile: None,
                 exclusive_cli: None,
                 installation: Default::default(),
@@ -965,6 +995,7 @@ mod tests {
         row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),
@@ -1204,6 +1235,7 @@ mod tests {
             args: Vec::new(),
         };
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),
@@ -1256,6 +1288,7 @@ mod tests {
         record.import_spec = Some(spec.clone());
         let id = node.register_observation(record).unwrap();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
             profile: None,
             exclusive_cli: None,
             installation: Default::default(),
