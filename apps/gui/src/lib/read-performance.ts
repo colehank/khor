@@ -1,6 +1,6 @@
 /** Explicitly enabled, bounded measurements. Never accepts content, source
  * identifiers, paths, commands, tokens or error messages. Times are ms. */
-type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'selection.dom'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'cache.size'|'longtask'|'sessions.read'|'sessions.commit'|'reading.wheel'|'reading.scroll'|'reading.selection'|'reading.pointer'|'reading.key';
+type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'selection.dom'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'history.viewport'|'cache.hit'|'cache.miss'|'cache.evict'|'cache.size'|'longtask'|'sessions.read'|'sessions.commit'|'reading.wheel'|'reading.scroll'|'reading.selection'|'reading.pointer'|'reading.key';
 type Facts={duration?:number;count?:number;bytes?:number;width?:number;height?:number;x?:number;result?:'ready'|'failed'|'cancelled';cached?:boolean;history?:boolean};
 type Sample=Facts&{request:number;stage:Stage;at:number};
 const LIMIT=4096;
@@ -15,10 +15,11 @@ export function readPerformance(stage:Stage,facts:Facts={},request=readPerforman
  written++;
 }
 export function measureRead(stage:Stage,facts:Facts={}){
- if(!enabled)return(_result?:Facts['result'])=>{};
+ if(!enabled)return unmeasured;
  const start=performance.now(),request=readPerformanceRequest();
  return(result:Facts['result']='ready')=>readPerformance(stage,{...facts,result,duration:performance.now()-start},request);
 }
+const unmeasured=(_result?:Facts['result'])=>{};
 export function installReadPerformance(){
  const snapshot=(after?:number)=>{
   const count=samples.length,skip=typeof after==='number'&&Number.isSafeInteger(after)&&after>=0?Math.min(count,Math.max(0,after-(written-count))):0;
