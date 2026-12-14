@@ -287,6 +287,42 @@ mod tests {
     }
 
     #[test]
+    fn session_import_retirement_keeps_committed_rows_after_partial_batch_failure() {
+        let fixture = Fixture::new();
+        let reader = khor_node::read_service::open(&fixture.0).unwrap();
+        let id = khor_node::SessionId("shell/import-retirement".into());
+        // Finish the one-time legacy roster migration before staging an
+        // ordinary unlisted terminal. No shell or provider is launched.
+        let before = crate::list_sessions(&fixture.0, "recent").unwrap();
+        assert!(!before.iter().any(|row| row.id == id.0));
+        let live = khor_node::live::LiveKind::new(fixture.0.clone(), reader.device());
+        live.register(&id, "shell", "import retirement", None, None)
+            .unwrap();
+        live.record_exit(&id, 0).unwrap();
+        let old = reader.clone();
+        let (started, entered) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let pending = std::thread::spawn(move || {
+            shared(&old, "recent", || {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(15)).unwrap();
+                Ok(before)
+            })
+        });
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ids = [id.0.clone(), "shell/not-a-real-candidate".into()];
+        assert!(crate::import::import_sessions(&fixture.0, &ids).is_err());
+        assert!(reader.shares_generation(&khor_node::read_service::open(&fixture.0).unwrap()));
+        let after = crate::list_sessions(&fixture.0, "recent");
+        release.send(()).unwrap();
+        let old_rows = pending.join().unwrap().unwrap();
+        assert!(!old_rows.iter().any(|row| row.id == id.0));
+        let after = after.unwrap();
+        assert_eq!(after.iter().filter(|row| row.id == id.0).count(), 1);
+        assert!(!after.iter().any(|row| row.id == ids[1]));
+    }
+
+    #[test]
     fn session_import_retirement_cannot_resurrect_an_unauthorized_reader() {
         let fixture = Fixture::new();
         let reader = khor_node::read_service::open(&fixture.0).unwrap();
