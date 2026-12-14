@@ -4495,8 +4495,8 @@ fn import_candidates() -> Result<Vec<khor_gui_core::import::CandidateRow>, Strin
 
 /// …and bringing it: the session ids, in order.
 #[tauri::command]
-fn import_sessions(ids: Vec<String>) -> Result<Vec<String>, String> {
-    khor_gui_core::import::import_sessions(&Node::root_from_env(), &ids)
+async fn import_sessions(ids: Vec<String>) -> Result<Vec<String>, String> {
+    off_main(move || khor_gui_core::import::import_sessions(&Node::root_from_env(), &ids)).await
 }
 
 /// Opens a conversation the agent already has, at **its own** cwd —

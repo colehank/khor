@@ -993,12 +993,26 @@ impl<'a> Held<'a> {
         arguments: &Arguments,
     ) -> Result<(), String> {
         let latest = self.current(key)?;
-        if self.has_cleanup_barrier()
-            || &latest.arguments != arguments
-            || latest.phase != Phase::Reserved
-            || !matches!(latest.provider, Provider::NotStarted)
-        {
-            return Err("recovery ghost does not own these exact reserved arguments".into());
+        // Fixed categories only. Neither launch arguments (which may contain
+        // credentials), digests, run IDs nor native IDs belong in refusals.
+        if self.has_cleanup_barrier() {
+            return Err("recovery claim has a cleanup barrier".into());
+        }
+        if &latest.arguments != arguments {
+            return Err(if latest.arguments.expected_run != arguments.expected_run {
+                "recovery claim expected run mismatch"
+            } else if latest.arguments.launch_digest != arguments.launch_digest {
+                "recovery claim launch digest mismatch"
+            } else {
+                "recovery claim identity or operation mismatch"
+            }
+            .into());
+        }
+        if latest.phase != Phase::Reserved {
+            return Err("recovery claim is no longer reserved".into());
+        }
+        if !matches!(latest.provider, Provider::NotStarted) {
+            return Err("recovery claim provider already started".into());
         }
         Ok(())
     }
@@ -2323,12 +2337,22 @@ mod tests {
         let mut held = Held::load(&mut gate).unwrap();
         let first = start(held.reserve(args.clone(), one.clone(), None).unwrap());
         held.check_claim(&first, &args).unwrap();
-        assert!(
-            held.check_claim(
-                &first,
-                &Arguments::native(native.clone(), None, b"wrong context").unwrap()
-            )
-            .is_err()
+        let wrong = Arguments::native(native.clone(), None, b"wrong context").unwrap();
+        assert_eq!(
+            held.check_claim(&first, &wrong).unwrap_err(),
+            "recovery claim launch digest mismatch"
+        );
+        let mut changed_run = args.clone();
+        changed_run.expected_run = Some("f".repeat(32));
+        assert_eq!(
+            held.check_claim(&first, &changed_run).unwrap_err(),
+            "recovery claim expected run mismatch"
+        );
+        let mut changed_op = args.clone();
+        changed_op.operation = Operation::InitialNew;
+        assert_eq!(
+            held.check_claim(&first, &changed_op).unwrap_err(),
+            "recovery claim identity or operation mismatch"
         );
         let before = fs::read(held.gate.dir.join(NAME)).unwrap();
         assert!(before.len() <= BYTES);
