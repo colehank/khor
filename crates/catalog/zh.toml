@@ -5531,7 +5531,7 @@ chat-needs-login = "这个智能体需要先登录才能开始对话"
 chat-empty = "这里还没有可显示的消息"
 # The agent's own plan (ACP `plan`). 一行标题,底下是条目——不写「计划」两个字
 # 当标签,因为条目本身就长得像计划,一个说明它是什么的标签是在解释实现。
-chat-reasoning-active = "智能体活动"
+chat-reasoning-active = "智能体正在工作"
 chat-tool-read = "读取"
 chat-tool-edit = "修改"
 chat-tool-image-view = "查看图片"
