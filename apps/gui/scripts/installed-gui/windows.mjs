@@ -9,7 +9,7 @@ import {isAbsolute,join,relative,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
-import {checkInstalledControl} from './performance.mjs';
+import {checkNavigation} from './navigation.mjs';
 import {prepareInstalledReading,checkInstalledReadingMatrix} from './reading-matrix.mjs';
 import {checkInstalledReads,navigate} from './read-stability.mjs';
 
@@ -25,14 +25,18 @@ async function isolatedNetwork(env){
     await writeFile(join(dir,'relays.json'),JSON.stringify({relays:[{url:'http://127.0.0.1:9'}],only_mine:true}));
     env.KHOR_NO_MDNS='1';
 }
+function isBundled(url){
+    try{const parsed=new URL(url);return ['http:','https:'].includes(parsed.protocol) && parsed.hostname==='tauri.localhost';}
+    catch{return false;}
+}
 async function appPage(launcher,endpoint){
     const deadline=Date.now()+60_000;
     while(Date.now()<deadline && launcher.exitCode===null) {
         const targets=await fetch(endpoint+'/json/list',{signal:AbortSignal.timeout(1000)})
             .then(r=>r.json()).catch(()=>[]);
-        if(targets.some(t=>t.type==='page' && t.url.startsWith('http://tauri.localhost/'))) {
+        if(targets.some(t=>t.type==='page' && isBundled(t.url))) {
             const browser=await chromium.connectOverCDP(endpoint,{timeout:15_000});
-            const page=browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().startsWith('http://tauri.localhost/'));
+            const page=browser.contexts().flatMap(c=>c.pages()).find(p=>isBundled(p.url()));
             assert(page,'isolated WebView2 page missing');
             page.setDefaultTimeout(25_000);
             return {browser,page};
@@ -135,8 +139,11 @@ async function main(){
             await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out,build});
         }else{
             await page.waitForSelector('[data-landing-strip]');
-            const width=await page.evaluate(()=>window.innerWidth);
-            await checkInstalledControl(page,{out,build:{...build,width},name:'native-wide',selector:'[data-landing-strip]'});
+            await checkNavigation(page,{out,build,async resize(width,height){
+                const control=resolve(import.meta.dirname,'../../../../scripts/resize-installed-window.py');
+                const {stdout}=await exec(python,[control,String(app.pid),application,String(width),String(height)],{timeout:15000});
+                return JSON.parse(stdout);
+            }});
         }
     }finally{
         await web?.close().catch(()=>{});
