@@ -4857,6 +4857,9 @@ yesterday = "昨天"
 # can act on. khor's own refusals still arrive as its own sentences.
 backend-unreachable = "无法连接本机的 khor"
 backend-garbled = "无法解析本机 khor 的答复"
+backend-read-timeout = "本机读取超时，正在自动重试"
+backend-unresponsive = "本机 khor 暂未响应，正在自动重连"
+backend-bridge-failed = "本机 khor 仍在运行，窗口连接中断，正在自动重连"
 session-list-failed = "会话刷新失败：{0}"
 # The pane bar. No page carries a title (docs/UX.md); the pane's name
 # lives in an aria-label, and what shows is the work you can do here.

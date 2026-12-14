@@ -796,6 +796,15 @@ async fn road_share() -> Result<khor_gui_core::RoadShare, String> {
     khor_gui_core::road_share(&Node::root_from_env()).await
 }
 
+/// The native transport is alive, independently of storage and Node admission.
+#[tauri::command]
+fn backend_probe() {}
+
+#[tauri::command]
+fn read_diagnostics() -> Vec<khor_node::read_trace::Record> {
+    khor_node::read_trace::snapshot()
+}
+
 /// A face is on screen, or stopped being (`khor_gui_core::face_here`):
 /// what paces the resident's pump. Async: it is a question to the resident.
 #[tauri::command]
@@ -6143,6 +6152,8 @@ pub fn run() {
             tabs_reorder,
             tabs_save,
             sessions,
+            backend_probe,
+            read_diagnostics,
             session_drafts,
             session_draft_edit,
             widen,

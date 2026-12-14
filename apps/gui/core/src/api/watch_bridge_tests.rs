@@ -31,6 +31,42 @@ impl Drop for Scratch {
     }
 }
 struct Server(Option<tokio::task::JoinHandle<()>>);
+
+#[test]
+fn backend_probe_and_diagnostics_do_not_open_or_lock_a_node() {
+    let scratch = Scratch::new();
+    let gate_dir = scratch.0.join(".khor/trust-mutation");
+    std::fs::create_dir_all(&gate_dir).unwrap();
+    let gate = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(gate_dir.join("gate"))
+        .unwrap();
+    gate.lock().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    assert_eq!(
+        super::answer(&rt, &scratch.0, "backend_probe", &serde_json::json!({})).unwrap(),
+        "null"
+    );
+    let diagnostics =
+        super::answer(&rt, &scratch.0, "read_diagnostics", &serde_json::json!({})).unwrap();
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&diagnostics)
+            .unwrap()
+            .is_array()
+    );
+    assert!(!diagnostics.contains(scratch.0.to_str().unwrap()));
+    assert!(!scratch.0.join(".khor/identity.key").exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.0.join(".khor")).unwrap().count(),
+        1
+    );
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(task) = &self.0 {

@@ -320,12 +320,71 @@ const unwrap = (body: string): string => {
  * whoever debugs it.
  */
 export class BackendUnavailable extends Error {}
+export class BackendTimeout extends Error {}
+export class BackendBusinessError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
+export type BackendReadFailure = {
+  message: string;
+  unavailable: boolean;
+  kind: 'business' | 'permission' | 'timeout' | 'bridge' | 'unresponsive' | 'unreachable';
+};
+
+function named(error: unknown, name: string): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === name;
+}
+
+let backendProbe: Promise<void> | null = null;
+/** No Node construction, storage lock or resident dial. The desktop probe uses
+ * native IPC even when a window's normal reads use the HTTP bridge. */
+export function probeBackend(): Promise<void> {
+  if (backendProbe) return backendProbe;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new DOMException('backend probe timed out', 'TimeoutError'));
+      reject(new BackendTimeout(gui.backend_unresponsive));
+    }, 1000);
+  });
+  backendProbe = Promise.race([call<void>('backend_probe', undefined, controller.signal), expired])
+    .finally(() => { clearTimeout(timer); backendProbe = null; });
+  return backendProbe;
+}
+
+/** A failed data request is not a liveness probe. Cancellation is silent;
+ * HTTP refusals retain their status, and native/transport failures get one
+ * independent, bounded probe before the shell declares the local service down. */
+export async function inspectBackendReadFailure(error: unknown): Promise<BackendReadFailure | null> {
+  if (named(error, 'AbortError')) return null;
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof BackendBusinessError) return {
+    message, unavailable: false,
+    kind: error.status === 401 || error.status === 403 ? 'permission' : 'business',
+  };
+  try {
+    await probeBackend();
+    if (error instanceof BackendUnavailable) return {message: gui.backend_bridge_failed, unavailable: false, kind: 'bridge'};
+    return {message, unavailable: false, kind: error instanceof BackendTimeout ? 'timeout' : 'business'};
+  } catch (probe) {
+    if (probe instanceof BackendBusinessError) return {message: probe.message, unavailable: false, kind: 'permission'};
+    if (probe instanceof BackendTimeout || named(probe, 'TimeoutError')) return {
+      message: gui.backend_unresponsive, unavailable: false, kind: 'unresponsive',
+    };
+    return {message: gui.backend_unreachable, unavailable: true, kind: 'unreachable'};
+  }
+}
 
 async function reach(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (e) {
-    throw new BackendUnavailable(gui.backend_unreachable, { cause: e });
+    const cause = init.signal?.aborted ? init.signal.reason ?? e : e;
+    if (named(cause, 'AbortError')) throw cause;
+    if (named(cause, 'TimeoutError')) throw new BackendTimeout(gui.backend_read_timeout, { cause });
+    throw new BackendUnavailable(gui.backend_unreachable, { cause });
   }
 }
 
@@ -348,7 +407,7 @@ async function post<T>(url: string, headers: Record<string, string>, args?: Reco
     body: JSON.stringify(args ?? {}),
     signal,
   });
-  if (!r.ok) throw new Error(unwrap(await r.text()));
+  if (!r.ok) throw new BackendBusinessError(unwrap(await r.text()), r.status);
   return answer<T>(r);
 }
 
@@ -392,7 +451,7 @@ export const isMenuFace = params.get("face") === "menu";
 // grants. They are absent from both the web server's command table and
 // the Windows command bridge.
 const desktopCommands = new Set([
-  "root_words", "system_unlock",
+  "root_words", "system_unlock", "backend_probe", "read_diagnostics",
   "page_sheet",
   "show_menu", "hide_menu", "size_menu", "menu_rows", "menu_input", "menu_pick", "menu_state",
   "face_note", "bell_haptic", "joy_haptic", "haptic",
@@ -723,7 +782,7 @@ export function codeSeat(machine: string): CodeSeat {
 }
 /** `by` is a `khor_node::list::Arrange` key — the backend arranges and
     groups; this layer passes the choice through and paints the answer. */
-export const fetchSessions = (by: string) => call<SessionRow[]>("sessions", { by });
+export const fetchSessions = (by: string, signal?: AbortSignal) => call<SessionRow[]>("sessions", { by }, signal);
 /** Each row's last 24 hours, keyed by session id (`khor_node::day`).
 
     **Its own call, deliberately not a field on `SessionRow`.** The row

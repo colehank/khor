@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BackendUnavailable, faceHere, fetchDevices, fetchSessions, syncNow, type DeviceRow, type SessionRow } from "@/api";
+import { inspectBackendReadFailure, faceHere, fetchDevices, fetchSessions, syncNow, type BackendReadFailure, type DeviceRow, type SessionRow } from "@/api";
 import { syncSessionDrafts } from "@/hooks/use-session-draft";
 import { HIDDEN_MS } from "@/hooks/use-hidden";
 import { pollQueue } from "@/lib/poll-queue";
@@ -57,9 +57,12 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [rowsRead, setRowsRead] = useState(false);
   const [devicesRead, setDevicesRead] = useState(false);
-  const [sessionReadError, setSessionReadError] = useState<{message: string; unavailable: boolean} | null>(null);
+  const [sessionReadError, setSessionReadError] = useState<BackendReadFailure | null>(null);
   const sessionRequest = useRef(0);
   const sessionApplied = useRef(0);
+  const sessionKnown = useRef(false);
+  const sessionFailures = useRef(0);
+  const lastFailure = useRef<string | null>(null);
   const deviceRequest = useRef(0);
   const deviceApplied = useRef(0);
   const announcer = useRef(onSessions);
@@ -118,6 +121,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     // a lock is for.
     if (locked) return;
     let live = true;
+    const cancellation = new AbortController();
     const owner = lifetime.current;
     // The queue outlives this effect, so successive node:woken events
     // owe only one fresh read after the one already in flight.
@@ -131,7 +135,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       w.__sessionCalls = (w.__sessionCalls ?? 0) + 1;
       // Upstream's draft sync rides the same expression (it must happen before
       // the read answers, or a draft written this instant is not yet visible).
-      return (syncSessionDrafts(), fetchSessions(arrangeBy))
+      return (syncSessionDrafts(), fetchSessions(arrangeBy, cancellation.signal))
         .then((rows) => {
           if (!live || owner !== lifetime.current || request < sessionApplied.current) return;
           sessionApplied.current = request;
@@ -149,6 +153,9 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
           // the error the page recorded said the read had failed when it had
           // not (measured on Windows, 2026-11-16).
           setRows(rows);
+          sessionKnown.current = true;
+          sessionFailures.current = 0;
+          lastFailure.current = null;
           setRowsRead(true);
           setSessionReadError(null);
           try {
@@ -160,28 +167,33 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
             w.__announceError = error instanceof Error ? error.message : String(error);
           }
         })
-        .catch((error) => {
-          // **Said, not swallowed.** A failed read leaves the skeleton up and
-          // sets the stale mark; without the reason the next person sees an
-          // empty list and no way to ask why. The reason goes to the console
-          // *and* onto `document` — the window's own page is the only witness
-          // that saw the app's call, and a devtools evaluation is not
-          // (measured 2026-11-16: an invoke issued from devtools never
-          // settles while the app's own answers arrive).
+        .catch(async (error) => {
           if (!live || owner !== lifetime.current || request < sessionApplied.current) return;
-          const said = error instanceof Error ? error.message : String(error);
-          console.error("khor: session list read failed", error);
+          const failure = await inspectBackendReadFailure(error);
+          if (!failure || !live || owner !== lifetime.current || request < sessionApplied.current) return;
+          sessionApplied.current = request;
+          const key = `${failure.kind}:${failure.message}`;
+          if (lastFailure.current !== key) {
+            console.error("khor: session list read failed", error);
+            lastFailure.current = key;
+          }
           const w = window as unknown as { __sessionReadError?: string };
-          w.__sessionReadError = said;
-          const unavailable = error instanceof BackendUnavailable;
-          setSessionReadError(previous => previous?.message === said && previous.unavailable === unavailable
-            ? previous : {message: said, unavailable});
+          w.__sessionReadError = failure.message;
+          sessionFailures.current++;
+          // Keep an already usable reading through one transient data failure.
+          // The next regular beat still reads; persistent failure is visible,
+          // and independently confirmed service loss/permission changes are immediate.
+          if (sessionKnown.current && sessionFailures.current < 2 &&
+              !failure.unavailable && failure.kind !== 'permission') return;
+          setSessionReadError(previous => previous?.message === failure.message &&
+            previous.kind === failure.kind && previous.unavailable === failure.unavailable ? previous : failure);
         });
     };
     pollSessions(read, true);
     const t = window.setInterval(() => pollSessions(read), hidden ? HIDDEN_MS : POLL_MS);
     return () => {
       live = false;
+      cancellation.abort();
       window.clearInterval(t);
     };
     // Re-subscribed when the arrangement changes: the new order comes
@@ -287,6 +299,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     if (request >= sessionApplied.current) {
       sessionApplied.current = request;
       setRows(sessions);setRowsRead(true);setSessionReadError(null);
+      sessionKnown.current = true; sessionFailures.current = 0; lastFailure.current = null;
       delete (window as Window & { __sessionReadError?: string }).__sessionReadError;
     }
     if (device >= deviceApplied.current) {

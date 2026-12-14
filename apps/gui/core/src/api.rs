@@ -74,6 +74,9 @@ pub fn answer(
             .ok_or_else(|| format!("missing number arg: {name}"))
     };
     match cmd {
+        // Independent liveness/diagnostics: never open a Node or touch storage.
+        "backend_probe" => to_json(&()),
+        "read_diagnostics" => to_json(&khor_node::read_trace::snapshot()),
         "file_transfer" => to_json(&crate::file_transfer::request(
             root,
             args.get("request").ok_or("missing file transfer request")?,

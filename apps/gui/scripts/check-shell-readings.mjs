@@ -28,7 +28,7 @@ if (legacy) {
 }
 source = stripTypeScriptTypes(source.replace(/^import .*;\n/gm, ''));
 const reactNames = 'useState,useRef,useEffect,useLayoutEffect,useMemo,useCallback';
-const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable';
+const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable,inspectBackendReadFailure';
 source = `const {${reactNames}}=globalThis.__shellHooks;const {${apiNames}}=globalThis.__shellApi;const {pollQueue}=globalThis.__shellReal;const HIDDEN_MS=10000;\n` + source;
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 let active;
@@ -52,8 +52,9 @@ function mount(overrides={}){
   const timers=new Map(),sessions=[],devices=[],faces=[],announced=[],syncs=[];
   globalThis.window={setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
   globalThis.setInterval=window.setInterval;globalThis.clearInterval=window.clearInterval;globalThis.setTimeout=window.setTimeout;globalThis.clearTimeout=window.clearTimeout;
-  transport.fetchSessions=order=>{const d=deferred();sessions.push({...d,order});return d.promise;};
+  transport.fetchSessions=(order,signal)=>{const d=deferred();sessions.push({...d,order,signal});return d.promise;};
   transport.fetchDevices=()=>{const d=deferred();devices.push(d);return d.promise;};
+  transport.inspectBackendReadFailure=async error=>error?.name==='AbortError'?null:{message:error instanceof Error?error.message:String(error),unavailable:error instanceof BackendUnavailable,kind:error instanceof BackendUnavailable?'unreachable':'business'};
   transport.faceHere=async value=>{faces.push(value);};transport.syncNow=async()=>{syncs.push(true);};transport.syncSessionDrafts=()=>{};
   const h={slots:[],cursor:0,effects:[],closed:false,lateSets:0,options:{arrangeBy:'recent',hidden:false,woken:0,locked:false,watchDevices:false,onSessions:rows=>announced.push(rows),...overrides},
     render(change={}){Object.assign(h.options,change);h.cursor=0;h.effects=[];active=h;h.value=useShellReadings(h.options);active=null;for(const effect of h.effects)effect();return h.value;},
@@ -136,9 +137,30 @@ try {
   });
   await check('busy retains rows, distinguishes backend failure and clears on success',async own=>{
     const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'kept'}]);f.devices[0].resolve([]);await f.flush();
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError,null,'a single transient read failure must not flash');
     f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError.unavailable,false);assert.equal(f.value.rawRows[0].id,'kept');
     f.beat(2000);await f.flush();f.sessions.at(-1).reject(new BackendUnavailable('disconnected'));await f.flush();assert.equal(f.value.sessionReadError.unavailable,true);
     f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'recovered'}]);await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(window.__sessionReadError,undefined);
+  });
+  await check('cancelled list read is silent and leaving aborts transport',async own=>{
+    const f=mount();own(f);await f.flush();const request=f.sessions[0];
+    request.reject(new DOMException('cancelled','AbortError'));await f.flush();assert.equal(f.value.sessionReadError,null);
+    f.beat(2000);await f.flush();const pending=f.sessions.at(-1);assert.equal(pending.signal.aborted,false);
+    f.render({locked:true});assert.equal(pending.signal.aborted,true);pending.resolve([{id:'late'}]);await f.flush();assert.deepEqual(f.value.rawRows,[]);
+  });
+  await check('persistent failure reports one episode and ordinary polling recovers',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'kept'}]);f.devices[0].resolve([]);await f.flush();const before=reported.length;
+    for(let i=0;i<3;i++){f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();}
+    assert.equal(reported.length,before+1);assert.equal(f.value.rawRows[0].id,'kept');assert.equal(f.value.sessionReadError.unavailable,false);
+    const same=f.value.sessionReadError;f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError,same);
+    f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'fresh'}]);await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(f.value.rawRows[0].id,'fresh');
+  });
+  await check('a delayed liveness probe cannot overwrite a newer refresh',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old'}]);f.devices[0].resolve([]);await f.flush();
+    const probe=deferred();transport.inspectBackendReadFailure=()=>probe.promise;
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(new BackendUnavailable('old failure'));await f.flush();
+    const fresh=f.value.refresh();await f.flush();f.sessions.at(-1).resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await fresh;await f.flush();
+    probe.resolve({message:'old failure',unavailable:true,kind:'unreachable'});await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(window.__sessionReadError,undefined);assert.equal(f.value.rawRows[0].id,'fresh');
   });
   await check('device refresh cannot replace a newer device poll',async own=>{
     const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
