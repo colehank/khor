@@ -1,4 +1,5 @@
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
+import { readHistoryWithRetry } from './history-read-retry';
 import { historySource } from './history-source';
 import { historyPageCache } from './history-page-cache';
 import { EMPTY_HISTORY_WINDOW, receiveHistoryPage, type HistoryDirection, type HistoryWindow } from './history-window';
@@ -10,6 +11,7 @@ export type HistoryReaderState = {
   warming?: 'older' | 'newer';
   pageLatencyMs?: number;
   error: unknown;
+  errorDirection?: HistoryDirection;
   reset: boolean;
 };
 type Source = ReturnType<typeof historySource>;
@@ -83,7 +85,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     const controller = new AbortController();
     pending = controller;
     wakePending = false;
-    state = { ...state, busy: true, loading:direction, error: null };
+    state = { ...state, busy: true, loading:direction, error: null, errorDirection:undefined };
     publish();
     try {
       const cancelPrepared = () => prepared?.controller.abort();
@@ -91,7 +93,12 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       let page: HistoryPage | null;
       try {
         const started = performance.now();
-        page = cached ?? await (prepared?.result ?? source.page(cursor, direction === 'newer', controller.signal));
+        let speculative = prepared?.result;
+        page = cached ?? await readHistoryWithRetry(() => {
+          const request = speculative;
+          speculative = undefined;
+          return request ?? source.page(cursor, direction === 'newer', controller.signal);
+        },controller.signal);
         if (!cached && !prepared && !closed && pending === controller) latency(started);
       } finally { controller.signal.removeEventListener('abort', cancelPrepared); }
       if (closed || pending !== controller || !page)
@@ -110,7 +117,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       let followingPage: HistoryPage | null = null;
       if (context && !page.reset) {
         followingPage = visited.get(pageKey('newer',page.newer))
-          ?? await source.page(page.newer,true,controller.signal);
+          ?? await readHistoryWithRetry(()=>source.page(page.newer,true,controller.signal),controller.signal);
         if (closed || pending !== controller || !followingPage) return;
       }
       const reset=page.reset||!!followingPage?.reset;
@@ -127,7 +134,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if (direction === 'older' && state.window.pages[0] && !reset)
         visited.set(pageKey('newer',page.newer),{...state.window.pages[0],has_more:true});
       state = { ...state, window: positioned && !reset && !followingPage ? { ...nextWindow, latest: false } : nextWindow, loaded: true,
-        reset, error: null };
+        reset, error: null, errorDirection:undefined };
       if (reset) liveWindow = null;
       if (reset) stopWarming(true);
       if (state.window.latest) liveWindow = state.window;
@@ -137,7 +144,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
         return;
       failures += 1;
       failed={direction,before,positioned,beforeCommit,context};
-      state = { ...state, error };
+      state = { ...state, error, errorDirection:direction };
     }
     finally {
       if (!closed && pending === controller) {

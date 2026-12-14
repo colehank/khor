@@ -4,6 +4,7 @@ import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/Image
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
+import {HistoryReadBoundary} from '@/components/history/HistoryReadBoundary';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
 import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
@@ -18,7 +19,6 @@ import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {ReadFreshness} from '@/lib/read-freshness';
 import {useConfirmedSetting} from '@/hooks/use-confirmed-setting';
 import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
-import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
 import { listenNativeDragDrop } from "@/lib/native-events";
 import { awaitChatDraftReceipt, runtimeChatDraftPending, queuedChatDraft, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
@@ -2120,13 +2120,6 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
-      {historyEdgeLoading && <div data-history-edge-loading={historyEdgeLoading}
-        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-[calc(var(--band-h,0rem)+var(--gap-pane)+var(--gap-in))]':'bottom-in'}`}>
-        <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
-          <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
-          {gui.history_loading}
-        </span>
-      </div>}
       {sourceBinding && !narrow && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
@@ -2188,12 +2181,7 @@ export function ChatView({
             title — had no wrap either). `break-word`, not `anywhere`: it
             leaves a table's widths alone, which scrolls in its frame. */}
         <div ref={chatColumn} data-chat-column data-selectable className="mx-auto flex min-h-full w-full max-w-measure flex-col justify-end space-y-1 break-words text-read" aria-busy={history?.busy || undefined}>
-        {history && (history.reset || history.error != null) && <div className="space-y-in py-row" data-history-controls>
-          {history?.reset && <p role="status" className="text-caption text-muted-foreground">{gui.history_changed}</p>}
-          {history?.error != null && <div role="alert" className="text-caption text-destructive">
-            {gui.history_read_failed} <Button size="sm" onClick={() => void historyView.current?.retry()}>{gui.region_retry}</Button>
-          </div>}
-        </div>}
+        {history&&<HistoryReadBoundary side="older" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
         {!still && captureWhy && <div role="alert" data-chat-capture-error className="text-caption text-destructive">
           {captureWhy} <Button size="sm" onClick={() => captureNow.current?.()}>{gui.region_retry}</Button>
         </div>}
@@ -2271,6 +2259,7 @@ export function ChatView({
             </AgentActivityDisclosure>
           </div>;
         }}</VirtualRows>
+        {history&&<HistoryReadBoundary side="newer" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
         {savedDrafts.filter(item=>item.reason!=="queued").map(({draft, reason}) => (
