@@ -136,7 +136,12 @@ async function main(){
                     return secondary;
                 }});
         }else if(suite==='rail'){
-            await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out,build});
+            const matrix=await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out,build});
+            const expected=new Set(['codex','claude','dsh','acp'].flatMap(provider=>
+                ['legacy','preview','write'].map(surface=>provider+'/'+surface)));
+            for(const row of matrix.results)assert(expected.delete(row.provider+'/'+row.surface),
+                'unexpected or duplicate installed reading case');
+            assert(expected.size===0 && matrix.passed,'missing, blocked or failed installed reading case');
         }else{
             await page.waitForSelector('[data-landing-strip]');
             await checkNavigation(page,{out,build,async resize(width,height){
