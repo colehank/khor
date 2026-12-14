@@ -21,3 +21,9 @@ export async function readHistoryWithRetry<T>(read:()=>Promise<T>,signal:AbortSi
     }
   }
 }
+
+/** Authority changes retire the entire reader, unlike a transient missing page. */
+export function historyReadAuthorityChanged(error:unknown):boolean{
+ const value=error as {name?:string;message?:string;status?:number}|null;
+ return value?.name==='BackendReadChanged'||value?.status===401||value?.status===403||!!value?.message?.startsWith('read-generation-changed: ');
+}

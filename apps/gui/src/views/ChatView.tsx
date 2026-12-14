@@ -1,4 +1,5 @@
 import {measureRead} from '@/lib/read-performance';
+import {clearHistoryPageCache} from '@/lib/history-page-cache';
 import {fileTransferring} from '@/lib/composer-files';
 import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
@@ -959,6 +960,14 @@ export function ChatView({
       return;
     }
     let historyCleanup: (() => void) | null = null;
+    let authorityEpisode=false;
+    const authorityChanged=()=>{
+      authorityEpisode=true;clearHistoryPageCache();
+      historyView.current?.invalidate(new Error(gui.history_read_failed));
+      setPaint(BLANK);setHistoryBinding(null);setInteractions([]);setOpen(new Set());
+      setLoaded(false);setGone(true);setOpenWhy(gui.history_read_failed);
+    };
+    window.addEventListener('khor:read-authority-changed',authorityChanged);
     const installHistory = (readBinding: string, before?: string) => {
       historyCleanup?.();
       let disposed = false;
@@ -985,6 +994,7 @@ export function ChatView({
         const wasBusy = previousBusy;
         previousBusy = state.busy;
         setHistory(state); setLoaded(state.loaded);
+        if(state.authorityChanged&&!authorityEpisode){authorityEpisode=true;window.dispatchEvent(new Event('khor:read-authority-changed'));}
         if (previousPages !== state.window.pages) {
           previousPages = state.window.pages;
           setPaint(previous => acceptHistory(previous, historyEntries(state.window), historyReferences(state.window), state.reset));
@@ -1025,9 +1035,9 @@ export function ChatView({
       };
     };
     if (still) {
-      if (!binding) { setGone(true); setOpenWhy(gui.content_no_source); return; }
+      if (!binding) { setGone(true); setOpenWhy(gui.content_no_source); return()=>window.removeEventListener('khor:read-authority-changed',authorityChanged); }
       installHistory(binding);
-      return () => { stopped = true; historyCleanup?.(); };
+      return () => { stopped = true; historyCleanup?.();window.removeEventListener('khor:read-authority-changed',authorityChanged); };
     }
     const attachment = chatAttachment(id);
     attachedChat.current = attachment;
@@ -1351,6 +1361,7 @@ export function ChatView({
       stopped = true;window.clearInterval(freshnessTimer);
       if (timer !== null) window.clearTimeout(timer);
       if (captureTimer !== null) window.clearTimeout(captureTimer);
+      window.removeEventListener('khor:read-authority-changed',authorityChanged);
       if (captureNow.current === capture) captureNow.current = null;
       pollNow.current = () => {};
       if (attachedChat.current === attachment) attachedChat.current = null;

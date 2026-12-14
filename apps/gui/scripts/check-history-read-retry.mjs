@@ -27,6 +27,14 @@ try{
   else {assert.equal(state.error,null);assert.deepEqual(state.window.pages.flatMap(p=>p.entries.map(e=>e.key)),['past','tail']);assert.equal(reads,mode==='prefetch-success'?2:3);}
   await reader.dispose();
  }
+ for(const error of [Object.assign(new Error('changed'),{name:'BackendReadChanged'}),Object.assign(new Error('forbidden'),{status:403}),new Error('read-generation-changed: fresh identity required')]){
+  let state,reads=0,disposed=0;
+  const reader=historyReader({page:async()=>{if(++reads===1)return page(false);throw error},dispose(){disposed++;return Promise.resolve()}},s=>state=s,()=>true,{schedule(){return 1},cancel(){}},true);
+  await reader.start();assert(state.loaded);await reader.newer();
+  assert.equal(state.authorityChanged,true);assert.equal(state.loaded,false);assert.equal(state.window.pages.length,0);
+  reader.resume();await reader.retry();await reader.latest(true);assert.equal(reads,2,'retired source cannot be reused before fresh authority resolution');assert(disposed>0);
+  await reader.dispose();
+ }
  for(const message of ['permission denied','source changed','unreadable history']){
   let reads=0;await assert.rejects(readHistoryWithRetry(async()=>{reads++;throw Error(message)},new AbortController().signal));assert.equal(reads,1);
  }
