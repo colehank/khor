@@ -72,7 +72,9 @@ window.selectHome = (home, mine) => flushSync(() => root.render(
           await route.fulfill({json:{home:peer,usage:null,age_ms:null}});
         } else if (mode==='no-models') {
           const scoped=await (await route.fetch()).json();
-          assert(scoped.usage.days.length>0);
+          assert.equal(scoped.usage.days.length,1);
+          const other={...scoped.usage.days[0],category:'claude'};
+          scoped.usage.days.push(other);
           await route.fulfill({json:{...scoped,usage:{...scoped.usage,models:[]}}});
         } else if (mode==='legacy') {
           await route.fulfill({json:{models:[],days:[],unreadable:0,today:null}});
@@ -97,10 +99,11 @@ window.selectHome = (home, mine) => flushSync(() => root.render(
       await expectModel('source');
       await choose(local); await expectModel('viewer');
       mode='no-models'; await choose(peer);
-      const note=page.locator('[data-usage-mute] p');
-      await note.waitFor();
-      assert.equal(await note.textContent(),await page.evaluate(()=>window.expectedNoModels));
-      assert.equal(await page.locator('[data-usage-chart]').count(),0);
+      await page.locator('[data-usage-chart="day"]').waitFor();
+      assert.equal(await page.locator('[data-usage-daily-only]').textContent(),await page.evaluate(()=>window.expectedNoModels));
+      assert.equal(await page.locator('[data-usage-key-model], [data-usage-zone="stats"]').count(),0);
+      const total=await page.locator('[data-usage-day-total]').evaluateAll(days=>days.reduce((n,x)=>n+Number(x.dataset.usageDayTotal),0));
+      assert.equal(total,4242+13,'include cached input once and only the chosen vendor');
       assert.deepEqual(errors,[]);
       console.log('PASS',engine.name(),'430px Codex local, remote, late answer, missing cache, legacy bridge, retry, days without model breakdown');
     } finally {

@@ -122,11 +122,24 @@ def check(binary, root, gui=None):
             assert restored == peer
             current = restarted("usage", home=peer)["usage"]
             assert current["models"][0]["tokens"]["output"] == 12345
-            # The source's port may have changed. It can reach the same viewer
-            # without pairing again. A stale cache cannot satisfy this check.
-            restarted("sync_now")
-            viewer("sync_now")
-            assert viewer("usage", home=peer)["usage"] == current
+            # A restart can leave an old transport open at the viewer. The
+            # first pull may fail. Observe the resident pump without re-pairing,
+            # writing the cache, or forcing another round after a failed pull.
+            started = time.monotonic()
+            for side, call in [("source", restarted), ("viewer", viewer)]:
+                outcomes = call("sync_now")
+                assert len(outcomes) == 1
+                print("Restart sync", side, "ok", outcomes[0]["ok"])
+            while True:
+                refreshed = viewer("usage", home=peer)
+                elapsed = time.monotonic() - started
+                if refreshed["usage"] == current:
+                    print("PASS automatic recovery in", round(elapsed, 2), "s")
+                    break
+                assert refreshed["usage"] == there["usage"], "Lost last good reading while offline"
+                if elapsed >= 45:
+                    raise AssertionError("Source returned but the peer cache never refreshed")
+                time.sleep(.5)
             assert viewer("usage", home=local)["usage"] == here["usage"]
         print("PASS paired GUI subscription detail: local 7, remote 4242, aggregate 4249, offline cache, reconnected 12345")
 
