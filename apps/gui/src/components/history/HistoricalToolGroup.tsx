@@ -28,7 +28,7 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
  useEffect(()=>{
   const source=historyApi(id,binding);let stopped=false;
   const group=(contiguous?descriptor.summary.span:descriptor.summary.group).position;
-  const actor=historyReader({...source,page:async(cursor:string|null,newer=false,signal?:AbortSignal):Promise<HistoryPage|null>=>{
+  const actor=historyReader({...source,cacheKey:JSON.stringify([source.cacheKey,'activity',descriptor.cursor,group,contiguous,mediaOnly]),page:async(cursor:string|null,newer=false,signal?:AbortSignal):Promise<HistoryPage|null>=>{
    const boundary:ToolPosition|null=cursor?JSON.parse(cursor):null;
    const backwards=!!boundary&&!newer;
    const page=await source.activity(descriptor.cursor,{kind:'tools',group,contiguous,backwards,after:boundary,...(mediaOnly?{media_only:true}:{})},signal);
@@ -36,7 +36,7 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
    const entries:DirectoryEntry[]=page.tools.map(directoryTool=>{const s=directoryTool.summary;return{key:toolPositionKey(s.position),starts_message:true,record:null,tool_deferred:s.detail,directoryTool,frame:{kind:'note',update:{update:{sessionUpdate:'tool_call',toolCallId:s.id,title:s.title,kind:s.kind,status:s.status}}}}});
    const first=entries[0]?.directoryTool.summary.position,last=entries.at(-1)?.directoryTool.summary.position;
    return{entries,references:[],older:backwards?(page.read.more&&first?JSON.stringify(first):null):(boundary&&first?JSON.stringify(first):null),newer:last?JSON.stringify(last):cursor??'null',has_more:backwards||page.read.more,reset:false,encoded_bytes:new TextEncoder().encode(JSON.stringify(entries)).length+256};
-  }},next=>{if(!stopped)setState(previous=>mediaOnly&&previous?.loaded&&!next.loaded?previous:next)},()=>true,{schedule:(run,delay)=>window.setTimeout(run,delay),cancel:timer=>window.clearTimeout(timer)},false);
+  }},next=>{if(!stopped){if(next.authorityChanged)window.dispatchEvent(new Event('khor:read-authority-changed'));setState(previous=>mediaOnly&&previous?.loaded&&!next.loaded&&!next.authorityChanged?previous:next)}},()=>true,{schedule:(run,delay)=>window.setTimeout(run,delay),cancel:timer=>window.clearTimeout(timer)},false);
   reader.current=actor;void actor.start();
   return()=>{stopped=true;if(reader.current===actor)reader.current=null;void actor.dispose()};
  },[epoch]);
