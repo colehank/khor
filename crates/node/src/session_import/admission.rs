@@ -3,6 +3,50 @@ use super::*;
 use crate::session_content::Observation;
 
 impl Node {
+    /// Compatibility entry for the GUI agent picker and CLI --gui --resume.
+    /// A synced "seen" row supplies the user's selection, never write access.
+    /// An existing managed session keeps its ID and ordinary recovery path.
+    pub fn resume_agent_session(&self, agent: &str, session: &str) -> Result<SessionId, String> {
+        self.refuse_unless_hosting()?;
+        let spec = self.agent_or_refuse(agent)?;
+        let seen = self
+            .agent_seen_row(agent, session)?
+            .ok_or_else(|| khor_catalog::msg::resume_unknown_session(session, agent))?;
+        let snapshot = read_snapshot(self.root(), agent, &spec)?
+            .ok_or("Refresh the list on this machine before resuming a session")?;
+        if !snapshot.catalog.sessions.iter().any(|row| {
+            row.id == session
+                && row.archived != Some(true)
+                && stored::same_directory(&row.cwd, Path::new(&seen.cwd))
+        }) {
+            return Err("Session import is unavailable: identity_conflict".into());
+        }
+        if let Some(row) = self
+            .import_catalog_here()?
+            .rows
+            .into_iter()
+            .find(|row| row.agent == agent && row.native_id == session)
+            && row.legacy_readonly == Some(false)
+            && let Some(id) = row.existing_id
+        {
+            return Ok(SessionId(id));
+        }
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(self.apply_import(
+                agent.to_owned(),
+                session.to_owned(),
+                ImportIntent::Import,
+                crate::link::fresh_hex()?,
+            ))?;
+        match result {
+            SessionImportReply::Imported { id, .. } => Ok(SessionId(id)),
+            _ => Err("Unexpected session recovery response".into()),
+        }
+    }
+
     pub(super) async fn apply_import(
         &self,
         agent: String,
@@ -205,5 +249,40 @@ impl Node {
             &serde_json::to_vec(&result).map_err(|error| error.to_string())?,
         )?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_import_legacy_resume_never_uses_a_seen_id_as_write_authority() {
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open_hosting(root.path().to_owned(), "picker", true).unwrap();
+        node.register_agent("other", &["unrelated".into()]).unwrap();
+        let mut loaded = node.agents_loaded().unwrap();
+        loaded
+            .doc
+            .set_seen(
+                "other",
+                &crate::AgentAnswer::Sessions {
+                    home: Some(node.device().0),
+                    rows: vec![crate::AgentSeen {
+                        id: "already-listed".into(),
+                        cwd: root.path().display().to_string(),
+                        updated_at: None,
+                        title: None,
+                    }],
+                },
+            )
+            .unwrap();
+        loaded.store.flush(&loaded.doc).unwrap();
+        drop(loaded);
+        let refusal = node
+            .resume_agent_session("other", "already-listed")
+            .unwrap_err();
+        assert!(refusal.contains("Refresh"), "{refusal}");
+        assert!(Observation::all(root.path()).unwrap().is_empty());
     }
 }

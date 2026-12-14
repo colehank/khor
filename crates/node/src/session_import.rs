@@ -440,8 +440,8 @@ impl Node {
                 cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
                 history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
                 authenticated: snapshot.as_ref().and_then(|s| s.installation.authenticated),
-                create: Some(caps.initialized),
-                release: Some(caps.close),
+                create: snapshot.as_ref().map(|_| caps.initialized),
+                release: snapshot.as_ref().map(|_| caps.close),
                 at_ms: failure
                     .as_ref()
                     .map(|f| f.at_ms)
@@ -615,6 +615,7 @@ impl Node {
         lock.try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
+        let initial_profile = exclusive::profile(self.root(), &spec);
         let discovery::Discovery {
             mut catalog,
             verified_adapter,
@@ -665,6 +666,12 @@ impl Node {
             None
         };
         let installation = exclusive::installation(self.root(), &spec, verified_adapter).await;
+        if self.agent_or_refuse(agent)? != spec
+            || initial_profile.is_some()
+                && initial_profile != exclusive::profile(self.root(), &spec)
+        {
+            return Err("The agent configuration changed during discovery".into());
+        }
         let mut loaded = self.agents_loaded()?;
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;

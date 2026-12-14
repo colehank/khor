@@ -1,118 +1,130 @@
 # Importing agent sessions
 
-The GUI and `khor import` read the catalog on the selected machine. Opening
-the sidebar reads its snapshots and refreshes stale or unqueried detected
-sources. A manual refresh also asks explicitly registered providers. The
-ACP path uses `initialize` and paginated `session/list`. Discovery never
-creates, loads or resumes a conversation. For bundled registry entries,
-catalog discovery and preview use npx in offline, no-install mode. A cold
-cache with a supported local history can still yield read-only rows.
-Authentication and post-initialize list failures stay visible. Explicit
-session creation uses the ordinary launch policy.
+Choose the machine that holds the original conversation. Its Khor installation
+resolves the agent, reads the local profile, and starts any recovery process.
+The import sidebar and `khor import` use the same catalog and admission checks.
+Update the execution machine first. Older machines can return readable history
+without sending the confirmation required for a writable import.
 
-Claude, Codex and DeepSeek Harness also have native history readers. When the
-corresponding CLI or adapter launcher is missing, a recognized local store
-can supply a read-only catalog. If the provider lists sessions but lacks
-read-only replay, a matching built-in launch can use a local transcript.
-A custom command cannot select another provider's reader by name alone.
-
-## Admission
-
-| Source evidence | Import sidebar |
-| --- | --- |
-| Already listed in Khor, including a proven launch alias or owned terminal | Shown as already present, duplicate import disabled |
-| Archived | Omitted |
-| Eligible ended session with explicit original import offered by the source | Import original |
-| Other session with a qualified reader, including a running session | Preview and import read-only |
-| Neither an import offer nor a reader | Listed with selection disabled |
-
-Opening a preview reads the transcript without adding a persistent row.
-Selecting a row also leaves the session list untouched. Confirming a read-only
-import publishes an observation. No automatic fork or takeover takes place.
-A provider can separately offer a fork to an explicit CLI request.
-
-Absence from a process scan is never proof that a session is unhosted. ACP v1
-does not provide a universal host-occupancy query. For the audited Codex and Claude pins, the launch and the agent's
-reported name and version must match. The execution home must witness the
-original writer or process and prove its release before offering adoption.
-See [the lifecycle checks](code-quality/RC43-ACP-ACCEPTANCE.md). Existing
-positive lifecycle evidence and Journal reservations remain authoritative. Consequently, a
-provider may list history yet offer no admissible import action. Optional
-archive/fork support is not inferred from its brand or protocol suffix.
-
-Identity comprises the source machine, registered launch and complete native
-session ID. Titles are display text. Identical proven launch aliases deduplicate;
-different native IDs with the same title remain separate. Provider archive
-filtering and action eligibility are checked again at apply time.
-
-Importing an eligible original publishes an observation row. Its first
-open rechecks the source and uses the existing epoch-fenced recovery path.
-Older observations without the explicit adoption field remain read-only.
-A branch calls the provider's `session/fork` and requires a different native
-ID. No text-only clone or resume of the original substitutes for fork.
-The fork intent is removed from saved startup context: subsequent opens resume
-the new branch rather than forking its parent again.
-
-## Retries and transport
-
-The browser commits a bounded IndexedDB caller token before sending an action.
-The execution machine holds a cross-process action lock and preserves the
-exact request/result under `.khor/import-actions`. A lost result retries the
-same token, including after reload. An uncertain started action is refused
-instead of creating another branch. These receipts are not session authority;
-Journal identity and recovery fences still decide execution ownership.
-
-IPC and authenticated QUIC route to the specified execution home. Incoming
-requests cannot forward themselves to another machine. Mutations never use
-0-RTT. Catalog caches are local metadata, not synced provider histories.
-
-CLI examples:
+## Discover and preview
 
 ```sh
 khor import --machine MacLab
-khor import --machine MacLab --refresh dsh
-khor import --machine MacLab --agent my-agent native-session-id
-khor import --machine MacLab --agent my-agent --fork native-session-id --token unique-retry-token
+khor import --machine MacLab --refresh codex-acp --agent codex-acp --json
+khor import --machine MacLab --preview --agent codex-acp NATIVE_ID
 ```
 
-## Isolated verification
+Refresh updates one agent's local catalog. A plain list reads the snapshots.
+The GUI can refresh detected agents automatically. Use the source details to
+check the registration, adapter version, CLI, local history, authentication
+and negotiated capabilities separately. A missing fact means unknown. A
+desktop installation alone does not confirm access to its account or history.
 
-The `gui` Quality job runs `npm run session-import-environment` from
-`apps/gui` after building the frontend and the debug `bridge` and `khor`
-binaries. The script uses Playwright Chromium by default. Set
-`IMPORT_ENGINE=webkit` to use an installed Playwright WebKit browser.
+Preview opens temporary history without an input box or a saved session.
+The CLI prints the most recent page of public user and agent text. Add
+`--json` for structured output. Khor can cache pages and decompress snapshots
+locally. Discovery and preview never call `session/new`, `session/load` or
+`session/resume`. Generic ACP discovery negotiates `initialize` and paginated
+`session/list`. History requires an advertised read-only method or a qualified
+local transcript. An agent with no list method can still support new chats.
 
-Each profile has an isolated home, executable search path and Khor store.
-On Windows the fixtures install npm command shims outside the initial PATH.
-The browser sends real requests to the Rust bridge. Only vendor inputs are
-synthetic. The test checks the following profiles.
-
-| Profile | Evidence |
+| Catalog state | What you can do |
 | --- | --- |
-| Empty | No detected agents or fabricated sessions |
-| Desktop histories | Claude JSONL, concatenated Codex Zstandard frames and DSH v4 history without a CLI or npm |
-| CLI without npx | Codex executable detected, local history readable without launching the CLI |
-| Adapters | ACP read, native fallback for list-only Codex and a list-only provider with no reader |
-| Custom registration | An executable outside the known inventory registered through `khor agents add` |
-| Faults | Authentication refusal, disconnect, concurrent admission and retry with the same source |
+| Already managed by Khor | Open the existing session. |
+| Archived by its source | Hidden from the default catalog. |
+| Eligible for takeover | Select the original for import. |
+| Saved read-only by an earlier version | Read the saved row. Select it for in-place takeover when eligible. |
+| Readable but busy, unavailable or unverified | Preview. Release any external writer and refresh before trying again. |
+| No safe reader | Check the reason shown. Takeover eligibility is evaluated separately. |
 
-The wire tests round-trip read requests for both ordinary journals and
-read-only caches, including a first read without a generation.
-For each readable source the test opens a preview, checks the message body,
-confirms the batch, restarts the bridge and opens the saved row in a fresh
-browser context. It checks the original bytes, request log and the disabled
-duplicate action. These fixtures do not exercise vendor sign-in, vendor
-desktop binaries, or writable recovery.
+A missing archive flag is common in ACP. Eligibility also depends on a fresh
+catalog, a valid working directory, the execution machine, registered provider,
+profile, full native ID, recovery support and evidence of writer ownership.
+The title and a matching directory alone cannot identify a session.
 
-Verification is in `acp/tests/session_catalog.rs`, Node import policy and
-source-identity tests, `node/tests/session_import_wire.rs`, existing recovery
-fence regressions, and the real App Lab's `session-import` interaction checks.
-The Lab includes unavailable DSH/unknown-owner examples rather than inventing
-optional capabilities for those agents.
+## Take over the original
 
-Permanent regression checks run in the main Quality workflow: `node-native`
-checks ACP catalog/fork, source identity, lifecycle fences and resident IPC/QUIC;
-`mac-updates` checks the actual macOS subprocess identity/cancellation boundary;
-`developer-lab` exercises the real import UI in Chromium and WebKit; `gui`
-retains shared dialog geometry, gestures, focus and observation regressions.
-The feature-branch workflow was retired after these checks moved into Quality.
+```sh
+khor import --machine MacLab --agent codex-acp NATIVE_ID --token YOUR_UNIQUE_RETRY_TOKEN
+khor import --machine MacLab --refresh dsh
+```
+
+Use a unique token per operation, 16–64 ASCII letters, digits, underscores or
+hyphens. Keep that token for any retry after a lost reply. For interactive use
+the CLI generates one when omitted. You can also use a row number from the
+same filtered list. Select an agent when several providers have the same ID.
+
+The execution machine rechecks the source, serializes competing admissions,
+and starts recovery under an execution reservation. It publishes the session
+only after the original ID, history, writable connection and required provider
+lock have been checked. No saved messages are resent as a prompt. If another
+writer wins, the login fails, the directory changes or recovery times out,
+the row stays unimported. A failed upgrade leaves the old read-only record
+in place. A successful upgrade keeps its Khor ID, title and associations.
+
+In the GUI, select multiple eligible sessions to import a batch. Each result
+is independent. Previewing, selecting or failing an import never creates a
+new read-only session. When a provider separately offers a fork, an explicit
+`--fork` requests a branch and requires a different provider ID. Khor never
+falls back to a branch.
+
+### Provider checks
+
+| Provider | Recovery and limits |
+| --- | --- |
+| Codex | The built-in adapter calls the installed CLI's App Server. Recovery loads the original thread, checks the returned ID and requires its writer lock. |
+| Claude Code | Read local project history and start new chats with the installed CLI. Tested CLI and ACP versions allow two writers to resume the same ID, so external takeover is unavailable. |
+| DeepSeek Harness | Khor runs `dsh --profile acp`. When the provider can resume without replay, Khor reads the matching local v4 history first. A missing or incomplete base prevents publication. The standalone desktop application needs separate verification. |
+| Other ACP agents | Listing, read-only history, creation, load, resume, close and fork are separate capabilities. An ACP handshake alone cannot establish exclusive ownership. |
+
+Cold takeover requires a tested provider and lock protocol. The current CLI
+checks cover Codex 0.175.0 and 0.177.4 and DSH 0.2.1-rc.5, 0.2.2-rc.5 and
+0.3.0-rc.2. A matching version alone is insufficient. If ownership cannot
+be established, close the external session and refresh. A process scan that
+finds no owner is insufficient evidence of release.
+
+## Agent registrations and upgrades
+
+Run these commands on the execution machine. The first explicitly replaces
+a registration with a built-in preset. The second registers an independent
+custom executable.
+
+```sh
+khor agents add codex-acp @codex-acp
+khor agents add my-agent -- /absolute/path/to/agent --acp
+```
+
+The built-in IDs are `codex-acp`, `claude-acp` and `dsh`. The first two use
+adapters inside the Khor executable. They need the corresponding vendor CLI
+and its normal account or model configuration. Khor does not fetch an npm
+adapter to start them. DSH uses the locally installed vendor command and
+whatever runtime that installation requires. A missing CLI can still allow
+local history preview.
+
+Built-ins resolve against the release installed on the execution machine.
+Registry registrations retain their recorded command and revision until
+explicitly replaced. Khor preserves custom commands and arguments and masks
+private arguments in the inventory. Older untagged registrations may be
+deliberate pins. They stay unchanged until you choose a replacement. Discovery
+and preview of recognized registry npm adapters use offline, no-install mode.
+Changing a configuration domain can invalidate an old import binding.
+
+## Retry and verification
+
+The browser persists a token before submitting. The source serializes attempts
+and keeps request receipts under `.khor/import-actions`. It reconciles a lost
+reply against the published original and the execution record. A confirmed
+refusal can be retried after the worker has exited. An uncertain attempt
+remains blocked pending reconciliation. Refresh the session list before
+trying again. Do not use a fresh token to bypass an uncertain result.
+
+IPC and authenticated QUIC route each request to the selected home. Incoming
+requests cannot forward themselves to another machine. Mutations never use
+0-RTT. The import catalog cache stays local to the execution machine.
+
+For isolated tests, see `crates/acp/tests/session_catalog.rs`, the Node
+`session_import` tests and `crates/node/tests/session_import_wire.rs`.
+From `apps/gui`, run `npm run session-import-environment` with the frontend
+and debug `bridge` and `khor` binaries built. Browser fixtures exercise the
+Rust boundary with synthetic profiles. They cannot establish vendor sign-in,
+desktop integration, or real-provider writer exclusion.
