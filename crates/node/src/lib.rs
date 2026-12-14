@@ -95,6 +95,7 @@ pub mod proto;
 pub mod quota;
 pub mod reach;
 pub mod reactor;
+pub mod read_service;
 pub mod read_trace;
 pub mod recognition;
 pub(crate) mod remote_cancel;

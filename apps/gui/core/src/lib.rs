@@ -1088,7 +1088,7 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
         let all: Vec<&str> = Arrange::ALL.iter().map(|a| a.key()).collect();
         khor_catalog::msg::not_a_way_to_arrange(by, all.join(khor_catalog::cli::name_separator()))
     })?;
-    let n = open(root)?;
+    let n = khor_node::read_service::open(root)?;
     // ⚠️ **One reading of the device table, three things derived from
     // it.** Until 2026-09-11 this line was three separate reads —
     // `faces_by_id` called `Node::devices`, the name table below called
@@ -1106,7 +1106,8 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
         .filter_map(|d| n.face_of(d).map(|f| (d.id.clone(), f)))
         .collect();
     let machines: BTreeMap<String, String> = devices.into_iter().map(|d| (d.id, d.name)).collect();
-    Ok(n.sessions_arranged_with(mode, &machines)?
+    n.finish(Ok(n
+        .sessions_arranged_with(mode, &machines)?
         .into_iter()
         .map(|a| {
             let (v, group) = (a.view, a.group);
@@ -1189,7 +1190,7 @@ fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
                 group,
             }
         })
-        .collect())
+        .collect()))
 }
 
 /// One hit from the global search (`Node::find`, docs/SHELL.md 第十轮).
@@ -1457,13 +1458,16 @@ pub fn day_strips(
 /// the background sampler's last round. The later table/store/cache reads in
 /// `rows_of_devices` still run on the existing blocking worker.
 pub async fn list_devices(root: &Path) -> Result<Vec<DeviceRow>, String> {
-    let n = open_async(root).await?;
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|error| error.to_string())??;
     // A resident that did not answer in time keeps its last reading
     // (`Node::links`); only with no reading at all is the road left
     // unsaid on every row — never a word for "the question failed".
     let links = n.links().await.unwrap_or_default();
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || rows_of_devices(&root, &n, links))
+    tokio::task::spawn_blocking(move || n.finish(rows_of_devices(&root, &n, links)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3422,7 +3426,8 @@ pub async fn agent_recognition(
 /// Local durable editor snapshots ride the network decision documents.
 pub use khor_node::DraftRevision;
 pub fn session_drafts(root: &Path) -> Result<Vec<DraftRevision>, String> {
-    open(root)?.session_drafts()
+    let reader = khor_node::read_service::open(root)?;
+    reader.finish(reader.session_drafts())
 }
 pub fn edit_session_draft(
     root: &Path,

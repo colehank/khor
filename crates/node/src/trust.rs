@@ -777,6 +777,7 @@ impl Node {
             std::fs::remove_file(&key_path).map_err(|e| msg::cant_write(key_path.display(), e))?;
             let _ = std::fs::remove_file(self.khor_file(UNSHOWN));
         }
+        crate::read_service::invalidate(self.root());
         let every: Vec<String> = doc.rosters().into_iter().map(|(k, _)| k).collect();
         doc.drop_rosters(&every)?;
         self.set_anchor(&theirs.root_key())?;
@@ -1153,6 +1154,7 @@ impl Node {
         if self.holds_root() {
             return Ok(());
         }
+        crate::read_service::invalidate(self.root());
         let every: Vec<String> = doc.rosters().into_iter().map(|(k, _)| k).collect();
         doc.drop_rosters(&every)?;
         let _ = std::fs::remove_file(self.khor_file(ROOT_PUB));

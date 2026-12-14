@@ -398,6 +398,50 @@ pub(crate) fn needs_recovery(root: &Path, local: Id) -> Result<bool, Error> {
     }
     Ok(false)
 }
+
+/// A stable, fully validated settled image is sufficient for a read lease.
+/// This never performs recovery; an in-flight/Ready publication returns None.
+pub(crate) fn settled_reader_stamp(root: &Path, local: Id) -> Result<Option<Id>, Error> {
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{Mutex, OnceLock},
+    };
+    static SETTLED: OnceLock<Mutex<HashMap<(PathBuf, Id), Id>>> = OnceLock::new();
+    let cache = SETTLED.get_or_init(Default::default);
+    let directory = root.join(".khor/doc-transfer-state");
+    let Some(before) = io::reader_stamp(&directory)? else {
+        return Ok(None);
+    };
+    let key = (root.to_path_buf(), local);
+    if cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&before) {
+        return Ok(Some(before));
+    }
+    let io::BootstrapView::Images(images) = io::bootstrap_view(&directory)? else {
+        return Ok(None);
+    };
+    for bytes in images {
+        super::validate_records(&bytes, local)?;
+        let rows: AllRecords = rmp_serde::from_slice(&bytes).map_err(Error::from_std)?;
+        if rows
+            .pairing
+            .settlements
+            .iter()
+            .any(|s| s.ready && !s.finished)
+        {
+            return Ok(None);
+        }
+    }
+    if io::reader_stamp(&directory)? != Some(before) {
+        return Ok(None);
+    }
+    let mut settled = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if settled.len() >= 64 && !settled.contains_key(&key) {
+        settled.clear();
+    }
+    settled.insert(key, before);
+    Ok(Some(before))
+}
 pub(crate) fn root_fence(root: &Path) -> Result<io::RootGate, Error> {
     io::root_gate(root)
 }
@@ -1114,6 +1158,52 @@ mod tests {
         super::super::validate_records(&rmp_serde::to_vec(&records).unwrap(), local).unwrap();
         records
     }
+    #[test]
+    fn reader_generation_rejects_pending_ready_and_corrupt_images_without_recovery() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for (records, reusable) in [
+            (AllRecords::default(), true),
+            (settlement(false, false), true),
+            (settlement(true, false), false),
+            (settlement(true, true), true),
+        ] {
+            let fixture = Fixture::new(&records, &records);
+            let directory = fixture.directory();
+            let current = fs::read(directory.join("registry")).unwrap();
+            let next = fs::read(directory.join("registry.next")).unwrap();
+            assert!(
+                settled_reader_stamp(&fixture.0, [42; 32])
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(fs::read(directory.join("registry.next")).unwrap(), next);
+            fs::remove_file(directory.join("registry.next")).unwrap();
+            assert_eq!(
+                settled_reader_stamp(&fixture.0, [42; 32])
+                    .unwrap()
+                    .is_some(),
+                reusable
+            );
+            assert_eq!(fs::read(directory.join("registry")).unwrap(), current);
+            if reusable {
+                // A new inode retaining the header must not inherit validation
+                // of its old body. The checksum failure remains visible.
+                let mut corrupt = current;
+                *corrupt.last_mut().unwrap() ^= 1;
+                let replacement = directory.join("registry.next");
+                fs::write(&replacement, &corrupt).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o600)).unwrap();
+                }
+                fs::rename(&replacement, directory.join("registry")).unwrap();
+                assert!(settled_reader_stamp(&fixture.0, [42; 32]).is_err());
+                assert_eq!(fs::read(directory.join("registry")).unwrap(), corrupt);
+            }
+        }
+    }
+
     #[test]
     fn bootstrap_checks_ready_in_both_images_without_publishing_ordinary_receipts() {
         let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());

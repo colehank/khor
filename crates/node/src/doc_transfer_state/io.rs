@@ -447,6 +447,100 @@ pub(super) enum BootstrapView {
     Recover,
 }
 
+/// Read-only publication selector. `None` means a writer/recovery is in flight.
+/// This does not authorize bootstrap or recovery and never acquires a lease.
+/// A new selector is only reusable after its complete image has been validated.
+pub(super) fn reader_stamp(root: &Path) -> Result<Option<[u8; 32]>, String> {
+    match fs::symlink_metadata(root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(*blake3::hash(b"absent transfer journal").as_bytes()));
+        }
+        Err(why) => return Err(error(why)),
+        Ok(metadata) => {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("unsafe transfer metadata directory".into());
+            }
+            private(&metadata)?;
+        }
+    }
+    for (count, entry) in fs::read_dir(root).map_err(error)?.enumerate() {
+        let entry = entry.map_err(error)?;
+        if count >= 3
+            || !matches!(
+                entry.file_name().to_str(),
+                Some("gate" | "registry" | "registry.next")
+            )
+        {
+            return Err("unrecognized transfer metadata file; reconciliation required".into());
+        }
+        if entry.file_name().to_str() == Some("registry.next") {
+            return Ok(None);
+        }
+        let metadata = fs::symlink_metadata(entry.path()).map_err(error)?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err("unsafe transfer metadata file".into());
+        }
+        if entry.file_name().to_str() == Some("gate") {
+            private(&metadata)?;
+        } else {
+            private_snapshot(&metadata)?;
+        }
+    }
+    let path = root.join("registry");
+    let mut options = options();
+    options.write(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(*blake3::hash(b"absent transfer journal").as_bytes()));
+        }
+        Err(why) => return Err(error(why)),
+    };
+    let metadata = file.metadata().map_err(error)?;
+    if !metadata.is_file() {
+        return Err("transfer metadata control is not a file".into());
+    }
+    private_snapshot(&metadata)?;
+    let mut header = [0; HEADER];
+    file.take(HEADER as u64)
+        .read_exact(&mut header)
+        .map_err(error)?;
+    let length = u64::from_be_bytes(header[16..24].try_into().unwrap());
+    if &header[..8] != MAGIC
+        || u64::from_be_bytes(header[8..16].try_into().unwrap()) == 0
+        || length > MAX_IMAGE as u64
+        || metadata.len() != HEADER as u64 + length
+    {
+        return Err("invalid transfer metadata publication selector".into());
+    }
+    if root.join("registry.next").try_exists().map_err(error)? {
+        return Ok(None);
+    }
+    let mut stamp = blake3::Hasher::new();
+    stamp.update(&header);
+    // The immutable-publication contract gives the header its meaning. Also
+    // detect replacement/in-place corruption that retained an old header.
+    for time in [metadata.modified(), metadata.created()] {
+        if let Ok(time) = time {
+            if let Ok(age) = time.duration_since(std::time::UNIX_EPOCH) {
+                stamp.update(&age.as_nanos().to_be_bytes());
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        stamp.update(&metadata.dev().to_be_bytes());
+        stamp.update(&metadata.ino().to_be_bytes());
+    }
+    Ok(Some(*stamp.finalize().as_bytes()))
+}
+
 /// Atomic registry reads do not acquire/mutate a transfer owner. Before any
 /// trust bootstrap, a critical intent must be recovered under both leases.
 /// The caller holds the root fence: Ready writers need that same fence, while
