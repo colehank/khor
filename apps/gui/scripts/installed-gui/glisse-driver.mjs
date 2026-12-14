@@ -11,6 +11,7 @@ import {controlState,clickExercise,exerciseSpecialInputs,openApplicationControl,
 import {startCapture} from './sampler.mjs';
 import {sampleGlisseObserverCost} from './glisse-observer-cost.mjs';
 import {glisseStages} from './glisse-stages.mjs';
+import {controlFailure} from './control-result.mjs';
 
 function inside(root,path){const value=relative(root,path);assert(!value.startsWith('..')&&!isAbsolute(value),'fixture asset escaped its output root');return path;}
 const urls=css=>[...css.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/g)].map(match=>match[1]??match[2]??match[3]).filter(value=>!/^(data:|#)/.test(value));
@@ -46,7 +47,7 @@ export async function serveFixtures(root){
   server.closeIdleConnections?.();server.closeAllConnections?.();for(const socket of sockets)socket.destroy();
  });}};
 }
-const errorFacts=error=>({type:['AssertionError','TimeoutError','Error'].includes(error?.name)?error.name:'Other',locations:String(error.stack).split('\n').filter(line=>/installed-gui[/\\]glisse(?:-driver|-comparison|-exercise|-stages|-windows-native|-observer-cost)?\.mjs:\d+:\d+/.test(line)).slice(0,5).map(line=>line.split(/installed-gui[/\\]/).pop().replace(/[^a-z0-9.:-]/gi,''))});
+const errorFacts=error=>({type:['AssertionError','TimeoutError','Error'].includes(error?.name)?error.name:'Other',locations:controlFailure(error,0).locations.map(row=>row.source+':'+row.line+':'+row.column)});
 export async function captureSpecials(page,{out,name,work,step=(_code,work)=>work()}){
  const capture=await step(10,signal=>startCapture(page,{signal}));let facts,error,trace;
  try{await step(16,()=>delay(10_000));facts=await step(17,work);}catch(failure){error=failure;}finally{try{trace=await step(15,()=>capture.stop());}catch(failure){error??=failure;}}
