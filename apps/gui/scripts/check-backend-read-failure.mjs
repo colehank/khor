@@ -56,6 +56,12 @@ await check('read generation change has a stable machine-readable class',async()
   assert.ok(reason instanceof api.BackendReadChanged);assert.equal(reason.name,'BackendReadChanged');
   const failure=await api.inspectBackendReadFailure(reason);assert.equal(failure.kind,'identity');assert.equal(failure.message,'identity changed');assert.equal(probes,0);
 });
+await check('explicit read authority refusal is permission, independent of HTTP envelope status',async()=>{
+  fetcher=async()=>new Response('read-authority-denied: access revoked',{status:400});let probes=0;caller=async()=>{probes++};let reason;
+  try{await api.post('fixture',{})}catch(error){reason=error}
+  assert.ok(reason instanceof api.BackendBusinessError);assert.equal(reason.status,403);assert.equal(reason.message,'access revoked');
+  const failure=await api.inspectBackendReadFailure(reason);assert.equal(failure.kind,'permission');assert.equal(probes,0);
+});
 await check('parallel failed reads share one independent probe',async()=>{
   let release,probes=0;caller=()=>{probes++;return new Promise(resolve=>release=resolve)};
   const first=api.inspectBackendReadFailure(new api.BackendUnavailable('lost'));
