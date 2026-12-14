@@ -6287,3 +6287,37 @@ import-directory-unavailable = "目录不可用"
 import-auth-required = "需登录"
 
 import-identity-conflict = "会话身份冲突"
+
+import-source-capabilities = "来源与能力"
+
+import-source-label = "启动来源"
+
+import-adapter-version = "适配器版本"
+
+import-cli = "CLI"
+
+import-cli-version = "CLI 版本"
+
+import-desktop = "桌面应用"
+
+import-history-store = "本地历史"
+
+import-authenticated = "已认证"
+
+import-capability-create = "新建会话"
+
+import-capability-restore = "恢复原会话"
+
+import-capability-release = "释放会话"
+
+import-source-builtin = "随 Khor 提供"
+
+import-source-registry = "注册表"
+
+import-source-custom = "自定义命令"
+
+import-source-legacy = "旧版登记"
+
+import-fact-yes = "是"
+
+import-fact-no = "否"
