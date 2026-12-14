@@ -1,6 +1,6 @@
 /** Explicitly enabled, bounded measurements. Never accepts content, source
  * identifiers, paths, commands, tokens or error messages. Times are ms. */
-type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'longtask';
+type Stage='frame'|'input.down'|'input.up'|'input.key'|'control.resize'|'control.mount'|'control.unmount'|'lens.position'|'selection.commit'|'navigation.approved'|'lease.begin'|'lease.ready'|'page.transport'|'page.parse'|'page.merge'|'history.project'|'history.reset'|'cache.hit'|'cache.miss'|'cache.evict'|'longtask';
 type Facts={duration?:number;count?:number;bytes?:number;width?:number;height?:number;x?:number;result?:'ready'|'failed'|'cancelled';cached?:boolean};
 type Sample=Facts&{request:number;stage:Stage;at:number};
 const LIMIT=4096;
