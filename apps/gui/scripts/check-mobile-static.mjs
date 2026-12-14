@@ -122,6 +122,7 @@ export function checkMobileSources(gui) {
     // ordered writes are admitted by native_io and complete asynchronously.
     "attachment_begin", "chat_poll", "chat_leave", "term_attach", "term_stream", "term_leave", "term_drop_progress",
     // Answers the build knows, or plain memory.
+    "backend_probe", "read_diagnostics", // empty probe and bounded in-memory trace snapshot
     "console_catalog", // static command descriptors; no node/network work
     "merge_text", "trash_here", "pdf_here", "scanner_here", "traffic_room", "menu_rows",
     "reveal_here", "file_handoff_supported", "file_preview_supported",
