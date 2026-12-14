@@ -1248,7 +1248,12 @@ fn gui_host_main_with_timeouts(
     }) {
         Ok(spawned) => spawned,
         Err(error) => {
-            let why = refusal_words(&khor_acp::Refusal::Wont(error));
+            let refusal = khor_acp::Refusal::Wont(error);
+            let why = if replay_import {
+                crate::session_import::public_refusal(refusal)
+            } else {
+                refusal_words(&refusal)
+            };
             let settled = recovery
                 .as_ref()
                 .map(|owner| live.settle_gui_recovery(owner, Err(()), 1))
@@ -1337,7 +1342,11 @@ fn gui_host_main_with_timeouts(
                 &process_lifecycle,
                 recovery.as_ref(),
                 Some(&initialization),
-                refusal_words(&refusal),
+                if replay_import {
+                    crate::session_import::public_refusal(refusal)
+                } else {
+                    refusal_words(&refusal)
+                },
             );
             let _ = std::fs::write(refusal_path(&ready), &why);
             if retain {
