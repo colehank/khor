@@ -15,3 +15,18 @@ assert.throws(()=>validateReadingMetrics(metrics,{repetitions:1,expectCacheHits:
 assert.throws(()=>validateReadingMetrics(metrics,{repetitions:1,expectEviction:true}),/eviction/);
 assert.deepEqual(anonymousStages({schema:1,role:'irrelevant',stages:[{stage:'dsh_prefix_scan',count:1,total_bytes:4096,source_path:'must not export',related:'must not export'}]}),{schema:1,stages:[{stage:'dsh_prefix_scan',count:1,total_bytes:4096}]});
 console.log('PASS reading metrics: real-input interval selection, idle/wait separation, payload units, frame/cache gates and anonymous backend counters');
+
+// The control must speak HTTP and close keep-alive sockets after a failed trial.
+{
+ const {staticScrollServer}=await import('./installed-gui/scroll-control.mjs');
+ const {once}=await import('node:events');
+ const server=staticScrollServer(640,480);
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ try{
+  const origin='http://127.0.0.1:'+server.address().port;
+  const response=await fetch(origin+'/scroll-control.html',{signal:AbortSignal.timeout(3000)});
+  assert.equal(response.status,200);
+  assert.match(await response.text(),/width:640px;height:480px/);
+  assert.equal((await fetch(origin+'/',{signal:AbortSignal.timeout(3000)})).status,404);
+ }finally{server.close();server.closeAllConnections();}
+}

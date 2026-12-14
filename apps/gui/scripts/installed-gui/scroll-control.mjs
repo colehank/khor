@@ -2,7 +2,7 @@
 // list in that same target. No app CSS, content, input handlers or clocks
 // are edited. The static case runs last, in a separate loopback document.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:net';
+import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
@@ -55,10 +55,20 @@ async function measure(page,selector,session){
   gaps:frames.filter(t=>t>3*baseline.p50).length};
 }
 
+export function staticScrollServer(width,height){
+  assert(Number.isSafeInteger(width)&&width>0&&Number.isSafeInteger(height)&&height>0);
+  const list=Array.from({length:120},(_,i)=>'<p>Local scroll control '+i+'</p>').join('');
+  return createServer((req,res)=>{
+   if(req.url!=='/scroll-control.html'||req.method!=='GET'){res.writeHead(404).end();return;}
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'"});
+   res.end('<!doctype html><style>body{margin:0}main{overflow:auto;width:'+width+'px;height:'+height+'px}p{margin:0;padding:16px;border-bottom:1px solid #aaa}</style><main>'+list+'</main>');
+  });
+}
+
 export async function diagnoseScroll(page,{out,manifest,native}){
  const verifier=await windowsNativeTargetVerifier(page,native);
  const {session}=verifier;
- const server=createServer();
+ let server;
  const report={};
  try{
   await session.send('Performance.enable');
@@ -74,17 +84,16 @@ export async function diagnoseScroll(page,{out,manifest,native}){
   await save();
   const {width,height}=report.application;
   assert(width>0&&height>0);
-  const list=Array.from({length:120},(_,i)=>'<p>Local scroll control '+i+'</p>').join('');
-  server.on('request',(req,res)=>{
-   if(req.url!=='/scroll-control.html'||req.method!=='GET'){res.writeHead(404).end();return;}
-   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'"});
-   res.end('<!doctype html><style>body{margin:0}main{overflow:auto;width:'+width+'px;height:'+height+'px}p{margin:0;padding:16px;border-bottom:1px solid #aaa}</style><main>'+list+'</main>');
-  });
+  server=staticScrollServer(width,height);
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   verifier.allowFixture(origin);
-  await page.goto(origin+'/scroll-control.html');await verifier.verify(page);
-  await page.locator('main').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  const response=await page.goto(origin+'/scroll-control.html',{timeout:10000});
+  assert.equal(response?.status(),200);await verifier.verify(page);
+  await page.locator('main').evaluate((el,width)=>{
+   el.style.width=(width+el.offsetWidth-el.clientWidth)+'px';
+   el.scrollTop=el.scrollHeight;
+  },width);
   report.static=await measure(page,'main',session);
   await verifier.verify(page);await save();
   for(const row of Object.values(report)){
@@ -92,7 +101,7 @@ export async function diagnoseScroll(page,{out,manifest,native}){
    assert(row.wheels>0&&row.scrolls>0&&row.moved===30&&row.returned===30&&row.baseline.n>0&&row.active.n>0);
   }
  }finally{
-  if(server.listening){server.closeAllConnections();server.close();}
+  if(server?.listening){server.close();server.closeAllConnections();}
   await verifier.close();
  }
 }
