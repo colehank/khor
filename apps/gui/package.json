@@ -199,7 +199,7 @@
     "search-layout": "node scripts/check-search-layout.mjs",
     "menu-expansion": "node scripts/check-menu-expansion.mjs",
     "menu-interaction": "node scripts/check-menu-interaction.mjs",
-    "session-import": "node scripts/check-session-import.mjs",
+    "session-import": "node scripts/check-session-import.mjs && node scripts/check-session-import-verdict.mjs",
     "session-import-ui": "node scripts/check-session-import-ui.mjs",
     "session-import-environment": "node scripts/check-session-import-environment.mjs",
     "new-session-sidebar": "node scripts/check-new-session-sidebar.mjs",

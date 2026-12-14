@@ -3689,3 +3689,13 @@ lock-idle-after = "locks after {0} idle minute"
 chat-reasoning-summary = "Reasoning summary"
 
 history-tools-loaded = "Loaded tool calls"
+
+import-legacy-readonly = "Legacy read-only"
+
+import-ready = "Ready to import"
+
+import-directory-unavailable = "Directory unavailable"
+
+import-auth-required = "Sign-in required"
+
+import-identity-conflict = "Session identity conflict"

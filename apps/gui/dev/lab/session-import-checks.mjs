@@ -90,15 +90,14 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   assert.equal(await list.locator('[data-side-group]').first().getAttribute('data-group'),'/preview/project');
   assert((await rows.last().getAttribute('data-import-row')).includes('original-b'),'fully imported directory follows the mixed directory');
   await pendingFirst();await segment('recent').click();await pendingFirst();await segment('workspace').click();
-  await row('external-running').locator('[data-import-select]').click();await header.locator('[data-import-confirm]').click();await page.waitForFunction(()=>window.__importProbe.replies.some(reply=>reply.body.action.kind==='observe'));
-  await page.waitForFunction(()=>document.querySelector('[data-import-row*="external-running"]')?.dataset.importIntent==='open');
+  assert(await row('external-running').locator('[data-import-select]').isDisabled(),'external writers remain preview-only');
+  await row('external-running').locator('[data-side-open]').click();await page.locator('[data-import-preview]').waitFor();await back();
   await segment('recent').click();await pendingFirst();
   const reads=await page.evaluate(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length);
   await header.locator('[data-import-refresh]').click();await page.waitForFunction(n=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length>n,reads);
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  assert.equal(await row('external-running').getAttribute('data-import-intent'),'open','local read-only admission survives a catalog without existing_id');
-  await pendingFirst();await segment('workspace').click();
-  assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='apply'&&call.action.intent==='fork').length,0,'external source imports read-only without a hidden fork');
+  assert.equal(await row('external-running').getAttribute('data-import-intent'),'preview','read capability never becomes a saved observation');
+  assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='observe'||call.action.kind==='apply'&&call.action.intent==='fork').length,0,'import has no silent readonly admission or fork');
+  await segment('workspace').click();
   // This source never advertised read. The production row explains that
   // limitation before a click and deliberately has no preview callback;
   // it is not a failed read that should raise an alert in the seated header.
@@ -144,11 +143,9 @@ export async function checkSessionWatch(browser,{port,report,engine,width,theme}
   await page.locator('html[data-lab-source="fixture"]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
   await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();
-  const list=page.locator('[data-import-sidebar]'),row=list.locator('[data-import-row][data-import-agent="codex-acp"]').first();await row.waitFor();
-  assert.equal(await row.getAttribute('data-import-intent'),'observe');await row.locator('[data-import-select]').click();await page.locator('[data-import-confirm]').click();
-  await row.and(page.locator('[data-import-intent="open"]')).waitFor();
-  await page.locator('[data-import-header]').getByRole('button',{name:'返回',exact:true}).click();await list.waitFor({state:'hidden'});
-  await page.locator('[data-row^="observe/lab-watch-"] [data-row-open]').first().click();
+  const list=page.locator('[data-import-sidebar]'),row=list.locator('[data-import-row*="legacy-readonly"]').first();await row.waitFor();
+  assert.equal(await row.getAttribute('data-import-intent'),'open');assert(await row.locator('[data-import-select]').isDisabled());
+  await row.locator('[data-side-open]').click();
   await page.locator('[data-chat-scroll]:visible').filter({hasText:'正在检查后台任务的执行结果。'}).waitFor();
   if(width<500)assert.equal(await page.locator('[data-session-header]:visible').count(),1,'Readonly GUI uses the ordinary conversation header');
   assert.equal(await page.locator('[data-chat-input]:visible,[data-chat-send]:visible').count(),0);
@@ -159,7 +156,7 @@ export async function checkSessionWatch(browser,{port,report,engine,width,theme}
   assert(measure.text>measure.box*.7,'Readonly text keeps the reading width instead of falling into the attachment grid slot');
   await page.waitForFunction(async()=>{const calls=await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json();return calls.some(call=>call.action.kind==='follow');});
   const calls=await page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
-  assert.equal(calls.filter(call=>call.action.kind==='observe').length,1);assert.equal(calls.filter(call=>call.action.kind==='apply').length,0);
+  assert.equal(calls.filter(call=>call.action.kind==='observe').length,0);assert.equal(calls.filter(call=>call.action.kind==='apply').length,0);
   const tabs=await page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));assert(tabs.active.startsWith('observe/lab-watch-'));
   await page.screenshot({path:path.join(report,name+'.png')});
  }catch(error){errors.push(String(error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}

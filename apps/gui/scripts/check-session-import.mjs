@@ -4,11 +4,14 @@ const bundled=await build({entryPoints:['src/lib/session-import.ts'],bundle:true
 const {importAction,importRows,importWorkspaces,importAgentChoices,discoveredImportAgents}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const row={agent:'codex-acp',native_id:'full/id',title:'Title',cwd:'/a/project',updated_at:null,intent:null,reason:null};
 const agent={agent:'codex-acp',read:true};
-assert.equal(importAction({...row,intent:'import'},agent),'import','a resumable history does not silently become read-only');
-assert.equal(importAction({...row,intent:'fork',execution:'live'},agent),'observe','watch an external writer; never silently fork it');
-assert.equal(importAction({...row,intent:'import',execution:'live'},agent),'observe','positive writer evidence wins over a conflicting old intent');
+assert.equal(importAction({...row,intent:'import',takeover:true},agent),'import','a resumable history does not silently become read-only');
+assert.equal(importAction({...row,intent:'fork',execution:'live'},agent),'preview','watch an external writer; never silently fork it');
+assert.equal(importAction({...row,intent:'import',execution:'live'},agent),'preview','positive writer evidence wins over a conflicting old intent');
 assert.equal(importAction({...row,existing_id:'observe/already'},agent),'open','existing full identity opens without a duplicate admission');
-assert.equal(importAction(row,agent),'observe','unknown owner is read-only');
+assert.equal(importAction(row,agent),'preview','unknown owner is preview-only');
+assert.equal(importAction({...row,intent:'import'},agent),'preview','old hosts without a takeover verdict cannot grant control');
+assert.equal(importAction({...row,existing_id:'observe/legacy',legacy_readonly:true,takeover:true,intent:'import'},agent),'import','eligible legacy observations can upgrade in place');
+assert.equal(importAction({...row,preview:false},agent),'unavailable','row capability overrides a generic agent read offer');
 assert.equal(importAction(row,{...agent,read:false}),'unavailable');
 const rows=[{...row,native_id:'old',updated_at:'2026-11-01T00:00:00Z'},{...row,native_id:'new',cwd:'/b/project',updated_at:'2026-12-01T00:00:00Z'},row];
 assert.deepEqual(importRows(rows,'','').map(r=>r.native_id),['new','old','full/id']);
