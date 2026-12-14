@@ -137,6 +137,7 @@ struct Shim {
     interrupted: AtomicBool,
     /// A fresh, unprompted session may not have a transcript yet.
     history_required: AtomicBool,
+    import_rollout: Mutex<Option<PathBuf>>,
     /// Answers the reader owes to requests the shim sent, by id.
     pending: Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>,
     next_id: AtomicU64,
@@ -332,6 +333,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         turn_id: Mutex::new(None),
         interrupted: AtomicBool::new(false),
         history_required: AtomicBool::new(false),
+        import_rollout: Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         preset: Mutex::new(None),
@@ -495,9 +497,17 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                         // world (cwd) is the rollout's own record, not
                         // the loader's — the resumer may stand anywhere.
                         let home = crate::adaptor::codex_home(&s_load.root);
-                        let cwd = crate::adaptor::codex::Codex::at(home)
-                            .recorded_cwd(&sid)
-                            .unwrap_or_else(|| load.cwd.clone());
+                        let codex = crate::adaptor::codex::Codex::at(home);
+                        let cwd = if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+                            if !codex.import_matches(&sid, &load.cwd) {
+                                return responder.respond_with_internal_error(
+                                    msg::codexagent_bad_answer("thread/resume"),
+                                );
+                            }
+                            load.cwd.clone()
+                        } else {
+                            codex.recorded_cwd(&sid).unwrap_or_else(|| load.cwd.clone())
+                        };
                         *s_load.mcp.lock().unwrap() = load.mcp_servers.clone();
                         match s_load.start_codex_resume(&cwd, &sid).await {
                             Ok((m, _)) => model = m,
@@ -508,7 +518,13 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                 // Replay is answered from the rollout — the same file
                 // discovery reads, so both pasts read alike.
                 let home = crate::adaptor::codex_home(&s_load.root);
-                let said = match crate::adaptor::codex::Codex::at(home).transcript(&sid) {
+                let codex = crate::adaptor::codex::Codex::at(home);
+                let path = s_load.import_rollout.lock().unwrap().clone();
+                let history = match path {
+                    Some(path) => codex.import_transcript(&sid, &load.cwd, &path),
+                    None => codex.transcript(&sid),
+                };
+                let said = match history {
                     Ok(said) => said,
                     Err(_) if !s_load.history_required.load(Ordering::SeqCst) => Vec::new(),
                     Err(error) => return responder.respond_with_internal_error(error),
@@ -703,6 +719,18 @@ impl Shim {
         let resumed = self.request("thread/resume", params).await?;
         if resumed["thread"]["id"].as_str() != Some(sid) {
             return Err(msg::codexagent_bad_answer("thread/resume"));
+        }
+        if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+            let thread = &resumed["thread"];
+            let Some(path) = thread["path"].as_str() else {
+                return Err(msg::codexagent_bad_answer("thread/resume"));
+            };
+            if !thread["cwd"].as_str().is_some_and(|dir| {
+                crate::session_import::same_directory(cwd, std::path::Path::new(dir))
+            }) {
+                return Err(msg::codexagent_bad_answer("thread/resume"));
+            }
+            *self.import_rollout.lock().unwrap() = Some(PathBuf::from(path));
         }
         *self.session.lock().unwrap() = Some(sid.to_owned());
         self.read_config(&resumed).await;

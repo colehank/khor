@@ -83,6 +83,14 @@ checks cover Codex 0.175.0 and 0.177.4 and DSH 0.2.1-rc.5, 0.2.2-rc.5 and
 be established, close the external session and refresh. A process scan that
 finds no owner is insufficient evidence of release.
 
+If DSH reports that authentication is required, configure the model in DSH
+on the execution machine, or make `DEEPSEEK_API_KEY` available to its Khor
+process, then refresh. Khor cannot confirm a credential stored only in a
+project or home `.env` file. It does not read secret files to inspect keys.
+An available credential source does not guarantee that the model service
+will accept it. You can still preview local history or start a new chat
+through the usual agent menu.
+
 ## Agent registrations and upgrades
 
 Run these commands on the execution machine. The first explicitly replaces

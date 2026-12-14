@@ -391,6 +391,90 @@ impl Codex {
         meta.cwd.map(PathBuf::from)
     }
 
+    /// For an import the user selected a particular profile, thread and
+    /// workspace. Check the current header before asking App Server to write.
+    /// App Server itself can unpack cold histories during thread/resume.
+    pub(crate) fn import_matches(&self, uuid: &str, cwd: &Path) -> bool {
+        self.rollout_index(true)
+            .get(uuid)
+            .filter(|row| row.path.symlink_metadata().is_ok_and(|m| m.is_file()))
+            .and_then(|row| read_meta(&row.path))
+            .is_some_and(|meta| {
+                meta.session_id == uuid
+                    && meta.cwd.as_deref().is_some_and(|recorded| {
+                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                    })
+            })
+    }
+
+    /// After acquiring the writer, bind replay to the plain rollout the
+    /// provider returned. Read complete JSONL records from this one handle.
+    /// An unreadable record must not create a partial writable journal.
+    pub(crate) fn import_transcript(
+        &self,
+        uuid: &str,
+        cwd: &Path,
+        reported: &Path,
+    ) -> Result<Vec<super::claude::Utterance>, String> {
+        use std::io::{BufRead, BufReader, Read};
+        const MAX_LINE: u64 = 16 * 1024 * 1024;
+        const MAX_VISIBLE_INPUT: usize = 128 * 1024 * 1024;
+        const CONFLICT: &str = "Codex import does not match the selected thread";
+        const INVALID: &str = "Codex could not replay the complete original history";
+        let path = self.rollout_path(uuid).ok_or(CONFLICT)?;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file())
+            || !reported.is_absolute()
+            || reported.canonicalize().map_err(|_| CONFLICT)?
+                != path.canonicalize().map_err(|_| CONFLICT)?
+        {
+            return Err(CONFLICT.into());
+        }
+        let mut input = BufReader::new(std::fs::File::open(path).map_err(|_| INVALID)?);
+        let mut line = String::new();
+        let mut out = Vec::new();
+        let mut header = false;
+        let mut visible_input = 0;
+        loop {
+            line.clear();
+            let n = input
+                .by_ref()
+                .take(MAX_LINE + 1)
+                .read_line(&mut line)
+                .map_err(|_| INVALID)?;
+            if n == 0 {
+                break;
+            }
+            if n as u64 > MAX_LINE || !line.ends_with('\n') {
+                return Err(INVALID.into());
+            }
+            if !header {
+                let meta = parse_meta(&line).ok_or(INVALID)?;
+                if meta.session_id != uuid
+                    || !meta.cwd.as_deref().is_some_and(|recorded| {
+                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                    })
+                {
+                    return Err(CONFLICT.into());
+                }
+                header = true;
+                continue;
+            }
+            serde_json::from_str::<serde::de::IgnoredAny>(&line).map_err(|_| INVALID)?;
+            let events = utterances_of(&line);
+            if !events.is_empty() {
+                visible_input += n;
+                if visible_input > MAX_VISIBLE_INPUT {
+                    return Err(INVALID.into());
+                }
+                out.extend(events);
+            }
+        }
+        if !header {
+            return Err(INVALID.into());
+        }
+        Ok(out)
+    }
+
     /// The conversation as the rollout tells it, in the shared replay
     /// shapes ([`super::claude::Utterance`] — one mapping, two vendors,
     /// so both pasts read alike). `event_msg` lines carry the words
@@ -1334,6 +1418,39 @@ mod tests {
             Some("019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa")
         );
         assert_eq!(uuid_in_name("session_index.jsonl"), None);
+    }
+
+    #[test]
+    fn session_import_codex_replay_requires_matching_workspace_path_and_whole_records() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let codex = Codex::at(root.path().to_owned());
+        let id = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
+        let path = sessions.join(format!("rollout-2026-08-06T21-49-18-{id}.jsonl"));
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":root.path()}});
+        let user = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"visible"}});
+        let history = format!("{meta}\n{user}\n");
+        std::fs::write(&path, &history).unwrap();
+        assert!(codex.import_matches(id, root.path()));
+        assert!(!codex.import_matches(id, &sessions));
+        assert_eq!(
+            codex
+                .import_transcript(id, root.path(), &path)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(codex.import_transcript(id, &sessions, &path).is_err());
+        assert!(codex.import_transcript(id, root.path(), &sessions).is_err());
+        for changed in [
+            history.replace(id, "other"),
+            format!("{history}broken\n"),
+            format!("{history}{{"),
+        ] {
+            std::fs::write(&path, changed).unwrap();
+            assert!(codex.import_transcript(id, root.path(), &path).is_err());
+        }
     }
 
     #[test]
