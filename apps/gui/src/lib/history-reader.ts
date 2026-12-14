@@ -29,6 +29,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   let paused = false;
   let authorityRetired=false;
   let pending: AbortController | null = null;
+  let quietPending: AbortController | null = null;
   let timer: number | null = null;
   let failures = 0;
   let catchingUp = false;
@@ -59,7 +60,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   };
   const invalidate=(error:unknown)=>{
     if(closed||authorityRetired)return;
-    authorityRetired=true;paused=true;pending?.abort();pending=null;
+    authorityRetired=true;paused=true;pending?.abort();pending=null;quietPending=null;
     stopWarming(true);visited.clear();liveWindow=null;failed=null;catchingUp=false;
     if(timer!==null){clock.cancel(timer);timer=null;}
     state={...state,window:EMPTY_HISTORY_WINDOW,loaded:false,busy:false,loading:undefined,
@@ -73,12 +74,12 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       timer = clock.schedule(() => {
         timer = null;
         if (!pending && !warming && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
-          void load(state.loaded ? 'newer' : 'tail');
+          void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
         else
           schedule();
       }, Math.min(5000, 700 * 2 ** Math.min(failures, 3)));
   };
-  async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean, context = false) {
+  async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean, context = false, automatic = false) {
     if (closed || paused)
       return;
     if (pending && direction !== 'tail')
@@ -97,8 +98,16 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     const controller = new AbortController();
     pending = controller;
     wakePending = false;
-    state = { ...state, busy: true, loading:direction, error: null, errorDirection:undefined };
-    publish();
+    // An unchanged live poll must not rerender the whole reading surface twice.
+    // Explicit paging/retry and recovery still expose their pending state.
+    const quiet = automatic && direction === 'newer' && state.loaded && state.window.latest
+      && !catchingUp && !beforeCommit && !context && !positioned && !state.error && !state.reset;
+    quietPending = quiet ? controller : null;
+    if (!quiet) {
+      state = { ...state, busy: true, loading:direction, error: null, errorDirection:undefined };
+      publish();
+    }
+    const published = state;
     try {
       const cancelPrepared = () => prepared?.controller.abort();
       controller.signal.addEventListener('abort', cancelPrepared, {once:true});
@@ -111,7 +120,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
           speculative = undefined;
           return request ?? source.page(cursor, direction === 'newer', controller.signal);
         },controller.signal);
-        if (!cached && !prepared && !closed && pending === controller) latency(started);
+        if (!cached && !prepared && !closed && pending === controller
+          && (!quiet || page && (page.entries.length || page.references.length || page.reset))) latency(started);
       } finally { controller.signal.removeEventListener('abort', cancelPrepared); }
       if (closed || pending !== controller || !page)
         return;
@@ -148,8 +158,9 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       // edge so reversing back into an evicted page does not fetch it again.
       if (direction === 'older' && state.window.pages[0] && !reset)
         visited.set(pageKey('newer',page.newer),{...state.window.pages[0],has_more:true});
-      state = { ...state, window: positioned && !reset && !followingPage ? { ...nextWindow, latest: false } : nextWindow, loaded: true,
-        reset, error: null, errorDirection:undefined };
+      const window = positioned && !reset && !followingPage ? { ...nextWindow, latest: false } : nextWindow;
+      if (window !== state.window || !state.loaded || reset !== state.reset || state.error !== null || state.errorDirection !== undefined)
+        state = { ...state, window, loaded: true, reset, error: null, errorDirection:undefined };
       if (reset) liveWindow = null;
       if (reset) stopWarming(true);
       if (state.window.latest) liveWindow = state.window;
@@ -166,14 +177,25 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     finally {
       if (!closed && pending === controller) {
         pending = null;
-        state = { ...state, busy: false, loading:undefined };
-        publish();
+        quietPending = null;
+        if (state.busy || state.loading !== undefined) state = { ...state, busy: false, loading:undefined };
+        if (state !== published) publish();
         if (wakePending && state.loaded && !state.error && watch && canFollow(state) && (state.window.latest || catchingUp))
-          void load('newer');
+          void load('newer',undefined,false,undefined,false,true);
         else schedule();
       }
     }
   }
+  const blockedByRead = () => {
+    if (!pending) return false;
+    // A real paging gesture blocked by a quiet poll needs a completion publish
+    // so use-history-prefetch can retry its still-armed demand after that IO.
+    if (quietPending === pending && !state.busy) {
+      state = {...state,busy:true,loading:'newer'};
+      publish();
+    }
+    return true;
+  };
   return {
     invalidate,
     start: (before?: string) => {
@@ -185,8 +207,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     around: (before: string, beforeCommit?: () => boolean) => load('tail', before, true, beforeCommit,true),
     seek: source.seek,
     retry: () => failed ? load(failed.direction,failed.before,failed.positioned,failed.beforeCommit,failed.context) : load('tail'),
-    older: (beforeCommit?: () => boolean) => paused || pending || state.window.older === null ? null : load('older', undefined, false, beforeCommit),
-    newer: (beforeCommit?: () => boolean) => paused || pending || state.window.newer === null ? null : load('newer', undefined, false, beforeCommit),
+    older: (beforeCommit?: () => boolean) => paused || state.window.older === null || blockedByRead() ? null : load('older', undefined, false, beforeCommit),
+    newer: (beforeCommit?: () => boolean) => paused || state.window.newer === null || blockedByRead() ? null : load('newer', undefined, false, beforeCommit),
     prefetch(direction:'older'|'newer') {
       const cursor = direction === 'older' ? state.window.older : state.window.latest ? null : state.window.newer;
       if (closed || paused || pending || !state.loaded || state.error || cursor === null) return;
@@ -223,6 +245,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       pending?.abort();
       stopWarming(true);
       pending = null;
+      quietPending = null;
       failed = null;
       catchingUp = false;
       state = { ...state, window: liveWindow, busy: false, loading:undefined, error: null, reset: false };
@@ -233,13 +256,14 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     wake() {
       wakePending = true;
       if (!pending && state.loaded && watch && canFollow(state) && (state.window.latest || catchingUp))
-        void load('newer');
+        void load('newer',undefined,false,undefined,false,true);
     },
     pause() {
       paused = true;
       pending?.abort();
       stopWarming(true);
       pending = null;
+      quietPending = null;
       state = { ...state, busy: false, loading:undefined };
       publish();
       schedule();
@@ -248,12 +272,13 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if(authorityRetired)return;
       paused = false;
       if (!pending && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
-        void load(state.loaded ? 'newer' : 'tail');
+        void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
     },
     async dispose() {
       closed = true;
       visited.release();
       pending?.abort();
+      quietPending = null;
       stopWarming(true);
       if (timer !== null)
         clock.cancel(timer);
