@@ -29,7 +29,14 @@ import {gui} from '@/gen/catalog';
 import {ago} from '@/words';
 import {imeKey} from '@/lib/ime';
 
-const why=(error:unknown)=>String(error instanceof Error?error.message:error);
+const reasons:Record<string,string>={stale:gui.import_refresh_required,directory_unknown:gui.import_directory_unknown,directory_unavailable:gui.import_directory_unavailable,running_elsewhere:gui.import_external_readonly,restore_unsupported:gui.import_restore_unsupported,owner_unknown:gui.import_owner_unknown,auth_required:gui.import_auth_required,identity_conflict:gui.import_identity_conflict,already_managed:gui.import_existing};
+function why(error:unknown){
+  const message=String(error instanceof Error?error.message:error);
+  const refusal=/^Session import (?:is unavailable|refused): ([a-z_-]+)$/.exec(message);
+  if(!refusal)return message;
+  const reason=refusal[1].replaceAll('-','_');
+  return Object.hasOwn(reasons,reason)?reasons[reason]:gui.import_restore_failed;
+}
 type Source={catalog:ImportCatalog;fleet:AgentFleet|null};
 type Choice={home:string;row:ImportRow};
 
@@ -193,7 +200,6 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
     const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
     const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
     const readable=canPreviewImport(row,sourceAgent),failure=failures[key];
-    const reasons:Record<string,string>={stale:gui.import_refresh_required,directory_unknown:gui.import_directory_unknown,directory_unavailable:gui.import_directory_unavailable,running_elsewhere:gui.import_external_readonly,restore_unsupported:gui.import_restore_unsupported,owner_unknown:gui.import_owner_unknown,auth_required:gui.import_auth_required,identity_conflict:gui.import_identity_conflict,already_managed:gui.import_existing};
     const state=row.legacy_readonly?gui.import_legacy_readonly:action==='import'?gui.import_ready:row.reason&&reasons[row.reason]||row.execution==='live'&&gui.import_external_readonly||row.execution==='offline'&&gui.import_status_offline||gui.import_unknown_readonly;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
