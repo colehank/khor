@@ -20,11 +20,12 @@ export async function memorySnapshot(page,processMemory){
  return{renderer,process,support:{rendererHeap:renderer.heapUsedBytes!==null,process:!!process}};
 }
 export async function startCapture(page){
- const initial=await page.evaluate(()=>window.__khorPerformance.start()),samples=new Map();let failure,pending=null;
- const merge=value=>{assert.equal(value.schema,1);assert.equal(value.units,'ms');assert.equal(value.timeOrigin,initial.timeOrigin,'the native document changed during one capture');for(const sample of value.samples)samples.set(sample.request+':'+sample.stage+':'+sample.at,sample);return value;};
- const collect=()=>pending??=(async()=>{try{return merge(await page.evaluate(()=>window.__khorPerformance.snapshot()));}finally{pending=null;}})();
+ const initial=await page.evaluate(()=>window.__khorPerformance.start()),samples=new Map();let failure,pending=null,cursor,collections=0;
+ const merge=value=>{assert.equal(value.schema,1);assert.equal(value.units,'ms');assert.equal(value.timeOrigin,initial.timeOrigin,'the native document changed during one capture');assert.equal(value.dropped??0,0,'numeric trace ring overflowed between exports');if(Number.isSafeInteger(value.cursor)){if(cursor!==undefined)assert(value.cursor>=cursor&&value.cursor-cursor<=value.samples.length,'numeric trace ring overflowed between exports');cursor=value.cursor;}for(const sample of value.samples)samples.set(sample.request+':'+sample.stage+':'+sample.at,sample);return value;};
+ merge(initial);
+ const collect=()=>pending??=(async()=>{try{collections++;return merge(await page.evaluate(after=>window.__khorPerformance.snapshot(after),cursor));}catch(error){failure??=error;throw error;}finally{pending=null;}})();
  const timer=setInterval(()=>{void collect().catch(error=>{failure??=error;});},1000);
- return{collect,async stop(){clearInterval(timer);await pending?.catch(()=>{});const last=merge(await page.evaluate(()=>window.__khorPerformance.stop()));if(failure)throw failure;return{...last,samples:[...samples.values()].sort((a,b)=>a.at-b.at)};}};
+ return{collect,get collections(){return collections},async stop(){clearInterval(timer);await pending?.catch(()=>{});const last=merge(await page.evaluate(()=>window.__khorPerformance.stop()));if(failure)throw failure;return{...last,samples:[...samples.values()].sort((a,b)=>a.at-b.at)};}};
 }
 export const rendererNow=page=>page.evaluate(()=>performance.now());
 export function anonymousStages(summary){

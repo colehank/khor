@@ -9,6 +9,7 @@ const records=GLISSE_GROUPS.map(make);assert.equal(compareGlisseSurfaces(records
 assert.throws(()=>compareGlisseSurfaces(records.slice(1)),/3/);
 const changed=structuredClone(records);changed[1].context.width=390;assert.throws(()=>compareGlisseSurfaces(changed),/environment/);
 const other=structuredClone(records);other[1].native.targetProof='another-WebView';assert.throws(()=>compareGlisseSurfaces(other),/same installed/);
+const probes=structuredClone(records);probes[1].instrumentation='production';assert.throws(()=>compareGlisseSurfaces(probes),/instrumentation differs/);
 const native=structuredClone(records);native[2].context.implementation='native-navigation';assert.equal(compareGlisseSurfaces(native).passedNumeric,false);assert.equal(compareGlisseSurfaces(native).status,'different-native-navigation-implementation');
 const empty=structuredClone(records);empty[2].metrics.firstFeedbackMs={n:0,p95:null};assert.equal(compareGlisseSurfaces(empty).passedNumeric,false);
 const slow=structuredClone(records);slow[2].metrics.frames.p95=40;assert.equal(compareGlisseSurfaces(slow).passedNumeric,false);

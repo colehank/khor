@@ -100,6 +100,8 @@ await checkInstalledGlisseGroups(page,{
   native:{endpoint:'http://127.0.0.1:'+debugPort,appPid:app.pid,
     application:absoluteInstalledExe,webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER,python:absolutePython},
   resize:resizeActualOwnedWindow,repetitions:30,
+  // 可选开销对照；只读本次自有进程/子树的匿名累计量。
+  observerCost:{seconds:20,resources:readOwnedProcessCounters},
 });
 ```
 
@@ -120,6 +122,14 @@ await checkInstalledGlisseGroups(page,{
 小开销真实单次证明：root可直接 `probeWindowsNativeProcess({endpoint,appPid,application,webviewProfile,python},onDiagnostic)`，或设置KHOR_NATIVE_PROOF_OPTIONS为同一私有JSON、KHOR_NATIVE_PROOF_OUT为绝对glisse-native-proof.json后运行 `node scripts/check-glisse-native-proof.mjs`。它不加载SDK，只存固定诊断；成功也只代表进程归属，完整S5仍需同一CDP target与三组。native.python为现有runner传入的绝对解释器，不能依赖PATH找另一Python。轻量portable `python -B scripts/check-glisse-win32-proof.py`只验父链边界/PID复用/退出与数值拒绝协议，不调用Windows API。
 
 旧PowerShell输入对照脚本只保留诊断历史：noop/environment/stdin三项在49392149633均约3秒、双流零字节超时，未证实ReadToEnd专有故障；它已不参与运行证明或放行。开发机没有启动PowerShell或Win32。
+
+三组具体驱动统一安装同一散列的 observation-only 观察器，输出 instrumentation='common-observer'。先 stop 当前页面原观察器，再通过调试连接执行已核验的观察器；不改 CSP、SDK/React 回调、时钟或后端。旧候选生产时点 hook 保持关闭，因此三组都按真实 DOM 属性变化比较，不能混入 React commit hook 冒充相同测点。compareGlisseSurfaces拒绝三组instrumentation不一致；完整原帧/反馈/特殊交互门均保留。
+
+可选observerCost只在wide-main三组开始前执行一次，在同一已证明的真实target上依次off-before、observe、export、off-after各20秒（seconds允许10–600）。observe打开RAF/DOM观察但不定时导出；export加实际每秒增量导出；off阶段停用观察器。每阶段前后验证原生归属、同一document.timeOrigin，实际performance/UTC计时，没有注入时钟。另存glisse-observer-cost.json，固定字段schema/build/context/native/observerSha256/processCountersMeasured/phases/scope；phases项为mode/startedUtcMs/durationMs/rendererElapsedMs/resourceBefore/resourceAfter/cpuPercentOfCore/collections/events/stages/ringLimit/written/droppedEvents。stages是匿名stage计数，written/droppedEvents明确环保留范围；此对照本身没有S5通过结论。
+
+resources是runner现有自有进程采样回调，只允许guiCpuSeconds/treeCpuSeconds累计CPU秒与rssBytes/treeRssBytes/workingSetBytes/privateBytes非负数值，不能返回PID、路径或任意文字。CPU百分比由实际两端累计量差除真实时长，进程换代/CPU倒退即拒绝；缺resources明确processCountersMeasured=false且资源为空，不伪造零CPU。runner应同时采外部off/on/off资源并另录探针关闭视频，不能将观察器打开后的CPU直接归为产品固有成本。独立调用入口sampleGlisseObserverCost(page,{out,build,verifyNativeTarget,observerScript,observerSha256,seconds,resources})也保留同一原生证明要求。
+
+生产观察环仍为4096，满环O(1)覆盖。snapshot(after)的after只是匿名事件序号，非历史cursor；返回cursor/dropped，新runner每秒只取增量，兼容旧安装的完整快照。导出间环溢出或最终快照丢段直接失败，不能静默缺样。DOM结构观察只在控制器或lens新增/移除时重扫，正文token mutation不重挂所有selection/lens observer；RAF内没有样式计算/布局读取。轻量check-read-performance及check-installed-sampler覆盖边界，非实机开销结论。
 
 `navigation.mjs` 与三组驱动共用真实click/route/特殊手势助手；main常规循环只走实际landing，More菜单不冒充可持久选中的目的地。`checkInstalledControl` 不再在finally用数值assert覆盖原始交互错误。每个 `*-metrics.json` 与 navigation失败row保留 `failure:{stageCode,kindCode,iteration,locations:[{source,line,column}]}`、`numeric:{passed,gates:{baseline,frames,frameP95,frameMax,feedbackCount,feedbackP95},failedCodes}`；捕获阶段另错时保留secondaryFailures，最初Error.stack仍原样抛给调用者。source只准固定installed-gui模块名，无任意路径或DOM文字。stageCode 1准备/2空载/3常规/4连续/5拖离/6守卫/7采样/8数值/9键盘/10返回清理；kindCode 1超时/2断言/3数值/4传输/0其他。failedCodes 1–6依次对应上述六个gate，不改1.5T/3T/2T上限。仅1e-6ms（一纳秒）浮点算术容差，避免同一个46.8ms与3×15.6ms因减法误差被判严格大于；实测42ms反馈、46.8ms帧P95等真实超限仍失败。轻量 `node scripts/check-installed-control-result.mjs` 验真实失败保留、二次采样失败、数值拒绝及脱敏来源位置，不算原生通过。
 
