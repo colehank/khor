@@ -14,5 +14,9 @@ try{
  const overflow=await startCapture(page);await assert.rejects(overflow.collect(),/overflowed/);await assert.rejects(overflow.stop(),/overflowed/);
  window.__khorPerformance={start:()=>value([],{cursor:0}),snapshot:()=>value([],{cursor:0}),stop:()=>value([two],{cursor:5000})};
  const finalOverflow=await startCapture(page);await assert.rejects(finalOverflow.stop(),/overflowed/,'the final full snapshot cannot hide ring loss');
+ const activeTimers=()=>process.getActiveResourcesInfo().filter(type=>type==='Timeout').length;
+ const beforeTimers=activeTimers(),cancel=new AbortController();window.__khorPerformance={start:()=>value([]),snapshot:()=>value([]),stop:()=>value([])};
+ const cancelled=await startCapture(page,{signal:cancel.signal});assert.equal(activeTimers(),beforeTimers+1);cancel.abort();assert.equal(activeTimers(),beforeTimers,'deadline clears the live export interval before awaiting a stuck renderer');await cancelled.stop();
+ let resolveStart;const lateCancel=new AbortController(),latePage={evaluate:()=>new Promise(resolve=>{resolveStart=resolve})},late=startCapture(latePage,{signal:lateCancel.signal});lateCancel.abort();resolveStart(value([]));await assert.rejects(late,error=>error.name==='AbortError');assert.equal(activeTimers(),beforeTimers,'a late renderer start cannot create an orphan interval after timeout');
 }finally{if(saved===undefined)delete globalThis.window;else globalThis.window=saved;}
 console.log('PASS incremental and legacy sampler exports, retained initial facts and explicit trace-overrun refusal (not native acceptance)');

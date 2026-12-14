@@ -88,23 +88,23 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
 /** verifyNativeTarget must inspect the native runner's actual connection, not
  * set a DOM flag. It returns {runtime:'WebView2'|'WKWebView',targetProof:string}.
  * The same proof is required across all three surfaces. */
-export async function sampleGlisseSurface(page,{out,build,name,caseName=name,controlKind,group,selector,repetitions=30,exercise,verifyNativeTarget,manifest,observerScript,uniformObserver=false}){
+export async function sampleGlisseSurface(page,{out,build,name,caseName=name,controlKind,group,selector,repetitions=30,exercise,verifyNativeTarget,manifest,observerScript,uniformObserver=false,step=(_code,work)=>work()}){
  safeName(name);safeName(caseName);assert(['tab-bar','segmented'].includes(controlKind));assert(GLISSE_GROUPS.includes(group));assert(repetitions>=30);assert(exercise&&verifyNativeTarget);assert(build?.sha&&build?.version&&build?.installer);assert.equal(manifest.sdk,'1.0.2');
- const native=await verifyNativeTarget(page);assert(['WebView2','WKWebView'].includes(native.runtime)&&native.targetProof);
+ const native=await step(7,()=>verifyNativeTarget(page));assert(['WebView2','WKWebView'].includes(native.runtime)&&native.targetProof);
  let instrumentation=group==='application'?'production':'surface-bundle';
  if(uniformObserver||!await page.evaluate(()=>!!window.__khorPerformance)){
-  await installGlisseObserver(page,observerScript,manifest.observerSha256);instrumentation=uniformObserver?'common-observer':'observer-only';
+  await step(8,()=>installGlisseObserver(page,observerScript,manifest.observerSha256));instrumentation=uniformObserver?'common-observer':'observer-only';
  }
- const control=page.locator(selector).filter({visible:true}).first(),implementation=await control.evaluate(glisseControlImplementation);
- const context={...await control.evaluate(control=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,controlWidth:control.getBoundingClientRect().width,controlHeight:control.getBoundingClientRect().height,
-  group:window.__khorGlisseSurface?.group??'application',sdk:window.__khorGlisseSurface?.sdk??null,refraction:document.documentElement.dataset.glisseRefraction??'default'})),implementation};
+ const control=page.locator(selector).filter({visible:true}).first(),implementation=await step(9,()=>control.evaluate(glisseControlImplementation));
+ const context={...await step(9,()=>control.evaluate(control=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,controlWidth:control.getBoundingClientRect().width,controlHeight:control.getBoundingClientRect().height,
+  group:window.__khorGlisseSurface?.group??'application',sdk:window.__khorGlisseSurface?.sdk??null,refraction:document.documentElement.dataset.glisseRefraction??'default'}))),implementation};
  assert.equal(context.group,group);if(group!=='application')assert.equal(context.sdk,'1.0.2');
- const capture=await startCapture(page);let trace,error;await delay(10_000);const baselineEnd=await rendererNow(page),actions=[];
- try{for(let iteration=0;iteration<repetitions;iteration++){const began=await rendererNow(page);await exercise(page,{iteration,selector});await delay(1200);actions.push({iteration,phase:iteration===0?'first-interaction':'repeat',began,ended:await rendererNow(page)});await capture.collect();}}
- catch(failure){error=failure;}finally{trace=await capture.stop();}
- assert.deepEqual(await verifyNativeTarget(page),native,'the comparison escaped its native WebView target');
- const metrics=summarizeInstalledControl(trace),record={schema:1,group,name,caseName,controlKind,instrumentation,build,native,context,manifest,baselineEnd,actions,inputActions:installedControlActions(trace),metrics,scope:'actual native renderer callbacks/SDK writes; compositor video is separate',status:error?'failed':'measured'};
- await mkdir(out,{recursive:true});await writeFile(join(out,name+'-trace.json'),JSON.stringify({build,baselineEnd,...trace},null,2));await writeFile(join(out,name+'-surface.json'),JSON.stringify(record,null,2));
+ const capture=await step(10,signal=>startCapture(page,{signal}));let trace,error,baselineEnd;const actions=[];
+ try{await step(11,async()=>{await delay(10_000);baselineEnd=await rendererNow(page)});for(let iteration=0;iteration<repetitions;iteration++){const began=await step(12,()=>rendererNow(page),iteration);await step(12,()=>exercise(page,{iteration,selector}),iteration);await step(13,async()=>{await delay(1200);actions.push({iteration,phase:iteration===0?'first-interaction':'repeat',began,ended:await rendererNow(page)})},iteration);await step(14,()=>capture.collect(),iteration);}}
+ catch(failure){error=failure;}finally{try{trace=await step(15,()=>capture.stop());}catch(failure){error??=failure;}}
+ try{assert.deepEqual(await step(7,()=>verifyNativeTarget(page)),native,'the comparison escaped its native WebView target');}catch(failure){error??=failure;}
+ const metrics=trace?summarizeInstalledControl(trace):null,record={schema:1,group,name,caseName,controlKind,instrumentation,build,native,context,manifest,baselineEnd,actions,inputActions:trace?installedControlActions(trace):null,metrics,scope:'actual native renderer callbacks/SDK writes; compositor video is separate',status:error?'failed':'measured'};
+ try{await mkdir(out,{recursive:true});await writeFile(join(out,name+'-trace.json'),JSON.stringify(trace?{build,baselineEnd,...trace}:null,null,2));await writeFile(join(out,name+'-surface.json'),JSON.stringify(record,null,2));}catch(failure){error??=failure;}
  if(error)throw error;assert(metrics.frames.n>0&&metrics.firstFeedbackMs.n>=repetitions,'missing actual input/feedback/frame samples');return record;
 }
 
