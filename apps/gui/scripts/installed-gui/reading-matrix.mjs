@@ -32,10 +32,22 @@ function prefix(source,workspace){
  if(provider==='claude')return[{type:'user',sessionId:id,cwd:workspace,uuid:id+'-header',message:{role:'user',content:title}},{type:'ai-title',aiTitle:title}];
  return[];
 }
+// Keep a real tool directory on every synthetic turn. The larger output
+// exercises deferred reads without inflating the visible answer.
+function toolRecords(index){
+ return Array.from({length:6},(_,ordinal)=>{
+  const call_id='reading-'+index+'-'+ordinal;
+  return [
+   {type:'response_item',payload:{type:'function_call',name:'shell_command',call_id,arguments:JSON.stringify({command:'echo '+call_id})}},
+   {type:'response_item',payload:{type:'function_call_output',call_id,output:ordinal===0?'x'.repeat(128*1024):call_id}}
+  ];
+ }).flat();
+}
 function turn(source,workspace,index,size,mark){
- const question=mark??('RC44 '+source.provider+' '+source.role+' prompt '+index+' REVISION_A');
- const answer=mark?'RC44 answer '+mark:('RC44 synthetic paragraph. ').repeat(Math.ceil(size/26)).slice(0,size);
- if(source.provider==='codex')return[{type:'event_msg',payload:{type:'user_message',message:question}},{type:'event_msg',payload:{type:'agent_message',message:answer,phase:'final_answer'}}];
+ const question=mark??('RC44 '+source.provider+' '+(source.shape??source.role)+' prompt '+index+' REVISION_A');
+ const phrase=source.shape?'RC44 '+source.shape+' paragraph '+index+'. ':'RC44 synthetic paragraph. ';
+ const answer=mark?'RC44 answer '+mark:phrase.repeat(Math.ceil(size/phrase.length)).slice(0,size);
+ if(source.provider==='codex')return[{type:'event_msg',payload:{type:'user_message',message:question}},...(source.shape==='tools'?toolRecords(index):[]),{type:'event_msg',payload:{type:'agent_message',message:answer,phase:'final_answer'}}];
  if(source.provider==='claude')return[{type:'user',sessionId:source.id,cwd:workspace,uuid:source.id+'-u-'+index,message:{role:'user',content:question}},{type:'assistant',uuid:source.id+'-a-'+index,message:{id:source.id+'-'+index,role:'assistant',content:[{type:'text',text:answer}]}}];
  if(source.provider==='dsh')return[{type:'user/message',seq:index*2,data:{content:[{type:'text',text:question}],source:{kind:'user'}}},{type:'assistant/message',seq:index*2+1,data:{message:{content:[{type:'text',text:answer}]}}}];
  return[{sessionUpdate:'user_message_chunk',messageId:source.id+'-u-'+index,content:{type:'text',text:question}},{sessionUpdate:'agent_message_chunk',messageId:source.id+'-a-'+index,content:{type:'text',text:answer}}];
@@ -57,7 +69,7 @@ async function oldObserve({legacyBridge,legacyCli,env,sources}){
 
 /** Keep one machine name across legacy/current calls for this isolated store.
  * A second fixture host gets a distinct name and separate isolation root. */
-export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBridge,node=process.execPath,python,out,turns=256,turnBytes=72*1024}){
+export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBridge,node=process.execPath,python,out,turns=256,turnBytes=72*1024,performance=false}){
  assert.equal(!!legacyCli,!!legacyBridge,'legacy CLI and bridge must be provided together');
  for(const value of [isolation?.root,isolation?.home,isolation?.store,isolation?.workspace,cli,node,...(legacyCli?[legacyCli,legacyBridge]:[])])assert(isAbsolute(value),'pass absolute isolation and CLI paths');
  const requestedRoot=isolation.root,root=await realpath(requestedRoot);
@@ -85,18 +97,26 @@ export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBri
  // desktop reader instead of starting a package runner which could download.
  await mkdir(join(home,'.codex/thread-writer-locks'),{recursive:true});await writeFile(join(home,'.codex/thread-writer-locks/.coordination.lock'),'');
  const sources=[];
- for(const provider of ['codex','claude','dsh','acp'])for(const role of ['legacy','preview','write']){
+ const plans=performance?[
+  {shape:'short',turns:16,turnBytes:384},
+  {shape:'long',turns:256,turnBytes:72*1024},
+  {shape:'tools',turns:24,turnBytes:768},
+ ].map(plan=>({...plan,provider:'codex',role:'legacy'})):
+  ['codex','claude','dsh','acp'].flatMap(provider=>['legacy','preview','write'].map(role=>({provider,role,turns,turnBytes})));
+ for(const {provider,role,turns,turnBytes,shape} of plans){
   let id=randomUUID();if(provider==='codex')id=id.slice(0,14)+'7'+id.slice(15);if(provider==='dsh')id='session-'+id;
-  const source={provider,role,id,agent:provider==='codex'?'codex-acp':provider==='claude'?'claude-acp':provider==='dsh'?'dsh':AGENT,title:'RC44 '+provider+' '+role,generation:1,turns,turnBytes};
+  const source={provider,role,id,agent:provider==='codex'?'codex-acp':provider==='claude'?'claude-acp':provider==='dsh'?'dsh':AGENT,title:'RC44 '+provider+' '+(shape??role),generation:1,turns,turnBytes,shape};
   source.file=provider==='codex'?join(home,'.codex/sessions/2026/12/15/rollout-2026-12-15T00-00-00-'+id+'.jsonl'):provider==='claude'?join(home,'.claude/projects/rc44',id+'.jsonl'):provider==='dsh'?join(home,'.dsh/sessions/rc44',id,'session.v4.jsonl.zstd'):join(root,'vendor-acp',id+'.jsonl');
   await mkdir(dirname(source.file),{recursive:true});let decodedBytes=0;await writeFile(source.file,encoded(provider,prefix(source,isolation.workspace)));
   for(let i=0;i<turns;i++){const records=turn(source,isolation.workspace,i,turnBytes);decodedBytes+=json(records).length;await appendFile(source.file,encoded(provider,records));}
   source.decodedBytes=decodedBytes;sources.push(source);
  }
  const index=join(root,'vendor-acp/index.json'),script=join(bin,'independent-reader.mjs');
- await writeFile(index,JSON.stringify(sources.filter(source=>source.provider==='acp').map(source=>({...source,cwd:isolation.workspace}))));
- await writeFile(script,await readFile(new URL('./acp-reader.mjs',import.meta.url),'utf8'));
- const register=legacyCli??cli;await execute(register,['agents','add',AGENT,'--',node,script,index],{env:{...env,KHOR_INSTALL_SOURCE:register},timeout:30_000});
+ if(!performance){
+  await writeFile(index,JSON.stringify(sources.filter(source=>source.provider==='acp').map(source=>({...source,cwd:isolation.workspace}))));
+  await writeFile(script,await readFile(new URL('./acp-reader.mjs',import.meta.url),'utf8'));
+  const register=legacyCli??cli;await execute(register,['agents','add',AGENT,'--',node,script,index],{env:{...env,KHOR_INSTALL_SOURCE:register},timeout:30_000});
+ }
  const homeId=legacyBridge&&legacyCli?await oldObserve({legacyBridge,legacyCli,env,sources}):null;
  const manifest={schema:1,isolation,homeId,sources,index,turns,turnBytes,longHistory:sources.every(source=>source.decodedBytes>16*1024*1024),legacyPrepared:!!legacyBridge&&!!legacyCli,transport:'installed-native',compression:'DSH standard zstd raw blocks'};
  await mkdir(out,{recursive:true});await writeFile(join(out,'reading-fixtures.json'),JSON.stringify(manifest,null,2));
@@ -125,7 +145,7 @@ async function importUi(page){
  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();await list.waitFor();
  await page.locator('[data-import-refresh]:visible:enabled').waitFor();
 }
-async function openRow(page,source,formal){
+export async function openRow(page,source,formal){
  if(formal){
   const back=page.locator('[data-import-header]:visible').getByRole('button',{name:/^返回$|^Back$/});if(await back.count())await back.click();
   await showSessions(page);

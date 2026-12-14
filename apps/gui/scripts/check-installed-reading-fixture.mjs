@@ -38,6 +38,19 @@ try{
   await assert.rejects(prepareInstalledReading({...options,legacyCli:'relative'}),/together/);
   console.log('PASS absolute/pair contract; protocol/preparation check runs with native executable on Windows');
  }else{
+  const samples=join(root,'reading');await mkdir(samples);
+  const {manifest:loaded}=await prepareInstalledReading({...options,performance:true,
+   isolation:{root:samples,home:join(samples,'home'),store:join(samples,'store'),workspace:join(samples,'workspace')}});
+  assert.deepEqual(loaded.sources.map(item=>item.shape),['short','long','tools']);
+  assert.equal(new Set(loaded.sources.map(item=>item.id)).size,3);
+  assert(loaded.sources.every(item=>item.role==='legacy'&&item.provider==='codex'));
+  const [short,long,tools]=loaded.sources;
+  assert(short.decodedBytes<32*1024&&long.decodedBytes>16*1024*1024);
+  const events=(await readFile(tools.file,'utf8')).trim().split('\n').map(line=>JSON.parse(line).payload);
+  const calls=events.filter(event=>event.type==='function_call').map(event=>event.call_id);
+  assert.equal(new Set(calls).size,6*tools.turns);
+  assert.deepEqual(calls,events.filter(event=>event.type==='function_call_output').map(event=>event.call_id));
+  assert(events.at(-1).message.includes('RC44 tools paragraph 23.'));
   const {manifest,env}=await prepareInstalledReading(options);
   assert.equal(manifest.sources.length,12);assert.equal(manifest.longHistory,false);assert.equal(manifest.legacyPrepared,false);
   assert.equal(env.KHOR_HOME,await realpath(options.isolation.store));assert.equal(env.KHOR_NAME,'rc44-reading-isolated');assert(!('OPENAI_API_KEY' in env));
