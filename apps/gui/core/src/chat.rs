@@ -2423,7 +2423,7 @@ mod put_tests {
         std::fs::write(source.join("nested/child.txt"), "nested bytes").unwrap();
         let paths = [source.display().to_string()];
         let landed = put_paths_on(&root, None, &paths, "").unwrap();
-        let folder = root.join("khor-drop/project");
+        let folder = root.join("khor-drop").join("project");
         assert_eq!(landed, vec![folder.display().to_string()]);
         assert_eq!(
             std::fs::read_to_string(folder.join("root.txt")).unwrap(),
@@ -2459,7 +2459,12 @@ mod put_tests {
         let first = put_paths_on(&root, None, &paths, "").unwrap();
         assert_eq!(
             first,
-            vec![root.join("khor-drop/shared.txt").display().to_string()]
+            vec![
+                root.join("khor-drop")
+                    .join("shared.txt")
+                    .display()
+                    .to_string()
+            ]
         );
         assert_eq!(put_paths_on(&root, None, &paths, "").unwrap(), first);
         let destination = root.join("chosen");

@@ -2687,7 +2687,7 @@ mod stage_tests {
             .join("c.png")
             .display()
             .to_string();
-        assert_eq!(text, at);
+        assert_eq!(text, shell_quote(&at));
         // Where it landed, for the face's trees (UX-43 §1).
         assert_eq!(landed, vec![at]);
     }
