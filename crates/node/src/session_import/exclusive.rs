@@ -132,6 +132,8 @@ pub(super) async fn installation(root: &Path, spec: &AgentSpec, verified: bool) 
 /// Report only positive installation evidence from known bundle layouts.
 fn desktop(root: &Path, provider: &str) -> Option<bool> {
     let name = match provider {
+        #[cfg(any(windows, target_os = "macos"))]
+        "dsh" => return super::dsh_desktop::installed(root),
         "codex" => "Codex",
         "claude" => "Claude",
         _ => return None,

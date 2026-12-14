@@ -124,6 +124,8 @@ notify = "8.2"
 # behind it, so each platform brings its own and no other platform pays
 # for it (crates/node/src/vitals/gpu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
+# DeepSeek Harness bundle metadata. MIT. Already locked for Tauri.
+plist = { version = "=1.10.0", default-features = false }
 io-kit-sys.workspace = true
 core-foundation.workspace = true
 security-framework.workspace = true
@@ -168,4 +170,6 @@ name = "delegation_wire"
 harness = false
 
 [target.'cfg(windows)'.dependencies]
+# Read-only NSIS installation facts. MIT. Already locked for Tauri.
+winreg = "=0.55.0"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
