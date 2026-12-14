@@ -50,17 +50,21 @@ pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
 }
 
 pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
-    let mut unique = std::collections::HashMap::new();
-    for row in local.sessions {
-        unique
-            .entry(row.id.clone())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(row));
-    }
-    for row in &mut catalog.sessions {
-        if let Some(Some(original)) = unique.get(&row.id)
-            && same_directory(&original.cwd, &row.cwd)
-        {
+    let unique: std::collections::HashMap<_, _> = local
+        .sessions
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    catalog.sessions.retain_mut(|row| {
+        if local.conflicts.contains(&row.id) {
+            catalog.conflicts.insert(row.id.clone());
+            return false;
+        }
+        if let Some(original) = unique.get(&row.id) {
+            if !same_directory(&original.cwd, &row.cwd) {
+                catalog.conflicts.insert(row.id.clone());
+                return false;
+            }
             if row
                 .title
                 .as_deref()
@@ -72,7 +76,8 @@ pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
                 row.updated_at.clone_from(&original.updated_at);
             }
         }
-    }
+        true
+    });
 }
 
 /// Keep a provider's name unchanged. A fallback is display text only:
@@ -92,8 +97,18 @@ pub(super) fn display_title(title: Option<String>, updated_at: Option<&str>) -> 
     }
 }
 
-fn readonly(sessions: Vec<CatalogSession>) -> SessionCatalog {
+fn readonly(mut sessions: Vec<CatalogSession>) -> SessionCatalog {
+    // Each native row is a separate history file. Even identical directories
+    // do not say which copy to read, so withhold both from resolution.
+    let mut seen = std::collections::HashSet::new();
+    let conflicts: std::collections::BTreeSet<_> = sessions
+        .iter()
+        .filter(|row| !seen.insert(row.id.clone()))
+        .map(|row| row.id.clone())
+        .collect();
+    sessions.retain(|row| !conflicts.contains(&row.id));
     SessionCatalog {
+        conflicts,
         capabilities: CatalogCapabilities {
             list: true,
             ..Default::default()
@@ -155,10 +170,9 @@ mod tests {
             .iter()
             .map(|s| s.title.as_deref())
             .collect();
-        assert_eq!(
-            titles,
-            [Some("Local title"), None, None, Some("Renamed"), None]
-        );
+        assert_eq!(titles, [Some("Local title"), Some("Renamed"), None]);
+        assert!(catalog.conflicts.contains("conflict"));
+        assert!(catalog.conflicts.contains("moved"));
     }
 
     #[test]
@@ -357,6 +371,7 @@ mod tests {
                 &dsh_spec,
                 Ok(CatalogProbe::Available {
                     catalog: SessionCatalog {
+                        conflicts: Default::default(),
                         capabilities: CatalogCapabilities {
                             list: true,
                             ..Default::default()

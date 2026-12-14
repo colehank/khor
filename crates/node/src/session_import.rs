@@ -290,7 +290,7 @@ impl Node {
             .catalog
             .sessions
             .into_iter()
-            .find(|row| row.id == native)
+            .find(|row| row.id == native && row.archived != Some(true))
             .ok_or_else(|| "The source session is no longer in this catalog".to_owned())?;
         Ok((spec, row, snapshot.catalog.capabilities.read))
     }
@@ -483,6 +483,23 @@ impl Node {
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             let exclusive_provider = exclusive::provider(&snapshot);
+            for native_id in snapshot.catalog.conflicts {
+                out.rows.push(ImportRow {
+                    agent: agent.clone(),
+                    native_id,
+                    title: stored::display_title(None, None),
+                    cwd: String::new(),
+                    updated_at: None,
+                    intent: None,
+                    reason: Some("identity_conflict".into()),
+                    execution: Some(RecoveryExecution::Unknown),
+                    existing_id: None,
+                    preview: Some(false),
+                    legacy_readonly: Some(false),
+                    takeover: Some(false),
+                    preview_on_demand: None,
+                });
+            }
             for row in snapshot.catalog.sessions {
                 if row.archived == Some(true) {
                     continue;
@@ -910,6 +927,7 @@ mod tests {
                 spec: spec.clone(),
                 at_ms,
                 catalog: khor_acp::SessionCatalog {
+                    conflicts: Default::default(),
                     capabilities: khor_acp::CatalogCapabilities {
                         list: true,
                         fork: true,
@@ -1003,6 +1021,7 @@ mod tests {
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: khor_acp::CatalogCapabilities {
                     list: true,
                     ..Default::default()
@@ -1243,6 +1262,7 @@ mod tests {
             spec: spec.clone(),
             at_ms: 1,
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: Default::default(),
                 sessions: Vec::new(),
             },
@@ -1296,6 +1316,7 @@ mod tests {
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: khor_acp::CatalogCapabilities {
                     list: true,
                     resume: true,

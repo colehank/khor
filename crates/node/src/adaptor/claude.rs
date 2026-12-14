@@ -7,7 +7,7 @@ use khor_core::State;
 
 mod state;
 
-use super::{Adaptor, CRASH_GRACE_MS, Procs, Sighting, Sweep, id_for, read_text};
+use super::{Adaptor, CRASH_GRACE_MS, Procs, Sighting, Sweep, read_text};
 
 /// The one `waitingFor` reason that is 待批.
 ///
@@ -1405,7 +1405,7 @@ mod tests {
         sweep
             .rows
             .iter()
-            .find(|r| id_for(&r.vendor_session_id).0 == id)
+            .find(|r| crate::adaptor::id_for(&r.vendor_session_id).0 == id)
             .map(|r| r.word)
     }
 
@@ -1623,7 +1623,7 @@ mod tests {
         );
         assert_eq!(sweep.rows[0].word, State::Failed);
         assert_eq!(
-            id_for(&sweep.rows[0].vendor_session_id).0,
+            crate::adaptor::id_for(&sweep.rows[0].vendor_session_id).0,
             "tui/66666666-6666-4666-8666"
         );
 

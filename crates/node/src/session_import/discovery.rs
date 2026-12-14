@@ -132,7 +132,9 @@ impl Discovery {
                     }
                     // The in-process version contract qualifies execution;
                     // the provider's native store supplies discovery only.
-                    catalog.sessions = local_catalog(node, provider).await?.sessions;
+                    let native = local_catalog(node, provider).await?;
+                    catalog.sessions = native.sessions;
+                    catalog.conflicts = native.conflicts;
                     catalog.capabilities.list = true;
                     return Ok(Self {
                         catalog,
