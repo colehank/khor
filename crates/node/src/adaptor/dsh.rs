@@ -34,6 +34,23 @@
 
 use super::claude::Utterance;
 
+/// The harness writes context injections using the same event type as
+/// human input. Older stores omitted source. Never match on the text itself.
+pub(crate) fn user_text(event: &serde_json::Value) -> impl Iterator<Item = &str> {
+    let visible = event["type"] == "user/message"
+        && event
+            .pointer("/data/source")
+            .is_none_or(|source| source["kind"] == "user");
+    event
+        .pointer("/data/content")
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .filter(move |block| visible && block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| !text.trim().is_empty())
+}
+
 /// DSH's own JSONL in, utterances out.
 pub fn utterances_of(text: &str) -> Vec<Utterance> {
     let mut out = Vec::new();
@@ -50,13 +67,7 @@ pub fn utterances_of(text: &str) -> Vec<Utterance> {
         };
         match event.get("type").and_then(|t| t.as_str()) {
             Some("user/message") => {
-                if let Some(blocks) = event.pointer("/data/content").and_then(|c| c.as_array()) {
-                    for block in blocks {
-                        if let Some(text) = text_of(block) {
-                            out.push(Utterance::User(text));
-                        }
-                    }
-                }
+                out.extend(user_text(&event).map(|text| Utterance::User(text.to_owned())));
             }
             Some("assistant/message") => {
                 if let Some(blocks) = event
@@ -262,6 +273,20 @@ fn result_line(block: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn injected_context_and_identical_pasted_text_are_distinct() {
+        let text = "Time sampled while preparing turn 3, step 1: 12:00";
+        let rows = ["time-context", "runtime-context", "tool", "user"].map(|kind| {
+            serde_json::json!({"type":"user/message","data":{"source":{"kind":kind},
+                "content":[{"type":"text","text":text},{"type":"tool-result","text":"hidden"}]}})
+            .to_string()
+        });
+        let lines = lines_of(&rows.join("\n"));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].who, "user");
+        assert_eq!(lines[0].text, text);
+    }
 
     const USER: &str = r#"{"type":"user/message","seq":8,"time":1,"data":{"content":[{"type":"text","text":"read the doc"}]}}"#;
     const ASSISTANT: &str = r#"{"type":"assistant/message","seq":19,"time":2,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"reasoning","text":"plan first"},{"type":"text","text":"I'll read it."},{"type":"tool-call","id":"call_1","name":"read","arguments":"{\"file_path\": \"F:\\\\doc.md\"}"}]}}}"#;

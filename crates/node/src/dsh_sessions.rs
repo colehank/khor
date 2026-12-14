@@ -14,18 +14,8 @@
 //! "data":{"label":…}}` instead, which is the closest thing it has to a
 //! title.
 //!
-//! So a listing decompresses the first frames and reads those lines: no
-//! decoding of the directory name (which encodes a path with its own
-//! escaping that nothing here should re-implement), and no parsing of the
-//! message events — the transcript is a different job, and doing it badly
-//! would be worse than not doing it.
-//!
-//! # Bounds
-//!
-//! Each file is read up to [`SCAN`] decompressed bytes, and the scan stops
-//! as soon as a title from the provider (not the first-message fallback) is
-//! found. Sixteen sessions on this machine cost a few tens of milliseconds;
-//! one enormous session cannot make the roster slow.
+//! The bounded scan includes explicit renames and the first visible user
+//! text. Compressed input and decoded output are streamed with separate limits.
 //!
 //! # Why `ruzstd`
 //!
@@ -33,7 +23,7 @@
 //! needs a C compiler would put a toolchain requirement on every platform
 //! khor ships to, for a read this crate does not otherwise need.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// How much decompressed text one session may contribute to the listing.
@@ -87,6 +77,8 @@ struct Scan {
     /// the fallback title, which is just the first message's opening).
     title: Option<String>,
     titled_by_provider: bool,
+    renamed: Option<String>,
+    first_user: Option<String>,
     label: Option<String>,
 }
 
@@ -94,10 +86,16 @@ impl Scan {
     /// The best name this session has: a provider title, then a subagent
     /// label, then DSH's fallback title.
     fn name(&self) -> Option<String> {
+        if let Some(title) = &self.renamed {
+            return Some(title.clone());
+        }
         if self.titled_by_provider {
             return self.title.clone();
         }
-        self.label.clone().or_else(|| self.title.clone())
+        self.label
+            .clone()
+            .or_else(|| self.title.clone())
+            .or_else(|| self.first_user.clone())
     }
 }
 
@@ -273,9 +271,7 @@ fn file_in(session: &Path) -> Option<PathBuf> {
 /// The header and the name, from the first [`SCAN`] decompressed bytes.
 fn read_session(file: &Path) -> Result<Scan, String> {
     let text = decompress(file, SCAN)?;
-    Ok(scan(&String::from_utf8_lossy(&text), &mut |scan| {
-        scan.titled_by_provider
-    }))
+    Ok(scan(&String::from_utf8_lossy(&text), &mut |_| false))
 }
 
 /// Reads lines out of `text` into a [`Scan`], calling `stop` after each one
@@ -300,21 +296,30 @@ fn scan(text: &str, stop: &mut impl FnMut(&Scan) -> bool) -> Scan {
                     found.header = Some(header);
                 }
             }
+            Some("user/message") if found.first_user.is_none() => {
+                found.first_user = crate::adaptor::dsh::user_text(&event)
+                    .next()
+                    .map(|text| text.trim().chars().take(100).collect());
+            }
             Some("session/title") => {
-                if let Some(title) = event.pointer("/data/title").and_then(|t| t.as_str()) {
-                    let provider = event
-                        .pointer("/data/source/kind")
-                        .and_then(|k| k.as_str())
-                        .is_some_and(|kind| kind == "provider");
-                    // **The last title is the current one**, and a provider
-                    // title beats DSH's first-message fallback even when the
-                    // fallback was written later.
-                    if provider {
+                let Some(title) = event
+                    .pointer("/data/title")
+                    .and_then(|t| t.as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                match event.pointer("/data/source/kind").and_then(|k| k.as_str()) {
+                    Some("user") => found.renamed = Some(title.to_owned()),
+                    Some("provider") => {
                         found.titled_by_provider = true;
                         found.title = Some(title.to_owned());
-                    } else if found.title.is_none() {
+                    }
+                    Some("fallback") | None if !found.titled_by_provider => {
                         found.title = Some(title.to_owned());
                     }
+                    _ => {}
                 }
             }
             Some("subagent/descriptor") => {
@@ -336,33 +341,23 @@ fn scan(text: &str, stop: &mut impl FnMut(&Scan) -> bool) -> Scan {
 /// The file is a sequence of frames; reading one stops at its end, so this
 /// walks the file frame by frame and asks the decoder how far it got.
 fn decompress(file: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    // Limit even empty or malformed frames. Do not allocate the entire
+    // compressed history just to find its header and original name.
+    let input = std::fs::File::open(file).map_err(|error| error.to_string())?;
+    let mut input = BufReader::new(input.take((limit as u64) * 2));
     let mut out = Vec::new();
-    let mut at = 0usize;
-    while at < bytes.len() && out.len() < limit {
-        let cursor = std::io::Cursor::new(&bytes[at..]);
-        let mut decoder =
-            ruzstd::decoding::StreamingDecoder::new(cursor).map_err(|error| error.to_string())?;
-        let mut buffer = [0u8; 32 * 1024];
-        loop {
-            match decoder.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    out.extend_from_slice(&buffer[..count]);
-                    if out.len() >= limit {
-                        break;
-                    }
-                }
-                // A frame that ends mid-way is the last one most of the
-                // time: keep what was read and stop.
-                Err(_) => break,
-            }
-        }
-        let used = decoder.into_inner().position() as usize;
-        if used == 0 {
+    while out.len() < limit && !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(&mut input)
+            .map_err(|error| error.to_string())?;
+        let remaining = limit - out.len();
+        if decoder
+            .take(remaining as u64)
+            .read_to_end(&mut out)
+            .is_err()
+        {
+            // A tail frame can still be in progress. Use complete events only.
             break;
         }
-        at += used;
     }
     Ok(out)
 }
@@ -392,6 +387,30 @@ mod tests {
         assert_eq!(header.cwd, r"F:\#Gong\#AI4S\khor");
         assert_eq!(header.parent_session.as_deref(), Some("session-1d61"));
         assert_eq!(header.origin.as_deref(), Some("subagent"));
+    }
+
+    #[test]
+    fn original_name_and_user_text_require_visible_evidence() {
+        let event = |kind: &str| {
+            serde_json::json!({"type":"user/message","data":{
+                "source":{"kind":kind},"content":[{"type":"text","text":"same words"}]
+            }})
+            .to_string()
+        };
+        let injected = event("time-context");
+        assert!(scan_all(&injected).name().is_none());
+        let visible = event("user");
+        assert_eq!(
+            scan_all(&format!("{injected}\n{visible}"))
+                .name()
+                .as_deref(),
+            Some("same words")
+        );
+        let rename =
+            r#"{"type":"session/title","data":{"source":{"kind":"user"},"title":"New name"}}"#;
+        let events =
+            format!("{HEADER}\n{PROVIDER_TITLE}\n{rename}\n{FALLBACK_TITLE}\n{PROVIDER_TITLE}");
+        assert_eq!(scan_all(&events).name().as_deref(), Some("New name"));
     }
 
     /// A provider title is the name; it wins over the fallback even though
