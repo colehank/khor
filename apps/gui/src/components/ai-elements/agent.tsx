@@ -26,14 +26,15 @@ export function running(status: string): boolean {
 
 // Reasoning pattern: upstream uses a text label and disclosure, no
 // decorative icon. Explicit user state wins over the streaming default.
-export function AgentReasoning({ text, isStreaming }: { text: string; isStreaming: boolean }) {
+export function AgentReasoning({ text, isStreaming, summary=false }: { text: string; isStreaming: boolean; summary?:boolean }) {
   const [open, setOpen] = useState<boolean>();
+  if(!text.trim())return null;
   return (
     <Trace data-chat-reasoning>
       <TraceCollapsible open={open ?? isStreaming} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger data-reasoning-toggle>
           <TraceLine className="text-callout" status={isStreaming ? "running" : undefined}>
-            <TraceTitle>{isStreaming ? gui.chat_reasoning_active : gui.chat_reasoning}</TraceTitle>
+            <TraceTitle>{summary?gui.chat_reasoning_summary:isStreaming ? gui.chat_reasoning_active : gui.chat_reasoning}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent><div className="text-read"><Markdown text={text} className="text-muted-foreground" /></div></TraceCollapsibleContent>

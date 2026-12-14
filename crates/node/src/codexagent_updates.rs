@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Updates {
     output: HashMap<String, String>,
     messages: HashSet<String>,
+    phases: HashMap<String, String>,
+    summaries: HashSet<String>,
 }
 fn text(value: &str) -> Value {
     json!({"type":"content","content":{"type":"text","text":value}})
@@ -22,22 +24,43 @@ fn status(item: &Value, completed: bool) -> &'static str {
         _ => "in_progress",
     }
 }
+/// Namespaced ACP metadata survives both live delivery and journal replay.
+fn message(body: &str, id: Option<&str>, phase: Option<&str>, summary: bool) -> Value {
+    let kind = if summary {
+        "reasoning_summary"
+    } else {
+        match phase {
+            Some("commentary") => "commentary",
+            Some("partial_answer") => "partial_answer",
+            Some("final_answer") => "final_answer",
+            _ => "answer",
+        }
+    };
+    json!({"sessionUpdate":if summary {"agent_thought_chunk"} else {"agent_message_chunk"},
+        "messageId":id,"content":{"type":"text","text":body},
+        "_meta":{"io.khor.message":{"source":"codex-app-server","kind":kind}}})
+}
 impl Updates {
     pub(super) fn take(&mut self, method: &str, params: &Value) -> Vec<SessionUpdate> {
         let mut values = Vec::new();
         match method {
-            "item/agentMessage/delta"
-            | "item/reasoning/summaryTextDelta"
-            | "item/reasoning/textDelta" => {
-                if let Some(delta) = params["delta"].as_str() {
-                    if method == "item/agentMessage/delta" {
-                        if let Some(id) = params["itemId"].as_str() {
+            "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" => {
+                if let Some(delta) = params["delta"].as_str().filter(|s| !s.is_empty()) {
+                    let id = params["itemId"].as_str();
+                    let summary = method == "item/reasoning/summaryTextDelta";
+                    if let Some(id) = id {
+                        if summary {
+                            self.summaries.insert(id.into());
+                        } else {
                             self.messages.insert(id.into());
                         }
                     }
-                    values.push(json!({"sessionUpdate":if method == "item/agentMessage/delta" { "agent_message_chunk" } else { "agent_thought_chunk" },"content":{"type":"text","text":delta}}));
+                    let phase = id.and_then(|id| self.phases.get(id)).map(String::as_str);
+                    values.push(message(delta, id, phase, summary));
                 }
             }
+            // Raw reasoning is not public summary content. Never journal it.
+            "item/reasoning/textDelta" => {}
             "thread/tokenUsage/updated" => {
                 let usage = &params["tokenUsage"];
                 if let (Some(used), Some(size)) = (
@@ -78,12 +101,35 @@ impl Updates {
                 };
                 let completed = method == "item/completed";
                 if kind == "agentMessage" {
+                    if let Some(phase) = item["phase"].as_str() {
+                        self.phases.insert(id.into(), phase.into());
+                    }
                     if completed && !self.messages.remove(id) {
                         if let Some(body) = item["text"].as_str() {
-                            values.push(json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":body}}));
+                            values.push(message(
+                                body,
+                                Some(id),
+                                self.phases.get(id).map(String::as_str),
+                                false,
+                            ));
                         }
                     }
-                } else if !matches!(kind, "userMessage" | "reasoning" | "") {
+                    if completed {
+                        self.phases.remove(id);
+                    }
+                } else if kind == "reasoning" {
+                    if completed && !self.summaries.remove(id) {
+                        for summary in item["summary"].as_array().into_iter().flatten() {
+                            if let Some(text) = summary
+                                .as_str()
+                                .or_else(|| summary["text"].as_str())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                values.push(message(text, Some(id), None, true));
+                            }
+                        }
+                    }
+                } else if !matches!(kind, "userMessage" | "") {
                     let title = item["command"]
                         .as_str()
                         .or_else(|| item["title"].as_str())
@@ -166,6 +212,48 @@ mod tests {
     use super::*;
     fn value(update: SessionUpdate) -> Value {
         serde_json::to_value(update).unwrap()
+    }
+    #[test]
+    fn public_summaries_and_message_phases_never_include_raw_reasoning() {
+        let mut updates = Updates::default();
+        assert!(
+            updates
+                .take(
+                    "item/reasoning/textDelta",
+                    &json!({"itemId":"r","delta":"private raw"})
+                )
+                .is_empty()
+        );
+        let summary = value(
+            updates
+                .take(
+                    "item/reasoning/summaryTextDelta",
+                    &json!({"itemId":"r","delta":"public summary"}),
+                )
+                .remove(0),
+        );
+        assert_eq!(
+            summary["_meta"]["io.khor.message"]["kind"],
+            "reasoning_summary"
+        );
+        assert_eq!(summary["messageId"], "r");
+        assert!(updates.take("item/completed", &json!({"item":{"id":"r","type":"reasoning","summary":["public summary"],"content":["private raw"]}})).is_empty());
+        updates.take(
+            "item/started",
+            &json!({"item":{"id":"m","type":"agentMessage","phase":"partial_answer"}}),
+        );
+        let answer = value(
+            updates
+                .take(
+                    "item/agentMessage/delta",
+                    &json!({"itemId":"m","delta":"delivered part"}),
+                )
+                .remove(0),
+        );
+        assert_eq!(answer["_meta"]["io.khor.message"]["kind"], "partial_answer");
+        assert_eq!(answer["messageId"], "m");
+        let progress=value(updates.take("item/completed", &json!({"item":{"id":"p","type":"agentMessage","phase":"commentary","text":"checking"}})).remove(0));
+        assert_eq!(progress["_meta"]["io.khor.message"]["kind"], "commentary");
     }
     #[test]
     fn completes_commands_mcp_and_file_patches_and_preserves_plan() {
