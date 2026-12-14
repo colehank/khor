@@ -552,7 +552,7 @@ impl Node {
                         .is_some_and(|ids| ids.contains(&row.id))
                         .then_some(true),
                     native_id: row.id,
-                    title: row.title.unwrap_or_default(),
+                    title: stored::display_title(row.title, row.updated_at.as_deref()),
                     cwd: row.cwd.display().to_string(),
                     updated_at: row.updated_at,
                     intent,

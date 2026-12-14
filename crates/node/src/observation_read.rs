@@ -245,7 +245,7 @@ impl Node {
                             .is_ok_and(|meta| meta.len() == receipt.bytes)
                 })
         });
-        let command = crate::session_import::history_command(&spec)?;
+        let command = crate::session_import::history_command(self.root(), &spec)?;
         let key = serde_json::to_string(&(self.root(), &spec)).map_err(|e| e.to_string())?;
         let reader = cached_reader(&key, &command).await?;
         let mut read = reader

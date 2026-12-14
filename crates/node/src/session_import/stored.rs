@@ -70,6 +70,23 @@ pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
     }
 }
 
+/// Keep a provider's name unchanged. A fallback is display text only:
+/// it must never participate in resolution, fuzzy matching or deduplication.
+pub(super) fn display_title(title: Option<String>, updated_at: Option<&str>) -> String {
+    if let Some(name) = title.filter(|t| !t.trim().is_empty()) {
+        return name;
+    }
+    let untitled = khor_catalog::gui::import_untitled_session();
+    match updated_at.and_then(|s| s.parse::<jiff::Timestamp>().ok()) {
+        Some(at) => format!(
+            "{untitled} · {}",
+            at.to_zoned(jiff::tz::TimeZone::UTC)
+                .strftime("%Y-%m-%d %H:%M UTC")
+        ),
+        None => untitled.to_owned(),
+    }
+}
+
 fn readonly(sessions: Vec<CatalogSession>) -> SessionCatalog {
     SessionCatalog {
         capabilities: CatalogCapabilities {
@@ -86,6 +103,19 @@ mod tests {
     use crate::session_import::{SessionImportAction, SessionImportReply};
     use crate::{Node, SessionId};
     use serde_json::json;
+
+    #[test]
+    fn session_import_titles_use_the_source_timestamp_only_for_unnamed_rows() {
+        let at = Some("2026-12-15T13:10:00+08:00");
+        assert_eq!(display_title(Some("Project".into()), at), "Project");
+        let empty = display_title(None, None);
+        assert!(!empty.is_empty());
+        assert_eq!(
+            display_title(Some("  ".into()), at),
+            format!("{empty} · 2026-12-15 05:10 UTC")
+        );
+        assert_eq!(display_title(None, Some("bad-time")), empty);
+    }
 
     #[test]
     fn local_titles_do_not_change_membership_or_cross_identity_boundaries() {

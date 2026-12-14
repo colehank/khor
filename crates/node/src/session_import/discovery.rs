@@ -51,8 +51,8 @@ fn read_only_command(spec: &AgentSpec, launch: String) -> Result<String, String>
     serde_json::to_string(&command).map_err(|e| e.to_string())
 }
 
-pub(crate) fn history_command(spec: &AgentSpec) -> Result<String, String> {
-    let command = Node::agent_launch(spec)
+pub(crate) fn history_command(root: &std::path::Path, spec: &AgentSpec) -> Result<String, String> {
+    let command = Node::agent_launch_on(spec, Node::user_path(), root)
         .map_err(|_| "The agent launcher is unavailable on the execution machine")?;
     read_only_command(spec, command)
 }
@@ -78,7 +78,7 @@ impl Discovery {
     }
 
     pub async fn list(node: &Node, spec: &AgentSpec) -> Result<Self, String> {
-        let command = history_command(spec);
+        let command = history_command(node.root(), spec);
         let native = native_history_agent(spec);
         if let Some(provider) = native
             && (command.is_err() || super::exclusive::program(provider).is_none())

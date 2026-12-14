@@ -3949,6 +3949,7 @@ new-session-byhand = "需自行安装，再用命令行接入"
 # 2026-10-09 起是一次搜索(IMPORT-BRIEF,负责人:「用户可能不期望按目录选,而可以搜索机器上的
 # 会话」):搜索会话、可搜索的机器多选框，点一行就导入并打开。
 import-sessions = "导入"
+import-untitled-session = "未命名会话"
 import-refresh = "刷新会话"
 import-opening = "正在打开会话"
 import-preview = "只读预览"
