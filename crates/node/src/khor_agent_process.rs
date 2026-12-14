@@ -176,7 +176,6 @@ pub(super) struct Session {
     control: Arc<Control>,
     supervisor: Option<JoinHandle<io::Result<ExitStatus>>>,
     exit: Option<mpsc::Receiver<io::Result<ExitStatus>>>,
-    #[cfg(unix)]
     pid: u32,
 }
 impl Session {
@@ -202,12 +201,8 @@ impl Session {
         observe: impl FnOnce(Option<u32>) -> T,
     ) -> io::Result<(Self, Pipes, T)> {
         let (mut process, pipes) = platform::spawn_with_profile(command, profile)?;
-        #[cfg(unix)]
         let pid = process.id();
-        #[cfg(unix)]
         let observed = observe(Some(pid));
-        #[cfg(not(unix))]
-        let observed = observe(None);
         let requests = control.clone();
         let (exit_tx, exit_rx) = mpsc::sync_channel(1);
         let supervisor = std::thread::Builder::new()
@@ -257,7 +252,6 @@ impl Session {
                 control,
                 supervisor: Some(supervisor),
                 exit: Some(exit_rx),
-                #[cfg(unix)]
                 pid,
             },
             pipes,
@@ -282,7 +276,6 @@ impl Session {
             }
         }
     }
-    #[cfg(unix)]
     pub(super) fn pid(&self) -> u32 {
         self.pid
     }

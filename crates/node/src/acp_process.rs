@@ -206,10 +206,7 @@ fn spawn_command_observed<T>(
         |pid| observe(pid, &control),
     )
     .map_err(|error| error.to_string())?;
-    #[cfg(unix)]
     let provider_pid = Some(session.pid());
-    #[cfg(not(unix))]
-    let provider_pid = None;
     let mut building = Building {
         session: Some(session),
         control: control.clone(),
