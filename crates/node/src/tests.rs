@@ -332,7 +332,7 @@ fn dsh_is_available_without_registration_and_explicit_launches_still_win() {
     let r = root("dsh-default");
     let n = Node::open(r.to_path_buf()).unwrap();
     let expected = AgentSpec {
-        origin: None,
+        origin: Some(khor_sync::agents::Origin::Builtin { id: "dsh".into() }),
         command: "dsh".into(),
         args: vec!["--profile".into(), "acp".into()],
     };

@@ -207,12 +207,105 @@ pub(crate) fn file_for_in(home: &Path, native_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// A directory name alone is insufficient for writing. Recheck the
+/// header, including project identity and the top-level session role.
+pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
+    if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") {
+        return None;
+    }
+    let mut matches = dirs(&home.join("sessions"))
+        .into_iter()
+        .filter_map(|project| file_in(&project.join(id)));
+    let file = matches.next()?;
+    if matches.next().is_some()
+        || !file.symlink_metadata().ok()?.is_file()
+        || !file
+            .canonicalize()
+            .ok()?
+            .starts_with(home.join("sessions").canonicalize().ok()?)
+    {
+        return None;
+    }
+    let header = read_session(&file).ok()?.header?;
+    (header.kind == "session"
+        && header.id == id
+        && header.parent_session.is_none()
+        && header.origin.as_deref() != Some("subagent")
+        && Path::new(&header.cwd).is_absolute()
+        && Path::new(&header.cwd).canonicalize().ok()? == cwd.canonicalize().ok()?)
+    .then_some(file)
+}
+
 /// One session file, decompressed. The reader's half of
 /// [`conversation`], split out so a caller that already has the path (a
 /// content source resolving by id) does not scan the store twice.
 pub(crate) fn transcript_at(file: &Path) -> Result<String, String> {
     let bytes = decompress(file, WHOLE)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The adapter owns the DSH write lease before this read starts. Stream
+/// whole frames, preserving a line across frame boundaries. A corrupt or
+/// oversize record aborts the unpublished Journal rather than silently
+/// presenting a truncated history as the base of a writable conversation.
+pub(crate) fn seed_journal(
+    file: &Path,
+    id: &str,
+    journal: &mut crate::session_content::journal::Journal,
+) -> Result<(), String> {
+    use agent_client_protocol::schema::v1::{SessionId, SessionNotification};
+    const MAX_LINE: usize = 16 * 1024 * 1024;
+    const MAX_REPLAY: usize = 512 * 1024 * 1024;
+    let mut input = BufReader::new(std::fs::File::open(file).map_err(|e| e.to_string())?);
+    let mut line = Vec::new();
+    let mut header = false;
+    let mut total = 0usize;
+    let session = SessionId::new(id.to_owned());
+    while !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        let decoder =
+            ruzstd::decoding::StreamingDecoder::new(&mut input).map_err(|e| e.to_string())?;
+        let mut decoded = BufReader::new(decoder);
+        loop {
+            let limit = (MAX_LINE + 1 - line.len()) as u64;
+            let count = decoded
+                .by_ref()
+                .take(limit)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| e.to_string())?;
+            if count == 0 {
+                break;
+            }
+            total += count;
+            if line.len() > MAX_LINE || total > MAX_REPLAY {
+                return Err("DSH history exceeds the writable replay budget".into());
+            }
+            if !line.ends_with(b"\n") {
+                continue;
+            }
+            let text = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+            let event: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            if !header {
+                if event["type"] != "session" || event["id"] != id {
+                    return Err("DSH history identity changed during resume".into());
+                }
+                header = true;
+            } else if event["type"] == "session" {
+                return Err("Multiple DSH session headers".into());
+            } else {
+                for update in crate::adaptor::dsh::utterances_of(text)
+                    .into_iter()
+                    .filter_map(crate::cagent::replayed)
+                {
+                    journal.note(&SessionNotification::new(session.clone(), update))?;
+                }
+            }
+            line.clear();
+        }
+    }
+    if !header || !line.is_empty() {
+        return Err("DSH history is incomplete".into());
+    }
+    Ok(())
 }
 
 /// The directory one session recorded, from its header frame alone.

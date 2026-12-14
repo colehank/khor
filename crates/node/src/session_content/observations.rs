@@ -101,6 +101,33 @@ impl Observation {
         }
         Ok(())
     }
+    /// A provisional reference lets the detached host verify the source
+    /// under its Journal reservation. It is never enumerated or offered as
+    /// a saved observation. Existing read-only metadata remains untouched.
+    fn pending(root: &Path, id: &SessionId) -> PathBuf {
+        Self::path(root, id).with_extension("pending")
+    }
+    pub(crate) fn for_claim(root: &Path, id: &SessionId) -> Result<Option<Self>, String> {
+        if !id.0.starts_with(PREFIX) {
+            return Ok(None);
+        }
+        if let Some(bytes) = read_metadata(&Self::pending(root, id))? {
+            let record: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            record.validate(id)?;
+            return Ok(Some(record));
+        }
+        Self::read(root, id)
+    }
+    pub(crate) fn complete_import(root: &Path, id: &SessionId) -> Result<(), String> {
+        let path = Self::pending(root, id);
+        if let Some(bytes) = read_metadata(&path)? {
+            let record: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            record.validate(id)?;
+            record.save(root)?;
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
     pub(crate) fn persist_recovery(
         &self,
         root: &Path,
@@ -113,6 +140,10 @@ impl Observation {
             || self.reference.native_id != identity.native_id
         {
             return Err("observation recovery does not hold its exact Journal reservation".into());
+        }
+        if self.adopt_on_open && self.import_spec.is_some() {
+            let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+            return write_metadata(&Self::pending(root, &self.id), &bytes);
         }
         if let Some(existing) = Self::read(root, &self.id)? {
             Self::validate_reference(&existing.id, identity.home, &existing.reference)?;

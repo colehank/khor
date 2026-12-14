@@ -216,6 +216,18 @@ impl LiveKind {
         {
             return Ok(false);
         }
+        if record.adopt_on_open
+            && record.reference.namespace == khor_core::ObservationNamespace::Native
+            && record.import_spec.is_some()
+        {
+            return Ok(self.external_recovery_unblocked(native)?
+                && crate::session_import::exclusive::recovery_allowed(
+                    &self.root,
+                    native,
+                    record,
+                    require_fresh,
+                )?);
+        }
         // Preview and old read-only observations never acquire this opt-in.
         if !record.adopt_on_open
             || record.reference.namespace != khor_core::ObservationNamespace::Acp
@@ -903,6 +915,61 @@ impl crate::Node {
                 Some(record),
             )
         };
+        self.finish_recovery(id, directory, expected, supplied, launch, observed)
+            .await
+    }
+
+    /// Same physical reservation, epoch and publication path as a normal
+    /// recovery. The caller holds the per-source admission gate until Ready.
+    pub(crate) async fn import_writable(
+        &self,
+        record: crate::session_content::Observation,
+        nonce: String,
+    ) -> Result<SessionId, String> {
+        let id = record.id.clone();
+        let directory = self
+            .live
+            .dir(&id)
+            .ok_or("invalid import session identity")?;
+        let supplied = RecoveryToken {
+            epoch: recovery_attempt::next_epoch(&directory)?.to_string(),
+            nonce,
+        };
+        let native = Identity {
+            home: self.device(),
+            agent: record.reference.agent.clone(),
+            native_id: record.reference.native_id.clone(),
+        };
+        if !self.live.observed_record_ended(&native, &record, true)? {
+            return Err("Session import is unavailable: owner_unknown".into());
+        }
+        let launch = self.recovery_launch(&record.title, record.cwd.as_deref(), native, false)?;
+        match self
+            .finish_recovery(&id, directory, None, supplied, launch, Some(record))
+            .await?
+        {
+            RecoveryResult::Opened { id: opened, .. } if opened == id => {
+                crate::session_content::Observation::complete_import(self.root(), &id)?;
+                Ok(id)
+            }
+            RecoveryResult::Refused { reason }
+            | RecoveryResult::Unavailable { reason }
+            | RecoveryResult::Unknown { reason, .. } => {
+                Err(format!("Session import refused: {reason}"))
+            }
+            _ => Err("Session ownership changed while opening the original".into()),
+        }
+    }
+
+    async fn finish_recovery(
+        &self,
+        id: &SessionId,
+        directory: std::path::PathBuf,
+        expected: Option<String>,
+        supplied: RecoveryToken,
+        launch: NativeLaunch,
+        observed: Option<crate::session_content::Observation>,
+    ) -> Result<RecoveryResult, String> {
         let live = self.live.clone();
         let root = self.root().to_path_buf();
         let id = id.clone();

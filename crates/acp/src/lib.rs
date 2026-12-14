@@ -61,6 +61,7 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
     AuthMethodId, AuthenticateRequest, ClientCapabilities, CloseSessionRequest,
     CreateElicitationRequest, CreateElicitationResponse, DeleteSessionRequest, ElicitationAction,
@@ -75,7 +76,6 @@ use agent_client_protocol::schema::v1::{
     SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent,
     TextResourceContents,
 };
-use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo, ErrorCode};
 use tokio::sync::oneshot;
 mod configuration;
@@ -89,11 +89,11 @@ pub use lifecycle::{ProcessExit, ShutdownOutcome, TransportLifecycle};
 use std::sync::Arc;
 mod management;
 pub use interaction::validate_elicitation;
-pub use management::{manage, manage_on, Management};
+pub use management::{Management, manage, manage_on};
 pub mod session_catalog;
-pub use session_catalog::{session_catalog, CatalogCapabilities, CatalogSession, SessionCatalog};
+pub use session_catalog::{CatalogCapabilities, CatalogSession, SessionCatalog, session_catalog};
 pub mod session_read;
-pub use session_read::{read_session, ReadCapabilities, ReadSession, Reader};
+pub use session_read::{ReadCapabilities, ReadSession, Reader, read_session};
 
 /// What the handshake said about the agent on the other end.
 ///
@@ -1115,7 +1115,7 @@ async fn start_transport_with_facts(
     let (conn, session, facts, settings, opened_by) = match opened {
         Ok(opened) => opened,
         Err(refusal) => {
-            return Err(refuse_and_close(&events, &close, join_sdk_driver, refusal).await)
+            return Err(refuse_and_close(&events, &close, join_sdk_driver, refusal).await);
         }
     };
     if let Ok(refusal) = refuse_rx.try_recv() {
@@ -1315,6 +1315,16 @@ async fn open_one(
     // like one that lists none; what was missing was the whole surface
     // (a face could see the mode a session was in, and had no way to
     // put it in another).
+    let original = |response: &serde_json::Value, sid: &SessionId| -> Result<(), Refusal> {
+        if let Some(returned) = response.get("sessionId")
+            && returned.as_str() != Some(sid.0.as_ref())
+        {
+            return Err(Refusal::Wont(
+                "The agent restored a different session".into(),
+            ));
+        }
+        Ok(())
+    };
     let (session, settings, opened_by) = match resume {
         Some(request) => {
             let (sid, replay) = match request {
@@ -1332,6 +1342,7 @@ async fn open_one(
                         .map_err(|error| Refusal::Wont(error.to_string()))?,
                 )
                 .await?;
+                original(&response, &sid)?;
                 return Ok((
                     sid,
                     Facts { ..facts },
@@ -1353,6 +1364,7 @@ async fn open_one(
                 serde_json::to_value(request).map_err(|error| Refusal::Wont(error.to_string()))?,
             )
             .await?;
+            original(&response, &sid)?;
             (sid, Settings::from_response(&response)?, OpenedBy::Load)
         }
         None => {

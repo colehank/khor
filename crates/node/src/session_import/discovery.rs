@@ -131,6 +131,9 @@ impl Discovery {
                     stored::fill_titles(&mut catalog, local);
                 }
                 let verified_adapter = match (agent_name, agent_version) {
+                    (Some(name), Some(version)) if native_history_agent(spec) == Some("dsh") => {
+                        name == "deepseek-harness-acp" && version == "0.0.1"
+                    }
                     (Some(name), Some(version)) if registry_runner(spec) => spec
                         .args
                         .get(1)

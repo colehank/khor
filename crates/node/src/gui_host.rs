@@ -1192,7 +1192,7 @@ fn gui_host_main_with_timeouts(
             // A read-only preview lives in a separate observation cache.
             // First adoption needs a replay to seed the execution journal.
             replay_import = !reservation.has_published_base()?
-                && crate::session_content::Observation::read(&root, &id)?.is_some();
+                && crate::session_content::Observation::for_claim(&root, &id)?.is_some();
             Ok::<_, String>(reservation)
         })
         .transpose()
@@ -1406,6 +1406,11 @@ fn gui_host_main_with_timeouts(
         let journal = retained_journal
             .as_mut()
             .expect("journal retained until process cleanup");
+        if replay_import && handle.opened_by() == khor_acp::OpenedBy::Resume {
+            // DSH explicitly does not replay on resume. Its write lease is
+            // held now. Seed the unpublished base from the same store once.
+            crate::session_import::seed_native_history(&root, &id, &identity, &cwd, journal)?;
+        }
         let vendor = std::env::var(VENDOR_ENV).ok();
         // Keep the previous published row during the finite opening prefix.
         // A new execution becomes visible only after its display base commits.

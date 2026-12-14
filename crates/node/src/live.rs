@@ -81,7 +81,7 @@ pub(crate) fn check_observed_target(
     if *id == crate::adaptor::id_for(&native.native_id) {
         return Ok(());
     }
-    let record = crate::session_content::Observation::read(root, id)?
+    let record = crate::session_content::Observation::for_claim(root, id)?
         .ok_or("observed recovery reference is missing")?;
     let source = &record.reference;
     if source.home != native.home

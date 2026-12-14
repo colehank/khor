@@ -400,6 +400,8 @@ mod tests {
     fn snapshot(root: &Path, previous: Option<&Snapshot>) -> Snapshot {
         let catalog = catalog(root);
         Snapshot {
+            profile: None,
+            exclusive_cli: None,
             spec: spec("codex-acp"),
             at_ms: crate::live::now_ms(),
             external_owners: collect(root, "codex", &catalog, previous),

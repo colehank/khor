@@ -52,6 +52,7 @@ fn save_receipt(path: &Path, receipt: &Receipt) -> Result<(), String> {
 }
 
 impl Node {
+    #[cfg(test)]
     pub(crate) async fn observe_acp_session(
         &self,
         agent: &str,
