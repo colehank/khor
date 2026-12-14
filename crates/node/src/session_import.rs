@@ -11,7 +11,7 @@ pub(crate) mod binding;
 mod discovery;
 pub(crate) mod exclusive;
 mod external_owner;
-pub(crate) use discovery::history_command;
+pub(crate) use discovery::{history_command, public_refusal};
 mod stored;
 pub(crate) use stored::same_directory;
 
@@ -439,7 +439,10 @@ impl Node {
                 desktop: snapshot.as_ref().and_then(|s| s.installation.desktop),
                 cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
                 history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
-                authenticated: snapshot.as_ref().and_then(|s| s.installation.authenticated),
+                authenticated: match &failure {
+                    Some(failure) => (failure.reason == discovery::LOGIN).then_some(false),
+                    None => snapshot.as_ref().and_then(|s| s.installation.authenticated),
+                },
                 create: snapshot.as_ref().map(|_| caps.initialized),
                 release: snapshot.as_ref().map(|_| caps.close),
                 at_ms: failure
@@ -516,8 +519,11 @@ impl Node {
                 if existing_id.is_some() && !legacy {
                     intent = None;
                     reason = Some("already_managed".into());
-                } else if exclusive_provider == Some("dsh")
-                    && exclusive::dsh_missing_auth(self.root())
+                } else if snapshot.installation.authenticated == Some(false)
+                    || failure
+                        .as_ref()
+                        .is_some_and(|f| f.reason == discovery::LOGIN)
+                    || exclusive_provider == Some("dsh") && exclusive::dsh_missing_auth(self.root())
                 {
                     intent = None;
                     reason = Some("auth_required".into());

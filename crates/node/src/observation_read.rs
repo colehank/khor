@@ -258,7 +258,7 @@ impl Node {
                     .and_then(|r| r.cursor.clone()),
             )
             .await
-            .map_err(|e| e.said().to_owned())?;
+            .map_err(crate::session_import::public_refusal)?;
         let mut digest = if read.replace {
             String::new()
         } else {
@@ -289,7 +289,7 @@ impl Node {
         if let Some(configuration) = &read.configuration {
             settings
                 .merge_response(configuration)
-                .map_err(|e| e.said().to_owned())?;
+                .map_err(crate::session_import::public_refusal)?;
             has_settings = true;
         }
         let configuration = has_settings.then(|| settings.snapshot());
@@ -402,7 +402,7 @@ async fn cached_reader(key: &str, command: &str) -> Result<khor_acp::Reader, Str
     cell.get_or_try_init(|| async {
         khor_acp::Reader::connect(command)
             .await
-            .map_err(|e| e.said().to_owned())
+            .map_err(crate::session_import::public_refusal)
     })
     .await
     .cloned()

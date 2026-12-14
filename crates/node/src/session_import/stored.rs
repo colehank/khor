@@ -271,7 +271,11 @@ mod tests {
                 khor_acp::Refusal::Wont("session/list failed after initialize".into()),
                 khor_acp::Refusal::Wont("transport disconnected after initialize".into()),
             ] {
-                let said = error.said().to_owned();
+                let said = match &error {
+                    khor_acp::Refusal::Login(_) => "Sign in to the agent on the execution machine and refresh",
+                    khor_acp::Refusal::Version(_) => "The agent requires a different ACP protocol version",
+                    khor_acp::Refusal::Wont(_) => "The agent refused or disconnected during the history request",
+                };
                 let result = Discovery::from_probe(&node, &dsh_spec, Err(error)).await;
                 assert!(
                     matches!(result,Err(message) if message==said),
@@ -293,7 +297,7 @@ mod tests {
                 khor_acp::Refusal::Wont("original startup failure".into())
             ))).await;
             std::fs::rename(&hidden,&directory).unwrap();
-            assert!(matches!(empty,Err(error) if error=="original startup failure"),
+            assert!(matches!(empty,Err(error) if error=="The agent refused or disconnected during the history request"),
                 "an empty fallback cannot hide the original startup failure");
             let custom = crate::AgentSpec::from_argv(&[
                 "unrelated-dsh".into(),

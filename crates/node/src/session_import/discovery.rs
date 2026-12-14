@@ -4,6 +4,21 @@ use super::{AgentSpec, Node, native_history_agent, stored};
 use khor_acp::{SessionCatalog, session_catalog::CatalogProbe};
 use serde_json::{Value, json};
 
+pub(super) const LOGIN: &str = "Sign in to the agent on the execution machine and refresh";
+const VERSION: &str = "The agent requires a different ACP protocol version";
+const REFUSED: &str = "The agent refused or disconnected during the history request";
+
+/// A launcher can echo its command line or environment in stderr or an ACP
+/// error. Persist and send only the typed category across the machine boundary.
+pub(crate) fn public_refusal(error: khor_acp::Refusal) -> String {
+    match error {
+        khor_acp::Refusal::Login(_) => LOGIN,
+        khor_acp::Refusal::Version(_) => VERSION,
+        khor_acp::Refusal::Wont(_) => REFUSED,
+    }
+    .to_owned()
+}
+
 fn registry_runner(spec: &AgentSpec) -> bool {
     !matches!(spec.origin, Some(khor_sync::agents::Origin::Builtin { .. }))
         && spec.command == "npx"
@@ -37,7 +52,9 @@ fn read_only_command(spec: &AgentSpec, launch: String) -> Result<String, String>
 }
 
 pub(crate) fn history_command(spec: &AgentSpec) -> Result<String, String> {
-    read_only_command(spec, Node::agent_launch(spec)?)
+    let command = Node::agent_launch(spec)
+        .map_err(|_| "The agent launcher is unavailable on the execution machine")?;
+    read_only_command(spec, command)
 }
 
 async fn local_catalog(node: &Node, native: &'static str) -> Result<SessionCatalog, String> {
@@ -85,7 +102,7 @@ impl Discovery {
         spec: &AgentSpec,
         probe: Result<CatalogProbe, khor_acp::Refusal>,
     ) -> Result<Self, String> {
-        match probe.map_err(|error| error.said().to_owned())? {
+        match probe.map_err(public_refusal)? {
             CatalogProbe::Unavailable(error) => {
                 // A native CLI can be installed yet fail before a handshake,
                 // just as a cold npx cache can have no adapter executable.
@@ -98,7 +115,7 @@ impl Discovery {
                         return Ok(local);
                     }
                 }
-                Err(error.said().to_owned())
+                Err(public_refusal(error))
             }
             CatalogProbe::Available {
                 mut catalog,
@@ -152,6 +169,18 @@ impl Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_import_refusals_do_not_publish_private_command_arguments() {
+        use khor_acp::Refusal;
+        for (error, reason) in [
+            (Refusal::Login("private authenticator output".into()), LOGIN),
+            (Refusal::Version("private launcher output".into()), VERSION),
+            (Refusal::Wont("--key private".into()), REFUSED),
+        ] {
+            assert_eq!(public_refusal(error), reason);
+        }
+    }
 
     #[test]
     fn catalog_and_preview_cannot_install_a_registry_package() {

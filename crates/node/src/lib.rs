@@ -3118,6 +3118,14 @@ impl Node {
             return Ok(false);
         }
         if id.0.starts_with("observe/") {
+            // An upgrade keeps the old roster entry and SID. Retire its
+            // published host through LiveKind, never as a read-only cache.
+            if self.live.published_observation(id)?.is_some() {
+                loaded.doc.take_off(&id.0)?;
+                let mut store = loaded.store;
+                store.flush(&loaded.doc)?;
+                return Ok(false);
+            }
             self.live.remove_readonly_observation(id)?;
             loaded.doc.take_off(&id.0)?;
             let mut store = loaded.store;
