@@ -68,8 +68,19 @@ impl TaskPool {
     /// If no thread is available, spawns a new one.
     pub fn spawn(&self, code: Box<dyn FnMut() + Send>) {
         let mut queue = self.sharing.todo.lock().unwrap();
+        self.spawn_locked(&mut queue, code);
+    }
 
-        if self.sharing.waiting_tasks.load(Ordering::Acquire) == 0 {
+    fn spawn_locked(
+        &self,
+        queue: &mut VecDeque<Box<dyn FnMut() + Send>>,
+        code: Box<dyn FnMut() + Send>,
+    ) {
+        // A notified waiter remains counted until it reacquires `todo`.
+        // Every queued task has already reserved one such waiter. Otherwise a
+        // burst can queue more connections than there are readers; the first
+        // readers then stay on keep-alive sockets and never drain the queue.
+        if self.sharing.waiting_tasks.load(Ordering::Acquire) <= queue.len() {
             self.add_thread(Some(code));
         } else {
             queue.push_back(code);
@@ -124,6 +135,81 @@ impl TaskPool {
                 task();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    struct Release(Arc<(Mutex<bool>, Condvar)>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let (released, changed) = &*self.0;
+            *released.lock().unwrap() = true;
+            changed.notify_all();
+        }
+    }
+
+    #[test]
+    fn queued_connections_reserve_waiters_before_they_can_wake() {
+        let pool = TaskPool::new();
+        let release = Release(Arc::new((Mutex::new(false), Condvar::new())));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while pool.sharing.waiting_tasks.load(Ordering::Acquire) != MIN_THREADS {
+            assert!(Instant::now() < deadline, "initial readers did not park");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let (started, ready) = mpsc::channel();
+        // Holding the same queue lock as spawn prevents the initial readers
+        // consuming a reservation between submissions. All tasks then model
+        // persistent connections and remain occupied until the test releases.
+        let mut queue = pool.sharing.todo.lock().unwrap();
+        for _ in 0..MIN_THREADS * 2 {
+            let started = started.clone();
+            let release = release.0.clone();
+            pool.spawn_locked(
+                &mut queue,
+                Box::new(move || {
+                    started.send(()).unwrap();
+                    let (released, changed) = &*release;
+                    let mut released = released.lock().unwrap();
+                    while !*released {
+                        released = changed.wait(released).unwrap();
+                    }
+                }),
+            );
+        }
+        drop(queue);
+        for _ in 0..MIN_THREADS * 2 {
+            ready
+                .recv_timeout(Duration::from_secs(3))
+                .expect("a queued connection was stranded behind keep-alive readers");
+        }
+    }
+
+    #[test]
+    fn short_tasks_reuse_the_existing_idle_readers() {
+        let pool = TaskPool::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (finished, ready) = mpsc::channel();
+        for _ in 0..MIN_THREADS * 4 {
+            while pool.sharing.waiting_tasks.load(Ordering::Acquire) != MIN_THREADS {
+                assert!(Instant::now() < deadline, "readers did not return to idle");
+                thread::sleep(Duration::from_millis(1));
+            }
+            let finished = finished.clone();
+            pool.spawn(Box::new(move || {
+                finished.send(()).unwrap();
+            }));
+            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(
+                pool.sharing.active_tasks.load(Ordering::Acquire),
+                MIN_THREADS
+            );
+        }
     }
 }
 

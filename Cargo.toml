@@ -238,7 +238,7 @@ opt-level = 3
 portable-pty = { path = "vendor/portable-pty" }
 # SDK 3.5.0 with bounded ingress ownership; vendor/agent-client-protocol/KHOR.md.
 agent-client-protocol = { path = "vendor/agent-client-protocol" }
-# tiny_http 0.12.0 with bounded unread-body cleanup: vendor/tiny_http/KHOR.md.
+# tiny_http 0.12.0 with bounded cleanup and reader reservations: vendor/tiny_http/KHOR.md.
 tiny_http = { path = "vendor/tiny_http" }
 iroh = { path = "vendor/iroh" }
 # noq-proto 1.5.0 with remaining recovery and measurement patches; originally from
