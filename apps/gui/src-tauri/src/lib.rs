@@ -2766,6 +2766,15 @@ fn on_the_page_store<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     win
 }
 
+// Closed numeric startup checkpoints: no profile, command, URL or content.
+// See NATIVE_STARTUP_STAGES in the installed measurement helper.
+#[cfg(target_os = "windows")]
+fn startup_checkpoint(stage: u8) {
+    if std::env::var_os("KHOR_GUI_TRACE").is_some() {
+        eprintln!("khor app: startup checkpoint {stage}");
+    }
+}
+
 /// The window itself, **built here rather than in `tauri.conf.json`**.
 ///
 /// One thing needs it: macOS's three buttons are placed by a number that
@@ -2783,6 +2792,8 @@ fn build_the_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     #[cfg(target_os = "windows")]
     let windows_transport = window_transport::start(app.clone())?;
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(9);
     let mut win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Khor")
         .inner_size(1080.0, 720.0)
@@ -2828,6 +2839,8 @@ fn build_the_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         }
     }
     let win = on_the_page_store(win);
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(10);
     // **The overlay window waits for this page's first load** (UX-8). It
     // loads the same page, so building it beside this one put a second
     // WebKit page process and a second copy of the bundle on the CPU
@@ -5790,6 +5803,8 @@ pub fn run() {
     // moves outright; `Node::open` only rescues a process that is
     // already adrift.
     khor_node::cwd::pin();
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(0);
     // **Never a silent end** (round NET-FIX): a signal from outside says
     // who sent it on stderr — the app log — before it takes effect.
     #[cfg(all(unix, desktop))]
@@ -5801,9 +5816,15 @@ pub fn run() {
     #[cfg(target_os = "ios")]
     system_language_into_env();
     khor_node::config::apply_lang(&Node::root_from_env());
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(1);
     // If this process was re-exec'd as a session host, be one — the app
     // spawns hosts through its own binary (`host.rs main_if_host`).
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(11);
     khor_node::host::main_if_host(Node::root_from_env());
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(2);
     // AppKit's own menu items in the language just chosen — before the
     // builder brings AppKit up, which settles it (`menu::speak_at_launch`).
     // **After `main_if_host`**: a session host draws no menu.
@@ -5819,6 +5840,8 @@ pub fn run() {
     // app, and a pid file saying so made the phone's own card claim one.
     #[cfg(desktop)]
     let _ = khor_node::face::app_here(&Node::root_from_env());
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(3);
     // **The phone's machine fingerprint, asked here, on the main thread**
     // (`khor_node::hardware`): UIKit hands `identifierForVendor` out on
     // the main thread only, and this is the one moment the app is
@@ -5883,6 +5906,10 @@ pub fn run() {
     // would be a link that works only while the phone is lit in somebody's
     // hand — the phone is the thing that opens a face, not one that
     // serves it.
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(4);
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(12);
     #[cfg(desktop)]
     match khor_web::listen(Node::root_from_env(), khor_web::port()) {
         Ok(face) => eprintln!("khor web face: {}", face.addr),
@@ -5891,12 +5918,20 @@ pub fn run() {
     // This machine's readings, from before the first screen asks for
     // them (docs/SHELL.md 第十六轮): the machine page reads the
     // sampler's last round and never waits for a disk.
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(5);
     khor_node::vitals::local::start(&Node::root_from_env());
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(6);
 
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(13);
     let context = tauri::generate_context!();
     #[cfg(desktop)]
     let context = updater_package::configure(context).expect("bundled updater configuration");
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "windows")]
+    startup_checkpoint(7);
     #[cfg(target_os = "windows")]
     let builder = builder
         .append_invoke_initialization_script(window_transport::tauri_message_transport_script());
@@ -5921,6 +5956,8 @@ pub fn run() {
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()));
     builder
         .setup(|app| {
+            #[cfg(target_os = "windows")]
+            startup_checkpoint(8);
             // **The window first**: everything below reaches for it by
             // name (`build_the_window` says why it is not in the config).
             #[cfg(desktop)]

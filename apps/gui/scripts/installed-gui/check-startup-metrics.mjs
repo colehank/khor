@@ -60,3 +60,10 @@ assert.equal(network[5].error_code,1);assert.equal(network[5].cors_error_code,1)
 assert.equal(network[5].cdp_ms,6000);assert(detached);
 assert(!JSON.stringify(timeline.snapshot()).includes('private'));
 console.log('Native/OPTIONS/CDP timing privacy and detach regressions passed; no app launched');
+
+for(let stage=0;stage<=13;stage++)timeline.native('khor app: startup checkpoint '+stage);
+timeline.native('khor app: startup checkpoint 99');
+timeline.native('khor app: startup checkpoint 1 private-content');
+assert.deepEqual(timeline.snapshot().native.slice(5).map(row=>row.stage_code),Array.from({length:14},(_,i)=>i+5));
+assert(!JSON.stringify(timeline.snapshot()).includes('private'));
+console.log('Closed startup checkpoint enums passed; no app launched');
