@@ -68,7 +68,7 @@ async function pair(cli,env,dir){
 async function main(){
     const [suite,dir,sha,installer,output,python,helper,legacyCli,legacyBridge]=process.argv.slice(2);
     assert(process.platform==='win32' && process.env.GITHUB_ACTIONS==='true' && process.env.RUNNER_ENVIRONMENT==='github-hosted');
-    assert(['read','smoke','rail','navigation'].includes(suite));
+    assert(['read','smoke','rail','navigation','glisse'].includes(suite));
     assert(/^[0-9a-f]{40}$/.test(sha) && /^[0-9a-f]{64}$/.test(installer));
     const temp=await realpath(process.env.RUNNER_TEMP);
     const inside=relative(temp,await realpath(dir));
@@ -144,11 +144,17 @@ async function main(){
             assert(expected.size===0 && matrix.passed,'missing, blocked or failed installed reading case');
         }else{
             await page.waitForSelector('[data-landing-strip]');
-            await checkNavigation(page,{out,build,async resize(width,height){
+            async function resize(width,height){
                 const control=resolve(import.meta.dirname,'../../../../scripts/resize-installed-window.py');
                 const {stdout}=await exec(python,[control,String(app.pid),application,String(width),String(height)],{timeout:15000});
                 return JSON.parse(stdout);
-            }});
+            }
+            if(suite==='glisse'){
+                const {checkInstalledGlisseGroups}=await import('./glisse-driver.mjs');
+                await checkInstalledGlisseGroups(page,{out,build,guiRoot:resolve(import.meta.dirname,'../..'),resize,
+                    native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,application,
+                        webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER},repetitions:30});
+            }else await checkNavigation(page,{out,build,resize});
         }
     }finally{
         await web?.close().catch(()=>{});

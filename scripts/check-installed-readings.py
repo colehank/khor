@@ -19,7 +19,7 @@ def main():
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--suite", required=True, choices=["read", "smoke", "rail", "navigation"])
+    parser.add_argument("--suite", required=True, choices=["read", "smoke", "rail", "navigation", "glisse"])
     parser.add_argument("--helper", type=Path)
     parser.add_argument("--legacy", type=Path)
     args = parser.parse_args()
