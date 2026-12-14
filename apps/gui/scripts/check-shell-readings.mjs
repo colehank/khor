@@ -13,7 +13,7 @@ let source = sourceRef?execFileSync('git',['show',sourceRef+':apps/gui/src/hooks
 if (legacy) {
   // Execute the original App effects and refresh without maintaining a mock of
   // their policy. Fixed baseline is the RC43 B worktree's starting commit.
-  const app = execFileSync('git', ['show', base + ':apps/gui/src/App.tsx'], { encoding: 'utf8' });
+  const app = execFileSync('git', ['show', base + ':apps/gui/src/App.tsx'], { encoding: 'utf8' }).replace(/\r\n/g,'\n');
   const constants = app.slice(app.indexOf('const POLL_MS'), app.indexOf('/** How long the quit waits'));
   const effects = app.slice(app.indexOf('  // **Telling the resident'), app.indexOf('  // Also covers tab switching'));
   const refresh = app.slice(app.indexOf('  const refresh = useCallback(async () => {'), app.indexOf('\n\n\n', app.indexOf('  const refresh = useCallback(async () => {')));
@@ -26,6 +26,8 @@ if (legacy) {
     ${effects}\n${refresh}\nreturn {rawRows,devices,rowsRead,devicesRead,sessionReadError,refresh};
   }`;
 }
+if(process.argv.includes('--crlf'))source=source.replace(/\r?\n/g,'\r\n');
+source=source.replace(/\r\n/g,'\n');
 source = stripTypeScriptTypes(source.replace(/^import .*;\n/gm, ''));
 const reactNames = 'useState,useRef,useEffect,useLayoutEffect,useMemo,useCallback';
 const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable,inspectBackendReadFailure';
@@ -192,5 +194,5 @@ try {
   globalThis.window=originals.window;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;
 }
 console.error=reportError;
-console.log(JSON.stringify({mode:legacy?'legacy '+base:sourceRef?'production source '+sourceRef:'production',results},null,2));
+console.log(JSON.stringify({mode:legacy?'legacy '+base:sourceRef?'production source '+sourceRef:process.argv.includes('--crlf')?'production CRLF fixture':'production',results},null,2));
 if(results.some(r=>!r.pass))process.exitCode=1;
