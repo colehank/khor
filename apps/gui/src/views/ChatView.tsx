@@ -648,12 +648,16 @@ export function ChatView({
   readOnlyDetail,
   hideComposer = false,
   reportedConfiguration,
+  readFault,
+  onReadRetry,
 }: {
   id: string;
   readOnlyDetail?: ReactNode;
   /** The temporary import preview is a reader, with no composer surface. */
   hideComposer?: boolean;
   reportedConfiguration?: unknown;
+  readFault?:string|null;
+  onReadRetry?:()=>void;
   onReading?: SessionReading;
   watch?: boolean;
   /** Ended live hosts do not attach. Stored content uses the read-only branch. */
@@ -2195,7 +2199,7 @@ export function ChatView({
             title — had no wrap either). `break-word`, not `anywhere`: it
             leaves a table's widths alone, which scrolls in its frame. */}
         <div ref={chatColumn} data-chat-column data-selectable className="mx-auto flex min-h-full w-full max-w-measure flex-col justify-end space-y-1 break-words text-read" aria-busy={history?.busy || undefined}>
-        {history&&<HistoryReadBoundary side="older" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
+        {history&&<HistoryReadBoundary side="older" state={readFault&&!history.error?{...history,error:readFault,errorDirection:'older'}:history} waiting={historyEdgeLoading} retry={()=>readFault&&!history.error?onReadRetry?.():void historyView.current?.retry()}/>}
         {!still && captureWhy && <div role="alert" data-chat-capture-error className="text-caption text-destructive">
           {captureWhy} <Button size="sm" onClick={() => captureNow.current?.()}>{gui.region_retry}</Button>
         </div>}

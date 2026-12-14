@@ -1,3 +1,4 @@
+import {markImportApplying} from '@/lib/session-import-progress';
 import {importAgentFacts} from '@/lib/import-agent-facts';
 import {useFocusedPage} from "@/lib/focused-page";
 /** Discovery stays in the sidebar. Reading owns one ephemeral content tab. */
@@ -167,6 +168,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
       if(!live.current)break;
       const key=importRowKey(choice.home,choice.row),row=sources[choice.home]?.catalog.rows.find(row=>importRowKey(choice.home,row)===key);
       if(!row)continue;
+      markImportApplying(choice.home,row.agent,row.native_id,true);
       try{
         const action=importAction(row,sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent));let id:string;
         if(action==='import'){
@@ -181,6 +183,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
         setSources(was=>{const old=was[choice.home];return old?{...was,[choice.home]:{...old,catalog:{...old.catalog,rows:old.catalog.rows.map(item=>importRowKey(choice.home,item)===key?{...item,existing_id:id,legacy_readonly:false,takeover:false}:item)}}}:was;});
         onImported(choice,id);
       }catch(error){if(live.current)setFailures(was=>({...was,[key]:why(error)}));}
+      finally{markImportApplying(choice.home,row.agent,row.native_id,false);}
     }
     applying.current=false;if(live.current)setBatch(false);
   };

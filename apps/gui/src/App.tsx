@@ -2524,7 +2524,7 @@ export default function App() {
   const detail = sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
       <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
-        <ObservedSession key={importPreview.id} preview row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
+        <ObservedSession key={importPreview.id} preview previewSource={{home:importPreview.home,agent:importPreview.row.agent,native:importPreview.row.native_id}} row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
       </SessionLinkScope>
     </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (
