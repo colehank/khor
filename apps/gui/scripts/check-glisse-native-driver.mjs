@@ -1,7 +1,7 @@
 // Pure protocol/DOM-contract tests. Does not claim a Windows installed run.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {validateNativeProcessFacts,validBundledUrl} from './installed-gui/glisse-windows-native.mjs';
+import {validateNativeProcessFacts,validBundledUrl,decodeNativeProcessReply} from './installed-gui/glisse-windows-native.mjs';
 import {glisseControlImplementation} from './installed-gui/glisse-comparison.mjs';
 const facts={appAlive:true,imageMatches:true,descendsFromApp:true,profileMatches:true,windowFound:true,appPid:17,browserPid:23,browserName:'msedgewebview2.exe',appStart:'1234',browserStart:'1235',refreshHz:60};
 assert.equal(validateNativeProcessFacts({...facts},17).browserPid,23);
@@ -19,8 +19,19 @@ assert.equal(glisseControlImplementation(control({segmented:true})),'glisse','SD
 assert.equal(glisseControlImplementation(control({radio:true})),'glisse-radio-group');
 assert.equal(glisseControlImplementation(control({native:true})),'native-navigation');
 assert.equal(glisseControlImplementation(control()),'unknown');
+const fail=decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'display-type',kind:'permission',categoryCode:1,hresult:-2147024891,message:'private-token',path:'private-home'}),stderr:'private-home private-token',code:31});
+assert.equal(fail.diagnostic.stage,'display-type');assert.equal(fail.diagnostic.kind,'permission');assert.equal(fail.diagnostic.hresult,-2147024891);assert(!JSON.stringify(fail).includes('private-'));
+const success=decodeNativeProcessReply({stdout:JSON.stringify({ok:true,facts}),code:0});assert.deepEqual(success.facts,facts);
+assert(!decodeNativeProcessReply({stdout:JSON.stringify({ok:true,facts}),code:31}).facts,'a successful frame cannot override nonzero process exit');
+assert.equal(decodeNativeProcessReply({stderr:'ParserError private-home',code:1}).diagnostic.kind,'parse');
+assert.equal(decodeNativeProcessReply({stdout:'bad',code:0}).diagnostic.kind,'invalid-reply');
+assert.equal(decodeNativeProcessReply({stdout:'',code:1,stdinFailed:true}).diagnostic.stage,'stdin');
+assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'request',kind:'argument'}),code:31,stdinFailed:true}).diagnostic.stage,'request','late EPIPE must not hide the actual PowerShell stage');
+assert.equal(decodeNativeProcessReply({spawnCode:'ENOENT'}).diagnostic.kind,'not-found');
+assert.equal(decodeNativeProcessReply({timedOut:true,signal:'SIGTERM'}).diagnostic.kind,'timeout');
+assert.equal(decodeNativeProcessReply({stdout:JSON.stringify({ok:false,stage:'private-home',kind:'private-token'}),code:31}).diagnostic.stage,'process','protocol labels must belong to fixed enums');
 const source=await readFile(new URL('./installed-gui/glisse-windows-native.mjs',import.meta.url),'utf8');
 assert.deepEqual([...source.match(/StartsWith\('([^']+)'/)[1]].map(value=>value.charCodeAt(0)),[92,92,63,92],'PowerShell raw extended-path prefix');
 assert(source.includes(String.raw`--user-data-dir(?:=|\s+)(?:"([^"]+)"|(\S+))`),'PowerShell regex escapes must not be JS doubled');
 assert(source.includes('Get-NetTCPConnection')&&source.includes('Get-CimInstance')&&source.includes('Target.getTargetInfo'));
-console.log('PASS installed Glisse native ownership refusal and exact SDK segmented-vs-radio DOM contract (not native acceptance)');
+console.log('PASS installed Glisse native ownership, fixed private-safe process diagnostics and exact SDK segmented-vs-radio contract (not native acceptance)');

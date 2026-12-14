@@ -47,7 +47,10 @@ async function captureSpecials(page,{out,name,work}){
  * callback, never setViewportSize. All gestures/proofs below are implemented. */
 export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,resize,repetitions=30}){
  assert(resize&&isAbsolute(guiRoot)&&isAbsolute(out));assert(repetitions>=30);await mkdir(out,{recursive:true});
- const verifier=await windowsNativeTargetVerifier(page,native),work=await mkdtemp(join(out,'glisse-owned-')),results=[],guards=[];let fixtureServer;
+ const nativeEvents=[];
+ const verifier=await windowsNativeTargetVerifier(page,{...native,onDiagnostic:async event=>{
+  nativeEvents.push(event);await writeFile(join(out,'glisse-native-proof.json'),JSON.stringify({schema:1,events:nativeEvents},null,2));
+ }}),work=await mkdtemp(join(out,'glisse-owned-')),results=[],guards=[];let fixtureServer;
  try{
   await resize(1200,740);await page.locator('[data-landing-strip]').filter({visible:true}).first().waitFor();
   const stylesheet=await snapshotInstalledStyles(page,verifier.session,join(work,'native-assets'));
