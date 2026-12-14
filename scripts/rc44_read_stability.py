@@ -207,6 +207,19 @@ def windows_resource_sample(pid, api):
     return values
 
 
+def observer_counters(pid, parent, api):
+    """Only a live sibling launched by the same CI driver can be sampled."""
+    if not pid or not any(row[:2] == (pid, parent) for row in api.parents()):
+        raise ValueError("expected the installed GUI owned by this test driver")
+    identity = api.identity(pid)
+    values = windows_resource_sample(pid, api)
+    if (values["start"] != identity or api.identity(pid) != identity
+            or values["tree_errors"] or not values["tree_webview_processes"]):
+        raise ValueError("incomplete GUI process tree")
+    return {"guiCpuSeconds": values["cpu_seconds"], "treeCpuSeconds": values["tree_cpu_seconds"],
+            "rssBytes": values["rss_bytes"], "treeRssBytes": values["tree_rss_bytes"]}
+
+
 def resource_error_facts(error):
     winerror = getattr(error, "winerror", 0) or 0
     code = (1 if isinstance(error, subprocess.TimeoutExpired) else 2 if isinstance(error, PermissionError) or winerror == 5
@@ -520,6 +533,7 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--resource-self-test", action="store_true", help="numeric counters for this Python process on a fresh hosted Windows runner")
+    parser.add_argument("--observer-resources", action="store_true")
     parser.add_argument("--capture-owned-tree", action="store_true")
     parser.add_argument("--retire-owned-tree", action="store_true")
     parser.add_argument("--tree-record", type=Path)
@@ -541,6 +555,11 @@ def main():
         assert percentile([], 95) is None
         assert environment(Path("isolated"))["KHOR_VENDOR_HOME"] == str(Path("isolated/vendors"))
         print("scheduler pure helpers passed; no backend, process, lock or user data was touched")
+        return
+    if args.observer_resources:
+        if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+            parser.error("observer comparison requires a fresh hosted Windows runner")
+        print(json.dumps(observer_counters(args.gui_pid, os.getppid(), WindowsResourceAPI())))
         return
     if args.resource_self_test:
         if sys.platform!="win32" or os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":

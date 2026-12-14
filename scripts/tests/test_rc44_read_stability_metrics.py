@@ -21,6 +21,21 @@ class API:
 
 
 class Resources(unittest.TestCase):
+    def test_observer_only_exports_aggregate_counters_for_owned_live_webview(self):
+        class Tree(API):
+            def parents(self): return super().parents()[:3]
+            def identity(self, pid): return 10
+        self.assertEqual(METRICS.observer_counters(11, 1, Tree()), {
+            "guiCpuSeconds": 1, "treeCpuSeconds": 6, "rssBytes": 110, "treeRssBytes": 660,
+        })
+        with self.assertRaises(ValueError):
+            METRICS.observer_counters(11, 2, Tree())
+        for rows in (API().parents()[:1], API().parents()):
+            with patch.object(Tree, "parents", return_value=rows), self.assertRaises(ValueError):
+                METRICS.observer_counters(11, 1, Tree())
+        with patch.object(Tree, "identity", side_effect=[10, 12]), self.assertRaises(ValueError):
+            METRICS.observer_counters(11, 1, Tree())
+
     def test_owned_tree_and_pid_reuse_do_not_include_other_processes(self):
         result = METRICS.windows_resource_sample(11, API())
         self.assertEqual(result["process_count"], 3)
