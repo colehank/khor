@@ -11,6 +11,7 @@ import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {checkInstalledTurnRail} from './performance.mjs';
 const execute=promisify(execFile),AGENT='rc44-matrix-acp',OWNER='.rc44-reading-fixture-owner';
+const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
 const json=rows=>Buffer.from(rows.map(row=>JSON.stringify(row)+'\n').join(''));
 const inside=(root,path)=>{assert(isAbsolute(path)&&!relative(root,path).startsWith('..')&&!isAbsolute(relative(root,path)),'fixture path escaped its isolated root');return path};
 function rawZstd(bytes){
@@ -42,7 +43,7 @@ function turn(source,workspace,index,size,mark){
 async function freePort(){const server=createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port;await new Promise(resolve=>server.close(resolve));return port;}
 async function oldObserve({legacyBridge,legacyCli,env,sources}){
  const port=await freePort(),child=spawn(legacyBridge,[],{env:{...env,KHOR_INSTALL_SOURCE:legacyCli,BRIDGE_PORT:String(port)},stdio:['ignore','pipe','inherit']});
- const exited=once(child,'exit'),api=async(action,home)=>{const response=await fetch('http://127.0.0.1:'+port+'/session_import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({home,action}),signal:AbortSignal.timeout(60_000)});const value=await response.json();assert(response.ok,'legacy observation failed: '+JSON.stringify(value));return value;};
+ const exited=once(child,'exit'),api=async(action,home)=>{const response=await fetch('http://127.0.0.1:'+port+'/session_import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({home,action}),signal:AbortSignal.timeout(60_000)});const value=await response.json();assert(response.ok,'legacy '+action.kind+' for '+action.agent+' failed: '+JSON.stringify(value));return value;};
  try{
   const ready=await Promise.race([once(child.stdout,'data',{signal:AbortSignal.timeout(30_000)}),exited]);assert.match(String(ready[0]),/bridge listening on 127\.0\.0\.1/);child.stdout.resume();
   const response=await fetch('http://127.0.0.1:'+port+'/devices',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}),devices=await response.json(),home=devices.find(device=>device.me)?.id;assert(home);
@@ -70,14 +71,18 @@ export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBri
  const env={...system,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:join(home,'.config'),XDG_DATA_HOME:join(home,'.local/share'),XDG_CACHE_HOME:join(home,'.cache'),
   PATH:bin+(windows?';'+join(process.env.SystemRoot,'System32'):':/usr/bin:/bin'),KHOR_PATH:bin,KHOR_HOME:isolation.store,KHOR_VENDOR_HOME:home,
   CODEX_HOME:join(home,'.codex'),DSH_HOME:join(home,'.dsh'),CLAUDE_CONFIG_DIR:join(home,'.claude'),KHOR_NAME:'rc44-reading-isolated',KHOR_INSTALL_SOURCE:cli,KHOR_FIXTURE_CHAT:'1',
-  TMPDIR:root,LANG:'en_US.UTF-8',HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'localhost,127.0.0.1'};
+  TMPDIR:root,LANG:'en_US.UTF-8',HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',ALL_PROXY:'http://127.0.0.1:1',
+  http_proxy:'http://127.0.0.1:1',https_proxy:'http://127.0.0.1:1',all_proxy:'http://127.0.0.1:1',NO_PROXY:'localhost,127.0.0.1',no_proxy:'localhost,127.0.0.1',
+  KHOR_NO_MDNS:'1',KHOR_RELAY:'http://127.0.0.1:9',KHOR_RELAY_ONLY:'1',KHOR_RELAY_SUCCESSOR:'',
+  KHOR_CLAUDE_USAGE_URL:'http://127.0.0.1:9/api/oauth/usage',KHOR_CODEX_USAGE_URL:'http://127.0.0.1:9/backend-api/wham/usage'};
+ await writeFile(join(home,'.zprofile'),'export PATH='+shellQuote(env.PATH)+'\n');
+ await writeFile(join(bin,windows?'security.cmd':'security'),windows?'@exit /b 44\r\n':"#!/bin/sh\nprintf 'asked\\n' >> "+shellQuote(join(home,'keychain-asked'))+'\nexit 44\n',{mode:0o700});
  const pythonExe=python??(await execute(windows?'python':'python3',['-c','import sys; print(sys.executable)'])).stdout.trim();
  assert(isAbsolute(pythonExe),'pass an absolute Python executable');
  const codexScript=join(bin,'codex.py');await writeFile(codexScript,await readFile(new URL('../fixtures/import-codex-server.py',import.meta.url),'utf8'));
  const codexProgram=join(bin,windows?'codex.cmd':'codex');await writeFile(codexProgram,windows?'@"'+pythonExe+'" "%~dp0codex.py" %*\r\n':'#!'+pythonExe+'\n'+await readFile(codexScript,'utf8'),{mode:0o700});env.KHOR_CODEX=codexProgram;
- // rc.43 presets fail before initialize and use their qualified native reader.
- // The stub cannot install packages or touch a global npm cache.
- await writeFile(join(bin,windows?'npx.cmd':'npx'),windows?'@exit /b 1\r\n':'#!/bin/sh\nexit 1\n',{mode:0o700});
+ // No npx/npm is installed in this restricted PATH: rc43 chooses its native
+ // desktop reader instead of starting a package runner which could download.
  await mkdir(join(home,'.codex/thread-writer-locks'),{recursive:true});await writeFile(join(home,'.codex/thread-writer-locks/.coordination.lock'),'');
  const sources=[];
  for(const provider of ['codex','claude','dsh','acp'])for(const role of ['legacy','preview','write']){
