@@ -21,6 +21,10 @@ struct Version {
     compressed_end: Option<u64>,
     #[serde(default)]
     snapshot_name: Option<String>,
+    #[serde(default)]
+    source_hash: Option<String>,
+    #[serde(default)]
+    source_change: Option<String>,
 }
 struct Decoded {
     compressed_end: Option<u64>,
@@ -28,6 +32,43 @@ struct Decoded {
 }
 fn version(path: &Path) -> io::Result<FileVersion> {
     FileVersion::of(&File::open(path)?)
+}
+
+/// Keep the filesystem change stamp separate from file identity: append must
+/// preserve identity, while a same-length rewrite with restored mtime must
+/// still invalidate the unchanged-source fast path.
+fn source_observation(path: &Path) -> io::Result<(FileVersion, Option<String>)> {
+    let file = File::open(path)?;
+    let version = FileVersion::of(&file)?;
+    #[cfg(unix)]
+    let change = {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Some(format!("{}:{}", metadata.ctime(), metadata.ctime_nsec()))
+    };
+    #[cfg(windows)]
+    let change = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+        };
+        let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                (&mut info as *mut FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Some(info.ChangeTime.to_string())
+    };
+    #[cfg(not(any(unix, windows)))]
+    let change = None;
+    Ok((version, change))
 }
 
 pub(super) fn snapshot(root: &Path, source: &Path, native: &str) -> io::Result<PathBuf> {
@@ -132,6 +173,47 @@ fn decode_frames(
     })
 }
 
+/// One sequential scan proves the previous compressed prefix and records the
+/// new source digest. Metadata alone cannot distinguish append from overwrite
+/// followed by growth. Unchanged sources return before reaching this function.
+fn source_hashes(
+    path: &Path,
+    len: u64,
+    prefix: Option<u64>,
+) -> io::Result<(Option<String>, String)> {
+    crate::read_trace::measure("dsh_prefix_scan", || {
+        let mut input = File::open(path)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut scanned = 0;
+        let mut previous = None;
+        let mut buffer = [0; 32 * 1024];
+        let result = (|| {
+            while scanned < len {
+                if prefix == Some(scanned) {
+                    previous = Some(hasher.finalize().to_hex().to_string());
+                }
+                let end = prefix.filter(|at| *at > scanned).unwrap_or(len).min(len);
+                let count = (end - scanned).min(buffer.len() as u64) as usize;
+                let count = input.read(&mut buffer[..count])?;
+                if count == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "DSH source shrank during prefix validation",
+                    ));
+                }
+                hasher.update(&buffer[..count]);
+                scanned += count as u64;
+            }
+            if prefix == Some(scanned) {
+                previous = Some(hasher.finalize().to_hex().to_string());
+            }
+            Ok((previous, hasher.finalize().to_hex().to_string()))
+        })();
+        crate::read_trace::bytes("dsh_prefix_scan", scanned);
+        result
+    })
+}
+
 /// Compare on disk without materializing either complete history in memory.
 fn append_offset(path: &Path, next: &mut File) -> io::Result<Option<u64>> {
     let mut old = match File::open(path) {
@@ -180,7 +262,7 @@ fn snapshot_with(
         .truncate(false)
         .open(dir.join(format!("{key}.lock")))?;
     lock.lock()?;
-    let before = version(&source)?;
+    let (before, source_change) = source_observation(&source)?;
     let saved = fs::read(&stamp)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Version>(&bytes).ok());
@@ -196,15 +278,24 @@ fn snapshot_with(
     let saved = saved.filter(|old| {
         matches!(old.format, 1 | 2) && version(&path).is_ok_and(|now| now == old.snapshot)
     });
-    if saved.as_ref().is_some_and(|old| old.source == before) {
+    if saved
+        .as_ref()
+        .is_some_and(|old| old.source == before && old.source_change == source_change)
+    {
         return Ok(path);
     }
+    let growing = saved.as_ref().filter(|old| {
+        old.source.file == before.file && old.source.len < before.len && old.source_hash.is_some()
+    });
+    let (prefix_hash, source_hash) =
+        source_hashes(&source, before.len, growing.map(|old| old.source.len))?;
+    let previous = growing.filter(|old| old.source_hash == prefix_hash);
     let mut temp = tempfile::Builder::new()
         .prefix(&format!("{key}-"))
         .suffix(".jsonl")
         .tempfile_in(&dir)?;
-    let decoded = decode(&source, saved.as_ref(), &before, temp.as_file_mut())?;
-    if version(&source)? != before {
+    let decoded = decode(&source, previous, &before, temp.as_file_mut())?;
+    if source_observation(&source)? != (before.clone(), source_change.clone()) {
         return Err(io::Error::other(
             "DSH history changed while preparing its snapshot",
         ));
@@ -245,6 +336,8 @@ fn snapshot_with(
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned),
+        source_hash: Some(source_hash),
+        source_change,
     };
     let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     serde_json::to_writer(&mut temp, &saved)?;
@@ -387,6 +480,53 @@ mod tests {
         assert!(snapshot(root.path(), &source, "wrong-native").is_err());
     }
     #[test]
+    #[cfg(any(unix, windows))]
+    fn a_same_length_rewrite_with_restored_mtime_is_not_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(&[header(), b"alpha\n"].concat())).unwrap();
+        let first = snapshot(root.path(), &source, "fixture").unwrap();
+        let modified = fs::metadata(&source).unwrap().modified().unwrap();
+        fs::write(&source, frame(&[header(), b"omega\n"].concat())).unwrap();
+        File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let replacement = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_ne!(first, replacement);
+        assert_eq!(
+            fs::read(replacement).unwrap(),
+            [header(), b"omega\n"].concat()
+        );
+    }
+
+    #[test]
+    fn overwriting_a_prefix_then_growing_the_same_source_is_not_an_append() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(&[header(), b"alpha\n"].concat())).unwrap();
+        let first = snapshot(root.path(), &source, "fixture").unwrap();
+        let identity = version(&source).unwrap().file;
+        let expected = [header(), b"omega\n", b"new frame\n"].concat();
+        fs::write(
+            &source,
+            [
+                frame(&[header(), b"omega\n"].concat()),
+                frame(b"new frame\n"),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(identity, version(&source).unwrap().file);
+        let replaced = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_ne!(first, replaced);
+        assert_eq!(fs::read(&replaced).unwrap(), expected);
+        assert_eq!(snapshot(root.path(), &source, "fixture").unwrap(), replaced);
+    }
+
+    #[test]
     fn a_record_split_across_complete_frames_is_published_only_at_its_newline() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("native.zstd");
@@ -419,6 +559,8 @@ mod tests {
             snapshot: version(&path).unwrap(),
             compressed_end: None,
             snapshot_name: None,
+            source_hash: None,
+            source_change: None,
         };
         fs::write(
             path.with_extension("version"),
@@ -493,6 +635,77 @@ mod tests {
         // The first reader still holds the initial file across two publications.
         assert_eq!(FileVersion::of(&held).unwrap().len, first.len);
     }
+    #[test]
+    #[ignore = "remote IO cost probe: run explicitly with --ignored --nocapture"]
+    fn report_append_prefix_validation_cost() {
+        assert_eq!(
+            std::env::var("KHOR_READ_TRACE").as_deref(),
+            Ok("1"),
+            "enable anonymous byte diagnostics for the cost probe"
+        );
+        let counters = || {
+            crate::read_trace::summary("test")
+                .stages
+                .into_iter()
+                .find(|stage| stage.stage == "dsh_prefix_scan")
+                .map(|stage| (stage.total_bytes, stage.byte_events, stage.total_us))
+                .unwrap_or_default()
+        };
+        // Raw blocks and newline RLE bound two compression extremes. The
+        // latter measures IO savings, not representative conversation text.
+        for bytes in [1024 * 1024, 16 * 1024 * 1024, 64 * 1024 * 1024] {
+            for compressed in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let source = root.path().join("cost.zstd");
+                let body = if compressed {
+                    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+                    out.extend_from_slice(&(bytes as u32).to_le_bytes());
+                    let mut remaining = bytes;
+                    while remaining > 0 {
+                        let count = remaining.min(128 * 1024);
+                        let block = ((count as u32) << 3) | 2 | u32::from(count == remaining);
+                        out.extend_from_slice(&block.to_le_bytes()[..3]);
+                        out.push(b'\n');
+                        remaining -= count;
+                    }
+                    out
+                } else {
+                    frame(&vec![b'\n'; bytes])
+                };
+                fs::write(&source, [frame(header()), body].concat()).unwrap();
+                let first = snapshot(root.path(), &source, "fixture").unwrap();
+                let identity = version(&first).unwrap().file;
+                for iteration in 0..3 {
+                    File::options()
+                        .append(true)
+                        .open(&source)
+                        .unwrap()
+                        .write_all(&frame(b"append record\n"))
+                        .unwrap();
+                    let source_bytes = fs::metadata(&source).unwrap().len();
+                    let before = counters();
+                    let start = std::time::Instant::now();
+                    let next = snapshot(root.path(), &source, "fixture").unwrap();
+                    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    let after = counters();
+                    assert_eq!(after.0 - before.0, source_bytes);
+                    assert_eq!(after.1 - before.1, 1);
+                    assert_eq!(identity, version(&next).unwrap().file);
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({
+                            "probe": "dsh-append-cost", "decoded_base_bytes": bytes,
+                            "encoding": if compressed { "rle-extreme" } else { "raw-block" },
+                            "iteration": iteration, "source_bytes": source_bytes,
+                            "expected_prefix_scan_bytes": source_bytes,
+                            "delta_decoded_bytes": 14, "append_snapshot_ms": elapsed_ms
+                        })
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_waiting_snapshot_does_not_block_an_unrelated_session() {
         use std::{sync::mpsc, thread, time::Duration};
