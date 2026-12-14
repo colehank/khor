@@ -98,10 +98,18 @@ impl Discovery {
                 Err(error.said().to_owned())
             }
             CatalogProbe::Available {
-                catalog,
+                mut catalog,
                 agent_name,
                 agent_version,
             } => {
+                // ACP is authoritative about membership. DSH 0.2.1-rc.5
+                // lists no titles; join only unique rows from this profile.
+                if native_history_agent(spec) == Some("dsh")
+                    && !catalog.sessions.is_empty()
+                    && let Ok(local) = local_catalog(node, "dsh").await
+                {
+                    stored::fill_titles(&mut catalog, local);
+                }
                 let verified_adapter = match (agent_name, agent_version) {
                     (Some(name), Some(version)) if registry_runner(spec) => spec
                         .args

@@ -39,6 +39,37 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<SessionCatalog, Strin
     };
     Ok(readonly(rows))
 }
+/// Compare the recorded directory independently of native identity. Equal
+/// absolute spellings may still supply a title after the directory was removed.
+pub(super) fn same_directory(a: &Path, b: &Path) -> bool {
+    a.is_absolute()
+        && b.is_absolute()
+        && (a == b
+            || a.canonicalize()
+                .is_ok_and(|a| b.canonicalize().as_ref().ok() == Some(&a)))
+}
+
+pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
+    let mut unique = std::collections::HashMap::new();
+    for row in local.sessions {
+        unique
+            .entry(row.id.clone())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(row));
+    }
+    for row in &mut catalog.sessions {
+        if row
+            .title
+            .as_deref()
+            .is_none_or(|title| title.trim().is_empty())
+            && let Some(Some(original)) = unique.get(&row.id)
+            && same_directory(&original.cwd, &row.cwd)
+        {
+            row.title.clone_from(&original.title);
+        }
+    }
+}
+
 fn readonly(sessions: Vec<CatalogSession>) -> SessionCatalog {
     SessionCatalog {
         capabilities: CatalogCapabilities {
@@ -55,6 +86,45 @@ mod tests {
     use crate::session_import::{SessionImportAction, SessionImportReply};
     use crate::{Node, SessionId};
     use serde_json::json;
+
+    #[test]
+    fn local_titles_do_not_change_membership_or_cross_identity_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let make = |id: &str, title: Option<&str>| CatalogSession {
+            id: id.to_owned(),
+            cwd: root.path().to_owned(),
+            title: title.map(str::to_owned),
+            updated_at: None,
+            archived: None,
+        };
+        let mut catalog = readonly(vec![
+            make("same", None),
+            make("conflict", None),
+            make("moved", None),
+            make("original", Some("Renamed")),
+            make("empty", None),
+        ]);
+        let mut moved = make("moved", Some("Other project"));
+        moved.cwd.push("other");
+        let local = readonly(vec![
+            make("same", Some("Local title")),
+            make("conflict", Some("A")),
+            make("conflict", Some("B")),
+            moved,
+            make("original", Some("Older")),
+            make("unlisted", Some("Extra")),
+        ]);
+        fill_titles(&mut catalog, local);
+        let titles: Vec<_> = catalog
+            .sessions
+            .iter()
+            .map(|s| s.title.as_deref())
+            .collect();
+        assert_eq!(
+            titles,
+            [Some("Local title"), None, None, Some("Renamed"), None]
+        );
+    }
 
     #[test]
     fn desktop_histories_without_cli_support_readonly_preview_and_import() {
