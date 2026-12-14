@@ -63,14 +63,15 @@ pub(crate) fn program(provider: &str) -> Option<String> {
         .or_else(|| crate::agent_fleet::adapter_program(provider))
 }
 
-/// A missing env credential and a missing managed store are conclusive for
-/// the audited default profile. Store presence alone never proves sign-in.
-/// Do not open the store or include environment values in a verdict.
+/// ACP can resume without an account. Require at least a nonempty credential
+/// source for the audited default profile. An unrelated project .env is not
+/// evidence. Never read stored secrets or expose a value in the verdict.
 pub(super) fn dsh_missing_auth(root: &Path) -> bool {
     std::env::var_os("DEEPSEEK_API_KEY").is_none_or(|key| key.is_empty())
         && !crate::adaptor::dsh_home(root)
             .join(".credentials.yaml")
-            .is_file()
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() != 0)
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
