@@ -51,6 +51,7 @@ use windows_sys::Win32::{
 };
 
 pub(super) struct Process {
+    pid: u32,
     process: OwnedHandle,
     job: Option<OwnedHandle>,
     cancel: Arc<OwnedHandle>,
@@ -58,6 +59,10 @@ pub(super) struct Process {
 }
 
 impl Process {
+    pub(super) fn id(&self) -> u32 {
+        self.pid
+    }
+
     pub(super) fn cancel_io(&mut self) {
         let _ = unsafe { SetEvent(self.cancel.as_raw_handle()) };
     }
@@ -211,6 +216,7 @@ pub(super) fn spawn_with_profile(
     drop((child_stdin, child_stdout, child_stderr));
     Ok((
         Process {
+            pid: info.dwProcessId,
             process,
             job: Some(job),
             cancel,

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 mod admission;
 pub(crate) mod binding;
 mod discovery;
+#[cfg(any(windows, target_os = "macos"))]
+mod dsh_desktop;
 pub(crate) mod exclusive;
 mod external_owner;
 pub(crate) use discovery::{history_command, public_refusal};

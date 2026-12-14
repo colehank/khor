@@ -114,7 +114,7 @@ impl Token {
     }
 }
 
-/// Structured identity only. A later Mac/Linux adapter must capture and compare
+/// Structured identity only. The platform adapter must capture and compare
 /// actual boot/start facts; serialization or a PID does not establish ownership.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +128,10 @@ pub(super) struct ProcessStamp {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "os", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum ProcessStart {
+    Windows {
+        creation_time: u64,
+        session: u32,
+    },
     Mac {
         seconds: u64,
         microseconds: u32,
@@ -150,6 +154,10 @@ impl ProcessStamp {
         }
         hex(&self.boot, 32)?;
         match self.start {
+            ProcessStart::Windows {
+                creation_time,
+                session,
+            } if creation_time != 0 && session != u32::MAX && self.group == self.pid => Ok(()),
             ProcessStart::Mac {
                 seconds,
                 microseconds,
