@@ -17,6 +17,13 @@ const id=index=>'rc44-call-'+String(index).padStart(3,'0');
 class ToolFailure extends Error{constructor(stageCode,kindCode=1,httpStatus=0){super('Installed tool wire check failed');Object.assign(this,{stageCode,kindCode,httpStatus});}}
 const need=(value,code)=>{if(!value)throw new ToolFailure(code)};
 const commands=new Set(['devices','invite','pair','sync_now','session_import','session_content','history_begin','history_cancel','history_page','history_activity']);
+// Never export diagnostics that can contain a ticket, path, or peer name.
+function failureKind(error){
+ const text=String(error);
+ const kinds=[/timed? ?out|超时/i,/unreachable|no route|找不到|无法连接/i,/denied|permission|拒绝/i,/invalid|无效/i,/not found|unknown command|未找到/i,/busy|繁忙/i,/ticket|invite|凭据|邀请/i,/closed|connection lost|关闭/i,/already|已加入/i,/disconnected|connect|dial|连接/i];
+ const i=kinds.findIndex(re=>re.test(text));
+ return i<0?2:30+i;
+}
 const ownedFixtures=new WeakSet(),ownedSources=new WeakMap();
 const hosted=()=>process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted';
 export function assertNumericToolReport(value){
@@ -51,7 +58,7 @@ export async function prepareInstalledToolFixture({root,cli,build,node=process.e
   await mkdir(root); // Refuse reuse, even of another synthetic run.
   const home=join(root,'home'),work=join(root,'work'),bin=join(root,'bin'),tmp=join(root,'tmp');
   for(const path of [home,work,bin,tmp])await mkdir(path);
-  const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>/^(SystemRoot|WinDir|ComSpec)$/i.test(key))),
+  const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>/^(SystemRoot|WinDir|ComSpec|ProgramFiles(?:\(x86\))?|ProgramData|PATHEXT|OS|PROCESSOR_ARCHITECTURE)$/i.test(key))),
    HOME:home,USERPROFILE:home,TMPDIR:tmp,TEMP:tmp,TMP:tmp,PATH:bin,KHOR_PATH:bin,KHOR_HOME:home,KHOR_VENDOR_HOME:home,
    APPDATA:join(home,'AppData','Roaming'),LOCALAPPDATA:join(home,'AppData','Local'),XDG_CONFIG_HOME:join(home,'.config'),XDG_DATA_HOME:join(home,'.local','share'),XDG_CACHE_HOME:join(home,'.cache'),
    CODEX_HOME:join(home,'.codex'),DSH_HOME:join(home,'.dsh'),CLAUDE_CONFIG_DIR:join(home,'.claude'),
@@ -169,14 +176,19 @@ export async function checkInstalledToolWire(nativePage,{fixture,source,viewerHo
   const viewer=await native('devices'),sourceRows=await source.api('devices'),own=viewer.find(row=>row.me),owner=sourceRows.find(row=>row.me);
   need(own?.id===viewerHomeId&&owner?.id&&owner.id!==own.id&&owner.name==='rc44-tool-source',14);
   stage=2;
-  await native('pair',{ticket:(await source.api('invite')).token});
-  for(const api of [native,source.api]){const outcomes=await api('sync_now');need(outcomes.length>0&&outcomes.every(row=>row.ok===true),15);const devices=await api('devices');need(devices.length===2&&devices.some(row=>row.id===owner.id)&&devices.some(row=>row.id===own.id),15)}
-  stage=3;
+  const {token}=await source.api('invite');
+  need(typeof token==='string'&&token.length>0,25);
+  stage=21;
+  await native('pair',{ticket:token});
+  for(const api of [native,source.api]){stage=api===native?22:24;const outcomes=await api('sync_now');need(outcomes.length>0&&outcomes.every(row=>row.ok===true),15);stage++;const devices=await api('devices');need(devices.length===2&&devices.some(row=>row.id===owner.id)&&devices.some(row=>row.id===own.id),15)}
+  stage=31;
   const catalog=await source.api('session_import',{home:owner.id,action:{kind:'refresh',agent:AGENT}});need(catalog.value.rows.some(row=>row.native_id===fixture.nativeId),16);
   const previewArgs={home:owner.id,action:{kind:'preview',agent:AGENT,native_id:fixture.nativeId}};
+  stage=32;
   const preview=await source.api('session_import',previewArgs);need(preview.id&&preview.locator,16);
   const ident=preview.id,bindings=[];
-  for(const api of [native,source.api]){const answer=await api('session_content',{id:ident,locator:preview.locator});need(answer.kind==='available',17);bindings.push(answer.binding)}
+  for(const api of [native,source.api]){stage=api===native?33:34;const answer=await api('session_content',{id:ident,locator:preview.locator});need(answer.kind==='available',17);bindings.push(answer.binding)}
+  stage=35;
   const old=await pageSnapshot(source.api,ident,bindings[1]);
   async function compare(phaseCode,snapshot,count,appended){
    const results=[];
@@ -194,7 +206,7 @@ export async function checkInstalledToolWire(nativePage,{fixture,source,viewerHo
   stage=6;assertInstalledToolRowsMatch(initial,await compare(2,old,fixture.count,false));
   stage=7;await compare(3,fresh,fixture.count+1,true);
   need(report.checks.length===6,20);report.passed=true;report.stageCode=8;
- }catch(error){report.stageCode=stage;report.failure={kindCode:error instanceof ToolFailure?error.kindCode:2,code:error instanceof ToolFailure?error.stageCode:199,httpStatus:error instanceof ToolFailure?error.httpStatus:0};}
+ }catch(error){report.stageCode=stage;report.failure={kindCode:error instanceof ToolFailure?error.kindCode:failureKind(error),code:error instanceof ToolFailure?error.stageCode:199,httpStatus:error instanceof ToolFailure?error.httpStatus:0};}
  assertNumericToolReport(report);await writeFile(join(out,'installed-tool-wire.json'),JSON.stringify(report,null,2));
  if(!report.passed)throw new ToolFailure(report.stageCode,report.failure.code,report.failure.httpStatus);
  return report;
