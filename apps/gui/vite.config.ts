@@ -27,7 +27,9 @@ const contextMenuGesture: Plugin = {
   name: "glisse-context-menu-gesture",
   enforce: "pre",
   transform(code, id) {
-    if (!id.endsWith("/glisse/dist/index.js")) return null;
+    // The dev server may append its dependency version to an excluded ESM
+    // module. Do not transform ?raw or other non-module requests.
+    if (!/\/glisse\/dist\/index\.js(?:\?v=[\da-f]+)?$/i.test(id)) return null;
     const press = "pressed.current = document.activeElement;";
     if (createHash("sha256").update(code).digest("hex") !==
         "ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f") {

@@ -35,19 +35,19 @@ export function checkRelationalStyles() {
     const top = fade();
     scroll.setAttribute('data-foot', '');
     requireStyle(top !== base && top !== fade(), 'bar and footer fades');
-    let broad = 0;
+    const broad = [];
     function visit(sheet) {
       for (const rule of sheet.cssRules) {
         const selector = rule.selectorText ?? '';
         if (selector.includes(':has(') && (
           selector.includes('group-has-data-') ||
           /:has\([^{}]*?\)\s*>\s*(?:\*|:first-child|:not\(\[data-content-reader-find\]\))(?=,|$)/.test(selector)
-        )) broad++;
+        )) broad.push(selector);
         if (rule.cssRules) visit(rule);
       }
     }
     for (const sheet of document.styleSheets) visit(sheet);
-    requireStyle(!broad, 'Unbounded relational selectors in installed styles: ' + broad);
+    requireStyle(!broad.length, 'Unbounded relational selectors: ' + broad.slice(0, 4).join(' | '));
   } finally {
     host.remove();
   }
