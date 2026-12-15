@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import assert from 'node:assert/strict';
+import './check-navigation-seats.mjs';
 const load=(path,name)=>new Function(stripTypeScriptTypes(readFileSync(path,'utf8'),{mode:'strip'}).replace(/^export /gm,'')+'\nreturn '+name+';')();
 const Feedback=load('src/lib/navigation-feedback.ts','NavigationFeedback'),Shell=load('src/lib/shell-navigation.ts','ShellNavigation');
 const feedback=new Feedback();let guard,approved;const navigation=new Shell(()=>guard??null);
@@ -16,7 +17,8 @@ assert(commits>=4);navigation.dispose();
 // Execute the production wide onGo and goLanding callbacks, not a second
 // version of their same-seat rule. Content is still A while approval shows B.
 const app=readFileSync('src/App.tsx','utf8');
-const wide=app.match(/onGo=\{\(key\) => \{([\s\S]*?)\n\s*\}\}/)?.[1];assert(wide);
+const wide=app.match(/const wideNavigation=useCommittedCallback\(\(key:string\)=>\{([\s\S]*?)\n\s*\}\);/)?.[1];assert(wide);
+assert(app.includes('onGo={wideNavigation}')&&app.includes('onMore={navigationMore}')&&app.includes('onMe={navigationMe}'),'the stable events must be the real navigation props');
 const goStart=app.indexOf('  const goLanding = '),goEnd=app.indexOf('\n  const me = ',goStart);assert(goStart>0&&goEnd>goStart);
 const goSource=stripTypeScriptTypes(app.slice(goStart,goEnd),{mode:'strip'});
 const pending=new Feedback();pending.confirm('sessions','devices');let folded=0,moved;

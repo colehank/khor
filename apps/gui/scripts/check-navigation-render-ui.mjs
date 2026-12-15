@@ -1,0 +1,66 @@
+// Real wide navigation/SDK; synthetic owner state, no transport or API replies.
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {join,isAbsolute,basename} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createServer} from 'vite';
+import {chromium,webkit} from 'playwright-core';
+const gui=fileURLToPath(new URL('..',import.meta.url)),out=process.env.NAV_RENDER_OUT??process.env.CHECK_OUT;
+assert(out&&isAbsolute(out),'supply absolute NAV_RENDER_OUT');await mkdir(out,{recursive:true});
+const fixture=await mkdtemp(join(gui,'.navigation-render-')),results=[],engines=(process.env.NAV_RENDER_ENGINES??'chromium,webkit').split(',');assert(engines.every(name=>['chromium','webkit'].includes(name)));
+await writeFile(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
+await writeFile(join(fixture,'probe.tsx'),`
+import React,{useState,useMemo,startTransition}from'react';import{createRoot}from'react-dom/client';
+import{LandingStrip,LandingStripBody}from'/src/components/LandingStrip';import{IconSessions,IconDevices,IconQuota,IconFiles,IconBrowser}from'/src/components/icons';
+import{NavigationFeedback}from'/src/lib/navigation-feedback';import{useCommittedCallback}from'/src/hooks/use-committed-callback';import{TooltipProvider}from'/src/components/ui/tooltip';import{speaking,gui}from'/src/gen/catalog';import{speakLang}from'/src/lang';
+import'/src/styles/tokens.css';import'/src/styles/app.css';import'/src/styles/glisse-theme.css';
+document.documentElement.dataset.glisseRefraction='off';document.documentElement.dataset.theme='light';speakLang('en');
+const icons=[IconDevices,IconSessions,IconQuota,IconFiles,IconBrowser],keys=['devices','sessions','quota','workspaces','browser'];
+function Group({candidate,version,language,width,badge,reordered}){
+ const[active,setActive]=useState('sessions'),[feedback]=useState(()=>new NavigationFeedback()),[settlements,setSettlements]=useState(0);
+ const seats=useMemo(()=>{const labels=[gui.devices_tab,gui.sessions_tab,gui.accounts_tab,gui.workspaces_tab,gui.browser_tab],all=keys.map((key,index)=>{const Glyph=icons[index];return{key,name:labels[index],glyph:<Glyph/>,badge:key==='sessions'?badge:undefined};});if(reordered)all.unshift(all.pop());return{shown:all.slice(0,4),more:all.slice(4)};},[language,badge,reordered]);
+ const go=useCommittedCallback(key=>{window.navigationAction={version,key};feedback.confirm(active,key);startTransition(()=>setActive(key));}),more=useCommittedCallback(()=>window.navigationAction={version,key:'settings'}),me=useCommittedCallback(()=>window.navigationAction={version,key:'me'});
+ const Control=candidate&&${process.env.NAV_RENDER_BASELINE!=='1'}?LandingStrip:LandingStripBody;
+ return <section data-navigation-group={candidate?'candidate':'baseline'} style={{width}}><div className="flex h-pane-head"><Control seats={seats.shown} more={seats.more} active={active} feedback={feedback} moreOn={seats.more.some(seat=>seat.key===active)} onGo={go} onMore={more} onMe={me} portalMenu/></div><output data-active>{active}</output><button data-settle onClick={()=>{if(feedback.snapshot())feedback.settle(active);else feedback.confirm(active,active);setSettlements(value=>value+1);}}>Same selected value, change feedback snapshot</button><output data-settlements>{settlements}</output></section>;
+}
+function Probe(){const[version,update]=useState(0),[language,setLanguage]=useState(speaking()),[width,resize]=useState(320),[badge,setBadge]=useState(0),[reordered,reorder]=useState(false);return <main style={{padding:20}}>
+ <button data-update onClick={()=>update(value=>value+1)}>Unrelated owner update</button><button data-language onClick={()=>{speakLang(language==='en'?'zh':'en');setLanguage(speaking());}}>Language</button><button data-resize onClick={()=>resize(value=>value===320?380:320)}>Resize</button><button data-badge onClick={()=>setBadge(value=>value?0:3)}>Badge</button><button data-order onClick={()=>reorder(value=>!value)}>Order</button><button data-theme onClick={()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'}>Theme</button>
+ <output data-version>{version}</output><div style={{display:'flex',gap:24}}><Group width={width} version={version} language={language} badge={badge} reordered={reordered}/><Group candidate width={width} version={version} language={language} badge={badge} reordered={reordered}/></div></main>;}
+createRoot(document.getElementById('root')).render(<TooltipProvider><Probe/></TooltipProvider>);
+`);
+let server;
+try{
+ server=await createServer({root:gui,configFile:join(gui,'vite.config.ts'),cacheDir:join(fixture,'.vite'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'});await server.listen();const port=server.httpServer.address().port;
+ for(const engine of engines){
+  const browser=await({chromium,webkit}[engine]).launch({headless:true}),page=await browser.newPage({viewport:{width:1100,height:760}}),result={engine,passed:false},errors=[];results.push(result);page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.name));let stage=1;
+  try{
+   await page.goto('http://127.0.0.1:'+port+'/'+basename(fixture)+'/index.html');await page.evaluate(()=>document.fonts.ready);
+   await page.waitForFunction(()=>[...document.querySelectorAll('[data-navigation-group]')].every(group=>group.querySelector('.lg-tab-bar-glass')?.style.getPropertyValue('--lg-rim')&&group.querySelector('[data-rail-more]')?.style.getPropertyValue('--lg-rim')));
+   await page.waitForFunction(()=>!document.querySelector('[data-navigation-group] [inert]'));
+   await page.evaluate(()=>{
+    const owners=new Map(),counts={baseline:[0,0],candidate:[0,0]},nodes=[];
+    for(const group of document.querySelectorAll('[data-navigation-group]'))[group.querySelector('.lg-tab-bar-glass'),group.querySelector('[data-rail-more]')].forEach((node,index)=>{if(!node)throw Error('real navigation material missing');owners.set(node,[group.dataset.navigationGroup,index]);nodes.push(node);});
+    const observer=new MutationObserver(rows=>{for(const row of rows){const[key,index]=owners.get(row.target);counts[key][index]++;}});for(const node of owners.keys())observer.observe(node,{attributes:true,attributeFilter:['style','data-rim']});window.navigationRender={counts,nodes,observer};
+   });
+   stage=2;for(let index=1;index<=30;index++){await page.locator('[data-update]').click();await page.waitForFunction(value=>document.querySelector('[data-version]').textContent===String(value),index);}
+   await page.waitForFunction(()=>window.navigationRender.counts.baseline[0]>=30);result.ownerCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts));assert.deepEqual(result.ownerCounts.candidate,[0,0],'unchanged wide navigation refitted on unrelated owner commits');
+   stage=3;const candidate=page.locator('[data-navigation-group=candidate]');
+   // Measurement only: pending -> settled can change the store snapshot while
+   // keeping every effective SDK prop and selected value unchanged.
+   for(let index=1;index<=30;index++){await candidate.locator('[data-settle]').click();await page.waitForFunction(value=>document.querySelector('[data-navigation-group=candidate] [data-settlements]').textContent===String(value),index);}
+   result.settledValueCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts.candidate));
+   for(let index=0;index<30;index++){const key=index%2?'sessions':'devices';await candidate.locator('[data-landing='+key+']').click();await page.waitForFunction(value=>{const root=document.querySelector('[data-navigation-group=candidate]');return root.querySelector('[data-active]').textContent===value&&root.querySelector('[data-landing='+value+']')?.closest('[role=tab]')?.getAttribute('aria-selected')==='true';},key);}
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));result.selectionCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts.candidate));assert(result.selectionCounts[0]-result.settledValueCounts[0]>=30,'actual selection must still update the SDK');assert.equal(result.selectionCounts[1],0,'ordinary selection refitted the unchanged More control');assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'sessions'});
+   await page.evaluate(()=>window.navigationRender.observer.disconnect());
+   stage=4;await candidate.locator('[data-rail-more]').click();await page.locator('[data-more-landing=browser]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'browser'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-more-page]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'settings'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-me]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'me'});
+   stage=5;await page.locator('[data-badge]').click();assert.equal(await candidate.locator('[data-landing=sessions] [data-nav-badge]').innerText(),'3');await page.locator('[data-badge]').click();assert.equal(await candidate.locator('[data-nav-badge]').count(),0);await page.locator('[data-order]').click();assert.equal(await candidate.locator('[data-landing]').first().getAttribute('data-landing'),'browser');
+   const oldName=await candidate.locator('[data-landing=devices]').getAttribute('title');await page.locator('[data-language]').click();assert.notEqual(await candidate.locator('[data-landing=devices]').getAttribute('title'),oldName,'catalog language must invalidate navigation seats');
+   result.stepCode=1;await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>!document.querySelector('[data-navigation-group=candidate] [data-morphing]'));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));const track=candidate.locator('.lg-tab-bar-glass'),oldRim=await track.evaluate(node=>node.style.getPropertyValue('--lg-rim'));await page.locator('[data-theme]').click();await page.waitForFunction(rim=>document.querySelector('[data-navigation-group=candidate] .lg-tab-bar-glass').style.getPropertyValue('--lg-rim')!==rim,oldRim);
+   result.stepCode=2;const before=await candidate.locator('[data-landing-strip]').evaluate(node=>({width:node.getBoundingClientRect().width,rim:node.querySelector('.lg-tab-bar-glass').style.getPropertyValue('--lg-rim')}));await page.locator('[data-resize]').click();await page.waitForFunction(before=>{const node=document.querySelector('[data-navigation-group=candidate] [data-landing-strip]');return node.getBoundingClientRect().width>before.width&&node.querySelector('.lg-tab-bar-glass').style.getPropertyValue('--lg-rim')!==before.rim;},before);
+   assert(await page.evaluate(()=>window.navigationRender.nodes.every(node=>node.isConnected)),'memoization replaced a mounted SDK control');
+   stage=6;await page.evaluate(()=>{document.documentElement.setAttribute('data-window-transparent','');document.documentElement.setAttribute('data-window-native-chrome','');window.dispatchEvent(new Event('khor:window-surface'));});await candidate.locator('[data-landing-strip][data-navigation-glass-native]').waitFor();await candidate.locator('[data-landing-strip]').getByRole('tab').first().click();assert.equal(await candidate.locator('[data-active]').innerText(),'browser');assert.deepEqual(errors,[]);result.passed=true;
+  }catch(error){result.stageCode=stage;result.kindCode=error.name==='TimeoutError'?3:error.code==='ERR_ASSERTION'?1:2;result.line=Number(error.stack?.match(/check-navigation-render-ui\.mjs:(\d+)/)?.[1]??0);}
+  finally{await page.evaluate(()=>{window.navigationRender?.observer.disconnect();delete window.navigationRender;}).catch(()=>{});await page.close();await browser.close();await writeFile(join(out,'navigation-render.json'),JSON.stringify({scope:'real wide navigation render lifecycle; not native performance acceptance',results}));}
+ }
+}finally{await server?.close();await rm(fixture,{recursive:true,force:true});}
+assert.equal(results.length,engines.length);assert(results.every(row=>row.passed),'wide navigation rendering regression');

@@ -86,7 +86,8 @@ import { SessionContentPane } from "@/views/SessionContent";
 import { useContentNavigation } from "@/hooks/use-content-navigation";
 import { MobileContentSheet } from "@/views/MobileSessionContent";
 import { useBrowseTabs } from "@/browse/use-browse-tabs";
-import { gui, msg, menu } from "@/gen/catalog";
+import { gui, msg, menu, speaking } from "@/gen/catalog";
+import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import { lasting } from "@/words";
 import {
   forgetSidePlace,
@@ -1227,18 +1228,16 @@ export default function App() {
   // are the user's first three landings; 更多 holds the rest, 设置 and
   // this machine, and is lit while any of them is on screen.
   const navOrder = useNavOrder();
-  const seatOf = (key: Landing): NavSeat => {
-    const l = landings().find((x) => x.key === key)!;
-    return {
-      key,
-      name: l.name,
-      glyph: l.glyph,
-      // Only the sessions seat counts anything: the badge rule is that it
-      // must be able to reach zero (docs/UX.md 状态呈现), and machines do
-      // not go away when you have looked at them.
-      badge: key === "sessions" ? blockedOrUnread : undefined,
+  const navigationLanguage=speaking();
+  const navigationSeats=useMemo(()=>{
+    const choices=landings();
+    const seatOf=(key:Landing):NavSeat=>{
+      const l=choices.find(item=>item.key===key)!;
+      // Only sessions counts; zero must reach visible and overflow seats.
+      return {key,name:l.name,glyph:l.glyph,badge:key==='sessions'?blockedOrUnread:undefined};
     };
-  };
+    return {shown:navOrder.slice(0,NAV_SHOWN).map(seatOf),more:navOrder.slice(NAV_SHOWN).map(seatOf)};
+  },[navOrder,blockedOrUnread,navigationLanguage]);
   // **Each seat keeps its place** (the audit fix plan F7.1; N11): the
   // narrow bar's seats each remember the screen they were on and how far
   // down it was, the wide landings how far down their list and board
@@ -1329,23 +1328,27 @@ export default function App() {
     setSwitchingTabs(false);
   });
   const dial = !narrow && morePage === "me";
+  // Avoid lending each owner render to unchanged SDK controls. Events still
+  // read the most recent committed route/guard, including pending selections.
+  const wideNavigation=useCommittedCallback((key:string)=>{
+    if(navigationFeedback.isCurrent(morePage===null?landing:null,key))listPane.toggle();
+    else goLanding(key as Landing);
+  });
+  const navigationMore=useCommittedCallback(enterMore),navigationMe=useCommittedCallback(openMyKhor);
   const strip = (
     <LandingStrip
       collapsed={folded}
       portalMenu={!folded&&!dial}
-      seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
-      more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      seats={navigationSeats.shown}
+      more={navigationSeats.more}
       feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       // Tinted on every page reached through it, 我的 khor too (F3.6; W23),
       // and while the open landing is one of the folded ones.
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
-      onGo={(key) => {
-        if (navigationFeedback.isCurrent(morePage===null?landing:null,key)) listPane.toggle();
-        else goLanding(key as Landing);
-      }}
-      onMore={enterMore}
-      onMe={openMyKhor}
+      onGo={wideNavigation}
+      onMore={navigationMore}
+      onMe={navigationMe}
     />
   );
   /** The SDK trigger is the leading control in the content toolbar. Normal
@@ -1356,8 +1359,8 @@ export default function App() {
   ) : null;
   const nav = (
     <FloatNav
-      seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
-      more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      seats={navigationSeats.shown}
+      more={navigationSeats.more}
       feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}

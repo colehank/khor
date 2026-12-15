@@ -9,6 +9,8 @@
 
 `IMPORT_RENDER_OUT=/abs npm run import-controls-render-ui` 在 Chromium/WebKit 对照实际导入头控件的 30 次父更新，再做 30 次真实目录／最近切换；未变化的返回、机器、筛选、搜索、刷新、确认控件不重复拟合。原控件反例保留（`IMPORT_RENDER_BASELINE=1` 应在无关更新门变红）。随后检查最新选择的 Apply、切机器清除筛选、Refresh 所属、batch 禁用与 loading、语言、真实 resize/theme/按压及原 DOM。该门不关闭 SDK 动效、不替代完整导入功能门或安装版 S5。
 
+`node scripts/check-navigation-seats.mjs` 执行 App 实际导航项派生，检查无关提交引用稳定、当前顺序、语言、badge 与溢出降零；已随既有 `check-navigation-feedback.mjs` 接入 `npm run frontend-async-lifecycle`，pending 旧路由不能折叠错误页面的反断言保留。`NAV_RENDER_OUT=/abs node scripts/check-navigation-render-ui.mjs` 在 Chromium/WebKit 的真实宽导航中对照 30 次父更新，再做 30 次实际选中：只有正在切换的 SDK 控件更新，More 不重复拟合。继续验证最新事件、More 三类动作、badge、顺序、语言、主题、真实 resize、DOM 与原生材质能力切换。`NAV_RENDER_BASELINE=1` 应在父更新门 stage 2 变红；该门不替代完整导航手势／设置草稿门或安装版 S5 的 30 轮数值门。
+
 `npm run lab:workbench` 启动 Storybook 验收工作台；`npm run lab:workbench:build` 构建静态工作台，嵌入完整正式 App Lab，设备尺寸与环境参数仅用于预览。
 
 ## 一、什么必须走 token
