@@ -147,11 +147,20 @@ The browser persists a token before submitting. The source serializes attempts
 and keeps request receipts under `.khor/import-actions`. It reconciles a lost
 reply against the published original and the execution record. A confirmed
 refusal can be retried after the worker has exited. An uncertain attempt
-remains blocked pending reconciliation. On Windows a normal close waits for
-the provider's Job to empty. If the host crashes before it records that exit,
-a missing process ID alone cannot confirm that all writers stopped.
-Refresh the session list before
-trying again. Do not use a fresh token to bypass an uncertain result.
+remains blocked pending reconciliation.
+
+After a host crash, refresh the session list on the execution machine. If the
+original session was already published, retrying the import returns that same
+entry. Use its recovery action to continue. If the host stopped before
+publication, retry the original import with the same token and unchanged
+launch settings. Khor can offer this retry for supported native sessions
+when it verifies that the host and provider process groups have ended and
+the original writer lock is free. An incomplete publication or an unknown
+owner still blocks recovery. Do not use a fresh token to bypass this check.
+
+On Windows a normal close waits for the provider's Job to empty. If the host
+crashes before it records that exit, a missing process ID alone cannot
+confirm that all writers stopped.
 
 IPC and authenticated QUIC route each request to the selected home. Incoming
 requests cannot forward themselves to another machine. Mutations never use

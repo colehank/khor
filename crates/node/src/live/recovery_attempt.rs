@@ -2043,6 +2043,28 @@ pub(super) fn interrupted_import(
         && interrupted_owner(&doc, native, false, absent))
 }
 
+/// A positive result can only return the already committed acknowledgement.
+/// It never authorizes another launch or a Join. read() validates that the
+/// recorded Opened result names precisely this ID and run.
+pub(super) fn published_replay(
+    directory: &Path,
+    arguments: &Arguments,
+    token: &Token,
+    run: &str,
+) -> Result<bool, String> {
+    let Some(document) = read(directory)? else {
+        return Ok(false);
+    };
+    Ok(document.cleanup_barrier.is_none()
+        && document.high_water == token.epoch
+        && document.latest.as_ref().is_some_and(|last| {
+            last.phase == Phase::RunPublished
+                && last.run_id == run
+                && &last.arguments == arguments
+                && &last.token == token
+        }))
+}
+
 /// A read-only publication projection, not provider ownership or an endpoint
 /// authorization. The actual attach still authenticates GUI2 and its lease.
 pub(super) fn published_run(
@@ -2469,6 +2491,18 @@ mod tests {
             run_id: last.run_id.clone(),
         });
         doc.validate().unwrap();
+        let last = doc.latest.as_ref().unwrap();
+        let published = Scratch::new();
+        let scratch = RowGate::acquire(&published.0).unwrap();
+        write(&scratch, &serde_json::to_vec(&doc).unwrap()).unwrap();
+        let replay = |args: &Arguments, token: &Token, run: &str| {
+            published_replay(&published.0, args, token, run).unwrap()
+        };
+        assert!(replay(&last.arguments, &last.token, &last.run_id));
+        assert!(!replay(&changed, &last.token, &last.run_id));
+        assert!(!replay(&last.arguments, &token(1, 'b'), &last.run_id));
+        assert!(!replay(&last.arguments, &next, &last.run_id));
+        assert!(!replay(&last.arguments, &last.token, "another-run"));
         assert!(check(&doc));
         assert!(!interrupted_owner(&doc, &native, true, |p| p.pid == 10));
         let mut different_home = native.clone();

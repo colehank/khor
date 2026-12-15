@@ -1004,6 +1004,45 @@ impl crate::Node {
             // metadata. Recover its exact source before checking the lease.
             let observed = crate::session_content::Observation::for_claim(self.root(), id)?
                 .filter(|record| record.adopt_on_open && record.import_spec.is_some());
+            // A successful recovery is now holding the original writer. Do
+            // not ask it to release its own lock just to replay its receipt.
+            // No endpoint or spawn authority is returned by this branch.
+            if let Some(record) = observed.as_ref()
+                && record.reference.namespace == khor_core::ObservationNamespace::Native
+                && let Some(run) = meta.gui_run.as_ref()
+                && expected.as_ref() != Some(&run.id)
+                && self.live.published_observation(id)?.is_some()
+            {
+                let agent = crate::session_import::binding::require_native(self.root(), record)?;
+                if record.import_spec.as_ref() != Some(&self.agent_or_refuse(&agent)?) {
+                    return Ok(RecoveryResult::Refused {
+                        reason: "identity_conflict".into(),
+                    });
+                }
+                let prior = self.recovery_launch(
+                    &meta.title,
+                    meta.place.as_deref(),
+                    native.clone(),
+                    false,
+                )?;
+                let arguments = recovery_attempt::Arguments::native_at(
+                    id.clone(),
+                    native.clone(),
+                    expected.clone(),
+                    &prior.encoded,
+                )?;
+                if recovery_attempt::published_replay(
+                    &directory,
+                    &arguments,
+                    &action_token(&supplied)?,
+                    &run.id,
+                )? {
+                    return Ok(RecoveryResult::Opened {
+                        id: id.clone(),
+                        run_id: run.id.clone(),
+                    });
+                }
+            }
             if let Some(record) = observed.as_ref()
                 && let Err(reason) = self.recheck_record_source(record, &native).await
             {
