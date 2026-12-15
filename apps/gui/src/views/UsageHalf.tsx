@@ -1468,11 +1468,13 @@ export function fromUsage(
   // Not answered yet. **`null`, never `[]`** — the difference between
   // them is the difference between drawing nothing and drawing a claim.
   if (usage === null) return { rows: null, why: null, today: null, cacheKnown: true };
-  // Never add both sets. The daily totals already include every model.
-  const dailyOnly = usage.models.length === 0 && usage.days.length > 0;
-  const mine = dailyOnly
-    ? usage.days.filter(d => d.category === vendor).map(d => ({ ...d, model: null }))
-    : usage.models.filter(m => m.category === vendor);
+  // Check coverage on the selected vendor. Another vendor's model rows
+  // say nothing about this one. Its daily totals already include all models.
+  const models = usage.models.filter(m => m.category === vendor);
+  const mine = models.length
+    ? models
+    : usage.days.filter(d => d.category === vendor).map(d => ({ ...d, model: null }));
+  const dailyOnly = models.length === 0 && mine.length > 0;
   const why = mine.length === 0 ? cli.usage_none : null;
   return {
     dailyOnly,
