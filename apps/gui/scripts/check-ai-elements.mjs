@@ -607,7 +607,10 @@ try {
       }
       return positions;
     });
-    const ring = bottom.locator('[data-chat-bottom-ring]'), dot = bottom.locator('[data-chat-bottom-dot]');
+    // The touch lens can nest an inert, aria-hidden button inside the live
+    // button. Require exactly one real status, even while its reflection exists.
+    const ring = bottom.locator('[data-chat-bottom-ring]:not([inert] *)');
+    const dot = bottom.locator('[data-chat-bottom-dot]:not([inert] *)');
     await ring.waitFor();
     assert(Math.abs((await composer.boundingBox()).y - composerTop) <= 2, "the composer stays in place while reading history");
     const ringStyle = await ring.evaluate(el => {
