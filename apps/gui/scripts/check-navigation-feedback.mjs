@@ -31,3 +31,29 @@ narrowGo('sessions');assert.equal(forgot,0,'The old actual seat is not a repeat 
 pending.settle('sessions');wideGo('sessions');assert.equal(folded,1,'A genuinely current wide choice still toggles its pane');
 narrowGo('sessions');assert.equal(forgot,1,'A genuinely current narrow choice still returns to its root');assert.equal(screen,'list');assert.equal(transitions,1);
 console.log('PASS navigation feedback: approved light selection precedes content, stale/blocked destinations cannot overwrite it');
+
+// Run the production wide callback through a frame and the following task.
+// Confirming an icon must not force destination layout into its first frame.
+{
+ const admitted=new Shell(()=>null),indicator=new Feedback(),landed=[];
+ const frames=new Map(),tasks=new Map();let serial=0;
+ const enqueue=map=>fn=>{const id=++serial;map.set(id,fn);return id};
+ const tick=map=>{const batch=[...map.values()];map.clear();batch.forEach(fn=>fn())};
+ const timers={requestAnimationFrame:enqueue(frames),cancelAnimationFrame:id=>frames.delete(id),setTimeout:enqueue(tasks),clearTimeout:id=>tasks.delete(id)};
+ const scope={requestNavigation:admitted.request,readPerformance:()=>{},navigationFeedback:indicator,morePage:null,landing:'sessions',narrow:false,setSwitchingTabs:()=>{},setScreen:()=>{},startTransition:run=>run(),setMorePage:()=>{},setLanding:key=>landed.push(key),listPane:{expand(){}},seatScreen:{current:{}}};
+ const go=new Function(...Object.keys(scope),goSource+';return goLanding;')(...Object.values(scope));
+ const saved=new Map(Object.keys(timers).map(key=>[key,globalThis[key]]));
+ try{
+  Object.assign(globalThis,timers);
+  go('devices');assert.equal(indicator.snapshot().next,'devices');
+  assert.deepEqual(landed,[],'an accepted desktop click must leave the next frame for its selection');
+  tick(frames);assert.deepEqual(landed,[],'heavy content cannot start in the leading animation frame');
+  go('workspaces');tick(frames);tick(tasks);
+  assert.deepEqual(landed,['workspaces'],'latest rapid choice wins');
+  go('devices');admitted.request(()=>landed.push('settings'));tick(frames);tick(tasks);
+  assert.deepEqual(landed,['workspaces','settings']);assert.equal(indicator.snapshot(),null);
+  go('devices');admitted.dispose();tick(frames);tick(tasks);assert.equal(landed.length,2);
+  admitted.activate();go('devices');indicator.settle('other');tick(frames);tick(tasks);assert.equal(landed.length,2);
+  go('devices');tick(tasks);tick(frames);tick(tasks);assert.equal(landed.length,3,'hidden windows still commit once');
+ }finally{for(const [key,fn] of saved){if(fn===undefined)delete globalThis[key];else globalThis[key]=fn}}
+}

@@ -1257,7 +1257,7 @@ export default function App() {
     if (morePage === null && !switchingTabs) seatScreen.current[landing] = screen;
   }, [landing, screen, morePage, switchingTabs]);
   const [navigationFeedback]=useState(()=>new NavigationFeedback());
-  const goLanding = (key: Landing) => requestNavigation(() => {
+  const goLanding = (key: Landing) => requestNavigation(stillCurrent => {
     const currentChoice=navigationFeedback.isCurrent(morePage===null?landing:null,key);
     readPerformance('navigation.approved');
     navigationFeedback.confirm(morePage===null?landing:null,key);
@@ -1275,7 +1275,7 @@ export default function App() {
     }
     // The confirmed selection has already reached the lightweight control.
     // Keep the heavier destination render in its own transition.
-    startTransition(() => {
+    const show = () => startTransition(() => {
       // A 「…」 page is open over this landing, so choosing a landing
       // closes it — the one press that always answers 「带我回去」.
       setMorePage(null);
@@ -1286,6 +1286,8 @@ export default function App() {
       // Choosing a landing brings a list put away back, at the width it had.
       listPane.expand();
     });
+    if (narrow || key === landing) show();
+    else navigationFeedback.afterSelection(stillCurrent, show);
   });
   const me = devices.find((d) => d.me) ?? null;
   /** The wide face's list put away by pressing the open landing again. */

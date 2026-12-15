@@ -9,14 +9,14 @@ export class ShellNavigation {
 
   constructor(guard: () => LeaveGuard) { this.guard = guard; }
 
-  request = (proceed: () => void): void => {
+  request = (proceed: (stillCurrent: () => boolean) => void): void => {
     if (!this.active) return;
     const owner = ++this.generation;
     let committed = false;
     const commit = () => {
       if (!this.active || committed || owner !== this.generation) return;
       committed = true;
-      proceed();
+      proceed(() => this.active && owner === this.generation);
     };
     const guard = this.guard();
     if (guard) guard(commit); else commit();
