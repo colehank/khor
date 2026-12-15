@@ -1332,6 +1332,7 @@ export default function App() {
   const dial = !narrow && morePage === "me";
   // Avoid lending each owner render to unchanged SDK controls. Events still
   // read the most recent committed route/guard, including pending selections.
+  const narrowNavigation=useCommittedCallback((key:string)=>goLanding(key as Landing));
   const wideNavigation=useCommittedCallback((key:string)=>{
     if(navigationFeedback.isCurrent(morePage===null?landing:null,key))listPane.toggle();
     else goLanding(key as Landing);
@@ -1366,9 +1367,9 @@ export default function App() {
       feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
-      onGo={(key) => goLanding(key as Landing)}
-      onMore={enterMore}
-      onMe={openMyKhor}
+      onGo={narrowNavigation}
+      onMore={navigationMore}
+      onMe={navigationMe}
       className="absolute bottom-[var(--nav-bottom)] left-1/2 z-30 -translate-x-1/2"
     />
   );

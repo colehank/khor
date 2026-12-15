@@ -17,6 +17,10 @@ assert(commits>=4);navigation.dispose();
 // Execute the production wide onGo and goLanding callbacks, not a second
 // version of their same-seat rule. Content is still A while approval shows B.
 const app=readFileSync('src/App.tsx','utf8');
+const floating=app.match(/<FloatNav\b[^]*?\/>/)?.[0];
+for(const prop of ['onGo={narrowNavigation}','onMore={navigationMore}','onMe={navigationMe}']){
+ assert(floating?.includes(prop),'Unrelated shell updates must keep the narrow navigation event stable: '+prop);
+}
 const wide=app.match(/const wideNavigation=useCommittedCallback\(\(key:string\)=>\{([\s\S]*?)\n\s*\}\);/)?.[1];assert(wide);
 assert(app.includes('onGo={wideNavigation}')&&app.includes('onMore={navigationMore}')&&app.includes('onMe={navigationMe}'),'the stable events must be the real navigation props');
 const goStart=app.indexOf('  const goLanding = '),goEnd=app.indexOf('\n  const me = ',goStart);assert(goStart>0&&goEnd>goStart);

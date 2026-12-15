@@ -1,6 +1,6 @@
 import type {NavigationFeedback} from '@/lib/navigation-feedback';
 /** Narrow navigation: SDK TabBar owns selection travel, press and keyboard. */
-import {useRef,useState,type CSSProperties,type ReactNode} from 'react';
+import {memo,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {IconMore} from '@/components/icons';
 import {NavigationOverflow} from '@/components/NavigationOverflow';
 import {NavigationTabs} from '@/components/NavigationGlass';
@@ -11,7 +11,7 @@ export type NavSeat={key:string;name:string;glyph:ReactNode;badge?:number};
 export function NavBadge({count}:{count?:number}){
   return count!==undefined&&count>0?<span data-nav-badge className="absolute -top-1 -right-2 min-w-4 rounded-full bg-badge px-1 text-center text-caption leading-4 tabular-nums text-badge-foreground">{count}</span>:null;
 }
-export function FloatNav({seats,more,active,feedback,moreOn,onGo,onMore,onMe,className}:{
+export const FloatNav=memo(function FloatNav({seats,more,active,feedback,moreOn,onGo,onMore,onMe,className}:{
   seats:NavSeat[];more:NavSeat[];active:string|null;feedback?:NavigationFeedback;moreOn:boolean;onGo:(key:string)=>void;onMore:()=>void;onMe:()=>void;className?:string;
 }){
   const [overflow,setOverflow]=useState(false);
@@ -27,4 +27,4 @@ export function FloatNav({seats,more,active,feedback,moreOn,onGo,onMore,onMe,cla
       <button type="button" aria-hidden="true" tabIndex={-1} className="pointer-events-none absolute top-0 right-0 h-full w-1/5 opacity-0"/>
     </NavigationOverflow>
   </div>;
-}
+});

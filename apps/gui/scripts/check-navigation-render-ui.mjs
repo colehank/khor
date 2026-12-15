@@ -1,4 +1,4 @@
-// Real wide navigation/SDK; synthetic owner state, no transport or API replies.
+// Real wide and narrow navigation/SDK; synthetic owner state, no transport or API replies.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join,isAbsolute,basename} from 'node:path';
@@ -48,21 +48,23 @@ const baselinePlugin={name:'navigation-settle-counterexample',enforce:'pre',asyn
 await writeFile(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 await writeFile(join(fixture,'probe.tsx'),`
 import React,{useState,useMemo,startTransition}from'react';import{createRoot}from'react-dom/client';
-import{LandingStrip,LandingStripBody}from'/src/components/LandingStrip';import{IconSessions,IconDevices,IconQuota,IconFiles,IconBrowser}from'/src/components/icons';
+import{FloatNav}from'/src/components/FloatNav';import{LandingStrip,LandingStripBody}from'/src/components/LandingStrip';import{IconSessions,IconDevices,IconQuota,IconFiles,IconBrowser}from'/src/components/icons';
 import{NavigationFeedback}from'/src/lib/navigation-feedback';import{useCommittedCallback}from'/src/hooks/use-committed-callback';import{TooltipProvider}from'/src/components/ui/tooltip';import{speaking,gui}from'/src/gen/catalog';import{speakLang}from'/src/lang';
 import'/src/styles/tokens.css';import'/src/styles/app.css';import'/src/styles/glisse-theme.css';
 document.documentElement.dataset.glisseRefraction='off';document.documentElement.dataset.theme='light';speakLang('en');
 const icons=[IconDevices,IconSessions,IconQuota,IconFiles,IconBrowser],keys=['devices','sessions','quota','workspaces','browser'];
+const floating=location.search==='?floating';
+window.glyphReads=0;
 function Group({candidate,version,language,width,badge,reordered}){
  const[active,setActive]=useState('sessions'),[feedback]=useState(()=>new NavigationFeedback()),[settlements,setSettlements]=useState(0);
- const seats=useMemo(()=>{const labels=[gui.devices_tab,gui.sessions_tab,gui.accounts_tab,gui.workspaces_tab,gui.browser_tab],all=keys.map((key,index)=>{const Glyph=icons[index];return{key,name:labels[index],glyph:<Glyph/>,badge:key==='sessions'?badge:undefined};});if(reordered)all.unshift(all.pop());return{shown:all.slice(0,4),more:all.slice(4)};},[language,badge,reordered]);
+ const seats=useMemo(()=>{const labels=[gui.devices_tab,gui.sessions_tab,gui.accounts_tab,gui.workspaces_tab,gui.browser_tab],all=keys.map((key,index)=>{const Glyph=icons[index];return{key,name:labels[index],get glyph(){if(floating)window.glyphReads++;return <Glyph/>},badge:key==='sessions'?badge:undefined};});if(reordered)all.unshift(all.pop());return{shown:all.slice(0,4),more:all.slice(4)};},[language,badge,reordered]);
  const go=useCommittedCallback(key=>{window.navigationAction={version,key};feedback.confirm(active,key);startTransition(()=>setActive(key));}),more=useCommittedCallback(()=>window.navigationAction={version,key:'settings'}),me=useCommittedCallback(()=>window.navigationAction={version,key:'me'});
- const Control=candidate&&${process.env.NAV_RENDER_BASELINE!=='1'}?LandingStrip:LandingStripBody;
+ const Control=floating?FloatNav:candidate&&${process.env.NAV_RENDER_BASELINE!=='1'}?LandingStrip:LandingStripBody;
  return <section data-navigation-group={candidate?'candidate':'baseline'} style={{width}}><div className="flex h-pane-head"><Control seats={seats.shown} more={seats.more} active={active} feedback={feedback} moreOn={seats.more.some(seat=>seat.key===active)} onGo={go} onMore={more} onMe={me} portalMenu/></div><output data-active>{active}</output><button data-settle onClick={()=>{if(feedback.snapshot())feedback.settle(active);else feedback.confirm(active,active);setSettlements(value=>value+1);}}>Same selected value, change feedback snapshot</button><output data-settlements>{settlements}</output></section>;
 }
-function Probe(){const[version,update]=useState(0),[language,setLanguage]=useState(speaking()),[width,resize]=useState(320),[badge,setBadge]=useState(0),[reordered,reorder]=useState(false);return <main style={{padding:20}}>
+function Probe(){const[version,update]=useState(0),[language,setLanguage]=useState(speaking()),[width,resize]=useState(floating?350:320),[badge,setBadge]=useState(0),[reordered,reorder]=useState(false);return <main style={{padding:20}}>
  <button data-update onClick={()=>update(value=>value+1)}>Unrelated owner update</button><button data-language onClick={()=>{speakLang(language==='en'?'zh':'en');setLanguage(speaking());}}>Language</button><button data-resize onClick={()=>resize(value=>value===320?380:320)}>Resize</button><button data-badge onClick={()=>setBadge(value=>value?0:3)}>Badge</button><button data-order onClick={()=>reorder(value=>!value)}>Order</button><button data-theme onClick={()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'}>Theme</button>
- <output data-version>{version}</output><div style={{display:'flex',gap:24}}><Group width={width} version={version} language={language} badge={badge} reordered={reordered}/><Group candidate width={width} version={version} language={language} badge={badge} reordered={reordered}/></div></main>;}
+ <output data-version>{version}</output><div style={{display:'flex',gap:24}}>{!floating&&<Group width={width} version={version} language={language} badge={badge} reordered={reordered}/>}<Group candidate width={width} version={version} language={language} badge={badge} reordered={reordered}/></div></main>;}
 createRoot(document.getElementById('root')).render(<TooltipProvider><Probe/></TooltipProvider>);
 `);
 let server;
@@ -98,9 +100,28 @@ try{
    result.stepCode=1;await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>!document.querySelector('[data-navigation-group=candidate] [data-morphing]'));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.evaluate(observeControlTheme,{selector:'[data-navigation-group=candidate] .lg-tab-bar-glass'});await page.locator('button[data-theme]').click();await page.waitForFunction(controlThemeSettled);result.theme=await page.evaluate(stopControlTheme);
    result.stepCode=2;const before=await candidate.locator('[data-landing-strip]').evaluate(node=>({width:node.getBoundingClientRect().width,rim:node.querySelector('.lg-tab-bar-glass').style.getPropertyValue('--lg-rim')}));await page.locator('[data-resize]').click();await page.waitForFunction(before=>{const node=document.querySelector('[data-navigation-group=candidate] [data-landing-strip]');return node.getBoundingClientRect().width>before.width&&node.querySelector('.lg-tab-bar-glass').style.getPropertyValue('--lg-rim')!==before.rim;},before);
    assert(await page.evaluate(()=>window.navigationRender.nodes.every(node=>node.isConnected)),'memoization replaced a mounted SDK control');
-   stage=6;await page.evaluate(()=>{document.documentElement.setAttribute('data-window-transparent','');document.documentElement.setAttribute('data-window-native-chrome','');window.dispatchEvent(new Event('khor:window-surface'));});await candidate.locator('[data-landing-strip][data-navigation-glass-native]').waitFor();await candidate.locator('[data-landing-strip]').getByRole('tab').first().click();assert.equal(await candidate.locator('[data-active]').innerText(),'browser');assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'browser'});assert.deepEqual(errors,[]);result.passed=true;
+   stage=6;await page.evaluate(()=>{document.documentElement.setAttribute('data-window-transparent','');document.documentElement.setAttribute('data-window-native-chrome','');window.dispatchEvent(new Event('khor:window-surface'));});await candidate.locator('[data-landing-strip][data-navigation-glass-native]').waitFor();await candidate.locator('[data-landing-strip]').getByRole('tab').first().click();assert.equal(await candidate.locator('[data-active]').innerText(),'browser');assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'browser'});assert.deepEqual(errors,[]);
+   stage=7;
+   await page.setViewportSize({width:390,height:844});
+   await page.goto('http://127.0.0.1:'+port+'/'+basename(fixture)+'/index.html?floating');
+   const floating=page.locator('[data-float-nav]'),device=floating.locator('[data-nav-item=devices]').first();
+   await device.waitFor({state:'attached'});
+   const initial=await page.evaluate(()=>window.glyphReads);assert(initial>=4);
+   for(let index=1;index<=30;index++){
+    await page.locator('[data-update]').click();
+    await page.waitForFunction(n=>Number(document.querySelector('[data-version]').textContent)===n,index);
+   }
+   result.extraGlyphReads=await page.evaluate(()=>window.glyphReads)-initial;
+   assert.equal(result.extraGlyphReads,0,'Narrow navigation rebuilt its items on unrelated shell updates');
+   await floating.getByRole('tab').first().click();
+   await page.waitForFunction(()=>document.querySelector('[data-active]').textContent==='devices');
+   assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'devices'});
+   await page.locator('[data-badge]').click();
+   await floating.locator('[data-nav-badge]').first().waitFor({state:'attached'});
+   assert.equal(await floating.locator('[data-nav-badge]').first().textContent(),'3');
+   assert.deepEqual(errors,[]);result.passed=true;
   }catch(error){result.stageCode=stage;result.kindCode=error.name==='TimeoutError'?3:error.code==='ERR_ASSERTION'?1:2;result.line=Number(error.stack?.match(/check-navigation-render-ui\.mjs:(\d+)/)?.[1]??0);result.state=await page.evaluate(()=>{const keys=['devices','sessions','quota','workspaces','browser','settings','me'],code=value=>keys.indexOf(value)+1,root=document.querySelector('[data-navigation-group=candidate]'),selected=[...root?.querySelectorAll('[data-landing-strip] [role=tab]')??[]].find(tab=>!tab.closest('[aria-hidden=true],[inert]')&&tab.getAttribute('aria-selected')==='true');return{routeCode:code(root?.querySelector('[data-active]')?.textContent),selectedCode:code(selected?.querySelector('[data-landing]')?.getAttribute('data-landing')),actionCode:code(window.navigationAction?.key),actionVersion:window.navigationAction?.version??-1,version:Number(document.querySelector('[data-version]')?.textContent??-1),events:window.navigationRender?.events??[],dropped:window.navigationRender?.dropped??0};}).catch(()=>null);}
   finally{await page.evaluate(stopControlTheme).catch(()=>{});await page.evaluate(()=>{window.navigationRender?.observer.disconnect();delete window.navigationRender;}).catch(()=>{});await page.close();await browser.close();await writeFile(join(out,'navigation-render.json'),JSON.stringify({scope:'real wide navigation render lifecycle; not native performance acceptance',results}));}
  }
 }finally{await server?.close();await rm(fixture,{recursive:true,force:true});}
-assert.equal(results.length,engines.length);assert(results.every(row=>row.passed),'wide navigation rendering regression');
+assert.equal(results.length,engines.length);assert(results.every(row=>row.passed),'navigation rendering regression');
