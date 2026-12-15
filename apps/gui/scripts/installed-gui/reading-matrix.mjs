@@ -9,7 +9,6 @@ import {randomUUID} from 'node:crypto';
 import {isAbsolute,join,relative,dirname} from 'node:path';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
-import {checkInstalledTurnRail,readingAnchor} from './performance.mjs';
 const execute=promisify(execFile),AGENT='rc44-matrix-acp',OWNER='.rc44-reading-fixture-owner';
 const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
 const json=rows=>Buffer.from(rows.map(row=>JSON.stringify(row)+'\n').join(''));
@@ -52,6 +51,7 @@ function turn(source,workspace,index,size,mark){
  if(source.provider==='dsh')return[{type:'user/message',seq:index*2,data:{content:[{type:'text',text:question}],source:{kind:'user'}}},{type:'assistant/message',seq:index*2+1,data:{message:{content:[{type:'text',text:answer}]}}}];
  return[{sessionUpdate:'user_message_chunk',messageId:source.id+'-u-'+index,content:{type:'text',text:question}},{sessionUpdate:'agent_message_chunk',messageId:source.id+'-a-'+index,content:{type:'text',text:answer}}];
 }
+export {turn as installedReadingTurn};
 async function freePort(){const server=createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port;await new Promise(resolve=>server.close(resolve));return port;}
 async function oldObserve({legacyBridge,legacyCli,env,sources}){
  const port=await freePort(),child=spawn(legacyBridge,[],{env:{...env,KHOR_INSTALL_SOURCE:legacyCli,BRIDGE_PORT:String(port)},stdio:['ignore','pipe','inherit']});
@@ -67,9 +67,27 @@ async function oldObserve({legacyBridge,legacyCli,env,sources}){
  }finally{if(child.exitCode===null&&!child.signalCode)child.kill();await exited;}
 }
 
+export function installedReadingPlans({performance=false,missing=false,turns=256,turnBytes=72*1024}={}){
+ const plans=missing?[
+  {shape:'short',turns:16,turnBytes:384},
+  // At least320x256KiB physical windows. 4KiB answers stay inline, so H2
+  // measures stable complete source rows rather than deferred giant records.
+  {shape:'missing',turns:20480,turnBytes:4096},
+ ]:performance?[
+  {shape:'short',turns:16,turnBytes:384},
+  {shape:'long',turns:256,turnBytes:72*1024},
+  {shape:'tools',turns:24,turnBytes:768},
+ ]:null;
+ return plans?plans.map(plan=>({...plan,provider:'codex',role:'legacy'})):
+  ['codex','claude','dsh','acp'].flatMap(provider=>['legacy','preview','write'].map(role=>({provider,role,turns,turnBytes})));
+}
+export const installedMissingPlan=()=>({schema:1,scanBytes:256*1024,inlineRecordBytes:64*1024,eventLimit:128,
+ repetitions:30,caseCount:4,targetWindows:120,initialAllowance:8,prefetchAllowance:120,cancelAllowance:30,
+ windowAllowance:278,sourceBytesLowerBound:20480*4096,sourceWindowLowerBound:320});
+
 /** Keep one machine name across legacy/current calls for this isolated store.
  * A second fixture host gets a distinct name and separate isolation root. */
-export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBridge,node=process.execPath,python,out,turns=256,turnBytes=72*1024,performance=false}){
+export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBridge,node=process.execPath,python,out,turns=256,turnBytes=72*1024,performance=false,missing=false}){
  assert.equal(!!legacyCli,!!legacyBridge,'legacy CLI and bridge must be provided together');
  for(const value of [isolation?.root,isolation?.home,isolation?.store,isolation?.workspace,cli,node,...(legacyCli?[legacyCli,legacyBridge]:[])])assert(isAbsolute(value),'pass absolute isolation and CLI paths');
  const requestedRoot=isolation.root,root=await realpath(requestedRoot);
@@ -97,28 +115,31 @@ export async function prepareInstalledReading({isolation,cli,legacyCli,legacyBri
  // desktop reader instead of starting a package runner which could download.
  await mkdir(join(home,'.codex/thread-writer-locks'),{recursive:true});await writeFile(join(home,'.codex/thread-writer-locks/.coordination.lock'),'');
  const sources=[];
- const plans=performance?[
-  {shape:'short',turns:16,turnBytes:384},
-  {shape:'long',turns:256,turnBytes:72*1024},
-  {shape:'tools',turns:24,turnBytes:768},
- ].map(plan=>({...plan,provider:'codex',role:'legacy'})):
-  ['codex','claude','dsh','acp'].flatMap(provider=>['legacy','preview','write'].map(role=>({provider,role,turns,turnBytes})));
+ const plans=installedReadingPlans({performance,missing,turns,turnBytes});
  for(const {provider,role,turns,turnBytes,shape} of plans){
   let id=randomUUID();if(provider==='codex')id=id.slice(0,14)+'7'+id.slice(15);if(provider==='dsh')id='session-'+id;
   const source={provider,role,id,agent:provider==='codex'?'codex-acp':provider==='claude'?'claude-acp':provider==='dsh'?'dsh':AGENT,title:'RC44 '+provider+' '+(shape??role),generation:1,turns,turnBytes,shape};
   source.file=provider==='codex'?join(home,'.codex/sessions/2026/12/15/rollout-2026-12-15T00-00-00-'+id+'.jsonl'):provider==='claude'?join(home,'.claude/projects/rc44',id+'.jsonl'):provider==='dsh'?join(home,'.dsh/sessions/rc44',id,'session.v4.jsonl.zstd'):join(root,'vendor-acp',id+'.jsonl');
   await mkdir(dirname(source.file),{recursive:true});let decodedBytes=0;await writeFile(source.file,encoded(provider,prefix(source,isolation.workspace)));
-  for(let i=0;i<turns;i++){const records=turn(source,isolation.workspace,i,turnBytes);decodedBytes+=json(records).length;await appendFile(source.file,encoded(provider,records));}
+  if(missing&&shape==='missing'){
+   let pending=[],bytes=0;
+   for(let i=0;i<turns;i++){
+    const records=turn(source,isolation.workspace,i,turnBytes),chunk=encoded(provider,records);decodedBytes+=chunk.length;pending.push(chunk);bytes+=chunk.length;
+    if(bytes>=1024*1024){await appendFile(source.file,Buffer.concat(pending));pending=[];bytes=0;}
+   }
+   if(bytes)await appendFile(source.file,Buffer.concat(pending));
+  }else for(let i=0;i<turns;i++){const records=turn(source,isolation.workspace,i,turnBytes);decodedBytes+=json(records).length;await appendFile(source.file,encoded(provider,records));}
   source.decodedBytes=decodedBytes;sources.push(source);
  }
  const index=join(root,'vendor-acp/index.json'),script=join(bin,'independent-reader.mjs');
- if(!performance){
+ if(!performance&&!missing){
   await writeFile(index,JSON.stringify(sources.filter(source=>source.provider==='acp').map(source=>({...source,cwd:isolation.workspace}))));
   await writeFile(script,await readFile(new URL('./acp-reader.mjs',import.meta.url),'utf8'));
   const register=legacyCli??cli;await execute(register,['agents','add',AGENT,'--',node,script,index],{env:{...env,KHOR_INSTALL_SOURCE:register},timeout:30_000});
  }
  const homeId=legacyBridge&&legacyCli?await oldObserve({legacyBridge,legacyCli,env,sources}):null;
  const manifest={schema:1,isolation,homeId,sources,index,turns,turnBytes,longHistory:sources.every(source=>source.decodedBytes>16*1024*1024),legacyPrepared:!!legacyBridge&&!!legacyCli,transport:'installed-native',compression:'DSH standard zstd raw blocks'};
+ if(missing)manifest.missingPlan=installedMissingPlan();
  await mkdir(out,{recursive:true});await writeFile(join(out,'reading-fixtures.json'),JSON.stringify(manifest,null,2));
  return{env,manifest};
 }
@@ -172,6 +193,7 @@ async function rewriteSmall(manifest,source,tailMarker){
 /** Every cell reports independently. An unsafe write must reject Apply,
  * remain unimported, and complete the same read-only checks. */
 export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,build}){
+ const {checkInstalledTurnRail,readingAnchor}=await import('./performance.mjs');
  assert.equal(manifest.schema,1);assert(manifest.homeId,'full installed matrix requires rc43 preparation and a recorded isolated home identity');assert.equal(manifest.longHistory,true,'release matrix needs histories above twice the 8 MiB shared page budget');
  isolation={...isolation,root:await realpath(isolation.root)};
  assert.equal(isolation.root,await realpath(manifest.isolation.root));assert(await readFile(join(isolation.root,OWNER),'utf8'));
