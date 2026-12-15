@@ -3,6 +3,8 @@
 > 2026-09-25 从旧 `docs/DESIGN.md` 第一至三节原样搬来(设计系统换成 `docs/design-system/` 时,这几节没有别处可去)。
 > 文中「这份文档」「第二节」指的就是这一份。`npm run gates` 读这份文件:**每个 `npm run` 入口都必须在这里被点名**。
 
+通过 `npm run history-reader` 运行的 `node scripts/check-chat-mount-range.mjs` 覆盖聊天虚拟行在 30 次短距离往返、大跳转、改变窗口和缩短列表时的挂载范围，检查可视行、相邻行及数量上限。安装版帧间隔另测。
+
 补充：`npm run scroll-surfaces -- --material` 对照固定列表标题的实际背景色像素，覆盖浅深主题与 Chromium/WebKit；`SCROLL_SURFACES_MATERIAL_DIR` 可保留颜色测量与截图。它使用既有正式共享组件夹具，不模拟原生窗口材质。
 
 `node scripts/check-committed-callback.mjs` 检查稳定控件事件只使用最新已提交的表单状态，未提交或中断渲染不能替换事件归属。`NEW_SESSION_RENDER_OUT=/abs node scripts/check-new-session-render-ui.mjs` 在 Chromium/WebKit 的真实 SDK 控件中对照 30 次无关父更新：原控件仍反复拟合 rim，新建表单未变化的头、名称、目录、机器控件不拟合；随后验证真实字段输入、类型选择、语言、resize、主题、按压和最新回调。`NEW_SESSION_RENDER_BASELINE=1` 强制夹具两边都走原控件，必须在无关更新门变红。该门不替代安装版 S5 的 30 轮帧间隔与真实交互门。

@@ -1,5 +1,26 @@
-import { Fragment, useCallback, useLayoutEffect, useRef, useState, type Key, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type Key, type KeyboardEvent, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+
+/** Let short wheel reversals use the rows we already measured. Keep two
+ * neighbours on either side, and refill the usual buffer on larger moves.
+ * This only chooses mounted indices. TanStack still owns the exact visible
+ * range, live item keys, size corrections and scroll position. */
+function chatMountRange() {
+  type Range = Parameters<typeof defaultRangeExtractor>[0];
+  let buffer: Range | undefined;
+  return (visible: Range): Range => {
+    const { startIndex, endIndex, count, overscan } = visible;
+    const reserve = Math.min(2, overscan);
+    if (buffer && buffer.count === count && buffer.overscan === overscan
+      && buffer.endIndex - buffer.startIndex <= endIndex - startIndex
+      && buffer.startIndex - overscan <= Math.max(0, startIndex - reserve)
+      && buffer.endIndex + overscan >= Math.min(count - 1, endIndex + reserve)) {
+      return buffer;
+    }
+    buffer = visible;
+    return visible;
+  };
+}
 
 /** The list uses its existing scroll pane, including any header above it. */
 type VirtualRowsOptions = {
@@ -79,8 +100,9 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   const keep = [focusedKey, retainedKey].filter(key => key !== undefined)
     .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0);
   if (focus && focus.index < items.length) keep.push(focus.index);
+  const bufferedRange = useMemo(() => positioned ? chatMountRange() : null, [positioned]);
   const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
-    [...new Set([...defaultRangeExtractor(range), ...keep])].sort((a, b) => a - b), [keep[0], keep[1], keep[2]]);
+    [...new Set([...defaultRangeExtractor(bufferedRange ? bufferedRange(range) : range), ...keep])].sort((a, b) => a - b), [bufferedRange, keep[0], keep[1], keep[2]]);
   const virtualizer = useVirtualizer({
     count: items.length,
     // TanStack writes initialOffset when attaching its scroll element. A
