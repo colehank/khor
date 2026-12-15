@@ -1,14 +1,24 @@
 // Real wide navigation/SDK; synthetic owner state, no transport or API replies.
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join,isAbsolute,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright-core';
 import {observeControlTheme,controlThemeSettled,stopControlTheme} from "./control-theme-contract.mjs";
+import {exerciseSpecialInputs} from './installed-gui/glisse-exercise.mjs';
 const gui=fileURLToPath(new URL('..',import.meta.url)),out=process.env.NAV_RENDER_OUT??process.env.CHECK_OUT;
 assert(out&&isAbsolute(out),'supply absolute NAV_RENDER_OUT');await mkdir(out,{recursive:true});
+const settleBaseline=process.env.NAV_RENDER_SETTLE_BASELINE==='1';assert(!settleBaseline||process.env.NAV_RENDER_BASELINE!=='1','run the owner and settle counterexamples separately');
 const fixture=await mkdtemp(join(gui,'.navigation-render-')),results=[],engines=(process.env.NAV_RENDER_ENGINES??'chromium,webkit').split(',');assert(engines.every(name=>['chromium','webkit'].includes(name)));
+let baselineTransforms=0;
+// Fixture-only old implementation: remove precisely the new memo boundary.
+// No source writes, callbacks, values, SDK implementation or clocks change.
+const baselinePlugin={name:'navigation-settle-counterexample',enforce:'pre',async load(id){
+ if(!settleBaseline||id.split('?')[0].replaceAll('\\','/')!==join(gui,'src/components/NavigationGlass.tsx').replaceAll('\\','/'))return;
+ const code=await readFile(id.split('?')[0],'utf8');
+ const boundary='const StableNavigationTabs=memo(TabBar);';assert.equal(code.split(boundary).length,2,'the counterexample must remove exactly the production boundary');baselineTransforms++;return{code:code.replace(boundary,'const StableNavigationTabs=TabBar;'),map:null};
+}};
 await writeFile(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 await writeFile(join(fixture,'probe.tsx'),`
 import React,{useState,useMemo,startTransition}from'react';import{createRoot}from'react-dom/client';
@@ -31,11 +41,11 @@ createRoot(document.getElementById('root')).render(<TooltipProvider><Probe/></To
 `);
 let server;
 try{
- server=await createServer({root:gui,configFile:join(gui,'vite.config.ts'),cacheDir:join(fixture,'.vite'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'});await server.listen();const port=server.httpServer.address().port;
+ server=await createServer({root:gui,configFile:join(gui,'vite.config.ts'),plugins:[baselinePlugin],cacheDir:join(fixture,'.vite'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'});await server.listen();const port=server.httpServer.address().port;
  for(const engine of engines){
   const browser=await({chromium,webkit}[engine]).launch({headless:true}),page=await browser.newPage({viewport:{width:1100,height:760}}),result={engine,passed:false},errors=[];results.push(result);page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.name));let stage=1;
   try{
-   await page.goto('http://127.0.0.1:'+port+'/'+basename(fixture)+'/index.html');await page.evaluate(()=>document.fonts.ready);
+   await page.goto('http://127.0.0.1:'+port+'/'+basename(fixture)+'/index.html');await page.evaluate(()=>document.fonts.ready);if(settleBaseline)assert(baselineTransforms>0,'the old SDK boundary was not loaded');
    await page.waitForFunction(()=>[...document.querySelectorAll('[data-navigation-group]')].every(group=>group.querySelector('.lg-tab-bar-glass')?.style.getPropertyValue('--lg-rim')&&group.querySelector('[data-rail-more]')?.style.getPropertyValue('--lg-rim')));
    await page.waitForFunction(()=>!document.querySelector('[data-navigation-group] [inert]'));
    await page.evaluate(()=>{
@@ -46,14 +56,14 @@ try{
    stage=2;for(let index=1;index<=30;index++){await page.locator('[data-update]').click();await page.waitForFunction(value=>document.querySelector('[data-version]').textContent===String(value),index);}
    await page.waitForFunction(()=>window.navigationRender.counts.baseline[0]>=30);result.ownerCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts));assert.deepEqual(result.ownerCounts.candidate,[0,0],'unchanged wide navigation refitted on unrelated owner commits');
    stage=3;const candidate=page.locator('[data-navigation-group=candidate]'),tabs=candidate.locator('[data-landing-strip]').getByRole('tab'),seat=key=>tabs.filter({has:page.locator('[data-landing='+key+']')});
-   // Measurement only: pending -> settled can change the store snapshot while
-   // keeping every effective SDK prop and selected value unchanged.
+   // Public store updates, but every effective SDK prop remains unchanged.
    for(let index=1;index<=30;index++){await candidate.locator('[data-settle]').click();await page.waitForFunction(value=>document.querySelector('[data-navigation-group=candidate] [data-settlements]').textContent===String(value),index);}
-   result.settledValueCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts.candidate));
+   result.settledValueCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts.candidate));assert.deepEqual(result.settledValueCounts,[0,0],'same effective selection refitted the SDK on pending/settled snapshots');
    for(let index=0;index<30;index++){const key=index%2?'sessions':'devices';await seat(key).click();await page.waitForFunction(value=>{const root=document.querySelector('[data-navigation-group=candidate]');return root.querySelector('[data-active]').textContent===value&&[...root.querySelectorAll('[data-landing-strip] [role=tab]')].some(tab=>!tab.closest('[aria-hidden=true],[inert]')&&tab.getClientRects().length&&tab.querySelector('[data-landing='+value+']')&&tab.getAttribute('aria-selected')==='true');},key);}
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));result.selectionCounts=await page.evaluate(()=>structuredClone(window.navigationRender.counts.candidate));assert(result.selectionCounts[0]-result.settledValueCounts[0]>=30,'actual selection must still update the SDK');assert.equal(result.selectionCounts[1],0,'ordinary selection refitted the unchanged More control');assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'sessions'});
    await page.evaluate(()=>window.navigationRender.observer.disconnect());
-   stage=4;await candidate.locator('[data-rail-more]').click();await page.locator('[data-more-landing=browser]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'browser'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-more-page]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'settings'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-me]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'me'});
+   stage=4;result.stepCode=1;result.specialInputs=await exerciseSpecialInputs(page,{selector:'[data-navigation-group=candidate] [data-landing-strip]',indices:[0,1],kind:'main'});assert.equal(await candidate.locator('[data-active]').innerText(),'devices');assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'devices'},'real rapid/drag/keyboard handling must still reach the current route owner');
+   result.stepCode=2;await candidate.locator('[data-rail-more]').click();await page.locator('[data-more-landing=browser]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'browser'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-more-page]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'settings'});await candidate.locator('[data-rail-more]').click();await page.locator('[data-nav-me]').click();assert.deepEqual(await page.evaluate(()=>window.navigationAction),{version:30,key:'me'});
    stage=5;await page.locator('[data-badge]').click();assert.equal(await seat('sessions').locator('[data-nav-badge]').innerText(),'3');await page.locator('[data-badge]').click();assert.equal(await candidate.locator('[data-nav-badge]').count(),0);await page.locator('[data-order]').click();assert.equal(await tabs.first().locator('[data-landing]').getAttribute('data-landing'),'browser');
    const oldName=await seat('devices').locator('[data-landing]').getAttribute('title');await page.locator('[data-language]').click();assert.notEqual(await seat('devices').locator('[data-landing]').getAttribute('title'),oldName,'catalog language must invalidate navigation seats');
    result.stepCode=1;await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>!document.querySelector('[data-navigation-group=candidate] [data-morphing]'));await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.evaluate(observeControlTheme,{selector:'[data-navigation-group=candidate] .lg-tab-bar-glass'});await page.locator('button[data-theme]').click();await page.waitForFunction(controlThemeSettled);result.theme=await page.evaluate(stopControlTheme);
