@@ -58,6 +58,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   const publish = () => {
     if (!closed) changed(state);
   };
+  const recoverable = () => failed !== null && failed.direction !== 'tail' && state.error != null
+    && retryableHistoryRead(state.error);
   const invalidate=(error:unknown)=>{
     if(closed||authorityRetired)return;
     authorityRetired=true;paused=true;pending?.abort();pending=null;quietPending=null;
@@ -68,12 +70,18 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     void source.dispose();publish();
   };
   const schedule = () => {
-    if (timer !== null)
+    if (timer !== null) {
       clock.cancel(timer);
-    if (!closed && !paused && (!state.loaded || watch))
+      timer = null;
+    }
+    if (!closed && !paused && (!state.loaded || watch || recoverable()))
       timer = clock.schedule(() => {
         timer = null;
-        if (!pending && !warming && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
+        // A missing historical side is already demanded. Its bounded retry
+        // must not depend on permission to follow the conversation's tail.
+        if (!pending && !warming && recoverable() && failed)
+          void load(failed.direction,failed.before,failed.positioned,failed.beforeCommit,failed.context);
+        else if (!pending && !warming && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
           void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
         else
           schedule();
@@ -273,6 +281,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       paused = false;
       if (!pending && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
         void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
+      else if(recoverable()) schedule();
     },
     async dispose() {
       closed = true;

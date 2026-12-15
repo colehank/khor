@@ -38,6 +38,25 @@ try{
  for(const message of ['permission denied','source changed','unreadable history']){
   let reads=0;await assert.rejects(readHistoryWithRetry(async()=>{reads++;throw Error(message)},new AbortController().signal));assert.equal(reads,1);
  }
+ // A demanded historical page owns recovery independently of live-tail
+ // permission. Leaving the tail must not strand a transient missing side.
+ for(const watch of [true,false]){
+  let state,follow=true,olderReads=0,serial=0;const timers=new Map(),last=Promise.withResolvers();
+  const clock={schedule(run,delay){const id=++serial;timers.set(id,{run,delay});return id;},cancel(id){timers.delete(id)}};
+  const middle={...page(false),entries:[{key:'middle',frame:{kind:'note'}}],older:'gap',newer:'middle-end'};
+  const reader=historyReader({page:async cursor=>{
+   if(cursor===null)return page(false);if(cursor==='position')return middle;
+   assert.equal(cursor,'gap');if(++olderReads<=3)throw Error('connection reset');return last.promise;
+  },dispose(){}},s=>state=s,()=>follow,clock,watch);
+  await reader.start();follow=false;await reader.at('position');assert.equal(state.window.latest,false);
+  const original=state.window;await reader.older();assert.equal(olderReads,2);assert.strictEqual(state.window,original);assert.equal(state.errorDirection,'older');
+  assert(timers.size>0,'a failed demanded historical read needs an automatic recovery timer even without live following');
+  reader.pause();assert.equal(timers.size,0,'hidden/paused readers must cancel recovery');reader.resume();assert(timers.size>0);
+  const [id,job]=[...timers][0];timers.delete(id);assert(job.delay>=700&&job.delay<=5000);job.run();
+  await new Promise(resolve=>setTimeout(resolve,150));assert.equal(olderReads,4,'the exact missing cursor is retried with one fresh bounded burst');assert.strictEqual(state.window,original,'recovery cannot erase loaded content');
+  last.resolve(page(true));await tick();assert.equal(state.error,null);assert.deepEqual(state.window.pages.flatMap(p=>p.entries.map(e=>e.key)),['past','middle']);
+  await reader.dispose();assert.equal(timers.size,0);
+ }
  for(const cause of ['TimeoutError','TypeError']){
   let reads=0;
   const result=await readHistoryWithRetry(async()=>{if(++reads===1)throw new Error('localized transport failure',{cause:new DOMException('fixture',cause)});return 'recovered'},new AbortController().signal,async()=>{});
