@@ -13,6 +13,11 @@ import {waitRailLayout} from './rail-layout.mjs';
 const execute=promisify(execFile),AGENT='rc44-matrix-acp',OWNER='.rc44-reading-fixture-owner';
 const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
 const json=rows=>Buffer.from(rows.map(row=>JSON.stringify(row)+'\n').join(''));
+export function expectedTakeoverRefusal(error){
+ const message=error instanceof Error?error.message:String(error);
+ return /restor|takeover|take.over|read.only|unsupported|not support|auth|required|unavailable|owner|identity|接管|只读|恢复|认证/i.test(message)
+  ||/(?:^|Error: )"?The source cannot confirm a writable import"?(?:\n|$)/.test(message);
+}
 const inside=(root,path)=>{assert(isAbsolute(path)&&!relative(root,path).startsWith('..')&&!isAbsolute(relative(root,path)),'fixture path escaped its isolated root');return path};
 function rawZstd(bytes){
  const out=Buffer.alloc(9);out.set([0x28,0xb5,0x2f,0xfd,0xa0]);out.writeUInt32LE(bytes.length,5);const parts=[out];
@@ -224,7 +229,7 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     }else{
      assert(await row(page,source.id).locator('[data-import-select]').isDisabled());
      const before=(await command(page,'sessions',{by:'recent'})).map(row=>row.id).sort();
-     await assert.rejects(command(page,'session_import',{home,action:{kind:'apply',agent:source.agent,native_id:source.id,intent:'import',token:randomUUID()}}),/restor|takeover|take.over|read.only|unsupported|not support|auth|required|unavailable|owner|identity|接管|只读|恢复|认证/i,'expected a business refusal, not a transport error');
+     await assert.rejects(command(page,'session_import',{home,action:{kind:'apply',agent:source.agent,native_id:source.id,intent:'import',token:randomUUID()}}),expectedTakeoverRefusal,'expected a business refusal, not a transport error');
      const refusedCatalog=await command(page,'session_import',{home,action:{kind:'read'}}),refusedRow=refusedCatalog.value.rows.find(row=>row.agent===source.agent&&row.native_id===source.id);assert.equal(refusedRow.existing_id??null,null,'refused takeover published a session');
      assert.deepEqual((await command(page,'sessions',{by:'recent'})).map(row=>row.id).sort(),before,'refused takeover changed saved sessions');
      result.operation='readonly preview and explicit takeover refusal';

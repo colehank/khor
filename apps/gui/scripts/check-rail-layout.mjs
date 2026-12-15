@@ -2,6 +2,12 @@
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {installRailLayout,railLayoutReady} from './installed-gui/rail-layout.mjs';
+import {expectedTakeoverRefusal} from './installed-gui/reading-matrix.mjs';
+assert(expectedTakeoverRefusal(Error('"The source cannot confirm a writable import"')));
+assert(expectedTakeoverRefusal(Error('page.evaluate: Error: "The source cannot confirm a writable import"\n at synthetic')));
+assert(expectedTakeoverRefusal(Error('Session import is unavailable: restore_unsupported')));
+assert(!expectedTakeoverRefusal(TypeError('Failed to fetch')));
+assert(!expectedTakeoverRefusal(Error('writable connection failed')),'the exact admission guard is not a generic writable-error allowance');
 let at=0,active='private-turn-a',busy=0;
 const listeners=new Map(),rows=[0,1].map(index=>({dataset:{historyEntry:'private-row-'+index},textContent:'private synthetic text',top:20+index*100,height:80,
  hasAttribute:()=>false,querySelector:()=>null,getBoundingClientRect(){return{top:this.top,bottom:this.top+this.height,height:this.height};}}));
