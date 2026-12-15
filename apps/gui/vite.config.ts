@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { defineConfig, mergeConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { startupPreloads } from "./scripts/chunk-preload.mjs";
 
 // Glisse 1.0.2 keeps a 1.5s click guard after a touch hold. When the
 // release lands on the portal, that guard remains armed on the source row.
@@ -38,30 +39,21 @@ const katexWoff2Only = {
 };
 
 /**
- * **Fetch every split chunk during the first load, parse it only when needed.**
+ * **Keep Windows' split chunks available after the startup burst.**
  *
- * The window fetches its page over Tauri's asset protocol, and that protocol
- * stops answering after the startup burst (2026-11-16: a `fetch('/assets/…')`
- * from the running page never settles, exactly like the IPC `fetch` it shares a
- * transport with). A lazily imported view therefore never arrives: the terminal
- * panel's own chunk is requested minutes after launch and simply hangs, which
- * showed up as an empty pane and no `term_*` command, with no error anywhere.
+ * The Windows custom asset protocol can stop answering later requests
+ * (2026-11-16: a lazy terminal chunk never arrived). Keep every existing
+ * preload in the document head, including the Windows-only Office list.
+ * Inlining all imports would put the whole renderer graph on first paint.
  *
- * Inlining every dynamic import fixed that and cost too much — one 14 MB bundle
- * made first-contentful-paint 1280 ms and the app feel heavy, because the whole
- * graph had to parse before anything showed.
- *
- * This is the middle road: keep the split, and announce every chunk with
- * `modulepreload` in the document's head. The browser then starts those
- * requests **while the protocol still answers** — they are part of the first
- * load, not a later one — so the module is already in memory when a `lazy()`
- * finally asks for it, and no request has to succeed after the stall. First
- * paint only waits for the entry graph, and the deferred parse happens on the
- * interaction that needs it.
- *
- * The cost is the same bytes as the inline bundle, fetched once on loopback and
- * on the embedded protocol rather than parsed up front. If Tauri's asset
- * transport is ever fixed upstream, delete this plugin and the note with it.
+ * modulepreload also parses and compiles; it is not a fetch-only hint.
+ * Giving every optional renderer the same priority as the entry competes
+ * with the first list. Keep the entry's transitive static imports at their
+ * normal priority and mark only the remaining preloads low. No request is
+ * removed or moved to a later lifecycle event; engines without the hint
+ * keep the previous behavior. The installed first-list and later lazy-view
+ * checks must both pass before accepting a measured startup improvement.
+
  */
 const preloadEveryChunk: Plugin = {
   name: "khor-preload-chunks",
@@ -71,23 +63,7 @@ const preloadEveryChunk: Plugin = {
     handler(html, ctx) {
       const bundle = ctx.bundle;
       if (!bundle) return html;
-      const files = Object.values(bundle);
-      const office = [];
-      const links = [];
-      for (const file of files) {
-        const href = `/${file.fileName}`;
-        if (file.type === "chunk" && !file.isEntry) {
-          if (file.moduleIds.length > 0 && file.moduleIds.every(id => id.includes("/@silurus/ooxml/"))) {
-            office.push({ href, rel: "modulepreload" });
-          } else {
-            links.push(`<link rel="modulepreload" crossorigin href="${href}">`);
-          }
-        } else if (/\/(docx|pptx|xlsx)_parser_bg-[\w-]+\.wasm$/.test(href)) {
-          office.push({ href, rel: "preload", as: "fetch" });
-        } else if (/\/(render-worker-|(?:docx|pptx|xlsx)-source-worker-|pdf\.worker\.min-)/.test(href)) {
-          office.push({ href, rel: "modulepreload" });
-        }
-      }
+      const {office, links} = startupPreloads(bundle);
       // The Windows WebView may stop fetching from its bundled protocol
       // after startup. Other clients fetch the selected renderer on demand.
       const warmOffice = office.length === 0 ? "" : `<script>
