@@ -19,33 +19,63 @@ export function HistoryScrollbar({ scroller, controls, history, entries, total, 
   const intent = useRef(0);
   const [preview, setPreview] = useState<number | null>(null);
   const [bar, setBar] = useState({ position: 1, height: 0, travel: 0 });
+  const older = !!history.older, latest = history.latest;
+  const reading = useRef({ older, latest, entries, total });
+  reading.current = { older, latest, entries, total };
+  const refresh = useRef(() => {});
 
   useLayoutEffect(() => {
     const view = scroller.current, rail = track.current;
     if (!view || !rail || !thumb.current) return;
-    const minHeight = parseFloat(getComputedStyle(thumb.current).minHeight);
+    let minHeight = 0, styleDirty = true, input = reading.current;
+    let child = view.firstElementChild;
     const update = ({from, to, tail}: ReturnType<typeof historyViewport>) => {
+      if (styleDirty) {
+        minHeight = parseFloat(getComputedStyle(thumb.current!).minHeight);
+        styleDirty = false;
+      }
+      if (child !== view.firstElementChild) {
+        if (child) observer.unobserve(child);
+        child = view.firstElementChild;
+        if (child) observer.observe(child);
+      }
+      const {total, older} = reading.current;
       const span = from===undefined||to===undefined?0:Math.max(0, to - from);
-      const height = Math.min(rail.clientHeight, Math.max(minHeight, rail.clientHeight * clamp(span / total)));
+      const railHeight = rail.clientHeight;
+      const height = Math.min(railHeight, Math.max(minHeight, railHeight * clamp(span / total)));
       const position = from===undefined?undefined:clamp(from / Math.max(1, total - span));
       let edge: number | null = null;
-      if (!history.older && view.scrollTop <= 1) edge = 0;
+      if (!older && view.scrollTop <= 1) edge = 0;
       if (tail) edge = 1;
       setBar(old => {
         const next = edge ?? position ?? old.position;
-        const travel = rail.clientHeight - height;
+        const travel = railHeight - height;
         return old.position === next && old.height === height && old.travel === travel
           ? old : { position: next, height, travel };
       });
     };
-    const {schedule, cancel} = historyViewportFrame(view, read => update(read(history.latest, entries)));
-    update(historyViewport(view, history.latest, entries));
-    const observer = new ResizeObserver(schedule);
+    const {schedule, cancel} = historyViewportFrame(view, read => update(read(reading.current.latest, reading.current.entries)));
+    const observer = new ResizeObserver(() => { styleDirty = true; schedule(); });
     observer.observe(view);
-    if (view.firstElementChild) observer.observe(view.firstElementChild);
+    observer.observe(rail);
+    if (child) observer.observe(child);
+    // The initial thumb is positioned before paint. Later page commits join
+    // the turn rail's shared RAF instead of forcing layout in each commit.
+    update(historyViewport(view, reading.current.latest, reading.current.entries));
+    const changed = () => {
+      if (input === reading.current) return;
+      input = reading.current;
+      styleDirty = true;
+      schedule();
+    };
+    refresh.current = changed;
     view.addEventListener('scroll', schedule, { passive: true });
-    return () => { cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule); };
-  }, [scroller, total, history, entries]);
+    return () => {
+      if (refresh.current === changed) refresh.current = () => {};
+      cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule);
+    };
+  }, [scroller]);
+  useLayoutEffect(() => { refresh.current(); }, [scroller, total, entries, older, latest]);
 
   const position = preview ?? bar.position;
   const fraction = (y: number, offset: number) =>
