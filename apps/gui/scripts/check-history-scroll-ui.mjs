@@ -119,7 +119,13 @@ function transport(){
   if(args.binding==='touch-groups'){
    value.entries=entries.filter((_,index)=>index%24===0);
    for(const entry of value.entries)entry.frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-tool-'+entry.key,title:'读取工作区',kind:'execute',status:'completed',content:[]};
-   if(args.cursor===null){const entry=value.entries.at(-1);entry.starts_message=true;entry.frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'The reading paragraph. '+('正在阅读的同一段正文。'.repeat(500))}};}
+   if(args.cursor===null){
+    // Keep a page available for the gesture. On a wide viewport the group
+    // collapses to one row and initial two-screen fill can exhaust the source.
+    const repeats=500*Math.ceil(innerWidth/800);
+    const entry=value.entries.at(-1);entry.starts_message=true;
+    entry.frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'The reading paragraph. '+('正在阅读的同一段正文。'.repeat(repeats))}};
+   }
   }
   if(args.binding.startsWith('deferred-')){
    for(const entry of entries)entry.starts_message=true;
@@ -375,6 +381,7 @@ try{
       const group=view.locator('[data-chat-activity]').first();
       const groupStart=()=>group.evaluate(el=>Number(el.closest('[data-history-row]').dataset.historyStart));
       const old=await groupStart();
+      assert(old>0 && await view.getAttribute('data-scroll-before')!==null,'The gesture needs earlier tool records beyond the initial viewport fill');
       const before=await page.evaluate(()=>window.__touchProbe.move());
       await until(()=>groupStart().then(start=>start<old),'Earlier source positions join the existing activity row');await frame(page);await frame(page);
       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Growing a preceding tool group must not replace its virtual anchor');
