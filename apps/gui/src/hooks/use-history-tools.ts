@@ -5,12 +5,15 @@ import {historyApi} from '@/lib/history-api';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import type {HistoryTool} from '@/gen/bindings/HistoryTool';
 import type {HistoryItem} from '@/lib/history-paint';
+// An absent index is still a stable dependency of the transcript projection.
+const noTools: ReadonlyMap<string,HistoryTool> = new Map();
+
 /** Metadata has its own leases and never blocks the visible transcript. */
 export function useHistoryTools(id:string,binding:string|null|undefined,snapshot:string|undefined|null,epoch:number,items:readonly {who:string;historyRecords?:HistoryItem['historyRecords']}[],sourceBytes=0){
  const [recovery,setRecovery]=useState<{owner:string;attempt:number}>({owner:'',attempt:0});
  const visible=useHistoryForeground(),owner=JSON.stringify([id,binding,epoch]);
  const positions=useMemo(()=>items.flatMap(item=>item.who==='tool'&&item.historyRecords?.length?[toolReferences(item as HistoryItem).at(-1)!].filter(Boolean):[]),[items]);
- const selection=positions.map(ref=>toolPositionKey(toolPosition(ref))).join(';');
+ const selection=useMemo(()=>positions.map(ref=>toolPositionKey(toolPosition(ref))).join(';'),[positions]);
  const [state,setState]=useState<{owner:string;snapshot?:string|null;sourceBytes:number;tools:ReadonlyMap<string,HistoryTool>;unsupported?:boolean;failed?:boolean}>({owner,sourceBytes,tools:new Map()});
  const reusable=state.owner===owner&&(state.snapshot===snapshot||state.sourceBytes>0&&sourceBytes>=state.sourceBytes);
  useEffect(()=>{
@@ -19,7 +22,7 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
   const source=historyApi(id,binding),stop=new AbortController();
   const recoveryAttempt=recovery.owner===owner?recovery.attempt:0;
   let recoveryTimer:number|undefined;
-  const prior=reusable?state.tools:new Map<string,HistoryTool>();
+  const prior=reusable?state.tools:noTools;
   const missing=state.snapshot===snapshot?positions.filter(ref=>!prior.has(toolPositionKey(toolPosition(ref)))):positions;
   const pause=(ms:number)=>new Promise<void>(resolve=>{const done=()=>{window.clearTimeout(timer);stop.signal.removeEventListener('abort',done);resolve()},timer=window.setTimeout(done,ms);stop.signal.addEventListener('abort',done,{once:true})});
   void(async()=>{
@@ -52,5 +55,5 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
   // Selection is bounded by history admission. Retain facts only across source
   // growth, never a replacement/rewind. Refreshing does not flash a partial count.
  },[owner,selection,id,binding,snapshot,visible,sourceBytes,recovery]);
- return {tools:reusable?state.tools:new Map<string,HistoryTool>(),unavailable:reusable&&(state.unsupported===true||state.failed===true)||positions.length===0};
+ return {tools:reusable?state.tools:noTools,unavailable:reusable&&(state.unsupported===true||state.failed===true)||positions.length===0};
 }
