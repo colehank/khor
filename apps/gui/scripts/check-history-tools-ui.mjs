@@ -63,6 +63,25 @@ function transport(){
  };
  window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},invoke,transformCallback:()=>0,unregisterCallback:()=>{},convertFileSrc:path=>path};window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 }
+// The read-only composer floats over the viewport. Like a reader, scroll
+// a covered action into view before clicking. Never click through its glass.
+async function clickTool(page,button){
+ await button.waitFor();
+ for(let attempt=0;attempt<4;attempt++){
+  const {visible,delta,x,y}=await button.evaluate(el=>{
+   const box=el.getBoundingClientRect(),view=el.closest('[data-chat-scroll]').getBoundingClientRect();
+   const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+   const bottom=Math.min(view.bottom,document.querySelector('[data-chat-box]').getBoundingClientRect().top);
+   const y=(view.top+bottom)/2;
+   return {visible:!!hit&&el.contains(hit),delta:Math.round(box.top+box.height/2-y),x:view.left+view.width/2,y};
+  });
+  if(visible)break;
+  await page.mouse.move(x,y);
+  await page.mouse.wheel(0,delta);
+  await page.waitForTimeout(150);
+ }
+ await button.click({timeout:5000});
+}
 let server,browser;const results=[];
 try{
  server=await createServer({root:gui,configFile:join(gui,'vite.config.ts'),cacheDir:join(out,'vite-cache'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port,strictPort:true,hmr:false},clearScreen:false});await server.listen();
@@ -139,17 +158,17 @@ try{
      assert.equal(await page.evaluate(()=>window.__toolsWire.activity.filter(kind=>kind==='tools').length),3,'Read all three directory pages exactly once');
     }
     if(['rich','results'].includes(mode)||['acp','acp-results','media-revisit'].includes(mode)){
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}).click();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}));
      await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-1"]')?.textContent.includes('new'));
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'生成图片 · 完成':'查看图片 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'生成图片 · 完成':'查看图片 · 完成',exact:true}));await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
      assert((await page.locator('[data-tool-id="call-2"] [data-chat-image]').getAttribute('src')).startsWith('data:image/png;base64,'));
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'Tool 3 · 完成':'播放视频 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-3"] video').waitFor();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'Tool 3 · 完成':'播放视频 · 完成',exact:true}));await page.locator('[data-tool-id="call-3"] video').waitFor();
      assert.equal(await page.locator('[data-tool-id="call-3"] video').getAttribute('preload'),'none');
      const imageTool=page.locator('[data-tool-id="call-2"] [data-tool-toggle]');
      const reads=await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length);
-     await imageTool.click();await page.waitForTimeout(450);
+     await clickTool(page,imageTool);await page.waitForTimeout(450);
      assert.equal(await page.locator('[data-tool-id="call-2"] [data-chat-image]').count(),0,'Closing a tool releases its image surface');
-     await imageTool.click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
+     await clickTool(page,imageTool);await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
      assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'An explicit image revisit uses the bounded detail cache');
      const published=['results','acp-results','media-revisit'].includes(mode)?1:0;
      assert.equal(await page.locator('[data-chat-result-media] [data-chat-image]').count(),published,'Each public result is published once outside tool details');

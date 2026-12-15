@@ -11,7 +11,7 @@ function load(source,names,deps={}){
  const code=stripTypeScriptTypes(source,{mode:'strip'}).replace(/^import[^\n]*\n/gm,'').replace(/^export /gm,'');
  return new Function(...Object.keys(deps),code+`;return {${names.join(',')}};`)(...Object.values(deps));
 }
-const acp=load(read('acp-view'),['applyAcpUpdate','isUserMessage','completedTurnProcess','turnElapsed']);
+const acp=load(read('acp-view'),['applyAcpUpdate','isUserMessage','completedTurnProcess','turnElapsed','projectAcp','agentReplies']);
 const message=load(read('history-message'),['messageCoverage']);
 const window=load(read('history-window'),['HISTORY_CACHE_LIMITS','EMPTY_HISTORY_WINDOW','receiveHistoryPage','historyEntries','historyReferences']);
 const source=read('history-paint');
@@ -42,6 +42,44 @@ const equal=(entries,refs=[],previous)=>{
  assert.deepEqual(owners,legacy.retainHistoryIdentity(previous?.owners??[],expected.items),'display identity agrees');checks++;
  return {actual:found,legacy:expected,owners};
 };
+
+// Cross both a chunk and a page boundary at each position. A later tool
+// must not turn a delivered answer into progress when older pages arrive.
+{
+ const chunk=(key,kind,body,sessionUpdate='agent_message_chunk')=>event(key,sessionUpdate,{
+   messageId:'same',content:{type:'text',text:body},_meta:{'io.khor.message':{source:'codex-app-server',kind}},
+ });
+ const updates=[
+   chunk('u','internal','quoted marker','user_message_chunk'),
+   chunk('c','commentary','progress'),
+   chunk('r','reasoning_summary','summary','agent_thought_chunk'),
+   chunk('x','raw_reasoning','private marker','agent_thought_chunk'),
+   chunk('e','encrypted_reasoning','cipher marker','agent_thought_chunk'),
+   chunk('i','internal','injected marker'),
+   chunk('a','partial_answer','delivered '),chunk('b','partial_answer','text'),
+   event('t','tool_call',{toolCallId:'call',title:'Read',status:'completed'}),
+   chunk('f','final_answer','answer'),
+ ];
+ const live=acp.projectAcp(updates.map(entry=>JSON.stringify(entry.frame.update.update))).items;
+ const publicRows=items=>items.map(row=>[row.who,row.semantic,row.text??row.id]);
+ assert.deepEqual(publicRows(live),[
+   ['user',undefined,'quoted marker'],['agent','commentary','progress'],['thought','reasoning_summary','summary'],
+   ['agent','partial_answer','delivered text'],['tool',undefined,'call'],['agent','final_answer','answer'],
+ ]);
+ for(let split=1;split<updates.length;split++){
+   const a={entries:updates.slice(0,split),references:[],older:null,newer:'edge',encoded_bytes:1800,has_more:true,reset:false};
+   const b={...a,entries:updates.slice(split),older:'edge',newer:'end',has_more:false};
+   for(const forward of [true,false]){
+     const start=window.receiveHistoryPage(window.EMPTY_HISTORY_WINDOW,forward?a:b,'tail');
+     const prior=actual.projectHistory(window.historyEntries(start));
+     const joined=window.receiveHistoryPage(start,forward?b:a,forward?'newer':'older','edge');
+     const {items}=actual.projectHistory(window.historyEntries(joined),[],prior);
+     assert.deepEqual(publicRows(items),publicRows(live));
+     assert(!acp.agentReplies(items).process.has(items[3]));
+     checks++;
+   }
+ }
+}
 
 // Native complete messages, old native rows without an index, and streamed
 // ACP chunks share this fold. Mixed readers must not lose a tool update.
@@ -152,7 +190,7 @@ if(process.argv.includes('--bench')){
  // Fresh function instances keep the read-counting Proxy and heterogeneous
  // correctness cases out of the benchmark's inline caches on both sides.
  const fresh=foldSource=>load(foldSource,names,{...deps,
-  ...load(read('acp-view'),['applyAcpUpdate','isUserMessage','completedTurnProcess','turnElapsed'])});
+  ...load(read('acp-view'),['applyAcpUpdate','isUserMessage','completedTurnProcess','turnElapsed','projectAcp','agentReplies'])});
  const measured={actual:fresh(source),legacy:fresh(legacySource)};
  const entries=Array.from({length:1664},(_,i)=>indexed(i,i%2?'agent':'user',i%2?'RC44 '.repeat(819):'RC44 prompt '+i));
  const previousEntries=entries.slice(128),a=measured.actual.projectHistory(previousEntries),b=measured.legacy.projectHistory(previousEntries);
