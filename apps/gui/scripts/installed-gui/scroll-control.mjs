@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startStyleAudit,styleAuditSnapshot} from './style-audit.mjs';
+import {sampleRendererCost,rendererReadingExercise} from './renderer-cost.mjs';
 import {stats} from './sampler.mjs';
 import {windowsNativeTargetVerifier} from './glisse-windows-native.mjs';
 import {openRow} from './reading-matrix.mjs';
@@ -77,7 +78,7 @@ export function staticScrollServer(width,height){
   });
 }
 
-export async function diagnoseScroll(page,{out,manifest,native}){
+export async function diagnoseScroll(page,{out,manifest,build,resources,native}){
  const verifier=await windowsNativeTargetVerifier(page,native);
  const {session}=verifier;
  let server;
@@ -94,6 +95,11 @@ export async function diagnoseScroll(page,{out,manifest,native}){
   await verifier.verify(page);
   const save=()=>writeFile(join(out,'scroll-control.json'),JSON.stringify(report));
   await save();
+  // Keep diagnostic observations out of both original 30-round recordings.
+  // The app remains on its measured short transcript until we leave for the control.
+  await sampleRendererCost(page,{session,verifyNativeTarget:verifier.verify,build,
+   isolatedHomeId:manifest.homeId,resources,checkpoint:true,exercise:rendererReadingExercise,
+   onRecord:value=>writeFile(join(out,'renderer-cost.json'),JSON.stringify(value))});
   const {width,height}=report.application;
   assert(width>0&&height>0);
   server=staticScrollServer(width,height);

@@ -203,6 +203,14 @@ async function main(){
         }finally{await saveRounds();}
     }
     try{
+        const resources=async()=>{
+            assert.equal(app.exitCode,null);
+            const {stdout}=await exec(python,[scheduler,'--observer-resources','--gui-pid',String(app.pid)],{
+                env:{...env,GITHUB_ACTIONS:process.env.GITHUB_ACTIONS,RUNNER_ENVIRONMENT:process.env.RUNNER_ENVIRONMENT},
+                timeout:15000,
+            });
+            return JSON.parse(stdout);
+        };
         let page=await launchRound(0);
         launchMs=rounds[0].launchMs;
         if(workload){
@@ -228,7 +236,7 @@ async function main(){
         }else if(suite==='scroll-control'){
             await page.waitForSelector('[data-landing-strip]');
             const {diagnoseScroll}=await import('./scroll-control.mjs');
-            await diagnoseScroll(page,{out,manifest,native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,
+            await diagnoseScroll(page,{out,manifest,build,resources,native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,
                 application,python,webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER}});
         }else if(suite==='reading'){
             await page.waitForSelector('[data-landing-strip]');
@@ -250,14 +258,6 @@ async function main(){
             }
             if(suite==='glisse'){
                 const {checkInstalledGlisseGroups}=await import('./glisse-driver.mjs');
-                const resources=async()=>{
-                    assert.equal(app.exitCode,null);
-                    const {stdout}=await exec(python,[scheduler,'--observer-resources','--gui-pid',String(app.pid)],{
-                        env:{...env,GITHUB_ACTIONS:process.env.GITHUB_ACTIONS,RUNNER_ENVIRONMENT:process.env.RUNNER_ENVIRONMENT},
-                        timeout:15000,
-                    });
-                    return JSON.parse(stdout);
-                };
                 await checkInstalledGlisseGroups(page,{out,build,observerCost:{resources,seconds:20},guiRoot:resolve(import.meta.dirname,'../..'),resize,
                     native:{endpoint:'http://127.0.0.1:'+debug,appPid:app.pid,application,python,
                         webviewProfile:appEnv.WEBVIEW2_USER_DATA_FOLDER},repetitions:30});
