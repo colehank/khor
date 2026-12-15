@@ -1,3 +1,4 @@
+import {historyMessageCache} from './history-message-cache';
 import {readPerformance} from './read-performance';
 import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 
@@ -17,11 +18,13 @@ function remove(key: string) {
   }
 }
 const gauge=()=>readPerformance('cache.size',{bytes,count:retained.size});
-export function clearHistoryPageCache(){for(const key of retained.keys())remove(key);gauge();}
+export function clearHistoryPageCache(){historyMessageCache.clear();for(const key of retained.keys())remove(key);gauge();}
 export function historyPageCache(scope?:string) {
+  const admitted = historyMessageCache.generation;
   const owner = scope===undefined?`reader:${++serial}/`:`source:${scope.length}:${scope}/`;
   return {
     get(request: string) {
+      if (admitted !== historyMessageCache.generation) return undefined;
       const key = owner + request, page = retained.get(key);
       if (page) { retained.delete(key); retained.set(key, page); }
       gauge();
@@ -29,6 +32,7 @@ export function historyPageCache(scope?:string) {
       return page;
     },
     set(request: string, page: HistoryPage) {
+      if (admitted !== historyMessageCache.generation) return;
       if (page.reset || page.indexing || (!page.entries.length&&!page.references.length)) return;
       const key = owner + request;
       remove(key); retained.set(key, page);
@@ -37,7 +41,7 @@ export function historyPageCache(scope?:string) {
       while (bytes > LIMIT || retained.size > MAX_PAGES){readPerformance('cache.evict');remove(retained.keys().next().value!);}
       gauge();
     },
-    clear() { for (const key of retained.keys()) if (key.startsWith(owner)) remove(key);gauge(); },
+    clear() { if(admitted!==historyMessageCache.generation)return;for (const key of retained.keys()) if (key.startsWith(owner)) remove(key);gauge(); },
     release(){if(scope===undefined)this.clear();},
   };
 }

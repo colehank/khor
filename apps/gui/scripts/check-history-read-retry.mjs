@@ -8,7 +8,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 const dir=mkdtempSync(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-read-retry-'));
 try{
- for(const name of ['read-performance','history-page-cache','history-window','history-source','history-read-retry','history-reader']){
+ for(const name of ['read-performance','history-message-cache','history-page-cache','history-window','history-source','history-read-retry','history-reader']){
   const js=stripTypeScriptTypes(readFileSync('src/lib/'+name+'.ts','utf8'),{mode:'strip'}).replace(/from '(\.\/(?:history-[a-z-]+|read-performance))'/g,"from '$1.mjs'");
   writeFileSync(join(dir,name+'.mjs'),js);
  }

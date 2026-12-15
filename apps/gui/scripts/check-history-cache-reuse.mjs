@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const dir=mkdtempSync(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-cache-reuse-'));
 try{
- for(const name of ['read-performance','history-page-cache','history-window','history-source','history-read-retry','history-reader']){
+ for(const name of ['read-performance','history-message-cache','history-page-cache','history-window','history-source','history-read-retry','history-reader']){
   const js=stripTypeScriptTypes(readFileSync('src/lib/'+name+'.ts','utf8'),{mode:'strip'}).replace(/from '(\.\/(?:history-[a-z-]+|read-performance))'/g,"from '$1.mjs'");writeFileSync(join(dir,name+'.mjs'),js);
  }
  const {historyReader}=await import(pathToFileURL(join(dir,'history-reader.mjs')).href);
@@ -26,6 +26,25 @@ try{
  clearHistoryPageCache();const caches=Array.from({length:33},(_,i)=>historyPageCache('budget:'+i));
  for(const cache of caches)cache.set('page',{...page(true),encoded_bytes:262144});
  assert.equal(caches.filter(cache=>cache.get('page')).length,32,'shared revisit cache keeps the existing 8 MiB global budget');
+ clearHistoryPageCache();
+ const {historyMessageCache:bodies}=await import(pathToFileURL(join(dir,'history-message-cache.mjs')).href);
+ const oldReader=historyPageCache('locked'),oldGeneration=bodies.generation;
+ const fullText='x'.repeat(17000);
+ bodies.set('retained',fullText,oldGeneration);
+ assert.equal(bodies.get('retained'),fullText);
+ clearHistoryPageCache();
+ assert.equal(bodies.get('retained'),undefined,'lock and revocation drop reconstructed long messages');
+ oldReader.set('old',page(true));
+ bodies.set('late',fullText,oldGeneration);
+ const freshReader=historyPageCache('locked');
+ assert.equal(freshReader.get('old'),undefined,'late pages cannot re-populate a revoked identity');
+ assert.equal(bodies.get('late'),undefined,'late body cannot re-populate a revoked identity');
+ freshReader.set('fresh',page(true));
+ bodies.set('fresh',fullText,bodies.generation);
+ oldReader.clear();
+ assert.equal(oldReader.get('fresh'),undefined,'retired readers cannot borrow a fresh admission');
+ assert(freshReader.get('fresh'),'retired cleanup cannot evict the current reader');
+ assert.equal(bodies.get('fresh'),fullText);
  clearHistoryPageCache();
  console.log('PASS bounded page reuse: fresh admission, remount, source/identity isolation, terminal errors, lock invalidation and eviction');
 }finally{rmSync(dir,{recursive:true,force:true})}

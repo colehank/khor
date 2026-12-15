@@ -14,15 +14,15 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
   const [visible, setVisible] = useState(false);
   const [height, setHeight] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{end:number; text?:string; error?:'large'|'read'}>();
-  const held = useRef<{end:number; release:()=>void} | undefined>(undefined);
+  const [result, setResult] = useState<{key:string;owner:string;end:number; text?:string; error?:'large'|'read'}>();
+  const held = useRef<{key:string; release:()=>void} | undefined>(undefined);
   const { range } = coverage;
   const inline = coverage.contiguous && coverage.from === range.start && range.block_end === range.end;
   const available = inline ? text : undefined;
-  const key=JSON.stringify([id,binding,range.cursor,range.start,range.end]);
-  const cached=historyMessageCache.get(key);
-  const latest = useRef(range);
-  latest.current = range;
+  const generation=historyMessageCache.generation;
+  const owner=JSON.stringify([id,binding,generation,range.start]);
+  const key=JSON.stringify([owner,range.cursor,range.end]);
+  const cached=inline?undefined:historyMessageCache.get(key);
 
   useEffect(() => {
     const node = box.current;
@@ -42,13 +42,15 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
       setResult(undefined);
       return;
     }
-    const snapshot = latest.current;
-    if (held.current?.end === snapshot.end) return;
+    const snapshot = range;
+    if (held.current?.key === key) return;
+    const admitted=()=>generation===historyMessageCache.generation;
     const remember = (body:string) => {
+      if(!admitted())return;
       held.current?.release(); held.current = undefined;
-      held.current = {end:snapshot.end, release:retainHistoryRecord(body)};
-      historyMessageCache.set(key,body);
-      setResult({end:snapshot.end,text:body});
+      held.current = {key, release:retainHistoryRecord(body)};
+      historyMessageCache.set(key,body,generation);
+      setResult({key,owner,end:snapshot.end,text:body});
     };
     if (available !== undefined) {
       // The page itself already owns this text. Retain its visible revision
@@ -56,7 +58,13 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
       try { remember(available); } catch { setResult(undefined); }
       return;
     }
-    if(cached!==undefined){remember(cached);return;}
+    if(cached!==undefined){
+      // A revisit still competes with the other mounted records for space.
+      // Match a network read's recoverable failure, including on a cache hit.
+      try { remember(cached); }
+      catch { setResult({key,owner,end:snapshot.end,error:'read'}); }
+      return;
+    }
     const controller = new AbortController(), source = historyApi(id,binding);
     void (async () => {
       const leave = await admitHistoryRecord(controller.signal);
@@ -65,13 +73,16 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
         if (!controller.signal.aborted) remember(body);
       } finally { leave(); }
     })().catch(error => {
-      if (!controller.signal.aborted) setResult({end:snapshot.end,error:error instanceof MessageTooLarge ? 'large':'read'});
+      if (!controller.signal.aborted&&admitted()) setResult({key,owner,end:snapshot.end,error:error instanceof MessageTooLarge ? 'large':'read'});
     }).finally(() => { void source.dispose(); });
     return () => { controller.abort(); void source.dispose(); };
   }, [id,binding,range.start,range.end,visible,available,attempt,cached,key]);
 
-  const current = result?.end === range.end ? result : undefined;
-  const body = available ?? (!current?.error ? result?.text ?? cached : undefined);
+  const current = result?.key === key ? result : undefined;
+  // Retain a visible prefix while its message grows, never through a
+  // replacement at the same offset, a rewind or a source change.
+  const prefix = result?.owner===owner && result.end<range.end ? result.text : undefined;
+  const body = available ?? (!current?.error ? current?.text ?? cached ?? prefix : undefined);
   return <div ref={box} className="min-h-touch" data-history-message={range.start}
     data-history-text-start={body!==undefined?range.start:coverage.from}
     data-history-text-end={body!==undefined?(available!==undefined?range.end:result?.end??range.end):range.block_end}
