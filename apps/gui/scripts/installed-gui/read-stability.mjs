@@ -9,6 +9,43 @@ import {assessReadStability} from './stability-metrics.mjs';
 
 const now=()=>Math.round(performance.now());
 const errorType=error=>['Error','AbortError','TimeoutError','TypeError','SyntaxError','AssertionError'].indexOf(error?.name);
+// Closed numeric diagnostics only. The Windows transport serializes an error
+// as a JSON string; the plain HTTP face may return the same string unwrapped.
+export function classifyReadRefusal(body) {
+    let text=body.trim();
+    try {const value=JSON.parse(text);if(typeof value!=='string')return 0;text=value.trim();}catch{}
+    if(text.startsWith('read-generation-changed: ') || text==='read-generation-changed')return 1;
+    if(text.startsWith('read-authority-denied: '))return 2;
+    if(text==='configuration changed or is incomplete during read-only snapshot')return 3;
+    if(text==='document transfer state busy')return 4;
+    if(text==='transfer metadata must be owner-only without hard links')return 5;
+    if(text==='Storage is busy. Try again shortly.')return 6;
+    if(/^Permission denied(?: \(os error 13\))?$/.test(text))return 7;
+    return 0;
+}
+
+export async function readRefusalSignal(reply) {
+    let error_body_bytes=-1;
+    try {
+        if(reply.status()===401)return {error_signal_code:8,error_body_bytes};
+        if(reply.status()===403)return {error_signal_code:9,error_body_bytes};
+        // Do not request an unknown or oversized body. The local tiny_http
+        // string response declares its exact byte length and is not compressed.
+        const length=(await reply.headerValue('content-length'))?.trim();
+        if(!length || !/^(?:0|[1-9][0-9]*)$/.test(length))return {error_signal_code:10,error_body_bytes};
+        const declared=Number(length);
+        if(!Number.isSafeInteger(declared) || declared>65536)return {error_signal_code:11,error_body_bytes};
+        const bytes=await reply.body();
+        error_body_bytes=bytes.length;
+        if(bytes.length>65536)return {error_signal_code:11,error_body_bytes};
+        if(bytes.length!==declared)return {error_signal_code:13,error_body_bytes};
+        let body;
+        try {body=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+        catch {return {error_signal_code:14,error_body_bytes};}
+        return {error_signal_code:classifyReadRefusal(body),error_body_bytes};
+    }catch(error){return {error_signal_code:12,error_body_bytes,error_inspect_type_code:errorType(error)};}
+}
+
 export async function navigate(page, destination, mark=()=>{}) {
     const item = page.locator('[data-landing="'+destination+'"]:visible').first();
     await item.waitFor({timeout:20_000});
@@ -106,7 +143,7 @@ export async function checkInstalledReads(nativePage, {startWeb, out, build, cli
         async function response(req) {
             const record=requests.get(req);
             if(!record) return;
-            let ok=false, stale=true, rows=0,status=-1,failure_code=0,error_type_code=-1,step=2;
+            let ok=false, stale=true, rows=0,status=-1,failure_code=0,error_type_code=-1,step=2,refusal={};
             try {
                 const result=await req.response();
                 status=result?.status()??-1;
@@ -116,14 +153,17 @@ export async function checkInstalledReads(nativePage, {startWeb, out, build, cli
                     const unique=new Set(ids); rows=ids.length;
                     ok=unique.size===ids.length && expected.every(id=>unique.has(id));
                     if(!ok)failure_code=4;
-                }else failure_code=2;
+                }else {
+                    failure_code=2;
+                    refusal=await readRefusalSignal(result);
+                }
                 step=5;
                 stale=await page.evaluate(()=>document.body.innerText.includes('document transfer state busy') ||
                     /Couldn.t refresh sessions|Can.t reach khor on this machine|会话刷新失败|无法连接本机/.test(document.body.innerText));
                 if(normal() && stale) faults.push({window,phase,kind:'status',at:now()});
             } catch(error) {ok=false;failure_code=step;error_type_code=errorType(error);}
             const at=now();
-            readings.push({...record,at,ok,stale,rows,status,failure_code,error_type_code,duration:Math.max(0,at-record.start)});
+            readings.push({...record,at,ok,stale,rows,status,failure_code,error_type_code,...refusal,duration:Math.max(0,at-record.start)});
         }
         function finished(req) {
             if(!requests.has(req)) return;
