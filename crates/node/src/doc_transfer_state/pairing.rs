@@ -443,10 +443,15 @@ fn settled_reader_stamp_inner(
         if attempt != 0 {
             if !guard.expect("resample requires authority")()?
                 || io::reader_directory_object(&directory)? != object
-                || io::reader_stamp(&directory)? != before
             {
                 return Ok(None);
             }
+            // The first after-selector proves that publication moved; it is
+            // not the start of this fresh validation interval. Another image
+            // may have finished before we got here. Capture its own selector
+            // and validate its complete bytes exactly once, with a matching
+            // after-selector and authority check below.
+            before = io::reader_stamp(&directory)?;
         } else if let Some(selector) = before {
             let cached =
                 cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) == Some(&selector);
@@ -498,7 +503,6 @@ fn settled_reader_stamp_inner(
                     let mut span = crate::read_trace::Span::new("reader_stamp_resample");
                     span.outcome("rejected");
                     resample = Some(span);
-                    before = after;
                     continue;
                 }
             }
@@ -1248,13 +1252,15 @@ mod tests {
         );
     }
 
-    fn publish_settled(fixture: &Fixture) {
+    fn publish_records(fixture: &Fixture, records: &AllRecords) {
         let directory = fixture.directory();
         let _gate = io::gate(&directory).unwrap();
         let (mut journal, _) = io::Journal::load(&directory, |_| Ok(())).unwrap();
-        journal
-            .save(&rmp_serde::to_vec(&AllRecords::default()).unwrap())
-            .unwrap();
+        journal.save(&rmp_serde::to_vec(records).unwrap()).unwrap();
+    }
+
+    fn publish_settled(fixture: &Fixture) {
+        publish_records(fixture, &AllRecords::default());
     }
 
     fn uncached_settled_fixture() -> Fixture {
@@ -1346,6 +1352,102 @@ mod tests {
             3,
             "authority also rechecked after fresh validation"
         );
+    }
+
+    #[test]
+    fn reader_stamp_resample_validates_and_preserves_an_unsafe_fresh_boundary_image() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for case in 0..3 {
+            let fixture = uncached_settled_fixture();
+            let directory = fixture.directory();
+            let calls = std::cell::Cell::new(0);
+            let published = std::cell::RefCell::new(None);
+            let guard = || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    let rows = if case == 0 {
+                        settlement(true, false)
+                    } else {
+                        AllRecords::default()
+                    };
+                    publish_records(&fixture, &rows);
+                    if case == 1 {
+                        // A partial next image must remain available for the
+                        // owner's recovery, never be consumed by this reader.
+                        fs::copy(directory.join("registry"), directory.join("registry.next"))
+                            .unwrap();
+                        fs::write(directory.join("registry.next"), b"partial").unwrap();
+                    } else if case == 2 {
+                        let path = directory.join("registry");
+                        let mut bytes = fs::read(&path).unwrap();
+                        *bytes.last_mut().unwrap() ^= 1;
+                        fs::write(path, bytes).unwrap();
+                    }
+                    *published.borrow_mut() = Some((
+                        fs::read(directory.join("registry")).unwrap(),
+                        fs::read(directory.join("registry.next")).ok(),
+                    ));
+                }
+                Ok(true)
+            };
+            let mut views = 0;
+            let result =
+                settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&guard), |attempt| {
+                    views += 1;
+                    if attempt == 0 {
+                        publish_settled(&fixture);
+                    }
+                });
+            if case == 2 {
+                assert!(
+                    result.is_err(),
+                    "fresh corruption must actually be validated"
+                );
+            } else {
+                assert!(result.unwrap().is_none());
+            }
+            assert!(views <= 2);
+            assert_eq!(calls.get(), 2, "unsafe image cannot reach final admission");
+            assert_eq!(
+                published.into_inner().unwrap(),
+                (
+                    fs::read(directory.join("registry")).unwrap(),
+                    fs::read(directory.join("registry.next")).ok()
+                ),
+                "validation cannot recover or rewrite either image"
+            );
+        }
+    }
+
+    #[test]
+    fn reader_stamp_resample_rejects_directory_replacement_at_the_fresh_boundary() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = uncached_settled_fixture();
+        let replacement = Fixture::new(&AllRecords::default(), &AllRecords::default());
+        fs::remove_file(replacement.directory().join("registry.next")).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let guard = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                let directory = fixture.directory();
+                fs::rename(&directory, directory.with_file_name("retired-transfer")).unwrap();
+                fs::rename(replacement.directory(), &directory).unwrap();
+            }
+            Ok(true)
+        };
+        let mut views = 0;
+        assert!(
+            settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&guard), |attempt| {
+                views += 1;
+                if attempt == 0 {
+                    publish_settled(&fixture);
+                }
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(views, 1, "no bytes from the new directory may be admitted");
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
