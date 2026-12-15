@@ -64,7 +64,7 @@
     "list-scroll-ui": "node scripts/check-list-scroll-ui.mjs",
     "session-directory": "node scripts/check-session-directory.mjs",
     "new-session-choices": "node scripts/check-new-session-choices.mjs && node scripts/check-committed-callback.mjs",
-    "navigation-render-ui": "node scripts/check-navigation-render-ui.mjs",
+    "navigation-render-ui": "node scripts/check-glisse-rehearsal.mjs && node scripts/check-navigation-render-ui.mjs",
     "import-controls-render-ui": "node scripts/check-import-controls-render-ui.mjs",
     "new-session-render-ui": "node scripts/check-new-session-render-ui.mjs",
     "agent-commands": "node scripts/check-agent-commands.mjs",
