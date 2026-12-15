@@ -3421,8 +3421,9 @@ html:not([data-modality="keyboard"]) :is([data-search-field], [data-search-wrap]
   [data-message-actions] > [data-message-toolbar] { display: flex; visibility: hidden; }
   [data-latest-reply] > [data-message-toolbar] { visibility: visible; }
 
-  /* Keep the slot in the flow while the pointer or keyboard changes rows. */
-  [data-chat-column]:has([data-message-actions]:hover) [data-latest-reply] > [data-message-toolbar],
+  /* Keep the slot in the flow. Matching :has() against hover on every row
+     invalidated the whole transcript as it passed under a parked mouse. */
+  [data-chat-column][data-message-hover] [data-latest-reply] > [data-message-toolbar],
   [data-chat-column][data-message-focus]:has([data-message-actions]:focus-within) [data-message-actions] > [data-message-toolbar] {
     visibility: hidden;
   }

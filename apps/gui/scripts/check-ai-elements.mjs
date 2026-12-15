@@ -490,6 +490,15 @@ try {
       const userCopy = userActions.locator("[data-message-copy]");
       const userTime = userActions.locator("[data-message-time]");
       await userCopy.waitFor();
+      const column=page.locator('[data-chat-column]:visible').first();
+      assert(await column.evaluate(el=>el.hasAttribute('data-message-hover')),'mouse owns the row while hovering');
+      assert.equal(await copy.isVisible(),false,'a hovered user message hides the latest copy action');
+      await reply.focus();
+      await reply.press('ArrowRight');
+      await copy.waitFor();
+      assert.equal(await userCopy.isVisible(),false,'keyboard focus takes precedence over the parked pointer');
+      await userActions.hover({position:{x:6,y:6}});
+      await userCopy.waitFor();
       assert.equal(await userTime.getAttribute("datetime"), new Date(messageTime).toISOString());
       assert((await userTime.boundingBox()).x < (await userCopy.boundingBox()).x, "user timestamp comes before copy");
       const bubble = await prompt.locator("[data-said]").boundingBox(), glyph = await userCopy.locator("svg").boundingBox();
