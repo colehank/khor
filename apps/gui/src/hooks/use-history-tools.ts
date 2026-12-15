@@ -14,7 +14,7 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
  const visible=useHistoryForeground(),owner=JSON.stringify([id,binding,epoch]);
  const positions=useMemo(()=>items.flatMap(item=>item.who==='tool'&&item.historyRecords?.length?[toolReferences(item as HistoryItem).at(-1)!].filter(Boolean):[]),[items]);
  const selection=useMemo(()=>positions.map(ref=>toolPositionKey(toolPosition(ref))).join(';'),[positions]);
- const [state,setState]=useState<{owner:string;snapshot?:string|null;sourceBytes:number;tools:ReadonlyMap<string,HistoryTool>;unsupported?:boolean;failed?:boolean}>({owner,sourceBytes,tools:new Map()});
+ const [state,setState]=useState<{owner:string;snapshot?:string|null;selection?:string;sourceBytes:number;tools:ReadonlyMap<string,HistoryTool>;unsupported?:boolean;failed?:boolean}>({owner,sourceBytes,tools:new Map()});
  const reusable=state.owner===owner&&(state.snapshot===snapshot||state.sourceBytes>0&&sourceBytes>=state.sourceBytes);
  useEffect(()=>{
   if(!visible||!binding||!snapshot||!positions.length)return;
@@ -32,12 +32,12 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
      for(let offset=0;offset<missing.length;offset+=128){
       const answer=await source.activity(snapshot,{kind:'locate',positions:missing.slice(offset,offset+128).map(toolPosition)},stop.signal);
       if(stop.signal.aborted)return;
-      if(!answer||answer.read.state==='unsupported'){setState({owner,snapshot,sourceBytes,tools:new Map(),unsupported:true});return;}
+      if(!answer||answer.read.state==='unsupported'){setState({owner,snapshot,selection,sourceBytes,tools:new Map(),unsupported:true});return;}
       if(answer.read.state!=='ready')throw new Error('Activity source changed');
       for(const tool of answer.tools)tools.set(toolPositionKey(tool.summary.selected),tool);
      }
      const retained=new Set(positions.map(ref=>toolPositionKey(toolPosition(ref))));
-     setState({owner,snapshot,sourceBytes,tools:new Map([...tools].filter(([key])=>retained.has(key)))});
+     setState({owner,snapshot,selection,sourceBytes,tools:new Map([...tools].filter(([key])=>retained.has(key)))});
      return;
     }catch(error){
      if(stop.signal.aborted)return;
@@ -45,7 +45,7 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
      if(!recoveryAttempt&&attempt<2&&retryableHistoryRead(error)){await pause(250*2**attempt);continue;}
      // Keep verified facts visible, mark the range partial, and recover while
      // foregrounded. Persistent faults have a bounded low-rate probe.
-     setState({owner,snapshot,sourceBytes,tools:prior,failed:true});
+     setState({owner,snapshot,selection,sourceBytes,tools:prior,failed:true});
      if(retryableHistoryRead(error))recoveryTimer=window.setTimeout(()=>setRecovery({owner,attempt:recoveryAttempt+1}),Math.min(30_000,5000*2**Math.min(recoveryAttempt,3)));
      return;
     }
@@ -55,5 +55,11 @@ export function useHistoryTools(id:string,binding:string|null|undefined,snapshot
   // Selection is bounded by history admission. Retain facts only across source
   // growth, never a replacement/rewind. Refreshing does not flash a partial count.
  },[owner,selection,id,binding,snapshot,visible,sourceBytes,recovery]);
- return {tools:reusable?state.tools:noTools,unavailable:reusable&&(state.unsupported===true||state.failed===true)||positions.length===0};
+ // A fresh lookup has no verified count yet. Keep known groups during growth,
+ // and expose the labelled page count only once the lookup has settled.
+ const current=state.owner===owner&&state.snapshot===snapshot;
+ const settled=current&&(state.unsupported===true||state.selection===selection);
+ const pending=!!binding&&!!snapshot&&positions.length>0&&!settled;
+ const unavailable=positions.length===0||!snapshot||settled&&(state.unsupported===true||state.failed===true);
+ return {tools:reusable?state.tools:noTools,unavailable,pending};
 }

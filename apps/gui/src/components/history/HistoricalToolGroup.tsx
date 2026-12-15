@@ -53,12 +53,13 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
   {waiting&&<p role="status" className="text-caption text-muted-foreground">{gui.history_loading}</p>}
  </div>;
 }
-export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,active=false,complete=false}:{
- complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;
+export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,active=false,complete=false,pending}:{
+ pending:boolean;complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;
 }){
  const descriptor=historicalToolGroup(tools,contiguous),group=descriptor&&(contiguous?descriptor.summary.span:descriptor.summary.group);
  const preview=group?.latest?{...group.latest,raw:null,out:null,diff:null,where:[]}:tools.at(-1);
- return <AgentActivityDisclosure kind="tools" archived partial={!group&&!complete} count={group?.count??new Set(tools.map(tool=>tool.id)).size} latest={preview} active={active&&!group?.closed} open={open} onOpenChange={onOpenChange}>
+ const count=group?.count??(pending?undefined:new Set(tools.map(tool=>tool.id)).size);
+ return <AgentActivityDisclosure kind="tools" archived partial={!group&&!complete&&!pending} count={count} latest={preview} active={active&&!group?.closed} open={open} onOpenChange={onOpenChange}>
   {open&&(descriptor?<ToolDirectory id={id} binding={binding} descriptor={descriptor} contiguous={contiguous} onOpenFile={onOpenFile} openTools={openTools} active={active&&!group?.closed}/>:children)}
  </AgentActivityDisclosure>;
 }

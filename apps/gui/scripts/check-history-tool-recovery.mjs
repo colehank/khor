@@ -18,13 +18,15 @@ const source={activity:async(_snapshot,query)=>{
 const hookCall=load(initial=>{const i=slot++;if(!(i in cells))cells[i]=initial;return[cells[i],next=>{cells[i]=typeof next==='function'?next(cells[i]):next}]},f=>f(),f=>{if(mount)cleanup=f()},()=>true,()=>source,
  {setTimeout(fn,delay){if(delay<5000)queueMicrotask(fn);else recovery.push({fn,delay});return recovery.length},clearTimeout(){}});
 const render=()=>{slot=0;return hookCall('fixture','binding','snapshot',0,[{who:'tool',historyRecords:[{record:{start:25,end:70}}]}],100)};
-render();await done.promise;mount=false;
+assert.equal(render().pending,true,'do not present the first loaded page as a count while metadata is pending');
+await done.promise;mount=false;
+assert.equal(render().pending,false,'after retries the explicit partial count is useful');
 assert.equal(attempts,3);assert.equal(render().unavailable,true,'exhausted source explicitly permits a labelled loaded-range fallback');
 assert.equal(recovery.length,1);assert.equal(recovery[0].delay,5000);
 recovery[0].fn();cleanup();done=Promise.withResolvers();mount=true;
 render();await done.promise;mount=false;
 assert.equal(attempts,4,'recovery makes one foreground read rather than another immediate retry burst');
-const state=render();assert.equal(state.unavailable,false);assert.equal(state.tools.get('25:70:0').summary.group.count,7);cleanup();
+const state=render();assert.equal(state.pending,false);assert.equal(state.unavailable,false);assert.equal(state.tools.get('25:70:0').summary.group.count,7);cleanup();
 console.log('PASS tool summaries: three transient failures become partial state, one bounded automatic recovery restores count and latest');
 
 // A scroll commit must not invalidate the transcript just because either

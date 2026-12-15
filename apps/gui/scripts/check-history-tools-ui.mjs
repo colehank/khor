@@ -77,7 +77,15 @@ try{
     const readonly=page.locator('[data-chat-box]');
     assert.equal(await readonly.locator('[data-session-readonly-model][data-known="false"]').textContent(),'模型未知','Missing observation metadata is explicit');
     assert.equal(await readonly.locator('[data-session-readonly-permission][data-known="false"]').textContent(),'权限未知','Permission is not inferred from read-only access');
-    if(mode==='legacy'){await page.waitForTimeout(500);assert(!/\d/.test(await group.textContent()),'Old peers omit unknown counts');results.push({name,width,mode});continue;}
+    if(mode==='legacy'){
+     const partial=page.locator('[data-chat-activity-partial="true"] [data-chat-older-tools]').first();
+     await partial.waitFor();
+     assert.match(await partial.textContent(),/已加载工具调用/,'Old peers explicitly qualify the loaded range');
+     assert.equal(await partial.locator('[data-chat-activity-count]').textContent(),'2');
+     assert.equal(await partial.locator('[data-chat-activity-preview="call-8"]').count(),1);
+     assert.equal(await page.locator('[data-chat-activity-partial="false"] [data-chat-activity-count]').count(),0,'Old peers never present a total for an incomplete range');
+     results.push({name,width,mode});continue;
+    }
     const expected=mode==='large'?260:9;
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
     assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
@@ -131,7 +139,7 @@ try{
      assert.equal(await page.locator('[data-chat-image]').count(),published+1,'An explicitly opened tool may also show its own source image');
     }
     results.push({name,width,mode,lazy:true,stableCount:expected});await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
-   }catch(error){writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
+   }catch(error){console.error('Tool fixture failed',name,width,mode);writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
   }await browser.close();browser=null;
  }
  assert(results.length>0,'No scenarios matched the selected mode');const after=fingerprint();writeFileSync(join(out,'source-after.json'),JSON.stringify(after,null,2));assert.deepEqual(after,before,'Production source stayed fixed during UI verification');console.log(JSON.stringify(results));writeFileSync(join(out,'results.json'),JSON.stringify(results,null,2));
