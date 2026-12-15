@@ -7,7 +7,7 @@
 
 `node scripts/check-committed-callback.mjs` 检查稳定控件事件只使用最新已提交的表单状态，未提交或中断渲染不能替换事件归属。`NEW_SESSION_RENDER_OUT=/abs node scripts/check-new-session-render-ui.mjs` 在 Chromium/WebKit 的真实 SDK 控件中对照 30 次无关父更新：原控件仍反复拟合 rim，新建表单未变化的头、名称、目录、机器控件不拟合；随后验证真实字段输入、类型选择、语言、resize、主题、按压和最新回调。`NEW_SESSION_RENDER_BASELINE=1` 强制夹具两边都走原控件，必须在无关更新门变红。该门不替代安装版 S5 的 30 轮帧间隔与真实交互门。
 
-`IMPORT_RENDER_OUT=/abs node scripts/check-import-controls-render-ui.mjs` 在 Chromium/WebKit 对照实际导入头控件的 30 次父更新，再做 30 次真实目录／最近切换；未变化的返回、机器、筛选、搜索、刷新、确认控件不重复拟合。原控件反例保留（`IMPORT_RENDER_BASELINE=1` 应在无关更新门变红）。随后检查最新选择的 Apply、切机器清除筛选、Refresh 所属、batch 禁用与 loading、语言、真实 resize/theme/按压及原 DOM。该门不关闭 SDK 动效、不替代完整导入功能门或安装版 S5。
+`IMPORT_RENDER_OUT=/abs npm run import-controls-render-ui` 在 Chromium/WebKit 对照实际导入头控件的 30 次父更新，再做 30 次真实目录／最近切换；未变化的返回、机器、筛选、搜索、刷新、确认控件不重复拟合。原控件反例保留（`IMPORT_RENDER_BASELINE=1` 应在无关更新门变红）。随后检查最新选择的 Apply、切机器清除筛选、Refresh 所属、batch 禁用与 loading、语言、真实 resize/theme/按压及原 DOM。该门不关闭 SDK 动效、不替代完整导入功能门或安装版 S5。
 
 `npm run lab:workbench` 启动 Storybook 验收工作台；`npm run lab:workbench:build` 构建静态工作台，嵌入完整正式 App Lab，设备尺寸与环境参数仅用于预览。
 
