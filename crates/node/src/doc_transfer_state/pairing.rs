@@ -1307,6 +1307,48 @@ mod tests {
     }
 
     #[test]
+    fn reader_stamp_resample_captures_a_completed_publication_at_fresh_view_start() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = uncached_settled_fixture();
+        let calls = std::cell::Cell::new(0);
+        let fresh_selector = std::cell::Cell::new(None);
+        let guard = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                // Another ordinary publication completes after the first
+                // after-selector, but before the fresh view has begun. This
+                // is not a move *during* that second validation interval.
+                publish_settled(&fixture);
+                fresh_selector.set(io::reader_stamp(&fixture.directory()).unwrap());
+            }
+            Ok(true)
+        };
+        let mut views = 0;
+        let result = settled_reader_stamp_inner(&fixture.0, [42; 32], Some(&guard), |attempt| {
+            views += 1;
+            if attempt == 0 {
+                publish_settled(&fixture);
+            } else {
+                assert_eq!(
+                    io::reader_stamp(&fixture.directory()).unwrap(),
+                    fresh_selector.get()
+                );
+            }
+        })
+        .unwrap();
+        assert!(
+            result.is_some(),
+            "validate the fresh complete image, not the first after-selector"
+        );
+        assert_eq!(views, 2, "exactly one fresh validation, no retry loop");
+        assert_eq!(
+            calls.get(),
+            3,
+            "authority also rechecked after fresh validation"
+        );
+    }
+
+    #[test]
     fn reader_stamp_resample_requires_guard_and_rejects_a_second_move() {
         let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         for case in 0..4 {
