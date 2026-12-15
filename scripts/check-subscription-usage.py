@@ -78,7 +78,9 @@ def check(binary, root, gui=None):
     with bridge(binary, root / "viewer", 7) as (viewer, local, port):
         with bridge(binary, root / "source", 4242) as (source, peer, _):
             viewer("pair", ticket=source("invite")["token"])
-            viewer("sync_now")
+            for call in (source, viewer):
+                outcome, = call("sync_now")
+                assert outcome["ok"], "Setup must establish both cached directions"
             aggregate = viewer("usage")
             assert sum(m["tokens"]["output"] for m in aggregate["models"]) == 4249
             here = viewer("usage", home=local)
@@ -122,14 +124,16 @@ def check(binary, root, gui=None):
             assert restored == peer
             current = restarted("usage", home=peer)["usage"]
             assert current["models"][0]["tokens"]["output"] == 12345
-            # A restart can leave an old transport open at the viewer. The
-            # first pull may fail. Observe the resident pump without re-pairing,
-            # writing the cache, or forcing another round after a failed pull.
+            # A restarted peer contacts a resident still holding the old
+            # outgoing wire. Check the first reverse sync itself, even when
+            # the next automatic round would eventually repair the cache.
             started = time.monotonic()
             for side, call in [("source", restarted), ("viewer", viewer)]:
-                outcomes = call("sync_now")
-                assert len(outcomes) == 1
-                print("Restart sync", side, "ok", outcomes[0]["ok"])
+                before = time.monotonic()
+                outcome, = call("sync_now")
+                print("Restart sync", side, "ok", outcome["ok"],
+                      "ms", round(1000 * (time.monotonic() - before)), flush=True)
+                assert outcome["ok"], f"First {side} sync after restart failed"
             while True:
                 refreshed = viewer("usage", home=peer)
                 elapsed = time.monotonic() - started

@@ -13287,16 +13287,58 @@ impl Node {
             Early::Failed(e) => return Err(unreached(e)),
             Early::NotTaken => None,
         };
-        let line = self
+        let mut line = self
             .line_to(ep, d, wires::Proto::Main)
             .await
             .map_err(unreached)?;
         let mut answer = match early {
             Some(answer) => answer,
-            None => self
-                .exchange_on(&line, &opening.request)
-                .await
-                .map_err(Miss::words)?,
+            None => {
+                // Snapshot packet time before a failed exchange retires the
+                // old wire. Never retry the round, a vouch or a transfer.
+                let heard = line
+                    .conn
+                    .paths()
+                    .iter()
+                    .filter_map(|path| path.stats().last_received)
+                    .max();
+                let by = tokio::time::Instant::now()
+                    + wires::budget_for(opening.request.budget(), &line.conn);
+                match self.exchange_on(&line, &opening.request).await {
+                    Ok(answer) => answer,
+                    Err(Miss::Unreached(_))
+                        if matches!(&opening.request, Request::Versions { .. })
+                            && !line
+                                .conn
+                                .close_reason()
+                                .as_ref()
+                                .is_some_and(wires::resting_close)
+                            && heard
+                                .is_some_and(|at| self.wires.main_returned_after(&d.id, at)) =>
+                    {
+                        // Recheck admission, and keep both the caller's and
+                        // the original request's absolute deadline.
+                        if !self.standing_of(&d.id).admitted() {
+                            return Err(msg::peer_not_in_roster().into());
+                        }
+                        line = self
+                            .line_to_by(ep, d, wires::Proto::Main, Some(by.into_std()))
+                            .await
+                            .map_err(unreached)?;
+                        if !self.standing_of(&d.id).admitted() {
+                            return Err(msg::peer_not_in_roster().into());
+                        }
+                        self.wires
+                            .counts
+                            .reads_retried
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        self.exchange_on_inner(&line, &opening.request, None, Some(by), None)
+                            .await
+                            .map_err(Miss::words)?
+                    }
+                    Err(e) => return Err(e.words()),
+                }
+            }
         };
         if matches!(&answer, Response::InventoryNotAdmitted { .. }) && self.vouch_to(&line, d).await
         {

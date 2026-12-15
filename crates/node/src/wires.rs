@@ -577,6 +577,22 @@ struct Served {
     rtt: Duration,
 }
 
+impl Served {
+    fn recent_connection(&self, now: Instant, after: Option<Instant>) -> Option<Connection> {
+        let conn = self.conn.upgrade()?;
+        let patience = Patience::for_rtt(self.rtt).keepalive_missed;
+        let recent = conn.paths().iter().any(|path| {
+            path.is_selected()
+                && (path.is_ip() || path.is_relay())
+                && path.stats().last_received.is_some_and(|at| {
+                    after.is_none_or(|before| at > before)
+                        && now.saturating_duration_since(at) < patience
+                })
+        });
+        (conn.close_reason().is_none() && recent).then_some(conn)
+    }
+}
+
 /// The owner of a finite dial, through registration of its winning wire.
 /// The existing hop watcher can wait for all such owners without keeping
 /// them alive or creating a cleanup task or timer.
@@ -949,6 +965,23 @@ impl Wires {
             .filter(|c| c.close_reason().is_none())
     }
 
+    /// A peer can restart and contact us while our outgoing Main still
+    /// points at its old process. Only a newer, authenticated inbound Main
+    /// packet is evidence for redial. Never send on that inbound wire.
+    pub(crate) fn main_returned_after(&self, id: &str, after: Instant) -> bool {
+        let now = Instant::now();
+        self.served
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|w| {
+                !w.transfer_owned
+                    && w.id == id
+                    && w.recent_connection(now, Some(after))
+                        .is_some_and(|c| c.alpn() == Proto::Main.alpn())
+            })
+    }
+
     /// Incoming traffic can prove a first leg even without an outgoing
     /// slot. This is reachability evidence, not protocol-stream reuse.
     pub(crate) fn incoming_for_hop(&self, id: &str) -> Vec<Connection> {
@@ -962,19 +995,7 @@ impl Wires {
             .unwrap_or_else(|p| p.into_inner())
             .iter()
             .filter(|w| w.id == id)
-            .filter_map(|w| {
-                let conn = w.conn.upgrade()?;
-                let patience = Patience::for_rtt(w.rtt).keepalive_missed;
-                let recent = conn.paths().iter().any(|path| {
-                    path.is_selected()
-                        && (path.is_ip() || path.is_relay())
-                        && path
-                            .stats()
-                            .last_received
-                            .is_some_and(|at| now.saturating_duration_since(at) < patience)
-                });
-                (conn.close_reason().is_none() && recent).then_some(conn)
-            })
+            .filter_map(|w| w.recent_connection(now, None))
             .collect();
         conns.sort_unstable_by_key(Connection::stable_id);
         conns.dedup_by_key(|conn| conn.stable_id());
