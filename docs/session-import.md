@@ -102,10 +102,17 @@ it can resume one.
 
 If DSH reports that authentication is required, configure the model in DSH
 on the execution machine, or make `DEEPSEEK_API_KEY` available to its Khor
-process, then refresh. Khor cannot confirm a credential stored only in a
-project or home `.env` file. It does not read secret files to inspect keys.
-An available credential source does not guarantee that the model service
-will accept it. You can still preview local history or start a new chat
+process, then refresh. DSH can reopen a conversation even when it cannot
+send a model request. Khor checks for missing or blank environment keys and
+recognizes empty stores in the execution machine's DSH profile. It checks
+only regular credential documents up to 64 KiB for empty forms such as an
+empty mapping, comments alone, or a version 1 store with empty sections.
+No credential values appear in the catalog, diagnostics or receipts.
+
+A nonempty profile `.env` file is a possible fallback. Khor never reads its
+contents or checks project `.env` files through the import request. Other
+credential layouts are left to DSH. An available source does not verify
+service access. You can still preview local history or start a new chat
 through the usual agent menu.
 
 ## Agent registrations and upgrades
