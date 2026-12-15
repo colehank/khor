@@ -74,8 +74,14 @@ export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,
    for(const kind of ['main','import','new']){
     const caseName=size+'-'+kind,result={caseName,status:'unmeasured',groups:[]};results.push(result);caseCode=results.length;groupCode=0;
     try{
-     await go(verifier.originalUrl);const appSelector=await step(5,()=>openApplicationControl(page,{nav,kind}));await fonts();
-     const shape=await step(9,()=>controlState(page,appSelector)),navigation=await step(9,()=>controlState(page,nav)),indices=shape.entries.filter(entry=>!entry.disabled&&(kind!=='main'||entry.landing&&!entry.more)).map(entry=>entry.index);assert(indices.length>=2);
+     await go(verifier.originalUrl);
+     // Focused setup pages hide the narrow tab bar. Measure it on the
+     // landing page before entering the page, while it is actually present.
+     await step(5,()=>page.locator(nav).filter({visible:true}).first().waitFor());
+     await fonts();
+     const navigation=await step(9,()=>controlState(page,nav));
+     const appSelector=await step(5,()=>openApplicationControl(page,{nav,kind}));await fonts();
+     const shape=await step(9,()=>controlState(page,appSelector)),indices=shape.entries.filter(entry=>!entry.disabled&&(kind!=='main'||entry.landing&&!entry.more)).map(entry=>entry.index);assert(indices.length>=2);
      const appearance=await step(9,()=>page.evaluate(()=>({theme:document.documentElement.dataset.theme,coarse:matchMedia('(pointer: coarse)').matches,refraction:document.documentElement.dataset.glisseRefraction??'off'})));
      const surfaceRoot=join(work,caseName),manifest=await step(6,()=>buildGlisseSurfaces({guiRoot,...stylesheet,out:surfaceRoot,...appearance,geometry:{tabWidth:kind==='main'?shape.width:navigation.width,segmentedWidth:kind==='main'?200:shape.width,itemCount:kind==='main'?shape.entries.length:navigation.entries.length,segmentCount:kind==='main'?2:shape.entries.length}}));
      if(observerCost&&size==='wide'&&kind==='main')await progress.run(25,()=>sampleGlisseObserverCost(page,{...observerCost,out,build,verifyNativeTarget:verifier.verify,observerScript:join(surfaceRoot,manifest.observerScript),observerSha256:manifest.observerSha256}),{caseCode,timeoutMs:((observerCost.seconds??20)*4+60)*1000});
