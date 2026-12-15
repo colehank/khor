@@ -15,6 +15,19 @@ class WebViewObservationTimeout(ValueError):
     """The native observation channel has not answered before its deadline."""
 
 
+def capture_keyboard_diagnostic(samples, name, observe):
+    """Keep optional observation failures without changing the primary gate."""
+    stage = {'after_error': 1, 'touch_events': 2}.get(name)
+    if stage is None:
+        raise ValueError('Unknown keyboard diagnostic stage')
+    try:
+        samples[name] = observe()
+    except Exception as error:
+        kind = (1 if isinstance(error, WebViewObservationTimeout) else
+                2 if isinstance(error, ValueError) else 3 if isinstance(error, OSError) else 4)
+        samples.setdefault('observation_failures', []).append({'stage': stage, 'kind': kind})
+
+
 def native_keyboard_observation(path):
     """A completed UIKit notification, never inferred from WebView focus/size."""
     if not path.is_file():
@@ -235,7 +248,7 @@ def wait_for_terminal_paste(command, read_input, expected):
             chunks = []
         if chunks:
             if chunks != [expected]:
-                raise ValueError(f'Unexpected terminal input from a single paste tap: {chunks!r}')
+                raise ValueError('Unexpected terminal input from a single paste tap')
             return
         if time.monotonic() >= deadline:
             raise ValueError(f'A single tap delivered no iOS clipboard input (Allow Paste: {consent})')
@@ -243,8 +256,8 @@ def wait_for_terminal_paste(command, read_input, expected):
             try:
                 command('/execute/sync', {'script': 'mobile: alert',
                                           'args': [{'action': 'accept', 'buttonLabel': 'Allow Paste'}]})
-            except ValueError as error:
-                consent = str(error)
+            except ValueError:
+                consent = 'rejected'
             else:
                 accepted = True
                 consent = 'accepted'
@@ -262,7 +275,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
       if (!ready || !term || !term.rows)
         return {ready, page:location.pathname, document:document.readyState, rows:0, prompt:false,
           rootChildren:document.querySelector('#root')?.childElementCount,
-          text:document.body?.innerText.slice(0,300)};
+          textLength:document.body?.innerText.length??0};
       const r = box.getBoundingClientRect(), picker = document.querySelector('[data-files-panel]');
       const buffer = term.buffer.active;
       const prompt = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true).trimEnd() === 'preview %';
@@ -294,7 +307,8 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
                           'WKWebView did not answer an observation', timeout=timeout,
                           error=WebViewObservationTimeout)
         if 'error' in result:
-            raise ValueError(result['error'])
+            code = result.get('error_code', 0)
+            raise ValueError(f'WKWebView observation failed (native code {code if type(code) is int else 0})')
         return result.get('value')
 
     def native_keyboard():
@@ -310,9 +324,15 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             seen.append(observation)
         return observation['visible']
 
-    def tap(script, keyboard=None):
-        point = wait_for(lambda: evaluate(script), bool, 'No visible tap target')
-        samples.setdefault('tap_requests', []).append(dict(point=point, keyboard=keyboard))
+    def tap(script, keyboard=None, *, phase=0):
+        observation = """const point=(()=>{%s})();if(!point)return null;
+          const hit=document.elementFromPoint(point.x,point.y), key=hit?.closest('[data-term-key]')?.getAttribute('data-term-key');
+          const hitCode=({attach:1,tab:5,backtab:6,paste:7})[key]??(hit?.closest('[data-terminal]')?2:
+            hit?.closest('[data-files-done]')?3:hit?.closest('[data-files-send]')?4:0);
+          return {point,hitCode,at:performance.now(),visible:visualViewport.height,screen:document.documentElement.clientHeight};""" % script
+        target = wait_for(lambda: evaluate(observation), bool, 'No visible tap target')
+        point = target['point']
+        samples.setdefault('tap_requests', []).append(dict(target, keyboard=keyboard, phase=phase, serial=serial))
         command('/execute/sync', {'script':'mobile: tap', 'args':[point]})
         if keyboard is not None:
             wait_for(native_keyboard, lambda visible: visible == keyboard, 'Wrong UIKit keyboard state')
@@ -320,7 +340,10 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
     def button(selector):
         return f"""const button=document.querySelector({json.dumps(selector)});
           const box=button?.getBoundingClientRect();
-          return box?.width&&box.height?{{x:box.x+box.width/2,y:box.y+box.height/2}}:null;"""
+          if(!box?.width||!box.height||button.disabled)return null;
+          const point={{x:box.x+box.width/2,y:box.y+box.height/2}};
+          const hit=document.elementFromPoint(point.x,point.y);
+          return hit&&button.contains(hit)?point:null;"""
 
     def sizes():
         return evaluate("return await (await fetch('/api/__ai_preview/terminal-sizes',"
@@ -367,9 +390,9 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             window.__keyboardTouchTrace.push({event:event.type,phase,trusted:event.isTrusted,
               stamp:event.timeStamp,now:performance.now(),prevented:event.defaultPrevented,
               targetId:identity(event.target),keyId:identity(key),connected:event.target?.isConnected,
-              target:target?.getAttribute('data-term-key')??target?.tagName,
-              expanded:key?.getAttribute('aria-expanded'),disabled:key?.disabled,
-              panel:!!document.querySelector('[data-files-panel]'),mode:field?.inputMode,
+              target:target?.getAttribute('data-term-key')??target?.tagName??null,
+              expanded:key?.getAttribute('aria-expanded')??null,disabled:key?.disabled??null,
+              panel:!!document.querySelector('[data-files-panel]'),mode:field?.inputMode??null,
               focused:document.activeElement===field,visible:visualViewport.height});
             if(window.__keyboardTouchTrace.length>160)window.__keyboardTouchTrace.shift();
           };
@@ -384,14 +407,14 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
           const row=line-buffer.viewportY;
           const point = {x:screen.x+(buffer.cursorX+.5)*screen.width/term.cols,
                          y:screen.y+(row+.5)*screen.height/term.rows};
-          return document.elementFromPoint(point.x, point.y)?.closest('[data-terminal]') ? point : null;""", keyboard=True)
+          return document.elementFromPoint(point.x, point.y)?.closest('[data-terminal]') ? point : null;""", keyboard=True, phase=1)
         up = wait_for(lambda:evaluate(state), lambda s:s and s['rows']<down['rows'] and
                       s['height']<down['height'], 'UIKit keyboard covered an unfitted terminal')
         samples['keyboard'] = up
         resized = wait_for(sizes, lambda rows:rows and rows[-1]['rows']==up['rows'], 'PTY never received the smaller grid')
         attach = button('[data-term-key="attach"]')
-        for close in ('cancel','toggle','send'):
-            tap(attach, keyboard=False)
+        for index, close in enumerate(('cancel','toggle','send')):
+            tap(attach, keyboard=False, phase=2+index*2)
             panel = wait_for(lambda:evaluate(state), lambda s:s and s['panel'] and
                              s['visible']>=s['screen']-1, 'Picker failed to replace the system keyboard')
             samples[close] = panel
@@ -411,7 +434,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             cancel = button('[data-files-done]')
             target = attach if close == 'toggle' or close == 'cancel' and not evaluate(cancel) else (
                 cancel if close == 'cancel' else button('[data-files-send]'))
-            tap(target, keyboard=True)
+            tap(target, keyboard=True, phase=3+index*2)
             returned = wait_for(lambda:evaluate(state), lambda s:s and not s['panel'] and
                                 abs(s['visible']-up['visible'])<=1, 'Original keyboard did not return')
             if grid(returned) != grid(up) or sizes() != resized:
@@ -429,10 +452,10 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
                   const left=Math.max(box.left,row.left), right=Math.min(box.right,row.right);
                   if(right-left<12) return null;
                   return {{x:{'left+5' if side == 'left' else 'right-5'},y:box.y+box.height/2}};"""
-                tap(position, keyboard=True)
+                tap(position, keyboard=True, phase=10 if key=='tab' else 11)
                 actual = evaluate('return window.__tabProbe.splice(0);')
                 if actual != [expected]:
-                    raise ValueError(f'{key} from the {side} edge sent {actual!r}')
+                    raise ValueError(f'{key} from the {side} edge sent an unexpected key sequence')
         samples['tab_key_edges'] = True
         if paste_text is not None:
             evaluate("""await new Promise(resolve =>
@@ -445,7 +468,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
                 return evaluate('return window.__tabProbe.slice();')
 
             for _ in range(2):
-                tap(button(selector))
+                tap(button(selector), phase=20)
                 wait_for_terminal_paste(command, copied_input, expected)
                 evaluate('window.__tabProbe.length = 0;')
                 if not native_keyboard():
@@ -457,17 +480,13 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         return dict(terminal_keyboard_verified=True, samples=samples, pty_resizes=resized,
                     automation='Appium 3.9.0 / XCUITest 12.12.4', human_accepted=False)
     except Exception:
-        with suppress(ValueError):
-            samples['after_error'] = evaluate(state, timeout=3)
-        with suppress(subprocess.TimeoutExpired):
-            subprocess.run(['xcrun','simctl','io',simulator,'screenshot',str(report/'terminal-keyboard.png')],
-                           check=False, timeout=30)
+        capture_keyboard_diagnostic(samples, 'after_error', lambda: evaluate(state, timeout=3))
         raise
     finally:
-        with suppress(ValueError):
-            samples['touch_events'] = evaluate('return window.__keyboardTouchTrace ?? [];', timeout=3)
+        capture_keyboard_diagnostic(samples, 'touch_events', lambda:
+            json.loads(evaluate('return JSON.stringify(window.__keyboardTouchTrace ?? []);', timeout=3)))
         (report / 'terminal-keyboard-samples.json').write_text(json.dumps(samples, indent=2))
-        for name in ('keyboard-webview.json', 'keyboard-navigation.json', 'keyboard-native.json'):
+        for name in ('keyboard-webview.json', 'keyboard-navigation.json', 'keyboard-native.json', 'keyboard-observer.json'):
             diagnostic = documents / name
             if diagnostic.is_file():
                 (report / name).write_bytes(diagnostic.read_bytes())

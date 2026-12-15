@@ -39,6 +39,19 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
     private let keyboardLaunch = UUID().uuidString
     private var keyboardSequence = 0
     private var keyboardObservers: [NSObjectProtocol] = []
+    private var observationEvents: [[String: Any]] = []
+
+    // Only fixed phases, native error codes and monotonic times leave this
+    // disposable probe. Keep pending calls visible when WebKit cannot reply.
+    private func recordObservation(_ directory: URL, serial: Int, stage: Int, error: Int = 0) {
+        observationEvents.append(["serial": serial, "stage": stage, "error": error,
+                                  "at_ms": ProcessInfo.processInfo.systemUptime * 1000])
+        if observationEvents.count > 64 { observationEvents.removeFirst(observationEvents.count - 64) }
+        let value: [String: Any] = ["schema": 1, "events": observationEvents]
+        if let data = try? JSONSerialization.data(withJSONObject: value) {
+            try? data.write(to: directory.appendingPathComponent("keyboard-observer.json"), options: .atomic)
+        }
+    }
 
     func application(
         _ application: UIApplication,
@@ -150,24 +163,27 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
         recordNavigation(webView, "finished")
     }
 
-    private func recordWebFailure(_ web: WKWebView, _ message: String) {
+    private func recordWebFailure(_ web: WKWebView, code: Int) {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let value: [String: Any] = ["error": message, "url": web.url?.absoluteString ?? "", "loading": web.isLoading]
+        let value: [String: Any] = ["schema": 1, "stage": 7, "error": code, "loading": web.isLoading]
         if let data = try? JSONSerialization.data(withJSONObject: value) {
             try? data.write(to: documents.appendingPathComponent("keyboard-webview.json"), options: .atomic)
         }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        recordWebFailure(webView, "The WebKit content process terminated")
+        let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        recordObservation(directory, serial: lastCommand, stage: 6)
+        recordNavigation(webView, "content-terminated")
+        recordWebFailure(webView, code: 0)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        recordWebFailure(webView, error.localizedDescription)
+        recordWebFailure(webView, code: (error as NSError).code)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        recordWebFailure(webView, error.localizedDescription)
+        recordWebFailure(webView, code: (error as NSError).code)
     }
 
     private func observe(_ web: WKWebView, in directory: URL) {
@@ -178,17 +194,24 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
               let script = command["script"] as? String
         else { return }
         lastCommand = serial
+        recordObservation(directory, serial: serial, stage: 1)
         if serial == 1 { recordNavigation(web, "first-observation") }
         Task { @MainActor in
             var reply: [String: Any] = ["serial": serial]
+            self.recordObservation(directory, serial: serial, stage: 2)
             do {
                 let value = try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
                 reply["value"] = value ?? NSNull()
             } catch {
                 reply["error"] = error.localizedDescription
+                reply["error_code"] = (error as NSError).code
+                self.recordObservation(directory, serial: serial, stage: 4, error: (error as NSError).code)
             }
             if let encoded = try? JSONSerialization.data(withJSONObject: reply) {
                 try? encoded.write(to: directory.appendingPathComponent("keyboard-observation.json"), options: .atomic)
+                self.recordObservation(directory, serial: serial, stage: reply["error"] == nil ? 3 : 7)
+            } else {
+                self.recordObservation(directory, serial: serial, stage: 5)
             }
         }
     }
