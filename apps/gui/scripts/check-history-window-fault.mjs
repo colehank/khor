@@ -1,7 +1,6 @@
 // Controlled CDP protocol regression. Not installed/weak-network evidence.
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {setTimeout as delay} from 'node:timers/promises';
 import {HistoryWindowFault} from './installed-gui/history-window-fault.mjs';
 const origin='http://127.0.0.1:12345',token='unit-only',id='owned-fixture';
 class Session extends EventEmitter{
@@ -30,7 +29,7 @@ async function run(kind){
   await gate.leave();assert.equal(gate.applied().cancelCommands,1);
  }else{
   await gate.releaseFault();
-  if(kind==='weak-network'){await delay(20);assert(gate.applied().minDelayMs>=5);}
+  if(kind==='weak-network'){await gate.waitForRecovery();assert(gate.applied().minDelayMs>=5);}
   else{
    assert.equal(gate.episode.failed,1);
    await gate.pause(event('foreign-binding',{binding:'different-binding'}));assert.equal(gate.episode.observed,1);

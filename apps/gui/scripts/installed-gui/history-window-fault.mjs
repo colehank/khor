@@ -65,7 +65,17 @@ export class HistoryWindowFault {
   if(!episode.active||this.closed)return this.resume(row.requestId);
   if(this.kind==='cancel-held'){row.held=true;row.timer=setTimeout(()=>{episode.failure=4;void this.resume(row.requestId).catch(()=>{this.failure=2;});},15_000);return;}
   if(this.kind==='weak-network'){
-   row.timer=setTimeout(()=>{const duration=performance.now()-row.started;episode.delayed++;episode.delays.push(duration);void this.resume(row.requestId).catch(()=>{this.failure=2;});},this.delayMs);return;
+   // A timer may fire just before its monotonic deadline. Never release
+   // the request early or round the actual observed duration up.
+   const deadline=performance.now()+this.delayMs;
+   const release=()=>{
+    if(this.paused.get(row.requestId)!==row)return;
+    const now=performance.now();
+    if(now<deadline){row.timer=setTimeout(release,Math.ceil(deadline-now));return;}
+    episode.delayed++;episode.delays.push(now-row.started);
+    void this.resume(row.requestId).catch(()=>{this.failure=2;});
+   };
+   row.timer=setTimeout(release,this.delayMs);return;
   }
   if(this.kind==='single-read-failure'&&episode.faults>=1)return this.resume(row.requestId);
   episode.faults++;row.faulted=true;
