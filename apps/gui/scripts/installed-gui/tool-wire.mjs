@@ -64,7 +64,7 @@ export async function prepareInstalledToolFixture({root,cli,build,node=process.e
    CODEX_HOME:join(home,'.codex'),DSH_HOME:join(home,'.dsh'),CLAUDE_CONFIG_DIR:join(home,'.claude'),
    KHOR_NAME:'rc44-tool-source',KHOR_RUNTIME_DIR:join(root,'runtime'),KHOR_INSTALL_SOURCE:cli,KHOR_NO_MDNS:'1',KHOR_WEB_PORT:String(await freePort()),LANG:'en_US.UTF-8',
    HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',ALL_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1,localhost',
-   KHOR_RELAY:'http://127.0.0.1:9',KHOR_RELAY_ONLY:'1',KHOR_RELAY_SUCCESSOR:'',KHOR_CLAUDE_USAGE_URL:'http://127.0.0.1:9/api/oauth/usage',KHOR_CODEX_USAGE_URL:'http://127.0.0.1:9/backend-api/wham/usage'};
+   KHOR_RELAY:'http://127.0.0.1:9',KHOR_RELAY_SUCCESSOR:'',KHOR_CLAUDE_USAGE_URL:'http://127.0.0.1:9/api/oauth/usage',KHOR_CODEX_USAGE_URL:'http://127.0.0.1:9/backend-api/wham/usage'};
   ownedEnv=env;
   await mkdir(join(home,'.khor'));await writeFile(join(home,'.khor','relays.json'),JSON.stringify({relays:[{url:'http://127.0.0.1:9'}],only_mine:true}));
   const info=JSON.parse((await execute(cli,['_release_info'],{env,timeout:30_000})).stdout);need(info.build.source===build.sha,2);

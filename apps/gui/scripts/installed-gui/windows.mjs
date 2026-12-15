@@ -110,6 +110,10 @@ async function main(){
         const prepared=await prepareInstalledReading({isolation,cli,python,performance:!['rail','rail-focus','tool-wire'].includes(suite),missing:suite==='missing',legacyCli,legacyBridge,out:join(base,'manifest')});
         manifest=prepared.manifest;env={...system,...prepared.env};
     }
+    // Offline reading fixtures deliberately disable direct IP transports.
+    // The paired case needs a real direct route between the two local homes.
+    // Keep discovery off and the sole relay on the unused loopback port.
+    if(suite==='tool-wire')delete env.KHOR_RELAY_ONLY;
     await isolatedNetwork(env);
     Object.assign(env,{KHOR_WEB_PORT:String(webPort),KHOR_RUNTIME_DIR:join(base,'runtime'),KHOR_READ_TRACE:'1',LANG:'en_US.UTF-8'});
     const appEnv={...env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port='+debug,

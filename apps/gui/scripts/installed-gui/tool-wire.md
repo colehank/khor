@@ -5,7 +5,9 @@ GitHub-hosted Windows runner with the same verified MSI, source, output and
 legacy arguments as the rail suite. The launcher checks both installed binary
 identities. The legacy fixture establishes an independent viewer device ID.
 The source uses a new home, the bundled CLI and the synthetic read-only ACP
-fixture. The test pairs exactly two devices and checks every sync result.
+fixture. Both processes allow direct IP transport on this private runner.
+Discovery stays off and the only configured relay is an unused loopback port.
+The test pairs exactly two devices and checks every sync result.
 
 The viewer reads through Tauri IPC. The source reads through the loopback
 HTTP API. Both read the same preview ID and locator with the same source
