@@ -19,14 +19,14 @@ def main():
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--suite", required=True, choices=["read", "smoke", "rail", "reading", "missing", "scroll-control", "navigation", "glisse"])
+    parser.add_argument("--suite", required=True, choices=["read", "smoke", "rail", "rail-focus", "reading", "missing", "scroll-control", "navigation", "glisse"])
     parser.add_argument("--helper", type=Path)
     parser.add_argument("--legacy", type=Path)
     args = parser.parse_args()
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         parser.error("requires an isolated GitHub-hosted Windows runner")
-    if args.suite in ("rail", "reading", "missing", "scroll-control") and not args.legacy:
+    if args.suite in ("rail", "rail-focus", "reading", "missing", "scroll-control") and not args.legacy:
         parser.error("history suites require both previous executables")
     if args.suite in ("read", "smoke") and not args.helper:
         parser.error("read and smoke require a matching fixture helper")

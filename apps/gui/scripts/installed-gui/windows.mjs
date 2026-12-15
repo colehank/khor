@@ -81,7 +81,7 @@ async function pair(cli,env,dir){
 async function main(){
     const [suite,dir,sha,installer,output,python,helper,legacyCli,legacyBridge]=process.argv.slice(2);
     assert(process.platform==='win32' && process.env.GITHUB_ACTIONS==='true' && process.env.RUNNER_ENVIRONMENT==='github-hosted');
-    assert(['read','smoke','rail','reading','missing','scroll-control','navigation','glisse'].includes(suite));
+    assert(['read','smoke','rail','rail-focus','reading','missing','scroll-control','navigation','glisse'].includes(suite));
     assert(/^[0-9a-f]{40}$/.test(sha) && /^[0-9a-f]{64}$/.test(installer));
     const temp=await realpath(process.env.RUNNER_TEMP);
     const inside=relative(temp,await realpath(dir));
@@ -104,10 +104,10 @@ async function main(){
         const {stdout}=await exec(python,[scheduler,'--prepare','--candidate-sha',sha,'--cli',cli,
             '--helper',helper,'--evidence-dir',base],{env,timeout:150_000});
         env.KHOR_HOME=JSON.parse(stdout).root;env.KHOR_VENDOR_HOME=join(env.KHOR_HOME,'vendors');
-    } else if(suite==='rail'||suite==='reading'||suite==='missing'||suite==='scroll-control') {
+    } else if(suite==='rail'||suite==='rail-focus'||suite==='reading'||suite==='missing'||suite==='scroll-control') {
         const root=await mkdtemp(join(base,'sources-'));
         const isolation={root,store:join(root,'store'),home:join(root,'home'),workspace:join(root,'workspace')};
-        const prepared=await prepareInstalledReading({isolation,cli,python,performance:suite!=='rail',missing:suite==='missing',legacyCli,legacyBridge,out:join(base,'manifest')});
+        const prepared=await prepareInstalledReading({isolation,cli,python,performance:suite!=='rail'&&suite!=='rail-focus',missing:suite==='missing',legacyCli,legacyBridge,out:join(base,'manifest')});
         manifest=prepared.manifest;env={...system,...prepared.env};
     }
     await isolatedNetwork(env);
@@ -247,9 +247,10 @@ async function main(){
             await page.waitForSelector('[data-landing-strip]');
             const {checkLoadedPaths}=await import('./reading-paths.mjs');
             await checkLoadedPaths(page,{manifest,out,build});
-        }else if(suite==='rail'){
-            const matrix=await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out,build});
-            const expected=new Set(['codex','claude','dsh','acp'].flatMap(provider=>
+        }else if(suite==='rail'||suite==='rail-focus'){
+            const cases=suite==='rail-focus'?['codex-preview','dsh-legacy','acp-write']:null;
+            const matrix=await checkInstalledReadingMatrix(page,{isolation:manifest.isolation,manifest,out,build,cases});
+            const expected=new Set(cases?cases.map(name=>name.replace('-', '/')):['codex','claude','dsh','acp'].flatMap(provider=>
                 ['legacy','preview','write'].map(surface=>provider+'/'+surface)));
             for(const row of matrix.results)assert(expected.delete(row.provider+'/'+row.surface),
                 'unexpected or duplicate installed reading case');

@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {controlState,clickExercise,exerciseSpecialInputs} from './glisse-exercise.mjs';
 import {controlFailure,controlNumericVerdict,controlNumericError} from './control-result.mjs';
+import {observeRailLayout} from './rail-layout.mjs';
 
 const safe=name=>name.replace(/[^a-z0-9_-]/gi,'-');
 const frame=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -90,26 +91,11 @@ export function readingAnchor(view, entry) {
  return null;
 }
 
-async function railBaseline(page,viewport){
+async function railBaseline(page,viewport,layout){
  const rail=page.locator('[data-chat-turn-index]:visible');
  await rail.locator('[data-turn-index-entry][aria-current=location]').waitFor();
- // Wait for content instead of capturing a virtual spacer during page
- // materialisation. This is bounded and never runs again during the idle test.
- const readySince=Date.now();
- let anchor,stableSince;
- do{
-  const sample=await viewport.evaluate(readingAnchor);
-  const ready=sample&&await viewport.evaluate((el,entry)=>{
-   const row=[...el.querySelectorAll('[data-history-row]')].find(node=>node.dataset.historyEntry===entry);
-   return !!row?.textContent.trim()&&!row.querySelector('[aria-busy=true]');
-  },sample.entry);
-  if(!ready||anchor?.entry!==sample.entry||anchor?.top!==sample.top){
-   stableSince=Date.now();anchor=ready?sample:null;
-  }
-  if(anchor&&Date.now()-stableSince>=1500)break;
-  assert(Date.now()-readySince<20_000,'initial reading position did not settle');
-  await delay(250);
- }while(true);
+ const anchor=await layout.wait();
+ try{
  assert(anchor,'fixture needs a visible measured source row');
  await rail.evaluate(node=>{
   const current=node.querySelector('[aria-current=location]')?.dataset.turnIndexEntry;
@@ -120,7 +106,8 @@ async function railBaseline(page,viewport){
   observer.observe(node,{childList:true,subtree:true});
   window.__khorInstalledRailCheck={target,observer};
  });
- return anchor;
+ return{anchor,layout};
+ }catch(error){await layout.finish().catch(()=>{});throw error;}
 }
 async function stableRail(page,viewport,anchor){
  const row=await viewport.evaluate(readingAnchor,anchor.entry);
@@ -149,10 +136,16 @@ export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=12
    await page.waitForFunction(()=>{const bar=document.querySelector('[data-history-scrollbar]');return bar&&!bar.hasAttribute('data-dragging')&&Number(bar.getAttribute('aria-valuenow'))>=35&&Number(bar.getAttribute('aria-valuenow'))<=65});
    await viewport.hover();await page.mouse.wheel(0,-120);
   }
-  await frame(page);const anchor=await railBaseline(page,viewport);
-  const events=new Map();await begin(page);const start=Date.now();
-  let check;
+  await frame(page);
+  const events=new Map(),layout=await observeRailLayout(page,{out,name:safe(name),phaseCode:position==='tail'?1:2});
+  let check,baseline,primary,started=false;
   try{
+   // Take the fixed baseline after the EXISTING sampler warmup and genuine
+   // geometry/current readiness, not before ten seconds of pending layout.
+   await begin(page);started=true;await collect(page,events);
+   baseline=await railBaseline(page,viewport,layout);
+   await collect(page,events);
+   const anchor=baseline.anchor,start=Date.now();
    while(Date.now()-start<idleMs){
     await delay(Math.min(5000,idleMs-(Date.now()-start)));await collect(page,events);
     check=await stableRail(page,viewport,anchor);
@@ -161,12 +154,13 @@ export async function checkInstalledTurnRail(page,{out,build,name,open,idleMs=12
     assert(check.sameCurrent,'unchanged history drifted the current turn');
     assert(check.anchorDelta!==null&&Math.abs(check.anchorDelta)<=1,'unchanged history moved or lost the measured reading anchor');
    }
-  }finally{
+  }catch(error){primary=error;}finally{
    await page.evaluate(()=>window.__khorInstalledRailCheck?.observer.disconnect());
-   const trace=await finish(page,events,out,name+'-'+position,build,{position,...check});
-   assert.equal(trace.samples.filter(sample=>sample.stage==='history.reset').length,0);
+   if(started)try{const trace=await finish(page,events,out,name+'-'+position,build,{position,...check});assert.equal(trace.samples.filter(sample=>sample.stage==='history.reset').length,0);}catch(error){primary??=error;}
+   try{await layout.finish();}catch(error){primary??=error;}
    evidence.push({position,...check});
   }
+  if(primary)throw primary;
  }
  // Real hover, bookmark, jump and tab roundtrip stay available after idling.
  const tick=page.locator('[data-turn-index-entry]:visible').first();await tick.hover();

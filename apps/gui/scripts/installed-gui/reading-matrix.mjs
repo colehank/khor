@@ -9,6 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {isAbsolute,join,relative,dirname} from 'node:path';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
+import {waitRailLayout} from './rail-layout.mjs';
 const execute=promisify(execFile),AGENT='rc44-matrix-acp',OWNER='.rc44-reading-fixture-owner';
 const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
 const json=rows=>Buffer.from(rows.map(row=>JSON.stringify(row)+'\n').join(''));
@@ -192,7 +193,7 @@ async function rewriteSmall(manifest,source,tailMarker){
 
 /** Every cell reports independently. An unsafe write must reject Apply,
  * remain unimported, and complete the same read-only checks. */
-export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,build}){
+export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,build,cases=null}){
  const {checkInstalledTurnRail,readingAnchor}=await import('./performance.mjs');
  assert.equal(manifest.schema,1);assert(manifest.homeId,'full installed matrix requires rc43 preparation and a recorded isolated home identity');assert.equal(manifest.longHistory,true,'release matrix needs histories above twice the 8 MiB shared page budget');
  isolation={...isolation,root:await realpath(isolation.root)};
@@ -200,7 +201,9 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
  for(const source of manifest.sources)inside(isolation.root,await realpath(source.file));
  await mkdir(out,{recursive:true});const devices=await command(page,'devices',{}),home=devices.find(device=>device.me)?.id;assert(home===manifest.homeId,'installed App is bound to a different home; refusing fixture writes');
  const results=[];
- for(const source of manifest.sources){
+ const requested=cases?new Set(cases):null;
+ if(requested)assert(cases.length>0&&requested.size===cases.length&&cases.every(name=>manifest.sources.some(source=>source.provider+'-'+source.role===name)),'empty, unknown or repeated focused case');
+ for(const source of manifest.sources.filter(source=>!requested||requested.has(source.provider+'-'+source.role))){
   const result={provider:source.provider,surface:source.role,source:'isolated synthetic vendor history',status:'unmeasured'};
   try{
    if(source.role==='legacy'&&!source.legacyId){result.status='blocked';result.reason='rc43 bridge/CLI not supplied';results.push(result);continue;}
@@ -247,15 +250,19 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     }
     await midpoint(page);
     const view=page.locator('[data-chat-scroll]:visible');
-    const anchor=await view.evaluate(readingAnchor);
+    const layout=await waitRailLayout(page,{out,name:source.provider+'-'+source.role,phaseCode:3});
+    const anchor=layout.anchor;
+    let failure;try{
     assert(anchor,'missing middle source row');
     const marker='RC44_APPEND_A_'+randomUUID();appended=marker;await appendFile(source.file,encoded(source.provider,turn(source,isolation.workspace,source.turns+1,256,marker)));
     await delay(5000);
     const after=await view.evaluate(readingAnchor,anchor.entry);
     const delta=after?after.top-anchor.top:null;
     assert(delta!==null&&Math.abs(delta)<=1,'append jumped or evicted the middle reading anchor');
+    await layout.finish(); // Stop before the intentional jump to the new tail.
     await bottom(page);const text=page.locator('[data-chat-column]:visible').getByText(marker,{exact:true});await text.waitFor({timeout:20_000});assert.equal(await text.count(),1);await delay(3000);assert.equal(await text.count(),1);
     return{passed:true,middleAnchorDelta:delta,visibleCopies:1};
+    }catch(error){failure=error;throw error;}finally{try{await layout.finish();}catch(error){if(!failure)throw error;}}
    };
    // Generic ACP publishes replacement generations as new immutable bindings.
    // An old cursor never receives page.reset. Require the actual new answer
@@ -308,7 +315,7 @@ export async function checkInstalledReadingMatrix(page,{isolation,manifest,out,b
     }).catch(()=>null),
    };
    await page.screenshot({path:join(out,source.provider+'-'+source.role+'-failure.png')}).catch(()=>{});}
-  results.push(result);await writeFile(join(out,'reading-matrix-results.json'),JSON.stringify({build,results},null,2));
+  results.push(result);await writeFile(join(out,'reading-matrix-results.json'),JSON.stringify({build,diagnosticOnly:!!cases,expectedCaseCount:cases?.length??12,results},null,2));
  }
- return{build,results,passed:results.every(result=>result.status==='passed'||result.status==='passed-with-exclusions')};
+ return{build,diagnosticOnly:!!cases,results,passed:results.every(result=>result.status==='passed'||result.status==='passed-with-exclusions')};
 }
