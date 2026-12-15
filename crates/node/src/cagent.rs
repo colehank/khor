@@ -1362,6 +1362,19 @@ mod wire_tests {
         AvailableCommand, AvailableCommandsUpdate, SessionUpdate,
     };
 
+    #[test]
+    fn stdio_preserves_the_physical_finish_hook_for_both_shims() {
+        use agent_client_protocol::{Agent, ConnectTo, DynConnectTo, Stdio};
+
+        // Follow connect_with's normalization. No polling or OS pipe timing:
+        // the default intermediate channel loses this hook deterministically.
+        for transport in [Stdio::new(), Stdio::new().with_debug(|_, _| {})] {
+            let (_channel, driver) =
+                DynConnectTo::<Agent>::new(transport).into_channel_and_future();
+            assert!(driver.expect("owned stdio").request_finish());
+        }
+    }
+
     /// **The command list crosses the wire under the names the face
     /// reads.** The conversation pane narrows this JSON by hand
     /// (`ChatView`'s `Update`), so the two ends agree by convention
