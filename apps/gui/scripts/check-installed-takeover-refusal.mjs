@@ -13,7 +13,7 @@ const run=async({status=400,value=known,native=false,error,jsonError=false}={})=
  const result=JSON.parse(JSON.stringify(await vm.runInContext(`(${inspectTakeoverRefusal.toString()})(args)`,context)));
  assert.equal(invoked,1);assert(Object.values(result).every(Number.isFinite));assert(!JSON.stringify(result).includes(secret));assert(!JSON.stringify(result).includes(known));return result;
 };
-assert.deepEqual(await run(),{transportCode:1,status:400,outcomeCode:1,reasonCode:1,errorKindCode:0});
+assert.deepEqual(await run(),{transportCode:1,status:400,outcomeCode:1,reasonCode:1,errorKindCode:0,diagnosticCode:0,wrapperCode:0});
 assert.equal((await run({value:'\r\n'+known+'\r\n'})).outcomeCode,1,'business text CRLF is handled before Playwright can add a proxy prefix/stack');
 assert.equal((await run({native:true,value:known})).outcomeCode,1);
 assert.equal((await run({native:true,error:'error',value:known+'\r\n'})).outcomeCode,1);
@@ -23,4 +23,10 @@ for(const value of ['writable connection failed','authentication required by una
 for(const error of ['type','abort']){assert.equal((await run({error})).outcomeCode,3);assert.equal((await run({native:true,error})).outcomeCode,3);}
 assert.equal((await run({jsonError:true})).outcomeCode,5);
 assert.equal((await run({native:true,error:'success'})).outcomeCode,2);
+for(const [value,diagnosticCode,wrapperCode]of [
+ ['Invalid session import action',1,0],['Refresh the source after restoring its working directory',6,0],
+ ['This source is already refreshing its catalog',10,0],['The agent refused or disconnected during the history request',20,0],
+ ['This session connection is already changing',21,0],['Error: '+JSON.stringify('This session connection is already changing'),21,3],
+ [JSON.stringify(known),101,1],['read-generation-changed: '+secret,90,0],['read-authority-denied: '+secret,91,0],
+ ]){const result=await run({value});assert.equal(result.diagnosticCode,diagnosticCode);assert.equal(result.wrapperCode,wrapperCode);assert.equal(result.outcomeCode,4,'attribution must not admit an operational failure as expected policy refusal');}
 console.log('PASS browser refusal: exact terms/status, CRLF before proxy wrapping, native/HTTP, no response leakage, unexpected success and transport failures');
