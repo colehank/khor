@@ -70,25 +70,27 @@ function transport(){
 // a covered action into view before clicking. Never click through its glass.
 async function clickTool(page,button){
  await button.waitFor();
- for(let attempt=0;attempt<4;attempt++){
-  const {visible,delta,x,y}=await button.evaluate(el=>{
-   const box=el.getBoundingClientRect(),view=el.closest('[data-chat-scroll]').getBoundingClientRect();
-   const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+ // Keep the wheel away from horizontally scrollable tool output. In WebKit
+ // the nested <pre> can consume the wheel even when the outer page can move.
+ for(let attempt=0;attempt<6;attempt++){
+  const {visible,delta,x,y}=await button.evaluate(async el=>{
+   const pane=el.closest('[data-chat-scroll]'),view=pane.getBoundingClientRect();
    const bottom=Math.min(view.bottom,document.querySelector('[data-chat-box]').getBoundingClientRect().top);
-   const y=(view.top+bottom)/2;
-   return {visible:!!hit&&el.contains(hit),delta:Math.round(box.top+box.height/2-y),x:view.left+view.width/2,y};
+   const y=(view.top+bottom)/2,x=view.left+12;
+   const before=el.getBoundingClientRect();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const box=el.getBoundingClientRect(),center=box.top+box.height/2;
+   const stable=Math.abs(box.top-before.top)<1&&Math.abs(box.left-before.left)<1;
+   const visible=stable&&center>=view.top&&center<bottom&&el.contains(document.elementFromPoint(box.left+box.width/2,center));
+   return {visible,delta:Math.round(center-y),x,y};
   });
-  // WebKit can finish placing a delayed image after the initial hit test.
-  // Re-check actionability before sending exactly one click.
-  if(visible){
-   try {await button.click({trial:true,timeout:500});break;}
-   catch(error){if(error.name!=='TimeoutError')throw error;}
-  }
+  // A timed-out trial click can already have delivered DOM events in WebKit.
+  if(visible){await button.click({timeout:5000});return;}
   await page.mouse.move(x,y);
   await page.mouse.wheel(0,delta);
   await page.waitForTimeout(150);
  }
- await button.click({timeout:5000});
+ assert.fail('Tool action remained covered after scrolling');
 }
 let server,browser;const results=[];
 try{
