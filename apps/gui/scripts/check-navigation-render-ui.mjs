@@ -65,7 +65,19 @@ function Group({candidate,version,language,width,badge,reordered}){
 function Probe(){const[version,update]=useState(0),[language,setLanguage]=useState(speaking()),[width,resize]=useState(floating?350:320),[badge,setBadge]=useState(0),[reordered,reorder]=useState(false);return <main style={{padding:20}}>
  <button data-update onClick={()=>update(value=>value+1)}>Unrelated owner update</button><button data-language onClick={()=>{speakLang(language==='en'?'zh':'en');setLanguage(speaking());}}>Language</button><button data-resize onClick={()=>resize(value=>value===320?380:320)}>Resize</button><button data-badge onClick={()=>setBadge(value=>value?0:3)}>Badge</button><button data-order onClick={()=>reorder(value=>!value)}>Order</button><button data-theme onClick={()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'}>Theme</button>
  <output data-version>{version}</output><div style={{display:'flex',gap:24}}>{!floating&&<Group width={width} version={version} language={language} badge={badge} reordered={reordered}/>}<Group candidate width={width} version={version} language={language} badge={badge} reordered={reordered}/></div></main>;}
-createRoot(document.getElementById('root')).render(<TooltipProvider><Probe/></TooltipProvider>);
+import {flushSync} from 'react-dom';
+import {PaneBar} from '/src/components/PaneBar';
+import {TabSheetRows} from '/src/components/SessionBar';
+function ReadingActions(){
+ const [revision,update]=useState(0);
+ window.refreshOwner=()=>flushSync(()=>update(index=>index+1));
+ return <main>
+   <PaneBar title="Sessions" seat="side" searchLabel="Find a session" query="" onQuery={()=>{}}/>
+   <TabSheetRows faces={[]} active="" onFocus={()=>{}} onClose={()=>{}} newLabel="New tab" onNew={()=>window.newActionVersion=revision}/>
+   <output data-version>{revision}</output>
+ </main>;
+}
+createRoot(document.getElementById('root')).render(<TooltipProvider>{location.search==='?actions'?<ReadingActions/>:<Probe/>}</TooltipProvider>);
 `);
 let server;
 try{
@@ -119,6 +131,35 @@ try{
    await page.locator('[data-badge]').click();
    await floating.locator('[data-nav-badge]').first().waitFor({state:'attached'});
    assert.equal(await floating.locator('[data-nav-badge]').first().textContent(),'3');
+   // Frequent shell refreshes during history scrolling must not ask the SDK
+   // to morph controls whose content did not change. Only count synchronous
+   // width reads during the owner commits, excluding idle animation work.
+   stage=8;
+   await page.goto('http://127.0.0.1:'+port+'/'+basename(fixture)+'/index.html?actions');
+   await page.locator('[data-search-open]').first().waitFor({state:'visible'});
+   await page.locator('[data-tab-sheet-new]').first().waitFor({state:'visible'});
+   await page.evaluate(()=>document.fonts.ready);
+   result.actionWidths=await page.evaluate(()=>{
+    const elements=['[data-search-open]','[data-tab-sheet-new]'].map(selector=>document.querySelector(selector));
+    const original=window.getComputedStyle,reads=[0,0];
+    window.getComputedStyle=function(node,...args){
+     const style=original.call(this,node,...args),index=elements.indexOf(node);
+     if(index<0)return style;
+     return new Proxy(style,{get(target,key){
+      if(key==='width')reads[index]++;
+      const value=Reflect.get(target,key,target);
+      return typeof value==='function'?value.bind(target):value;
+     }});
+    };
+    try{for(let i=0;i<30;i++)window.refreshOwner();}
+    finally{window.getComputedStyle=original;}
+    return {reads,retained:elements.every(node=>node.isConnected),version:Number(document.querySelector('[data-version]').textContent)};
+   });
+   assert.deepEqual(result.actionWidths,{reads:[0,0],retained:true,version:30});
+   await page.locator('[data-tab-sheet-new]').first().click();
+   assert.equal(await page.evaluate(()=>window.newActionVersion),30);
+   await page.locator('[data-search-open]').first().click();
+   await page.waitForFunction(()=>document.activeElement?.matches('[data-pane-bar] input'));
    assert.deepEqual(errors,[]);result.passed=true;
   }catch(error){result.stageCode=stage;result.kindCode=error.name==='TimeoutError'?3:error.code==='ERR_ASSERTION'?1:2;result.line=Number(error.stack?.match(/check-navigation-render-ui\.mjs:(\d+)/)?.[1]??0);result.state=await page.evaluate(()=>{const keys=['devices','sessions','quota','workspaces','browser','settings','me'],code=value=>keys.indexOf(value)+1,root=document.querySelector('[data-navigation-group=candidate]'),selected=[...root?.querySelectorAll('[data-landing-strip] [role=tab]')??[]].find(tab=>!tab.closest('[aria-hidden=true],[inert]')&&tab.getAttribute('aria-selected')==='true');return{routeCode:code(root?.querySelector('[data-active]')?.textContent),selectedCode:code(selected?.querySelector('[data-landing]')?.getAttribute('data-landing')),actionCode:code(window.navigationAction?.key),actionVersion:window.navigationAction?.version??-1,version:Number(document.querySelector('[data-version]')?.textContent??-1),events:window.navigationRender?.events??[],dropped:window.navigationRender?.dropped??0};}).catch(()=>null);}
   finally{await page.evaluate(stopControlTheme).catch(()=>{});await page.evaluate(()=>{window.navigationRender?.observer.disconnect();delete window.navigationRender;}).catch(()=>{});await page.close();await browser.close();await writeFile(join(out,'navigation-render.json'),JSON.stringify({scope:'real wide and narrow navigation render lifecycle; not native performance acceptance',results}));}
