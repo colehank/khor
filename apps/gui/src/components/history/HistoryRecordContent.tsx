@@ -85,7 +85,8 @@ export function HistoryRecordContent({id,binding,reference,onOpenFile,machine,sh
    const owner=attachments.owner.get(index);if(owner!==undefined&&owner!==index)return null;
    if(item.who!=='tool')return render(item,index);
    const group=activity.groups.get(index);if(!group)return null;
-   return <HistoricalToolGroup key={item.historyKey} id={id} binding={binding} tools={group.indices.flatMap(i=>{const tool=displayed[i];return tool.who==='tool'?[tool]:[]})} open={groupOpen.has(index)} onOpenChange={shown=>setGroupOpen(previous=>{const next=new Set(previous);if(shown)next.add(index);else next.delete(index);return next})} onOpenFile={onOpenFile} openTools={expanded}>{group.indices.map(i=>render(displayed[i],i))}</HistoricalToolGroup>;
+   // The record only becomes visible after its tool lookup settles.
+   return <HistoricalToolGroup key={item.historyKey} pending={false} id={id} binding={binding} tools={group.indices.flatMap(i=>{const tool=displayed[i];return tool.who==='tool'?[tool]:[]})} open={groupOpen.has(index)} onOpenChange={shown=>setGroupOpen(previous=>{const next=new Set(previous);if(shown)next.add(index);else next.delete(index);return next})} onOpenFile={onOpenFile} openTools={expanded}>{group.indices.map(i=>render(displayed[i],i))}</HistoricalToolGroup>;
   })}
  </div>;
 }
