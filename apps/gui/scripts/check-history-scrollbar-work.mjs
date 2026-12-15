@@ -24,7 +24,7 @@ const useState=value=>{const i=index++;if(!hooks[i])hooks[i]={value};return[hook
 const useLayoutEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||!deps||deps.some((value,j)=>!Object.is(value,old.deps?.[j]))){effects.push(()=>{old?.cleanup?.();hooks[i]={deps,cleanup:fn()};});}};
 const renderBody=Function('useRef','useState','useLayoutEffect','historyViewport','historyViewportFrame','ResizeObserver','getComputedStyle','clamp','scroller','history','entries','total',body+';return {track,thumb,bar};');
 let props={scroller:{current:pane},history:{latest:false,older:'cursor-a',pages:[]},entries:['entry-a'],total:100};
-const render=()=>{index=0;const result=renderBody(useRef,useState,useLayoutEffect,sample,frame,Observer,()=>{styles++;return{minHeight:'10'};},v=>Math.min(1,Math.max(0,v)),props.scroller,props.history,props.entries,props.total);result.track.current=rail;result.thumb.current={};for(const effect of effects.splice(0))effect();return result;};
+const render=(commit=true)=>{index=0;const result=renderBody(useRef,useState,useLayoutEffect,sample,frame,Observer,()=>{styles++;return{minHeight:'10'};},v=>Math.min(1,Math.max(0,v)),props.scroller,props.history,props.entries,props.total);if(!commit){effects.length=0;return;}result.track.current=rail;result.thumb.current={};for(const effect of effects.splice(0))effect();return result;};
 render();flush();
 const initial={reads,styles,subscriptions};
 for(let i=0;i<30;i++){props={...props,history:{...props.history,pages:[i],older:'opaque-'+i}};render();}
@@ -36,6 +36,11 @@ assert.equal(reads,initial.reads,'source commits schedule a shared read instead 
 const peer=frame(pane,read=>read(props.history.latest,props.entries));peer.schedule();flush();
 assert.equal(reads,initial.reads+1,'turn rail and scrollbar share the same latest source sample');
 let state=render().bar;assert.equal(state.position,20/(129-20));assert.equal(state.height,200*20/129);
+// A concurrent render that is discarded cannot change the active scroll listener.
+const committed=props;
+props={...props,total:1000,entries:['not-committed']};
+render(false);
+props=committed;
 // Native scroll, resize and edge updates retain live geometry and bounds.
 pane.sample={from:40,to:80};for(const listener of pane.listeners)listener();flush();state=render().bar;assert.equal(state.position,40/(129-40));
 rail.clientHeight=300;observers.at(-1).fn();flush();state=render().bar;assert.equal(state.height,300*40/129);

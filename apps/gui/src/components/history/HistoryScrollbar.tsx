@@ -21,7 +21,11 @@ export function HistoryScrollbar({ scroller, controls, history, entries, total, 
   const [bar, setBar] = useState({ position: 1, height: 0, travel: 0 });
   const older = !!history.older, latest = history.latest;
   const reading = useRef({ older, latest, entries, total });
-  reading.current = { older, latest, entries, total };
+  // A pending concurrent render may never commit. Native listeners should
+  // sample the source that owns the mounted DOM until the next commit.
+  useLayoutEffect(() => {
+    reading.current = { older, latest, entries, total };
+  }, [older, latest, entries, total]);
   const refresh = useRef(() => {});
 
   useLayoutEffect(() => {
