@@ -31,7 +31,10 @@ export function MessageActions({text,children,atMs,latestReply,align='start'}:{
  text:string;children:ReactNode;atMs?:number|null;latestReply?:boolean;align?:'start'|'end';
 }){
  const time=atMs!=null&&atMs>0?new Date(atMs):null;
- const [copy,setCopy]=useState<'idle'|'copied'|'failed'>('idle'),[selecting,setSelecting]=useState(false);
+ const [copy,setCopy]=useState<'idle'|'copied'|'failed'>('idle');
+ // Keep the overlay out of the scroll path until first use. Once opened,
+ // let Dialog retain its normal exit animation and restore the opener.
+ const [selecting,setSelecting]=useState<boolean | null>(null);
  const revision=useRef(0);
  const resetCopy=useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
  useEffect(()=>{
@@ -86,12 +89,12 @@ export function MessageActions({text,children,atMs,latestReply,align='start'}:{
     <span className="sr-only" role="status">{copy==='copied'?gui.copied:copy==='failed'?gui.copy_failed:''}</span>
    </div>
   </RowMenu>
-  <Dialog open={selecting} onOpenChange={setSelecting}>
+  {selecting!==null&&<Dialog open={selecting} onOpenChange={setSelecting}>
    <TaskOverlay purpose="selection" scrollable>
     <DialogHeader><DialogTitle>{gui.select_text}</DialogTitle></DialogHeader>
     <DialogBody><div data-message-selection data-selectable tabIndex={0} className="whitespace-pre-wrap break-words text-read [touch-action:pan-y] [-webkit-touch-callout:default]">{text}</div></DialogBody>
     <TaskActions close={<Button onClick={()=>setSelecting(false)}>{gui.close}</Button>}/>
    </TaskOverlay>
-  </Dialog>
+  </Dialog>}
  </>;
 }

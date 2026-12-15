@@ -1557,7 +1557,7 @@ export function ChatView({
       more: folder === null ? undefined : { root: folder, known: inFolder.known, see: inFolder.see },
     };
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
-  const openFile = (abs: string) => chatHome.open(abs, null);
+  const openFile = useCallback((abs: string) => chatHome.open(abs, null), [chatHome]);
   const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
   const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:watch});
   useEffect(()=>{if(files.items.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[files.items,attachmentPanel.open,attachmentPanel.show]);

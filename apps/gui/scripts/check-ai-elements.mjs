@@ -504,6 +504,17 @@ try {
       const bubble = await prompt.locator("[data-said]").boundingBox(), glyph = await userCopy.locator("svg").boundingBox();
       assert(bubble && glyph && Math.abs(bubble.x + bubble.width - glyph.x - glyph.width) <= 1 && glyph.y >= bubble.y + bubble.height,
         "the visible copy glyph aligns with the right edge of the user bubble");
+      // The selection overlay is created on demand. Verify its first open
+      // and the subsequent reopen after the native dialog has dismissed.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await userActions.click({button:"right"});
+        await page.locator('[data-menu-item="select-text"]:visible').click();
+        const selection = page.locator('[data-message-selection]');
+        await selection.waitFor();
+        assert.match(await selection.innerText(), /修一下工作区里的撤销快捷键/);
+        await page.keyboard.press("Escape");
+        await selection.waitFor({state:"hidden"});
+      }
     }
     const resume=page.locator('[data-chat-bottom]:not([aria-hidden=true])');
     if(await resume.isVisible())await resume.click();
