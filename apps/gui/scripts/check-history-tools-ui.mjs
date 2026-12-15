@@ -120,7 +120,24 @@ try{
     assert(await page.evaluate(()=>window.__toolsWire.record>0&&window.__toolsWire.project>0));
     await page.waitForTimeout(500);assert.equal(await page.locator('[data-tool-id="call-0"]').getAttribute('data-tool-open'),'yes','Expanded details remain open after layout settles');assert(await page.getByText('Result body 0',{exact:true}).isVisible());
     assert.equal(errors.length,0,JSON.stringify(errors));assert.deepEqual(await page.evaluate(()=>window.__toolsWire.counts),[expected],'No partial count was ever painted');const reads=await page.evaluate(()=>window.__toolsWire.record);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='no');await page.waitForTimeout(400);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='yes');await page.getByText('Result body 0',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__toolsWire.record),reads,'A revisit reuses the separate details cache');
-    if(mode==='large'){for(let i=0;i<20&&await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).count()===0;i++){await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}))});await page.waitForTimeout(150)}await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).waitFor({timeout:5000});}
+    if(mode==='large'){
+     // A wheel grants reading ownership before its default scroll. Writing
+     // scrollTop first would look like an unsolicited disclosure layout jump.
+     const viewport=await page.locator('[data-chat-scroll]').boundingBox();
+     assert(viewport);
+     await page.mouse.move(viewport.x+viewport.width/2,viewport.y+viewport.height/2);
+     const last=page.getByRole('button',{name:'Tool 259 · 完成',exact:true});
+     for(let i=0;i<20;i++){
+      const rect=await last.boundingBox({timeout:100}).catch(()=>null);
+      if(rect&&rect.y>=viewport.y&&rect.y+rect.height<=viewport.y+viewport.height)break;
+      await page.mouse.wheel(0,10000);
+      await page.waitForTimeout(150);
+     }
+     await last.waitFor({timeout:5000});
+     const rect=await last.boundingBox();
+     assert(rect&&rect.y>=viewport.y&&rect.y+rect.height<=viewport.y+viewport.height,'The last tool is reachable in the viewport');
+     assert.equal(await page.evaluate(()=>window.__toolsWire.activity.filter(kind=>kind==='tools').length),3,'Read all three directory pages exactly once');
+    }
     if(['rich','results'].includes(mode)||['acp','acp-results','media-revisit'].includes(mode)){
      await page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-1"]')?.textContent.includes('new'));
