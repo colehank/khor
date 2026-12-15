@@ -93,12 +93,15 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
     && !Array.isArray(update.content) && update.content?.type === 'text';
   if (entry.starts_message || (plain && lastSpan !== entry.message?.start &&
     (lastSpan !== undefined || entry.message !== undefined))) out.push({ who: 'boundary' });
-  const before = out.slice();
+  // Text chunks only append or replace the final ACP slot. Keep that one
+  // predecessor for contribution/coverage metadata; tools and other updates
+  // can replace earlier rows and still need the complete snapshot/scan.
+  const before = plain ? { [out.length - 1]: out.at(-1) } : out.slice();
   const start = out.length;
   const orphan = update.sessionUpdate === 'tool_call_update'
     && !out.some(item => item.who === 'tool' && item.id === update.toolCallId);
   applyAcpUpdate(out, orphan ? { ...update, sessionUpdate: 'tool_call', title: update.title ?? update.toolCallId } : update);
-  for (let index = 0; index < out.length; index += 1) {
+  for (let index = plain ? Math.max(0, start - 1) : 0; index < out.length; index += 1) {
     if (out[index].who === 'boundary' || out[index] === before[index]) continue;
     const prior = before[index] as HistoryItem | undefined, next = out[index];
     const atMs = prior?.atMs ?? timeOf(entry);
