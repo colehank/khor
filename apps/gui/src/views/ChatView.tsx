@@ -2297,7 +2297,7 @@ export function ChatView({
         </div>
       </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
-        history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
+        history={history.window} entries={readingRows} total={sourceBytes} seek={seekFraction}/>}
       {hideComposer&&returnToBottom}
       </div>
       </div>

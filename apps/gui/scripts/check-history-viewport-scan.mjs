@@ -14,3 +14,28 @@ assert.equal(geometry,4,'only the bounded primary mounted rows are measured');as
 const append=row('appended',600,900,600,300);children.push(append);assert.equal(historyViewport(pane,false).to,650,'new rows are read immediately without an observer cache');children.splice(children.indexOf(append),1);
 const fallback={...pane,querySelector:()=>null,querySelectorAll:()=>children.filter(node=>node.dataset)};assert.deepEqual(historyViewport(fallback,false),{entry:'first',from:65,to:600,tail:false},'non-chat and older markup keeps the established fallback');
 console.log('PASS viewport coordinates with bounded primary row traversal, immediate structure updates and fallback parity (not native performance)');
+
+// Turn rail and scrollbar are separate consumers of one pane. Neither should
+// repeat the same layout reads in a frame or reuse them after the next scroll.
+let nextFrame=0;
+const queue=new Map();
+const request=fn=>{queue.set(++nextFrame,fn);return nextFrame;};
+const cancel=id=>queue.delete(id);
+const flush=()=>{const batch=[...queue.values()];queue.clear();for(const f of batch)f();};
+const observe=Function('measureRead','HTMLElement','requestAnimationFrame','cancelAnimationFrame',source+`
+return historyViewportFrame;`)(()=>()=>{},GeometryElement,request,cancel);
+const shared=[],reviews=[];
+const rail=observe(pane,read=>reviews.push(read(false,shared)));
+const thumb=observe(pane,read=>reviews.push(read(false,shared)));
+geometry=0;
+rail.schedule();thumb.schedule();rail.schedule();flush();
+assert.equal(geometry,children.length-1,'rail and thumb must read mounted geometry once per frame');
+assert.equal(reviews.length,2);
+assert.deepEqual(reviews[0],reviews[1]);
+rail.schedule();thumb.schedule();rail.cancel();children.push(append);flush();
+assert.equal(reviews.length,3);assert.equal(reviews.at(-1).to,650);children.pop();
+rail.schedule();rail.cancel();assert.equal(queue.size,0);
+const other=observe({...pane,scrollTop:800},read=>reviews.push(read(true,shared)));
+rail.schedule();other.schedule();flush();
+assert.equal(reviews.at(-2).tail,false);assert.equal(reviews.at(-1).tail,true);
+console.log('PASS one live scan per frame per pane, cancellation and fresh geometry');

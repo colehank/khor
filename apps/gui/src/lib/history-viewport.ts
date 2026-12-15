@@ -54,3 +54,40 @@ export function historyViewport(pane: HTMLElement, latest: boolean, entries: rea
   measured();
   return result;
 }
+
+type Entries = readonly (string | undefined)[];
+type ReadViewport = (latest: boolean, entries: Entries) => ReturnType<typeof historyViewport>;
+type ViewportListener = (read: ReadViewport) => void;
+const pendingViews = new WeakMap<HTMLElement, {frame: number; listeners: Set<ViewportListener>}>();
+
+/** Share one live layout pass between the turn rail and scrollbar. Nothing
+ * survives the callback, even when the next frame has the same scrollTop. */
+export function historyViewportFrame(pane: HTMLElement, listener: ViewportListener) {
+  const schedule = () => {
+    const pending = pendingViews.get(pane);
+    if (pending) {
+      pending.listeners.add(listener);
+      return;
+    }
+    const listeners = new Set([listener]);
+    const frame = requestAnimationFrame(() => {
+      pendingViews.delete(pane);
+      let sample: {latest: boolean; entries: Entries; view: ReturnType<typeof historyViewport>} | undefined;
+      const read: ReadViewport = (latest, entries) => {
+        if (!sample || sample.latest !== latest || sample.entries !== entries)
+          sample = {latest, entries, view: historyViewport(pane, latest, entries)};
+        return sample.view;
+      };
+      for (const notify of listeners) notify(read);
+    });
+    pendingViews.set(pane, {frame, listeners});
+  };
+  const cancel = () => {
+    const pending = pendingViews.get(pane);
+    if (pending?.listeners.delete(listener) && !pending.listeners.size) {
+      cancelAnimationFrame(pending.frame);
+      pendingViews.delete(pane);
+    }
+  };
+  return {schedule, cancel};
+}

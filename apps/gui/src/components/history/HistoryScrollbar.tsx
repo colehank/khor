@@ -1,16 +1,15 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { gui } from "@/gen/catalog";
-import type { HistoryItem } from "@/lib/history-paint";
 import type { HistoryWindow } from "@/lib/history-window";
-import {historyViewport} from '@/lib/history-viewport';
+import {historyViewport, historyViewportFrame} from '@/lib/history-viewport';
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
+export function HistoryScrollbar({ scroller, controls, history, entries, total, seek }: {
   scroller: RefObject<HTMLDivElement | null>;
   controls: string;
   history: HistoryWindow;
-  items: HistoryItem[];
+  entries: readonly (string | undefined)[];
   total: number;
   seek: (fraction: number) => Promise<void>;
 }) {
@@ -25,8 +24,7 @@ export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
     const view = scroller.current, rail = track.current;
     if (!view || !rail || !thumb.current) return;
     const minHeight = parseFloat(getComputedStyle(thumb.current).minHeight);
-    const update = () => {
-      const {from,to,tail}=historyViewport(view,history.latest);
+    const update = ({from, to, tail}: ReturnType<typeof historyViewport>) => {
       const span = from===undefined||to===undefined?0:Math.max(0, to - from);
       const height = Math.min(rail.clientHeight, Math.max(minHeight, rail.clientHeight * clamp(span / total)));
       const position = from===undefined?undefined:clamp(from / Math.max(1, total - span));
@@ -40,15 +38,14 @@ export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
           ? old : { position: next, height, travel };
       });
     };
-    let frame = 0;
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
-    update();
+    const {schedule, cancel} = historyViewportFrame(view, read => update(read(history.latest, entries)));
+    update(historyViewport(view, history.latest, entries));
     const observer = new ResizeObserver(schedule);
     observer.observe(view);
     if (view.firstElementChild) observer.observe(view.firstElementChild);
     view.addEventListener('scroll', schedule, { passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); view.removeEventListener('scroll', schedule); };
-  }, [scroller, total, history]);
+    return () => { cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule); };
+  }, [scroller, total, history, entries]);
 
   const position = preview ?? bar.position;
   const fraction = (y: number, offset: number) =>
