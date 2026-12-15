@@ -100,6 +100,20 @@ async fn reverse_sync_requires_newer_incoming_main_from_the_same_peer() {
     assert!(w.main_returned_after(&peer, before));
     assert!(!w.main_returned_after(&b.id().to_string(), before));
     assert!(!w.main_returned_after(&peer, Instant::now() + Duration::from_secs(1)));
+    // The same old process can send one last packet on the other
+    // direction just before it exits. That is not a new handshake.
+    let cutoff = Instant::now();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut tx = client.open_uni().await.unwrap();
+        tx.write_all(b"last").await.unwrap();
+        tx.finish().unwrap();
+        let mut rx = incoming.accept_uni().await.unwrap();
+        assert_eq!(rx.read_to_end(4).await.unwrap(), b"last");
+    })
+    .await
+    .unwrap();
+    assert!(w.main_returned_after(&peer, before));
+    assert!(!w.main_returned_after(&peer, cutoff));
     incoming.close(0u32.into(), b"finished");
     assert!(!w.main_returned_after(&peer, before));
     tokio::join!(a.close(), b.close());

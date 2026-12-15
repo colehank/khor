@@ -569,6 +569,9 @@ impl DialContact {
 
 /// A connection another machine opened to this one.
 struct Served {
+    /// Fixed for this handshake. Traffic on an older connection, including
+    /// its last keepalive before disconnection, cannot prove a new visit.
+    opened: Instant,
     transfer_owned: bool,
     conn: iroh::endpoint::WeakConnectionHandle,
     id: String,
@@ -578,16 +581,16 @@ struct Served {
 }
 
 impl Served {
-    fn recent_connection(&self, now: Instant, after: Option<Instant>) -> Option<Connection> {
+    fn recent_connection(&self, now: Instant) -> Option<Connection> {
         let conn = self.conn.upgrade()?;
         let patience = Patience::for_rtt(self.rtt).keepalive_missed;
         let recent = conn.paths().iter().any(|path| {
             path.is_selected()
                 && (path.is_ip() || path.is_relay())
-                && path.stats().last_received.is_some_and(|at| {
-                    after.is_none_or(|before| at > before)
-                        && now.saturating_duration_since(at) < patience
-                })
+                && path
+                    .stats()
+                    .last_received
+                    .is_some_and(|at| now.saturating_duration_since(at) < patience)
         });
         (conn.close_reason().is_none() && recent).then_some(conn)
     }
@@ -967,7 +970,7 @@ impl Wires {
 
     /// A peer can restart and contact us while our outgoing Main still
     /// points at its old process. Only a newer, authenticated inbound Main
-    /// packet is evidence for redial. Never send on that inbound wire.
+    /// with recent traffic is evidence for redial. Never send on that inbound wire.
     pub(crate) fn main_returned_after(&self, id: &str, after: Instant) -> bool {
         let now = Instant::now();
         self.served
@@ -977,7 +980,8 @@ impl Wires {
             .any(|w| {
                 !w.transfer_owned
                     && w.id == id
-                    && w.recent_connection(now, Some(after))
+                    && w.opened > after
+                    && w.recent_connection(now)
                         .is_some_and(|c| c.alpn() == Proto::Main.alpn())
             })
     }
@@ -995,7 +999,7 @@ impl Wires {
             .unwrap_or_else(|p| p.into_inner())
             .iter()
             .filter(|w| w.id == id)
-            .filter_map(|w| w.recent_connection(now, None))
+            .filter_map(|w| w.recent_connection(now))
             .collect();
         conns.sort_unstable_by_key(Connection::stable_id);
         conns.dedup_by_key(|conn| conn.stable_id());
@@ -1856,12 +1860,14 @@ impl Wires {
         }
         let mut served = self.served.lock().unwrap_or_else(|p| p.into_inner());
         served.retain(|w| w.conn.upgrade().is_some_and(|c| c.close_reason().is_none()));
+        let opened = Instant::now();
         served.push(Served {
+            opened,
             transfer_owned: !inbound,
             conn: conn.weak_handle(),
             id: conn.remote_id().to_string(),
             rx: heard_count(conn),
-            heard: Instant::now(),
+            heard: opened,
             rtt: rtt_of(conn),
         });
     }

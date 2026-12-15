@@ -88,6 +88,46 @@ pub(super) async fn observed_by<T>(task: &mut Aborts<T>, by: tokio::time::Instan
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_inbound_main_does_not_renew_an_expired_inventory_request() {
+    let f = Fixture::new().await;
+    let (peer, incoming) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(f.server.connect(f.ep.addr(), ALPN), async {
+            f.ep.accept().await.unwrap().accept().unwrap().await
+        })
+    })
+    .await
+    .unwrap();
+    let (_peer, incoming) = (peer.unwrap(), incoming.unwrap());
+    f.node.wires.serving(&incoming);
+    let before = f.node.wires.counts.snapshot();
+    let by = tokio::time::Instant::now() + Duration::from_secs(1);
+    let (answer, _pending) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            crate::deadline::scope(by, f.node.sync_device(&f.ep, &f.peer)),
+            async {
+                let (send, mut recv) = f.remote.accept_bi().await.unwrap();
+                let bytes = recv.read_to_end(MAX_FRAME).await.unwrap();
+                assert!(matches!(
+                    proto::question(&bytes).unwrap(),
+                    Request::Versions { .. }
+                ));
+                // Hold the response open across expiry, even with a valid
+                // incoming connection and an answering transport.
+                send
+            }
+        )
+    })
+    .await
+    .expect("the caller's deadline still owns the opening read");
+    let after = f.node.wires.counts.snapshot();
+    assert_eq!(answer.unwrap_err(), msg::dial_timed_out());
+    assert_eq!(before.dialed, after.dialed);
+    assert_eq!(before.dial_failed, after.dial_failed);
+    assert_eq!(before.reads_retried, after.reads_retried);
+    f.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ordinary_expiry_stops_its_stream_and_preserves_a_concurrent_request() {
     observe_ordinary_expiry(Duration::from_secs(1)).await;
 }
