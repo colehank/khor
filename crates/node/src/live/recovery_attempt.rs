@@ -2466,7 +2466,7 @@ mod tests {
         assert!(held.replay(&changed, &next).is_err());
         assert!(
             matches!(
-                held.reserve(args, next, None).unwrap(),
+                held.reserve(args, next.clone(), None).unwrap(),
                 Reservation::UnknownOwner
             ),
             "a read-only offer cannot stand in for the Journal-held absence proof"
