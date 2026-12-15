@@ -121,6 +121,53 @@ type Item = (
 /** Canonical pages own all body content. Live paint holds only current
  * optimistic inputs and bounded control notices; unresolved permissions remain actionable. */
 type Painting = { past: HistoryItem[]; live: Item[]; projection?: ReturnType<typeof projectHistory> };
+/** Source ranges are needed by mounted rows only. A new immutable item array
+ * owns a fresh cache, so prepend, trim and same-key message extensions cannot
+ * retain bounds from a previous window. Group owners stay live at the caller. */
+function historyRowFacts(items: readonly Item[]) {
+  const bounds = new Map<number, {start: number | undefined; end: number | undefined}>();
+  return (row: {i: number; reference?: HistoryRecordRef}, indices: readonly number[]) => {
+    let start: number | undefined, end: number | undefined;
+    const include = (from: number | undefined, to: number | undefined) => {
+      if (from !== undefined) start = start === undefined ? from : Math.min(start, from);
+      if (to !== undefined) end = end === undefined ? to : Math.max(end, to);
+    };
+    if (row.reference) include(row.reference.start, row.reference.end);
+    else for (const index of indices) {
+      let range = bounds.get(index);
+      if (!range) {
+        let first: number | undefined, last: number | undefined;
+        const item = items[index];
+        for (const part of item?.historyRecords ?? []) {
+          const record = part.record;
+          if (!record) continue;
+          first = first === undefined ? record.start : Math.min(first, record.start);
+          last = last === undefined ? record.end : Math.max(last, record.end);
+        }
+        if (item?.message) {
+          first = first === undefined ? item.message.from : Math.min(first, item.message.from);
+          last = last === undefined ? item.message.range.block_end : Math.max(last, item.message.range.block_end);
+        }
+        range = {start: first, end: last};
+        bounds.set(index, range);
+      }
+      include(range.start, range.end);
+    }
+    return {'data-history-row': '',
+      'data-history-entry': row.reference ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i]?.historyEntries?.[0],
+      'data-history-start': start, 'data-history-end': end};
+  };
+}
+
+function historyLayoutSettling(instance: ReturnType<typeof useVirtualRows>['virtualizer']) {
+  // getVirtualItems refreshes measurements, then applies the held native
+  // offset to mounted rows. Compare that first measured row with its original
+  // indexed bounds without materializing a snapshot of the whole window.
+  const drawn = instance.getVirtualItems().find(row => instance.itemSizeCache.has(row.key));
+  const base = drawn && instance.measurementsCache[drawn.index];
+  return !!base && base.key === drawn.key && base.start - drawn.start > 1;
+}
+
 const BLANK: Painting = { past: [], live: [] };
 function boundedLive(items: Item[]): Item[] {
   let transient = 0;
@@ -1478,10 +1525,7 @@ export function ChatView({
   const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
       const instance=virtualRows.virtualizer, pane=scroller.current;
-      const snapshot=instance.takeSnapshot();
-      const drawn=instance.getVirtualItems().find(row=>snapshot.some(base=>base.key===row.key));
-      const base=drawn&&snapshot.find(row=>row.key===drawn.key);
-      const settling=!!base&&base.start-drawn.start>1;
+      const settling=historyLayoutSettling(instance);
       const position = {top: (instance.scrollOffset ?? pane?.scrollTop ?? 0), bottom: instance.getDistanceFromEnd(),settling};
       const last = timeline.at(-1);
       // One paragraph can retain its display key and height while a page
@@ -1843,16 +1887,7 @@ export function ChatView({
   }, [items, activity, activityRowKeys, completed, attachments, recordSlots, historyEpoch, paint.past.length]);
   const readingRows = useMemo(() => timeline.map(row => row.reference
     ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
-  const rowFacts=useMemo(()=>timeline.map(row=>{
-    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i];
-    const records=row.reference?[row.reference]:indices.flatMap(index=>{
-      const item=items[index];return [...(item?.historyRecords?.flatMap(part=>part.record?[part.record]:[])??[]),
-        ...(item?.message?[{start:item.message.from,end:item.message.range.block_end}]:[])];
-    });
-    return {'data-history-row':'','data-history-entry':row.reference?`${row.reference.start}:${row.reference.item??0}`:items[row.i]?.historyEntries?.[0],
-      'data-history-start':records.length?Math.min(...records.map(record=>record.start)):undefined,
-      'data-history-end':records.length?Math.max(...records.map(record=>record.end)):undefined};
-  }),[timeline,completed,activity,attachments,items]);
+  const rowFacts=useMemo(()=>historyRowFacts(items),[items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
     ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? attachments.owner.get(searchItem) ?? searchItem)) : -1;
@@ -2221,7 +2256,8 @@ export function ChatView({
         {/* The fixed newer boundary joins the reading list without the
             column's sibling gap; its own reserved height is the full gutter. */}
         <div data-history-body className="min-w-0">
-        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
+        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={row=>rowFacts(row,
+          completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i])} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
           if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
             onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
