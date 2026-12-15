@@ -1,7 +1,7 @@
 // Exercises the exact helper used by the production HTML plugin; no Vite build.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {startupPreloads} from './chunk-preload.mjs';
+import {startupPreloads} from "./chunk-preload.mjs";
 const chunk = (fileName, {entry = false, imports = [], dynamic = [], modules = ['/src/view.tsx']} = {}) =>
   ({type: 'chunk', fileName, isEntry: entry, imports, dynamicImports: dynamic, moduleIds: modules});
 const asset = fileName => ({type: 'asset', fileName});

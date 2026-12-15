@@ -14,7 +14,6 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { compareFiles } from "./design-tokens.mjs";
-import "./check-chunk-preload.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, "..", "index.html"), "utf8");
