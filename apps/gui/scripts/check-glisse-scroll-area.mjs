@@ -17,6 +17,9 @@ for (const [engine, driver] of [['chromium', chromium], ['webkit', webkit]]) {
       try {
         const page = await context.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.message));
+        await page.route('**/lab/runtime*', route => route.fulfill({
+          json:{mode:'frontend',scene:'workspaces',tree:'browser-check',revision:'one'}
+        }));
         await page.goto(origin + '/app/?scene=workspaces&machines=60&theme=' + theme);
         await page.locator('[data-ws-row]:visible').first().waitFor();
         assert(await page.evaluate(() => '__KHOR_LAB__' in window));
