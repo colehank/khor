@@ -14,20 +14,32 @@ assert(out&&isAbsolute(out),'provide an absolute private NAV_PENDING_OUT');await
 const engines=(process.env.NAV_PENDING_ENGINES??'chromium,webkit').split(','),widths=(process.env.NAV_PENDING_WIDTHS??'1100,430').split(',').map(Number);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine))&&widths.every(width=>[1100,430].includes(width)));
 const app=await readFile(join(gui,'src/App.tsx'),'utf8'),ast=ts.createSourceFile('App.tsx',app,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-let goLanding,wideOnGo;
+const bindings=new Map();let wideOnGo,narrowOnGo;
 function visit(node){
- if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='goLanding')goLanding=node.initializer.getText(ast);
- if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(ast)==='LandingStrip')wideOnGo=node.attributes.properties.find(prop=>ts.isJsxAttribute(prop)&&prop.name.getText(ast)==='onGo')?.initializer?.expression?.getText(ast);
+ if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.initializer)bindings.set(node.name.text,node.initializer);
+ if(ts.isJsxSelfClosingElement(node)){
+  const expression=node.attributes.properties.find(prop=>ts.isJsxAttribute(prop)&&prop.name.getText(ast)==='onGo')?.initializer?.expression;
+  if(node.tagName.getText(ast)==='LandingStrip')wideOnGo=expression;
+  if(node.tagName.getText(ast)==='FloatNav')narrowOnGo=expression;
+ }
  ts.forEachChild(node,visit);
 }
-visit(ast);assert(goLanding&&wideOnGo,'use the actual App route and wide-repeat callbacks');
-const callback=ts.transpileModule('const goLanding='+goLanding+';const wideOnGo='+wideOnGo+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+visit(ast);const goLanding=bindings.get('goLanding');assert(goLanding&&wideOnGo&&narrowOnGo,'use the actual App route and both navigation callbacks');
+const stableBindings=new Map();
+for(const expression of [wideOnGo,narrowOnGo])if(ts.isIdentifier(expression)&&expression.text!=='goLanding'){
+ const initializer=bindings.get(expression.text);
+ assert(initializer&&ts.isCallExpression(initializer)&&initializer.expression.getText(ast)==='useCommittedCallback','a referenced navigation event must include its actual committed hook binding');
+ stableBindings.set(expression.text,initializer);
+}
+const declarations=['const goLanding='+goLanding.getText(ast)+';',...[...stableBindings].map(([name,initializer])=>'const '+name+'='+initializer.getText(ast)+';'),'const wideOnGo='+wideOnGo.getText(ast)+';','const narrowOnGo='+narrowOnGo.getText(ast)+';'];
+const callback=ts.transpileModule(declarations.join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 const fixture=await mkdtemp(join(gui,'.navigation-pending-check-'));
 await writeFile(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 await writeFile(join(fixture,'probe.tsx'),`
 import React,{Suspense,startTransition,useState,useRef} from 'react';import {createRoot} from 'react-dom/client';
 import {LandingStrip} from '/src/components/LandingStrip';import {FloatNav} from '/src/components/FloatNav';
 import {NavigationFeedback} from '/src/lib/navigation-feedback';import {ShellNavigation} from '/src/lib/shell-navigation';
+import {useCommittedCallback} from '/src/hooks/use-committed-callback';
 import {readPerformance} from '/src/lib/read-performance';import {TooltipProvider} from '/src/components/ui/tooltip';
 import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 let resolved=false,release;const destination=new Promise(resolve=>release=resolve),control={guard:null,proceed:null,obsolete:null,waiting:null};
@@ -42,11 +54,11 @@ const seats=['sessions','devices','workspaces'].map(key=>({key,name:key,glyph:<s
 function Shell(){
  const narrow=innerWidth<600,[landing,setLanding]=useState('sessions'),[morePage,setMorePage]=useState(null),[screen,setScreen]=useState('detail'),[folded,setFolded]=useState(false),[forgot,setForgot]=useState(0);
  const [,setSwitchingTabs]=useState(false),[navigationFeedback]=useState(()=>new NavigationFeedback()),[navigation]=useState(()=>new ShellNavigation(()=>control.guard));
- const requestNavigation=run=>navigation.request(run),forgetScroll=()=>setForgot(value=>value+1),openRow='isolated-row',seatScreen=useRef({sessions:'detail',devices:'list',workspaces:'list'});
+ const requestNavigation=run=>navigation.request(run),forgetScroll=(_key:string)=>setForgot(value=>value+1),openRow='isolated-row',seatScreen=useRef({sessions:'detail',devices:'list',workspaces:'list'});
  const listPane={expand:()=>setFolded(false),toggle:()=>setFolded(value=>!value)};
  ${callback}
  return <main data-shell-state data-actual={landing} data-screen={screen} data-folded={folded} data-forgot={forgot} style={{height:500,padding:16}}>
- {narrow?<FloatNav seats={seats} more={[]} active={morePage===null?landing:null} feedback={navigationFeedback} moreOn={false} onGo={goLanding} onMore={()=>{}} onMe={()=>{}}/>:
+ {narrow?<FloatNav seats={seats} more={[]} active={morePage===null?landing:null} feedback={navigationFeedback} moreOn={false} onGo={narrowOnGo} onMore={()=>{}} onMe={()=>{}}/>:
  <LandingStrip seats={seats} more={[]} active={morePage===null?landing:null} feedback={navigationFeedback} moreOn={false} collapsed={folded} onGo={wideOnGo} onMore={()=>{}} onMe={()=>{}}/>}
  <HeldContent route={landing}/></main>;
 }
