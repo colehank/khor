@@ -39,9 +39,10 @@ const sanitized=missingReadingMetrics({metrics:{baselineFrameMs:16,gapsOver3T:0,
 assert.equal(sanitized.baselineFrameMs,16);assert(!('readingInputs'in sanitized.rounds[0]));assert(!JSON.stringify(sanitized).includes('private'));
 // A real window may first be speculative. Holding it is insufficient: the
 // driver must continue its input until production declares foreground busy.
-let wheels=0;
+let wheels=0,lastSample;
 const demand=await waitForMissingDemand({locator:()=>({first:()=>({evaluate:async()=>({busy:wheels>=2,olderWaiting:wheels>=2,scrollTop:100,loadedRows:12})})}),
- mouse:{wheel:async(_x,y)=>{assert(y<0);wheels++;}}},{held:true},480);
+ mouse:{wheel:async(_x,y)=>{assert(y<0);wheels++;}}},{held:true},480,facts=>{lastSample=facts;});
+assert.deepEqual(lastSample,demand);
 assert.equal(wheels,2);assert.equal(demand.busy,true);assert.equal(demand.neededInputs,2);
 await assert.rejects(waitForMissingDemand({locator:()=>({first:()=>({})})},{held:false},480),/ended before/);
 console.log('PASS missing plan isolation/budget/inline shape, new actual cursor per round, fixed failure locations and numeric metrics');

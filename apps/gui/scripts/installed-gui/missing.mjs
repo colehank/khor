@@ -54,13 +54,15 @@ export function missingReadingMetrics(value){
   facts:(value.rounds??[]).map(row=>({...pick(row,['iteration']),...pick(row.facts,['anchorPresent','anchorDelta','fixedDimensions','selectionPreserved','selectionCurrentEmpty','bodyClears','manualRetries','misplacedReadControls','loadedRows'])})),
  };
 }
-export async function waitForMissingDemand(page,gate,step){
+export async function waitForMissingDemand(page,gate,step,observe){
  const view=page.locator('[data-chat-scroll]:visible').first();
  for(let inputs=0;inputs<=30;inputs++){
   assert(gate.held,'the paused window ended before foreground demand');
   const facts=await view.evaluate(node=>({busy:node.querySelector('[data-chat-column]')?.getAttribute('aria-busy')==='true',
    olderWaiting:!!node.querySelector('[data-history-edge-loading="older"]'),scrollTop:node.scrollTop,
+   scrollHeight:node.scrollHeight,clientHeight:node.clientHeight,
    loadedRows:node.querySelectorAll('[data-history-row][data-history-entry]').length}));
+  observe?.({...facts,neededInputs:inputs});
   if(facts.busy)return{...facts,neededInputs:inputs};
   assert(inputs<30,'the actual missing page was never demanded by the foreground reader');
   // A paused ahead-of-demand prefetch alone must not be mistaken for a
@@ -136,7 +138,10 @@ export async function checkInstalledMissing(page,{manifest,out,build,native}){
       const step=await view.evaluate(node=>Math.max(480,node.clientHeight*2));
       for(let attempt=0;attempt<120&&!gate.held;attempt++){await page.mouse.wheel(0,-step);await delay(100);}
       await gate.waitForHeld();await stage(6);
-      row.demands.push({iteration:row.iteration,...await waitForMissingDemand(page,gate,step)});
+      // Keep the last real viewport sample even on a rejected demand.
+      const demand={iteration:row.iteration};
+      row.demands.push(demand);
+      await waitForMissingDemand(page,gate,step,facts=>Object.assign(demand,facts));
       await frame(page);await selectVisibleReadingWord(page);await context.checkpoint();
       await stage(7);await gate.releaseFault();
       if(kind==='weak-network')await gate.waitForRecovery();
