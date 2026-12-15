@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 mod admission;
 pub(crate) mod binding;
 mod discovery;
+mod dsh_auth;
 #[cfg(any(windows, target_os = "macos"))]
 mod dsh_desktop;
 pub(crate) mod exclusive;
@@ -417,6 +418,7 @@ impl Node {
         let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
+        let dsh_missing = std::cell::OnceCell::new();
         let mut workspace_keys = std::collections::HashMap::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
             std::collections::HashMap::new();
@@ -545,7 +547,8 @@ impl Node {
                     || failure
                         .as_ref()
                         .is_some_and(|f| f.reason == discovery::LOGIN)
-                    || exclusive_provider == Some("dsh") && exclusive::dsh_missing_auth(self.root())
+                    || (exclusive_provider == Some("dsh")
+                        && *dsh_missing.get_or_init(|| dsh_auth::missing(self.root())))
                 {
                     intent = None;
                     reason = Some("auth_required".into());
