@@ -1844,15 +1844,31 @@ export function ChatView({
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const readingEntry = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
+  // Only a checkpoint inside foldable work changes the row grouping. Ordinary
+  // wheel movement must not replace the timeline and remeasure its whole tail.
+  const foldable = useMemo(() => {
+    const entries = new Set<string>();
+    const turns: { indices: number[]; elapsed?: number }[] = [];
+    const work = paint.projection && completedHistoryWork(paint.projection.steps);
+    if (!work?.length) return {entries, turns};
+    const positions = new Map(items.map((item, index) => [item.historyKey, index]));
+    for (const turn of work) {
+      const indices = turn.keys.map(key => positions.get(key) ?? -1);
+      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
+      turns.push({indices, elapsed: turn.elapsed});
+      for (const index of indices) {
+        for (const entry of items[index].historyEntries ?? []) entries.add(entry);
+      }
+    }
+    return {entries, turns};
+  }, [paint.projection, items, recordSlots]);
+  const checkpoint = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
+  const readingEntry = checkpoint && foldable.entries.has(checkpoint) ? checkpoint : undefined;
   const completed = useMemo(() => {
     const groups = new Map<number, { indices: number[]; elapsed?: number }>();
     const owner = new Map<number, number>();
-    if (!paint.projection) return {groups, owner};
-    const positions = new Map(items.map((item, index) => [item.historyKey, index]));
-    for (const work of completedHistoryWork(paint.projection.steps)) {
-      const indices = work.keys.map(key => positions.get(key) ?? -1);
-      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
+    for (const work of foldable.turns) {
+      const {indices} = work;
       const first = indices[0];
       const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
       const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
@@ -1866,11 +1882,11 @@ export function ChatView({
       // tools. Moving them into an archive on completion loses local state and
       // the scroll anchor even if the new archive defaults to expanded.
       if (!openedWork.has(key) && !includesEntry(matchedEntry) && (retainedTools || includesEntry(readingEntry))) continue;
-      groups.set(first, {indices, elapsed: work.elapsed});
+      groups.set(first, work);
       for (const index of indices) owner.set(index, first);
     }
     return {groups, owner};
-  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
+  }, [foldable, items, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
   const timeline = useMemo(() => {
     const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
     for (const [i, records] of recordSlots.entries()) {

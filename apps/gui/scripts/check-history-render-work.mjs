@@ -88,3 +88,43 @@ measurementReads=0;settling(model(1664,80));
 assert(measurementReads<=8,'prefetch settling only reads mounted measurement bounds; actual='+measurementReads);
 if(settlingSource)assert(source.includes('const settling=historyLayoutSettling(instance);'),'real prefetch location uses the bounded check');
 console.log(JSON.stringify({settlingChecks:24,measurementReads,legacySnapshotRows:1664}));
+
+// Moving the reading checkpoint on ordinary text cannot invalidate the
+// virtualizer's item list. A checkpoint inside a foldable group still protects it.
+{
+ const begin=source.indexOf('\n',source.indexOf('  const [openedWork,'));
+ const end=source.indexOf('  const rowFacts=',begin);
+ const program=stripTypeScriptTypes(source.slice(begin,end),{mode:'strip'});
+ const items=Array.from({length:1664},(_,i)=>({who:'agent',historyKey:'k'+i,historyEntries:['entry'+i]}));
+ const make=Function('useMemo','completedHistoryWork','items',`
+   const activity={owner:new Map()},attachments={owner:new Map()},activityRowKeys=new Map();
+   const historyEpoch=0,sourceBinding="binding",id="demo",away=true,readingKey=()=>id;
+   const readingPlaces=new Map(),open=new Set(),openedActivities=new Map(),openedWork=new Map();
+   const recordSlots=Array.from({length:items.length+1},()=>[]);
+   const paint={projection:{steps:[]},past:items};
+   return (entry,matchedEntry)=>{
+     readingPlaces.set(id,{entry});
+     ${program}
+     return {timeline,completed};
+   };`);
+ const slots=[];
+ let step=0,scans=0;
+ const memo=(factory,deps)=>{
+   const i=step++;
+   if(!slots[i]||deps.some((value,j)=>!Object.is(value,slots[i].deps[j])))slots[i]={deps,value:factory()};
+   return slots[i].value;
+ };
+ const view=make(memo,()=>{scans++;return [{keys:['k3','k4'],elapsed:20}]},items);
+ const move=(i,match)=>{step=0;return view('entry'+i,match)};
+ const initial=move(99);
+ assert.equal(initial.completed.owner.get(4),3);
+ let changed=0;
+ for(let i=100;i<130;i++)if(move(i).timeline!==initial.timeline)changed++;
+ assert.equal(changed,0,'moving over ordinary messages must preserve the virtual timeline');
+ assert.equal(move(4).completed.owner.has(4),false);
+ assert.equal(move(4,'entry3').completed.owner.get(4),3);
+ assert.equal(move(3).completed.owner.has(4),false);
+ assert.equal(move(5).completed.owner.get(4),3);
+ assert.equal(scans,1);
+ console.log('PASS 30 ordinary scroll checkpoints retained the item list, group and match overrides preserved');
+}
