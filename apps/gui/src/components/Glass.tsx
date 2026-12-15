@@ -1,4 +1,4 @@
-import { forwardRef, type ComponentProps, type ReactElement } from "react";
+import { forwardRef, useMemo, type ComponentProps, type ReactElement } from "react";
 import { Glass, Button as GlisseButton } from "glisse";
 import {Button, type ButtonProps} from '@/components/ui/button';
 
@@ -20,8 +20,11 @@ export const GlassCircle = forwardRef<HTMLButtonElement, GlassButtonProps & Size
   { className, type = "button", size, tip, tipSide, children, ...props }, ref,
 ) {
   const coarse = useCoarse();
+  // Glisse measures both widths to animate a changed icon. Keep its wrapper
+  // stable when only a callback or other owner state has changed.
+  const icon = useMemo(() => <span data-control-icon>{children}</span>, [children]);
   return tipped(<GlisseButton ref={ref} type={type} data-slot="button" data-glass-circle data-khor-glisse=""
-    data-size-context={size} size={coarse ? "lg" : "md"} icon={<span data-control-icon>{children}</span>}
+    data-size-context={size} size={coarse ? "lg" : "md"} icon={icon}
     className={cn("khor-glisse-control flex-none", className)} {...props} />,
     tip, props["aria-label"], tipSide);
 });

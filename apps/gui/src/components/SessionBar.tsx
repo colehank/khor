@@ -679,13 +679,14 @@ export type TabSheetRowsProps = {
 /** The same rows in the terminal tab sheet and the session's content
  * overview. Both own navigation; the row owns face, name and close geometry. */
 export function TabSheetRows({faces,active,onFocus,onClose,onNew,newLabel,canClose,actions,rowData}: TabSheetRowsProps) {
+  const newTabIcon = useMemo(() => <IconPlus/>, []);
   return (
         <div className="flex min-w-0 flex-col">
           {onNew && (
             <GlassButton
               data-khor-glisse="sheet-create"
               size="lg"
-              icon={<IconPlus/>}
+              icon={newTabIcon}
               data-tab-sheet-new
               onClick={onNew}
               className="self-start"
