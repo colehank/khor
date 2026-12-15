@@ -106,35 +106,49 @@ pub(crate) fn terminate(pid: u32, descendants: bool) -> Result<(), String> {
         match open(pid, PROCESS_TERMINATE | SYNCHRONIZATION_SYNCHRONIZE) {
             Ok(handle) => handles.push(handle),
             Err(error) if error.raw_os_error() == Some(87) => {} // already exited
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(format!("OpenProcess for shutdown: {error}")),
         }
     }
     terminate_handles(handles)
 }
 
 fn terminate_handles(handles: Vec<OwnedHandle>) -> Result<(), String> {
+    let deadline = exit_deadline();
     for handle in &handles {
-        if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+        if !running(handle)? {
             continue;
         }
-        if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0
-            && unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_TIMEOUT
-        {
-            return Err(std::io::Error::last_os_error().to_string());
+        if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
+            // A host may exit on its own after the liveness check. Windows
+            // can deny a second termination before the handle is signalled.
+            // Capture the error before calling another Win32 API. Only the
+            // same pinned process can confirm its exit, within the tree's
+            // shared deadline. Never reopen the PID or repeat termination.
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_ACCESS_DENIED as i32)
+                || !exited_by(handle, deadline)?
+            {
+                return Err(format!("TerminateProcess: {error}"));
+            }
         }
     }
-    wait_handles(&handles)
+    wait_handles_until(&handles, deadline)
+}
+
+fn exit_deadline() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(5)
 }
 
 fn wait_handles<'a>(handles: impl IntoIterator<Item = &'a OwnedHandle>) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    wait_handles_until(handles, exit_deadline())
+}
+
+fn wait_handles_until<'a>(
+    handles: impl IntoIterator<Item = &'a OwnedHandle>,
+    deadline: std::time::Instant,
+) -> Result<(), String> {
     for handle in handles {
-        let remaining = deadline
-            .saturating_duration_since(std::time::Instant::now())
-            .as_millis() as u32;
-        if unsafe { WaitForSingleObject(handle.as_raw_handle(), remaining) }
-            != windows_sys::Win32::Foundation::WAIT_OBJECT_0
-        {
+        if !exited_by(handle, deadline)? {
             return Err(std::io::Error::from_raw_os_error(
                 windows_sys::Win32::Foundation::ERROR_TIMEOUT as i32,
             )
@@ -144,11 +158,25 @@ fn wait_handles<'a>(handles: impl IntoIterator<Item = &'a OwnedHandle>) -> Resul
     Ok(())
 }
 
+fn exited_by(handle: &OwnedHandle, deadline: std::time::Instant) -> Result<bool, String> {
+    let remaining = deadline
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis() as u32;
+    exited_within(handle, remaining)
+}
+
 fn running(handle: &OwnedHandle) -> Result<bool, String> {
-    match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
-        windows_sys::Win32::Foundation::WAIT_OBJECT_0 => Ok(false),
-        WAIT_TIMEOUT => Ok(true),
-        _ => Err(std::io::Error::last_os_error().to_string()),
+    Ok(!exited_within(handle, 0)?)
+}
+
+fn exited_within(handle: &OwnedHandle, millis: u32) -> Result<bool, String> {
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), millis) } {
+        windows_sys::Win32::Foundation::WAIT_OBJECT_0 => Ok(true),
+        WAIT_TIMEOUT => Ok(false),
+        _ => Err(format!(
+            "WaitForSingleObject: {}",
+            std::io::Error::last_os_error()
+        )),
     }
 }
 
