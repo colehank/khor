@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import assert from 'node:assert/strict';
-import './check-navigation-seats.mjs';
+
 const load=(path,name)=>new Function(stripTypeScriptTypes(readFileSync(path,'utf8'),{mode:'strip'}).replace(/^export /gm,'')+'\nreturn '+name+';')();
 const Feedback=load('src/lib/navigation-feedback.ts','NavigationFeedback'),Shell=load('src/lib/shell-navigation.ts','ShellNavigation');
 const feedback=new Feedback();let guard,approved;const navigation=new Shell(()=>guard??null);
