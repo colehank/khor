@@ -351,7 +351,7 @@ impl Node {
         running: &std::collections::HashSet<String>,
     ) -> Result<RecoveryExecution, String> {
         let external = self.external_import_executions(agent)?.remove(native);
-        self.import_execution_with_external(agent, native, running, external)
+        self.import_execution_with_external(agent, native, running, external, false)
     }
     fn import_execution_with_external(
         &self,
@@ -359,6 +359,7 @@ impl Node {
         native: &str,
         running: &std::collections::HashSet<String>,
         external: Option<RecoveryExecution>,
+        verified_native: bool,
     ) -> Result<RecoveryExecution, String> {
         if running.contains(native) || external == Some(RecoveryExecution::Live) {
             return Ok(RecoveryExecution::Live);
@@ -368,7 +369,9 @@ impl Node {
             return Ok(RecoveryExecution::Ended);
         }
         if external == Some(RecoveryExecution::Ended)
-            && self.live.external_recovery_unblocked(&identity)?
+            && self
+                .live
+                .external_recovery_unblocked(&identity, verified_native)?
         {
             return Ok(RecoveryExecution::Ended);
         }
@@ -396,7 +399,7 @@ impl Node {
         expected_cwd: &Path,
     ) -> Result<bool, String> {
         let identity = self.import_identity(agent, native);
-        Ok(self.live.external_recovery_unblocked(&identity)?
+        Ok(self.live.external_recovery_unblocked(&identity, false)?
             && external_recovery_ended(
                 self.root(),
                 &identity,
@@ -523,6 +526,7 @@ impl Node {
                     exclusive_provider
                         .map(|provider| exclusive::execution(self.root(), provider, &row))
                         .or_else(|| external.get(&row.id).copied()),
+                    exclusive_provider.is_some(),
                 )?;
                 let (mut intent, mut reason) = intent(&caps, &row, execution, fresh);
                 let existing_id = provider

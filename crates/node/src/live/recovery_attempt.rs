@@ -1270,6 +1270,23 @@ impl<'a> Held<'a> {
         if Some(token.epoch) != high_water.checked_add(1) {
             return Err("recovery epoch is not the next offer".into());
         }
+        // Even after the Journal fence records foreground absence, a
+        // pre-publication import is retryable only as the exact same action.
+        if self
+            .document
+            .as_ref()
+            .and_then(|doc| doc.latest.as_ref())
+            .is_some_and(|last| {
+                last.phase == Phase::Starting
+                    && last.arguments.expected_run.is_none()
+                    && imported_native_id(&last.arguments.native) == last.arguments.id
+                    && (last.token.epoch != high_water
+                        || last.token.nonce != token.nonce
+                        || last.arguments != *arguments)
+            })
+        {
+            return Err("interrupted import requires its original action and launch".into());
+        }
         Ok(None)
     }
 
@@ -1957,6 +1974,97 @@ pub(super) fn refused_import(
         }))
 }
 
+fn imported_native_id(native: &Identity) -> SessionId {
+    crate::session_content::Observation::id(
+        native.home,
+        khor_core::ObservationNamespace::Native,
+        &native.agent,
+        &native.native_id,
+    )
+}
+
+/// Only an exact, already registered native owner can be probed. Unknown
+/// process state, a surviving process group, a partially published base and
+/// a cleanup barrier all stay fenced. Absence never proves the vendor lock is
+/// free. The native writer and Journal are checked separately on every action.
+fn interrupted_owner(
+    document: &Document,
+    native: &Identity,
+    published: bool,
+    absent: impl Fn(&ProcessStamp) -> bool,
+) -> bool {
+    let Some(last) = &document.latest else {
+        return false;
+    };
+    if document.cleanup_barrier.is_some()
+        || last.arguments.operation != Operation::RecoverNative
+        || last.arguments.native != *native
+        || last.arguments.id != imported_native_id(native)
+        || if published {
+            last.phase != Phase::RunPublished
+        } else {
+            last.phase != Phase::Starting
+                || last.arguments.expected_run.is_some()
+                || last.token.epoch != document.high_water
+        }
+    {
+        return false;
+    }
+    let Some(host) = last.host.as_ref() else {
+        return false;
+    };
+    let (Provider::Owned { process } | Provider::ForegroundAbsent { process }) = &last.provider
+    else {
+        return false;
+    };
+    absent(host) && absent(process)
+}
+
+/// Gate only the next preflight. The apply request, source registration,
+/// workspace and exact next-epoch arguments are independently rechecked.
+pub(super) fn interrupted_import(
+    directory: &Path,
+    id: &SessionId,
+    native: &Identity,
+    nonce: &str,
+    absent: fn(&ProcessStamp) -> bool,
+) -> Result<bool, String> {
+    let Some(doc) = read(directory)? else {
+        return Ok(false);
+    };
+    Ok(doc
+        .latest
+        .as_ref()
+        .is_some_and(|last| last.token.nonce == nonce && last.arguments.id == *id)
+        && !directory
+            .join("meta.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        && interrupted_owner(&doc, native, false, absent))
+}
+
+/// A positive result can only return the already committed acknowledgement.
+/// It never authorizes another launch or a Join. read() validates that the
+/// recorded Opened result names precisely this ID and run.
+pub(super) fn published_replay(
+    directory: &Path,
+    arguments: &Arguments,
+    token: &Token,
+    run: &str,
+) -> Result<bool, String> {
+    let Some(document) = read(directory)? else {
+        return Ok(false);
+    };
+    Ok(document.cleanup_barrier.is_none()
+        && document.high_water == token.epoch
+        && document.latest.as_ref().is_some_and(|last| {
+            last.phase == Phase::RunPublished
+                && last.run_id == run
+                && &last.arguments == arguments
+                && &last.token == token
+        }))
+}
+
 /// A read-only publication projection, not provider ownership or an endpoint
 /// authorization. The actual attach still authenticates GUI2 and its lease.
 pub(super) fn published_run(
@@ -2017,6 +2125,17 @@ pub(super) fn observed_alias_ended(
     id: &SessionId,
     native: &Identity,
 ) -> Result<Option<bool>, String> {
+    alias_ended(directory, id, native, None)
+}
+
+/// The caller must already have checked an audited native writer boundary.
+/// This only projects a possible explicit retry, never mutates ownership.
+pub(super) fn alias_ended(
+    directory: &Path,
+    id: &SessionId,
+    native: &Identity,
+    absent: Option<fn(&ProcessStamp) -> bool>,
+) -> Result<Option<bool>, String> {
     let document = read(directory)?;
     let binding = crate::session_content::journal::bound_identity(directory)?;
     let meta: Option<crate::live::Meta> = match fs::read(directory.join("meta.json")) {
@@ -2060,6 +2179,14 @@ pub(super) fn observed_alias_ended(
         if &execution.arguments.id != id {
             return Err("observed alias has another logical owner".into());
         }
+        if let Some(probe) = absent
+            && meta.is_none()
+            && document
+                .as_ref()
+                .is_some_and(|doc| interrupted_owner(doc, native, false, probe))
+        {
+            return Ok(Some(true));
+        }
         if meta.is_none() && execution.phase == Phase::Refused {
             return Ok(match execution.provider {
                 Provider::NotStarted => None,
@@ -2074,10 +2201,13 @@ pub(super) fn observed_alias_ended(
         && execution.is_some_and(|execution| {
             execution.arguments.id == *id
                 && execution.phase == Phase::RunPublished
-                && matches!(
-                    execution.provider,
-                    Provider::Exited { .. } | Provider::ForegroundAbsent { .. }
-                )
+                && (execution.provider.replacement_confirmed()
+                    || (binding.as_ref() == Some(native)
+                        && absent.is_some_and(|probe| {
+                            document
+                                .as_ref()
+                                .is_some_and(|doc| interrupted_owner(doc, native, true, probe))
+                        })))
                 && meta.as_ref().is_some_and(|meta| {
                     meta.id == id.0
                         && meta.kind == khor_core::kind::GUI
@@ -2288,6 +2418,106 @@ mod tests {
         assert!(!refused_import(&root.0, &id, &different, &nonce).unwrap());
         start(held.reserve(args, token(2, 'a'), None).unwrap());
         assert!(!check());
+    }
+
+    #[test]
+    fn session_import_crash_requires_exact_action_and_both_absent_foregrounds() {
+        let root = Scratch::new();
+        let native = Identity {
+            home: DeviceId([7; 32]),
+            agent: "codex".into(),
+            native_id: "original".into(),
+        };
+        let id = imported_native_id(&native);
+        let args = Arguments::native_at(id.clone(), native.clone(), None, b"original").unwrap();
+        let mut gate = RowGate::acquire(&root.0).unwrap();
+        let mut held = Held::load(&mut gate).unwrap();
+        let key = start(held.reserve(args.clone(), token(1, 'a'), None).unwrap());
+        let nonce = "a".repeat(32);
+        let retry = |absent| interrupted_import(&root.0, &id, &native, &nonce, absent).unwrap();
+        assert!(!retry(|_| true), "no host has claimed this reservation");
+        held.claim_host(&key, stamp(10, 1)).unwrap();
+        held.starting_provider(&key).unwrap();
+        assert!(!retry(|_| true), "the provider birth is unknown");
+        held.owned_provider(&key, stamp(20, 10)).unwrap();
+        let before = fs::read(root.0.join(NAME)).unwrap();
+        assert!(!retry(|record| record.pid == 10), "provider may survive");
+        assert!(!retry(|record| record.pid == 20), "host may survive");
+        assert!(!retry(|_| false));
+        assert!(retry(|_| true));
+        assert!(!interrupted_import(&root.0, &id, &native, &"b".repeat(32), |_| true).unwrap());
+        assert!(!offer_action_allowed(&root.0).unwrap());
+        assert_eq!(
+            observed_alias_ended(&root.0, &id, &native).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            alias_ended(&root.0, &id, &native, Some(|_| true)).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            alias_ended(&root.0, &id, &native, Some(|_| false)).unwrap(),
+            Some(false)
+        );
+        let next = token(2, 'a');
+        assert!(held.replay(&args, &next).unwrap().is_none());
+        assert!(held.replay(&args, &token(2, 'b')).is_err());
+        let changed = Arguments::native_at(id.clone(), native.clone(), None, b"changed").unwrap();
+        assert!(held.replay(&changed, &next).is_err());
+        assert!(
+            matches!(
+                held.reserve(args, next, None).unwrap(),
+                Reservation::UnknownOwner
+            ),
+            "a read-only offer cannot stand in for the Journal-held absence proof"
+        );
+        assert_eq!(fs::read(root.0.join(NAME)).unwrap(), before);
+        let mut doc = read(&root.0).unwrap().unwrap();
+        let check = |doc: &Document| interrupted_owner(doc, &native, true, |_| true);
+        assert!(!check(&doc));
+        for phase in [
+            Phase::PublishingBase,
+            Phase::BasePublished,
+            Phase::PublishingRun,
+        ] {
+            doc.latest.as_mut().unwrap().phase = phase;
+            assert!(!interrupted_owner(&doc, &native, false, |_| true));
+            assert!(!check(&doc));
+        }
+        let last = doc.latest.as_mut().unwrap();
+        last.phase = Phase::RunPublished;
+        last.result = Some(Recorded::Opened {
+            id: id.clone(),
+            run_id: last.run_id.clone(),
+        });
+        doc.validate().unwrap();
+        let last = doc.latest.as_ref().unwrap();
+        let published = Scratch::new();
+        let scratch = RowGate::acquire(&published.0).unwrap();
+        write(&scratch, &serde_json::to_vec(&doc).unwrap()).unwrap();
+        let replay = |args: &Arguments, token: &Token, run: &str| {
+            published_replay(&published.0, args, token, run).unwrap()
+        };
+        assert!(replay(&last.arguments, &last.token, &last.run_id));
+        assert!(!replay(&changed, &last.token, &last.run_id));
+        assert!(!replay(&last.arguments, &token(1, 'b'), &last.run_id));
+        assert!(!replay(&last.arguments, &next, &last.run_id));
+        assert!(!replay(&last.arguments, &last.token, "another-run"));
+        assert!(check(&doc));
+        assert!(!interrupted_owner(&doc, &native, true, |p| p.pid == 10));
+        let mut different_home = native.clone();
+        different_home.home = DeviceId([9; 32]);
+        assert!(!interrupted_owner(&doc, &different_home, true, |_| true));
+        doc.cleanup_barrier = Some(native.clone());
+        assert!(!check(&doc));
+        doc.cleanup_barrier = None;
+        doc.latest.as_mut().unwrap().arguments.id = crate::session_content::Observation::id(
+            native.home,
+            khor_core::ObservationNamespace::Acp,
+            &native.agent,
+            &native.native_id,
+        );
+        assert!(!check(&doc), "a generic ACP identity is never admitted");
     }
 
     #[test]
