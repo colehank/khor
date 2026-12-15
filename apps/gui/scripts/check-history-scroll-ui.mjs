@@ -247,7 +247,7 @@ try{
    if(!widths.includes(String(viewport.width)))continue;
    for(const scene of scenes){
    const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark',...(scene.startsWith('touch')?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'}:{})}),page=await context.newPage(),errors=[];
-   page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
+   page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack?.split('\n').slice(0,8)}));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
