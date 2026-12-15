@@ -6,30 +6,28 @@ import {managePi} from "@/lib/pi-accounts";
 import {KhorSessionSetup, type KhorModelSelection} from '@/views/KhorSessionSetup';
 // New session: the target, its current directory, and what to run. The same
 // sidebar configures it; only a successful creation opens a content tab.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
+import {useCommittedCallback} from '@/hooks/use-committed-callback';
+import {SessionCreationHeader,SessionDirectoryField,SessionMachineField,SessionNameField} from '@/views/NewSessionFields';
 import { agentAsk, agentFleet, fetchLs, makeDir, agents as fetchAgents, agentsKnown, agentsKnownTaken, fetchDevices, launchPresets, saveLaunchPreset, deleteLaunchPreset, openShell, openSession, khorAgent, registerKnownAgent, type AgentFleet, type AgentRow, type DeviceRow, type KnownAgent, type LaunchPreset } from '@/api';
-import { MachineField } from '@/components/MachineField';
 import {ListPane} from '@/components/ListPane';
 import {SideSeat} from '@/components/SideHead';
-import {GlassCircle} from '@/components/Glass';
-import {HeaderTitle} from '@/components/HeaderIdentity';
-import {SegmentedControl} from '@/components/ui/segmented-control';
 import type {PaneWidth} from '@/hooks/use-list-width';
-import { PathField, settledPath } from '@/components/PathField';
+import { settledPath } from '@/components/PathField';
 import { sessionKind } from '@/components/SessionFace';
 import { Button } from '@/components/ui/button';
 import { ChoiceField, type ChoiceOption } from '@/components/ui/choice-field';
 import { Input } from '@/components/ui/input';
 import { FormGrid, FormLabel } from '@/components/ui/form-grid';
 import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { IconBack, IconClose, IconSearch, IconSessions, IconGear, IconPencil, IconPlus } from '@/components/icons';
-import { gui } from '@/gen/catalog';
+import { IconClose, IconSearch, IconGear, IconPencil, IconPlus } from '@/components/icons';
+import { gui,speaking } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
 import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
 import { useHereHosts } from '@/lib/here';
 import { useSetting } from '@/settings';
-import { imeKey } from '@/lib/ime';
 import {inspectSessionDirectory,ensureSessionDirectory,type SessionDirectory} from '@/lib/session-directory';
+import {connectionWord} from '@/words';
 type LaunchOption = ChoiceOption & {
   launch: Launch;
 };
@@ -42,6 +40,7 @@ const readyAgents = (fleet: AgentFleet | null): {id: string; road: string | null
   (fleet?.agents ?? []).filter(agent => agent.program).map(agent => ({id: agent.id, road: agent.road,program:agent.program}));
 
 const kindIcon = (kind: string, agent: string | null) => sessionKind(kind, agent).glyph('size-kind-mark');
+const directoryIcon=<IconSearch/>;
 function returnedSession(value: unknown): string {
   const session = (value as {session?: unknown} | null)?.session;
   if (typeof session !== 'string' || !session) throw new Error(gui.new_session_create_missing);
@@ -113,7 +112,7 @@ export function NewSessionPage({
   const why = (e: unknown) => setError(String(e instanceof Error ? e.message : e));
   // Inventory may replace an untouched fallback, but not the form a person
   // is already editing. A machine change starts its own discovery below.
-  const keepLaunchIntent = () => {launchTouched.current=true;};
+  const keepLaunchIntent = useCallback(() => {launchTouched.current=true;},[]);
   useEffect(() => {
     let live = true;
     generation.current++;
@@ -377,8 +376,13 @@ export function NewSessionPage({
       if (here) agentAsk(id).catch(() => {});
     }).catch(why).finally(() => setAttaching(null));
   };
-  const directoryField=<PathField key={channel} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} icon={sidebar?<IconSearch/>:undefined}
-    menuLayout={sidebar?'overlay':'adaptive'} disabled={opening||!target} onValueChange={value=>{setPaths(was=>({...was,[machineId]:value}));remember(machineId,{dir:value});}} onSubmit={create}/>;
+  const submit=useCommittedCallback(create),cancelForm=useCommittedCallback(cancel),chooseMachine=useCommittedCallback(pickMachine);
+  const changeDirectory=useCommittedCallback((value:string)=>{setPaths(was=>({...was,[machineId]:value}));remember(machineId,{dir:value});});
+  const chooseForm=useCommittedCallback((form:'terminal'|'gui')=>{const next=preferredLaunch(form==='terminal',roster.current);pickLaunch(form==='gui'&&next.kind==='shell'?{kind:'khor'}:next);});
+  const sidebarMachines=useMemo(()=>devices.filter(device=>device.sponsor===null&&device.hosts),[devices]);
+  const pageMachines=useMemo(()=>devices.filter(device=>device.sponsor===null),[devices]);
+  const directoryField=<SessionDirectoryField key={channel} language={speaking()} data-new-session-dir aria-label={gui.new_session_dir} machine={channel} value={dir} icon={sidebar?directoryIcon:undefined}
+    menuLayout={sidebar?'overlay':'adaptive'} disabled={opening||!target} onValueChange={changeDirectory} onSubmit={submit}/>;
   const directoryNote=<>
     {directoryFacts?.state==='missing'&&<p data-new-session-directory-missing className="text-callout text-muted-foreground">{gui.new_session_directory_create}</p>}
     {directoryFacts?.state==='unavailable'&&<p data-new-session-directory-error role="status" className="text-callout text-muted-foreground">{String(directoryFacts.error instanceof Error?directoryFacts.error.message:directoryFacts.error)}</p>}
@@ -390,8 +394,7 @@ export function NewSessionPage({
       onPick={id=>{const choice=visibleChoices.find(choice=>choice.id===id);if(choice)pickLaunch(choice.launch);}} onSubmit={create}
       actions={terminal?[...(command.trim()?[{id:'save-command',label:gui.launch_add,icon:<IconPlus/>,run:add}]:[]),{id:'manage',label:gui.launch_manage,icon:<IconGear/>,run:()=>setManage(true)}]:[]}/>
   </div>;
-  const nameField=<Input id="new-session-name" data-new-session-name value={name} disabled={opening} placeholder={gui.new_session_name_hint}
-    onChange={event=>setName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!imeKey(event)){event.preventDefault();create();}}}/>;
+  const nameField=<SessionNameField value={name} disabled={opening} placeholder={gui.new_session_name_hint} onValueChange={setName} onSubmit={submit}/>;
   const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
     loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
   const context=<>
@@ -401,14 +404,9 @@ export function NewSessionPage({
     {devices.length>0&&(!target||!target.hosts||launchesLoaded&&!launchReady)&&<p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target?gui.new_session_machine_missing:!target.hosts?gui.new_session_host_required:gui.new_session_launch_missing}</p>}
     {error&&<p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
   </>;
-  const machineField=<div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null&&device.hosts)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>;
-  const header=<SideSeat><div data-new-session-header onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent} className="flex min-w-0 w-full items-center gap-in py-in">
-    <GlassCircle aria-label={gui.back} disabled={opening} onClick={cancel}><IconBack/></GlassCircle>
-    <div className="min-w-0 flex-1"><HeaderTitle title={gui.new_session}>{gui.new_session}</HeaderTitle></div>
-    <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'} mark={{'data-new-session-form-switch':true}}
-      options={[{key:'terminal',label:gui.view_terminal,icon:kindIcon('shell',null)},{key:'gui',label:gui.view_chat,icon:<IconSessions/>}]}
-      onChange={form=>{const next=preferredLaunch(form==='terminal',roster.current);pickLaunch(form==='gui'&&next.kind==='shell'?{kind:'khor'}:next);}}/>
-  </div></SideSeat>;
+  const machineField=<div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={sidebarMachines.map(connectionWord).join('\0')} devices={sidebarMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>;
+  const header=<SideSeat><SessionCreationHeader terminal={terminal} opening={opening} title={gui.new_session} backLabel={gui.back} kindLabel={gui.new_session_kind} terminalLabel={gui.view_terminal} chatLabel={gui.view_chat}
+    onCancel={cancelForm} onFormChange={chooseForm} onIntent={keepLaunchIntent}/></SideSeat>;
   return <>
   {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
     <div data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent} className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
@@ -421,7 +419,7 @@ export function NewSessionPage({
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
     <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room"><FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
-      <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><MachineField devices={devices.filter(device=>device.sponsor===null)} value={channel||machine} disabled={opening} onPick={pickMachine} onPendingChange={setPending}/></div>
+      <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>
       <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
       <FormLabel>{gui.launch_method}</FormLabel>{startup}
       <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
