@@ -34,7 +34,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   let failures = 0;
   let catchingUp = false;
   let wakePending = false;
-  let failed: {direction:HistoryDirection;before?:string|null;positioned:boolean;beforeCommit?:()=>boolean;context:boolean}|null=null;
+  let failed: {direction:HistoryDirection;before?:string|null;positioned:boolean;beforeCommit?:()=>boolean;context:boolean;error:unknown}|null=null;
   let initialBefore: string | null = null;
   // Retain the last contiguous live window while the reader moves through history.
   let liveWindow: HistoryWindow | null = null;
@@ -58,8 +58,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
   const publish = () => {
     if (!closed) changed(state);
   };
-  const recoverable = () => failed !== null && failed.direction !== 'tail' && state.error != null
-    && retryableHistoryRead(state.error);
+  const recoverable = () => failed !== null && failed.direction !== 'tail' && retryableHistoryRead(failed.error);
+  const automaticAllowed = () => state.error == null || retryableHistoryRead(state.error);
   const invalidate=(error:unknown)=>{
     if(closed||authorityRetired)return;
     authorityRetired=true;paused=true;pending?.abort();pending=null;quietPending=null;
@@ -74,20 +74,20 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       clock.cancel(timer);
       timer = null;
     }
-    if (!closed && !paused && (!state.loaded || watch || recoverable()))
+    if (!closed && !paused && automaticAllowed() && (!state.loaded || watch || recoverable()))
       timer = clock.schedule(() => {
         timer = null;
         // A missing historical side is already demanded. Its bounded retry
         // must not depend on permission to follow the conversation's tail.
         if (!pending && !warming && recoverable() && failed)
-          void load(failed.direction,failed.before,failed.positioned,failed.beforeCommit,failed.context);
-        else if (!pending && !warming && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
+          void load(failed.direction,failed.before,failed.positioned,failed.beforeCommit,failed.context,false,true);
+        else if (!pending && !warming && automaticAllowed() && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
           void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
         else
           schedule();
       }, Math.min(5000, 700 * 2 ** Math.min(failures, 3)));
   };
-  async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean, context = false, automatic = false) {
+  async function load(direction: HistoryDirection, before?: string | null, positioned = false, beforeCommit?: () => boolean, context = false, automatic = false, recovery = false) {
     if (closed || paused)
       return;
     if (pending && direction !== 'tail')
@@ -95,6 +95,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     const cursor = direction === 'tail' ? before === undefined ? initialBefore : before : direction === 'older' ? state.window.older : state.window.newer;
     if (direction !== 'tail' && cursor === null)
       return;
+    if(!recovery&&!automatic)failed=null;
     if (direction !== 'newer') catchingUp = false;
     const key = pageKey(direction, cursor);
     const prepared = warming?.key === key ? warming : null;
@@ -112,7 +113,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       && !catchingUp && !beforeCommit && !context && !positioned && !state.error && !state.reset;
     quietPending = quiet ? controller : null;
     if (!quiet) {
-      state = { ...state, busy: true, loading:direction, error: null, errorDirection:undefined };
+      state = { ...state, busy: true, loading:direction, error: recovery?failed?.error??state.error:null, errorDirection:recovery?direction:undefined };
       publish();
     }
     const published = state;
@@ -152,7 +153,11 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       }
       const reset=page.reset||!!followingPage?.reset;
       if(reset)visited.clear();
-      if (beforeCommit && !beforeCommit()) return;
+      if (beforeCommit && !beforeCommit()) {
+        failed=null;failures=0;
+        state={...state,error:null,errorDirection:undefined};
+        return;
+      }
       failures = 0;
       failed=null;
       initialBefore = null;
@@ -179,7 +184,7 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
       if(historyReadAuthorityChanged(error)){invalidate(error);return;}
       failures += 1;
       if(!retryableHistoryRead(error))visited.clear();
-      failed={direction,before,positioned,beforeCommit,context};
+      failed={direction,before,positioned,beforeCommit,context,error};
       state = { ...state, error, errorDirection:direction };
     }
     finally {
@@ -263,6 +268,8 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     record: source.record,
     wake() {
       wakePending = true;
+      if(recoverable()){if(!pending&&timer===null)schedule();return;}
+      if(!automaticAllowed())return;
       if (!pending && state.loaded && watch && canFollow(state) && (state.window.latest || catchingUp))
         void load('newer',undefined,false,undefined,false,true);
     },
@@ -279,9 +286,9 @@ export function historyReader(source: Source, changed: (state: HistoryReaderStat
     resume() {
       if(authorityRetired)return;
       paused = false;
-      if (!pending && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
+      if(recoverable()){if(!pending&&timer===null)schedule();return;}
+      if (!pending && automaticAllowed() && canFollow(state) && (!state.loaded || (watch && (state.window.latest || catchingUp))))
         void load(state.loaded ? 'newer' : 'tail',undefined,false,undefined,false,true);
-      else if(recoverable()) schedule();
     },
     async dispose() {
       closed = true;

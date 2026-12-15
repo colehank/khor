@@ -46,7 +46,7 @@ try{
   const middle={...page(false),entries:[{key:'middle',frame:{kind:'note'}}],older:'gap',newer:'middle-end'};
   const reader=historyReader({page:async cursor=>{
    if(cursor===null)return page(false);if(cursor==='position')return middle;
-   assert.equal(cursor,'gap');if(++olderReads<=3)throw Error('connection reset');return last.promise;
+   assert.equal(cursor,'gap');if(++olderReads<=3)throw Error('connection reset');return olderReads===4?last.promise:page(true);
   },dispose(){}},s=>state=s,()=>follow,clock,watch);
   await reader.start();follow=false;await reader.at('position');assert.equal(state.window.latest,false);
   const original=state.window;await reader.older();assert.equal(olderReads,2);assert.strictEqual(state.window,original);assert.equal(state.errorDirection,'older');
@@ -54,8 +54,35 @@ try{
   reader.pause();assert.equal(timers.size,0,'hidden/paused readers must cancel recovery');reader.resume();assert(timers.size>0);
   const [id,job]=[...timers][0];timers.delete(id);assert(job.delay>=700&&job.delay<=5000);job.run();
   await new Promise(resolve=>setTimeout(resolve,150));assert.equal(olderReads,4,'the exact missing cursor is retried with one fresh bounded burst');assert.strictEqual(state.window,original,'recovery cannot erase loaded content');
-  last.resolve(page(true));await tick();assert.equal(state.error,null);assert.deepEqual(state.window.pages.flatMap(p=>p.entries.map(e=>e.key)),['past','middle']);
+  if(!watch){
+   reader.pause();assert.equal(timers.size,0);last.resolve(page(true));await tick();assert.strictEqual(state.window,original,'late recovery cannot publish while paused');
+   reader.resume();const [nextId,next]=[...timers][0];assert(next);timers.delete(nextId);next.run();await tick();assert.equal(olderReads,5,'resume retains a demand interrupted during recovery');
+  }else{last.resolve(page(true));await tick();}
+  assert.equal(state.error,null);assert.deepEqual(state.window.pages.flatMap(p=>p.entries.map(e=>e.key)),['past','middle']);
   await reader.dispose();assert.equal(timers.size,0);
+ }
+ {
+  let state,older=0,newer=0,wanted=true,serial=0;const timers=new Map();
+  const clock={schedule(run,delay){const id=++serial;timers.set(id,{run,delay});return id;},cancel(id){timers.delete(id)}};
+  const fire=async()=>{const [id,job]=[...timers][0];assert(job);timers.delete(id);job.run();await tick();};
+  const reader=historyReader({page:async(cursor,isNewer)=>{
+   if(cursor===null)return page(false);
+   if(isNewer){newer++;return{...page(false),entries:[]};}
+   if(++older<=2)throw Error('connection reset');return page(true);
+  },dispose(){}},s=>state=s,()=>true,clock,true);
+  await reader.start();const original=state.window;await reader.older(()=>wanted);assert(state.error);
+  const deadline=[...timers.keys()][0];reader.resume();reader.wake();await tick();assert.equal(newer,0,'live follow cannot steal a failed missing side');assert.equal(older,2);
+  assert.equal([...timers.keys()][0],deadline,'repeated foreground/wake notifications cannot postpone the retry deadline');
+  wanted=false;await fire();assert.equal(older,3);assert.strictEqual(state.window,original,'withdrawn demand cannot merge a late recovered page');assert.equal(state.error,null);
+  await fire();assert.equal(older,3,'withdrawn demand is never automatically repeated');assert.equal(newer,1,'ordinary follow can resume after withdrawal');
+  await reader.dispose();assert.equal(timers.size,0);
+ }
+ for(const message of ['unreadable history','permission denied']){
+  let reads=0,state,serial=0;const timers=new Map();
+  const reader=historyReader({page:async()=>{if(++reads===1)return page(false);throw Error(message);},dispose(){}},s=>state=s,()=>true,
+   {schedule(run){const id=++serial;timers.set(id,run);return id;},cancel(id){timers.delete(id)}},true);
+  await reader.start();const original=state.window;await reader.older();assert.strictEqual(state.window,original);assert(state.error);assert.equal(reads,2);assert.equal(timers.size,0);
+  reader.wake();reader.resume();await tick();assert.equal(reads,2,'permanent failures cannot trigger automatic reads');await reader.dispose();
  }
  for(const cause of ['TimeoutError','TypeError']){
   let reads=0;
