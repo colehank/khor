@@ -321,7 +321,7 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
         }
         rmSync(join(home,'fault'));
-        // Keep the original read-only admission-lock counterexample. Neither
+        // Concurrent previews share the per-source observation lock. Neither
         // contender may recover/create a writable session or save a row.
         writeFileSync(join(home,'fault'),'read-hold');
         const params={home:bridge.home,action:{kind:'preview',agent:'custom-work',native_id:'opaque-session'}};
@@ -330,7 +330,7 @@ async function checkProfile(browser, usage, profile) {
           const until=Date.now()+5000;
           while(!existsSync(join(home,'read-held'))){assert(Date.now()<until,'synthetic read never reached its controlled barrier');await new Promise(resolve=>setTimeout(resolve,20));}
           const before=readFileSync(methods,'utf8');
-          await assert.rejects(bridge.api('session_import',params),/already changing/);
+          await assert.rejects(bridge.api('session_import',params),/This observation is already refreshing/);
           assert.equal(readFileSync(methods,'utf8'),before,'contender launched another provider operation');
           assert.equal((await bridge.sessions()).length,0);
         }finally{rmSync(join(home,'fault'),{force:true});}

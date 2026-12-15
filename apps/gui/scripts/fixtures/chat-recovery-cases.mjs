@@ -191,12 +191,21 @@ export async function exerciseChatRecovery(scenario, page, polls, preparePeer) {
     await recapture(['Successful replacement.']);await check(['Successful replacement.'], ['Complete known history.', 'Failed fragment.']);
     await recapture([]);await check([], ['Successful replacement.']);
   } else if (scenario === 'live-interleaved') {
-    const before = await failReads('fixture read failure', ['Live before failure.']);
+    // A permanent source error requires explicit retry. Here both leases of
+    // the same transient read fail before the next live change arrives.
+    const before = await failReads('connection reset', ['Live before failure.']);
     await deliver([{kind: 'note', update: {update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text: 'Failed fragment.'}}}}, {kind: 'content_changed'}]);
     await until(() => readFailedAfter(before), 'failed canonical read reached reader');
+    await advanceRecoveryClock(page, 150);
+    await until(() => readFailedAfter(before + 1), 'fresh lease also failed');
+    await check(['Complete known history.'], ['Failed fragment.', 'Live before failure.']);
     await allowReads();
     await page.evaluate(() => window.__chatWire.append('Live after failure.'));await wake();
+    await advanceRecoveryClock(page, 1600);
     await check(['Complete known history.', 'Live before failure.', 'Live after failure.'], ['Failed fragment.']);
+    const recovered = await page.locator('[data-chat-column]').innerText();
+    for (const text of ['Complete known history.', 'Live before failure.', 'Live after failure.'])
+      assert.equal(recovered.split(text).length - 1, 1, 'canonical message appears once');
   } else if (scenario === 'ordinary-control-error' || scenario === 'successful-result') {
     await recapture(['Successful replacement.'], [control(scenario === 'ordinary-control-error' ? 'Mode denied' : null)]);
     await check(['Successful replacement.'], ['Complete known history.']);

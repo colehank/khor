@@ -709,6 +709,7 @@ jobs:
           IMPORT_RENDER_OUT: ${{ runner.temp }}/quality-import-controls-render
           NEW_SESSION_RENDER_OUT: ${{ runner.temp }}/quality-new-session-render
           NAV_PENDING_OUT: ${{ runner.temp }}/quality-navigation-pending
+          NAV_RENDER_OUT: ${{ runner.temp }}/quality-navigation-render
           ENDED_TERMINAL_OUT: ${{ runner.temp }}/quality-ended-terminal
           CHAT_RECOVERY_CHECK_DIR: ${{ runner.temp }}/quality-chat-recovery
           COMPOSE_OUT: ${{ runner.temp }}/quality-compose
@@ -758,6 +759,7 @@ jobs:
             ${{ runner.temp }}/quality-ended-terminal
             ${{ runner.temp }}/quality-glass-material
             ${{ runner.temp }}/quality-navigation-pending
+            ${{ runner.temp }}/quality-navigation-render
             ${{ runner.temp }}/quality-chat-recovery
             ${{ runner.temp }}/quality-pages
             ${{ runner.temp }}/quality-native-events
