@@ -67,7 +67,10 @@ export async function waitForMissingDemand(page,gate,step,observe){
   assert(inputs<30,'the actual missing page was never demanded by the foreground reader');
   // A paused ahead-of-demand prefetch alone must not be mistaken for a
   // blocked reader. Continue REAL upward input until ordinary paging joins it.
-  await page.mouse.wheel(0,-step);await delay(100);
+  // A speculative window can still have many screens of loaded rows in
+  // front of it. Bound each real input and remeasure after virtualization.
+  const travel=Math.max(step,Math.min(16*step,Math.ceil(facts.scrollTop)));
+  await page.mouse.wheel(0,-travel);await delay(100);
  }
 }
 async function prepareGate(page,{manifest,build,source,verify,kind,seen,salt}){
