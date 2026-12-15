@@ -302,6 +302,34 @@ mod tests {
         }
     }
 
+    // A synchronize-only test handle forces the same ERROR_ACCESS_DENIED
+    // as a concurrent exit. Only the owned child's actual exit can satisfy
+    // the request. No timing-dependent race against TerminateProcess needed.
+    #[test]
+    fn quit_confirms_exit_on_the_same_handle_after_access_denied() {
+        let mut ending = WaitingChild::new();
+        let handle = open(ending.0.id(), SYNCHRONIZATION_SYNCHRONIZE).unwrap();
+        let stdin = ending.0.stdin.take().unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(stdin);
+        });
+        let result = terminate_handles(vec![handle]);
+        let confirmed = ending.0.try_wait().unwrap().is_some();
+        closer.join().unwrap();
+        result.expect("exit after denial must be observed on the pinned handle");
+        assert!(confirmed);
+    }
+
+    #[test]
+    fn quit_keeps_denial_for_a_child_that_is_still_alive() {
+        let mut owner = WaitingChild::new();
+        let handle = open(owner.0.id(), SYNCHRONIZATION_SYNCHRONIZE).unwrap();
+        let denial = terminate_handles(vec![handle]).unwrap_err();
+        assert!(denial.contains("os error 5"), "{denial}");
+        assert!(owner.0.try_wait().unwrap().is_none());
+    }
+
     #[test]
     fn owned_termination_rejects_stale_identity_authentication_and_foreign_descendants() {
         let mut owner = WaitingChild::new();
