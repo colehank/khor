@@ -3,6 +3,9 @@ import {controlFailure,controlNumericVerdict} from './installed-gui/control-resu
 import {summarizeInstalledControl} from './installed-gui/metrics.mjs';
 import {checkInstalledControl} from './installed-gui/performance.mjs';
 import {controlNumericError} from './installed-gui/control-result.mjs';
+const overlap=controlFailure(new Error('locator.click: strict mode violation: locator(private-body) resolved to 2 elements'),5);
+assert.equal(overlap.kindCode,5);
+assert(!JSON.stringify(overlap).includes('private-body'));
 const metrics={baselineFrameMs:15.599999999998545,frames:{n:50,p95:15.7,max:46.80000000000291},firstFeedbackMs:{n:30,p95:25}};
 assert(controlNumericVerdict(metrics).passed);
 assert(!controlNumericVerdict({...metrics,firstFeedbackMs:{n:30,p95:42}}).passed,'real wide-import feedback delay must still fail');

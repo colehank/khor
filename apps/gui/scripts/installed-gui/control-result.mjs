@@ -7,7 +7,9 @@ export function controlFailure(error,stageCode,iteration=-1){
   if(match&&sources.has(match[1]))locations.push({source:match[1],line:Number(match[2]),column:Number(match[3])});
   if(locations.length===6)break;
  }
- const kindCode=error?.name==='TimeoutError'?1:error?.code==='ERR_ASSERTION'?2:error?.code==='ERR_INSTALLED_CONTROL_NUMERIC'?3:error?.name==='BackendUnavailable'?4:0;
+ const kindCode=error?.name==='TimeoutError'?1:error?.code==='ERR_ASSERTION'?2:error?.code==='ERR_INSTALLED_CONTROL_NUMERIC'?3:error?.name==='BackendUnavailable'?4:
+  /strict mode violation/.test(error?.message)?5:/execution context was destroyed/i.test(error?.message)?6:
+  /target .*closed/i.test(error?.message)?7:/not attached to the DOM/i.test(error?.message)?8:0;
  return{stageCode,kindCode,iteration,locations};
 }
 export function controlNumericVerdict(metrics,repetitions=30,T=metrics?.baselineFrameMs){

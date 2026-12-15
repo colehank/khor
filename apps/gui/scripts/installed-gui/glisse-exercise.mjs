@@ -78,7 +78,8 @@ export async function closeApplicationControl(page,kind){
 export async function exerciseNavigationGuard(page,{nav}){
  await ensureSessions(page,nav);
  const keyRowBefore=await page.evaluate(()=>localStorage.getItem('khor.term-key-row'));
- const narrowMore=page.locator(nav+' [data-nav-more]:visible');
+ // Glisse also paints an aria-hidden copy of this label inside the lens.
+ const narrowMore=buttons(page,nav).filter({has:page.locator('[data-nav-more]')});
  if(await narrowMore.count())await narrowMore.click();else await page.locator('[data-rail-more]:visible').first().click();
  await page.locator('[data-nav-more-page]:visible').click();await page.locator('[data-more-open=session]:visible').first().click();
  await page.locator('[data-setting-row-name=term-key-row]:visible').click();await page.locator('[data-key-row-add]:visible').first().click();

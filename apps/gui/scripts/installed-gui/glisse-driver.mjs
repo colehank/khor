@@ -84,7 +84,7 @@ export async function checkInstalledGlisseGroups(page,{out,build,guiRoot,native,
      for(const group of GLISSE_GROUPS){
       const application=group==='application';groupCode=GLISSE_GROUPS.indexOf(group)+1;let selector;
       if(application){await go(verifier.originalUrl);selector=await step(5,()=>openApplicationControl(page,{nav,kind}));}
-      else{await go(fixtureServer.origin+'/'+group+'.html');selector=kind==='main'?'[data-s5-tab]':'[data-s5-segmented]';await step(5,()=>page.locator(selector).waitFor());}
+      else{await go(fixtureServer.origin+'/'+group+'.html');selector=kind==='main'?'[data-s5-tab][role=tablist]':'[data-s5-segmented][role=radiogroup]';await step(5,()=>page.locator(selector).waitFor());}
       await fonts();
       const record=await sampleGlisseSurface(page,{out,build:{...build,...outer,refreshHz:proof.refreshHz},name:caseName+'-'+group,caseName,controlKind:kind==='main'?'tab-bar':'segmented',group,selector,manifest,repetitions,
        observerScript:join(surfaceRoot,manifest.observerScript),uniformObserver:true,step,verifyNativeTarget:verifier.verify,exercise:clickExercise({selector,indices,application,kind})});
