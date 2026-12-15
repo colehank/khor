@@ -167,6 +167,17 @@ for line in sys.stdin:
                  {"threadId": SID, "turnId": tid, "itemId": "msg-1",
                   "delta": f"verdict:{decision}"})
         else:
+            if text == "hello there":
+                ids = {"threadId": SID, "turnId": tid}
+                note("item/reasoning/textDelta", {**ids, "itemId":"r", "delta":"private-fixture"})
+                note("item/reasoning/summaryTextDelta", {**ids, "itemId":"r", "delta":"public summary"})
+                note("item/completed", {**ids, "item":{"type":"reasoning", "id":"r",
+                     "content":["private-fixture"], "encryptedContent":"cipher-fixture", "summary":["public summary"]}})
+                for key, phase, body in [("p","commentary","checking progress"),("a","partial_answer","visible first part")]:
+                    item = {"type":"agentMessage", "id":key, "phase":phase}
+                    note("item/started", {**ids, "item":item})
+                    note("item/agentMessage/delta", {**ids, "itemId":key, "delta":body})
+                    note("item/completed", {**ids, "item":{**item, "text":body}})
             note("item/started",
                  {"threadId": SID, "turnId": tid,
                   "item": {"type": "commandExecution", "id": "exec-0",
@@ -176,9 +187,14 @@ for line in sys.stdin:
             note("turn/plan/updated", {"threadId": SID, "turnId": tid, "plan": [{"step": "verify", "status": "completed"}]})
             note("item/started", {"threadId": SID, "turnId": tid, "item": {"id": "edit-0", "type": "fileChange", "status": "inProgress", "changes": []}})
             note("item/completed", {"threadId": SID, "turnId": tid, "item": {"id": "edit-0", "type": "fileChange", "status": "completed", "changes": [{"path": "/work/file.ts", "kind": {"type": "update"}, "diff": "@@ -12 +12 @@\n-old\n+new"}]}})
+            if text == "hello there":
+                answer = {"type":"agentMessage", "id":"msg-1", "phase":"final_answer"}
+                note("item/started", {**ids, "item":answer})
             note("item/agentMessage/delta",
                  {"threadId": SID, "turnId": tid, "itemId": "msg-1",
                   "delta": f"echo: {text}"})
+            if text == "hello there":
+                note("item/completed", {**ids, "item":{**answer, "text":f"echo: {text}"}})
         note("thread/tokenUsage/updated",{"threadId":SID,"turnId":tid,"tokenUsage":{"last":{"totalTokens":4200},"total":{"totalTokens":990000},"modelContextWindow":128000}})
         note("turn/completed",
              {"threadId": SID, "turn": {"id": tid, "status": "completed"}})
@@ -326,6 +342,36 @@ for line in sys.stdin:
     assert_eq!(params["effort"], "high");
     consumed_prefix(&handle, &drain).await;
     let said = notes.lock().unwrap().join("\n");
+    // Observe the actual ACP client after the shim serializes each notification.
+    // A completed item must not repeat an already streamed chunk.
+    let mut visible = Vec::new();
+    for line in said.lines() {
+        let note: serde_json::Value = serde_json::from_str(line).unwrap();
+        let event = &note["update"];
+        let kind = event["sessionUpdate"].as_str().unwrap_or_default();
+        if matches!(kind, "agent_thought_chunk" | "agent_message_chunk") {
+            let meta = &event["_meta"]["io.khor.message"];
+            assert_eq!(meta["source"], "codex-app-server");
+            visible.push((
+                meta["kind"].as_str().unwrap().to_owned(),
+                event["content"]["text"].as_str().unwrap().to_owned(),
+            ));
+        } else if kind == "tool_call" && event["toolCallId"] == "exec-0" {
+            visible.push(("tool".to_owned(), "exec-0".to_owned()));
+        }
+    }
+    assert_eq!(
+        visible,
+        [
+            ("reasoning_summary", "public summary"),
+            ("commentary", "checking progress"),
+            ("partial_answer", "visible first part"),
+            ("tool", "exec-0"),
+            ("final_answer", "echo: hello there"),
+        ]
+        .map(|(phase, text)| (phase.to_owned(), text.to_owned()))
+    );
+    assert!(!said.contains("private-fixture") && !said.contains("cipher-fixture"));
     assert!(
         said.contains("usage_update") && said.contains("4200") && !said.contains("990000"),
         "occupancy is the latest request, not billing total: {said}"
