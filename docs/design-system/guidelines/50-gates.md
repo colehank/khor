@@ -853,7 +853,7 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run history-search-ui`：`node scripts/check-history-search-ui.mjs`。
 - `HISTORY_SCROLL_UI_EVIDENCE=<私有验收目录> npm run history-scroll-ui`：正式 ChatView、分页读取与 TanStack 动态测量；Chromium / WebKit、宽窄屏分别检查分组回答和整条回答跨页，覆盖连续双向分页跨过缓存淘汰、逐帧文字锚点、真正末尾的流式跟随和视口缩高。只模拟有界历史 IO，不宣称替代 iPhone 原生键盘与触摸验收。
 - `HISTORY_TOOLS_EVIDENCE=<私有验收目录> npm run history-tools-ui`：正式 ChatView 的历史工具摘要、按需目录与单项详情。Chromium / WebKit、宽窄屏检查局部装入时完整计数、折叠及展开目录不读取正文、详情重试和取消、独立重访缓存、媒体在滚离及前后台切换时连续读取、旧节点回退和 260 项目录分页；执行前后核对源文件指纹。
-- `npm run history-reader` 验证分页、缓存、权限变化、滚动锚点、采样器生命周期和匿名统计。安装版流畅度另测。
+- `npm run history-reader` 验证分页、缓存、权限变化、滚动锚点、接管失败分类与脱敏、采样器生命周期和匿名统计。安装版流畅度另测。
 - `npm run reading-fixtures` 在临时目录验证可写导入、长历史和第三方 ACP 测试数据。
 - `npm run reading-report -- <trace.json>` 从匿名采样文件计算帧间隔和耗时。
 - `npm run glass-material-ui` 在 Chromium 和 WebKit 对照相同内容更新时的材质重绘，复查缩放、主题、着色和按压。用 `GLASS_MATERIAL_OUT` 指定证据目录。
@@ -896,7 +896,8 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run list-scroll-ui`：正式 ListPane、SideList、scroll-edge 与下拉刷新。虚拟列表的 Home、End、上下移动同时验证真实焦点和固定标题／底部留白之间的完整可见位置；原有中段刷新、重排和过滤的阅读锚点断言保留。合成触摸验证原生纵向滚动开始后不夺回、反向时滚动层及几何稳定、系统取消不刷新，真实横向置顶/删除入口与下拉释放保留。Chromium/WebKit 边界证据不冒充 iPhone 连续拖动与滚动条实机验收。远端开发设 `KHOR_TEST_CHROME=1` 复用已有 Chrome；标准 CI 仍用锁定 Chromium。
 
-- `npm run new-session-choices`：新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
+- `npm run new-session-render-ui` 在 Chromium 和 WebKit 检查无关更新时控件保持挂载和测量次数，切换语言、尺寸与回调后交互仍有效。将 `NEW_SESSION_RENDER_OUT` 设为证据目录的绝对路径。
+- `npm run new-session-choices` 验证已提交回调和新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
 
 - `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、`/`与`$`精确调用、正文中光标替换／保留后文、选区与非法数据；另验文件查询的邮件隔离、路径语法、引号与字面值；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
 

@@ -668,7 +668,7 @@ jobs:
       - name: Run the selected interaction groups and retain all failures
         run: |
           failed=0
-          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui windows-browse-ui session-import-environment subscription-usage navigation-pending-ui glass-material-ui)
+          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui new-session-render-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui windows-browse-ui session-import-environment subscription-usage navigation-pending-ui glass-material-ui)
           if [ "$KHOR_QUALITY_SUITE" = updates ]; then
             gates=(updates-ui)
           elif [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
@@ -706,6 +706,7 @@ jobs:
           CHAT_CANCEL_WEBKIT: '1'
           CHAT_RECOVERY_WEBKIT: '1'
           GLASS_MATERIAL_OUT: ${{ runner.temp }}/quality-glass-material
+          NEW_SESSION_RENDER_OUT: ${{ runner.temp }}/quality-new-session-render
           NAV_PENDING_OUT: ${{ runner.temp }}/quality-navigation-pending
           ENDED_TERMINAL_OUT: ${{ runner.temp }}/quality-ended-terminal
           CHAT_RECOVERY_CHECK_DIR: ${{ runner.temp }}/quality-chat-recovery
@@ -742,6 +743,7 @@ jobs:
             ${{ runner.temp }}/history-wire/projection-report.json
             /tmp/khor-attachment-ui-check/ui
             ${{ runner.temp }}/khor-conversations-ui-evidence
+            ${{ runner.temp }}/quality-new-session-render
             ${{ runner.temp }}/khor-list-scroll-evidence
             ${{ runner.temp }}/quality-file-handoff
             ${{ runner.temp }}/quality-recent-places-ui
