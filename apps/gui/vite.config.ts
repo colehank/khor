@@ -18,6 +18,14 @@ function scopeGlisseSelectors(source: string): string {
       ">:first-child:is(.lg-scroll-edge[data-bar],:has(~.lg-scroll-edge[data-bar]))");
 }
 
+// ResizeObserver supplies the initial laid-out state. Reading client rects
+// while every newly mounted message control subscribes forces layout during
+// page commits. Treat visibility as unknown until that first delivery; retry
+// already deduplicates queued/running/completed/settling/stopped rehearsals.
+function deferGlisseRehearsal(source: string): string {
+  return source.replace("\t\tlet was = !unseen(control);", "\t\tlet was = false;");
+}
+
 // Glisse 1.0.2 keeps a 1.5s click guard after a touch hold. When the
 // release lands on the portal, that guard remains armed on the source row.
 // A new primary press starts a new gesture. Keep Glisse's protection for
@@ -35,7 +43,7 @@ const contextMenuGesture: Plugin = {
         "ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f") {
       this.error("Recheck the Glisse gesture and selector fixes before updating the SDK");
     }
-    return scopeGlisseSelectors(code).replace(press, `if (event.isPrimary) held.current = -Infinity;\n\t\t\t${press}`);
+    return deferGlisseRehearsal(scopeGlisseSelectors(code)).replace(press, `if (event.isPrimary) held.current = -Infinity;\n\t\t\t${press}`);
   },
 };
 
