@@ -98,6 +98,7 @@ export class HistoryWindowFault {
  waitForHeld(){return this.waitFor(()=>this.held,8000);}
  waitForFailures(count){return this.waitFor(()=>(this.episode?.failed??0)>=count);}
  waitForRecovery(){return this.waitFor(()=>(this.episode?.succeeded??0)>0&&this.episode.pending===0);}
+ snapshot(){return this.episode?{...numeric(this.episode),failureCode:this.failure||this.episode.failure}:null;}
  async leave(){if(this.episode)this.episode.active=false;await Promise.all([...this.paused.keys()].map(id=>this.resume(id)));}
  applied(){
   const episode=this.episode;assert(episode&&!this.failure&&!episode.failure&&episode.window,'no verified missing window condition');

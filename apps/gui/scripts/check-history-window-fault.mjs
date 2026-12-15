@@ -24,6 +24,7 @@ async function run(kind){
  assert.equal(gate.episode.observed,0);
  const pause=async serial=>{const request=event(serial);session.pending.set(request.requestId,request.networkId);await gate.pause(request);};
  await pause(1);assert(gate.held);assert.equal(session.calls.filter(row=>row.method==='Fetch.failRequest').length,0);
+ assert.equal(gate.snapshot().pendingRequests,1);assert(!JSON.stringify(gate.snapshot()).includes('private'));
  if(kind==='cancel-held'){
   gate.cancelCommand({...event(1).request,url:origin+'/history_cancel'});
   await gate.leave();assert.equal(gate.applied().cancelCommands,1);

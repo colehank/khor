@@ -14,6 +14,8 @@ legacy目录内文件名仍为`khor.exe`、`bridge.exe`，无需helper。只在G
 
 每轮到实际older缺页HTTP请求出现才注入；停止真实wheel后选词/取固定锚，再释放故障。每个目标的id/binding/cursor/direction整组在**全四场**去重：重开后旧窗口原样继续，直到新实际缺页；不清产品缓存、不写内部记录或业务状态。每轮匿名盐化windowHashBytes可独立检查120个摘要均不同；盐只在内存，原cursor/id不导出。HTTP延迟门仅声称自有loopback请求级延迟，不声称物理丢包/带宽/QUIC远网。无HTTP/CDP记blocked，不通过。
 
+missing1修正：首个HTTP可能仅为ahead prefetch，暂停它不等于普通reader已请求该页。门现在继续真实向上wheel，直到生产chat column的aria-busy=true，才固定锚与注入；不能强制调用older/替换回调。conditions.demandVerified及cases.demands保留实际busy/olderWaiting/scrollTop/loadedRows/neededInputs/iteration。持续失败另等真实older alert呈现再解除。失败case也保存cases.gate（同condition的数字计数），不会被后续场progress覆盖，便于判定失败事件/重试/恢复是否发生。只有成功的条件才有conditions，gate在失败时亦存在。
+
 fixture与正常short/long/tools基线分离：missing专属两源为short目的会话和shape=missing的一份80MiB以上原生JSONL。生产`transcript_window::SCAN_BYTES=256KiB`、`INLINE_RECORD_BYTES=64KiB`、`EVENT_LIMIT=128`；20480个4KiB答复保证至少320个最大物理窗、每条内联，避免把巨记录恢复当固定行补页。预算为120新故障窗+初始8+预取120+取消暖读30=278窗，留42窗余量；实际到头或不能再命中仍失败，不重用旧窗凑数。约1MiB分批append，内存有界；不在本机生成大文件。manifest.missingPlan及missing.json.fixturePlan保留计算用数值。普通performance三形状仍16/384、256/72KiB、24/768；其它12格计划不变。prepare所需代码不预加载native测量适配，真实matrix检查时才导入同一performance模块，原测量函数/调用保持不变。
 
 **可导出文件**只有根numeric白名单提取的下列数值，不得整目录上传私有result/trace/manifest/home：

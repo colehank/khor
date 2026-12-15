@@ -21,7 +21,7 @@ export function missingFailure(error){
  for(const match of String(error?.stack??'').matchAll(/(?:^|[/\\])([\w-]+)\.mjs:(\d+):(\d+)/g)){
   const fileCode=files.indexOf(match[1])+1;if(fileCode&&locations.length<12)locations.push({fileCode,line:Number(match[2]),column:Number(match[3])});
  }
- return{kindCode:error?.name==='AssertionError'?1:error?.name==='TimeoutError'||/timed out/.test(String(error?.message))?2:error?.name==='AbortError'?3:4,locations};
+ return{kindCode:error?.name==='TimeoutError'||/timed out/.test(String(error?.message))?2:error?.name==='AssertionError'?1:error?.name==='AbortError'?3:4,locations};
 }
 export class FreshHistoryWindowFault extends HistoryWindowFault{
  constructor(session,options,seen,salt){super(session,options);this.seen=seen;this.salt=salt;this.knownWindowsPassed=0;}
@@ -53,6 +53,20 @@ export function missingReadingMetrics(value){
    frames:numericStats(row.frames),cache:pick(row.cache,['hits','misses','evictions','observed','maxBytes','maxKeys'])})),
   facts:(value.rounds??[]).map(row=>({...pick(row,['iteration']),...pick(row.facts,['anchorPresent','anchorDelta','fixedDimensions','selectionPreserved','selectionCurrentEmpty','bodyClears','manualRetries','misplacedReadControls','loadedRows'])})),
  };
+}
+export async function waitForMissingDemand(page,gate,step){
+ const view=page.locator('[data-chat-scroll]:visible').first();
+ for(let inputs=0;inputs<=30;inputs++){
+  assert(gate.held,'the paused window ended before foreground demand');
+  const facts=await view.evaluate(node=>({busy:node.querySelector('[data-chat-column]')?.getAttribute('aria-busy')==='true',
+   olderWaiting:!!node.querySelector('[data-history-edge-loading="older"]'),scrollTop:node.scrollTop,
+   loadedRows:node.querySelectorAll('[data-history-row][data-history-entry]').length}));
+  if(facts.busy)return{...facts,neededInputs:inputs};
+  assert(inputs<30,'the actual missing page was never demanded by the foreground reader');
+  // A paused ahead-of-demand prefetch alone must not be mistaken for a
+  // blocked reader. Continue REAL upward input until ordinary paging joins it.
+  await page.mouse.wheel(0,-step);await delay(100);
+ }
 }
 async function prepareGate(page,{manifest,build,source,verify,kind,seen,salt}){
  await installedPage(page,build);await assertIsolatedHome(page,manifest.homeId);await verify(page);
@@ -86,7 +100,7 @@ export async function checkInstalledMissing(page,{manifest,out,build,native}){
   const proof=await verifier.verify(page);report.nativeVerified=true;report.targetProofBytes=[...Buffer.from(proof.targetProof,'hex')];report.refreshHz=proof.refreshHz;await save();
   globalStage=3;for(const [index,kind]of kinds.entries()){
    const caseCode=index+1,name='h2-'+(kind==='cancel-held'?'switch-cancellation':kind);
-   const row={caseCode,statusCode:1,stageCode:1,iteration:0,completedRounds:0,uniqueWindows:0,knownWindowsPassed:0,conditions:[],metrics:null,failure:null};report.cases.push(row);await save();
+   const row={caseCode,statusCode:1,stageCode:1,iteration:0,completedRounds:0,uniqueWindows:0,knownWindowsPassed:0,conditions:[],demands:[],gate:null,metrics:null,failure:null};report.cases.push(row);await save();
    let installed,error,phaseError;
    const protect=work=>async(...args)=>{try{return await work(...args);}catch(failure){phaseError??={error:failure,stageCode:row.stageCode};throw failure;}};
    const stage=async code=>{
@@ -115,17 +129,22 @@ export async function checkInstalledMissing(page,{manifest,out,build,native}){
       await page.locator('[data-chat-scroll]:visible').first().getByText('RC44 missing paragraph ',{exact:false}).first().waitFor();
      }),
      condition:{enter:protect(async()=>{await stage(4);gate.enter();}),leave:protect(async()=>{await stage(8);await gate.leave();}),applied:protect(async()=>{
-      await stage(11);const condition=gate.applied();row.conditions.push(condition);row.uniqueWindows++;row.knownWindowsPassed=gate.knownWindowsPassed;return condition;
+      await stage(11);const condition={...gate.applied(),demandVerified:row.demands.at(-1)?.busy===true};assert(condition.demandVerified);row.conditions.push(condition);row.uniqueWindows++;row.knownWindowsPassed=gate.knownWindowsPassed;return condition;
      })},
      exercise:protect(async(page,context)=>{
       await stage(5);const view=page.locator('[data-chat-scroll]:visible').first();await view.hover();
       const step=await view.evaluate(node=>Math.max(480,node.clientHeight*2));
       for(let attempt=0;attempt<120&&!gate.held;attempt++){await page.mouse.wheel(0,-step);await delay(100);}
-      await gate.waitForHeld();await stage(6);await frame(page);await selectVisibleReadingWord(page);await context.checkpoint();
+      await gate.waitForHeld();await stage(6);
+      row.demands.push({iteration:row.iteration,...await waitForMissingDemand(page,gate,step)});
+      await frame(page);await selectVisibleReadingWord(page);await context.checkpoint();
       await stage(7);await gate.releaseFault();
       if(kind==='weak-network')await gate.waitForRecovery();
       else if(kind==='single-read-failure')await gate.waitForFailures(1);
-      else if(kind==='persistent-read-failure')await gate.waitForFailures(3);
+      else if(kind==='persistent-read-failure'){
+       await gate.waitForFailures(3);
+       await page.locator('[data-history-boundary="older"] [role="alert"]').filter({visible:true}).waitFor();
+      }
       else{
        await stage(10);await openRow(page,destination,destination.legacyId);await verifyDestination();
        await gate.waitFor(()=>gate.episode.cancelCommands>0||gate.episode.cancelled>0);
@@ -140,8 +159,9 @@ export async function checkInstalledMissing(page,{manifest,out,build,native}){
      verify:protect(async()=>{if(kind==='cancel-held')await verifyDestination();row.completedRounds++;await stage(12);}),
     });
     assert.equal(row.uniqueWindows,30);row.statusCode=2;
-   }catch(failure){error=phaseError?.error??failure;firstError??=error;row.statusCode=3;row.stageCode=phaseError?.stageCode??row.stageCode;row.failure=missingFailure(error);if(error!==failure)row.secondaryFailure=missingFailure(failure);await stage(row.stageCode);}
+   }catch(failure){error=phaseError?.error??failure;firstError??=error;row.statusCode=3;row.stageCode=phaseError?.stageCode??row.stageCode;row.failure=missingFailure(error);if(error!==failure)row.secondaryFailure=missingFailure(failure);row.gate=installed?.gate.snapshot()??null;await stage(row.stageCode);}
    finally{
+    row.gate??=installed?.gate.snapshot()??null;
     if(installed?.supported)try{await installed.close();}catch(failure){if(!error){firstError??=failure;row.statusCode=3;row.stageCode=13;row.failure=missingFailure(failure);}}
     try{row.metrics=missingReadingMetrics(JSON.parse(await readFile(join(out,name+'-result.json'),'utf8')));}catch{/* Preserve stage evidence even before any result exists. */}
     report.uniqueWindows=seen.size;report.completedCases=report.cases.filter(row=>row.statusCode!==1).length;report.passedCases=report.cases.filter(row=>row.statusCode===2).length;await save();

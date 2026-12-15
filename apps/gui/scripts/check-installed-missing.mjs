@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {installedReadingPlans,installedMissingPlan,installedReadingTurn} from './installed-gui/reading-matrix.mjs';
-import {FreshHistoryWindowFault,missingFailure,missingReadingMetrics} from './installed-gui/missing.mjs';
+import {FreshHistoryWindowFault,missingFailure,missingReadingMetrics,waitForMissingDemand} from './installed-gui/missing.mjs';
 const baseline=installedReadingPlans({performance:true});
 assert.deepEqual(baseline.map(row=>[row.shape,row.turns,row.turnBytes]),[['short',16,384],['long',256,73728],['tools',24,768]]);
 assert.equal(installedReadingPlans().length,12);
@@ -37,4 +37,11 @@ assert.deepEqual(missingFailure(error),{kindCode:1,locations:[{fileCode:1,line:4
 assert(!JSON.stringify(missingFailure(error)).includes('private'));
 const sanitized=missingReadingMetrics({metrics:{baselineFrameMs:16,gapsOver3T:0,frames:{n:2,p95:16,secret:'private'},rounds:[{iteration:0,readingInputs:'private',cache:{hits:1,secret:'private'},frames:{n:2,max:16}}]},rounds:[{iteration:0,facts:{anchorPresent:true,loadedRows:2,secret:'private'}}]});
 assert.equal(sanitized.baselineFrameMs,16);assert(!('readingInputs'in sanitized.rounds[0]));assert(!JSON.stringify(sanitized).includes('private'));
+// A real window may first be speculative. Holding it is insufficient: the
+// driver must continue its input until production declares foreground busy.
+let wheels=0;
+const demand=await waitForMissingDemand({locator:()=>({first:()=>({evaluate:async()=>({busy:wheels>=2,olderWaiting:wheels>=2,scrollTop:100,loadedRows:12})})}),
+ mouse:{wheel:async(_x,y)=>{assert(y<0);wheels++;}}},{held:true},480);
+assert.equal(wheels,2);assert.equal(demand.busy,true);assert.equal(demand.neededInputs,2);
+await assert.rejects(waitForMissingDemand({locator:()=>({first:()=>({})})},{held:false},480),/ended before/);
 console.log('PASS missing plan isolation/budget/inline shape, new actual cursor per round, fixed failure locations and numeric metrics');
