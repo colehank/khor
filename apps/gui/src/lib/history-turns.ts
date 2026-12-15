@@ -84,6 +84,75 @@ export function mergeHistoryTurns(directory: readonly TurnPreview[], observed: r
   return authoritative ? merged : merged.sort((left, right) => entryOrder.compare(left.entry, right.entry));
 }
 
+// Published directory/location arrays are immutable React snapshots. Keep only
+// their entry positions; changing the snapshot cannot borrow an older index.
+const turnPositions = new WeakMap<readonly TurnLocation[], ReadonlyMap<string, number>>();
+export function historyTurnIndex(turns: readonly TurnLocation[]): ReadonlyMap<string, number> {
+  let positions = turnPositions.get(turns);
+  if (!positions) {
+    const index = new Map<string, number>();
+    for (let i = 0; i < turns.length; i++) {
+      const entry = turns[i].entry;
+      if (!index.has(entry)) index.set(entry, i);
+    }
+    positions = index;
+    turnPositions.set(turns, positions);
+  }
+  return positions;
+}
+
+type IndexedDirectory = {
+  rows: readonly TurnPreview[];
+  positions: ReadonlyMap<string, number>;
+  edits: ReadonlyMap<number, TurnPreview>;
+  enriched: readonly TurnPreview[];
+};
+const indexedDirectories = new WeakMap<readonly TurnPreview[], IndexedDirectory>();
+
+/** The bounded transcript enriches known previews, never their jump cursors.
+ * Repeated equal contributions need no full-directory Map/array rebuilding. */
+export function enrichHistoryTurns(directory: readonly TurnPreview[], observed: readonly TurnPreview[]): readonly TurnPreview[] {
+  let indexed = indexedDirectories.get(directory);
+  if (!indexed) {
+    const positions = new Map<string, number>();
+    let unique: TurnPreview[] | undefined;
+    for (let i = 0; i < directory.length; i++) {
+      const turn = directory[i];
+      const entry = turn.entry, at = positions.get(entry);
+      // Match Map's last value at the first inserted position for duplicates.
+      if (at === undefined) { positions.set(entry, unique ? unique.length : i); unique?.push(turn); }
+      else { unique ??= directory.slice(0, i); unique[at] = turn; }
+    }
+    const rows = unique ?? directory;
+    indexed = { rows, positions, edits: new Map(), enriched: rows };
+    indexedDirectories.set(directory, indexed);
+    turnPositions.set(rows, positions);
+  }
+  const edits = new Map<number, TurnPreview>();
+  for (const turn of observed) {
+    const at = indexed.positions.get(turn.entry);
+    if (at === undefined) continue;
+    const original = indexed.rows[at], known = edits.get(at) ?? original;
+    const prompt = turn.prompt || known.prompt, reply = turn.reply || known.reply;
+    if (prompt === original.prompt && reply === original.reply) edits.delete(at);
+    else if (prompt !== known.prompt || reply !== known.reply) edits.set(at, { ...original, prompt, reply });
+  }
+  if (edits.size === indexed.edits.size && [...edits].every(([at, turn]) => {
+    const before = indexed.edits.get(at);
+    return before && before.prompt === turn.prompt && before.reply === turn.reply;
+  })) return indexed.enriched;
+  let rows = indexed.rows;
+  if (edits.size) {
+    const updated = indexed.rows.slice();
+    for (const [at, turn] of edits) updated[at] = turn;
+    rows = updated;
+  }
+  indexed.edits = edits;
+  indexed.enriched = rows;
+  turnPositions.set(rows, indexed.positions);
+  return rows;
+}
+
 /** Read only navigation metadata, newest page first. After an append, stop
  * once the response overlaps the previous snapshot. */
 export async function readTurnDirectory(source: Pick<ReturnType<typeof historySource>, "turns">,

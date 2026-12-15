@@ -23,8 +23,17 @@ function chatMountRange() {
 }
 
 /** The list uses its existing scroll pane, including any header above it. */
+type VirtualKeyIndex = { readonly items: readonly unknown[]; readonly get: (key: Key) => number | undefined };
+function virtualKeyIndex<T>(items: readonly T[], itemKey: (item: T, index: number) => Key, key: Key, keyIndex?: VirtualKeyIndex): number {
+  const candidate = keyIndex && keyIndex.items === items ? keyIndex.get(key) : undefined;
+  if (candidate !== undefined && Number.isInteger(candidate) && candidate >= 0 && candidate < items.length
+    && itemKey(items[candidate], candidate) === key) return candidate;
+  return items.findIndex((item, index) => itemKey(item, index) === key);
+}
 type VirtualRowsOptions = {
   retainedKey?: Key;
+  /** Optional first-position lookup tied to this exact immutable items array. */
+  keyIndex?: VirtualKeyIndex;
   scrollSelector?: string;
   enabled?: boolean;
   follow?: boolean;
@@ -37,7 +46,7 @@ type VirtualRowsOptions = {
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, sharedScroll = false, scrollPadding = false }: VirtualRowsOptions = {},
+  { retainedKey, keyIndex, scrollSelector, enabled = true, follow, positioned = false, sharedScroll = false, scrollPadding = false }: VirtualRowsOptions = {},
 ) {
   // A short chat needs the same keyed and iOS gesture compensation as a
   // long chat. Switching to native flow drops that compensation on prepend.
@@ -98,7 +107,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   const getItemKey = useCallback((index: number) => keyOf.current(items[index],index), [items]);
   const estimateSize = typeof estimatedHeight === 'number' ? () => estimatedHeight : estimatedHeight;
   const keep = [focusedKey, retainedKey].filter(key => key !== undefined)
-    .map(key => items.findIndex((item, index) => itemKey(item, index) === key)).filter(index => index >= 0);
+    .map(key => virtualKeyIndex(items, itemKey, key, keyIndex)).filter(index => index >= 0);
   if (focus && focus.index < items.length) keep.push(focus.index);
   const bufferedRange = useMemo(() => positioned ? chatMountRange() : null, [positioned]);
   const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
