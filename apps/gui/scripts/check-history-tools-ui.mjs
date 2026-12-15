@@ -11,7 +11,10 @@ const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPat
 const before=fingerprint();writeFileSync(join(out,'source-before.json'),JSON.stringify(before,null,2));
 const fixture=mkdtempSync(join(gui,'.history-tools-check-')),port=24918;
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
-writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';createRoot(document.getElementById('root')).render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);`);
+writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';import{flushSync}from'react-dom';
+const root=createRoot(document.getElementById('root'));
+const repaint=()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);
+window.repeatParent=()=>{for(let i=0;i<10;i++)flushSync(repaint);};repaint();`);
 function transport(){
  const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT2kAAAAASUVORK5CYII=';
  const mode=new URLSearchParams(location.search).get('mode')??'normal',total=mode==='large'?260:9;
@@ -75,7 +78,12 @@ async function clickTool(page,button){
    const y=(view.top+bottom)/2;
    return {visible:!!hit&&el.contains(hit),delta:Math.round(box.top+box.height/2-y),x:view.left+view.width/2,y};
   });
-  if(visible)break;
+  // WebKit can finish placing a delayed image after the initial hit test.
+  // Re-check actionability before sending exactly one click.
+  if(visible){
+   try {await button.click({trial:true,timeout:500});break;}
+   catch(error){if(error.name!=='TimeoutError')throw error;}
+  }
   await page.mouse.move(x,y);
   await page.mouse.wheel(0,delta);
   await page.waitForTimeout(150);
@@ -120,6 +128,14 @@ try{
      const gap=async fraction=>{await scroll.evaluate((el,fraction)=>{const target=el.scrollHeight-el.clientHeight*(1+fraction);el.dispatchEvent(new WheelEvent('wheel',{deltaY:target-el.scrollTop,bubbles:true}));el.scrollTop=target;el.dispatchEvent(new Event('scroll'))},fraction);await page.waitForTimeout(100)};
      await gap(.15);assert.equal(await button.count(),0,'A small upward scroll does not show the return control');
      await gap(.8);await button.waitFor({state:'visible'});
+     const measures=await page.evaluate(()=>{
+      const read=window.getComputedStyle,control=document.querySelector('[data-chat-bottom]');
+      let count=0;
+      window.getComputedStyle=(el,...args)=>{if(el===control)count++;return read.call(window,el,...args)};
+      try{window.repeatParent();return {count,retained:control===document.querySelector('[data-chat-bottom]')};}
+      finally{window.getComputedStyle=read;}
+     });
+     assert.deepEqual(measures,{count:0,retained:true},'Unchanged parent renders neither remount nor measure the floating control');
      await gap(.35);assert.equal(await button.count(),1,'The return control stays stable while moving back');
      await gap(.1);assert.equal(await button.count(),0,'The return control hides near the bottom');
      await gap(.8);
