@@ -253,6 +253,10 @@ fn native_preparation(
     Ok(NativePreparation::Reply(reply))
 }
 
+fn foreground_gone(process: &recovery_attempt::ProcessStamp) -> bool {
+    matches!(proc_identity::foreground(process), proc_identity::Foreground::Absent(proof) if proof.is_for(process))
+}
+
 impl LiveKind {
     pub(super) fn shell_recovery_execution(
         &self,
@@ -284,24 +288,45 @@ impl LiveKind {
 
     /// Native evidence may fill a previously empty alias, never overrule an
     /// explicit unresolved Journal, cleanup barrier or mismatched binding.
-    pub(crate) fn external_recovery_unblocked(&self, native: &Identity) -> Result<bool, String> {
+    pub(crate) fn external_recovery_unblocked(
+        &self,
+        native: &Identity,
+        verified_native: bool,
+    ) -> Result<bool, String> {
         for id in super::native_aliases(native) {
             let directory = self.dir(&id).ok_or("invalid source alias")?;
-            if recovery_attempt::observed_alias_ended(&directory, &id, native)? == Some(false) {
+            if recovery_attempt::alias_ended(
+                &directory,
+                &id,
+                native,
+                verified_native.then_some(foreground_gone),
+            )? == Some(false)
+            {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    pub(crate) fn refused_import(
+    pub(crate) fn retryable_import(
         &self,
         id: &SessionId,
         native: &Identity,
         nonce: &str,
+        bound_native: bool,
     ) -> Result<bool, String> {
         let directory = self.dir(id).ok_or("invalid import session identity")?;
-        recovery_attempt::refused_import(&directory, id, native, nonce)
+        Ok(
+            recovery_attempt::refused_import(&directory, id, native, nonce)?
+                || (bound_native
+                    && recovery_attempt::interrupted_import(
+                        &directory,
+                        id,
+                        native,
+                        nonce,
+                        foreground_gone,
+                    )?),
+        )
     }
 
     fn observed_record_ended(
@@ -321,13 +346,12 @@ impl LiveKind {
             && record.reference.namespace == khor_core::ObservationNamespace::Native
             && record.import_spec.is_some()
         {
-            return Ok(self.external_recovery_unblocked(native)?
-                && crate::session_import::exclusive::recovery_allowed(
-                    &self.root,
-                    native,
-                    record,
-                    require_fresh,
-                )?);
+            return Ok(crate::session_import::exclusive::recovery_allowed(
+                &self.root,
+                native,
+                record,
+                require_fresh,
+            )? && self.external_recovery_unblocked(native, true)?);
         }
         // Preview and old read-only observations never acquire this opt-in.
         if !record.adopt_on_open
@@ -343,7 +367,7 @@ impl LiveKind {
             let Some(cwd) = record.cwd.as_deref() else {
                 return Ok(false);
             };
-            Ok(self.external_recovery_unblocked(native)?
+            Ok(self.external_recovery_unblocked(native, false)?
                 && crate::session_import::external_recovery_ended(
                     &self.root,
                     native,
@@ -883,7 +907,22 @@ impl crate::Node {
                 recovery_attempt::matching_support(&directory, &native, &launch.encoded).ok()
             })
             .unwrap_or(RecoverySupport::Unknown);
-        let admissible = recovery_attempt::offer_action_allowed(&directory)?;
+        let mut admissible = recovery_attempt::offer_action_allowed(&directory)?;
+        // A killed host cannot write an exit receipt. Limit this extra probe
+        // to a published native import, never a legacy row or a normal list.
+        // The explicit action rechecks the source and holds the Journal fence.
+        if !admissible
+            && !observed_live
+            && self.live.published_observation(id)? == Some(true)
+            && let Some(record) = crate::session_content::Observation::for_claim(self.root(), id)?
+            && record.adopt_on_open
+            && record.reference.namespace == khor_core::ObservationNamespace::Native
+            && record.import_spec.is_some()
+            && self.live.observed_record_ended(&native, &record, false)?
+        {
+            offer.execution = Execution::Ended;
+            admissible = true;
+        }
         offer.action = if observed_live {
             Action::Join
         } else if admissible {

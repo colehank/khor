@@ -127,10 +127,12 @@ impl Node {
                 });
             }
             if previous
-                && !self.live.refused_import(
+                && !self.live.retryable_import(
                     &id,
                     &self.import_identity(canonical, &native_id),
                     &nonce,
+                    namespace == ObservationNamespace::Native
+                        && source.as_deref() == Some(agent.as_str()),
                 )?
             {
                 return Err("Previous import result is uncertain. Refresh the session list before retrying.".into());
