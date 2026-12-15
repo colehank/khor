@@ -11,6 +11,8 @@
 
 `node scripts/check-navigation-seats.mjs` 执行 App 实际导航项派生，检查无关提交引用稳定、当前顺序、语言、badge 与溢出降零；与 `check-navigation-feedback.mjs` 一起通过 `npm run frontend-async-lifecycle`，pending 旧路由不能折叠错误页面的反断言保留。`NAV_RENDER_OUT=/abs npm run navigation-render-ui` 在 Chromium/WebKit 的真实宽导航中对照 30 次父更新，再做 30 次实际选中：只有正在切换的 SDK 控件更新，More 不重复拟合。继续验证最新事件、More 三类动作、badge、顺序、语言、主题、真实 resize、DOM 与原生材质能力切换。`NAV_RENDER_BASELINE=1` 应在父更新门 stage 2 变红；该门不替代完整导航手势／设置草稿门或安装版 S5 的 30 轮数值门。
 
+导入／导航主题门按真实 main edge skin 检查：其 SDK rim lighting 为零，透明纹理可以合法不变，实际主题边缘由 `::after` 绘制。门要求 light→dark 后该真实边缘 paint 改变、材质仍连接且几何不变；导入同时要求未抑制的确认按钮 SDK rim 与 lighting 实际改变。随后真实 resize 仍必须改变尺寸与 SDK rim，按压门保留。导航只点击可访问的真实 tab，不能点击 SDK 镜片内的展示副本。`node scripts/check-control-theme-contract.mjs` 检查这些主题证据、零同值写、断连／几何拒绝、清理与数字隐私，随原 feedback gate 接入。
+
 `npm run lab:workbench` 启动 Storybook 验收工作台；`npm run lab:workbench:build` 构建静态工作台，嵌入完整正式 App Lab，设备尺寸与环境参数仅用于预览。
 
 ## 一、什么必须走 token
