@@ -10,7 +10,7 @@ const report = process.env.LAB_REPORT ?? '/Volumes/disk0/Khor/caches/tmp/glisse-
 await mkdir(report, {recursive:true});
 const results = [];
 for (const [engine, driver] of [['chromium', chromium], ['webkit', webkit]]) {
-  const browser = await driver.launch({headless:true, ...(engine === 'chromium' ? {channel:'chrome'} : {})});
+  const browser = await driver.launch({headless:true, ...(engine === 'chromium' && process.env.PLAYWRIGHT_CHROMIUM_CHANNEL!=='' ? {channel:'chrome'} : {})});
   try {
     for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       const context = await browser.newContext({viewport:{width,height:844},deviceScaleFactor:width===390?3:1,isMobile:width===390,hasTouch:width===390,colorScheme:theme});
@@ -34,6 +34,9 @@ for (const [engine, driver] of [['chromium', chromium], ['webkit', webkit]]) {
             legacyPad:element.style.getPropertyValue('--band-pad'),
             outerMask:getComputedStyle(viewport).maskImage,
             legacyHeader:getComputedStyle(head,'::before').content,
+            surfaceFilter:getComputedStyle(area).filter,
+            edgeDisplay:getComputedStyle(edge).display,
+            layers:[...edge.children].map(node=>{const css=getComputedStyle(node);return {blur:css.backdropFilter||css.webkitBackdropFilter,opacity:Number(css.opacity)};}),
             wash:getComputedStyle(edge,'::after').content,
             soften:area.dataset.soften,top:element.scrollTop,range:element.scrollHeight-element.clientHeight};
         });
@@ -53,6 +56,9 @@ for (const [engine, driver] of [['chromium', chromium], ['webkit', webkit]]) {
         assert.equal(scrolled.top, 180);
         assert.equal(scrolled.range, before.range);
         assert.equal(scrolled.soften, engine === 'webkit' ? 'backdrop' : 'filter', 'Use the SDK engine-specific edge');
+        assert.equal(scrolled.surfaceFilter,'none','Never rasterize the whole list to soften its header');
+        assert.equal(scrolled.edgeDisplay,'block','Keep the native edge visible under the bar');
+        assert(scrolled.layers.length>1 && scrolled.layers.every(layer=>/blur\(/.test(layer.blur)&&layer.opacity>0),'Keep progressive edge blur');
         assert.equal(scrolled.outerMask, 'none');
         assert.equal(scrolled.legacyHeader, 'none');
         // Search and cancellation must keep the same native viewport and position.
