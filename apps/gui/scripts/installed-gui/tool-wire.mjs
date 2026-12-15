@@ -1,7 +1,7 @@
 // H3: the installed viewer's real Tauri IPC versus its paired source's HTTP
 // face. Synthetic readonly ACP only. No transport replacement or model.
 import assert from 'node:assert/strict';
-import {mkdir,writeFile,appendFile,access} from 'node:fs/promises';
+import {mkdir,writeFile,appendFile,access,readFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
@@ -88,11 +88,16 @@ export async function startInstalledToolSource(fixture){
   let spawnFailed=false;child.once('error',()=>{spawnFailed=true});
   const endpoint=join(fixture.env.KHOR_HOME,'.khor','endpoint.json'),deadline=Date.now()+45_000;
   while(!await access(endpoint).then(()=>true,()=>false)){
-   need(!spawnFailed&&child.exitCode===null&&child.signalCode===null&&Date.now()<deadline,4);await delay(100);
+   need(!spawnFailed&&child.exitCode===null&&child.signalCode===null,23);
+   need(Date.now()<deadline,24);await delay(100);
   }
-  const reply=await execute(fixture.cli,['web'],{env:fixture.env,timeout:30_000});
-  const link=reply.stdout.match(/http:\/\/\S+\?k=\S+/)?.[0];need(link,4);
-  const target=new URL(link);need(target.port===fixture.env.KHOR_WEB_PORT,4);target.hostname='127.0.0.1';
+  // The CLI's shareable link probes a routable LAN address. Only the
+  // isolated resident's loopback face is part of this two-device check.
+  const keyFile=join(fixture.root,'home','.khor','web.key');
+  const key=await readFile(keyFile,'utf8').catch(()=>{throw new ToolFailure(22,2)});
+  need(/^[a-f0-9]{32}$/.test(key),22);
+  const target=new URL('http://127.0.0.1:'+fixture.env.KHOR_WEB_PORT+'/');
+  target.searchParams.set('k',key);
   const source=Object.freeze({api:toolHttpApi(target.href),async stop(){await execute(fixture.cli,['quit'],{env:fixture.env,timeout:10_000}).catch(()=>{});if(child.exitCode===null&&child.signalCode===null)child.kill();}});ownedSources.set(source,fixture);return source;
  }catch(error){if(ownedFixtures.has(fixture))await execute(fixture.cli,['quit'],{env:fixture.env,timeout:10_000}).catch(()=>{});if(child?.pid&&child.exitCode===null)child.kill();throw error instanceof ToolFailure?error:new ToolFailure(4,2)}
 }
