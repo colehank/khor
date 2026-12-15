@@ -8,6 +8,30 @@ for(const words of ['检查附件','']){
 }
 for(const text of ['路径示例\n"/preview/file.md"','Attached files on invalid:\n"/preview/file.md"','Attached files on "机器":\n"relative.txt"','Attached files on "机器":\n"/preview/file.md"\n还有正文'])assert.deepEqual(splitAttachments(text),{words:text,paths:[]},'Only a complete, trailing attachment envelope is consumed');
 assert.equal(withNamedAttachments('保留正文',[],'机器'),'保留正文');
+// Ordinary history rows must not pay for JSON decoding or its exceptions.
+const plain = [
+  'Message with /usr/bin and user@example.test',
+  '第一行\n' + 'long text '.repeat(400) + 'end\n  ',
+  'User quoted a path\n"/preview/docs"',
+  'Attached files on "machine":\ntrailing prose',
+];
+const parse = JSON.parse;
+let decodes = 0;
+let parsed;
+try {
+  JSON.parse = (...args) => { decodes++; return parse(...args); };
+  parsed = plain.map(splitAttachments);
+} finally {
+  JSON.parse = parse;
+}
+assert.equal(decodes, 0, 'ordinary history text should bypass the attachment decoder');
+assert.deepEqual(parsed, plain.map(text => ({words: text.trimEnd(), paths: []})));
+assert.deepEqual(splitAttachments('正文 \r\n\t@/with spaces\r\n  @~/文件.md \u00a0'), {
+  words: '正文', paths: ['/with spaces', '~/文件.md'],
+});
+assert.deepEqual(splitAttachments('Message\nAttached files on "host":\n  "\\u002ftmp/name" \n\t"~/next"'), {
+  words: 'Message', paths: ['/tmp/name', '~/next'],
+});
 console.log('Attachment prompt encodings and legacy tails pass');
 
 for(const [input,want] of [
