@@ -50,6 +50,8 @@ export function missingReadingMetrics(value){
  const metrics=value?.metrics;if(!metrics)return null;
  return{...pick(metrics,['baselineFrameMs','gapsOver3T']),frames:numericStats(metrics.frames),durationMs:numericStats(metrics.durationMs),
   rounds:metrics.rounds.map(row=>({...pick(row,['iteration','durationMs','gapsOver3T','readingInputs','scrollEvents','resets','transportFailures','httpHistoryContentLengthBytes','mergedEncodedBytes','jsonCodeUnits']),
+   stages:Object.fromEntries(['history.project','page.merge','history.viewport','longtask']
+    .filter(stage=>row.stages?.[stage]).map(stage=>[stage,numericStats(row.stages[stage])])),
    frames:numericStats(row.frames),cache:pick(row.cache,['hits','misses','evictions','observed','maxBytes','maxKeys'])})),
   facts:(value.rounds??[]).map(row=>({...pick(row,['iteration']),...pick(row.facts,['anchorPresent','anchorDelta','fixedDimensions','selectionPreserved','selectionCurrentEmpty','bodyClears','manualRetries','misplacedReadControls','loadedRows'])})),
  };

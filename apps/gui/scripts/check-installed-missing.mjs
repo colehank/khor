@@ -37,6 +37,12 @@ assert.deepEqual(missingFailure(error),{kindCode:1,locations:[{fileCode:1,line:4
 assert(!JSON.stringify(missingFailure(error)).includes('private'));
 const sanitized=missingReadingMetrics({metrics:{baselineFrameMs:16,gapsOver3T:0,frames:{n:2,p95:16,secret:'private'},rounds:[{iteration:0,readingInputs:'private',cache:{hits:1,secret:'private'},frames:{n:2,max:16}}]},rounds:[{iteration:0,facts:{anchorPresent:true,loadedRows:2,secret:'private'}}]});
 assert.equal(sanitized.baselineFrameMs,16);assert(!('readingInputs'in sanitized.rounds[0]));assert(!JSON.stringify(sanitized).includes('private'));
+const stages={'history.project':{n:3,p50:1,p95:5,max:8,secret:'private'},'page.merge':{n:1,max:'private'},
+ 'history.viewport':{n:2,max:0.1},longtask:{n:1,max:75},private:{n:3}};
+const projected=missingReadingMetrics({metrics:{rounds:[{stages}]}}).rounds[0].stages;
+assert.deepEqual(projected,{'history.project':{n:3,p50:1,p95:5,max:8},'page.merge':{n:1},
+ 'history.viewport':{n:2,max:0.1},longtask:{n:1,max:75}});
+assert.deepEqual(sanitized.rounds[0].stages,{});
 // A real window may first be speculative. Holding it is insufficient: the
 // driver must continue its input until production declares foreground busy.
 let wheels=0,lastSample;const deltas=[];
