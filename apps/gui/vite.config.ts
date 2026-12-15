@@ -6,6 +6,18 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { startupPreloads } from "./scripts/chunk-preload.mjs";
 
+// In WebView2, :has(...) followed by an unqualified child invalidates
+// unrelated subtrees on every selection change, even with no dialog open.
+// Keep specificity and declaration order. Count action siblings from the
+// end, and look for the scroll bar edge from the painted first child.
+function scopeGlisseSelectors(source: string): string {
+  return source
+    .replace(".lg-dialog-actions:has(>:nth-child(3))>*",
+      ".lg-dialog-actions>:nth-last-child(n+3),.lg-dialog-actions>:nth-last-child(n+3)~*")
+    .replaceAll(":has(>.lg-scroll-edge[data-bar])>:first-child",
+      ">:first-child:is(.lg-scroll-edge[data-bar],:has(~.lg-scroll-edge[data-bar]))");
+}
+
 // Glisse 1.0.2 keeps a 1.5s click guard after a touch hold. When the
 // release lands on the portal, that guard remains armed on the source row.
 // A new primary press starts a new gesture. Keep Glisse's protection for
@@ -19,9 +31,9 @@ const contextMenuGesture: Plugin = {
     const press = "pressed.current = document.activeElement;";
     if (createHash("sha256").update(code).digest("hex") !==
         "ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f") {
-      this.error("Recheck the Glisse long-press fix before updating the SDK");
+      this.error("Recheck the Glisse gesture and selector fixes before updating the SDK");
     }
-    return code.replace(press, `if (event.isPrimary) held.current = -Infinity;\n\t\t\t${press}`);
+    return scopeGlisseSelectors(code).replace(press, `if (event.isPrimary) held.current = -Infinity;\n\t\t\t${press}`);
   },
 };
 

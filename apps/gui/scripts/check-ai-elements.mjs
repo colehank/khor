@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { checkRelationalStyles } from "./fixtures/relational-styles.mjs";
 import { chromium } from "playwright-core";
 
 const gui = fileURLToPath(new URL("..", import.meta.url));
@@ -261,6 +262,7 @@ try {
     await page.locator("[data-list] [data-row-open]").filter({ hasText: "Elements A" }).click();
     const reasoning = page.locator("[data-reasoning-toggle]").first();
     await reasoning.waitFor();
+    if (name === "desktop-light") await page.evaluate(checkRelationalStyles);
     const stop = page.locator("[data-chat-stop]");
     const confirmation = page.locator('[data-chat-turn-progress="confirmation"]');
     await stop.waitFor();
