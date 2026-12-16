@@ -1308,11 +1308,12 @@ impl PairTrust {
         &self,
         context: &crate::doc_transfer_state::Context,
         state: &mut crate::doc_transfer_state::State,
+        guard: &crate::doc_transfer_state::RootMutationGuard,
     ) -> Result<(), crate::doc_transfer_state::Error> {
         let now = crate::now_ms();
         let retired = state.expired_pair_ids(now);
         if !retired.is_empty() {
-            let _guard = crate::doc_transfer_state::pairing::root_fence(&context.root)?;
+            guard.require_held(&context.root)?;
             state.recover_pairing(self, context)?;
             let mut loaded = self.devices_loaded()?;
             let keys: Vec<_> = retired

@@ -295,6 +295,20 @@ impl State {
         let gate = io::gate(&root)?;
         Self::open_with_gate(context, gate)
     }
+    /// Acquire both leases before evaluating a Pair mutation. Never sleep
+    /// while holding metadata, or replay a job that may have burned a ticket.
+    pub(crate) fn open_for_settlement(
+        context: &Context,
+    ) -> Result<(Self, RootMutationGuard), Error> {
+        let mut root = RootPermit::acquire(&context.root)?.attach()?;
+        // Use the same bounded handoff as bootstrap. A settlement always
+        // needs the journal, even if another writer finished its recovery.
+        let gate = root
+            .bootstrap_metadata(&context.root, || Ok(true))?
+            .ok_or("pair settlement requires transfer metadata")?;
+        Ok((Self::open_with_gate(context, gate)?, root))
+    }
+
     pub(crate) fn open_for_bootstrap(
         context: &Context,
         root_guard: &mut RootMutationGuard,

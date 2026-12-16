@@ -171,6 +171,13 @@ pub(crate) struct RootPermit {
     _thread: PhantomData<Rc<()>>,
 }
 impl RootPermit {
+    #[cfg(test)]
+    pub(crate) fn has_waiter(&self) -> bool {
+        roots()
+            .waiters
+            .iter()
+            .any(|waiter| waiter.root == self.root)
+    }
     pub(crate) fn try_acquire(root: &Path) -> Result<Self, Error> {
         let mut admission = roots();
         if admission.owners.iter().any(|owner| owner.root == root) {
@@ -301,6 +308,13 @@ pub(crate) struct RootGate {
     file: Option<File>,
 }
 impl RootGate {
+    pub(crate) fn require_held(&self, root: &Path) -> Result<(), Error> {
+        if self.permit.root != root || self.file.is_none() {
+            return Err("trust mutation requires the matching root fence".into());
+        }
+        Ok(())
+    }
+
     fn acquire_file(&mut self, wait: bool) -> Result<(), Error> {
         debug_assert!(self.file.is_none());
         if self
