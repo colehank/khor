@@ -48,7 +48,7 @@ try {
   const account={id:config.account,name:'Fixture account',home,home_name:'fixture',provider:'anthropic',default_model:config.model,configured:true,base_url:null,auth_type:'api_key'};
   const accounts=[account,{...account,id:'billing-only',name:'Organization billing',configured:false},{...account,id:'other-home',name:'Other machine account',home:'d'.repeat(64)}];
   let commands=[{name:'session',description:'Conversation statistics'},{name:'compact',description:'Compact context',input:{hint:'optional instructions'}}];
-  let holdListing=false,releaseListing;
+  let holdListing=false,releaseListing,delayedHome;
   let holdInventory=false,releaseInventory;
   const devices=[{id:home,name:'fixture',shown:'Fixture',me:true,sponsor:null,hosts:true,pinned:false,paused:false,vitals:null,seat:{left:0,top:0},roads:[]}];
   devices.push({...devices[0],id:'d'.repeat(64),name:'other-fixture',shown:'Other machine',me:false},{...devices[0],id:'e'.repeat(64),name:'phone',shown:'Phone',me:false,hosts:false});
@@ -72,6 +72,7 @@ try {
    else if(cmd==='open_session'){await route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:'Private fixture: creation intercepted'});return;}
    else if(cmd==='launch_presets')result=[];
    else if(cmd==='ls'){
+    if(delayedHome&&args.machine==='other-fixture'&&args.path==='')await delayedHome;
     if(holdListing){holdListing=false;await new Promise(resolve=>{releaseListing=resolve;});}
     result={path:'/fixture',entries:[],truncated:false};
    }
@@ -148,6 +149,28 @@ try {
    await page.screenshot({path:join(out,`${name}-command-completion.png`)});assert.deepEqual(errors,[]);
    results.push({engine:name,commandCompletion:true,transferProof,passed:true});await browser.close();browser=null;continue;
   }
+  // Hold the machine's home lookup until the directory field has focus.
+  // A first keystroke must not append to a default that arrived mid-edit.
+  for(const type of [true,false]){
+   let release;
+   delayedHome=new Promise(resolve=>{release=resolve;});
+   const pending=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/ls'&&
+    request.postDataJSON().machine==='other-fixture'&&request.postDataJSON().path==='');
+   await page.evaluate(()=>{localStorage.removeItem('khor.new-session.v1');window.showNewWith('other-fixture');});
+   const field=page.locator('[data-new-session-dir]');
+   await page.locator('[data-new-session-machines][data-machine="other-fixture"]').waitFor();
+   const request=await pending;
+   await field.focus();assert.equal(await field.inputValue(),'');
+   const response=page.waitForResponse(res=>res.request()===request);
+   release();await (await response).finished();delayedHome=undefined;
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   if(type)await page.keyboard.insertText('C:\\projects\\b');
+   assert.equal(await field.inputValue(),type?'C:\\projects\\b':'','late home must not change a focused path');
+   await field.blur();
+   if(!type)await page.waitForFunction(()=>document.querySelector('[data-new-session-dir]')?.value==='/fixture/');
+   else assert.equal(await field.inputValue(),'C:\\projects\\b');
+  }
+  console.log('Delayed home during path entry passed',name);
   // A late inventory response must not replace the form under someone
   // already choosing a launch. No timers: release the actual pending
   // request only after CMD is visible, or another field owns the focus.
