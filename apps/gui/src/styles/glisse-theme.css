@@ -110,6 +110,24 @@
   -webkit-backdrop-filter:blur(var(--lg-blur)) var(--lg-filter,var(--lg-finish));
   backdrop-filter:blur(var(--lg-blur)) var(--lg-filter,var(--lg-finish));
 }
+/* In an opaque window the panel only samples the uniform window canvas.
+   Apply the SDK colour finish to that ground behind the glass tint. This
+   avoids re-blurring a full-height backdrop for every tab animation.
+   Controls above the list and transparent windows still sample live pixels. */
+:root[data-glisse-refraction=off]:not([data-window-transparent]) [data-app-sidebar-material-host].lg-glass::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-2;
+  border-radius:inherit;
+  pointer-events:none;
+  background-color:var(--background);
+  filter:var(--lg-finish);
+}
+:root[data-glisse-refraction=off]:not([data-window-transparent]) [data-app-sidebar-material-host].lg-glass>[data-app-sidebar-material].lg-glass{
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
 /* A popup list is its own reading surface. Keep its semantic menu tint
    and frost when its field belongs to a Sidebar or a native task. */
 :root:not([data-window-transparent][data-window-native-chrome]) [data-menu-frame].lg-glass{
