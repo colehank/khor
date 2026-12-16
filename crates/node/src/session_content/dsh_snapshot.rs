@@ -34,100 +34,25 @@ fn version(path: &Path) -> io::Result<FileVersion> {
     FileVersion::of(&File::open(path)?)
 }
 
-/// Keep the filesystem change stamp separate from file identity: append must
-/// preserve identity, while a same-length rewrite with restored mtime must
-/// still invalidate the unchanged-source fast path. Unsupported Windows file
-/// journals return no proof, even if their timestamps appear unchanged.
+/// Opening a vendor history must never deny writes, even briefly. Windows
+/// can coalesce journal updates from a writer with a live handle. Without a
+/// reliable change stamp, compare content even when time and length match.
 fn source_observation(path: &Path) -> io::Result<(FileVersion, Option<String>)> {
-    #[cfg(not(windows))]
+    let (file, change) = open_observed_source(path)?;
+    Ok((FileVersion::of(&file)?, change))
+}
+
+fn open_observed_source(path: &Path) -> io::Result<(File, Option<String>)> {
     let file = File::open(path)?;
-    #[cfg(windows)]
-    let (file, no_writer) = {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::{
-            Foundation::ERROR_SHARING_VIOLATION,
-            Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ},
-        };
-        // A still-open writer can coalesce journal reasons. Denying write
-        // sharing proves that the queried USN is not from that unfinished
-        // lifetime; active writers use the content-proof fallback instead.
-        match File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .open(path)
-        {
-            Ok(file) => (file, true),
-            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
-                (File::open(path)?, false)
-            }
-            Err(error) => return Err(error),
-        }
-    };
-    let version = FileVersion::of(&file)?;
     #[cfg(unix)]
     let change = {
         use std::os::unix::fs::MetadataExt;
         let metadata = file.metadata()?;
         Some(format!("{}:{}", metadata.ctime(), metadata.ctime_nsec()))
     };
-    #[cfg(windows)]
-    let change = no_writer.then(|| windows_usn(&file)).flatten();
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     let change = None;
-    Ok((version, change))
-}
-
-/// NTFS timestamps can collide across rapid writes or be restored. A journal
-/// sequence is the generation proof; unsupported volumes fall back to hashing.
-#[cfg(windows)]
-fn windows_usn(file: &File) -> Option<String> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::{
-        IO::DeviceIoControl,
-        Ioctl::{FSCTL_READ_FILE_USN_DATA, READ_FILE_USN_DATA, USN_RECORD_V2, USN_RECORD_V3},
-    };
-    crate::read_trace::timed("dsh_source_generation", || {
-        let request = READ_FILE_USN_DATA {
-            MinMajorVersion: 2,
-            MaxMajorVersion: 3,
-        };
-        #[repr(align(8))]
-        struct Buffer([u8; 4096]);
-        let mut buffer = Buffer([0_u8; 4096]);
-        let mut returned = 0;
-        // SAFETY: synchronous IOCTL; both buffers live through the call. Parse
-        // only the returned bounds and never export the journal's file name.
-        let ok = unsafe {
-            DeviceIoControl(
-                file.as_raw_handle(),
-                FSCTL_READ_FILE_USN_DATA,
-                (&request as *const READ_FILE_USN_DATA).cast(),
-                std::mem::size_of::<READ_FILE_USN_DATA>() as u32,
-                buffer.0.as_mut_ptr().cast(),
-                buffer.0.len() as u32,
-                &mut returned,
-                std::ptr::null_mut(),
-            )
-        };
-        crate::read_trace::bytes("dsh_source_generation", u64::from(returned));
-        if ok == 0 || returned as usize > buffer.0.len() {
-            return None;
-        }
-        let bytes = &buffer.0[..returned as usize];
-        let length = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
-        if length > bytes.len() {
-            return None;
-        }
-        let bytes = &bytes[..length];
-        let major = u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?);
-        let offset = match major {
-            2 => std::mem::offset_of!(USN_RECORD_V2, Usn),
-            3 => std::mem::offset_of!(USN_RECORD_V3, Usn),
-            _ => return None,
-        };
-        let usn = i64::from_le_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?);
-        (usn > 0).then(|| format!("usn:{usn}"))
-    })
+    Ok((file, change))
 }
 
 fn save_version(stamp: &Path, saved: &Version) -> io::Result<()> {
@@ -310,6 +235,23 @@ fn snapshot_with(
     root: &Path,
     source: &Path,
     native: &str,
+    mut decode: impl FnMut(&Path, Option<&Version>, &FileVersion, &mut File) -> io::Result<Decoded>,
+) -> io::Result<PathBuf> {
+    // A writer can finish a new frame during our prefix scan or decode.
+    // Discard the temporary output, release the cache lock, then validate
+    // the source afresh once. Never publish an inconsistent generation.
+    match snapshot_once(root, source, native, &mut decode) {
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+            snapshot_once(root, source, native, decode)
+        }
+        result => result,
+    }
+}
+
+fn snapshot_once(
+    root: &Path,
+    source: &Path,
+    native: &str,
     decode: impl FnOnce(&Path, Option<&Version>, &FileVersion, &mut File) -> io::Result<Decoded>,
 ) -> io::Result<PathBuf> {
     let source = source.canonicalize()?;
@@ -365,7 +307,8 @@ fn snapshot_with(
         .filter(|old| old.source_hash.as_ref() == Some(&source_hash))
     {
         if source_observation(&source)? != (before.clone(), source_change.clone()) {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
                 "DSH history changed while validating its snapshot",
             ));
         }
@@ -388,7 +331,8 @@ fn snapshot_with(
         .tempfile_in(&dir)?;
     let decoded = decode(&source, previous, &before, temp.as_file_mut())?;
     if source_observation(&source)? != (before.clone(), source_change.clone()) {
-        return Err(io::Error::other(
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
             "DSH history changed while preparing its snapshot",
         ));
     }
@@ -884,5 +828,93 @@ mod tests {
         prepare(root.path(), &source);
         assert_eq!(first.file, version(&path).unwrap().file);
         assert_eq!(fs::read_to_string(path).unwrap(), "first\npartial\n");
+    }
+
+    #[test]
+    fn one_concurrent_append_is_revalidated_before_returning_a_dsh_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(header())).unwrap();
+        let original = snapshot(root.path(), &source, "fixture").unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&source)
+            .unwrap()
+            .write_all(&frame(b"first\n"))
+            .unwrap();
+        let mut calls = 0;
+        let current = snapshot_with(
+            root.path(),
+            &source,
+            "fixture",
+            |path, old, before, output| {
+                calls += 1;
+                let decoded = decode_frames(path, old, before, output)?;
+                if calls == 1 {
+                    fs::OpenOptions::new()
+                        .append(true)
+                        .open(path)?
+                        .write_all(&frame(b"second\n"))?;
+                }
+                Ok(decoded)
+            },
+        )
+        .expect("a single append during snapshot preparation must recover");
+        assert_eq!(calls, 2);
+        assert_eq!(current, original);
+        let mut expected = header().to_vec();
+        expected.extend_from_slice(b"first\nsecond\n");
+        assert_eq!(fs::read(current).unwrap(), expected);
+    }
+
+    #[test]
+    fn repeated_dsh_changes_are_bounded_and_never_publish_a_racing_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(header())).unwrap();
+        let mut calls = 0;
+        let result = snapshot_with(
+            root.path(),
+            &source,
+            "fixture",
+            |path, old, before, output| {
+                calls += 1;
+                assert!(calls <= 2);
+                let decoded = decode_frames(path, old, before, output)?;
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(path)?
+                    .write_all(&frame(b"moving\n"))?;
+                Ok(decoded)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 2);
+        let directory = root.path().join(".khor/cache/dsh");
+        assert!(fs::read_dir(directory).unwrap().all(|file| {
+            let name = file.unwrap().file_name();
+            name.to_string_lossy().ends_with(".lock")
+        }));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_dsh_observer_never_blocks_the_native_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("native.zstd");
+        fs::write(&source, frame(header())).unwrap();
+        let (reader, _) = open_observed_source(&source).unwrap();
+        let mut writer = File::options()
+            .append(true)
+            .open(&source)
+            .expect("DSH observation must share writes with the native process");
+        writer.write_all(&frame(b"new message\n")).unwrap();
+        drop(reader);
+        drop(writer);
+        let current = snapshot(root.path(), &source, "fixture").unwrap();
+        assert_eq!(
+            fs::read(current).unwrap(),
+            [header(), b"new message\n"].concat()
+        );
     }
 }
