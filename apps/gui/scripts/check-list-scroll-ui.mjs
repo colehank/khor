@@ -17,6 +17,7 @@ mkdirSync(out, {recursive: true});
 writeFileSync(join(fixture, 'index.html'), '<html data-narrow data-theme="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><div id="root"></div><script type="module" src="./probe.tsx"></script></html>');
 writeFileSync(join(fixture, 'probe.tsx'), `
 import React,{useState} from 'react';import {flushSync} from 'react-dom';import {createRoot} from 'react-dom/client';
+import {useStableListOrder} from '/src/hooks/use-stable-list-order';
 import {ListPane} from '/src/components/ListPane';import {SideList} from '/src/components/SideList';
 import {TooltipProvider} from '/src/components/ui/tooltip';import {band,followScrollEdge} from '/src/lib/scroll-edge';
 import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
@@ -40,7 +41,18 @@ return <TooltipProvider><div data-nav-host data-nav-shown className="relative fl
 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden"><ListPane mark="data-list" name="Sessions" pane={null} narrow onRefresh={async()=>{window.refreshes++;}}><SideList virtual={virtual} rows={items} query={query} label={group=>group==='pin'?'置顶':'最近'}/></ListPane></div>
 </div></TooltipProvider>;
 }
-createRoot(document.getElementById('root')).render(<Probe/>);
+function OrderProbe(){
+ const root=React.useRef(null);
+ const [items,setItems]=useState(rows);
+ window.refreshOrder=()=>flushSync(()=>setItems(current=>current.map(row=>({...row}))));
+ window.expandOrder=()=>flushSync(()=>setItems(([first,...other])=>[{...first,expanded:true},...other]));
+ window.insertOrder=()=>flushSync(()=>setItems(current=>[{id:'first',group:''},...current]));
+ const ordered=useStableListOrder(items,root,true,'');
+ return <div data-order-port style={{height:128,overflow:'auto',overflowAnchor:'none'}}>
+   <div ref={root}>{ordered.map(row=><div key={row.id} data-side-row={row.id} style={{height:row.expanded?48:32}}>{row.id}</div>)}</div>
+ </div>;
+}
+createRoot(document.getElementById('root')).render(location.search==='?order'?<OrderProbe/>:<Probe/>);
 `);
 
 let server, browser;
@@ -236,6 +248,34 @@ try {
     await page.evaluate(() => window.filterList(''));
     await page.waitForFunction(() => document.querySelectorAll('[data-side-row]').length > 1);
     assert.equal(await readingButton.evaluate(el => el === document.activeElement), true, 'clearing the filter retains the focused row');
+    await page.goto(`http://127.0.0.1:${port}/${basename(fixture)}/index.html?order`);
+    const orderPort = page.locator('[data-order-port]');
+    await orderPort.evaluate(node => new Promise(resolve => {
+      node.addEventListener('scroll', () => requestAnimationFrame(() => resolve()), {once:true});
+      node.scrollTop = 320;
+    }));
+    const reads = await orderPort.evaluate(node => {
+      const bounds = node.getBoundingClientRect;
+      let reads = 0;
+      node.getBoundingClientRect = () => { reads++; return bounds.call(node); };
+      try { for (let i=0; i<10; i++) window.refreshOrder(); }
+      finally { delete node.getBoundingClientRect; }
+      return reads;
+    });
+    assert.equal(reads, 0, 'unrelated commits must not remeasure an unchanged list');
+    const pinned = page.locator('[data-side-row="session-10"]');
+    const top = () => pinned.evaluate(node => node.getBoundingClientRect().top);
+    const beforeExpansion = await top();
+    await page.evaluate(async () => {
+      window.expandOrder();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    const initial = await top();
+    assert.equal(initial, beforeExpansion + 16, 'a real resize moved the reading anchor');
+    await page.evaluate(() => window.insertOrder());
+    await page.locator('[data-side-row="first"]').waitFor({state:'attached'});
+    assert.equal(await top(), initial, 'inserting above the reader must preserve its position');
+
     assert.deepEqual(errors, []);
     results.push({engine: name, syntheticTouchBoundary: true, geometry: before, realIphoneGesture: 'pending'});
     await browser.close(); browser = null;

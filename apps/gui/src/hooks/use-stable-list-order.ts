@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 type OrderedRow = { id: string; group: string };
 /** Freeze positions, never row data, while a person is operating the list. */
@@ -6,7 +6,7 @@ export function useStableListOrder<T extends OrderedRow>(rows: T[], root: RefObj
   const [paused, setPaused] = useState(false);
   const positions = useRef<{ filter: string; rows: { id: string; group: string }[] }>({ filter, rows: [] });
   const anchor = useRef<{ scroller: HTMLElement; id: string; offset: number } | null>(null);
-  const remember = () => {
+  const remember = useCallback(() => {
     const box = root.current;
     if (!box) return;
     let scroller: HTMLElement | null = box.parentElement;
@@ -16,7 +16,7 @@ export function useStableListOrder<T extends OrderedRow>(rows: T[], root: RefObj
     const first = [...box.querySelectorAll<HTMLElement>('['+attribute+']')].find(row => row.getBoundingClientRect().bottom > top);
     const id = first?.getAttribute(attribute);
     if (first && id) anchor.current = { scroller, id, offset: first.getBoundingClientRect().top - top };
-  };
+  }, [root, attribute]);
   useEffect(() => {
     if (!enabled) return;
     let held = false;
@@ -57,7 +57,7 @@ export function useStableListOrder<T extends OrderedRow>(rows: T[], root: RefObj
       window.removeEventListener('keyup', keyUp, true);
       window.removeEventListener('blur', blur);
     };
-  }, [enabled, root]);
+  }, [enabled, root, remember]);
   let ordered = rows;
   if (enabled && paused && positions.current.filter === filter) {
     const current = new Map(rows.map(row => [row.id, row]));
@@ -71,13 +71,28 @@ export function useStableListOrder<T extends OrderedRow>(rows: T[], root: RefObj
   const identity = ordered.map(row => `${row.group}\0${row.id}`).join('\n');
   const previous = useRef(identity);
   useLayoutEffect(() => {
-    if (enabled && previous.current !== identity && anchor.current) {
+    if (!enabled) {
+      previous.current = identity;
+      anchor.current = null;
+      return;
+    }
+    if (previous.current !== identity && anchor.current) {
       const { scroller, id, offset } = anchor.current;
       const row = [...(root.current?.querySelectorAll<HTMLElement>('['+attribute+']') ?? [])].find(row => row.getAttribute(attribute) === id);
       if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
     }
     previous.current = identity;
     remember();
-  });
+  }, [enabled, identity, filter, remember]);
+  // An unrelated chat commit cannot move the reader. Track changes to the
+  // list's own geometry (e.g. expanded rows) separately from its order.
+  const hasRows = ordered.length > 0;
+  useLayoutEffect(() => {
+    const box = root.current;
+    if (!enabled || !hasRows || !box) return;
+    const observer = new ResizeObserver(remember);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [enabled, hasRows, root, remember]);
   return ordered;
 }
