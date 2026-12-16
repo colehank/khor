@@ -151,8 +151,8 @@ function transport(){
    wire.thinLanding=null;
    value.entries=value.entries.slice(-1);
   }
-  if(wire.blankSeek>0){
-   wire.blankSeek--;
+  if(wire.blankSeek && args.binding==='scrollbar' && args.cursor==='page:64'){
+   wire.blankSeek.push(args.newer?'newer':'older');
    value.entries=[];
   }
   const slow=wire.slow;
@@ -608,9 +608,17 @@ try{
       const placed=await thumb.boundingBox(),target=box.y+box.height*.25;
       return placed && placed.y<=target+2 && placed.y+placed.height>=target-2;
      },'The destination is within the thumb representing the visible source range');
-     await page.evaluate(()=>{window.__scrollWire.blankSeek=2;});
+     // Hide rows 0–127 for this seek only. A late prefetch from the previous
+     // position may still arrive before either side of the page:64 boundary.
+     await page.evaluate(()=>{window.__scrollWire.blankSeek=[];});
      await bar.press('Home');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 128 —')&&el.scrollTop<2),'Home crosses two invisible pages without another gesture');
+     const hidden=await page.evaluate(()=>{
+      const wire=window.__scrollWire,seen=wire.blankSeek;
+      wire.blankSeek=null;
+      return seen;
+     });
+     assert.deepEqual(hidden,['older','newer'],'Home traverses both hidden ranges once');
      await bar.press('Home');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 0 —')&&el.scrollTop<2),'Home opens the beginning');
      assert.equal(await bar.getAttribute('aria-valuenow'),'0');
