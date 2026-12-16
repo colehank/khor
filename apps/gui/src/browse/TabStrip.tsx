@@ -55,7 +55,7 @@ import { usePillSignal } from "@/lib/pill-signal";
 // every strip is the glass one at the top; the phone's band is
 // `SessionBar`'s, and the narrow shell's count (`TabCount`, below) is
 // `DetailPane`'s head's.
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Avatar } from "@/gen/bindings/Avatar";
 import { EditableName, useSinglePress } from "@/components/EditableName";
@@ -348,41 +348,43 @@ function TabOpen({ menu, children }: { menu?: RowAction[]; children: ReactNode }
   return menu && menu.length > 0 ? <RowMenu items={menu}>{children}</RowMenu> : <>{children}</>;
 }
 
-/**
- * **The strip re-balances with the usual transition** (UX-25 addendum).
- * The pills' widths are flex's (the pill in front its name, the rest an
- * equal share), so a choice re-lays the whole row at once; this runs each
- * pill from the width it had to the width it has, over the chosen piece's
- * trip (`lib/travel`, the same beat), so the eye sees the front pill grow
- * and its neighbours give way rather than a snap. Widths are noted at
- * every layout and on the strip's resize, so the run starts from where
- * the pills really were. Reduced motion: no run.
- */
-function useRebalance(host: () => HTMLElement | null, active: string, kick = 0) {
-  const was = useRef(new Map<string, number>());
-  const last = useRef(active);
-  // **…and when a held row lets go** (UX-45): `kick` counts the releases,
-  // so the tabs grow back into the room over the same beat, not a snap.
-  const kicked = useRef(kick);
-  const note = () => {
-    const h = host();
-    if (!h) return;
-    was.current = new Map([...h.querySelectorAll<HTMLElement>(":scope > [data-tab]")].map((t) => [t.getAttribute("data-tab") ?? "", t.getBoundingClientRect().width]));
-  };
+/** Keep the widths painted by flex, including the held row after a close.
+ * Unrelated shell commits must not force layout in the history pane. */
+function useRebalance(strip: RefObject<HTMLElement | null>, members: string, spread: boolean, active: string, kick: number) {
+  const widths = useRef(new Map<string, number>());
   useLayoutEffect(() => {
-    const h = host();
-    if (!h) return;
-    const before = was.current;
-    const changed = last.current !== active || kicked.current !== kick;
-    last.current = active;
-    kicked.current = kick;
-    note();
-    if (!changed || before.size === 0 || stillMotion()) return;
+    const row = strip.current;
+    if (!row || spread) return;
+    const sizes = widths.current;
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.target.getBoundingClientRect().width;
+        if (width > 0) sizes.set(entry.target.getAttribute("data-tab") ?? "", width);
+      }
+    });
+    const current = new Set<string>();
+    for (const tab of row.querySelectorAll<HTMLElement>(":scope > [data-tab]")) {
+      current.add(tab.dataset.tab ?? "");
+      observer.observe(tab, { box: "border-box" });
+    }
+    for (const id of sizes.keys()) if (!current.has(id)) sizes.delete(id);
+    return () => observer.disconnect();
+  }, [strip, members, spread]);
+
+  // Only a new selection or releasing a held row can start a width transition.
+  const last = useRef({ active, kick });
+  useLayoutEffect(() => {
+    const row = strip.current;
+    const changed = last.current.active !== active || last.current.kick !== kick;
+    last.current = { active, kick };
+    if (!changed || !row || spread || !widths.current.size || stillMotion()) return;
+    // Read all destinations before starting the first animation.
+    const tabs = [...row.querySelectorAll<HTMLElement>(":scope > [data-tab]")];
+    const next = tabs.map(tab => tab.getBoundingClientRect().width);
     const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-move").trim() || "ease";
-    for (const t of h.querySelectorAll<HTMLElement>(":scope > [data-tab]")) {
-      const id = t.getAttribute("data-tab") ?? "";
-      const from = before.get(id);
-      const to = was.current.get(id) ?? 0;
+    for (const [index, t] of tabs.entries()) {
+      const from = widths.current.get(t.dataset.tab ?? "");
+      const to = next[index];
       if (from === undefined || Math.abs(from - to) < 1) continue;
       t.animate(
         [
@@ -392,8 +394,7 @@ function useRebalance(host: () => HTMLElement | null, active: string, kick = 0) 
         { duration: TRIP_MS, easing: ease },
       );
     }
-  });
-  return { note };
+  }, [strip, active, kick, spread]);
 }
 
 export function TabFrontAct({face:f,tipSide="bottom"}:{face:TabFace|undefined;tipSide?:"top"|"bottom"}) {
@@ -525,6 +526,7 @@ export function TabStrip({
   const tabPiece = (tab: HTMLElement) => grouped
     ? tab.querySelector<HTMLElement>(":scope > [data-tab-head]")
     : tab;
+  const members = faces.map(f => f.id).sort().join("\n");
   useTravel(nested ? `tabs:${travelId}` : "tabs", () => strip.current, active, {
     current: h => {
       const tab = h.querySelector<HTMLElement>(':scope > [data-tab][data-on="true"]');
@@ -537,13 +539,13 @@ export function TabStrip({
       // the outer session's glass towards the content or its + control.
       return tab?.parentElement === h ? tabPiece(tab) : null;
     },
-    members: faces.map(f => f.id).sort().join("\n"),
+    members,
     durationToken: nested ? "--dur-180" : undefined,
   });
   /** How many times a held row has let go (`held`): the re-balance runs
       on each. */
   const [released, setReleased] = useState(0);
-  const widths = useRebalance(() => spread ? null : strip.current, active, released);
+  useRebalance(strip, members, spread, active, released);
   const reorder=useTabReorder({host:()=>strip.current,selector:"[data-tab]",ids:faces.map(f=>f.id),onReorder:spread?undefined:onReorder,exclude:nested?undefined:"[data-content-tabs]",onStart:()=>releaseHeld()});
   const orderedFaces=reorder.order.map(id=>faces.find(f=>f.id===id)).filter((f):f is TabFace=>!!f);
   /** Which ends have a tab cut off behind them, for the fade on that
@@ -600,7 +602,6 @@ export function TabStrip({
     const measure = () => {
       const over = el.scrollWidth - el.clientWidth;
       setCut({ left: el.scrollLeft > 1, right: over - el.scrollLeft > 1 });
-      widths.note();
     };
     measure();
     // The observer catches the region changing; the dependency catches

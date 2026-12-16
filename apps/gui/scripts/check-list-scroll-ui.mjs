@@ -52,7 +52,18 @@ function OrderProbe(){
    <div ref={root}>{ordered.map(row=><div key={row.id} data-side-row={row.id} style={{height:row.expanded?48:32}}>{row.id}</div>)}</div>
  </div>;
 }
-createRoot(document.getElementById('root')).render(location.search==='?order'?<OrderProbe/>:<Probe/>);
+import {TabStrip} from '/src/browse/TabStrip';
+import {SettingsProvider} from '/src/settings';
+const app=createRoot(document.getElementById('root'));
+if(location.search==='?tabs'){
+ document.documentElement.removeAttribute('data-narrow');
+ window.renderStrip=(active='a',ids=['a','b','c'])=>flushSync(()=>app.render(
+  <SettingsProvider value={[]}><TooltipProvider><div style={{width:'100%'}}>
+    <TabStrip faces={ids.map(id=>({id,label:id,path:''}))} active={active} onFocus={()=>{}} onClose={()=>{}}/>
+  </div></TooltipProvider></SettingsProvider>
+ ));
+ window.renderStrip();
+}else app.render(location.search==='?order'?<OrderProbe/>:<Probe/>);
 `);
 
 let server, browser;
@@ -276,6 +287,29 @@ try {
     await page.locator('[data-side-row="first"]').waitFor({state:'attached'});
     assert.equal(await top(), initial, 'inserting above the reader must preserve its position');
 
+    // History and shell updates can commit frequently while the tab strip stays put.
+    await page.goto(`http://127.0.0.1:${port}/${basename(fixture)}/index.html?tabs`);
+    await page.locator('[data-tab="a"]').waitFor({state:'attached'});
+    const tabReads = await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const tabs = [...document.querySelectorAll('[data-tab-strip] > [data-tab]')];
+      if (tabs.length !== 3) throw Error('expected three real tabs');
+      let calls = 0;
+      for (const tab of tabs) {
+        const bounds = tab.getBoundingClientRect;
+        tab.getBoundingClientRect = () => { calls++; return bounds.call(tab); };
+      }
+      try { for (let i=0; i<10; i++) window.renderStrip(); }
+      finally { for (const tab of tabs) delete tab.getBoundingClientRect; }
+      return calls;
+    });
+    assert.equal(tabReads, 0, 'unrelated commits must not remeasure unchanged tabs');
+    await page.evaluate(() => window.renderStrip('c'));
+    await page.locator('[data-tab="c"][data-on="true"]').waitFor({state:'attached'});
+    await page.evaluate(() => window.renderStrip('d',['d','c','a']));
+    await page.locator('[data-tab="d"][data-on="true"]').waitFor({state:'attached'});
+    assert.equal(await page.locator('[data-tab="b"]').count(), 0);
     assert.deepEqual(errors, []);
     results.push({engine: name, syntheticTouchBoundary: true, geometry: before, realIphoneGesture: 'pending'});
     await browser.close(); browser = null;
