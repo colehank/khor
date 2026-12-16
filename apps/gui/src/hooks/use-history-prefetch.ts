@@ -16,7 +16,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
  const direction=useRef<'up'|'down'|null>(null);
  useEffect(()=>{
   const element=root.current;if(!element)return;
-  let frame=0,touchY:number|null=null,pointer=false,lastTop=element.scrollTop,inputActive=false;
+  let frame:number|null=null,afterFrame:number|null=null;
+  let touchY:number|null=null,pointer=false,lastTop=element.scrollTop,inputActive=false;
   let speed=0,lastInputAt=0;
   type PageLayout = {
     intent: 'up' | 'down'; cursor: string; edge: HistoryEdge; owner: typeof visit.current;
@@ -34,7 +35,7 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
     height: listHeight(),
   });
   const ask=()=>{
-   frame=0;
+   afterFrame=null;
    const {state,load,newer}=current.current;
    if(!state?.loaded||state.error||element.clientHeight<=0||document.hidden){setBlocked(null);return;}
    // TanStack's corrected layout offset keeps a deferred native write
@@ -109,7 +110,17 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const accepted=target?.direction==='older'?load(intent===null&&readingLatest.current,stillWanted):newer(stillWanted);
    if(accepted){armed.current=false;owner.seen.add(cursor);owner.count++;}
   };
-  const schedule=()=>{if(!frame)frame=requestAnimationFrame(ask);};askNow.current=schedule;
+  // Virtual rows can still change size in this frame. Read the latest
+  // position after rendering so prefetch does not force layout between
+  // writes. Coalesce input until the read, including a direction reversal.
+  const schedule=()=>{
+   if(frame!==null||afterFrame!==null)return;
+   frame=requestAnimationFrame(()=>{
+    frame=null;
+    afterFrame=window.setTimeout(ask,0);
+   });
+  };
+  askNow.current=schedule;
   const move=(up:boolean,distance=element.clientHeight)=>{
    const now=performance.now(),elapsed=now-lastInputAt;
    speed=elapsed>0&&elapsed<180 ? speed*.65+Math.abs(distance)/elapsed*.35 : 0;
@@ -150,7 +161,10 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
   element.addEventListener('touchstart',touchStart,{passive:true});element.addEventListener('touchmove',touchMove,{passive:true});element.addEventListener('keydown',key);
   element.addEventListener('touchend',touchEnd,{passive:true});element.addEventListener('touchcancel',touchEnd,{passive:true});element.addEventListener('scrollend',scrollEnd);
   schedule();
-  return()=>{cancelAnimationFrame(frame);observer.disconnect();askNow.current=()=>{};element.removeEventListener('scroll',scroll);element.removeEventListener('wheel',wheel);element.removeEventListener('pointerdown',pointerDown);document.removeEventListener('pointerup',pointerUp);document.removeEventListener('pointercancel',pointerUp);element.removeEventListener('touchstart',touchStart);element.removeEventListener('touchmove',touchMove);element.removeEventListener('touchend',touchEnd);element.removeEventListener('touchcancel',touchEnd);element.removeEventListener('scrollend',scrollEnd);element.removeEventListener('keydown',key);};
+  return()=>{
+   if(frame!==null)cancelAnimationFrame(frame);
+   if(afterFrame!==null)window.clearTimeout(afterFrame);
+   observer.disconnect();askNow.current=()=>{};element.removeEventListener('scroll',scroll);element.removeEventListener('wheel',wheel);element.removeEventListener('pointerdown',pointerDown);document.removeEventListener('pointerup',pointerUp);document.removeEventListener('pointercancel',pointerUp);element.removeEventListener('touchstart',touchStart);element.removeEventListener('touchmove',touchMove);element.removeEventListener('touchend',touchEnd);element.removeEventListener('touchcancel',touchEnd);element.removeEventListener('scrollend',scrollEnd);element.removeEventListener('keydown',key);};
  },[root,readingLatest]);
  useEffect(()=>{
   if(!state){direction.current=null;armed.current=false;visit.current={seen:new Set(),count:0};setBlocked(null);}
