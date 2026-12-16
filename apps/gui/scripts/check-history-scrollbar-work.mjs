@@ -8,11 +8,14 @@ const body=stripTypeScriptTypes(source.slice(source.indexOf('  const track ='),s
 let serial=0,frameQueue=new Map(),reads=0,styles=0,subscriptions=0,disconnects=0;
 const raf=fn=>{frameQueue.set(++serial,fn);return serial;};
 const cancel=id=>frameQueue.delete(id);
-const flush=()=>{const callbacks=[...frameQueue.values()];frameQueue.clear();for(const fn of callbacks)fn();};
+const tasks=new Map();
+const defer=fn=>{tasks.set(++serial,fn);return serial;};
+const drain=queue=>{const callbacks=[...queue.values()];queue.clear();for(const fn of callbacks)fn();};
+const flush=()=>{drain(frameQueue);drain(tasks);};
 const viewportSource=readFileSync(new URL('../src/lib/history-viewport.ts',import.meta.url),'utf8');
 const frameSource=stripTypeScriptTypes(viewportSource.slice(viewportSource.indexOf('type Entries =')),{mode:'strip'}).replaceAll('export ','');
 const sample=(view,latest,entries)=>{reads++;return {...view.sample,tail:latest&&view.tail,entry:entries[0]};};
-const frame=Function('requestAnimationFrame','cancelAnimationFrame','historyViewport',frameSource+';return historyViewportFrame;')(raf,cancel,sample);
+const frame=Function('requestAnimationFrame','cancelAnimationFrame','historyViewport','setTimeout','clearTimeout',frameSource+';return historyViewportFrame;')(raf,cancel,sample,defer,id=>tasks.delete(id));
 const observers=[];
 class Observer {constructor(fn){this.fn=fn;observers.push(this);subscriptions++;}observe(){}unobserve(){}disconnect(){disconnects++;}}
 const pane={scrollTop:60,tail:false,firstElementChild:{},sample:{from:20,to:40},listeners:new Set(),
@@ -46,6 +49,6 @@ pane.sample={from:40,to:80};for(const listener of pane.listeners)listener();flus
 rail.clientHeight=300;observers.at(-1).fn();flush();state=render().bar;assert.equal(state.height,300*40/129);
 props={...props,history:{...props.history,older:null}};pane.scrollTop=0;render();flush();assert.equal(render().bar.position,0);
 props={...props,history:{...props.history,latest:true}};pane.tail=true;render();flush();assert.equal(render().bar.position,1);
-const beforeCleanup=reads;for(const listener of pane.listeners)listener();assert(frameQueue.size>0);
-for(const hook of hooks)hook?.cleanup?.();flush();assert.equal(reads,beforeCleanup);assert.equal(pane.listeners.size,0);assert.equal(disconnects,1);
+const beforeCleanup=reads;for(const listener of pane.listeners)listener();assert(frameQueue.size>0);drain(frameQueue);assert.equal(tasks.size,1);
+for(const hook of hooks)hook?.cleanup?.();assert.equal(tasks.size,0);flush();assert.equal(reads,beforeCleanup);assert.equal(pane.listeners.size,0);assert.equal(disconnects,1);
 console.log(JSON.stringify({metadataCommits:30,sourceCommits:30,sourceReads:1,subscriptions,disconnects,styles,passed:true}));

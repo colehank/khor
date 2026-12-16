@@ -58,7 +58,8 @@ export function historyViewport(pane: HTMLElement, latest: boolean, entries: rea
 type Entries = readonly (string | undefined)[];
 type ReadViewport = (latest: boolean, entries: Entries) => ReturnType<typeof historyViewport>;
 type ViewportListener = (read: ReadViewport) => void;
-const pendingViews = new WeakMap<HTMLElement, {frame: number; listeners: Set<ViewportListener>}>();
+type PendingView = {frame: number; task?: ReturnType<typeof setTimeout>; listeners: Set<ViewportListener>};
+const pendingViews = new WeakMap<HTMLElement, PendingView>();
 
 /** Share one live layout pass between the turn rail and scrollbar. Nothing
  * survives the callback, even when the next frame has the same scrollTop. */
@@ -70,7 +71,7 @@ export function historyViewportFrame(pane: HTMLElement, listener: ViewportListen
       return;
     }
     const listeners = new Set([listener]);
-    const frame = requestAnimationFrame(() => {
+    const sampleView = () => {
       pendingViews.delete(pane);
       let sample: {latest: boolean; entries: Entries; view: ReturnType<typeof historyViewport>} | undefined;
       const read: ReadViewport = (latest, entries) => {
@@ -79,13 +80,21 @@ export function historyViewportFrame(pane: HTMLElement, listener: ViewportListen
         return sample.view;
       };
       for (const notify of listeners) notify(read);
+    };
+    // The virtualizer can write row sizes in this frame. Give the browser
+    // a chance to lay them out before these passive indicators read them.
+    // Anchoring and interactive scrolls still use historyViewport directly.
+    const frame = requestAnimationFrame(() => {
+      next.task = setTimeout(sampleView, 0);
     });
-    pendingViews.set(pane, {frame, listeners});
+    const next: PendingView = {frame, listeners};
+    pendingViews.set(pane, next);
   };
   const cancel = () => {
     const pending = pendingViews.get(pane);
     if (pending?.listeners.delete(listener) && !pending.listeners.size) {
-      cancelAnimationFrame(pending.frame);
+      if (pending.task === undefined) cancelAnimationFrame(pending.frame);
+      else clearTimeout(pending.task);
       pendingViews.delete(pane);
     }
   };
