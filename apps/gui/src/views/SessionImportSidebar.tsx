@@ -1,3 +1,4 @@
+import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {markImportApplying} from '@/lib/session-import-progress';
 import {importAgentFacts} from '@/lib/import-agent-facts';
 import {useFocusedPage} from "@/lib/focused-page";
@@ -51,8 +52,8 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,onPreview,onImported,onOpen}:{
-  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;previewKey:string|null;
+export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKey,onCancel,onPreview,onImported,onOpen}:{
+  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;previewKey:string|null;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
 }){
   useFocusedPage();
@@ -69,6 +70,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   useEffect(()=>{if(searching)searchField.current?.focus({preventScroll:true});},[searching]);
   const [arrange,setArrange]=useState<'workspace'|'recent'>('workspace');
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
+  useAgentDiscovery(watchCatalog&&!offline&&!batch&&!refreshing?home:null);
   const [picked,setPicked]=useState(new Map<string,Choice>());
   const [error,setError]=useState<string|null>(null),[problems,setProblems]=useState<Record<string,string>>({});
   const [imported,setImported]=useState(0),[failures,setFailures]=useState<Record<string,string>>({});

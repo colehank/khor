@@ -1,7 +1,6 @@
 import {clearHistoryPageCache} from '@/lib/history-page-cache';
 import {readPerformance} from '@/lib/read-performance';
 import {NavigationFeedback} from '@/lib/navigation-feedback';
-import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AppSidebar} from '@/components/AppSidebar';
 import {Button} from '@/components/ui/button';
@@ -331,7 +330,6 @@ export default function App() {
    */
   const lock = useLock();
   useEffect(()=>{if(lock.locked)clearHistoryPageCache()},[lock.locked]);
-  useAgentDiscovery(!lock.locked&&windowFocused);
   // The two seats of the left block (docs/SHELL.md 第十三轮): where a
   // landing's head and its list column go. Made here, above every early
   // return, because they are a hook and the block is drawn below.
@@ -1881,6 +1879,7 @@ export default function App() {
       if(creating.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
       setCreating(null);sessionTabs.open(id);setScreen('detail');
     }}/>:sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
+    watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&(!narrow||screen==='list')}
     previewKey={importPreview&&selected===IMPORT_PREVIEW_TAB?importRowKey(importPreview.home,importPreview.row):null}
     onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
     onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}

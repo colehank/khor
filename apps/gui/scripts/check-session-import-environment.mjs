@@ -182,6 +182,15 @@ async function checkProfile(browser, usage, profile) {
     } else assert.equal((await bridge.catalog()).rows.length,0);
     assert.equal((await bridge.sessions()).length,0);
     await open();
+    if (profile==='cli') {
+      // Observe two actual list refreshes in an unlocked window with agents
+      // on PATH. The import picker below must still discover them on demand.
+      await page.locator('[data-pane-new]:visible').first().waitFor();
+      const reads=await page.evaluate(()=>window.__sessionReads??0);
+      await page.waitForFunction(n=>window.__sessionReads>=n+2,reads);
+      assert.equal(actions.filter(a=>a.kind==='refresh').length,0,
+        'a normal session list must not launch import discovery');
+    }
     await sidebar();
     if (profile==='adapters') {
       await row(rows[0].id).waitFor();

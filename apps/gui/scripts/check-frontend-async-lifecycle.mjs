@@ -198,6 +198,36 @@ try{
   const agent=name=>({agent:name,at_ms:null,status:'sessions',read:true});
   const row=name=>({agent:name,native_id:name,title:name,cwd:'/synthetic',updated_at:null,intent:'import',takeover:true,execution:'ended',existing_id:null});
   const catalog=(at_ms,names=['a','b'])=>({home:'source',at_ms,agents:[agent('a'),agent('b')],rows:names.map(row)});
+  await check('catalog','only the selected import source can start a background refresh',async()=>{
+    const window=environment(),timers=new Map(),started=[],calls=[],inventory=deferred();
+    let next=0;
+    window.setTimeout=run=>{timers.set(++next,run);return next;};
+    window.clearTimeout=id=>timers.delete(id);
+    const tick=()=>{assert.equal(timers.size,1);const [[id,run]]=timers;timers.delete(id);return run();};
+    const fleet={agents:['a','b'].map(id=>({id,program:'/test',road:'registry-acp'}))};
+    put('__asyncTransport',{
+      agentFleet:async home=>{started.push(home);return home==='previous'?inventory.promise:fleet;},
+      sessionImport:async(home,action)=>{
+        if(action.kind==='refresh')calls.push([home,action.agent]);
+        return {kind:'catalog',value:{...catalog(1),home}};
+      },
+    });
+    const {useAgentDiscovery}=await importCode(await bundle('src/hooks/use-agent-discovery.ts'));
+    const state={home:null},f=hooks(props=>useAgentDiscovery(props.home),state);
+    try{
+      assert.equal(timers.size,0);
+      state.home='previous';f.render();
+      const stale=tick();
+      state.home='active';f.render();
+      inventory.resolve(fleet);await stale;
+      assert.deepEqual(calls,[]);
+      document.hidden=true;await tick();assert.deepEqual(started,['previous']);
+      document.hidden=false;await tick();
+      assert.deepEqual(started,['previous','active']);
+      assert.deepEqual(calls,[['active','a'],['active','b']]);
+      state.home=null;f.render();assert.equal(timers.size,0);
+    }finally{f.unmount();}
+  });
   async function catalogFixture({installed=true}={}){
     const window=environment(),requests=[];
     put('__asyncTransport',{
