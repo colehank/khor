@@ -90,10 +90,11 @@ falls back to a branch.
 | Other ACP agents | Listing, read-only history, creation, load, resume, close and fork are separate capabilities. An ACP handshake alone cannot establish exclusive ownership. |
 
 Cold takeover requires a tested provider and lock protocol. The current CLI
-checks cover Codex 0.175.0 and 0.177.4 and DSH 0.2.1-rc.5, 0.2.2-rc.5 and
-0.3.0-rc.2. A matching version alone is insufficient. If ownership cannot
-be established, close the external session and refresh. A process scan that
-finds no owner is insufficient evidence of release.
+checks cover Codex 0.175.0, 0.177.4 and 0.178.0. For DSH they cover
+0.2.1-rc.5, 0.2.2-rc.5 and 0.3.0-rc.2. If a CLI version is unverified,
+Khor disables writable takeover. A matching version alone is
+insufficient. If Khor cannot verify ownership, close the external session
+and refresh. Finding no owner in a process scan cannot establish release.
 
 If Codex returns `auth_required`, sign in with Codex on the execution machine
 or restore the credentials for its configured model provider. Then refresh

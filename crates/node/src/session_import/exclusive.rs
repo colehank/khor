@@ -160,7 +160,7 @@ pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
         native_history_agent(&snapshot.spec)?,
         snapshot.exclusive_cli.as_deref()?,
     ) {
-        ("codex", "codex-cli 0.175.0" | "codex-cli 0.177.4")
+        ("codex", "codex-cli 0.175.0" | "codex-cli 0.177.4" | "codex-cli 0.178.0")
             if snapshot.catalog.capabilities.load =>
         {
             Some("codex")
