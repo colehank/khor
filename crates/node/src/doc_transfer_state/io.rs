@@ -19,7 +19,7 @@ const HEADER: usize = 8 + 8 + 8 + 32;
 static LOCAL: Mutex<()> = Mutex::new(());
 const ROOT_LIMIT: usize = 64;
 const WAITER_LIMIT: usize = 64;
-const OPEN_WAIT: Duration = Duration::from_secs(1);
+pub(super) const OPEN_WAIT: Duration = Duration::from_secs(1);
 static ROOTS: Mutex<RootAdmission> = Mutex::new(RootAdmission {
     owners: Vec::new(),
     waiters: Vec::new(),
@@ -696,10 +696,11 @@ pub(super) fn bootstrap_view(root: &Path) -> Result<BootstrapView, String> {
     Ok(BootstrapView::Images(images))
 }
 
+#[cfg(test)]
 pub(super) fn gate(root: &Path) -> Result<Gate, Error> {
     try_gate(root)?.ok_or_else(Error::busy)
 }
-fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
+pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     let local = match LOCAL.try_lock() {
         Ok(guard) => guard,
         Err(TryLockError::Poisoned(error)) => error.into_inner(),

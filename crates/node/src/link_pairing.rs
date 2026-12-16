@@ -244,6 +244,7 @@ pub(crate) fn validate_vouch_action(action: &VouchAction) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum PairAccess {
     Metadata,
     Settlement,
@@ -273,20 +274,51 @@ impl Node {
         + 'static,
     ) -> Result<T, Error> {
         let context = self.doc_context()?;
-        let name = self.name().to_owned();
-        let (value, notices) = documents::on_worker(context.clone(), move |context| {
-            let trust = PairTrust::new(context.clone(), name);
-            let (mut state, root) = match access {
-                PairAccess::Metadata => (State::open(context)?, None),
-                PairAccess::Settlement => {
-                    let (state, guard) = State::open_for_settlement(context)?;
-                    (state, Some(guard))
-                }
-            };
-            let value = job(&trust, context, &mut state, root.as_ref())?;
-            Ok((value, state.notice_ids(context)?))
-        })
-        .await?;
+        enum Admission<J, T> {
+            Contended(J),
+            Complete(T),
+        }
+
+        let mut job = job;
+        let mut deadline = None;
+        let mut delay = Duration::from_millis(5);
+        let (value, notices) = loop {
+            let name = self.name().to_owned();
+            let step = documents::on_worker(context.clone(), move |context| {
+                let (mut state, root) = match access {
+                    PairAccess::Metadata => {
+                        if deadline.is_some_and(|until| Instant::now() >= until) {
+                            return Err(Error::busy());
+                        }
+                        let Some(state) = State::try_open(context)? else {
+                            return Ok(Admission::Contended(job));
+                        };
+                        (state, None)
+                    }
+                    PairAccess::Settlement => {
+                        let (state, guard) = State::open_for_settlement(context)?;
+                        (state, Some(guard))
+                    }
+                };
+                let trust = PairTrust::new(context.clone(), name);
+                let value = job(&trust, context, &mut state, root.as_ref())?;
+                Ok(Admission::Complete((value, state.notice_ids(context)?)))
+            })
+            .await?;
+            match step {
+                Admission::Complete(result) => break result,
+                Admission::Contended(unstarted) => job = unstarted,
+            }
+            // Neither the single document worker nor any lease is held
+            // while waiting for another process to finish its publication.
+            let until = deadline.get_or_insert_with(|| Instant::now() + State::ADMISSION_WAIT);
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::busy());
+            }
+            tokio::time::sleep(delay.min(remaining)).await;
+            delay = (delay * 2).min(Duration::from_millis(40));
+        };
         self.deliver_doc_notices(context, notices).await?;
         Ok(value)
     }
