@@ -36,7 +36,12 @@ function harness({observer=true}={}){
   {setTimeout(fn,delay){timers.set(++serial,{fn,at:now+delay});return serial;}},id=>timers.delete(id),{now:()=>now},subscribe('backdrop'),subscribe('theme'),subscribe('press'));
  const mount=(control={visible:true},kind='kind-a')=>{
   let done=null;
-  const stop=rehearsing(finish=>{attempts++;if(!control.visible||control.disabled||control.quiet)return finish();draws++;done=finish;pending.add(control);},()=>{ends++;done=null;pending.delete(control);},()=>kind,control);
+  control.isConnected=true;
+  const readKind=()=>{
+   assert(control.isConnected,'kind must not read a detached ref');
+   return kind;
+  };
+  const stop=rehearsing(finish=>{attempts++;if(!control.visible||control.disabled||control.quiet)return finish();draws++;done=finish;pending.add(control);},()=>{ends++;done=null;pending.delete(control);},readKind,control);
   return {stop,control,observer:observers.at(-1),finish(drew=true){assert(done,'a real rehearsal is under way');const complete=done;done=null;pending.delete(control);complete(drew);}};
  };
  const flushIdle=()=>{for(const [id,fn]of [...idle]){idle.delete(id);fn();}};
@@ -85,12 +90,24 @@ for(const gate of ['disabled','quiet']){
  const noObserver=harness({observer:false}),b=noObserver.mount();noObserver.flushIdle();assert.equal(noObserver.draws,1,'initial drawing does not depend on ResizeObserver support');b.finish();b.stop();checks++;
  const active=harness(),c=active.mount();active.flushIdle();c.stop();assert.equal(active.pending.size,0,'unmount cancels the running first lift too');checks++;
 }
-// All animation, quiet/disabled guards, kind ownership, retry and visibility
-// callbacks stay byte-for-byte upstream. Only one initializer is replaced.
+{
+ // React clears refs and removes the node before the passive effect is cleaned up.
+ const h=harness(),removed=h.mount(),next=h.mount();
+ removed.control.isConnected=false;
+ h.flushIdle();
+ assert.equal(h.attempts,0,'disconnected control cannot start drawing');
+ assert.equal(h.idle.size,1,'the next control still gets its turn');
+ removed.stop();
+ h.flushIdle();
+ assert.equal(h.draws,1,'the next control can draw the same kind');
+ next.finish();next.stop();assert.equal(h.idle.size,0);checks+=4;
+}
 const before='\t\tlet was = !unseen(control);',after='\t\tlet was = false;';
-assert.equal(scheduler,sdk.slice(sdk.indexOf('const line = [];'),sdk.indexOf('// src/internal/press.ts',sdk.indexOf('const line = [];'))).replace(before,after));
+const lookup='const of = kind();',guard='if (!control?.isConnected) return pass(go);\n\t\t\t'+lookup;
+assert.equal(sdk.split(lookup).length,2,'one upstream idle kind lookup');
+assert.equal(scheduler,sdk.slice(sdk.indexOf('const line = [];'),sdk.indexOf('// src/internal/press.ts',sdk.indexOf('const line = [];'))).replace(before,after).replace(lookup,guard));
 const scope=Function(stripTypeScriptTypes(declaration('scopeGlisseSelectors'),{mode:'strip'})+';return scopeGlisseSelectors;')();
 const oldTransformed=scope(sdk).replace('pressed.current = document.activeElement;','if (event.isPrimary) held.current = -Infinity;\n\t\t\tpressed.current = document.activeElement;');
 assert.equal(sdk.split(before).length,2,'one upstream rehearsal initializer');
-assert.equal(candidate,oldTransformed.replace(before,after),'every byte outside the rehearsal initializer retains existing transformations and animation code');
+assert.equal(candidate,oldTransformed.replace(before,after).replace(lookup,guard),'every byte outside both rehearsal edits retains existing transformations and animation code');
 console.log(JSON.stringify({checks,initialLayoutReads:0,passed:true}));
