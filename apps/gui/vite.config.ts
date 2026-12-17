@@ -23,7 +23,11 @@ function scopeGlisseSelectors(source: string): string {
 // page commits. Treat visibility as unknown until that first delivery; retry
 // already deduplicates queued/running/completed/settling/stopped rehearsals.
 function deferGlisseRehearsal(source: string): string {
-  return source.replace("\t\tlet was = !unseen(control);", "\t\tlet was = false;");
+  // React can detach a node before passive cleanup cancels the idle callback.
+  // Pass the turn on before kind() touches refs cleared during that commit.
+  return source
+    .replace("\t\tlet was = !unseen(control);", "\t\tlet was = false;")
+    .replace("const of = kind();", "if (!control?.isConnected) return pass(go);\n\t\t\tconst of = kind();");
 }
 
 // Glisse 1.0.2 keeps a 1.5s click guard after a touch hold. When the
