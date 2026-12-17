@@ -79,6 +79,7 @@ export function PathField({
   const cache=useRef(new Map<string,Promise<DirListing|null>>());
   const [offer,setOffer]=useState<Offer|null>(null),[picking,setPicking]=useState(false);
   const [home,setHome]=useState<{machine:string;path:string}|null>(null);
+  const [focused,setFocused]=useState(false);
   const edits=useRef({machine,typed:false});
   if(edits.current.machine!==machine)edits.current={machine,typed:false};
   useEffect(()=>{
@@ -87,8 +88,10 @@ export function PathField({
     return()=>{live=false};
   },[machine,keepHome]);
   useEffect(()=>{
-    if(value===""&&!edits.current.typed&&home?.machine===machine)onValueChange(home.path);
-  },[value,machine,home,onValueChange]);
+    // A delayed home can land between focus and the first keystroke.
+    // Leave the caret alone. Blur can still fill an untouched field.
+    if(!focused&&value===""&&!edits.current.typed&&home?.machine===machine)onValueChange(home.path);
+  },[focused,value,machine,home,onValueChange]);
 
   // A different machine is a different disk: nothing listed for the
   // last one says anything about this one.
@@ -171,6 +174,8 @@ export function PathField({
   placeholder={rest.placeholder??gui.dir_path_hint} inputValue={value} value={null}
   items={names.map(name=>({value:name,label:name,mark:{'data-path-completion':name,'data-omni-item':name}}))} filter={()=>true} empty={null}
   listMark={{'data-path-suggestions':true}} listNote={fresh?.truncated?gui.path_results_cut:undefined} side={placement==='above'?'top':undefined}
+  onFocus={event=>{setFocused(true);rest.onFocus?.(event);}}
+  onBlur={event=>{setFocused(false);rest.onBlur?.(event);}}
   onInputValueChange={next=>{edits.current.typed=true;onValueChange(next);}}
   onItemSelect={take}
   onKeyDown={event=>{

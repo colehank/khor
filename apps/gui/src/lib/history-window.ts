@@ -194,9 +194,10 @@ export function receiveHistoryPage(window: HistoryWindow, page: HistoryPage, dir
     return { pages: [page], older: page.older, newer: page.newer, latest: !page.has_more };
   }
   if (!pageHasContent(page)) {
-    return { ...window, older: direction === 'older' ? page.older : window.older,
+    const next = { ...window, older: direction === 'older' ? page.older : window.older,
       newer: direction === 'newer' ? page.newer : window.newer,
       latest: direction === 'newer' ? !page.has_more : window.latest };
+    return next.older === window.older && next.newer === window.newer && next.latest === window.latest ? window : next;
   }
   let pages = reconcileHistoryText(window.pages, page, direction);
   // A growing, unfinished record replaces its previous reference-only page.

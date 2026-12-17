@@ -11,6 +11,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_import_claim_resolves_same_directory_but_keeps_exact_arguments() {
+        use crate::gui_host::recovery_launch_bytes as launch;
+
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project one");
+        let other = root.path().join("project two");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&other).unwrap();
+        let cmd = vec![r#"{"command":"C:\\Program Files\\agent.exe"}"#.to_owned()];
+        let title = "会话 one";
+        let mut context = khor_acp::Environment::default();
+        let canonical = fs::canonicalize(&project).unwrap();
+        let (_, claim) = launch(&canonical, title, &cmd, &context).unwrap();
+        // Plain drive path on Windows, even if the temp root was verbatim.
+        #[cfg(windows)]
+        let project = std::path::PathBuf::from(
+            canonical
+                .to_str()
+                .unwrap()
+                .strip_prefix(r"\\?\")
+                .filter(|plain| std::path::Path::new(plain).is_absolute())
+                .unwrap_or(project.to_str().unwrap()),
+        );
+        let child = |path: &std::path::Path,
+                     title: &str,
+                     cmd: &[String],
+                     context: &khor_acp::Environment| {
+            launch(path, title, cmd, context).unwrap().1
+        };
+        assert_eq!(claim, child(&project, title, &cmd, &context));
+        assert_eq!(
+            claim,
+            child(&other.join("../project one"), title, &cmd, &context)
+        );
+        assert_ne!(claim, child(&other, title, &cmd, &context));
+        assert_ne!(claim, child(&project, "different", &cmd, &context));
+        assert_ne!(claim, child(&project, title, &["other".into()], &context));
+        context.additional_directories.push(other);
+        assert_ne!(claim, child(&project, title, &cmd, &context));
+        fs::remove_dir(&project).unwrap();
+        assert!(launch(&project, title, &cmd, &context).is_err());
+    }
+
+    #[test]
+    fn session_import_login_only_refines_a_confirmed_setup_refusal() {
+        let login = crate::session_import::public_refusal(khor_acp::Refusal::Login(
+            "private agent output".into(),
+        ));
+        for (reason, detail, expected) in [
+            ("setup-failed", Some(login.as_str()), "auth_required"),
+            (
+                "setup-failed",
+                Some("raw auth_required private output"),
+                "setup-failed",
+            ),
+            ("setup-failed", None, "setup-failed"),
+            ("cancelled", Some(login.as_str()), "cancelled"),
+        ] {
+            let result = import_reply(
+                RecoveryResult::Refused {
+                    reason: reason.into(),
+                },
+                detail,
+            );
+            assert!(matches!(result, RecoveryResult::Refused { reason } if reason == expected));
+        }
+        let result = import_reply(
+            RecoveryResult::Unknown {
+                id: SessionId("observe/test".into()),
+                attempt_epoch: "1".into(),
+                reason: "uncertain".into(),
+            },
+            Some(&login),
+        );
+        assert!(matches!(result, RecoveryResult::Unknown { reason, .. } if reason == "uncertain"));
+    }
+
+    #[test]
     fn explicit_shell_choice_is_durable_and_cannot_be_rebound() {
         use crate::shell_start::WindowsShell;
 
@@ -89,6 +167,19 @@ enum NativePreparation {
     Reply(RecoveryResult),
 }
 
+/// The ghost writes a finite public category after retiring the transport.
+/// A note alone cannot turn Pending, Unknown, or an opened run into a refusal.
+/// Never forward arbitrary agent output or change the durable attempt schema.
+fn import_reply(mut result: RecoveryResult, detail: Option<&str>) -> RecoveryResult {
+    if let RecoveryResult::Refused { reason } = &mut result
+        && reason == "setup-failed"
+        && detail == Some(crate::session_import::IMPORT_LOGIN)
+    {
+        *reason = "auth_required".into();
+    }
+    result
+}
+
 pub(super) fn action_token(value: &RecoveryToken) -> Result<recovery_attempt::Token, String> {
     if value.epoch.is_empty()
         || value.epoch.len() > 20
@@ -162,6 +253,10 @@ fn native_preparation(
     Ok(NativePreparation::Reply(reply))
 }
 
+fn foreground_gone(process: &recovery_attempt::ProcessStamp) -> bool {
+    matches!(proc_identity::foreground(process), proc_identity::Foreground::Absent(proof) if proof.is_for(process))
+}
+
 impl LiveKind {
     pub(super) fn shell_recovery_execution(
         &self,
@@ -193,14 +288,45 @@ impl LiveKind {
 
     /// Native evidence may fill a previously empty alias, never overrule an
     /// explicit unresolved Journal, cleanup barrier or mismatched binding.
-    pub(crate) fn external_recovery_unblocked(&self, native: &Identity) -> Result<bool, String> {
+    pub(crate) fn external_recovery_unblocked(
+        &self,
+        native: &Identity,
+        verified_native: bool,
+    ) -> Result<bool, String> {
         for id in super::native_aliases(native) {
             let directory = self.dir(&id).ok_or("invalid source alias")?;
-            if recovery_attempt::observed_alias_ended(&directory, &id, native)? == Some(false) {
+            if recovery_attempt::alias_ended(
+                &directory,
+                &id,
+                native,
+                verified_native.then_some(foreground_gone),
+            )? == Some(false)
+            {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    pub(crate) fn retryable_import(
+        &self,
+        id: &SessionId,
+        native: &Identity,
+        nonce: &str,
+        bound_native: bool,
+    ) -> Result<bool, String> {
+        let directory = self.dir(id).ok_or("invalid import session identity")?;
+        Ok(
+            recovery_attempt::refused_import(&directory, id, native, nonce)?
+                || (bound_native
+                    && recovery_attempt::interrupted_import(
+                        &directory,
+                        id,
+                        native,
+                        nonce,
+                        foreground_gone,
+                    )?),
+        )
     }
 
     fn observed_record_ended(
@@ -216,6 +342,17 @@ impl LiveKind {
         {
             return Ok(false);
         }
+        if record.adopt_on_open
+            && record.reference.namespace == khor_core::ObservationNamespace::Native
+            && record.import_spec.is_some()
+        {
+            return Ok(crate::session_import::exclusive::recovery_allowed(
+                &self.root,
+                native,
+                record,
+                require_fresh,
+            )? && self.external_recovery_unblocked(native, true)?);
+        }
         // Preview and old read-only observations never acquire this opt-in.
         if !record.adopt_on_open
             || record.reference.namespace != khor_core::ObservationNamespace::Acp
@@ -230,7 +367,7 @@ impl LiveKind {
             let Some(cwd) = record.cwd.as_deref() else {
                 return Ok(false);
             };
-            Ok(self.external_recovery_unblocked(native)?
+            Ok(self.external_recovery_unblocked(native, false)?
                 && crate::session_import::external_recovery_ended(
                     &self.root,
                     native,
@@ -464,14 +601,14 @@ impl crate::Node {
             Self::user_path()
         };
         let spec = match native.agent.as_str() {
-            crate::adaptor::claude::VENDOR => crate::AgentSpec {
-                command: crate::installed_exe()?.display().to_string(),
-                args: vec!["_cagent".into()],
-            },
-            crate::adaptor::codex::VENDOR => crate::AgentSpec {
-                command: crate::installed_exe()?.display().to_string(),
-                args: vec!["_codexagent".into()],
-            },
+            // Use the identical execution-home CLI selection for initial
+            // creation and recovery, including programs outside PATH.
+            crate::adaptor::claude::VENDOR => crate::agent_registry::builtin("claude-acp")
+                .and_then(|agent| agent.spec())
+                .ok_or("Claude adapter unavailable")?,
+            crate::adaptor::codex::VENDOR => crate::agent_registry::builtin("codex-acp")
+                .and_then(|agent| agent.spec())
+                .ok_or("Codex adapter unavailable")?,
             name if readonly => khor_sync::store::read_snapshot::<khor_sync::agents::AgentDoc>(
                 &khor_sync::agents::agents_dir(self.root()),
                 self.peer,
@@ -481,17 +618,15 @@ impl crate::Node {
             .ok_or("native agent is not registered")?,
             name => self.agent_or_refuse(name)?,
         };
-        let cmd = vec![Self::launch_on(&spec, path)?];
+        let cmd = vec![Self::agent_launch_on(&spec, path, self.root())?];
         let cwd =
             std::path::PathBuf::from(place.ok_or("the session has no recorded working directory")?);
         if !cwd.is_dir() {
             return Err(msg::no_such_dir(cwd.display()));
         }
-        let cwd = fs::canonicalize(cwd).map_err(|error| error.to_string())?;
         let title = title.to_owned();
         let context = crate::gui_host::saved_environment(self.root(), &native.native_id)?;
-        let encoded = serde_json::to_vec(&(&cwd, &title, &cmd, &context))
-            .map_err(|error| error.to_string())?;
+        let (cwd, encoded) = crate::gui_host::recovery_launch_bytes(&cwd, &title, &cmd, &context)?;
         Ok(NativeLaunch {
             native,
             cwd,
@@ -772,7 +907,22 @@ impl crate::Node {
                 recovery_attempt::matching_support(&directory, &native, &launch.encoded).ok()
             })
             .unwrap_or(RecoverySupport::Unknown);
-        let admissible = recovery_attempt::offer_action_allowed(&directory)?;
+        let mut admissible = recovery_attempt::offer_action_allowed(&directory)?;
+        // A killed host cannot write an exit receipt. Limit this extra probe
+        // to a published native import, never a legacy row or a normal list.
+        // The explicit action rechecks the source and holds the Journal fence.
+        if !admissible
+            && !observed_live
+            && self.live.published_observation(id)? == Some(true)
+            && let Some(record) = crate::session_content::Observation::for_claim(self.root(), id)?
+            && record.adopt_on_open
+            && record.reference.namespace == khor_core::ObservationNamespace::Native
+            && record.import_spec.is_some()
+            && self.live.observed_record_ended(&native, &record, false)?
+        {
+            offer.execution = Execution::Ended;
+            admissible = true;
+        }
         offer.action = if observed_live {
             Action::Join
         } else if admissible {
@@ -850,20 +1000,53 @@ impl crate::Node {
                 return Ok(reply);
             }
             let (_, meta) = self.recovery_row(id)?;
-            let observed =
-                crate::session_content::Observation::read(self.root(), id)?.filter(|record| {
-                    record.adopt_on_open
-                        && record.import_spec.as_ref().is_some_and(|spec| {
-                            crate::session_import::audited_external_source(&native.agent, spec)
-                        })
-                });
-            if observed.is_some() {
-                if let Err(reason) = self
-                    .recheck_import_recovery(&native.agent, &native.native_id)
-                    .await
-                {
-                    return Ok(RecoveryResult::Refused { reason });
+            // A lost Apply reply can leave a published run with pending
+            // metadata. Recover its exact source before checking the lease.
+            let observed = crate::session_content::Observation::for_claim(self.root(), id)?
+                .filter(|record| record.adopt_on_open && record.import_spec.is_some());
+            // A successful recovery is now holding the original writer. Do
+            // not ask it to release its own lock just to replay its receipt.
+            // No endpoint or spawn authority is returned by this branch.
+            if let Some(record) = observed.as_ref()
+                && record.reference.namespace == khor_core::ObservationNamespace::Native
+                && let Some(run) = meta.gui_run.as_ref()
+                && expected.as_ref() != Some(&run.id)
+                && self.live.published_observation(id)?.is_some()
+            {
+                let agent = crate::session_import::binding::require_native(self.root(), record)?;
+                if record.import_spec.as_ref() != Some(&self.agent_or_refuse(&agent)?) {
+                    return Ok(RecoveryResult::Refused {
+                        reason: "identity_conflict".into(),
+                    });
                 }
+                let prior = self.recovery_launch(
+                    &meta.title,
+                    meta.place.as_deref(),
+                    native.clone(),
+                    false,
+                )?;
+                let arguments = recovery_attempt::Arguments::native_at(
+                    id.clone(),
+                    native.clone(),
+                    expected.clone(),
+                    &prior.encoded,
+                )?;
+                if recovery_attempt::published_replay(
+                    &directory,
+                    &arguments,
+                    &action_token(&supplied)?,
+                    &run.id,
+                )? {
+                    return Ok(RecoveryResult::Opened {
+                        id: id.clone(),
+                        run_id: run.id.clone(),
+                    });
+                }
+            }
+            if let Some(record) = observed.as_ref()
+                && let Err(reason) = self.recheck_record_source(record, &native).await
+            {
+                return Ok(RecoveryResult::Refused { reason });
             }
             (
                 self.recovery_launch(&meta.title, meta.place.as_deref(), native, false)?,
@@ -882,10 +1065,7 @@ impl crate::Node {
                 native_id: record.reference.native_id.clone(),
             };
             if record.adopt_on_open {
-                if let Err(reason) = self
-                    .recheck_import_recovery(&native.agent, &native.native_id)
-                    .await
-                {
+                if let Err(reason) = self.recheck_record_source(&record, &native).await {
                     return Ok(RecoveryResult::Refused { reason });
                 }
             }
@@ -901,6 +1081,79 @@ impl crate::Node {
                 Some(record),
             )
         };
+        self.finish_recovery(id, directory, expected, supplied, launch, observed)
+            .await
+    }
+
+    async fn recheck_record_source(
+        &self,
+        record: &crate::session_content::Observation,
+        native: &Identity,
+    ) -> Result<(), String> {
+        if record.reference.namespace == khor_core::ObservationNamespace::Native {
+            let agent = crate::session_import::binding::require_native(self.root(), record)?;
+            self.refresh_import_here(&agent).await?;
+            if !self.live.observed_record_ended(native, record, true)? {
+                return Err("The original provider has not released its writer".into());
+            }
+        } else {
+            self.recheck_import_recovery(&native.agent, &native.native_id)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Same physical reservation, epoch and publication path as a normal
+    /// recovery. The caller holds the per-source admission gate until Ready.
+    pub(crate) async fn import_writable(
+        &self,
+        record: crate::session_content::Observation,
+        nonce: String,
+    ) -> Result<SessionId, String> {
+        let id = record.id.clone();
+        let directory = self
+            .live
+            .dir(&id)
+            .ok_or("invalid import session identity")?;
+        let supplied = RecoveryToken {
+            epoch: recovery_attempt::next_epoch(&directory)?.to_string(),
+            nonce,
+        };
+        let native = Identity {
+            home: self.device(),
+            agent: record.reference.agent.clone(),
+            native_id: record.reference.native_id.clone(),
+        };
+        if !self.live.observed_record_ended(&native, &record, true)? {
+            return Err("Session import is unavailable: owner_unknown".into());
+        }
+        let launch = self.recovery_launch(&record.title, record.cwd.as_deref(), native, false)?;
+        match self
+            .finish_recovery(&id, directory, None, supplied, launch, Some(record))
+            .await?
+        {
+            RecoveryResult::Opened { id: opened, .. } if opened == id => {
+                crate::session_content::Observation::complete_import(self.root(), &id)?;
+                Ok(id)
+            }
+            RecoveryResult::Refused { reason }
+            | RecoveryResult::Unavailable { reason }
+            | RecoveryResult::Unknown { reason, .. } => {
+                Err(format!("Session import refused: {reason}"))
+            }
+            _ => Err("Session ownership changed while opening the original".into()),
+        }
+    }
+
+    async fn finish_recovery(
+        &self,
+        id: &SessionId,
+        directory: std::path::PathBuf,
+        expected: Option<String>,
+        supplied: RecoveryToken,
+        launch: NativeLaunch,
+        observed: Option<crate::session_content::Observation>,
+    ) -> Result<RecoveryResult, String> {
         let live = self.live.clone();
         let root = self.root().to_path_buf();
         let id = id.clone();
@@ -995,6 +1248,14 @@ impl crate::Node {
                         &supplied,
                         observed.as_ref(),
                     )? {
+                        NativePreparation::Reply(reply)
+                            if observed.as_ref().is_some_and(|record| record.adopt_on_open) =>
+                        {
+                            Ok(import_reply(
+                                reply,
+                                opened.as_ref().err().map(String::as_str),
+                            ))
+                        }
                         NativePreparation::Reply(reply) => Ok(reply),
                         NativePreparation::Spawn(_) => Err(format!(
                             "accepted recovery action lost its durable result: {opened:?}"

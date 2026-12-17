@@ -39,8 +39,76 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<SessionCatalog, Strin
     };
     Ok(readonly(rows))
 }
-fn readonly(sessions: Vec<CatalogSession>) -> SessionCatalog {
+/// Compare the recorded directory independently of native identity. Equal
+/// absolute spellings may still supply a title after the directory was removed.
+pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
+    a.is_absolute()
+        && b.is_absolute()
+        && (a == b
+            || a.canonicalize()
+                .is_ok_and(|a| b.canonicalize().as_ref().ok() == Some(&a)))
+}
+
+pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
+    let unique: std::collections::HashMap<_, _> = local
+        .sessions
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    catalog.sessions.retain_mut(|row| {
+        if local.conflicts.contains(&row.id) {
+            catalog.conflicts.insert(row.id.clone());
+            return false;
+        }
+        if let Some(original) = unique.get(&row.id) {
+            if !same_directory(&original.cwd, &row.cwd) {
+                catalog.conflicts.insert(row.id.clone());
+                return false;
+            }
+            if row
+                .title
+                .as_deref()
+                .is_none_or(|title| title.trim().is_empty())
+            {
+                row.title.clone_from(&original.title);
+            }
+            if row.updated_at.is_none() {
+                row.updated_at.clone_from(&original.updated_at);
+            }
+        }
+        true
+    });
+}
+
+/// Keep a provider's name unchanged. A fallback is display text only:
+/// it must never participate in resolution, fuzzy matching or deduplication.
+pub(super) fn display_title(title: Option<String>, updated_at: Option<&str>) -> String {
+    if let Some(name) = title.filter(|t| !t.trim().is_empty()) {
+        return name;
+    }
+    let untitled = khor_catalog::gui::import_untitled_session();
+    match updated_at.and_then(|s| s.parse::<jiff::Timestamp>().ok()) {
+        Some(at) => format!(
+            "{untitled} · {}",
+            at.to_zoned(jiff::tz::TimeZone::UTC)
+                .strftime("%Y-%m-%d %H:%M UTC")
+        ),
+        None => untitled.to_owned(),
+    }
+}
+
+fn readonly(mut sessions: Vec<CatalogSession>) -> SessionCatalog {
+    // Each native row is a separate history file. Even identical directories
+    // do not say which copy to read, so withhold both from resolution.
+    let mut seen = std::collections::HashSet::new();
+    let conflicts: std::collections::BTreeSet<_> = sessions
+        .iter()
+        .filter(|row| !seen.insert(row.id.clone()))
+        .map(|row| row.id.clone())
+        .collect();
+    sessions.retain(|row| !conflicts.contains(&row.id));
     SessionCatalog {
+        conflicts,
         capabilities: CatalogCapabilities {
             list: true,
             ..Default::default()
@@ -55,6 +123,57 @@ mod tests {
     use crate::session_import::{SessionImportAction, SessionImportReply};
     use crate::{Node, SessionId};
     use serde_json::json;
+
+    #[test]
+    fn session_import_titles_use_the_source_timestamp_only_for_unnamed_rows() {
+        let at = Some("2026-12-15T13:10:00+08:00");
+        assert_eq!(display_title(Some("Project".into()), at), "Project");
+        let empty = display_title(None, None);
+        assert!(!empty.is_empty());
+        assert_eq!(
+            display_title(Some("  ".into()), at),
+            format!("{empty} · 2026-12-15 05:10 UTC")
+        );
+        assert_eq!(display_title(None, Some("bad-time")), empty);
+    }
+
+    #[test]
+    fn local_titles_do_not_change_membership_or_cross_identity_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let make = |id: &str, title: Option<&str>| CatalogSession {
+            id: id.to_owned(),
+            cwd: root.path().to_owned(),
+            title: title.map(str::to_owned),
+            updated_at: None,
+            archived: None,
+        };
+        let mut catalog = readonly(vec![
+            make("same", None),
+            make("conflict", None),
+            make("moved", None),
+            make("original", Some("Renamed")),
+            make("empty", None),
+        ]);
+        let mut moved = make("moved", Some("Other project"));
+        moved.cwd.push("other");
+        let local = readonly(vec![
+            make("same", Some("Local title")),
+            make("conflict", Some("A")),
+            make("conflict", Some("B")),
+            moved,
+            make("original", Some("Older")),
+            make("unlisted", Some("Extra")),
+        ]);
+        fill_titles(&mut catalog, local);
+        let titles: Vec<_> = catalog
+            .sessions
+            .iter()
+            .map(|s| s.title.as_deref())
+            .collect();
+        assert_eq!(titles, [Some("Local title"), Some("Renamed"), None]);
+        assert!(catalog.conflicts.contains("conflict"));
+        assert!(catalog.conflicts.contains("moved"));
+    }
 
     #[test]
     fn desktop_histories_without_cli_support_readonly_preview_and_import() {
@@ -201,7 +320,11 @@ mod tests {
                 khor_acp::Refusal::Wont("session/list failed after initialize".into()),
                 khor_acp::Refusal::Wont("transport disconnected after initialize".into()),
             ] {
-                let said = error.said().to_owned();
+                let said = match &error {
+                    khor_acp::Refusal::Login(_) => "Sign in to the agent on the execution machine and refresh",
+                    khor_acp::Refusal::Version(_) => "The agent requires a different ACP protocol version",
+                    khor_acp::Refusal::Wont(_) => "The agent refused or disconnected during the history request",
+                };
                 let result = Discovery::from_probe(&node, &dsh_spec, Err(error)).await;
                 assert!(
                     matches!(result,Err(message) if message==said),
@@ -223,7 +346,7 @@ mod tests {
                 khor_acp::Refusal::Wont("original startup failure".into())
             ))).await;
             std::fs::rename(&hidden,&directory).unwrap();
-            assert!(matches!(empty,Err(error) if error=="original startup failure"),
+            assert!(matches!(empty,Err(error) if error=="The agent refused or disconnected during the history request"),
                 "an empty fallback cannot hide the original startup failure");
             let custom = crate::AgentSpec::from_argv(&[
                 "unrelated-dsh".into(),
@@ -248,6 +371,7 @@ mod tests {
                 &dsh_spec,
                 Ok(CatalogProbe::Available {
                     catalog: SessionCatalog {
+                        conflicts: Default::default(),
                         capabilities: CatalogCapabilities {
                             list: true,
                             ..Default::default()
@@ -320,16 +444,12 @@ mod tests {
                     .await
                     .is_err()
                 );
-                let SessionImportReply::Observed { id, .. } = node
-                    .session_import_here(SessionImportAction::Observe {
-                        agent: agent.into(),
-                        native_id: native.into(),
-                    })
-                    .await
-                    .unwrap()
-                else {
-                    panic!("observe")
-                };
+                assert!(node.session_import_here(SessionImportAction::Observe {
+                    agent: agent.into(), native_id: native.into(),
+                }).await.is_err(), "legacy clients cannot create a new read-only import");
+                // Seed a pre-upgrade record directly to verify compatibility.
+                let SessionImportReply::Observed { id, .. } = node.observe_acp_session(agent,native).await.unwrap()
+                else { panic!("observe") };
                 assert_eq!(preview, id);
                 let observation = crate::session_content::Observation::read(&root, &SessionId(id))
                     .unwrap()

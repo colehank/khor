@@ -55,8 +55,15 @@ export function withNamedAttachments(text:string,paths:string[],shown:string):st
     the trailing run of attachment lines, in order. Text with none is
     all words. */
 export function splitAttachments(text: string): { words: string; paths: string[] } {
-  const lines = text.replace(/\s+$/, "").split("\n");
+  const words = text.trimEnd();
   const paths: string[] = [];
+  // Turn previews also pass through here. Check the final line before
+  // splitting a whole transcript paragraph or decoding a quoted file list.
+  const last = words.slice(words.lastIndexOf("\n") + 1).trimStart();
+  const namedTail = last.startsWith('"') && words.includes('Attached files on "');
+  if (!last.startsWith("@/") && !last.startsWith("@~/") && !namedTail) return { words, paths };
+
+  const lines = words.split("\n");
   while (lines.length > 0) {
     const hit = ATTACHED.exec(lines[lines.length - 1].trim());
     if (!hit) break;
@@ -65,9 +72,9 @@ export function splitAttachments(text: string): { words: string; paths: string[]
   }
   // Existing Khor runs use a labelled, JSON-quoted tail. Only consume that
   // complete envelope, never an ordinary quoted path in someone's prose.
-  if(paths.length===0){
+  if (namedTail) {
     const named:string[]=[];let start=lines.length;
-    while(start>0){
+    while (start > 0 && lines[start - 1].trimStart().startsWith('"')) {
       let value:unknown;try{value=JSON.parse(lines[start-1]);}catch{break;}
       if(typeof value!=='string'||!/^(?:\/|~\/).+/.test(value))break;
       named.unshift(value);start--;
@@ -77,7 +84,7 @@ export function splitAttachments(text: string): { words: string; paths: string[]
       try{if(typeof JSON.parse(header[1])==='string'){paths.push(...named);lines.splice(start-1);}}catch{/* Preserve malformed envelopes as prose. */}
     }
   }
-  return { words: lines.join("\n").replace(/\s+$/, ""), paths };
+  return { words: lines.join("\n").trimEnd(), paths };
 }
 
 /** The last segment of a path. */

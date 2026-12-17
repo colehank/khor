@@ -28,6 +28,25 @@ try{server=await createServer({configFile:path.join(gui,'vite.config.ts'),root:g
 for(const engine of engines){const executable=engine==='webkit'?process.env.WEBKIT:process.env.CHROME;browser=await(engine==='webkit'?webkit:chromium).launch({headless:true,...(executable?{executablePath:executable}:engine==='chromium'&&process.env.KHOR_TEST_CHROME?{channel:'chrome'}:{})});
 for(const width of [1280,800]){const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/@fs/'+out+'/index.html');
 try{const sidebar=page.locator('[data-app-sidebar]');await sidebar.waitFor();
+// A solid canvas is uniform below the sidebar only. The independent
+// controls still need to frost the list, as does a transparent window.
+const materials=await sidebar.evaluate(el=>{
+  const root=document.documentElement;
+  const read=selector=>{
+    const css=getComputedStyle(el.querySelector(selector));
+    return css.backdropFilter||css.webkitBackdropFilter||'none';
+  };
+  const backing='[data-app-sidebar-material]';
+  const solid=read(backing), tabs=read('[data-landing-strip] .lg-tab-bar-glass');
+  const finish=getComputedStyle(el,'::before').filter;
+  root.setAttribute('data-window-transparent','');
+  try{return {solid,tabs,finish,transparent:read(backing)};}
+  finally{root.removeAttribute('data-window-transparent');}
+});
+assert.doesNotMatch(materials.solid,/blur\((?!0px)/,'avoid rasterizing a uniform canvas for a full-height blur');
+assert.match(materials.finish,/saturate\(/,'the opaque ground keeps the SDK colour finish');
+assert.match(materials.tabs,/blur\([1-9]/,'navigation over content keeps its glass');
+assert.match(materials.transparent,/blur\([1-9]/,'transparent windows keep the original material');
 const titleRow=await page.locator('[data-wide-top]').boundingBox();
 assert(Math.abs(titleRow.y+titleRow.height/2-nativeCentre)<1,'Native traffic lights share the actual floating Sidebar row centre, including its outer inset');
 assert.equal(await sidebar.getAttribute('data-glisse-refraction'),null,'An open Sidebar inherits the global material policy');

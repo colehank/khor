@@ -28,7 +28,7 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
  useEffect(()=>{
   const source=historyApi(id,binding);let stopped=false;
   const group=(contiguous?descriptor.summary.span:descriptor.summary.group).position;
-  const actor=historyReader({...source,page:async(cursor:string|null,newer=false,signal?:AbortSignal):Promise<HistoryPage|null>=>{
+  const actor=historyReader({...source,cacheKey:JSON.stringify([source.cacheKey,'activity',descriptor.cursor,group,contiguous,mediaOnly]),page:async(cursor:string|null,newer=false,signal?:AbortSignal):Promise<HistoryPage|null>=>{
    const boundary:ToolPosition|null=cursor?JSON.parse(cursor):null;
    const backwards=!!boundary&&!newer;
    const page=await source.activity(descriptor.cursor,{kind:'tools',group,contiguous,backwards,after:boundary,...(mediaOnly?{media_only:true}:{})},signal);
@@ -36,7 +36,7 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
    const entries:DirectoryEntry[]=page.tools.map(directoryTool=>{const s=directoryTool.summary;return{key:toolPositionKey(s.position),starts_message:true,record:null,tool_deferred:s.detail,directoryTool,frame:{kind:'note',update:{update:{sessionUpdate:'tool_call',toolCallId:s.id,title:s.title,kind:s.kind,status:s.status}}}}});
    const first=entries[0]?.directoryTool.summary.position,last=entries.at(-1)?.directoryTool.summary.position;
    return{entries,references:[],older:backwards?(page.read.more&&first?JSON.stringify(first):null):(boundary&&first?JSON.stringify(first):null),newer:last?JSON.stringify(last):cursor??'null',has_more:backwards||page.read.more,reset:false,encoded_bytes:new TextEncoder().encode(JSON.stringify(entries)).length+256};
-  }},next=>{if(!stopped)setState(previous=>mediaOnly&&previous?.loaded&&!next.loaded?previous:next)},()=>true,{schedule:(run,delay)=>window.setTimeout(run,delay),cancel:timer=>window.clearTimeout(timer)},false);
+  }},next=>{if(!stopped){if(next.authorityChanged)window.dispatchEvent(new Event('khor:read-authority-changed'));setState(previous=>mediaOnly&&previous?.loaded&&!next.loaded&&!next.authorityChanged?previous:next)}},()=>true,{schedule:(run,delay)=>window.setTimeout(run,delay),cancel:timer=>window.clearTimeout(timer)},false);
   reader.current=actor;void actor.start();
   return()=>{stopped=true;if(reader.current===actor)reader.current=null;void actor.dispose()};
  },[epoch]);
@@ -53,12 +53,13 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ac
   {waiting&&<p role="status" className="text-caption text-muted-foreground">{gui.history_loading}</p>}
  </div>;
 }
-export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,active=false,complete=false}:{
- complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;
+export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,active=false,complete=false,pending}:{
+ pending:boolean;complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;
 }){
  const descriptor=historicalToolGroup(tools,contiguous),group=descriptor&&(contiguous?descriptor.summary.span:descriptor.summary.group);
- const preview=group?.latest?{...group.latest,raw:null,out:null,diff:null,where:[]}:complete?tools.at(-1):undefined;
- return <AgentActivityDisclosure kind="tools" archived count={group?.count??(complete?new Set(tools.map(tool=>tool.id)).size:undefined)} latest={preview} active={active&&!group?.closed} open={open} onOpenChange={onOpenChange}>
+ const preview=group?.latest?{...group.latest,raw:null,out:null,diff:null,where:[]}:tools.at(-1);
+ const count=group?.count??(pending?undefined:new Set(tools.map(tool=>tool.id)).size);
+ return <AgentActivityDisclosure kind="tools" archived partial={!group&&!complete&&!pending} count={count} latest={preview} active={active&&!group?.closed} open={open} onOpenChange={onOpenChange}>
   {open&&(descriptor?<ToolDirectory id={id} binding={binding} descriptor={descriptor} contiguous={contiguous} onOpenFile={onOpenFile} openTools={openTools} active={active&&!group?.closed}/>:children)}
  </AgentActivityDisclosure>;
 }

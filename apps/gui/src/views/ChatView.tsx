@@ -1,9 +1,12 @@
+import {measureRead} from '@/lib/read-performance';
+import {clearHistoryPageCache} from '@/lib/history-page-cache';
 import {fileTransferring} from '@/lib/composer-files';
 import {messageAttachments,messageAttachmentText} from '@/lib/message-attachments';
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
+import {HistoryReadBoundary} from '@/components/history/HistoryReadBoundary';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
 import {HistoricalToolGroup,HistoricalToolMediaGroups} from '@/components/history/HistoricalToolGroup';
 import { VirtualRows, useVirtualRows } from "@/components/VirtualRows";
@@ -18,7 +21,6 @@ import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {ReadFreshness} from '@/lib/read-freshness';
 import {useConfirmedSetting} from '@/hooks/use-confirmed-setting';
 import {useHistoryPrefetch} from '@/hooks/use-history-prefetch';
-import { LoaderCircleIcon } from '@/components/ai-elements/icons';
 import {useSessionDocuments} from '@/hooks/use-session-documents';
 import { listenNativeDragDrop } from "@/lib/native-events";
 import { awaitChatDraftReceipt, runtimeChatDraftPending, queuedChatDraft, chatDraftOwner, completeChatDraft, discardChatDraft, rememberChatDraft, recoverableChatDrafts, settleChatDraft, subscribeChatDrafts, unconfirmedChatDrafts, type ChatDraft } from '@/lib/chat-drafts';
@@ -119,6 +121,53 @@ type Item = (
 /** Canonical pages own all body content. Live paint holds only current
  * optimistic inputs and bounded control notices; unresolved permissions remain actionable. */
 type Painting = { past: HistoryItem[]; live: Item[]; projection?: ReturnType<typeof projectHistory> };
+/** Source ranges are needed by mounted rows only. A new immutable item array
+ * owns a fresh cache, so prepend, trim and same-key message extensions cannot
+ * retain bounds from a previous window. Group owners stay live at the caller. */
+function historyRowFacts(items: readonly Item[]) {
+  const bounds = new Map<number, {start: number | undefined; end: number | undefined}>();
+  return (row: {i: number; reference?: HistoryRecordRef}, indices: readonly number[]) => {
+    let start: number | undefined, end: number | undefined;
+    const include = (from: number | undefined, to: number | undefined) => {
+      if (from !== undefined) start = start === undefined ? from : Math.min(start, from);
+      if (to !== undefined) end = end === undefined ? to : Math.max(end, to);
+    };
+    if (row.reference) include(row.reference.start, row.reference.end);
+    else for (const index of indices) {
+      let range = bounds.get(index);
+      if (!range) {
+        let first: number | undefined, last: number | undefined;
+        const item = items[index];
+        for (const part of item?.historyRecords ?? []) {
+          const record = part.record;
+          if (!record) continue;
+          first = first === undefined ? record.start : Math.min(first, record.start);
+          last = last === undefined ? record.end : Math.max(last, record.end);
+        }
+        if (item?.message) {
+          first = first === undefined ? item.message.from : Math.min(first, item.message.from);
+          last = last === undefined ? item.message.range.block_end : Math.max(last, item.message.range.block_end);
+        }
+        range = {start: first, end: last};
+        bounds.set(index, range);
+      }
+      include(range.start, range.end);
+    }
+    return {'data-history-row': '',
+      'data-history-entry': row.reference ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i]?.historyEntries?.[0],
+      'data-history-start': start, 'data-history-end': end};
+  };
+}
+
+function historyLayoutSettling(instance: ReturnType<typeof useVirtualRows>['virtualizer']) {
+  // getVirtualItems refreshes measurements, then applies the held native
+  // offset to mounted rows. Compare that first measured row with its original
+  // indexed bounds without materializing a snapshot of the whole window.
+  const drawn = instance.getVirtualItems().find(row => instance.itemSizeCache.has(row.key));
+  const base = drawn && instance.measurementsCache[drawn.index];
+  return !!base && base.key === drawn.key && base.start - drawn.start > 1;
+}
+
 const BLANK: Painting = { past: [], live: [] };
 function boundedLive(items: Item[]): Item[] {
   let transient = 0;
@@ -128,7 +177,9 @@ function boundedLive(items: Item[]): Item[] {
   }).reverse();
 }
 function acceptHistory(previous: Painting, entries: Parameters<typeof projectHistory>[0], references: Parameters<typeof projectHistory>[1], reset: boolean): Painting {
+  const measured=measureRead('history.project',{count:entries.length});
   const projection = projectHistory(entries, references, reset ? undefined : previous.projection);
+  measured();
   if (projection === previous.projection) return previous;
   const recorded = new Set(entries.flatMap(entry => entry.frame.kind === 'prompt_recorded' ? [entry.frame.token] : []));
   return { projection, past: retainHistoryIdentity(reset ? [] : previous.past, projection.items),
@@ -644,12 +695,16 @@ export function ChatView({
   readOnlyDetail,
   hideComposer = false,
   reportedConfiguration,
+  readFault,
+  onReadRetry,
 }: {
   id: string;
   readOnlyDetail?: ReactNode;
   /** The temporary import preview is a reader, with no composer surface. */
   hideComposer?: boolean;
   reportedConfiguration?: unknown;
+  readFault?:string|null;
+  onReadRetry?:()=>void;
   onReading?: SessionReading;
   watch?: boolean;
   /** Ended live hosts do not attach. Stored content uses the read-only branch. */
@@ -956,6 +1011,14 @@ export function ChatView({
       return;
     }
     let historyCleanup: (() => void) | null = null;
+    let authorityEpisode=false;
+    const authorityChanged=()=>{
+      authorityEpisode=true;clearHistoryPageCache();
+      historyView.current?.invalidate(new Error(gui.history_read_failed));
+      setPaint(BLANK);setHistoryBinding(null);setInteractions([]);setOpen(new Set());
+      setLoaded(false);setGone(true);setOpenWhy(gui.history_read_failed);
+    };
+    window.addEventListener('khor:read-authority-changed',authorityChanged);
     const installHistory = (readBinding: string, before?: string) => {
       historyCleanup?.();
       let disposed = false;
@@ -982,6 +1045,7 @@ export function ChatView({
         const wasBusy = previousBusy;
         previousBusy = state.busy;
         setHistory(state); setLoaded(state.loaded);
+        if(state.authorityChanged&&!authorityEpisode){authorityEpisode=true;window.dispatchEvent(new Event('khor:read-authority-changed'));}
         if (previousPages !== state.window.pages) {
           previousPages = state.window.pages;
           setPaint(previous => acceptHistory(previous, historyEntries(state.window), historyReferences(state.window), state.reset));
@@ -1022,9 +1086,9 @@ export function ChatView({
       };
     };
     if (still) {
-      if (!binding) { setGone(true); setOpenWhy(gui.content_no_source); return; }
+      if (!binding) { setGone(true); setOpenWhy(gui.content_no_source); return()=>window.removeEventListener('khor:read-authority-changed',authorityChanged); }
       installHistory(binding);
-      return () => { stopped = true; historyCleanup?.(); };
+      return () => { stopped = true; historyCleanup?.();window.removeEventListener('khor:read-authority-changed',authorityChanged); };
     }
     const attachment = chatAttachment(id);
     attachedChat.current = attachment;
@@ -1348,6 +1412,7 @@ export function ChatView({
       stopped = true;window.clearInterval(freshnessTimer);
       if (timer !== null) window.clearTimeout(timer);
       if (captureTimer !== null) window.clearTimeout(captureTimer);
+      window.removeEventListener('khor:read-authority-changed',authorityChanged);
       if (captureNow.current === capture) captureNow.current = null;
       pollNow.current = () => {};
       if (attachedChat.current === attachment) attachedChat.current = null;
@@ -1460,10 +1525,7 @@ export function ChatView({
   const {reset:resetHistoryPrefetch,waiting:historyEdgeLoading} = useHistoryPrefetch(scroller,turnArrival ? null : history,(preserve,current)=>loadHistoryPage('older',preserve,current),current=>loadHistoryPage('newer',false,current),readingLatest,
     () => {
       const instance=virtualRows.virtualizer, pane=scroller.current;
-      const snapshot=instance.takeSnapshot();
-      const drawn=instance.getVirtualItems().find(row=>snapshot.some(base=>base.key===row.key));
-      const base=drawn&&snapshot.find(row=>row.key===drawn.key);
-      const settling=!!base&&base.start-drawn.start>1;
+      const settling=historyLayoutSettling(instance);
       const position = {top: (instance.scrollOffset ?? pane?.scrollTop ?? 0), bottom: instance.getDistanceFromEnd(),settling};
       const last = timeline.at(-1);
       // One paragraph can retain its display key and height while a page
@@ -1539,7 +1601,7 @@ export function ChatView({
       more: folder === null ? undefined : { root: folder, known: inFolder.known, see: inFolder.see },
     };
   }, [outer, home, machine, folder, inFolder.known, inFolder.see]);
-  const openFile = (abs: string) => chatHome.open(abs, null);
+  const openFile = useCallback((abs: string) => chatHome.open(abs, null), [chatHome]);
   const dropBox = useRef<HTMLDivElement>(null),composerColumn=useRef<HTMLDivElement>(null);
   const attachmentPanel=useComposerFilePicker({field:()=>box.current?.element,scope:id,active:watch});
   useEffect(()=>{if(files.items.some(file=>file.path===null&&(!file.transfer||file.transfer.state==='awaiting'))&&!attachmentPanel.open)attachmentPanel.show();},[files.items,attachmentPanel.open,attachmentPanel.show]);
@@ -1748,7 +1810,7 @@ export function ChatView({
   const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
   const toolSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
-  const {tools:toolIndex,unavailable:toolIndexUnavailable}=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
+  const {tools:toolIndex,unavailable:toolIndexUnavailable,pending:toolIndexPending}=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
   const items=useMemo(()=>rawItems.map(item=>{
     if(item.who!=='tool'||!item.historyRecords?.length)return item;
     const patched={...item,...recordTools.patches.get(item.id)};
@@ -1782,15 +1844,31 @@ export function ChatView({
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
   const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const readingEntry = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
+  // Only a checkpoint inside foldable work changes the row grouping. Ordinary
+  // wheel movement must not replace the timeline and remeasure its whole tail.
+  const foldable = useMemo(() => {
+    const entries = new Set<string>();
+    const turns: { indices: number[]; elapsed?: number }[] = [];
+    const work = paint.projection && completedHistoryWork(paint.projection.steps);
+    if (!work?.length) return {entries, turns};
+    const positions = new Map(items.map((item, index) => [item.historyKey, index]));
+    for (const turn of work) {
+      const indices = turn.keys.map(key => positions.get(key) ?? -1);
+      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
+      turns.push({indices, elapsed: turn.elapsed});
+      for (const index of indices) {
+        for (const entry of items[index].historyEntries ?? []) entries.add(entry);
+      }
+    }
+    return {entries, turns};
+  }, [paint.projection, items, recordSlots]);
+  const checkpoint = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
+  const readingEntry = checkpoint && foldable.entries.has(checkpoint) ? checkpoint : undefined;
   const completed = useMemo(() => {
     const groups = new Map<number, { indices: number[]; elapsed?: number }>();
     const owner = new Map<number, number>();
-    if (!paint.projection) return {groups, owner};
-    const positions = new Map(items.map((item, index) => [item.historyKey, index]));
-    for (const work of completedHistoryWork(paint.projection.steps)) {
-      const indices = work.keys.map(key => positions.get(key) ?? -1);
-      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
+    for (const work of foldable.turns) {
+      const {indices} = work;
       const first = indices[0];
       const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
       const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
@@ -1804,11 +1882,11 @@ export function ChatView({
       // tools. Moving them into an archive on completion loses local state and
       // the scroll anchor even if the new archive defaults to expanded.
       if (!openedWork.has(key) && !includesEntry(matchedEntry) && (retainedTools || includesEntry(readingEntry))) continue;
-      groups.set(first, {indices, elapsed: work.elapsed});
+      groups.set(first, work);
       for (const index of indices) owner.set(index, first);
     }
     return {groups, owner};
-  }, [paint.projection, items, recordSlots, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
+  }, [foldable, items, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
   const timeline = useMemo(() => {
     const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
     for (const [i, records] of recordSlots.entries()) {
@@ -1825,16 +1903,7 @@ export function ChatView({
   }, [items, activity, activityRowKeys, completed, attachments, recordSlots, historyEpoch, paint.past.length]);
   const readingRows = useMemo(() => timeline.map(row => row.reference
     ? `${row.reference.start}:${row.reference.item ?? 0}` : items[row.i].historyEntries?.[0]), [timeline, items]);
-  const rowFacts=useMemo(()=>timeline.map(row=>{
-    const indices=completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i];
-    const records=row.reference?[row.reference]:indices.flatMap(index=>{
-      const item=items[index];return [...(item?.historyRecords?.flatMap(part=>part.record?[part.record]:[])??[]),
-        ...(item?.message?[{start:item.message.from,end:item.message.range.block_end}]:[])];
-    });
-    return {'data-history-row':'','data-history-entry':row.reference?`${row.reference.start}:${row.reference.item??0}`:items[row.i]?.historyEntries?.[0],
-      'data-history-start':records.length?Math.min(...records.map(record=>record.start)):undefined,
-      'data-history-end':records.length?Math.max(...records.map(record=>record.end)):undefined};
-  }),[timeline,completed,activity,attachments,items]);
+  const rowFacts=useMemo(()=>historyRowFacts(items),[items]);
   const searchItem = matchedEntry && items.findIndex(item => item.historyEntries?.includes(matchedEntry));
   const searchIndex = typeof searchItem === "number" && searchItem >= 0
     ? timeline.findIndex(row => !row.reference && row.i === (completed.owner.get(searchItem) ?? activity.owner.get(searchItem) ?? attachments.owner.get(searchItem) ?? searchItem)) : -1;
@@ -2120,13 +2189,6 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
-      {historyEdgeLoading && <div data-history-edge-loading={historyEdgeLoading}
-        className={`pointer-events-none absolute inset-x-row z-10 flex justify-center ${historyEdgeLoading==='older'?'top-[calc(var(--band-h,0rem)+var(--gap-pane)+var(--gap-in))]':'bottom-in'}`}>
-        <span role="status" className="inline-flex items-center gap-xxs rounded-full border border-border bg-popover px-in py-xxs text-caption text-muted-foreground shadow-float">
-          <LoaderCircleIcon aria-hidden className="size-3 motion-safe:animate-spin"/>
-          {gui.history_loading}
-        </span>
-      </div>}
       {sourceBinding && !narrow && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
         steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
@@ -2188,12 +2250,7 @@ export function ChatView({
             title — had no wrap either). `break-word`, not `anywhere`: it
             leaves a table's widths alone, which scrolls in its frame. */}
         <div ref={chatColumn} data-chat-column data-selectable className="mx-auto flex min-h-full w-full max-w-measure flex-col justify-end space-y-1 break-words text-read" aria-busy={history?.busy || undefined}>
-        {history && (history.reset || history.error != null) && <div className="space-y-in py-row" data-history-controls>
-          {history?.reset && <p role="status" className="text-caption text-muted-foreground">{gui.history_changed}</p>}
-          {history?.error != null && <div role="alert" className="text-caption text-destructive">
-            {gui.history_read_failed} <Button size="sm" onClick={() => void historyView.current?.retry()}>{gui.region_retry}</Button>
-          </div>}
-        </div>}
+        {history&&<HistoryReadBoundary side="older" state={readFault&&!history.error?{...history,error:readFault,errorDirection:'older'}:history} waiting={historyEdgeLoading} retry={()=>readFault&&!history.error?onReadRetry?.():void historyView.current?.retry()}/>}
         {!still && captureWhy && <div role="alert" data-chat-capture-error className="text-caption text-destructive">
           {captureWhy} <Button size="sm" onClick={() => captureNow.current?.()}>{gui.region_retry}</Button>
         </div>}
@@ -2212,7 +2269,11 @@ export function ChatView({
         )}
         {/* A fresh session already has a composer. Deferred records can hold
             real messages even while the inline item list is empty. */}
-        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
+        {/* The fixed newer boundary joins the reading list without the
+            column's sibling gap; its own reserved height is the full gutter. */}
+        <div data-history-body className="min-w-0">
+        <VirtualRows items={timeline} rows={virtualRows} rowAttributes={row=>rowFacts(row,
+          completed.groups.get(row.i)?.indices??activity.groups.get(row.i)?.indices??attachments.groups.get(row.i)?.indices??[row.i])} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
           if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}
             onTurnMount={turnArrival && turnItem < 0 && turnUsesRecord(turnArrival.location.entry, reference) ? setTurnRecord : undefined}
@@ -2232,7 +2293,7 @@ export function ChatView({
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
               <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
-                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
+                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
                   open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open}>{indices.map(offset=>renderItem(items[work.indices[offset]],work.indices[offset]))}</HistoricalToolGroup>:undefined}
                 renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
                 groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
@@ -2255,7 +2316,7 @@ export function ChatView({
             return tool.who === "tool" && open.has(tool.id);
           })));
           if(tools&&sourceBinding&&group.indices.every(index=>!!items[index].historyKey))return <div data-chat-activity>
-            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
+            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
               open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
               onOpenFile={openFile} openTools={open}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
             <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
@@ -2271,6 +2332,8 @@ export function ChatView({
             </AgentActivityDisclosure>
           </div>;
         }}</VirtualRows>
+        {history&&<HistoryReadBoundary side="newer" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
+        </div>
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
         {savedDrafts.filter(item=>item.reason!=="queued").map(({draft, reason}) => (
@@ -2286,7 +2349,7 @@ export function ChatView({
         </div>
       </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
-        history={history.window} items={paint.past} total={sourceBytes} seek={seekFraction}/>}
+        history={history.window} entries={readingRows} total={sourceBytes} seek={seekFraction}/>}
       {hideComposer&&returnToBottom}
       </div>
       </div>

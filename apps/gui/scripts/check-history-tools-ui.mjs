@@ -11,7 +11,10 @@ const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPat
 const before=fingerprint();writeFileSync(join(out,'source-before.json'),JSON.stringify(before,null,2));
 const fixture=mkdtempSync(join(gui,'.history-tools-check-')),port=24918;
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
-writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';createRoot(document.getElementById('root')).render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);`);
+writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';import{flushSync}from'react-dom';
+const root=createRoot(document.getElementById('root'));
+const repaint=()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);
+window.repeatParent=()=>{for(let i=0;i<10;i++)flushSync(repaint);};repaint();`);
 function transport(){
  const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT2kAAAAASUVORK5CYII=';
  const mode=new URLSearchParams(location.search).get('mode')??'normal',total=mode==='large'?260:9;
@@ -63,6 +66,32 @@ function transport(){
  };
  window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},invoke,transformCallback:()=>0,unregisterCallback:()=>{},convertFileSrc:path=>path};window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 }
+// The read-only composer floats over the viewport. Like a reader, scroll
+// a covered action into view before clicking. Never click through its glass.
+async function clickTool(page,button){
+ await button.waitFor();
+ // Keep the wheel away from horizontally scrollable tool output. In WebKit
+ // the nested <pre> can consume the wheel even when the outer page can move.
+ for(let attempt=0;attempt<6;attempt++){
+  const {visible,delta,x,y}=await button.evaluate(async el=>{
+   const pane=el.closest('[data-chat-scroll]'),view=pane.getBoundingClientRect();
+   const bottom=Math.min(view.bottom,document.querySelector('[data-chat-box]').getBoundingClientRect().top);
+   const y=(view.top+bottom)/2,x=view.left+12;
+   const before=el.getBoundingClientRect();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const box=el.getBoundingClientRect(),center=box.top+box.height/2;
+   const stable=Math.abs(box.top-before.top)<1&&Math.abs(box.left-before.left)<1;
+   const visible=stable&&center>=view.top&&center<bottom&&el.contains(document.elementFromPoint(box.left+box.width/2,center));
+   return {visible,delta:Math.round(center-y),x,y};
+  });
+  // A timed-out trial click can already have delivered DOM events in WebKit.
+  if(visible){await button.click({timeout:5000});return;}
+  await page.mouse.move(x,y);
+  await page.mouse.wheel(0,delta);
+  await page.waitForTimeout(150);
+ }
+ assert.fail('Tool action remained covered after scrolling');
+}
 let server,browser;const results=[];
 try{
  server=await createServer({root:gui,configFile:join(gui,'vite.config.ts'),cacheDir:join(out,'vite-cache'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port,strictPort:true,hmr:false},clearScreen:false});await server.listen();
@@ -77,7 +106,15 @@ try{
     const readonly=page.locator('[data-chat-box]');
     assert.equal(await readonly.locator('[data-session-readonly-model][data-known="false"]').textContent(),'模型未知','Missing observation metadata is explicit');
     assert.equal(await readonly.locator('[data-session-readonly-permission][data-known="false"]').textContent(),'权限未知','Permission is not inferred from read-only access');
-    if(mode==='legacy'){await page.waitForTimeout(500);assert(!/\d/.test(await group.textContent()),'Old peers omit unknown counts');results.push({name,width,mode});continue;}
+    if(mode==='legacy'){
+     const partial=page.locator('[data-chat-activity-partial="true"] [data-chat-older-tools]').first();
+     await partial.waitFor();
+     assert.match(await partial.textContent(),/已加载工具调用/,'Old peers explicitly qualify the loaded range');
+     assert.equal(await partial.locator('[data-chat-activity-count]').textContent(),'2');
+     assert.equal(await partial.locator('[data-chat-activity-preview="call-8"]').count(),1);
+     assert.equal(await page.locator('[data-chat-activity-partial="false"] [data-chat-activity-count]').count(),0,'Old peers never present a total for an incomplete range');
+     results.push({name,width,mode});continue;
+    }
     const expected=mode==='large'?260:9;
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
     assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
@@ -93,6 +130,14 @@ try{
      const gap=async fraction=>{await scroll.evaluate((el,fraction)=>{const target=el.scrollHeight-el.clientHeight*(1+fraction);el.dispatchEvent(new WheelEvent('wheel',{deltaY:target-el.scrollTop,bubbles:true}));el.scrollTop=target;el.dispatchEvent(new Event('scroll'))},fraction);await page.waitForTimeout(100)};
      await gap(.15);assert.equal(await button.count(),0,'A small upward scroll does not show the return control');
      await gap(.8);await button.waitFor({state:'visible'});
+     const measures=await page.evaluate(()=>{
+      const read=window.getComputedStyle,control=document.querySelector('[data-chat-bottom]');
+      let count=0;
+      window.getComputedStyle=(el,...args)=>{if(el===control)count++;return read.call(window,el,...args)};
+      try{window.repeatParent();return {count,retained:control===document.querySelector('[data-chat-bottom]')};}
+      finally{window.getComputedStyle=read;}
+     });
+     assert.deepEqual(measures,{count:0,retained:true},'Unchanged parent renders neither remount nor measure the floating control');
      await gap(.35);assert.equal(await button.count(),1,'The return control stays stable while moving back');
      await gap(.1);assert.equal(await button.count(),0,'The return control hides near the bottom');
      await gap(.8);
@@ -112,26 +157,43 @@ try{
     assert(await page.evaluate(()=>window.__toolsWire.record>0&&window.__toolsWire.project>0));
     await page.waitForTimeout(500);assert.equal(await page.locator('[data-tool-id="call-0"]').getAttribute('data-tool-open'),'yes','Expanded details remain open after layout settles');assert(await page.getByText('Result body 0',{exact:true}).isVisible());
     assert.equal(errors.length,0,JSON.stringify(errors));assert.deepEqual(await page.evaluate(()=>window.__toolsWire.counts),[expected],'No partial count was ever painted');const reads=await page.evaluate(()=>window.__toolsWire.record);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='no');await page.waitForTimeout(400);await first.click();await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-0"]')?.getAttribute('data-tool-open')==='yes');await page.getByText('Result body 0',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__toolsWire.record),reads,'A revisit reuses the separate details cache');
-    if(mode==='large'){for(let i=0;i<20&&await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).count()===0;i++){await page.locator('[data-chat-scroll]').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}))});await page.waitForTimeout(150)}await page.getByRole('button',{name:'Tool 259 · 完成',exact:true}).waitFor({timeout:5000});}
+    if(mode==='large'){
+     // A wheel grants reading ownership before its default scroll. Writing
+     // scrollTop first would look like an unsolicited disclosure layout jump.
+     const viewport=await page.locator('[data-chat-scroll]').boundingBox();
+     assert(viewport);
+     await page.mouse.move(viewport.x+viewport.width/2,viewport.y+viewport.height/2);
+     const last=page.getByRole('button',{name:'Tool 259 · 完成',exact:true});
+     for(let i=0;i<20;i++){
+      const rect=await last.boundingBox({timeout:100}).catch(()=>null);
+      if(rect&&rect.y>=viewport.y&&rect.y+rect.height<=viewport.y+viewport.height)break;
+      await page.mouse.wheel(0,10000);
+      await page.waitForTimeout(150);
+     }
+     await last.waitFor({timeout:5000});
+     const rect=await last.boundingBox();
+     assert(rect&&rect.y>=viewport.y&&rect.y+rect.height<=viewport.y+viewport.height,'The last tool is reachable in the viewport');
+     assert.equal(await page.evaluate(()=>window.__toolsWire.activity.filter(kind=>kind==='tools').length),3,'Read all three directory pages exactly once');
+    }
     if(['rich','results'].includes(mode)||['acp','acp-results','media-revisit'].includes(mode)){
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}).click();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'已修改 /work/file.txt · 完成':'修改 /work/file.txt · 完成',exact:true}));
      await page.waitForFunction(()=>document.querySelector('[data-tool-id="call-1"]')?.textContent.includes('new'));
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'生成图片 · 完成':'查看图片 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'生成图片 · 完成':'查看图片 · 完成',exact:true}));await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
      assert((await page.locator('[data-tool-id="call-2"] [data-chat-image]').getAttribute('src')).startsWith('data:image/png;base64,'));
-     await page.getByRole('button',{name:['rich','results'].includes(mode)?'Tool 3 · 完成':'播放视频 · 完成',exact:true}).click();await page.locator('[data-tool-id="call-3"] video').waitFor();
+     await clickTool(page,page.getByRole('button',{name:['rich','results'].includes(mode)?'Tool 3 · 完成':'播放视频 · 完成',exact:true}));await page.locator('[data-tool-id="call-3"] video').waitFor();
      assert.equal(await page.locator('[data-tool-id="call-3"] video').getAttribute('preload'),'none');
      const imageTool=page.locator('[data-tool-id="call-2"] [data-tool-toggle]');
      const reads=await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length);
-     await imageTool.click();await page.waitForTimeout(450);
+     await clickTool(page,imageTool);await page.waitForTimeout(450);
      assert.equal(await page.locator('[data-tool-id="call-2"] [data-chat-image]').count(),0,'Closing a tool releases its image surface');
-     await imageTool.click();await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
+     await clickTool(page,imageTool);await page.locator('[data-tool-id="call-2"] [data-chat-image]').waitFor();
      assert.equal(await page.evaluate(()=>window.__toolsWire.recordIds.filter(i=>i===2).length),reads,'An explicit image revisit uses the bounded detail cache');
      const published=['results','acp-results','media-revisit'].includes(mode)?1:0;
      assert.equal(await page.locator('[data-chat-result-media] [data-chat-image]').count(),published,'Each public result is published once outside tool details');
      assert.equal(await page.locator('[data-chat-image]').count(),published+1,'An explicitly opened tool may also show its own source image');
     }
     results.push({name,width,mode,lazy:true,stableCount:expected});await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
-   }catch(error){writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
+   }catch(error){console.error('Tool fixture failed',name,width,mode);writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
   }await browser.close();browser=null;
  }
  assert(results.length>0,'No scenarios matched the selected mode');const after=fingerprint();writeFileSync(join(out,'source-after.json'),JSON.stringify(after,null,2));assert.deepEqual(after,before,'Production source stayed fixed during UI verification');console.log(JSON.stringify(results));writeFileSync(join(out,'results.json'),JSON.stringify(results,null,2));

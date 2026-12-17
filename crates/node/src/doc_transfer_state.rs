@@ -291,10 +291,34 @@ pub(crate) struct State {
 }
 impl State {
     pub(crate) fn open(context: &Context) -> Result<Self, Error> {
-        let root = context.root.join(".khor/doc-transfer-state");
-        let gate = io::gate(&root)?;
-        Self::open_with_gate(context, gate)
+        Self::try_open(context)?.ok_or_else(Error::busy)
     }
+
+    pub(crate) const ADMISSION_WAIT: std::time::Duration = io::OPEN_WAIT;
+
+    /// None is reserved for contention before any journal work. A Busy
+    /// error from loading or recovery must never replay that work.
+    pub(crate) fn try_open(context: &Context) -> Result<Option<Self>, Error> {
+        let root = context.root.join(".khor/doc-transfer-state");
+        io::try_gate(&root)?
+            .map(|gate| Self::open_with_gate(context, gate))
+            .transpose()
+    }
+
+    /// Acquire both leases before evaluating a Pair mutation. Never sleep
+    /// while holding metadata, or replay a job that may have burned a ticket.
+    pub(crate) fn open_for_settlement(
+        context: &Context,
+    ) -> Result<(Self, RootMutationGuard), Error> {
+        let mut root = RootPermit::acquire(&context.root)?.attach()?;
+        // Use the same bounded handoff as bootstrap. A settlement always
+        // needs the journal, even if another writer finished its recovery.
+        let gate = root
+            .bootstrap_metadata(&context.root, || Ok(true))?
+            .ok_or("pair settlement requires transfer metadata")?;
+        Ok((Self::open_with_gate(context, gate)?, root))
+    }
+
     pub(crate) fn open_for_bootstrap(
         context: &Context,
         root_guard: &mut RootMutationGuard,

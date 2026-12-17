@@ -74,6 +74,9 @@ pub fn answer(
             .ok_or_else(|| format!("missing number arg: {name}"))
     };
     match cmd {
+        // Independent liveness/diagnostics: never open a Node or touch storage.
+        "backend_probe" => to_json(&()),
+        "read_diagnostics" => to_json(&khor_node::read_trace::snapshot()),
         "file_transfer" => to_json(&crate::file_transfer::request(
             root,
             args.get("request").ok_or("missing file transfer request")?,
@@ -508,7 +511,7 @@ pub fn answer(
             )?;
             Ok("null".to_owned())
         }
-        "usage" => to_json(&crate::usage(root)?),
+        "usage" => to_json(&crate::usage_answer(root, opt_str("home")?)?),
         // No `root`: a subscription is an account's, not an
         // installation's. And no `?` — every failure here is a reason
         // the person can act on, so it rides back as data.

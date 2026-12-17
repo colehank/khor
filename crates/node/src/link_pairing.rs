@@ -5,7 +5,7 @@
 use super::{Line, documents};
 use crate::{
     Node,
-    doc_transfer_state::{Context, Error, State, pairing as state},
+    doc_transfer_state::{Context, Error, RootMutationGuard, State, pairing as state},
     proto::*,
     trust::{PairSettlementRequest, PairSettlementSide, PairTrust},
 };
@@ -80,6 +80,7 @@ fn commit(
     context: &Context,
     state: &mut State,
     row: state::Claim,
+    guard: &RootMutationGuard,
 ) -> Result<PairReply, Error> {
     if row.phase != PairPhase::Receiving {
         live(trust, &row)?;
@@ -88,7 +89,7 @@ fn commit(
         }
         return progress(state, &row);
     }
-    let _fence = state::root_fence(&context.root)?;
+    guard.require_held(&context.root)?;
     state.recover_pairing(trust, context)?;
     let row = state.pair_claim(row.id).ok_or("missing recovered claim")?;
     if row.phase != PairPhase::Receiving {
@@ -243,20 +244,81 @@ pub(crate) fn validate_vouch_action(action: &VouchAction) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum PairAccess {
+    Metadata,
+    Settlement,
+}
+
 impl Node {
     async fn pair_step<T: Send + 'static>(
         &self,
         job: impl FnOnce(&PairTrust, &Context, &mut State) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let context = self.doc_context()?;
-        let name = self.name().to_owned();
-        let (value, notices) = documents::on_worker(context.clone(), move |context| {
-            let trust = PairTrust::new(context.clone(), name);
-            let mut state = State::open(context)?;
-            let value = job(&trust, context, &mut state)?;
-            Ok((value, state.notice_ids(context)?))
+        self.pair_disk_step(PairAccess::Metadata, move |trust, context, state, _| {
+            job(trust, context, state)
         })
-        .await?;
+        .await
+    }
+
+    async fn pair_disk_step<T: Send + 'static>(
+        &self,
+        access: PairAccess,
+        job: impl FnOnce(
+            &PairTrust,
+            &Context,
+            &mut State,
+            Option<&RootMutationGuard>,
+        ) -> Result<T, Error>
+        + Send
+        + 'static,
+    ) -> Result<T, Error> {
+        let context = self.doc_context()?;
+        enum Admission<J, T> {
+            Contended(J),
+            Complete(T),
+        }
+
+        let mut job = job;
+        let mut deadline = None;
+        let mut delay = Duration::from_millis(5);
+        let (value, notices) = loop {
+            let name = self.name().to_owned();
+            let step = documents::on_worker(context.clone(), move |context| {
+                let (mut state, root) = match access {
+                    PairAccess::Metadata => {
+                        if deadline.is_some_and(|until| Instant::now() >= until) {
+                            return Err(Error::busy());
+                        }
+                        let Some(state) = State::try_open(context)? else {
+                            return Ok(Admission::Contended(job));
+                        };
+                        (state, None)
+                    }
+                    PairAccess::Settlement => {
+                        let (state, guard) = State::open_for_settlement(context)?;
+                        (state, Some(guard))
+                    }
+                };
+                let trust = PairTrust::new(context.clone(), name);
+                let value = job(&trust, context, &mut state, root.as_ref())?;
+                Ok(Admission::Complete((value, state.notice_ids(context)?)))
+            })
+            .await?;
+            match step {
+                Admission::Complete(result) => break result,
+                Admission::Contended(unstarted) => job = unstarted,
+            }
+            // Neither the single document worker nor any lease is held
+            // while waiting for another process to finish its publication.
+            let until = deadline.get_or_insert_with(|| Instant::now() + State::ADMISSION_WAIT);
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::busy());
+            }
+            tokio::time::sleep(delay.min(remaining)).await;
+            delay = (delay * 2).min(Duration::from_millis(40));
+        };
         self.deliver_doc_notices(context, notices).await?;
         Ok(value)
     }
@@ -271,14 +333,21 @@ impl Node {
             PairAction::Devices { claim, .. } => Some(*claim),
             _ => None,
         };
+        // Start may collect retired claims and commit a small roster inline.
+        // Device transfers still use their own nonblocking mutation guard.
+        let access = match &action {
+            PairAction::Start { .. } | PairAction::Commit { .. } => PairAccess::Settlement,
+            _ => PairAccess::Metadata,
+        };
         let result = self
-            .pair_step(move |trust, context, state| match action {
+            .pair_disk_step(access, move |trust, context, state, root| match action {
                 PairAction::Start {
                     token,
                     nonce,
                     header,
                     roster,
                 } => {
+                    let guard = root.ok_or("missing issuer settlement guard")?;
                     let hash = state::token_hash(&token)?;
                     let operation = state::claim_id(context.local, remote, hash, nonce);
                     if let Some(m) = &header.roster {
@@ -300,7 +369,7 @@ impl Node {
                         }
                         saved
                     } else {
-                        trust.collect_pairing(context, state)?;
+                        trust.collect_pairing(context, state, guard)?;
                         let path = context.root.join(".khor/invites").join(nt::id_hex(&hash));
                         if !path.exists() {
                             return Err(bad_invite());
@@ -355,7 +424,7 @@ impl Node {
                         .as_ref()
                         .is_none_or(|m| m.total_bytes <= CHUNK_BYTES as u64)
                     {
-                        commit(trust, context, state, row)
+                        commit(trust, context, state, row, guard)
                     } else {
                         progress(state, &row)
                     }
@@ -408,7 +477,8 @@ impl Node {
                     nonce,
                 } => {
                     let row = claim(state, remote, operation, nonce)?;
-                    commit(trust, context, state, row)
+                    let guard = root.ok_or("missing issuer settlement guard")?;
+                    commit(trust, context, state, row, guard)
                 }
                 PairAction::TrustAccepted {
                     claim: operation,
@@ -549,12 +619,14 @@ impl Node {
         ticket: &khor_net::endpoint::Ticket,
         addrs: Vec<String>,
     ) -> Result<String, String> {
+        use PairAccess::Settlement;
         let remote = id(&ticket.id)?;
         let hash = state::token_hash(&ticket.token)?;
         let nonce = id(&format!("{}{}", super::fresh_hex()?, super::fresh_hex()?))?;
         let addrs = addrs.clone();
         let local = self
-            .pair_step(move |trust, context, state| {
+            .pair_disk_step(Settlement, move |trust, context, state, root| {
+                let guard = root.ok_or("missing local settlement guard")?;
                 if let Some(saved) = state.local_for_ticket(remote, hash) {
                     if saved.phase != PairPhase::Receiving
                         && !trust.pair_replay_allowed(remote, saved.anchor)?
@@ -574,7 +646,7 @@ impl Node {
                     }
                     return Ok(saved);
                 }
-                trust.collect_pairing(context, state)?;
+                trust.collect_pairing(context, state, guard)?;
                 let raw = trust.roster_offer()?;
                 let operation = state::claim_id(remote, context.local, hash, nonce);
                 let manifest = if raw.is_empty() {
@@ -767,8 +839,9 @@ impl Node {
             }
             let peer_name = name.clone();
             let peer_addrs = ticket.direct.clone();
-            self.pair_step(move |trust, context, state| {
-                let _fence = state::root_fence(&context.root)?;
+            self.pair_disk_step(Settlement, move |trust, context, state, root| {
+                root.ok_or("missing local settlement guard")?
+                    .require_held(&context.root)?;
                 state.recover_pairing(trust, context)?;
                 let row = state.pair_local(operation).ok_or("missing local pair")?;
                 if row.phase == PairPhase::Receiving {

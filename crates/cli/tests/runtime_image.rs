@@ -8,6 +8,71 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn bundled_stdio_agents_flush_initialize_on_immediate_eof() {
+    use std::{io::Write, process::Stdio};
+
+    for (flag, name) in [("_codexagent", "khor-codex"), ("_cagent", "khor-claude")] {
+        let fixture = Fixture(std::env::temp_dir().join(format!(
+            "khor-stdio-{}",
+            khor_node::link::fresh_hex().unwrap()
+        )));
+        let root = &fixture.0;
+        fs::create_dir(root).unwrap();
+        fs::create_dir(root.join("bin")).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_khor"));
+        cmd.arg(flag).current_dir(root).env_clear();
+        for key in ["SystemRoot", "WINDIR"] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CACHE_HOME",
+        ] {
+            cmd.env(key, root);
+        }
+        let mut child = cmd
+            .env("PATH", root.join("bin"))
+            .env("KHOR_HOME", root.join("node"))
+            .env("KHOR_RUNTIME_DIR", root.join("runtime"))
+            .env("KHOR_VENDOR_HOME", root.join("vendor"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Close the request pipe before waiting for any reply, as the
+        // installed-package verifier does. Parse the entire output once.
+        let request = serde_json::json!({
+            "jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params":{"protocolVersion":1, "clientCapabilities":{}}
+        });
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{flag}: {}", output.status);
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|err| panic!("{flag}: expected one initialize reply: {err}"));
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], 1);
+        assert!(reply.get("error").is_none());
+        let result = &reply["result"];
+        assert_eq!(result["protocolVersion"], 1);
+        assert_eq!(result["agentInfo"]["name"], name);
+        assert_eq!(
+            result["agentInfo"]["version"],
+            khor_node::agent_registry::ADAPTER_VERSION
+        );
+        assert_eq!(result["agentCapabilities"]["loadSession"], true);
+    }
+}
+
+#[test]
 fn version_flags_are_metadata_only_even_when_runtime_storage_is_unavailable() {
     let fixture = Fixture(std::env::temp_dir().join(format!(
         "khor-version-{}",

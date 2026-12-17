@@ -81,7 +81,7 @@ pub(crate) fn check_observed_target(
     if *id == crate::adaptor::id_for(&native.native_id) {
         return Ok(());
     }
-    let record = crate::session_content::Observation::read(root, id)?
+    let record = crate::session_content::Observation::for_claim(root, id)?
         .ok_or("observed recovery reference is missing")?;
     let source = &record.reference;
     if source.home != native.home
@@ -2057,7 +2057,8 @@ impl LiveKind {
         listed: &impl Fn(&str) -> bool,
         on_live: &mut dyn FnMut(&SessionId, &'static str, &str),
     ) -> Seated {
-        let registered = self.registry_rows(watermark);
+        let registered =
+            crate::read_trace::timed("live_registry", || self.registry_rows(watermark));
         let mut out: Vec<Session> = registered.iter().map(|r| r.row.clone()).collect();
         // Each row's word before 完成 was settled, beside `out` — a row
         // that wears another's form settles it against its own watermark

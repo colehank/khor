@@ -1,6 +1,7 @@
 import {Children,cloneElement,forwardRef,type ComponentProps,type ReactElement,type ReactNode} from 'react';
 import {Slot} from '@radix-ui/react-slot';
-import {Glass,type GlassProps} from 'glisse';
+import type {GlassProps} from 'glisse';
+import {GlassMaterial,GLASS_DECORATION_STYLE} from '@/components/GlassMaterial';
 import {useNativeNavigationChrome} from '@/components/NavigationGlass';
 import {cn} from '@/lib/utils';
 
@@ -12,8 +13,8 @@ export const GlassSurface=forwardRef<HTMLDivElement,ComponentProps<'div'>&{
  asChild?:boolean;bare?:boolean;variant?:GlassProps['variant'];
 }>(function GlassSurface({children,className,asChild=false,bare=false,variant,...props},ref){
  const native=useNativeNavigationChrome();
- const layer=!bare&&!native?<Glass data-app-glass-layer data-khor-glisse="surface-material" aria-hidden="true" variant={variant}
-  style={{position:'absolute',inset:0,borderRadius:'inherit',zIndex:-1,pointerEvents:'none'}}/>:null;
+ const layer=!bare&&!native?<GlassMaterial data-app-glass-layer data-khor-glisse="surface-material" aria-hidden="true" variant={variant}
+  style={GLASS_DECORATION_STYLE}/>:null;
  const classes=cn('relative isolate',native&&!bare&&'glass',className);
  if(asChild){
   const child=Children.only(children) as ReactElement<{children?:ReactNode}>;

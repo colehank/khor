@@ -13,6 +13,11 @@ pub(crate) struct ExternalForeground {
 }
 impl ExternalForeground {
     pub(crate) fn capture(pid: u32) -> Option<Self> {
+        // A Windows process outside our own Job cannot supply a verified
+        // foreground group. Never grant ownership based on its leader alone.
+        if cfg!(windows) {
+            return None;
+        }
         let process = capture(pid).ok()??;
         (process.group == process.pid).then_some(Self { process })
     }
@@ -35,6 +40,7 @@ struct Context {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Namespace {
     MacGlobal,
+    Windows { session: u32 },
     Linux { device: u64, inode: u64 },
 }
 impl Context {
@@ -42,6 +48,7 @@ impl Context {
         matches!(
             (self.namespace, value.start),
             (Namespace::MacGlobal, ProcessStart::Mac { .. })
+                | (Namespace::Windows { .. }, ProcessStart::Windows { .. })
                 | (Namespace::Linux { .. }, ProcessStart::Linux { .. })
         )
     }
@@ -51,6 +58,9 @@ impl Context {
         }
         match (self.namespace, value.start) {
             (Namespace::MacGlobal, ProcessStart::Mac { .. }) => true,
+            (Namespace::Windows { session }, ProcessStart::Windows { session: other, .. }) => {
+                session == other
+            }
             (
                 Namespace::Linux { device, inode },
                 ProcessStart::Linux {
@@ -184,6 +194,9 @@ pub(super) fn same_context(a: &ProcessStamp, b: &ProcessStamp) -> bool {
     }
     match (a.start, b.start) {
         (ProcessStart::Mac { .. }, ProcessStart::Mac { .. }) => true,
+        (ProcessStart::Windows { session: a, .. }, ProcessStart::Windows { session: b, .. }) => {
+            a == b
+        }
         (
             ProcessStart::Linux {
                 namespace_device: a_dev,
@@ -454,11 +467,17 @@ fn bounded(file: std::fs::File, limit: usize) -> Result<Vec<u8>, Unknown> {
         Ok(bytes)
     }
 }
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+#[path = "proc_identity_windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows::{context, process};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn context() -> Result<Context, Unknown> {
     Err(Unknown)
 }
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn process(_: u32, _: &Context) -> Result<Option<ProcessStamp>, Unknown> {
     Err(Unknown)
 }

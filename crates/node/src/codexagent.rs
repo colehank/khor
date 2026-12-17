@@ -111,6 +111,16 @@ const CODEX_ENV: &str = "KHOR_CODEX";
 /// wedged child, not a slow turn.
 const ANSWER_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
+enum ResumeFailure {
+    Login,
+    Other(String),
+}
+impl From<String> for ResumeFailure {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
 /// One codex child and the turn in flight against it.
 struct Shim {
     config: Mutex<config::Config>,
@@ -137,6 +147,7 @@ struct Shim {
     interrupted: AtomicBool,
     /// A fresh, unprompted session may not have a transcript yet.
     history_required: AtomicBool,
+    import_rollout: Mutex<Option<PathBuf>>,
     /// Answers the reader owes to requests the shim sent, by id.
     pending: Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>,
     next_id: AtomicU64,
@@ -332,6 +343,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         turn_id: Mutex::new(None),
         interrupted: AtomicBool::new(false),
         history_required: AtomicBool::new(false),
+        import_rollout: Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         preset: Mutex::new(None),
@@ -361,20 +373,25 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                     Ordering::Release,
                 );
                 responder.respond(
-                    InitializeResponse::new(initialize.protocol_version).agent_capabilities(
-                        AgentCapabilities::new()
-                            .mcp_capabilities(
-                                agent_client_protocol::schema::v1::McpCapabilities::new()
-                                    .http(true),
-                            )
-                            .load_session(true)
-                            .prompt_capabilities(
-                                // Both carried (`turn_input`): images as
-                                // data-URL images, a text file as a text item
-                                // that names it.
-                                PromptCapabilities::new().image(true).embedded_context(true),
-                            ),
-                    ),
+                    InitializeResponse::new(initialize.protocol_version)
+                        .agent_info(agent_client_protocol::schema::v1::Implementation::new(
+                            "khor-codex",
+                            crate::agent_registry::ADAPTER_VERSION,
+                        ))
+                        .agent_capabilities(
+                            AgentCapabilities::new()
+                                .mcp_capabilities(
+                                    agent_client_protocol::schema::v1::McpCapabilities::new()
+                                        .http(true),
+                                )
+                                .load_session(true)
+                                .prompt_capabilities(
+                                    // Both carried (`turn_input`): images as
+                                    // data-URL images, a text file as a text item
+                                    // that names it.
+                                    PromptCapabilities::new().image(true).embedded_context(true),
+                                ),
+                        ),
                 )
             },
             agent_client_protocol::on_receive_request!(),
@@ -490,20 +507,41 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                         // world (cwd) is the rollout's own record, not
                         // the loader's — the resumer may stand anywhere.
                         let home = crate::adaptor::codex_home(&s_load.root);
-                        let cwd = crate::adaptor::codex::Codex::at(home)
-                            .recorded_cwd(&sid)
-                            .unwrap_or_else(|| load.cwd.clone());
+                        let codex = crate::adaptor::codex::Codex::at(home);
+                        let cwd = if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+                            if !codex.import_matches(&sid, &load.cwd) {
+                                return responder.respond_with_internal_error(
+                                    msg::codexagent_bad_answer("thread/resume"),
+                                );
+                            }
+                            load.cwd.clone()
+                        } else {
+                            codex.recorded_cwd(&sid).unwrap_or_else(|| load.cwd.clone())
+                        };
                         *s_load.mcp.lock().unwrap() = load.mcp_servers.clone();
                         match s_load.start_codex_resume(&cwd, &sid).await {
                             Ok((m, _)) => model = m,
-                            Err(e) => return responder.respond_with_internal_error(e),
+                            Err(ResumeFailure::Login) => {
+                                return responder.respond_with_error(
+                                    agent_client_protocol::Error::auth_required(),
+                                );
+                            }
+                            Err(ResumeFailure::Other(e)) => {
+                                return responder.respond_with_internal_error(e);
+                            }
                         }
                     }
                 }
                 // Replay is answered from the rollout — the same file
                 // discovery reads, so both pasts read alike.
                 let home = crate::adaptor::codex_home(&s_load.root);
-                let said = match crate::adaptor::codex::Codex::at(home).transcript(&sid) {
+                let codex = crate::adaptor::codex::Codex::at(home);
+                let path = s_load.import_rollout.lock().unwrap().clone();
+                let history = match path {
+                    Some(path) => codex.import_transcript(&sid, &load.cwd, &path),
+                    None => codex.transcript(&sid),
+                };
+                let said = match history {
                     Ok(said) => said,
                     Err(_) if !s_load.history_required.load(Ordering::SeqCst) => Vec::new(),
                     Err(error) => return responder.respond_with_internal_error(error),
@@ -654,9 +692,41 @@ impl Shim {
         self: &Arc<Self>,
         cwd: &std::path::Path,
         sid: &str,
-    ) -> Result<(Option<String>, Option<Preset>), String> {
+    ) -> Result<(Option<String>, Option<Preset>), ResumeFailure> {
         self.start_appserver(cwd)?;
         self.handshake().await?;
+        if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+            let account = self
+                .request("account/read", serde_json::json!({"refreshToken":false}))
+                .await
+                .map_err(|_| "Codex account status unavailable".to_owned())?;
+            if account["account"].is_null() {
+                if account["requiresOpenaiAuth"] != false {
+                    return Err(ResumeFailure::Login);
+                }
+                // An alternate provider can deliberately require no OpenAI
+                // login. Check its configured env reference without persisting
+                // or logging account/config responses or any credential.
+                let answer = self
+                    .request(
+                        "config/read",
+                        serde_json::json!({"includeLayers":false, "cwd":cwd}),
+                    )
+                    .await
+                    .map_err(|_| "Codex provider status unavailable".to_owned())?;
+                let config = &answer["config"];
+                let active = config["model_provider"]
+                    .as_str()
+                    .ok_or_else(|| "Codex provider status unavailable".to_owned())?;
+                if let Some(name) = config["model_providers"][active]["env_key"].as_str()
+                    && (name.is_empty()
+                        || name.contains(['=', '\0'])
+                        || std::env::var_os(name).is_none_or(|key| key.is_empty()))
+                {
+                    return Err(ResumeFailure::Login);
+                }
+            }
+        }
         let mut params = serde_json::json!({ "threadId": sid, "cwd": cwd.display().to_string() });
         let servers = crate::acp_mcp::servers(&self.mcp.lock().unwrap(), true)?;
         if !servers.as_object().is_none_or(|m| m.is_empty()) {
@@ -665,7 +735,19 @@ impl Shim {
         scheduler_into(&mut params)?;
         let resumed = self.request("thread/resume", params).await?;
         if resumed["thread"]["id"].as_str() != Some(sid) {
-            return Err(msg::codexagent_bad_answer("thread/resume"));
+            return Err(msg::codexagent_bad_answer("thread/resume").into());
+        }
+        if std::env::var_os("KHOR_VERIFY_IMPORT").is_some() {
+            let thread = &resumed["thread"];
+            let Some(path) = thread["path"].as_str() else {
+                return Err(msg::codexagent_bad_answer("thread/resume").into());
+            };
+            if !thread["cwd"].as_str().is_some_and(|dir| {
+                crate::session_import::same_directory(cwd, std::path::Path::new(dir))
+            }) {
+                return Err(msg::codexagent_bad_answer("thread/resume").into());
+            }
+            *self.import_rollout.lock().unwrap() = Some(PathBuf::from(path));
         }
         *self.session.lock().unwrap() = Some(sid.to_owned());
         self.read_config(&resumed).await;

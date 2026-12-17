@@ -52,6 +52,7 @@
 
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::v1::{
@@ -664,15 +665,26 @@ enum GhostSpawnError {
     Unconfirmed(String),
 }
 
+struct SpawnedGhost {
+    pid: u32,
+    // Only a successful wait on this exact Child can end the marker wait.
+    // Never a provider exit receipt, lease release, or permission to retry.
+    reaped: Arc<AtomicBool>,
+}
+
 /// The thread exists before any OS child. It owns Command -> Child -> wait;
 /// only the one spawn result crosses back, never the Child's ownership.
 fn ghost_child_lifetime(
     mut command: std::process::Command,
-    spawned: std::sync::mpsc::SyncSender<std::io::Result<u32>>,
+    spawned: std::sync::mpsc::SyncSender<std::io::Result<SpawnedGhost>>,
 ) {
     match command.spawn() {
         Ok(mut child) => {
-            let _ = spawned.send(Ok(child.id()));
+            let reaped = Arc::new(AtomicBool::new(false));
+            let _ = spawned.send(Ok(SpawnedGhost {
+                pid: child.id(),
+                reaped: reaped.clone(),
+            }));
             // A caller timeout/drop does not abandon this actual child.
             if let Err(why) = child.wait() {
                 // Existing pid_running may have reaped a published host first.
@@ -682,6 +694,8 @@ fn ghost_child_lifetime(
                     return;
                 }
                 eprintln!("GUI ghost wait failed: {why}");
+            } else {
+                reaped.store(true, Ordering::Release);
             }
         }
         Err(why) => {
@@ -693,7 +707,7 @@ fn ghost_child_lifetime(
 fn spawn_ghost_with_waiter(
     command: std::process::Command,
     deadline: std::time::Instant,
-) -> Result<u32, GhostSpawnError> {
+) -> Result<SpawnedGhost, GhostSpawnError> {
     let (spawned, received) = std::sync::mpsc::sync_channel(1);
     let waiter = std::thread::Builder::new()
         .name("khor-gui-child".into())
@@ -702,7 +716,7 @@ fn spawn_ghost_with_waiter(
     // Detach only the thread handle. The thread retains its Child until wait.
     drop(waiter);
     match received.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        Ok(Ok(pid)) => Ok(pid),
+        Ok(Ok(ghost)) => Ok(ghost),
         Ok(Err(why)) => Err(GhostSpawnError::BeforeSpawn(why)),
         // The thread may have spawned, or still be spawning. Do not publish a
         // definite failure or allow a duplicate from a missing PID response.
@@ -927,9 +941,7 @@ fn spawn_ghost_prepared(
             .map(std::path::Path::to_path_buf)
             .or_else(crate::cwd::standing)
             .ok_or("known session directory is unavailable")?;
-        let standing = std::fs::canonicalize(standing).map_err(|error| error.to_string())?;
-        let launch = serde_json::to_vec(&(&standing, title, cmd, &context))
-            .map_err(|error| error.to_string())?;
+        let (standing, launch) = recovery_launch_bytes(&standing, title, cmd, &context)?;
         // Freeze exactly the context/cwd hashed into this claim. The child must
         // not reread a newer saved context and silently change the operation.
         c.current_dir(&standing);
@@ -950,8 +962,8 @@ fn spawn_ghost_prepared(
     image
         .prepare_command(&mut c)
         .map_err(msg::host_wont_start)?;
-    let ghost_pid = match spawn_ghost_with_waiter(c, deadline) {
-        Ok(pid) => pid,
+    let ghost = match spawn_ghost_with_waiter(c, deadline) {
+        Ok(ghost) => ghost,
         Err(GhostSpawnError::BeforeSpawn(error)) => {
             let why = msg::host_wont_start(error);
             return Err(
@@ -967,40 +979,63 @@ fn spawn_ghost_prepared(
         }
         Err(GhostSpawnError::Unconfirmed(why)) => return Err(why),
     };
+    wait_for_ghost_ready(&ready, deadline, &ghost.reaped, |id| {
+        live.confirm_gui_ready(
+            id,
+            ghost.pid,
+            resume,
+            expected_agent.as_deref(),
+            claim.as_deref(),
+        )
+    })
+}
+
+fn wait_for_ghost_ready(
+    ready: &Path,
+    deadline: std::time::Instant,
+    reaped: &AtomicBool,
+    mut confirm: impl FnMut(&SessionId) -> Result<(), String>,
+) -> Result<SessionId, String> {
+    let refusal = refusal_path(ready);
     let mut ready_issue = None;
-    // Longer than host.rs's wait on purpose: before the marker can
-    // exist an agent process has to boot and answer two requests.
     while std::time::Instant::now() < deadline {
-        if let Ok(id) = std::fs::read_to_string(&ready) {
+        // Sample before *both* reads. If the host publishes and exits during
+        // this iteration, the next one still gets its final pair of reads.
+        let exited = reaped.load(Ordering::Acquire);
+        let marker = std::fs::read_to_string(ready);
+        if let Ok(id) = &marker {
             let id = SessionId(id.trim().to_owned());
             if !id.0.is_empty() {
-                match live.confirm_gui_ready(
-                    &id,
-                    ghost_pid,
-                    resume,
-                    expected_agent.as_deref(),
-                    claim.as_deref(),
-                ) {
+                match confirm(&id) {
                     Ok(()) => {
-                        let _ = std::fs::remove_file(&ready);
+                        let _ = std::fs::remove_file(ready);
                         return Ok(id);
                     }
-                    // Publishing/busy/error is never permission to return
-                    // Opened. Keep the marker and only the original deadline.
+                    // A row may still be busy after publication. Keep the
+                    // marker and retry confirmation under the same deadline.
                     Err(why) => ready_issue = Some(why),
                 }
             }
         }
-        // The ghost's own account of why there is no session. Without
-        // it the only thing this loop can say is that thirty seconds
-        // passed — so an agent that refused in the first half second
-        // for a reason it stated plainly ("log in first") was reported
-        // as a host that never came up. The ghost's stderr goes to
-        // /dev/null and its exit code is not waited on; a file beside
-        // the marker is the one channel that already exists here.
-        if let Ok(why) = std::fs::read_to_string(refusal_path(&ready)) {
-            let _ = std::fs::remove_file(refusal_path(&ready));
-            return Err(why);
+        match std::fs::read_to_string(&refusal) {
+            Ok(why) => {
+                let _ = std::fs::remove_file(&refusal);
+                return Err(why);
+            }
+            Err(error)
+                if exited
+                    && ready_issue.is_none()
+                    && error.kind() == std::io::ErrorKind::NotFound
+                    && marker
+                        .as_ref()
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                // A dead opener cannot leave a later marker. Its durable
+                // attempt may still be unknown or published. The caller
+                // reconciles the original token just as after a timeout.
+                return Err(msg::host_died_mute().into());
+            }
+            Err(_) => {}
         }
         std::thread::sleep(
             deadline
@@ -1088,6 +1123,22 @@ impl Default for HostTimeouts {
     }
 }
 
+/// Build the same claim at reservation, spawn and hand-off. On Windows
+/// GetCurrentDirectory can drop a verbatim path prefix passed to CreateProcess.
+/// Resolve the actual directory independently in each process. Never accept
+/// the parent's directory on trust, or weaken checks on the other arguments.
+pub(crate) fn recovery_launch_bytes(
+    cwd: &std::path::Path,
+    title: &str,
+    cmd: &[String],
+    context: &khor_acp::Environment,
+) -> Result<(PathBuf, Vec<u8>), String> {
+    let canonical = std::fs::canonicalize(cwd).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&(&canonical, title, cmd, context))
+        .map_err(|error| error.to_string())?;
+    Ok((canonical, bytes))
+}
+
 fn gui_environment(
     root: &std::path::Path,
     resume: Option<&str>,
@@ -1154,7 +1205,8 @@ fn gui_host_main_with_timeouts(
     // The opener spawned this ghost standing in the person's own
     // directory; `cwd::standing` is that directory even after a node
     // has pinned the process elsewhere (第十四轮 第 4 条).
-    let cwd = crate::cwd::standing().unwrap_or_else(std::env::temp_dir);
+    let standing = crate::cwd::standing();
+    let cwd = standing.clone().unwrap_or_else(std::env::temp_dir);
     let resume = std::env::var(RESUME_ENV).ok();
     let child_owner: Option<crate::delegation::ChildOwner> = std::env::var(CHILD_OWNER_ENV)
         .ok()
@@ -1165,12 +1217,16 @@ fn gui_host_main_with_timeouts(
     // Fork is a one-shot creation request. Restoring this new session must
     // resume its own native ID, never create another branch of its parent.
     retained_environment.fork_from = None;
-    let launch = serde_json::to_vec(&(&cwd, &title, &cmd, &retained_environment))
+    let new_launch = resume
+        .is_none()
+        .then(|| serde_json::to_vec(&(&cwd, &title, &cmd, &retained_environment)))
+        .transpose()
         .map_err(|error| error.to_string())?;
     // A known native conversation owns the journal's physical writer lock
     // before any upstream process exists. This is not an inherited-FD handoff:
     // the ghost acquires it and later moves that same File into its Journal.
     let mut replay_import = false;
+    let mut imported_provider = None;
     let mut reservation = resume
         .as_ref()
         .map(|native_id| {
@@ -1191,8 +1247,16 @@ fn gui_host_main_with_timeouts(
             reservation.check_binding(&dir)?;
             // A read-only preview lives in a separate observation cache.
             // First adoption needs a replay to seed the execution journal.
-            replay_import = !reservation.has_published_base()?
-                && crate::session_content::Observation::read(&root, &id)?.is_some();
+            let observed = crate::session_content::Observation::for_claim(&root, &id)?;
+            replay_import = !reservation.has_published_base()? && observed.is_some();
+            if let Some(observed) = observed.filter(|r| {
+                r.adopt_on_open && r.reference.namespace == khor_core::ObservationNamespace::Native
+            }) {
+                imported_provider = observed
+                    .import_spec
+                    .as_ref()
+                    .and_then(crate::session_import::native_history_agent);
+            }
             Ok::<_, String>(reservation)
         })
         .transpose()
@@ -1204,32 +1268,53 @@ fn gui_host_main_with_timeouts(
         let claim = std::env::var(RECOVERY_ENV)
             .map_err(|_| "known-native opening has no preghost recovery claim".to_owned())?;
         Some(
-            live.claim_gui_recovery(
-                reservation
-                    .as_ref()
-                    .ok_or("known-native opening has no Journal reservation")?,
-                &launch,
-                &claim,
-            )
-            .map_err(|why| {
-                let failure = live.gui_ghost_spawn_failed(&claim);
-                let why = match failure {
-                    Ok(()) => why,
-                    Err(error) => format!("{why}; claim remains fenced: {error}"),
-                };
-                let _ = std::fs::write(refusal_path(&ready), &why);
-                why
-            })?,
+            standing
+                .as_deref()
+                .ok_or_else(|| "known session directory is unavailable".to_owned())
+                .and_then(|path| recovery_launch_bytes(path, &title, &cmd, &retained_environment))
+                .and_then(|(_, launch)| {
+                    live.claim_gui_recovery(
+                        reservation
+                            .as_ref()
+                            .ok_or("known-native opening has no Journal reservation")?,
+                        &launch,
+                        &claim,
+                    )
+                })
+                .map_err(|why| {
+                    let failure = live.gui_ghost_spawn_failed(&claim);
+                    let why = match failure {
+                        Ok(()) => why,
+                        Err(error) => format!("{why}; claim remains fenced: {error}"),
+                    };
+                    let _ = std::fs::write(refusal_path(&ready), &why);
+                    why
+                })?,
         )
     } else {
         None
+    };
+    // Keep authentication checks out of ordinary discovery and generic
+    // third-party sessions. Only the built-in resume shim understands this.
+    let command = if imported_provider == Some("codex") {
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&command).map_err(|error| error.to_string())?;
+        spec["env"]["KHOR_VERIFY_IMPORT"] = serde_json::json!("1");
+        spec.to_string()
+    } else {
+        command
     };
     let (transport, birth) = match crate::acp_process::spawn_observed(&command, |pid, _control| {
         crate::live::observe_gui_birth(pid)
     }) {
         Ok(spawned) => spawned,
         Err(error) => {
-            let why = refusal_words(&khor_acp::Refusal::Wont(error));
+            let refusal = khor_acp::Refusal::Wont(error);
+            let why = if replay_import {
+                crate::session_import::public_refusal(refusal)
+            } else {
+                refusal_words(&refusal)
+            };
             let settled = recovery
                 .as_ref()
                 .map(|owner| live.settle_gui_recovery(owner, Err(()), 1))
@@ -1318,7 +1403,11 @@ fn gui_host_main_with_timeouts(
                 &process_lifecycle,
                 recovery.as_ref(),
                 Some(&initialization),
-                refusal_words(&refusal),
+                if replay_import {
+                    crate::session_import::public_refusal(refusal)
+                } else {
+                    refusal_words(&refusal)
+                },
             );
             let _ = std::fs::write(refusal_path(&ready), &why);
             if retain {
@@ -1385,7 +1474,9 @@ fn gui_host_main_with_timeouts(
                     reservation
                         .as_ref()
                         .ok_or("New has no exact journal reservation")?,
-                    &launch,
+                    new_launch
+                        .as_deref()
+                        .ok_or("New has no creation arguments")?,
                     &process_control,
                     provider_pid,
                     birth
@@ -1401,11 +1492,19 @@ fn gui_host_main_with_timeouts(
         if admission.identity() != &identity {
             return Err("ACP opened another identity than its reservation".into());
         }
+        if let Some(provider) = imported_provider {
+            crate::session_import::exclusive::verify_occupied(&root, provider, &identity, &cwd)?;
+        }
         retained_journal = Some(admission.open_journal(opening)?);
         new_collision = false;
         let journal = retained_journal
             .as_mut()
             .expect("journal retained until process cleanup");
+        if replay_import && handle.opened_by() == khor_acp::OpenedBy::Resume {
+            // DSH explicitly does not replay on resume. Its write lease is
+            // held now. Seed the unpublished base from the same store once.
+            crate::session_import::seed_native_history(&root, &id, &identity, &cwd, journal)?;
+        }
         let vendor = std::env::var(VENDOR_ENV).ok();
         // Keep the previous published row during the finite opening prefix.
         // A new execution becomes visible only after its display base commits.
@@ -2754,6 +2853,80 @@ mod parts_tests {
 #[cfg(test)]
 mod command_store_root_tests {
     use super::*;
+    #[test]
+    fn session_import_ghost_exit_without_marker_needs_the_actual_child_wait() {
+        use std::time::{Duration, Instant};
+        let root = tempfile::tempdir().unwrap();
+        let ready = root.path().join("ready");
+        let never = |_: &SessionId| -> Result<(), String> { panic!("missing marker") };
+        assert_eq!(
+            wait_for_ghost_ready(
+                &ready,
+                Instant::now() + Duration::from_millis(5),
+                &AtomicBool::new(false),
+                never
+            )
+            .unwrap_err(),
+            msg::ghost_never_ready()
+        );
+
+        // No agent, config, or shell. The test binary just lists its tests.
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .arg("--list")
+            .current_dir(root.path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let Ok(ghost) = spawn_ghost_with_waiter(command, deadline) else {
+            panic!("could not start isolated child");
+        };
+        assert_eq!(
+            wait_for_ghost_ready(&ready, deadline, &ghost.reaped, never).unwrap_err(),
+            msg::host_died_mute()
+        );
+        assert!(ghost.reaped.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn session_import_ghost_publication_or_refusal_wins_the_exit_race() {
+        use std::time::{Duration, Instant};
+        let root = tempfile::tempdir().unwrap();
+        let ready = root.path().join("ready");
+        let reaped = AtomicBool::new(true);
+        let deadline = || Instant::now() + Duration::from_secs(2);
+        std::fs::write(refusal_path(&ready), "auth_required").unwrap();
+        let refusal =
+            wait_for_ghost_ready(&ready, deadline(), &reaped, |_| panic!("no ready marker"));
+        assert_eq!(refusal.unwrap_err(), "auth_required");
+        std::fs::write(&ready, "observe/original").unwrap();
+        let mut calls = 0;
+        let id = wait_for_ghost_ready(&ready, deadline(), &reaped, |id| {
+            assert_eq!(id.0, "observe/original");
+            calls += 1;
+            if calls == 1 {
+                Err("busy".into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(id.0, "observe/original");
+        assert!(!ready.exists());
+
+        std::fs::write(&ready, "observe/other").unwrap();
+        let wrong = wait_for_ghost_ready(
+            &ready,
+            Instant::now() + Duration::from_millis(100),
+            &reaped,
+            |_| Err("wrong-owner".into()),
+        );
+        assert_eq!(wrong.unwrap_err(), "wrong-owner");
+        assert!(ready.exists());
+    }
+
     #[test]
     fn ghost_child_receives_the_requested_store_before_changing_directory() {
         let root = std::env::temp_dir().join(format!(

@@ -14,18 +14,8 @@
 //! "data":{"label":…}}` instead, which is the closest thing it has to a
 //! title.
 //!
-//! So a listing decompresses the first frames and reads those lines: no
-//! decoding of the directory name (which encodes a path with its own
-//! escaping that nothing here should re-implement), and no parsing of the
-//! message events — the transcript is a different job, and doing it badly
-//! would be worse than not doing it.
-//!
-//! # Bounds
-//!
-//! Each file is read up to [`SCAN`] decompressed bytes, and the scan stops
-//! as soon as a title from the provider (not the first-message fallback) is
-//! found. Sixteen sessions on this machine cost a few tens of milliseconds;
-//! one enormous session cannot make the roster slow.
+//! The bounded scan includes explicit renames and the first visible user
+//! text. Compressed input and decoded output are streamed with separate limits.
 //!
 //! # Why `ruzstd`
 //!
@@ -33,7 +23,7 @@
 //! needs a C compiler would put a toolchain requirement on every platform
 //! khor ships to, for a read this crate does not otherwise need.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// How much decompressed text one session may contribute to the listing.
@@ -70,6 +60,10 @@ struct Header {
     #[serde(rename = "type")]
     kind: String,
     id: String,
+    #[serde(default)]
+    version: u32,
+    #[serde(rename = "isSeeded", default)]
+    seeded: bool,
     #[serde(rename = "createdAt", default)]
     created_at: i64,
     cwd: String,
@@ -87,6 +81,8 @@ struct Scan {
     /// the fallback title, which is just the first message's opening).
     title: Option<String>,
     titled_by_provider: bool,
+    renamed: Option<String>,
+    first_user: Option<String>,
     label: Option<String>,
 }
 
@@ -94,10 +90,16 @@ impl Scan {
     /// The best name this session has: a provider title, then a subagent
     /// label, then DSH's fallback title.
     fn name(&self) -> Option<String> {
+        if let Some(title) = &self.renamed {
+            return Some(title.clone());
+        }
         if self.titled_by_provider {
             return self.title.clone();
         }
-        self.label.clone().or_else(|| self.title.clone())
+        self.label
+            .clone()
+            .or_else(|| self.title.clone())
+            .or_else(|| self.first_user.clone())
     }
 }
 
@@ -209,6 +211,35 @@ pub(crate) fn file_for_in(home: &Path, native_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// A directory name alone is insufficient for writing. Recheck the
+/// header, including project identity and the top-level session role.
+pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
+    if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") {
+        return None;
+    }
+    let mut matches = dirs(&home.join("sessions"))
+        .into_iter()
+        .filter_map(|project| file_in(&project.join(id)));
+    let file = matches.next()?;
+    if matches.next().is_some()
+        || !file.symlink_metadata().ok()?.is_file()
+        || !file
+            .canonicalize()
+            .ok()?
+            .starts_with(home.join("sessions").canonicalize().ok()?)
+    {
+        return None;
+    }
+    let header = read_header(&file)?;
+    (header.kind == "session"
+        && header.id == id
+        && header.parent_session.is_none()
+        && header.origin.as_deref() != Some("subagent")
+        && Path::new(&header.cwd).is_absolute()
+        && Path::new(&header.cwd).canonicalize().ok()? == cwd.canonicalize().ok()?)
+    .then_some(file)
+}
+
 /// One session file, decompressed. The reader's half of
 /// [`conversation`], split out so a caller that already has the path (a
 /// content source resolving by id) does not scan the store twice.
@@ -217,9 +248,82 @@ pub(crate) fn transcript_at(file: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The adapter owns the DSH write lease before this read starts. Stream
+/// whole frames, preserving a line across frame boundaries. A corrupt or
+/// oversize record aborts the unpublished Journal rather than silently
+/// presenting a truncated history as the base of a writable conversation.
+pub(crate) fn seed_journal(
+    file: &Path,
+    id: &str,
+    journal: &mut crate::session_content::journal::Journal,
+) -> Result<(), String> {
+    use agent_client_protocol::schema::v1::{SessionId, SessionNotification};
+    const MAX_LINE: usize = 16 * 1024 * 1024;
+    const MAX_REPLAY: usize = 512 * 1024 * 1024;
+    let mut input = BufReader::new(std::fs::File::open(file).map_err(|e| e.to_string())?);
+    let mut line = Vec::new();
+    let mut header = false;
+    let mut total = 0usize;
+    let session = SessionId::new(id.to_owned());
+    while !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        let decoder =
+            ruzstd::decoding::StreamingDecoder::new(&mut input).map_err(|e| e.to_string())?;
+        let mut decoded = BufReader::new(decoder);
+        loop {
+            let limit = (MAX_LINE + 1 - line.len()) as u64;
+            let count = decoded
+                .by_ref()
+                .take(limit)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| e.to_string())?;
+            if count == 0 {
+                break;
+            }
+            total += count;
+            if line.len() > MAX_LINE || total > MAX_REPLAY {
+                return Err("DSH history exceeds the writable replay budget".into());
+            }
+            if !line.ends_with(b"\n") {
+                continue;
+            }
+            let text = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+            let event: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            if !header {
+                if event["type"] != "session" || event["id"] != id {
+                    return Err("DSH history identity changed during resume".into());
+                }
+                header = true;
+            } else if event["type"] == "session" {
+                return Err("Multiple DSH session headers".into());
+            } else {
+                for update in crate::adaptor::dsh::utterances_of(text)
+                    .into_iter()
+                    .filter_map(crate::cagent::replayed)
+                {
+                    journal.note(&SessionNotification::new(session.clone(), update))?;
+                }
+            }
+            line.clear();
+        }
+    }
+    if !header || !line.is_empty() {
+        return Err("DSH history is incomplete".into());
+    }
+    Ok(())
+}
+
 /// The directory one session recorded, from its header frame alone.
 pub(crate) fn cwd_of(file: &Path) -> Option<String> {
-    read_session(file).ok()?.header.map(|header| header.cwd)
+    read_header(file).map(|header| header.cwd)
+}
+
+fn read_header(file: &Path) -> Option<Header> {
+    // A catalog ownership check needs only the first header. Never inflate
+    // half a megabyte per row just to decide whether to show an action.
+    let first = decompress(file, 16 * 1024).ok()?;
+    let end = first.iter().position(|byte| *byte == b'\n')?;
+    let header: Header = serde_json::from_slice(&first[..end]).ok()?;
+    (header.kind == "session").then_some(header)
 }
 
 /// One session by id, for a caller that has the id and needs its facts
@@ -273,9 +377,82 @@ fn file_in(session: &Path) -> Option<PathBuf> {
 /// The header and the name, from the first [`SCAN`] decompressed bytes.
 fn read_session(file: &Path) -> Result<Scan, String> {
     let text = decompress(file, SCAN)?;
-    Ok(scan(&String::from_utf8_lossy(&text), &mut |scan| {
-        scan.titled_by_provider
-    }))
+    let mut scanned = scan(&String::from_utf8_lossy(&text), &mut |_| false);
+    if text.len() == SCAN
+        && let Some(header) = scanned.header.as_ref()
+        && let Some(title) = projected_title(file, header)
+    {
+        // DSH's own projection can include a later user rename outside
+        // the bounded prefix. A short complete log is always authoritative.
+        scanned.renamed = Some(title);
+    }
+    Ok(scanned)
+}
+
+/// DSH stores v7 title checkpoints by session slot. The ID alone survives
+/// deletion and recreation. Accept only the same unseeded v4 lifecycle.
+/// A projection supplies display text only, never a transcript or access.
+fn projected_title(file: &Path, header: &Header) -> Option<String> {
+    const MAX_PROJECTION: u64 = 256 * 1024;
+    if header.version != 4
+        || header.created_at <= 0
+        || header.seeded
+        || header.parent_session.is_some()
+        || header.origin.as_deref() == Some("subagent")
+        || header.id.is_empty()
+        || !header
+            .id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        || file.parent()?.file_name()?.to_str()? != header.id
+    {
+        return None;
+    }
+    let sessions = file.parent()?.parent()?.parent()?;
+    if sessions.file_name()? != "sessions" {
+        return None;
+    }
+    let home = sessions.parent()?;
+    let cache = home
+        .join("storages/session_projcache/sessions")
+        .join(format!("{}.json", header.id));
+    let metadata = cache.symlink_metadata().ok()?;
+    if !metadata.is_file()
+        || metadata.len() > MAX_PROJECTION
+        || metadata.modified().ok()? < file.metadata().ok()?.modified().ok()?
+        || !cache
+            .canonicalize()
+            .ok()?
+            .starts_with(home.canonicalize().ok()?)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(cache)
+        .ok()?
+        .take(MAX_PROJECTION + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != metadata.len() {
+        return None;
+    }
+    let checkpoint: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let identity = &checkpoint["record"]["identity"];
+    let title = &checkpoint["record"]["rows"]["title"];
+    if checkpoint["version"] != 7
+        || identity["formatVersion"] != 4
+        || identity["createdAt"] != header.created_at
+        || identity["cwd"] != header.cwd
+        || identity["isSeeded"] != false
+        || identity["inheritedEventCount"] != 0
+        || title["ver"] != 1
+        || title["seq"].as_u64()? == 0
+    {
+        return None;
+    }
+    let title = title["val"].as_str()?.trim();
+    (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
+        .then(|| title.to_owned())
 }
 
 /// Reads lines out of `text` into a [`Scan`], calling `stop` after each one
@@ -300,21 +477,30 @@ fn scan(text: &str, stop: &mut impl FnMut(&Scan) -> bool) -> Scan {
                     found.header = Some(header);
                 }
             }
+            Some("user/message") if found.first_user.is_none() => {
+                found.first_user = crate::adaptor::dsh::user_text(&event)
+                    .next()
+                    .map(|text| text.trim().chars().take(100).collect());
+            }
             Some("session/title") => {
-                if let Some(title) = event.pointer("/data/title").and_then(|t| t.as_str()) {
-                    let provider = event
-                        .pointer("/data/source/kind")
-                        .and_then(|k| k.as_str())
-                        .is_some_and(|kind| kind == "provider");
-                    // **The last title is the current one**, and a provider
-                    // title beats DSH's first-message fallback even when the
-                    // fallback was written later.
-                    if provider {
+                let Some(title) = event
+                    .pointer("/data/title")
+                    .and_then(|t| t.as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                match event.pointer("/data/source/kind").and_then(|k| k.as_str()) {
+                    Some("user") => found.renamed = Some(title.to_owned()),
+                    Some("provider") => {
                         found.titled_by_provider = true;
                         found.title = Some(title.to_owned());
-                    } else if found.title.is_none() {
+                    }
+                    Some("fallback") | None if !found.titled_by_provider => {
                         found.title = Some(title.to_owned());
                     }
+                    _ => {}
                 }
             }
             Some("subagent/descriptor") => {
@@ -336,33 +522,23 @@ fn scan(text: &str, stop: &mut impl FnMut(&Scan) -> bool) -> Scan {
 /// The file is a sequence of frames; reading one stops at its end, so this
 /// walks the file frame by frame and asks the decoder how far it got.
 fn decompress(file: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    // Limit even empty or malformed frames. Do not allocate the entire
+    // compressed history just to find its header and original name.
+    let input = std::fs::File::open(file).map_err(|error| error.to_string())?;
+    let mut input = BufReader::new(input.take((limit as u64) * 2));
     let mut out = Vec::new();
-    let mut at = 0usize;
-    while at < bytes.len() && out.len() < limit {
-        let cursor = std::io::Cursor::new(&bytes[at..]);
-        let mut decoder =
-            ruzstd::decoding::StreamingDecoder::new(cursor).map_err(|error| error.to_string())?;
-        let mut buffer = [0u8; 32 * 1024];
-        loop {
-            match decoder.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    out.extend_from_slice(&buffer[..count]);
-                    if out.len() >= limit {
-                        break;
-                    }
-                }
-                // A frame that ends mid-way is the last one most of the
-                // time: keep what was read and stop.
-                Err(_) => break,
-            }
-        }
-        let used = decoder.into_inner().position() as usize;
-        if used == 0 {
+    while out.len() < limit && !input.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(&mut input)
+            .map_err(|error| error.to_string())?;
+        let remaining = limit - out.len();
+        if decoder
+            .take(remaining as u64)
+            .read_to_end(&mut out)
+            .is_err()
+        {
+            // A tail frame can still be in progress. Use complete events only.
             break;
         }
-        at += used;
     }
     Ok(out)
 }
@@ -376,6 +552,88 @@ mod tests {
     const PROVIDER_TITLE: &str = r#"{"type":"session/title","seq":18,"time":2,"data":{"title":"Clarifying questions for agent-delete safety design","messageSeqs":[8],"source":{"kind":"provider","provider":"session-title-all-prompts-llm"}}}"#;
     const LABEL: &str = r#"{"type":"subagent/descriptor","seq":0,"time":1,"data":{"version":3,"mode":"continuable","label":"Design doc buildability check"}}"#;
 
+    #[test]
+    fn dsh_resume_seeds_exact_public_history_or_refuses_an_incomplete_base() {
+        use crate::session_content::journal::{Identity, Journal, Opening, Source};
+        let root = tempfile::tempdir().unwrap();
+        let key = Identity {
+            home: khor_core::DeviceId([4; 32]),
+            agent: "dsh".into(),
+            native_id: "original".into(),
+        };
+        let file = root.path().join("session.v4.jsonl.zstd");
+        let pack = |text: &str| {
+            let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+            let size = text.len() as u32;
+            frame.extend(size.to_le_bytes());
+            frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+            frame.extend_from_slice(text.as_bytes());
+            frame
+        };
+        let header =
+            serde_json::json!({"type":"session","id":"original","version":4,"cwd":root.path()})
+                .to_string()
+                + "\n";
+        let event = |kind: &str, text: &str| {
+            serde_json::json!({"type":"user/message","data":{"source":{"kind":kind},"content":[{"type":"text","text":text}]}}).to_string()+"\n"
+        };
+        let text = header.clone()
+            + &event("runtime-context", "hidden context")
+            + &event("user", "visible marker");
+        let middle = text.len() - 6;
+        std::fs::write(
+            &file,
+            [pack(&text[..middle]), pack(&text[middle..])].concat(),
+        )
+        .unwrap();
+        let mut journal = Journal::open(root.path(), key.clone(), Opening::Resume).unwrap();
+        assert!(journal.is_pending());
+        assert!(seed_journal(&file, "another", &mut journal).is_err());
+        seed_journal(&file, "original", &mut journal).unwrap();
+        journal.commit_base().unwrap();
+        drop(journal);
+        let source = Source::find(root.path(), key.clone()).unwrap().unwrap();
+        let mut data = String::new();
+        source.open().unwrap().read_to_string(&mut data).unwrap();
+        assert_eq!(data.matches("visible marker").count(), 1);
+        assert!(!data.contains("hidden context"));
+        for broken in [
+            pack(&text[..middle]),
+            vec![1, 2, 3],
+            pack(&(text.clone() + &text)),
+        ] {
+            std::fs::write(&file, broken).unwrap();
+            let mut pending = Journal::open(root.path(), key.clone(), Opening::Load).unwrap();
+            assert!(seed_journal(&file, "original", &mut pending).is_err());
+            pending.abort_base().unwrap();
+        }
+        // A valid JSON object split across zstd frames. The braces and
+        // padding occupy exactly 16 MiB, so the terminating LF is byte
+        // 16 MiB + 1. Each single-block RLE frame encodes at most 64 KiB
+        // of spaces in 13 bytes. No oversized fixture on disk.
+        let mut oversized = pack(&header);
+        oversized.extend(pack("{"));
+        for i in 0..256 {
+            let padding: u32 = if i == 255 { 65_534 } else { 65_536 };
+            oversized.extend([0x28, 0xb5, 0x2f, 0xfd, 0xa0]);
+            oversized.extend(padding.to_le_bytes());
+            oversized.extend_from_slice(&((padding << 3) | 3).to_le_bytes()[..3]);
+            oversized.push(b' ');
+        }
+        oversized.extend(pack("}\n"));
+        std::fs::write(&file, oversized).unwrap();
+        let mut pending = Journal::open(root.path(), key.clone(), Opening::Load).unwrap();
+        assert_eq!(
+            seed_journal(&file, "original", &mut pending).unwrap_err(),
+            "DSH history exceeds the writable replay budget"
+        );
+        pending.abort_base().unwrap();
+        drop(pending);
+        let mut after = String::new();
+        source.open().unwrap().read_to_string(&mut after).unwrap();
+        assert_eq!(after, data);
+    }
+
     fn scan_all(text: &str) -> Scan {
         scan(text, &mut |_| false)
     }
@@ -383,6 +641,44 @@ mod tests {
     /// The header is parsed from its fields, not by position: DSH adds
     /// fields over time and a reader that assumed an order would break on
     /// the next release.
+    #[test]
+    fn dsh_projection_title_requires_the_exact_log_lifecycle() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let log = root.join("sessions/project/abc/session.v4.jsonl.zstd");
+        let index = root.join("storages/session_projcache/sessions/abc.json");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(&log, []).unwrap();
+        let header: Header = serde_json::from_value(serde_json::json!({
+            "type":"session", "id":"abc", "cwd":root, "version":4, "createdAt":1000
+        }))
+        .unwrap();
+        let record = serde_json::json!({"version":7,"record":{
+            "identity":{"formatVersion":4,"cwd":root,"createdAt":1000,"isSeeded":false,"inheritedEventCount":0},
+            "rows":{"title":{"ver":1,"seq":5,"val":"Last rename"}}
+        }});
+        std::fs::write(&index, record.to_string()).unwrap();
+        assert_eq!(
+            projected_title(&log, &header).as_deref(),
+            Some("Last rename")
+        );
+        for (field, changed) in [
+            ("formatVersion", serde_json::json!(3)),
+            ("cwd", serde_json::json!("other")),
+            ("createdAt", serde_json::json!(1001)),
+            ("isSeeded", serde_json::json!(true)),
+            ("inheritedEventCount", serde_json::json!(1)),
+        ] {
+            let mut other = record.clone();
+            other["record"]["identity"][field] = changed;
+            std::fs::write(&index, other.to_string()).unwrap();
+            assert!(projected_title(&log, &header).is_none(), "{field}");
+        }
+        std::fs::write(&index, b"incomplete").unwrap();
+        assert!(projected_title(&log, &header).is_none());
+    }
+
     #[test]
     fn a_header_is_read_from_its_fields() {
         let header = scan_all(HEADER).header.expect("a real header shape");
@@ -392,6 +688,30 @@ mod tests {
         assert_eq!(header.cwd, r"F:\#Gong\#AI4S\khor");
         assert_eq!(header.parent_session.as_deref(), Some("session-1d61"));
         assert_eq!(header.origin.as_deref(), Some("subagent"));
+    }
+
+    #[test]
+    fn original_name_and_user_text_require_visible_evidence() {
+        let event = |kind: &str| {
+            serde_json::json!({"type":"user/message","data":{
+                "source":{"kind":kind},"content":[{"type":"text","text":"same words"}]
+            }})
+            .to_string()
+        };
+        let injected = event("time-context");
+        assert!(scan_all(&injected).name().is_none());
+        let visible = event("user");
+        assert_eq!(
+            scan_all(&format!("{injected}\n{visible}"))
+                .name()
+                .as_deref(),
+            Some("same words")
+        );
+        let rename =
+            r#"{"type":"session/title","data":{"source":{"kind":"user"},"title":"New name"}}"#;
+        let events =
+            format!("{HEADER}\n{PROVIDER_TITLE}\n{rename}\n{FALLBACK_TITLE}\n{PROVIDER_TITLE}");
+        assert_eq!(scan_all(&events).name().as_deref(), Some("New name"));
     }
 
     /// A provider title is the name; it wins over the fallback even though
@@ -491,11 +811,12 @@ mod dsh_observation_e2e {
             node.session_content(&row, None).expect("content"),
             crate::session_content::Availability::Available { .. }
         ));
-        let snapshot = root
-            .join(".khor")
-            .join("cache")
-            .join("dsh")
-            .join(format!("{}.jsonl", crate::live::clean_leaf(&session.id)));
+        let snapshot = std::fs::read_dir(root.join(".khor/cache/dsh"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .expect("a published DSH snapshot");
         let text = std::fs::read_to_string(&snapshot).expect("decompressed snapshot");
         let lines = crate::adaptor::dsh::lines_of(&text);
         assert!(!lines.is_empty(), "the snapshot has no readable lines");

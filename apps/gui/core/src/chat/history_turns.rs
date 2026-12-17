@@ -102,5 +102,6 @@ pub async fn history_turns(
         Directory::Reset => out.state = "reset",
     }
     request.check()?;
+    node.check_async().await?;
     Ok(out)
 }

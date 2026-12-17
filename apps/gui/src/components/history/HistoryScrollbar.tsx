@@ -1,16 +1,15 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { gui } from "@/gen/catalog";
-import type { HistoryItem } from "@/lib/history-paint";
 import type { HistoryWindow } from "@/lib/history-window";
-import {historyViewport} from '@/lib/history-viewport';
+import {historyViewport, historyViewportFrame} from '@/lib/history-viewport';
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
+export function HistoryScrollbar({ scroller, controls, history, entries, total, seek }: {
   scroller: RefObject<HTMLDivElement | null>;
   controls: string;
   history: HistoryWindow;
-  items: HistoryItem[];
+  entries: readonly (string | undefined)[];
   total: number;
   seek: (fraction: number) => Promise<void>;
 }) {
@@ -20,35 +19,67 @@ export function HistoryScrollbar({ scroller, controls, history, total, seek }: {
   const intent = useRef(0);
   const [preview, setPreview] = useState<number | null>(null);
   const [bar, setBar] = useState({ position: 1, height: 0, travel: 0 });
+  const older = !!history.older, latest = history.latest;
+  const reading = useRef({ older, latest, entries, total });
+  // A pending concurrent render may never commit. Native listeners should
+  // sample the source that owns the mounted DOM until the next commit.
+  useLayoutEffect(() => {
+    reading.current = { older, latest, entries, total };
+  }, [older, latest, entries, total]);
+  const refresh = useRef(() => {});
 
   useLayoutEffect(() => {
     const view = scroller.current, rail = track.current;
     if (!view || !rail || !thumb.current) return;
-    const minHeight = parseFloat(getComputedStyle(thumb.current).minHeight);
-    const update = () => {
-      const {from,to,tail}=historyViewport(view,history.latest);
+    let minHeight = 0, styleDirty = true, input = reading.current;
+    let child = view.firstElementChild;
+    const update = ({from, to, tail}: ReturnType<typeof historyViewport>) => {
+      if (styleDirty) {
+        minHeight = parseFloat(getComputedStyle(thumb.current!).minHeight);
+        styleDirty = false;
+      }
+      if (child !== view.firstElementChild) {
+        if (child) observer.unobserve(child);
+        child = view.firstElementChild;
+        if (child) observer.observe(child);
+      }
+      const {total, older} = reading.current;
       const span = from===undefined||to===undefined?0:Math.max(0, to - from);
-      const height = Math.min(rail.clientHeight, Math.max(minHeight, rail.clientHeight * clamp(span / total)));
+      const railHeight = rail.clientHeight;
+      const height = Math.min(railHeight, Math.max(minHeight, railHeight * clamp(span / total)));
       const position = from===undefined?undefined:clamp(from / Math.max(1, total - span));
       let edge: number | null = null;
-      if (!history.older && view.scrollTop <= 1) edge = 0;
+      if (!older && view.scrollTop <= 1) edge = 0;
       if (tail) edge = 1;
       setBar(old => {
         const next = edge ?? position ?? old.position;
-        const travel = rail.clientHeight - height;
+        const travel = railHeight - height;
         return old.position === next && old.height === height && old.travel === travel
           ? old : { position: next, height, travel };
       });
     };
-    let frame = 0;
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
-    update();
-    const observer = new ResizeObserver(schedule);
+    const {schedule, cancel} = historyViewportFrame(view, read => update(read(reading.current.latest, reading.current.entries)));
+    const observer = new ResizeObserver(() => { styleDirty = true; schedule(); });
     observer.observe(view);
-    if (view.firstElementChild) observer.observe(view.firstElementChild);
+    observer.observe(rail);
+    if (child) observer.observe(child);
+    // The initial thumb is positioned before paint. Later page commits join
+    // the turn rail's shared RAF instead of forcing layout in each commit.
+    update(historyViewport(view, reading.current.latest, reading.current.entries));
+    const changed = () => {
+      if (input === reading.current) return;
+      input = reading.current;
+      styleDirty = true;
+      schedule();
+    };
+    refresh.current = changed;
     view.addEventListener('scroll', schedule, { passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); view.removeEventListener('scroll', schedule); };
-  }, [scroller, total, history]);
+    return () => {
+      if (refresh.current === changed) refresh.current = () => {};
+      cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule);
+    };
+  }, [scroller]);
+  useLayoutEffect(() => { refresh.current(); }, [scroller, total, entries, older, latest]);
 
   const position = preview ?? bar.position;
   const fraction = (y: number, offset: number) =>

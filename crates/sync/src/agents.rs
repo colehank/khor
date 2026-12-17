@@ -76,16 +76,21 @@ const AGENTS: &str = "agents";
 /// travelling in a field the protocol reads.
 const SEEN: &str = "seen";
 
-/// How one agent starts.
-///
-/// **The field names are the protocol crate's launch JSON, not khor's
-/// invention** (`AcpAgentConfig`: `command`, `args`), because this is
-/// serialized straight into what actually spawns the child. One
-/// spelling end to end means there is no translation step to drift: a
-/// registration that round-trips through here is the very string the
-/// agent is started from.
+/// Origin and rollback argv live in a single Loro value. An older peer can
+/// ignore this field and still see the command it understands. Old untagged
+/// commands cannot prove whether a person selected a preset or typed a pin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Origin {
+    Builtin { id: String },
+    Registry { id: String, revision: String },
+    Custom,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     pub command: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
@@ -102,6 +107,7 @@ impl Spec {
             return None;
         }
         Some(Spec {
+            origin: None,
             command: command.clone(),
             args: args.to_vec(),
         })
@@ -109,7 +115,46 @@ impl Spec {
 
     /// The launch JSON, ready for the protocol crate to read.
     pub fn launch(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        let mut launch = self.clone();
+        launch.origin = None;
+        serde_json::to_string(&launch).unwrap_or_default()
+    }
+
+    /// Safe in inventory, diagnostics and across a GUI bridge. Only print
+    /// argument strings that come from our published table. A user's argv
+    /// may contain credentials even if the command name is familiar.
+    pub fn display_launch(&self) -> String {
+        match &self.origin {
+            Some(Origin::Builtin { id }) => {
+                if let Some((_, shim)) = registry::shim(id) {
+                    return format!("khor {shim} ({})", registry::ADAPTER_VERSION);
+                }
+                if let Some(argv) = registry::builtin(id).and_then(|item| item.argv) {
+                    return argv.join(" ");
+                }
+            }
+            Some(Origin::Registry { id, .. }) => {
+                if let Some(argv) = registry::Known::find(id).and_then(|item| item.argv)
+                    && argv.first() == Some(&self.command.as_str())
+                    && argv[1..]
+                        .iter()
+                        .copied()
+                        .eq(self.args.iter().map(String::as_str))
+                {
+                    return argv.join(" ");
+                }
+            }
+            _ => (),
+        }
+        let name = std::path::Path::new(&self.command)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("…");
+        match self.args.as_slice() {
+            [] => name.into(),
+            [flag] if flag == "--acp" => format!("{name} --acp"),
+            _ => format!("{name} …"),
+        }
     }
 
     /// What a person reads back: the command as they would type it.
@@ -199,7 +244,15 @@ impl AgentDoc {
         let LoroValue::String(json) = value else {
             return None;
         };
-        serde_json::from_str(&json).ok()
+        let spec: Spec = serde_json::from_str(&json).ok()?;
+        if let Some(Origin::Builtin { id }) = &spec.origin {
+            // A release changes the local resolution only, never the synced
+            // document. Unknown future IDs keep their compatibility argv.
+            if let Some(current) = registry::builtin(id).and_then(|entry| entry.spec()) {
+                return Some(current);
+            }
+        }
+        Some(spec)
     }
 
     /// Registers, or replaces a registration under the same name.
@@ -212,8 +265,19 @@ impl AgentDoc {
         }
         self.inner
             .get_map(AGENTS)
-            .insert(name, spec.launch())
+            .insert(
+                name,
+                serde_json::to_string(spec).map_err(|e| e.to_string())?,
+            )
             .map_err(|e| e.to_string())?;
+        // A replacement can point at an unrelated account or executable.
+        // Do not offer that provider a previous launch's conversation IDs.
+        if self.seen(name).is_some() {
+            self.inner
+                .get_map(SEEN)
+                .delete(name)
+                .map_err(|e| e.to_string())?;
+        }
         self.inner.commit();
         Ok(())
     }
@@ -323,8 +387,72 @@ mod tests {
 
     fn spec(command: &str, args: &[&str]) -> Spec {
         Spec {
+            origin: None,
             command: command.to_owned(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn only_proven_builtin_registration_tracks_the_execution_release() {
+        let old = spec("npx", &["-y", "@agentclientprotocol/codex-acp@2.2.2"]);
+        let mut tagged = old.clone();
+        tagged.origin = Some(Origin::Builtin {
+            id: "codex-acp".into(),
+        });
+        let mut manual = old.clone();
+        manual.origin = Some(Origin::Custom);
+        let first = AgentDoc::new(1).unwrap();
+        first.set("auto", &tagged).unwrap();
+        first.set("codex-acp", &old).unwrap();
+        first.set("manual", &manual).unwrap();
+        let second = AgentDoc::new(2).unwrap();
+        second
+            .merge(&first.changes_since(&Default::default()).unwrap())
+            .unwrap();
+        let before = second.version();
+        let builtin = registry::builtin("codex-acp").unwrap().spec().unwrap();
+        assert_eq!(second.get("auto"), Some(builtin.clone()));
+        assert_eq!(second.get("codex-acp"), Some(old.clone()));
+        assert_eq!(second.get("manual"), Some(manual.clone()));
+        assert_eq!(manual.launch(), old.launch());
+        assert_eq!(tagged.launch(), old.launch());
+        second.set("auto", &builtin).unwrap();
+        assert_eq!(second.version(), before);
+        let raw = second
+            .inner
+            .get_map(AGENTS)
+            .get("auto")
+            .unwrap()
+            .into_value()
+            .unwrap();
+        let LoroValue::String(json) = raw else {
+            panic!("missing old spelling")
+        };
+        let stored: Spec = serde_json::from_str(&json).unwrap();
+        assert_eq!(stored, tagged);
+    }
+
+    #[test]
+    fn agent_inventory_uses_the_effective_builtin_and_never_prints_private_arguments() {
+        let builtin = registry::builtin("codex-acp").unwrap().spec().unwrap();
+        let external = registry::Known::find("codex-acp").unwrap().spec().unwrap();
+        assert!(matches!(external.origin, Some(Origin::Registry { .. })));
+        assert!(external.display_launch().contains("npx"));
+        assert!(builtin.display_launch().contains("_codexagent"));
+        assert!(!builtin.display_launch().contains("npx"));
+        let mut custom = spec("private-agent", &["--auth", "synthetic-private-argument"]);
+        for origin in [
+            None,
+            Some(Origin::Custom),
+            Some(Origin::Registry {
+                id: "gemini".into(),
+                revision: "old".into(),
+            }),
+        ] {
+            custom.origin = origin;
+            assert_eq!(custom.display_launch(), "private-agent …");
+            assert!(custom.launch().contains("synthetic-private-argument"));
         }
     }
 
@@ -501,6 +629,20 @@ mod tests {
         assert_eq!(back[1].updated_at, None);
     }
 
+    #[test]
+    fn replacing_a_registration_invalidates_seen_ids_but_repeating_it_does_not() {
+        let doc = AgentDoc::new(7).unwrap();
+        let old = Spec::from_argv(&["first".into()]).unwrap();
+        let next = Spec::from_argv(&["second".into()]).unwrap();
+        doc.set("same", &old).unwrap();
+        let seen = Answer::Cannot { home: None };
+        doc.set_seen("same", &seen).unwrap();
+        doc.set("same", &old).unwrap();
+        assert_eq!(doc.seen("same"), Some(seen));
+        doc.set("same", &next).unwrap();
+        assert!(doc.seen("same").is_none());
+    }
+
     /// **Forgetting an agent forgets what it told us.** A registration
     /// that comes back under the same name is, as far as anything here
     /// knows, a different agent — and offering it the old one's
@@ -512,6 +654,7 @@ mod tests {
         doc.set(
             "gem",
             &Spec {
+                origin: None,
                 command: "gemini".into(),
                 args: vec!["--acp".into()],
             },

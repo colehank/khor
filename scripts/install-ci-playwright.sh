@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Prevent a partial apt update from installing versions from an old index.
-printf '%s\n' 'APT::Update::Error-Mode "any";' |
+# A slow archive can leave the previous dependency install finishing when
+# Playwright retries. Let apt wait for its lock, never unlink it or kill dpkg.
+# Keep download stalls inside the existing per-mirror timeout and reject a
+# partial index even on the fallback archive.
+printf '%s\n' 'APT::Update::Error-Mode "any";' 'DPkg::Lock::Timeout "90";' \
+    'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' |
     sudo tee /etc/apt/apt.conf.d/99-khor-browser-index >/dev/null
 
 # Playwright and the fonts use the Ubuntu archives only. A hosted runner
@@ -31,5 +35,5 @@ install_browsers() {
     ' bash "$@"
 }
 
-install_browsers https://azure.archive.ubuntu.com/ubuntu "$@" ||
-    install_browsers https://archive.ubuntu.com/ubuntu "$@"
+install_browsers https://archive.ubuntu.com/ubuntu "$@" ||
+    install_browsers https://azure.archive.ubuntu.com/ubuntu "$@"

@@ -307,11 +307,16 @@ async fn prepare(
                 if job.is_stopped() {
                     return Err(khor_node::drops::cancelled());
                 }
-                let _ = std::fs::File::open(&manifest).and_then(|f| {
-                    f.set_times(
-                        std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()),
-                    )
-                });
+                // Windows needs write-attributes access for set_times; a
+                // read-only handle silently left a reused cache entry aged.
+                let _ = OpenOptions::new()
+                    .write(true)
+                    .open(&manifest)
+                    .and_then(|f| {
+                        f.set_times(
+                            std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()),
+                        )
+                    });
                 job.moved.store(stamp.0, Ordering::Relaxed);
                 return Ok(p);
             }
@@ -417,7 +422,9 @@ mod tests {
         std::fs::write(&path, b"synthetic original file").unwrap();
         let manifest = version.join("ready.json");
         std::fs::write(&manifest, b"transfer/original.pdf").unwrap();
-        File::open(&manifest)
+        OpenOptions::new()
+            .write(true)
+            .open(&manifest)
             .unwrap()
             .set_times(
                 std::fs::FileTimes::new()
@@ -428,7 +435,9 @@ mod tests {
         std::fs::create_dir_all(&unowned).unwrap();
         let old = unowned.join("ready.json");
         std::fs::write(&old, b"another original").unwrap();
-        File::open(old)
+        OpenOptions::new()
+            .write(true)
+            .open(old)
             .unwrap()
             .set_times(
                 std::fs::FileTimes::new()
@@ -550,6 +559,14 @@ mod tests {
         let mut input = std::fs::File::open(&dest).unwrap();
         std::io::copy(&mut input, &mut digest).unwrap();
         assert_eq!(digest.finalize(), expected.finalize());
+        let manifest = dest.parent().unwrap().parent().unwrap().join("ready.json");
+        let original_manifest = std::fs::read(&manifest).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(&manifest)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(8 * 86400))
+            .unwrap();
         let cached = rt
             .block_on(prepare(
                 &root.0,
@@ -560,6 +577,25 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(cached, dest);
+        assert_eq!(std::fs::read(&manifest).unwrap(), original_manifest);
+        assert!(
+            std::fs::metadata(&manifest)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .elapsed()
+                .unwrap()
+                < Duration::from_secs(3600),
+            "reusing an original must refresh its native-reader grace period"
+        );
+        prune_cache(
+            &cache_root(&root.0),
+            &cache_root(&root.0).join("another-version"),
+        );
+        assert!(
+            dest.is_file(),
+            "recently reused originals retain an hour of grace"
+        );
         std::fs::write(&source, b"new original").unwrap();
         let changed = rt
             .block_on(prepare(

@@ -101,6 +101,33 @@ impl Observation {
         }
         Ok(())
     }
+    /// A provisional reference lets the detached host verify the source
+    /// under its Journal reservation. It is never enumerated or offered as
+    /// a saved observation. Existing read-only metadata remains untouched.
+    fn pending(root: &Path, id: &SessionId) -> PathBuf {
+        Self::path(root, id).with_extension("pending")
+    }
+    pub(crate) fn for_claim(root: &Path, id: &SessionId) -> Result<Option<Self>, String> {
+        if !id.0.starts_with(PREFIX) {
+            return Ok(None);
+        }
+        if let Some(bytes) = read_metadata(&Self::pending(root, id))? {
+            let record: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            record.validate(id)?;
+            return Ok(Some(record));
+        }
+        Self::read(root, id)
+    }
+    pub(crate) fn complete_import(root: &Path, id: &SessionId) -> Result<(), String> {
+        let path = Self::pending(root, id);
+        if let Some(bytes) = read_metadata(&path)? {
+            let record: Self = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            record.validate(id)?;
+            record.save(root)?;
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
     pub(crate) fn persist_recovery(
         &self,
         root: &Path,
@@ -113,6 +140,15 @@ impl Observation {
             || self.reference.native_id != identity.native_id
         {
             return Err("observation recovery does not hold its exact Journal reservation".into());
+        }
+        if self.adopt_on_open && self.import_spec.is_some() {
+            if Self::read(root, &self.id)?.is_some_and(|existing| {
+                existing.adopt_on_open && existing.import_spec == self.import_spec
+            }) {
+                return Ok(());
+            }
+            let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+            return write_metadata(&Self::pending(root, &self.id), &bytes);
         }
         if let Some(existing) = Self::read(root, &self.id)? {
             Self::validate_reference(&existing.id, identity.home, &existing.reference)?;
@@ -417,6 +453,58 @@ mod tests {
         let decoded: Observation = serde_json::from_value(encoded).unwrap();
         assert!(!decoded.adopt_on_open);
     }
+    #[test]
+    fn session_import_failed_upgrade_never_publishes_its_pending_reference() {
+        use crate::session_content::journal::{Identity, JournalReservation};
+        let home = DeviceId([9; 32]);
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut record = Observation::new(
+            home,
+            home,
+            ObservationNamespace::Native,
+            "dsh".into(),
+            "source-id".into(),
+            "Kept name".into(),
+            None,
+            None,
+        );
+        let reservation = JournalReservation::take(
+            root,
+            Identity {
+                home,
+                agent: "dsh".into(),
+                native_id: "source-id".into(),
+            },
+        )
+        .unwrap();
+        let original = record.clone();
+        record.import_spec = crate::agent_registry::builtin("dsh").unwrap().spec();
+        record.adopt_on_open = true;
+        record.persist_recovery(root, &reservation).unwrap();
+        assert!(Observation::all(root).unwrap().is_empty());
+        assert!(Observation::read(root, &record.id).unwrap().is_none());
+        assert!(
+            Observation::for_claim(root, &record.id)
+                .unwrap()
+                .unwrap()
+                .adopt_on_open
+        );
+        original.save(root).unwrap();
+        record.persist_recovery(root, &reservation).unwrap();
+        let legacy = Observation::read(root, &record.id).unwrap().unwrap();
+        assert!(!legacy.adopt_on_open);
+        assert_eq!(legacy.title, "Kept name");
+        Observation::complete_import(root, &record.id).unwrap();
+        Observation::complete_import(root, &record.id).unwrap();
+        let published = Observation::all(root).unwrap();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].id, original.id);
+        assert_eq!(published[0].title, original.title);
+        assert!(published[0].adopt_on_open);
+        assert!(!Observation::pending(root, &record.id).exists());
+    }
+
     struct Fixture(PathBuf);
     impl Fixture {
         fn new(name: &str) -> Self {

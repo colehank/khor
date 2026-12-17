@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -14,7 +15,7 @@ import {installSources} from './fixtures/import-environment.mjs';
 
 const gui = resolve(import.meta.dirname,'..');
 const target = resolve(process.env.CARGO_TARGET_DIR || join(gui,'../../target'),'debug');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(),'khor-import-check-')));
+const scratch = realpathSync(mkdtempSync(join(process.env.KHOR_TEST_TMP??tmpdir(),'khor-import-check-')));
 const windows = process.platform==='win32';
 const binary = name => windows ? name+'.exe' : name;
 const channel = process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined;
@@ -79,16 +80,21 @@ async function checkProfile(browser, usage, profile) {
   } : {PATH:bin+':/usr/bin:/bin',SHELL:'/bin/sh'};
   const env = {...system,...fakeHome(home,usage.url),USERPROFILE:home,KHOR_HOME:join(root,'store'),
     KHOR_VENDOR_HOME:home,KHOR_NAME:'isolated-'+profile,KHOR_PATH:bin,
-    TMPDIR:root,LANG:'en_US.UTF-8'};
+    TMPDIR:root,LANG:'en_US.UTF-8',KHOR_INSTALL_SOURCE:join(root,binary('khor'))};
   writeFileSync(join(home,'.zprofile'),'');
   for (const name of ['.claude','.codex']) rmSync(join(home,name),{recursive:true,force:true});
   for (const name of ['khor','bridge']) copyFileSync(join(target,binary(name)),join(root,binary(name)));
-  const {files,rows,customCommand} = installSources(home,profile);
+  const {files,rows,customCommand,writableProgram} = installSources(home,profile);
+  if(writableProgram)Object.assign(env,{KHOR_CODEX:writableProgram,CODEX_HOME:join(home,'.codex'),
+    KHOR_INSTALL_SOURCE:join(root,binary('khor'))});
   const custom = profile==='custom'||profile==='faults';
   if (custom) {
     // Exercise registration via the CLI. This may itself ask for a catalog.
     execFileSync(join(root,binary('khor')),['agents','add','custom-work','--',customCommand,'--acp'],
       {cwd:root,env,timeout:30000});
+  }
+  if(profile==='adapters') {
+    execFileSync(join(root,binary('khor')),['agents','add','codex-acp','--','npx','-y','@agentclientprotocol/codex-acp@2.2.2'],{cwd:root,env,timeout:30000});
   }
   const errors = [], actions = [], diagnostics = [];
   let bridge = await startBridge(root,env);
@@ -101,11 +107,15 @@ async function checkProfile(browser, usage, profile) {
   const open = async () => {
     const proxy = {'/api/':{target:'http://127.0.0.1:'+bridge.port, rewrite:path=>path.slice(4)}};
     server = await preview({root:gui,preview:{host:'127.0.0.1',port:await freePort(),strictPort:true,proxy}});
-    page = await browser.newPage({viewport:{width:1260,height:940},reducedMotion:'reduce'});
+    page = await browser.newPage({locale:'en-US',viewport:{width:1260,height:940},reducedMotion:'reduce'});
     const p = page;
     p.setDefaultTimeout(20000);
-    p.on('pageerror',error=>errors.push(error.message));
-    p.on('console',msg=>{if(msg.type()==='error') diagnostics.push(msg.text().slice(0,300));});
+    const start = Date.now();
+    const event = (name, ...details) => diagnostics.push([Date.now()-start,name,p.url(),...details]);
+    p.on('pageerror',error=>errors.push([Date.now()-start,p.url(),error.name,error.message,error.stack?.slice(0,500)]));
+    p.on('framenavigated',frame=>{if(frame===p.mainFrame())event('commit');});
+    p.on('load',()=>event('load'));
+    p.on('console',msg=>{if(msg.type()==='error' || msg.text().startsWith('import-lifecycle ')) event(msg.type(),msg.text().slice(0,300));});
     p.on('requestfailed',req=>diagnostics.push([commandPath(req.url()),req.failure()?.errorText]));
     p.on('response',async res=>{
       const path = commandPath(res.url());
@@ -120,6 +130,10 @@ async function checkProfile(browser, usage, profile) {
         actions.push(req.postDataJSON().action);
     });
     await p.addInitScript(()=>{
+      for(const type of ['pagehide','unhandledrejection','error']) {
+        window.addEventListener(type,e=>console.debug('import-lifecycle '+type,
+          e.reason?.name??'',e.reason?.message??e.message??''));
+      }
       localStorage.setItem('khor.place',JSON.stringify({landing:'sessions',screen:'list'}));
       localStorage.setItem('khor.lang','zh');
     });
@@ -151,15 +165,47 @@ async function checkProfile(browser, usage, profile) {
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
-    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'registry-acp'})[profile]);
-    assert.equal(!!codex.program,profile==='cli'||profile==='adapters');
+    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'builtin',writable:'builtin'})[profile]);
+    assert.equal(!!codex.program,profile==='cli'||profile==='adapters'||profile==='writable');
     assert.equal(!!codex.config,profile!=='empty'&&!custom);
     assert.equal(fleet.runner,profile==='adapters'?'npx':null);
     if (custom) assert(!fleet.agents.some(agent=>agent.id==='custom-work'));
-    else assert.equal((await bridge.catalog()).rows.length,0);
+    else if (profile==='adapters') {
+      // Explicit registration already listed this history. Installed Codex
+      // can use the builtin while its manually pinned ACP source stays intact.
+      const cached = await bridge.catalog();
+      const source = cached.agents.find(item=>item.agent==='codex-acp');
+      assert.equal(source.source,'custom');
+      assert.equal(source.status,'sessions');
+      assert.deepEqual(cached.rows.map(item=>[item.agent,item.native_id,item.preview,item.takeover]),
+        [['codex-acp',rows[0].id,true,false]]);
+    } else assert.equal((await bridge.catalog()).rows.length,0);
     assert.equal((await bridge.sessions()).length,0);
     await open();
+    if (profile==='cli') {
+      // Observe two actual list refreshes in an unlocked window with agents
+      // on PATH. The import picker below must still discover them on demand.
+      await page.locator('[data-pane-new]:visible').first().waitFor();
+      const reads=await page.evaluate(()=>window.__sessionReads??0);
+      await page.waitForFunction(n=>window.__sessionReads>=n+2,reads);
+      assert.equal(actions.filter(a=>a.kind==='refresh').length,0,
+        'a normal session list must not launch import discovery');
+    }
     await sidebar();
+    if (profile==='adapters') {
+      await row(rows[0].id).waitFor();
+      // Fresh lists are reused on open. Explicit refresh must still go
+      // through the registered command and preserve its offline policy.
+      const fresh = page.waitForResponse(res=>{
+        const req=res.request();
+        if(req.method()!=='POST'||commandPath(req.url())!=='/session_import') return false;
+        const {action}=req.postDataJSON();
+        return action.kind==='refresh'&&action.agent==='codex-acp';
+      });
+      await page.locator('[data-import-refresh]:enabled').click();
+      assert((await fresh).ok());
+      await page.locator('[data-import-refresh]:enabled').waitFor();
+    }
     if (custom) {
       // A manually registered command can be absent from automatic detection.
       await page.locator('[data-import-detect]:enabled').click();
@@ -182,7 +228,9 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
           assert.equal(await page.locator('[data-import-row]').count(),0);
           // Failure must be visible as a failed source, not a successful empty catalog.
-          await importHeader().locator('details summary').waitFor();
+          const failedSource = importHeader().locator('details:not([data-import-capabilities]) > summary');
+          await failedSource.waitFor();
+          assert.equal(await failedSource.innerText(),'Some agents could not be queried');
         }
         rmSync(join(home,'fault'));
       }
@@ -196,12 +244,66 @@ async function checkProfile(browser, usage, profile) {
       assert.equal(await page.locator('[data-import-detected-agent]').count(),0);
       assert.equal(await page.locator('[data-import-row]').count(),0);
       assert(!actions.some(a=>a.kind==='refresh'));
+    } else if(profile==='writable'){
+      const [first,second,third]=rows;
+      for(const source of rows){
+        await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'import');
+        await row(source.id).locator('[data-side-open]').click();
+        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
+        await assertReadonly(page.locator('[data-import-preview]:visible'),true);
+      }
+      assert.equal((await bridge.sessions()).length,0);
+      writeFileSync(join(home,'fault'),'load-fail:'+first.id);
+      await row(first.id).locator('[data-import-select]').click();
+      await row(second.id).locator('[data-import-select]').click();
+      await page.locator('[data-import-confirm]:enabled').click();
+      await row(second.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      await row(first.id).getByRole('alert').waitFor();
+      assert.match(await row(first.id).getByRole('alert').innerText(),/unavailable|失败|启动|恢复|original/i);
+      assert.equal(await row(first.id).locator('[data-import-select]').getAttribute('aria-pressed'),'true');
+      assert(await row(second.id).locator('[data-import-select]').isDisabled());
+      assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'Import 1');
+      let saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
+      rmSync(join(home,'fault'));
+      await page.locator('[data-import-confirm]:enabled').click();
+      await row(first.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      assert.equal(await row(first.id).getByRole('alert').count(),0,'successful retry retires the per-row failure');
+      saved=await bridge.sessions();assert.equal(saved.length,2);assert(saved.every(item=>item.can_control));
+      // A second caller races a held real original-session recovery. Its
+      // different token cannot spawn another native writer or save a duplicate.
+      writeFileSync(join(home,'fault'),'load-hold:'+third.id);
+      const delivered=page.waitForResponse(res=>commandPath(res.url())==='/session_import'&&res.request().postDataJSON()?.action?.kind==='apply');
+      await row(third.id).locator('[data-import-select]').click();
+      await page.locator('[data-import-confirm]:enabled').click();
+      try{
+        const until=Date.now()+10000;while(!existsSync(join(home,'load-held'))){assert(Date.now()<until,'load never reached controlled native writer barrier');await new Promise(resolve=>setTimeout(resolve,20));}
+        const before=readFileSync(methods,'utf8');
+        await assert.rejects(bridge.api('session_import',{home:bridge.home,action:{kind:'apply',agent:third.agent,native_id:third.id,intent:'import',token:randomUUID()}}),/changing|unavailable|running|owner|writer|held|busy/i);
+        assert.equal(readFileSync(methods,'utf8'),before,'contender must not reach another thread/resume');
+        assert.equal((await bridge.sessions()).length,2);
+      }finally{rmSync(join(home,'fault'),{force:true});}
+      assert((await delivered).ok());
+      await row(third.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      const catalog=await bridge.catalog(),identities=rows.map(source=>({source,id:catalog.rows.find(item=>item.agent===source.agent&&item.native_id===source.id)?.existing_id}));
+      assert(identities.every(item=>item.id));assert.equal(new Set(identities.map(item=>item.id)).size,3);
+      const applies=actions.filter(action=>action.kind==='apply'),firstTokens=applies.filter(action=>action.native_id===first.id).map(action=>action.token);
+      assert.equal(firstTokens.length,2);assert.equal(firstTokens[0],firstTokens[1],'a failed retry keeps its durable original action token');
+      assert(!actions.some(action=>action.kind==='observe'||action.kind==='apply'&&action.intent!=='import'));
+      const device=bridge.home;await close();bridge=await startBridge(root,env);assert.equal(bridge.home,device);await open();
+      saved=await bridge.sessions();assert.equal(saved.length,3);assert(saved.every(item=>item.can_control));
+      for(const {source,id}of identities){
+        await page.locator('[data-row="'+id+'"]:visible [data-row-open]').first().click();
+        await page.locator('[data-chat-column]:visible').getByText(source.text,{exact:true}).first().waitFor();
+        assert.equal(await page.locator('[data-chat-readonly]:visible').count(),0,'saved import remains writable after bridge restart');
+      }
+      await sidebar();
+      for(const {source,id}of identities){await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'open');assert(await row(source.id).locator('[data-import-select]').isDisabled());assert.equal((await bridge.catalog()).rows.find(item=>item.native_id===source.id)?.existing_id,id);}
     } else {
       for (const {id,agent,text} of rows) {
         const item = row(id);
         await item.waitFor();
         assert.equal(await item.getAttribute('data-import-agent'),agent);
-        assert.equal(await item.getAttribute('data-import-intent'),'observe');
+        assert.equal(await item.getAttribute('data-import-intent'),'preview');
         assert(actions.some(a=>a.kind==='refresh' && a.agent===agent),agent+' missing refresh request');
         if (profile==='desktop' && agent==='codex-acp')
           assert(!actions.some(a=>a.kind==='preview' && a.native_id===id),'cold history eagerly unpacked');
@@ -209,7 +311,7 @@ async function checkProfile(browser, usage, profile) {
         const preview = page.locator('[data-import-preview]:visible');
         await preview.locator('[data-chat-column]').getByText(text,{exact:true}).first().waitFor();
         await assertReadonly(preview,true);
-        await item.locator('[data-import-select]').click();
+        assert(await item.locator('[data-import-select]').isDisabled(),'read-only histories cannot be admitted as imported');
       }
       if (profile==='adapters') {
         await row('limited-1').waitFor();
@@ -220,70 +322,38 @@ async function checkProfile(browser, usage, profile) {
       assert(!actions.some(a=>['apply','observe'].includes(a.kind)));
       if (profile==='faults') {
         for (const fault of ['read-login','read-disconnect']) {
+          // A failed preview remains a preview failure; no row is saved.
           writeFileSync(join(home,'fault'),fault);
-          const failed = page.waitForResponse(res=>commandPath(res.url())==='/session_import' &&
-            res.request().postDataJSON()?.action?.kind==='observe');
-          await page.locator('[data-import-confirm]:enabled').click();
-          assert(!(await failed).ok());
-          await page.locator('[data-import-confirm]:enabled').waitFor();
-          const alert=importHeader().getByRole('alert');
-          await alert.filter({hasText:'Custom history'}).waitFor();
-          assert.match(await alert.innerText(),/Custom history: .+/,'failure needs a source and a visible reason');
-          if(fault==='read-login')assert.match(await alert.innerText(),/fixture read-login/);
-          assert.equal(await row('opaque-session').locator('[data-import-select]').getAttribute('aria-pressed'),'true',
-            'failed batch must preserve the selected source for retry');
-          assert.equal((await bridge.sessions()).length,0,'failed import admitted a row');
+          await page.reload();await sidebar();await row('opaque-session').waitFor();
+          await row('opaque-session').locator('[data-side-open]').click();
+          await importHeader().getByRole('alert').waitFor();
+          assert.equal((await bridge.sessions()).length,0);
         }
         rmSync(join(home,'fault'));
-        // Two callers contend at the real source admission lock. The loser
-        // must not create a row, a second reader or a writable connection.
+        // Concurrent previews share the per-source observation lock. Neither
+        // contender may recover/create a writable session or save a row.
         writeFileSync(join(home,'fault'),'read-hold');
         const params={home:bridge.home,action:{kind:'preview',agent:'custom-work',native_id:'opaque-session'}};
         const reading=bridge.api('session_import',params).then(value=>({value}),error=>({error}));
-        try {
+        try{
           const until=Date.now()+5000;
-          while(!existsSync(join(home,'read-held'))) {
-            assert(Date.now()<until,'synthetic read did not reach its controlled barrier');
-            await new Promise(resolve=>setTimeout(resolve,20));
-          }
+          while(!existsSync(join(home,'read-held'))){assert(Date.now()<until,'synthetic read never reached its controlled barrier');await new Promise(resolve=>setTimeout(resolve,20));}
           const before=readFileSync(methods,'utf8');
-          await assert.rejects(bridge.api('session_import',params),/already changing/);
+          await assert.rejects(bridge.api('session_import',params),/This observation is already refreshing/);
           assert.equal(readFileSync(methods,'utf8'),before,'contender launched another provider operation');
           assert.equal((await bridge.sessions()).length,0);
-        } finally {rmSync(join(home,'fault'),{force:true});}
-        const finished=await reading;
-        if(finished.error)throw finished.error;
-        assert.equal(finished.value.kind,'previewed');
+        }finally{rmSync(join(home,'fault'),{force:true});}
+        const finished=await reading;if(finished.error)throw finished.error;assert.equal(finished.value.kind,'previewed');
+        await page.reload();await sidebar();await row('opaque-session').waitFor();await row('opaque-session').locator('[data-side-open]').click();
+        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText('ACP streamed history message',{exact:true}).first().waitFor();
+        assert.equal(await importHeader().getByRole('alert').count(),0,'successful preview retry clears its earlier failure');
       }
-      await page.locator('[data-import-confirm]').click();
-      for (const {id} of rows) await page.locator('[data-import-row*="'+id+'"][data-import-intent="open"]').waitFor();
-      assert.equal(await importHeader().getByRole('alert').count(),0,'successful retry kept an obsolete failure');
-      assert.deepEqual(actions.filter(a=>a.kind==='observe').map(a=>a.native_id).sort(),
-        [...rows.map(r=>r.id),...(profile==='faults'?['opaque-session','opaque-session']:[])].sort());
-      assert(!actions.some(a=>a.kind==='apply'));
-      const device = bridge.home;
-      await close();
-      bridge = await startBridge(root,env);
-      assert.equal(bridge.home,device);
-      const saved = await bridge.sessions(), catalog = await bridge.catalog();
-      assert.equal(saved.length,rows.length);
-      await open();
-      for (const {id,agent,text} of rows) {
-        const matches = catalog.rows.filter(r=>r.native_id===id && r.agent===agent);
-        assert.equal(matches.length,1);
-        const savedId = matches[0].existing_id;
-        const session = saved.find(s=>s.id===savedId);
-        assert(session && session.kind==='observe' && !session.can_control,agent+' was not saved read-only');
-        await page.locator('[data-row="'+savedId+'"]:visible [data-row-open]').first().click();
-        await page.locator('[data-chat-column]:visible').getByText(text,{exact:true}).first().waitFor();
-        await assertReadonly(page);
-      }
-      await sidebar();
-      for (const {id} of rows) {
-        await row(id).waitFor();
-        assert.equal(await row(id).getAttribute('data-import-intent'),'open');
-        assert(await row(id).locator('[data-import-select]').isDisabled());
-      }
+      assert(await page.locator('[data-import-confirm]').isDisabled());
+      assert(!actions.some(a=>['apply','observe'].includes(a.kind)),'read-only sources never persist a substitute for takeover');
+      const device=bridge.home;
+      await close();bridge=await startBridge(root,env);assert.equal(bridge.home,device);
+      assert.equal((await bridge.sessions()).length,0,'preview survives no saved-row side effect across restart');
+      await open();await sidebar();
     }
     assert(actions.some(a=>a.kind==='inventory'));
     assert.deepEqual(errors,[]);
@@ -302,6 +372,10 @@ async function checkProfile(browser, usage, profile) {
       assert(calls.some(c=>c.agent===reader && c.method==='_session/read'));
       assert(calls.every(c=>['initialize','session/list'].includes(c.method) ||
         (c.agent===reader && c.method==='_session/read')),'unexpected provider method '+JSON.stringify(calls));
+    } else if(profile==='writable'){
+      const calls=readFileSync(methods,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+      assert(calls.some(call=>call.method==='thread/resume'));assert(!calls.some(call=>['thread/start','turn/start'].includes(call.method)),'takeover never creates a thread or resends history');
+      for(const source of rows)assert(calls.some(call=>call.method==='thread/resume'&&call.native===source.id));
     } else assert(!existsSync(methods));
     console.log(profile+' passed. '+rows.length+' session(s) verified through the real App and Rust bridge.');
   } catch (error) {
@@ -309,9 +383,12 @@ async function checkProfile(browser, usage, profile) {
       ready:document.readyState, lock:!!document.querySelector('[data-lock-wait]'),
       root:document.querySelector('#root')?.childElementCount, text:document.body.innerText.slice(0,1200),
     })).catch(()=>null);
-    console.error(profile,actions,errors,diagnostics.slice(-25),state);
+    console.error(profile,actions,errors,diagnostics.filter(record=>typeof record[0]==='number' &&
+      ['commit','load','debug','error'].includes(record[1])).slice(-60),diagnostics.slice(-25),state);
     throw error;
   } finally {
+    rmSync(join(home,'fault'),{force:true});
+    if(profile==='writable')for(const item of await bridge.sessions().catch(()=>[]))await bridge.api('close_session',{id:item.id}).catch(()=>{});
     await close();
   }
 }
@@ -320,7 +397,7 @@ let usage;
 try {
   usage = await fakeUsage();
   const failures = [];
-  for (const profile of ['empty','desktop','cli','adapters','custom','faults']) {
+  for (const profile of (process.env.IMPORT_PROFILES??'empty,desktop,cli,adapters,custom,faults,writable').split(',')) {
     // Give each machine its own browser process as well as its own bridge.
     const browser = await (process.env.IMPORT_ENGINE==='webkit' ? webkit.launch() : chromium.launch({channel}));
     try { await checkProfile(browser,usage,profile); }

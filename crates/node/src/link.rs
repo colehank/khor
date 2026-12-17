@@ -1612,6 +1612,7 @@ impl Node {
         // One task per connection: a client that vanishes without
         // closing must not block the accept loop until QUIC times out.
         let node = std::sync::Arc::new(self);
+        let _read_service = crate::read_service::register(&node)?;
         // The resident's handle on itself and on its current ears, for
         // the tasks it spawns that outlive one call (`Node::me`).
         let _ = node.me.set(std::sync::Arc::downgrade(&node));
@@ -5199,6 +5200,8 @@ impl Node {
             self.nudge(ep, false);
             return if matches!(&req, Request::Versions { .. }) {
                 Ok(Response::InventoryNotAdmitted { why: e })
+            } else if matches!(&req, Request::ContentRead { .. }) {
+                Err(crate::session_content::remote::authority_denied(e))
             } else {
                 Err(e)
             };
@@ -13284,16 +13287,58 @@ impl Node {
             Early::Failed(e) => return Err(unreached(e)),
             Early::NotTaken => None,
         };
-        let line = self
+        let mut line = self
             .line_to(ep, d, wires::Proto::Main)
             .await
             .map_err(unreached)?;
         let mut answer = match early {
             Some(answer) => answer,
-            None => self
-                .exchange_on(&line, &opening.request)
-                .await
-                .map_err(Miss::words)?,
+            None => {
+                // Snapshot packet time before a failed exchange retires the
+                // old wire. Never retry the round, a vouch or a transfer.
+                let heard = line
+                    .conn
+                    .paths()
+                    .iter()
+                    .filter_map(|path| path.stats().last_received)
+                    .max();
+                let by = tokio::time::Instant::now()
+                    + wires::budget_for(opening.request.budget(), &line.conn);
+                match self.exchange_on(&line, &opening.request).await {
+                    Ok(answer) => answer,
+                    Err(Miss::Unreached(_))
+                        if matches!(&opening.request, Request::Versions { .. })
+                            && !line
+                                .conn
+                                .close_reason()
+                                .as_ref()
+                                .is_some_and(wires::resting_close)
+                            && heard
+                                .is_some_and(|at| self.wires.main_returned_after(&d.id, at)) =>
+                    {
+                        // Recheck admission, and keep both the caller's and
+                        // the original request's absolute deadline.
+                        if !self.standing_of(&d.id).admitted() {
+                            return Err(msg::peer_not_in_roster().into());
+                        }
+                        line = self
+                            .line_to_by(ep, d, wires::Proto::Main, Some(by.into_std()))
+                            .await
+                            .map_err(unreached)?;
+                        if !self.standing_of(&d.id).admitted() {
+                            return Err(msg::peer_not_in_roster().into());
+                        }
+                        self.wires
+                            .counts
+                            .reads_retried
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        self.exchange_on_inner(&line, &opening.request, None, Some(by), None)
+                            .await
+                            .map_err(Miss::words)?
+                    }
+                    Err(e) => return Err(e.words()),
+                }
+            }
         };
         if matches!(&answer, Response::InventoryNotAdmitted { .. }) && self.vouch_to(&line, d).await
         {
@@ -13889,6 +13934,15 @@ impl Node {
             .map_err(|_| "too many buffered content responses".into())
     }
 
+    pub(crate) async fn content_read_admission(
+        &self,
+        remote: &str,
+    ) -> Result<crate::DeviceInfo, String> {
+        self.link_admitted_device(remote)
+            .await?
+            .map_err(crate::session_content::remote::authority_denied)
+    }
+
     /// Independent content reads never pass through session reach/attach.
     pub async fn content_read(
         &self,
@@ -13939,11 +13993,7 @@ impl Node {
                 .content_read_here(requests::Reader::local(self.root()), action, response)
                 .await;
         }
-        let device = self
-            .devices()?
-            .into_iter()
-            .find(|device| device.id == home.hex())
-            .ok_or("content home is no longer paired")?;
+        let device = self.content_read_admission(&home.hex()).await?;
         let request = Request::ContentRead {
             action: action.clone(),
         };
@@ -13957,7 +14007,7 @@ impl Node {
         }
     }
 
-    async fn content_read_here(
+    pub(crate) async fn content_read_here(
         &self,
         reader: crate::session_content::requests::Reader,
         action: crate::session_content::remote::Action,
@@ -13966,19 +14016,29 @@ impl Node {
         use crate::session_content::remote::{self, Action};
         action.validate()?;
         let (root, home) = (self.root().to_path_buf(), self.device());
+        let peer = match &reader {
+            crate::session_content::requests::Reader::Peer(peer) => Some(peer.hex()),
+            _ => None,
+        };
         let active = remote::admit_here(home, &reader, &action)?;
         if matches!(action, Action::Begin { .. } | Action::Cancel { .. }) {
-            return remote::execute_here(&root, home, reader, action, active);
+            return remote::execute_here(&root, home, reader, action, active.as_ref());
         }
         // Claim and move into the worker before yielding: cancellation of this await
         // cannot release capacity while its blocking worker is still running.
-        let (reply, _response) = tokio::task::spawn_blocking(move || {
-            let reply = remote::execute_here(&root, home, reader, action, active)?;
+        let (reply, _response, active) = tokio::task::spawn_blocking(move || {
+            let reply = remote::execute_here(&root, home, reader, action, active.as_ref())?;
             // Payload precedes owner in the output, including an abandoned await.
-            Ok::<_, String>((reply, response))
+            Ok::<_, String>((reply, response, active))
         })
         .await
         .map_err(|error| format!("content read worker failed: {error}"))??;
+        if let Some(peer) = peer {
+            self.content_read_admission(&peer).await?;
+        }
+        if let Some(active) = active {
+            active.check()?;
+        }
         Ok(reply)
     }
 
@@ -14345,6 +14405,11 @@ async fn exchange(
 
 fn request_class(req: &Request) -> wires::RequestClass {
     match req {
+        Request::ContentRead {
+            action:
+                crate::session_content::remote::Action::Window { .. }
+                | crate::session_content::remote::Action::Record { .. },
+        } => wires::RequestClass::Content,
         Request::Ls { .. }
         | Request::SatLs { .. }
         | Request::Open { .. }

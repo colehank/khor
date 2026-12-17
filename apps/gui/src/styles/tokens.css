@@ -3308,6 +3308,15 @@
    their theme's existing edge and shadow, never another white plate. */
 :root[data-window-transparent] { --background: transparent; --glass-sel: var(--background); }
 
+/* Target the actual utility class after :has(). The stock Tailwind group
+ * variant ends in a universal descendant and makes unrelated tab changes
+ * recalculate the entire document in the Windows renderer. */
+@custom-variant with-code-header (:where(.group\/code-block):has([data-slot=code-block-header]) &);
+@custom-variant with-code-footer (:where(.group\/code-block):has([data-slot=code-block-footer]) &);
+@custom-variant with-item-description (:where(.group\/item):has([data-slot=item-description]) &);
+@custom-variant with-message-footer (:where(.group\/message):has([data-slot=message-footer]) &);
+@custom-variant with-ghost-action (:where(.group\/message):has([data-variant=ghost]) &);
+
 /* Session heads below the active face+close floor shed their labels.
  * The selected session keeps that floor and its close; others may shrink
  * to the avatar and replace it with close on hover/focus. */

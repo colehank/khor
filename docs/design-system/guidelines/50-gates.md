@@ -3,7 +3,17 @@
 > 2026-09-25 从旧 `docs/DESIGN.md` 第一至三节原样搬来(设计系统换成 `docs/design-system/` 时,这几节没有别处可去)。
 > 文中「这份文档」「第二节」指的就是这一份。`npm run gates` 读这份文件:**每个 `npm run` 入口都必须在这里被点名**。
 
+通过 `npm run history-reader` 运行的 `node scripts/check-chat-mount-range.mjs` 覆盖聊天虚拟行在 30 次短距离往返、大跳转、改变窗口和缩短列表时的挂载范围，检查可视行、相邻行及数量上限。安装版帧间隔另测。
+
 补充：`npm run scroll-surfaces -- --material` 对照固定列表标题的实际背景色像素，覆盖浅深主题与 Chromium/WebKit；`SCROLL_SURFACES_MATERIAL_DIR` 可保留颜色测量与截图。它使用既有正式共享组件夹具，不模拟原生窗口材质。
+
+`node scripts/check-committed-callback.mjs` 检查稳定控件事件只使用最新已提交的表单状态，未提交或中断渲染不能替换事件归属。`NEW_SESSION_RENDER_OUT=/abs node scripts/check-new-session-render-ui.mjs` 在 Chromium/WebKit 的真实 SDK 控件中对照 30 次无关父更新：原控件仍反复拟合 rim，新建表单未变化的头、名称、目录、机器控件不拟合；随后验证真实字段输入、类型选择、语言、resize、主题、按压和最新回调。`NEW_SESSION_RENDER_BASELINE=1` 强制夹具两边都走原控件，必须在无关更新门变红。该门不替代安装版 S5 的 30 轮帧间隔与真实交互门。
+
+`IMPORT_RENDER_OUT=/abs npm run import-controls-render-ui` 在 Chromium/WebKit 对照实际导入头控件的 30 次父更新，再做 30 次真实目录／最近切换；未变化的返回、机器、筛选、搜索、刷新、确认控件不重复拟合。原控件反例保留（`IMPORT_RENDER_BASELINE=1` 应在无关更新门变红）。随后检查最新选择的 Apply、切机器清除筛选、Refresh 所属、batch 禁用与 loading、语言、真实 resize/theme/按压及原 DOM。该门不关闭 SDK 动效、不替代完整导入功能门或安装版 S5。
+
+`node scripts/check-navigation-seats.mjs` 执行 App 实际导航项派生，检查无关提交引用稳定、当前顺序、语言、badge 与溢出降零；与 `check-navigation-feedback.mjs` 一起通过 `npm run frontend-async-lifecycle`，pending 旧路由不能折叠错误页面的反断言保留。`NAV_RENDER_OUT=/abs npm run navigation-render-ui` 在 Chromium/WebKit 的真实宽导航中对照 30 次父更新，再做 30 次实际选中：只有正在切换的 SDK 控件更新，More 不重复拟合。继续验证最新事件、More 三类动作、badge、顺序、语言、主题、真实 resize、DOM 与原生材质能力切换。`NAV_RENDER_BASELINE=1` 应在父更新门 stage 2 变红；该门不替代完整导航手势／设置草稿门或安装版 S5 的 30 轮数值门。
+
+导入／导航主题门按真实 main edge skin 检查：其 SDK rim lighting 为零，透明纹理可以合法不变，实际主题边缘由 `::after` 绘制。门要求 light→dark 后该真实边缘 paint 改变、材质仍连接且几何不变；导入同时要求未抑制的确认按钮 SDK rim 与 lighting 实际改变。随后真实 resize 仍必须改变尺寸与 SDK rim，按压门保留。导航只点击可访问的真实 tab，不能点击 SDK 镜片内的展示副本。`node scripts/check-control-theme-contract.mjs` 检查这些主题证据、零同值写、断连／几何拒绝、清理与数字隐私，随原 feedback gate 接入。
 
 `npm run lab:workbench` 启动 Storybook 验收工作台；`npm run lab:workbench:build` 构建静态工作台，嵌入完整正式 App Lab，设备尺寸与环境参数仅用于预览。
 
@@ -851,7 +861,15 @@ The same workspace-content UI gate projects native navigation events through the
 - `npm run history-search-ui`：`node scripts/check-history-search-ui.mjs`。
 - `HISTORY_SCROLL_UI_EVIDENCE=<私有验收目录> npm run history-scroll-ui`：正式 ChatView、分页读取与 TanStack 动态测量；Chromium / WebKit、宽窄屏分别检查分组回答和整条回答跨页，覆盖连续双向分页跨过缓存淘汰、逐帧文字锚点、真正末尾的流式跟随和视口缩高。只模拟有界历史 IO，不宣称替代 iPhone 原生键盘与触摸验收。
 - `HISTORY_TOOLS_EVIDENCE=<私有验收目录> npm run history-tools-ui`：正式 ChatView 的历史工具摘要、按需目录与单项详情。Chromium / WebKit、宽窄屏检查局部装入时完整计数、折叠及展开目录不读取正文、详情重试和取消、独立重访缓存、媒体在滚离及前后台切换时连续读取、旧节点回退和 260 项目录分页；执行前后核对源文件指纹。
-- `npm run history-reader`：`node scripts/check-history-reader.mjs`。
+- `npm run history-reader` 验证分页、缓存、权限变化、滚动锚点、接管失败分类与脱敏、采样器生命周期和匿名统计。安装版流畅度另测。
+- `npm run reading-fixtures` 在临时目录验证可写导入、长历史和第三方 ACP 测试数据。
+- `npm run reading-report -- <trace.json>` 从匿名采样文件计算帧间隔和耗时。
+- `npm run glass-material-ui` 在 Chromium 和 WebKit 对照相同内容更新时的材质重绘，复查缩放、主题、着色和按压。用 `GLASS_MATERIAL_OUT` 指定证据目录。
+- `npm run navigation-pending-ui` 在 Chromium 和 WebKit 中验证快速切页、撤销和延迟加载。用 `NAV_PENDING_OUT` 指定证据目录。
+- `npm run navigation-webkit-transport` 诊断请求被新导航替换时 WebKit 的行为。用 `KHOR_PROBE_OUT` 指定绝对输出目录。
+- `npm run subscription-usage` 需要调试版 bridge。测试隔离配对设备的用量明细、离线缓存和切换设备时的迟到响应。
+- `npm run glisse-native-proof` 仅供 Windows 隔离环境用 `KHOR_NATIVE_PROOF_OPTIONS` 和 `KHOR_NATIVE_PROOF_OUT` 核对测试窗口归属。
+- `npm run glisse-powershell-input` 仅在 Windows 上比较测试输入的传递方式。用 `KHOR_PROOF_INPUT_OUT` 指定输出位置。
 - `npm run page-loading-hook`：`node scripts/check-page-loading-hook.mjs`。
 - `npm run attachment-view`：`node scripts/check-attachment-view.mjs`。
 - `npm run kept-scroll`：`node scripts/check-kept-scroll.mjs`。
@@ -886,7 +904,8 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run list-scroll-ui`：正式 ListPane、SideList、scroll-edge 与下拉刷新。虚拟列表的 Home、End、上下移动同时验证真实焦点和固定标题／底部留白之间的完整可见位置；原有中段刷新、重排和过滤的阅读锚点断言保留。合成触摸验证原生纵向滚动开始后不夺回、反向时滚动层及几何稳定、系统取消不刷新，真实横向置顶/删除入口与下拉释放保留。Chromium/WebKit 边界证据不冒充 iPhone 连续拖动与滚动条实机验收。远端开发设 `KHOR_TEST_CHROME=1` 复用已有 Chrome；标准 CI 仍用锁定 Chromium。
 
-- `npm run new-session-choices`：新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
+- `npm run new-session-render-ui` 在 Chromium 和 WebKit 检查无关更新时控件保持挂载和测量次数，切换语言、尺寸与回调后交互仍有效。将 `NEW_SESSION_RENDER_OUT` 设为证据目录的绝对路径。
+- `npm run new-session-choices` 验证已提交回调和新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
 
 - `npm run agent-commands`：ACP命令公告与普通文本隔离、命令全量替换/清空、输入提示保留、`/`与`$`精确调用、正文中光标替换／保留后文、选区与非法数据；另验文件查询的邮件隔离、路径语法、引号与字面值；ChatView与Khor共用解析和菜单，执行各自prompt。已纳入 `test:unit`。
 

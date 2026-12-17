@@ -379,6 +379,119 @@ async fn cancel_held_responses(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn content_permission_revocation_retires_reads_and_keeps_storage_failures_distinct() {
+    let root = crate::testdir::TempTree::fresh("content-read-authority");
+    util::hermetic(&root);
+    let node = Arc::new(Node::open_hosting(root.path(), "authority-home", false).unwrap());
+    let peer = DeviceId(*iroh::SecretKey::generate().public().as_bytes());
+    let missing = node.content_read_admission(&peer.hex()).await.unwrap_err();
+    assert!(missing.starts_with("read-authority-denied: "));
+
+    let loaded = node.devices_loaded().unwrap();
+    loaded
+        .doc
+        .upsert(&peer.hex(), "fixture-reader", &[])
+        .unwrap();
+    let key = khor_net::root::load(&root.join(".khor/root.key"))
+        .unwrap()
+        .unwrap();
+    let roster = node.roster().unwrap().admit(
+        &key,
+        crate::now_ms(),
+        &khor_net::trust::Member::device(peer.0),
+    );
+    loaded
+        .doc
+        .put_roster("fixture-read-authority", &roster)
+        .unwrap();
+    let mut store = loaded.store;
+    store.flush(&loaded.doc).unwrap();
+    node.content_read_admission(&peer.hex()).await.unwrap();
+
+    let id = "01a17c1a-a542-7822-b01d-82a832a158e6";
+    std::fs::write(source(&root, id), message("authorized fixture bytes")).unwrap();
+    let observation = ObservationRef {
+        owner: node.device(),
+        home: node.device(),
+        namespace: ObservationNamespace::Native,
+        agent: "codex".into(),
+        native_id: id.into(),
+        imported_at: Millis(1),
+        updated_at: None,
+    };
+    let locator =
+        ContentLocator::observed(SessionId("observe/read-authority".into()), &observation).unwrap();
+    let Reply::Resolved(Resolution::Available { binding, .. }) = node
+        .content_read(Action::Resolve { locator })
+        .await
+        .unwrap()
+    else {
+        panic!("owned fixture source must resolve");
+    };
+    let request = crate::link::fresh_hex().unwrap();
+    node.content_read_here(
+        super::requests::Reader::Peer(peer),
+        Action::Begin {
+            binding: binding.clone(),
+            request: request.clone(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let held = HoldWork::install(&root, Stage::Io);
+    let worker_node = node.clone();
+    let worker = tokio::spawn(async move {
+        worker_node
+            .content_read_here(
+                super::requests::Reader::Peer(peer),
+                Action::Window {
+                    binding,
+                    request,
+                    cursor: None,
+                    newer: false,
+                    messages: false,
+                    directory: false,
+                    activity: None,
+                },
+                None,
+            )
+            .await
+    });
+    held.entered(1).await;
+    node.revoke_here(&peer.hex()).unwrap();
+    assert!(
+        node.content_read_admission(&peer.hex())
+            .await
+            .unwrap_err()
+            .starts_with("read-authority-denied: ")
+    );
+    held.release();
+    let reply = timeout(Duration::from_secs(3), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        reply
+            .err()
+            .is_some_and(|error| error.starts_with("read-authority-denied: ")),
+        "bytes prepared before revoke must not be returned after final admission fails"
+    );
+
+    let directory = khor_sync::devices::devices_dir(&root);
+    let backup = root.join("fixture-devices-aside");
+    std::fs::rename(&directory, &backup).unwrap();
+    std::fs::write(&directory, b"not a device directory").unwrap();
+    let storage = node.content_read_admission(&peer.hex()).await.unwrap_err();
+    assert!(
+        !storage.starts_with("read-authority-denied: "),
+        "storage failure is not evidence of revoked authority"
+    );
+    std::fs::remove_file(&directory).unwrap();
+    std::fs::rename(&backup, &directory).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leased_ipc_callers_release_all_held_response_permits_when_dropped() {
     let root = crate::testdir::TempTree::fresh("content-ipc-caller-lease");
     util::hermetic(&root);

@@ -6,10 +6,17 @@ use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod admission;
+pub(crate) mod binding;
 mod discovery;
+mod dsh_auth;
+#[cfg(any(windows, target_os = "macos"))]
+mod dsh_desktop;
+pub(crate) mod exclusive;
 mod external_owner;
-pub(crate) use discovery::history_command;
+pub(crate) use discovery::{LOGIN as IMPORT_LOGIN, history_command, public_refusal};
 mod stored;
+pub(crate) use stored::same_directory;
 
 type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
@@ -29,7 +36,10 @@ pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
         ("dsh", "dsh"),
     ] {
         let official = crate::agent_registry::builtin(registered).and_then(|known| known.spec());
-        if official.as_ref() == Some(spec) {
+        if official
+            .as_ref()
+            .is_some_and(|official| official.command == spec.command && official.args == spec.args)
+        {
             return Some(native);
         }
     }
@@ -72,6 +82,14 @@ fn agent_aliases(agent: &str, spec: &AgentSpec, agents: &[(String, AgentSpec)]) 
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
+    #[serde(default)]
+    workspaces: std::collections::HashMap<PathBuf, String>,
+    #[serde(default)]
+    installation: exclusive::Installation,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    exclusive_cli: Option<String>,
     spec: AgentSpec,
     at_ms: i64,
     catalog: khor_acp::SessionCatalog,
@@ -107,7 +125,12 @@ fn read_snapshot(root: &Path, agent: &str, spec: &AgentSpec) -> Result<Option<Sn
         return Err("ACP import snapshot exceeds its byte budget".into());
     }
     let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    Ok((snapshot.spec == *spec).then_some(snapshot))
+    Ok((snapshot.spec == *spec
+        && snapshot
+            .profile
+            .as_ref()
+            .is_none_or(|domain| exclusive::profile(root, spec).as_ref() == Some(domain)))
+    .then_some(snapshot))
 }
 
 fn external_snapshot(
@@ -161,7 +184,7 @@ pub(crate) fn external_recovery_ended(
         .catalog
         .sessions
         .iter()
-        .find(|row| row.id == native.native_id && row.archived == Some(false))
+        .find(|row| row.id == native.native_id && row.archived != Some(true))
     else {
         return Ok(false);
     };
@@ -197,22 +220,60 @@ fn intent(
 ) -> (Option<ImportIntent>, Option<String>) {
     let reason = if !fresh {
         Some("stale")
-    } else if row.archived != Some(false) {
-        Some("archive_unknown")
+    } else if row.archived == Some(true) {
+        Some("archived")
     } else if !row.cwd.is_absolute() {
         Some("directory_unknown")
+    } else if !row.cwd.is_dir() {
+        Some("directory_unavailable")
     } else if execution == RecoveryExecution::Ended && (caps.resume || caps.load) {
         return (Some(ImportIntent::Import), None);
     } else if caps.fork {
-        return (Some(ImportIntent::Fork), None);
+        let reason = if execution == RecoveryExecution::Live {
+            "running_elsewhere"
+        } else if caps.load || caps.resume {
+            "owner_unknown"
+        } else {
+            "restore_unsupported"
+        };
+        return (Some(ImportIntent::Fork), Some(reason.into()));
     } else if execution == RecoveryExecution::Live {
         Some("running_elsewhere")
-    } else if execution == RecoveryExecution::Ended {
+    } else if !(caps.load || caps.resume) {
         Some("restore_unsupported")
     } else {
         Some("owner_unknown")
     };
     (None, reason.map(str::to_owned))
+}
+
+pub(crate) fn seed_native_history(
+    root: &Path,
+    id: &SessionId,
+    identity: &crate::session_content::journal::Identity,
+    cwd: &Path,
+    journal: &mut crate::session_content::journal::Journal,
+) -> Result<(), String> {
+    let record = crate::session_content::Observation::for_claim(root, id)?
+        .ok_or("Missing native history admission")?;
+    if identity.agent != "dsh"
+        || record.reference.namespace != ObservationNamespace::Native
+        || !record.adopt_on_open
+        || record.reference.native_id != identity.native_id
+        || record.import_spec.as_ref()
+            != crate::agent_registry::builtin("dsh")
+                .and_then(|known| known.spec())
+                .as_ref()
+    {
+        return Err("Resume did not supply a verified history replay".into());
+    }
+    let path = crate::dsh_sessions::verified_file(
+        &crate::adaptor::dsh_home(root),
+        &identity.native_id,
+        cwd,
+    )
+    .ok_or("The DSH history no longer matches the selected session")?;
+    crate::dsh_sessions::seed_journal(&path, &identity.native_id, journal)
 }
 
 impl Node {
@@ -232,7 +293,7 @@ impl Node {
             .catalog
             .sessions
             .into_iter()
-            .find(|row| row.id == native)
+            .find(|row| row.id == native && row.archived != Some(true))
             .ok_or_else(|| "The source session is no longer in this catalog".to_owned())?;
         Ok((spec, row, snapshot.catalog.capabilities.read))
     }
@@ -248,15 +309,7 @@ impl Node {
         }
     }
 
-    fn import_managed_sources(&self) -> Result<ImportSources, String> {
-        // A live terminal match is for display only. It cannot satisfy Apply.
-        self.import_sources(false).map(|(sources, _)| sources)
-    }
-
-    fn import_sources(
-        &self,
-        include_watching: bool,
-    ) -> Result<(ImportSources, crate::live::ImportActivity), String> {
+    fn import_sources(&self) -> Result<(ImportSources, crate::live::ImportActivity), String> {
         let mut out = ImportSources::new();
         let roster = self.roster_loaded()?;
         // Only local live rows and saved observations carry a native identity.
@@ -272,17 +325,10 @@ impl Node {
                 .as_ref()
                 .filter(|reference| reference.home == self.device())
             {
-                let viewing = reference.namespace == ObservationNamespace::Acp
-                    && crate::session_content::Observation::read(self.root(), &row.id)?
-                        .is_some_and(|record| {
-                            record.import_spec.is_some() && !record.adopt_on_open
-                        });
-                if include_watching || !viewing {
-                    out.insert(
-                        (reference.agent.clone(), reference.native_id.clone()),
-                        row.id.clone(),
-                    );
-                }
+                out.insert(
+                    (reference.agent.clone(), reference.native_id.clone()),
+                    row.id.clone(),
+                );
             }
             if let Some(directory) = self.live.dir_of(&row.id) {
                 if let Some(identity) = crate::session_content::journal::bound_identity(&directory)?
@@ -305,7 +351,7 @@ impl Node {
         running: &std::collections::HashSet<String>,
     ) -> Result<RecoveryExecution, String> {
         let external = self.external_import_executions(agent)?.remove(native);
-        self.import_execution_with_external(agent, native, running, external)
+        self.import_execution_with_external(agent, native, running, external, false)
     }
     fn import_execution_with_external(
         &self,
@@ -313,6 +359,7 @@ impl Node {
         native: &str,
         running: &std::collections::HashSet<String>,
         external: Option<RecoveryExecution>,
+        verified_native: bool,
     ) -> Result<RecoveryExecution, String> {
         if running.contains(native) || external == Some(RecoveryExecution::Live) {
             return Ok(RecoveryExecution::Live);
@@ -322,7 +369,9 @@ impl Node {
             return Ok(RecoveryExecution::Ended);
         }
         if external == Some(RecoveryExecution::Ended)
-            && self.live.external_recovery_unblocked(&identity)?
+            && self
+                .live
+                .external_recovery_unblocked(&identity, verified_native)?
         {
             return Ok(RecoveryExecution::Ended);
         }
@@ -350,7 +399,7 @@ impl Node {
         expected_cwd: &Path,
     ) -> Result<bool, String> {
         let identity = self.import_identity(agent, native);
-        Ok(self.live.external_recovery_unblocked(&identity)?
+        Ok(self.live.external_recovery_unblocked(&identity, false)?
             && external_recovery_ended(
                 self.root(),
                 &identity,
@@ -369,9 +418,11 @@ impl Node {
             agents: Vec::new(),
             rows: Vec::new(),
         };
-        let (existing, activity) = self.import_sources(true)?;
+        let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
+        let dsh_missing = std::cell::OnceCell::new();
+        let mut workspace_keys = std::collections::HashMap::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
             std::collections::HashMap::new();
         for (agent, spec) in &agents {
@@ -383,8 +434,27 @@ impl Node {
                 .map(|snapshot| snapshot.catalog.capabilities.clone())
                 .unwrap_or_default();
             let provider = native_history_agent(spec);
+            use khor_sync::agents::Origin;
+            let source = match &spec.origin {
+                Some(Origin::Builtin { .. }) => "builtin",
+                Some(Origin::Registry { .. }) => "registry",
+                Some(Origin::Custom) => "custom",
+                None => "legacy",
+            };
             out.agents.push(ImportAgent {
                 agent: agent.clone(),
+                source: Some(source.into()),
+                version: caps.version.clone(),
+                cli: snapshot.as_ref().and_then(|s| s.installation.cli),
+                desktop: snapshot.as_ref().and_then(|s| s.installation.desktop),
+                cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
+                history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
+                authenticated: match &failure {
+                    Some(failure) => (failure.reason == discovery::LOGIN).then_some(false),
+                    None => snapshot.as_ref().and_then(|s| s.installation.authenticated),
+                },
+                create: snapshot.as_ref().map(|_| caps.initialized),
+                release: snapshot.as_ref().map(|_| caps.close),
                 at_ms: failure
                     .as_ref()
                     .map(|f| f.at_ms)
@@ -419,6 +489,24 @@ impl Node {
             let signature = serde_json::to_string(spec).map_err(|error| error.to_string())?;
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
+            let exclusive_provider = exclusive::provider(&snapshot);
+            for native_id in snapshot.catalog.conflicts {
+                out.rows.push(ImportRow {
+                    agent: agent.clone(),
+                    native_id,
+                    title: stored::display_title(None, None),
+                    cwd: String::new(),
+                    updated_at: None,
+                    intent: None,
+                    reason: Some("identity_conflict".into()),
+                    execution: Some(RecoveryExecution::Unknown),
+                    existing_id: None,
+                    preview: Some(false),
+                    legacy_readonly: Some(false),
+                    takeover: Some(false),
+                    preview_on_demand: None,
+                });
+            }
             for row in snapshot.catalog.sessions {
                 if row.archived == Some(true) {
                     continue;
@@ -430,13 +518,17 @@ impl Node {
                 {
                     continue;
                 }
+                let identity_agent = exclusive_provider.unwrap_or(agent);
                 let execution = self.import_execution_with_external(
-                    agent,
+                    identity_agent,
                     &row.id,
                     &activity.running,
-                    external.get(&row.id).copied(),
+                    exclusive_provider
+                        .map(|provider| exclusive::execution(self.root(), provider, &row))
+                        .or_else(|| external.get(&row.id).copied()),
+                    exclusive_provider.is_some(),
                 )?;
-                let (intent, reason) = intent(&caps, &row, execution, fresh);
+                let (mut intent, mut reason) = intent(&caps, &row, execution, fresh);
                 let existing_id = provider
                     .and_then(|name| activity.owner(name, &row.id))
                     .or_else(|| {
@@ -445,19 +537,76 @@ impl Node {
                             .find_map(|alias| existing.get(&(alias.clone(), row.id.clone())))
                     })
                     .map(|id| id.0.clone());
+                let legacy = if let Some(id) = existing_id.as_ref().map(|id| SessionId(id.clone()))
+                {
+                    self.live.published_observation(&id)?.is_none()
+                        && crate::session_content::Observation::read(self.root(), &id)?.is_some()
+                } else {
+                    false
+                };
+                if existing_id.is_some() && !legacy {
+                    intent = None;
+                    reason = Some("already_managed".into());
+                } else if snapshot.installation.authenticated == Some(false)
+                    || failure
+                        .as_ref()
+                        .is_some_and(|f| f.reason == discovery::LOGIN)
+                    || (exclusive_provider == Some("dsh")
+                        && *dsh_missing.get_or_init(|| dsh_auth::missing(self.root())))
+                {
+                    intent = None;
+                    reason = Some("auth_required".into());
+                } else if intent == Some(ImportIntent::Import)
+                    && exclusive_provider.is_none()
+                    && (provider.is_some() || !caps.load)
+                {
+                    // Claude currently accepts two concurrent loads. A historical
+                    // PID release cannot prevent its next external writer.
+                    intent = None;
+                    reason = Some("owner_unknown".into());
+                }
+                if intent == Some(ImportIntent::Import) {
+                    let current = workspace_keys
+                        .entry(row.cwd.clone())
+                        .or_insert_with(|| binding::directory_key(&row.cwd));
+                    match snapshot.workspaces.get(&row.cwd) {
+                        Some(key) if current.as_ref() == Some(key) => (),
+                        saved => {
+                            intent = None;
+                            reason = Some(
+                                if saved.is_some() {
+                                    "identity_conflict"
+                                } else {
+                                    "stale"
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                }
+                let conflict = existing_id.as_ref().is_some_and(|id| {
+                    binding::registration(self.root(), &SessionId(id.clone()), spec).is_err()
+                });
+                if conflict {
+                    intent = None;
+                    reason = Some("identity_conflict".into());
+                }
                 let candidate = ImportRow {
                     agent: agent.clone(),
+                    preview: Some(!conflict && (caps.read || provider.is_some())),
+                    legacy_readonly: Some(!conflict && legacy),
+                    takeover: Some(intent == Some(ImportIntent::Import)),
                     preview_on_demand: packed
                         .is_some_and(|ids| ids.contains(&row.id))
                         .then_some(true),
                     native_id: row.id,
-                    title: row.title.unwrap_or_default(),
+                    title: stored::display_title(row.title, row.updated_at.as_deref()),
                     cwd: row.cwd.display().to_string(),
                     updated_at: row.updated_at,
                     intent,
                     reason,
                     execution: Some(execution),
-                    existing_id,
+                    existing_id: existing_id.filter(|_| !conflict),
                 };
                 if let Some((index, at)) = sources.get_mut(&source) {
                     out.rows[*index] = candidate;
@@ -520,6 +669,7 @@ impl Node {
         lock.try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
+        let initial_profile = exclusive::profile(self.root(), &spec);
         let discovery::Discovery {
             mut catalog,
             verified_adapter,
@@ -564,10 +714,26 @@ impl Node {
                 home: Some(self.device().0),
             }
         };
+        let exclusive_cli = if verified_adapter {
+            exclusive::verified_cli(&spec).await
+        } else {
+            None
+        };
+        let installation = exclusive::installation(self.root(), &spec, verified_adapter).await;
+        if self.agent_or_refuse(agent)? != spec
+            || initial_profile.is_some()
+                && initial_profile != exclusive::profile(self.root(), &spec)
+        {
+            return Err("The agent configuration changed during discovery".into());
+        }
         let mut loaded = self.agents_loaded()?;
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
+            workspaces: binding::workspaces(&catalog),
+            installation,
+            profile: exclusive::profile(self.root(), &spec),
+            exclusive_cli,
             spec,
             at_ms: crate::live::now_ms(),
             catalog,
@@ -596,8 +762,8 @@ impl Node {
                 home: self.device_str().into(),
                 value: crate::agent_fleet::inventory(),
             }),
-            SessionImportAction::Observe { agent, native_id } => {
-                self.observe_acp_session(&agent, &native_id).await
+            SessionImportAction::Observe { .. } => {
+                Err("Saving read-only imports is no longer supported. Use a temporary preview or update the client.".into())
             }
             SessionImportAction::Preview { agent, native_id } => {
                 self.preview_acp_session(&agent, &native_id).await
@@ -618,133 +784,7 @@ impl Node {
                 intent: requested,
                 token,
             } => {
-                self.refuse_unless_hosting()?;
-                if !crate::once::valid(&token)
-                    || agent.is_empty()
-                    || agent.len() > 256
-                    || native_id.is_empty()
-                    || native_id.len() > 4096
-                {
-                    return Err("Invalid session import action".into());
-                }
-                let directory = self.root().join(".khor/import-actions").join(&token);
-                std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-                let fingerprint = serde_json::to_vec(&(&agent, &native_id, requested))
-                    .map_err(|error| error.to_string())?;
-                // The cross-process action gate is held through publication.
-                // A crash after a fork started is uncertain, never a new fork.
-                let lock = std::fs::OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(directory.join("action.lock"))
-                    .map_err(|error| error.to_string())?;
-                lock.try_lock()
-                    .map_err(|_| "This import action is already in progress".to_owned())?;
-                let request_path = directory.join("request.json");
-                if let Ok(previous) = std::fs::read(&request_path) {
-                    if previous != fingerprint {
-                        return Err("Import token was used for another action".into());
-                    }
-                    return std::fs::read(directory.join("result.json"))
-                        .map_err(|_| "Previous import result is uncertain; check the session list before retrying".to_owned())
-                        .and_then(|bytes|serde_json::from_slice(&bytes).map_err(|error|error.to_string()));
-                }
-                let _admission = (requested == ImportIntent::Import)
-                    .then(|| {
-                        crate::observation_read::admission_lock(self.root(), &agent, &native_id)
-                    })
-                    .transpose()?;
-                if requested == ImportIntent::Import {
-                    let spec = self.agent_or_refuse(&agent)?;
-                    let aliases = agent_aliases(&agent, &spec, &self.agents()?);
-                    let managed = self.import_managed_sources()?;
-                    if let Some(id) = aliases
-                        .iter()
-                        .find_map(|alias| managed.get(&(alias.clone(), native_id.clone())))
-                    {
-                        return Ok(SessionImportReply::Imported {
-                            home: self.device_str().into(),
-                            id: id.0.clone(),
-                            intent: requested,
-                        });
-                    }
-                }
-                self.refresh_import_here(&agent).await?;
-                let catalog = self.import_catalog_here()?;
-                let row = catalog
-                    .rows
-                    .into_iter()
-                    .find(|row| row.agent == agent && row.native_id == native_id)
-                    .ok_or("This session is archived, already managed, or no longer listed")?;
-                if row.intent != Some(requested) {
-                    return Err(format!(
-                        "Session import is unavailable: {}",
-                        row.reason.as_deref().unwrap_or("action_changed")
-                    ));
-                }
-                if !Path::new(&row.cwd).is_dir() {
-                    return Err("The recorded session directory is unavailable".into());
-                }
-                if requested == ImportIntent::Import
-                    && self.import_execution(&agent, &native_id, &self.live.import_running_ids())?
-                        != RecoveryExecution::Ended
-                {
-                    return Err("The original execution is no longer confirmed ended".into());
-                }
-                crate::live::write_whole(&request_path, &fingerprint)?;
-                let id = if requested == ImportIntent::Import {
-                    let mut record = crate::session_content::Observation::new(
-                        self.device(),
-                        self.device(),
-                        ObservationNamespace::Acp,
-                        agent.clone(),
-                        native_id.clone(),
-                        row.title,
-                        Some(row.cwd),
-                        None,
-                    );
-                    record.adopt_on_open = true;
-                    record.import_spec = Some(self.agent_or_refuse(&agent)?);
-                    self.register_observation(record)?
-                } else {
-                    let spec = self.agent_or_refuse(&agent)?;
-                    let command = Self::agent_launch(&spec)?;
-                    let root = self.root().to_path_buf();
-                    let parent = native_id.clone();
-                    let title = if row.title.is_empty() {
-                        agent.clone()
-                    } else {
-                        format!("{} · 分支", row.title)
-                    };
-                    let vendor = agent.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::gui_host::spawn_gui_host_context(
-                            &root,
-                            Path::new(&row.cwd),
-                            &title,
-                            &[command],
-                            &vendor,
-                            &khor_acp::Environment {
-                                fork_from: Some(parent),
-                                ..Default::default()
-                            },
-                        )
-                    })
-                    .await
-                    .map_err(|error| error.to_string())??
-                };
-                let result = SessionImportReply::Imported {
-                    home: self.device_str().into(),
-                    id: id.0,
-                    intent: requested,
-                };
-                crate::live::write_whole(
-                    &directory.join("result.json"),
-                    &serde_json::to_vec(&result).map_err(|error| error.to_string())?,
-                )?;
-                Ok(result)
+                self.apply_import(agent,native_id,requested,token).await
             }
         }
     }
@@ -760,7 +800,7 @@ impl Node {
             .catalog
             .sessions
             .iter()
-            .any(|row| row.id == native && row.archived == Some(false))
+            .any(|row| row.id == native && row.archived != Some(true))
         {
             return None;
         }
@@ -783,7 +823,7 @@ impl Node {
             .catalog
             .sessions
             .into_iter()
-            .find(|row| row.id == native && row.archived == Some(false))?;
+            .find(|row| row.id == native && row.archived != Some(true))?;
         Some(crate::AgentSeen {
             id: row.id,
             cwd: row.cwd.display().to_string(),
@@ -888,10 +928,15 @@ mod tests {
             rows[2].id = "archived".into();
             rows[2].archived = Some(true);
             let snapshot = Snapshot {
+                workspaces: Default::default(),
+                profile: None,
+                exclusive_cli: None,
+                installation: Default::default(),
                 external_owners: Default::default(),
                 spec: spec.clone(),
                 at_ms,
                 catalog: khor_acp::SessionCatalog {
+                    conflicts: Default::default(),
                     capabilities: khor_acp::CatalogCapabilities {
                         list: true,
                         fork: true,
@@ -974,12 +1019,18 @@ mod tests {
         )
         .unwrap();
         let mut row = record();
+        row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
+            profile: None,
+            exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: khor_acp::CatalogCapabilities {
                     list: true,
                     ..Default::default()
@@ -1105,6 +1156,42 @@ mod tests {
         );
     }
     #[test]
+    fn missing_archive_status_neither_grants_nor_blocks_control() {
+        let caps = khor_acp::CatalogCapabilities {
+            list: true,
+            load: true,
+            ..Default::default()
+        };
+        let mut row = record();
+        row.archived = None;
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Ended, true).0,
+            Some(ImportIntent::Import)
+        );
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Live, true)
+                .1
+                .as_deref(),
+            Some("running_elsewhere")
+        );
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Unknown, true)
+                .1
+                .as_deref(),
+            Some("owner_unknown")
+        );
+        row.cwd.push("this-khor-import-directory-is-absent");
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Ended, true)
+                .1
+                .as_deref(),
+            Some("directory_unavailable")
+        );
+        row.archived = Some(true);
+        assert_eq!(intent(&caps, &row, RecoveryExecution::Ended, true).0, None);
+    }
+
+    #[test]
     fn session_import_archive_and_fork_are_capabilities_not_agent_names() {
         let caps = khor_acp::CatalogCapabilities {
             list: true,
@@ -1121,7 +1208,7 @@ mod tests {
             intent(&caps, &unknown, RecoveryExecution::Live, true)
                 .1
                 .as_deref(),
-            Some("archive_unknown")
+            Some("running_elsewhere")
         );
         unknown.archived = Some(true);
         assert_eq!(
@@ -1171,14 +1258,20 @@ mod tests {
         let path = snapshot_path(root.path(), "generic");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let spec = AgentSpec {
+            origin: None,
             command: "first".into(),
             args: Vec::new(),
         };
         let snapshot = Snapshot {
+            workspaces: Default::default(),
+            profile: None,
+            exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec: spec.clone(),
             at_ms: 1,
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: Default::default(),
                 sessions: Vec::new(),
             },
@@ -1194,6 +1287,7 @@ mod tests {
                 root.path(),
                 "generic",
                 &AgentSpec {
+                    origin: None,
                     command: "second".into(),
                     args: Vec::new()
                 }
@@ -1223,10 +1317,15 @@ mod tests {
         record.import_spec = Some(spec.clone());
         let id = node.register_observation(record).unwrap();
         let snapshot = Snapshot {
+            workspaces: Default::default(),
+            profile: None,
+            exclusive_cli: None,
+            installation: Default::default(),
             external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {
+                conflicts: Default::default(),
                 capabilities: khor_acp::CatalogCapabilities {
                     list: true,
                     resume: true,

@@ -1058,3 +1058,56 @@ async fn unfinished_bootstrap_is_progress_and_never_a_false_completion() {
             .is_err()
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_metadata_waits_only_before_running_the_operation() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let case = Case::new("pair-metadata");
+    let peer = case.node("issuer");
+    let context = peer.doc_context().unwrap();
+    drop(State::open(&context).unwrap());
+    let owner = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(context.root.join(".khor/doc-transfer-state/gate"))
+        .unwrap();
+    owner.try_lock().unwrap();
+
+    // An independent transfer holds metadata briefly. The mutation itself
+    // returns Busy after it starts and must never be replayed.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let operation = peer.pair_step(move |_, _, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Err::<(), _>(Error::busy())
+    });
+    tokio::pin!(operation);
+    let early = timeout(Duration::from_millis(60), &mut operation).await;
+    assert!(
+        early.is_err(),
+        "metadata admission failed immediately: {early:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    timeout(
+        Duration::from_millis(500),
+        documents::on_worker(context, |_| Ok(())),
+    )
+    .await
+    .expect("metadata contention must yield the document worker")
+    .unwrap();
+    owner.unlock().unwrap();
+    let result = timeout(Duration::from_secs(5), operation).await.unwrap();
+    assert_eq!(result.unwrap_err().kind, DocTransferFailure::Busy);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    owner.try_lock().unwrap();
+    let stuck = peer.pair_step(|_, _, _| Ok(()));
+    let err = timeout(Duration::from_secs(5), stuck)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.kind, DocTransferFailure::Busy);
+}

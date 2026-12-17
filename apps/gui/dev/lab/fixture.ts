@@ -585,12 +585,16 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
         }
         return id;
       }
+      if(path==='session_content'&&String(body.id).startsWith('observe/lab-watch-legacy-')&&!snapshotReaders.has(String(body.id))){
+        const id=String(body.id);importFrames.set(id,[boot(),update('agent_message_chunk',text('正在检查后台任务的执行结果。'))]);
+        snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+      }
       if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
         if((reply.kind==='imported'||reply.kind==='observed'||reply.kind==='previewed')&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
-          const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。'};
+          const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。','legacy-readonly':'正在检查后台任务的执行结果。'};
           importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(messages[body.action.native_id]??'已加载自定义智能体上下文。'))]);
           snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
         }
@@ -783,7 +787,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
-            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='fork'?'gui':'observe',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent==='fork',hosted:imported.intent==='fork',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='observe'?'observe':'gui',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent!=='observe',hosted:imported.intent!=='observe',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
             for(const session of createdSessions.values())rows.push({...rows[0],id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});
             const visible = notices.snapshot(devices.length ? rows : []);
             for (const row of visible) {
@@ -864,7 +868,9 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
           // Explicit no-PIN fixture facts; a failed read never unlocks production.
           case "lock_state": answer = {on: false, has_pin: false, timeout_min: 0, timeouts: [0, 1, 5, 15, 60], pin_min: 6, system_door: false}; break;
           case "quota_board": answer = quota; break;
-          case "usage": answer = labUsage(); break;
+          case "usage": answer = typeof body.home === "string"
+            ? {home: body.home, usage: labUsage(), age_ms: 0}
+            : labUsage(); break;
           case "quota": answer = { quota:quota[0] ? {windows:quota[0].reading.windows,as_of:null,plan:'Max 20x',credits:null,fill:.36,source:'lab',limit_reached:false} : null,trouble:null }; break;
           case "agent_fleet": answer = { runner: null, agents: [] }; break;
           case "agents": answer = [{name:'codex-acp',command:'npx -y @agentclientprotocol/codex-acp@2.2.2',registered:false},

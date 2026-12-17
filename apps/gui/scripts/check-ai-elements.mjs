@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { checkRelationalStyles } from "./fixtures/relational-styles.mjs";
 import { chromium } from "playwright-core";
 
 const gui = fileURLToPath(new URL("..", import.meta.url));
@@ -82,9 +83,10 @@ const thought = (text) => note("agent_thought_chunk", { content: { type: "text",
 const longPath = `/work/${"nested-project/".repeat(12)}src/session.ts`;
 const messageTime = Date.UTC(2026, 10, 28, 9, 14);
 const history = (sessionUpdate, rest) => ({ ...note(sessionUpdate, rest), at_ms: messageTime });
+const commentary = { "io.khor.message": { source: "codex-app-server", kind: "commentary" } };
 const reviewFrames = () => [
   history("user_message_chunk", { content: { type: "text", text: "修一下工作区里的撤销快捷键，切换文件后也要保留编辑状态。" } }),
-  history("agent_message_chunk", { content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
+  history("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
   history("agent_thought_chunk", { content: { type: "text", text: "撤销应当由当前编辑器处理。先确认系统快捷键有没有被全局菜单截获，再检查每个文件的历史是否独立保存。" } }),
   history("tool_call", { toolCallId: "review-read", title: "Read /work/khor/apps/gui/src/components/CodeEditor.tsx", kind: "read", status: "completed", rawInput: { file_path: "/work/khor/apps/gui/src/components/CodeEditor.tsx" } }),
   history("tool_call", { toolCallId: "review-search", title: "检查全局快捷键与编辑器焦点", kind: "search", status: "completed", rawInput: { pattern: "Mod-z|historyKeymap", path: "/work/khor/apps/gui/src" }, content: [{ type: "content", content: { type: "text", text: "CodeEditor.tsx: historyKeymap\nnative_edit.rs: focused editor dispatch" } }] }),
@@ -98,7 +100,11 @@ const results = [];
 async function checkDisclosureMotion(page, trigger) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
-  const id = await trigger.getAttribute("aria-controls");
+  // The button can commit before Radix mounts the controlled content.
+  // Require both states on this trigger within the existing transition budget.
+  const expanded = trigger.and(page.locator('[aria-expanded="true"][aria-controls]'));
+  await expanded.waitFor({ timeout: 700 });
+  const id = await expanded.getAttribute("aria-controls");
   assert(id, "expanded disclosure exposes its content relationship");
   const content = page.locator(`[id="${id}"]`);
   const checkDuration = async () => {
@@ -256,6 +262,7 @@ try {
     await page.locator("[data-list] [data-row-open]").filter({ hasText: "Elements A" }).click();
     const reasoning = page.locator("[data-reasoning-toggle]").first();
     await reasoning.waitFor();
+    if (name === "desktop-light") await page.evaluate(checkRelationalStyles);
     const stop = page.locator("[data-chat-stop]");
     const confirmation = page.locator('[data-chat-turn-progress="confirmation"]');
     await stop.waitFor();
@@ -287,6 +294,8 @@ try {
     queue.push(note("tool_call", { toolCallId: "read-long", title: `Read ${longPath}`, kind: "read", status: "in_progress", rawInput: { path: longPath } }));
     const initialActivity=page.locator("[data-chat-older-tools]");await initialActivity.waitFor();await initialActivity.click();
     const tool = page.locator("[data-chat-tool]"); await tool.waitFor();
+    const earlierAnswer = page.locator("[data-chat-message]").filter({hasText:"我会先读文件，再运行测试。"});
+    assert.equal(await earlierAnswer.locator("[data-message-actions]").count(), 1, "a later tool cannot reclassify unlabelled public prose");
     assert.equal(await second.getAttribute("aria-expanded"), "false", "automatic reasoning closes on next activity");
     const toggle = tool.locator("[data-tool-toggle]"); await toggle.click();
     const header = await toggle.boundingBox();
@@ -483,11 +492,31 @@ try {
       const userCopy = userActions.locator("[data-message-copy]");
       const userTime = userActions.locator("[data-message-time]");
       await userCopy.waitFor();
+      const column=page.locator('[data-chat-column]:visible').first();
+      assert(await column.evaluate(el=>el.hasAttribute('data-message-hover')),'mouse owns the row while hovering');
+      assert.equal(await copy.isVisible(),false,'a hovered user message hides the latest copy action');
+      await reply.focus();
+      await reply.press('ArrowRight');
+      await copy.waitFor();
+      assert.equal(await userCopy.isVisible(),false,'keyboard focus takes precedence over the parked pointer');
+      await userActions.hover({position:{x:6,y:6}});
+      await userCopy.waitFor();
       assert.equal(await userTime.getAttribute("datetime"), new Date(messageTime).toISOString());
       assert((await userTime.boundingBox()).x < (await userCopy.boundingBox()).x, "user timestamp comes before copy");
       const bubble = await prompt.locator("[data-said]").boundingBox(), glyph = await userCopy.locator("svg").boundingBox();
       assert(bubble && glyph && Math.abs(bubble.x + bubble.width - glyph.x - glyph.width) <= 1 && glyph.y >= bubble.y + bubble.height,
         "the visible copy glyph aligns with the right edge of the user bubble");
+      // The selection overlay is created on demand. Verify its first open
+      // and the subsequent reopen after the native dialog has dismissed.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await userActions.click({button:"right"});
+        await page.locator('[data-menu-item="select-text"]:visible').click();
+        const selection = page.locator('[data-message-selection]');
+        await selection.waitFor();
+        assert.match(await selection.innerText(), /修一下工作区里的撤销快捷键/);
+        await page.keyboard.press("Escape");
+        await selection.waitFor({state:"hidden"});
+      }
     }
     const resume=page.locator('[data-chat-bottom]:not([aria-hidden=true])');
     if(await resume.isVisible())await resume.click();
@@ -580,7 +609,10 @@ try {
       }
       return positions;
     });
-    const ring = bottom.locator('[data-chat-bottom-ring]'), dot = bottom.locator('[data-chat-bottom-dot]');
+    // The touch lens can nest an inert, aria-hidden button inside the live
+    // button. Require exactly one real status, even while its reflection exists.
+    const ring = bottom.locator('[data-chat-bottom-ring]:not([inert] *)');
+    const dot = bottom.locator('[data-chat-bottom-dot]:not([inert] *)');
     await ring.waitFor();
     assert(Math.abs((await composer.boundingBox()).y - composerTop) <= 2, "the composer stays in place while reading history");
     const ringStyle = await ring.evaluate(el => {
@@ -623,7 +655,7 @@ try {
     queue.push(
       note("user_message_chunk", { content: { type: "text", text: "验证完成后的工具分组" } }),
       note("tool_call", { toolCallId: "archived-read", title: "Read report", kind: "read", status: "completed" }),
-      note("agent_message_chunk", { content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
+      note("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
       note("tool_call", { toolCallId: "archived-search", title: "Search report", kind: "search", status: "completed" }),
       note("tool_call", { toolCallId: "archived-check", title: "Run check", kind: "execute", status: "completed" }),
       note("agent_message_chunk", { content: { type: "text", text: "报告核对完成。" } }),

@@ -17,7 +17,8 @@ export type AcpTool = {
 export type AcpCompaction = {who:"compaction";id:string;status:string;summary:(string | AcpResource)[];error:string|null};
 export type AcpResource = {who:"resource";author?:"user"|"agent"|"thought";messageId?:string;kind:string;name:string;uri?:string;data?:string;mime?:string;audience?:string[]};
 export type AcpPlan={who:"plan";entries:{content:string;status:string}[]};
-export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string } | (AcpTool & { who: "tool" });
+export type MessageSemantic='reasoning_summary'|'commentary'|'partial_answer'|'final_answer'|'answer';
+export type AcpItem = AcpPlan | AcpCompaction | AcpResource | { who: "user" | "agent" | "thought"; text: string; messageId?: string; semantic?: MessageSemantic } | (AcpTool & { who: "tool" });
 
 /** Sender comes from the message envelope, never a content audience hint. */
 export function isUserMessage(item:{who:string;author?:unknown}):boolean{
@@ -91,11 +92,12 @@ export function toolInputText(raw: unknown, maxBytes = Infinity): {
     return { text: undefined, command: false, complete: false };
   return { text: JSON.stringify(raw, null, 2), command: false, complete: true };
 }
-type AcpBlock={annotations?:{audience?:string[]};type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
+type AcpBlock={_meta?:Record<string,unknown>;annotations?:{audience?:string[]};type?:string;text?:string;uri?:string;name?:string;data?:string;mimeType?:string;resource?:{text?:string;blob?:string;uri?:string;mimeType?:string}};
 function contentResource(content:AcpBlock,author?:AcpResource['author']):AcpResource{
  return {who:'resource',...(author?{author}:{}),kind:content.type??'unknown',name:content.name??content.resource?.uri??content.uri??content.mimeType??'附件',uri:content.uri??content.resource?.uri,data:content.data??content.resource?.blob,mime:content.mimeType??content.resource?.mimeType,audience:content.annotations?.audience};
 }
 export type AcpUpdate = {
+  _meta?:Record<string,unknown>;
   messageId?: string;
   compactionId?:string;summary?:AcpBlock[]|null;error?:string|null;
   sessionUpdate?: string; toolCallId?: string; name?:string|null; title?: string | null; kind?: string; status?: string;
@@ -179,7 +181,11 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     return true;
   }
   if (["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"].includes(u.sessionUpdate ?? "")) {
-    const who = u.sessionUpdate === "agent_message_chunk" ? "agent" : u.sessionUpdate === "agent_thought_chunk" ? "thought" : "user";
+    const metadata=u._meta?.['io.khor.message']??(!Array.isArray(u.content)?u.content?._meta?.['io.khor.message']:undefined);
+    const kind=metadata&&typeof metadata==='object'?(metadata as {kind?:unknown}).kind:undefined;
+    const semantic=typeof kind==='string'&&['reasoning_summary','commentary','partial_answer','final_answer','answer'].includes(kind)?kind as MessageSemantic:undefined;
+    const who = u.sessionUpdate==='user_message_chunk'?'user':semantic==='reasoning_summary'||u.sessionUpdate==='agent_thought_chunk'?'thought':'agent';
+    if(who!=='user'&&['raw_reasoning','encrypted_reasoning','internal'].includes(String(kind)))return false;
     const text = !Array.isArray(u.content) && u.content?.type === "text" ? u.content.text ?? "" : "";
     if(who==='user'&&!paintUser)return false;
     if(!text){
@@ -195,9 +201,9 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     // Omission reports no new identity; only two different explicit IDs
     // establish a message boundary. Remember a newly reported ID thereafter.
     if (last?.who === who && "text" in last && typeof last.text === "string"
-      && (priorId === undefined || messageId === undefined || priorId === messageId))
+      && last.semantic===semantic && (priorId === undefined || messageId === undefined || priorId === messageId))
       out[out.length - 1] = { ...last, text: last.text + text, ...(messageId === undefined ? {} : { messageId }) };
-    else out.push({ who, text, ...(messageId === undefined ? {} : { messageId }) });
+    else out.push({ who, text, ...(semantic?{semantic}:{}), ...(messageId === undefined ? {} : { messageId }) });
     return true;
   }
   if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return false;
@@ -252,6 +258,7 @@ export function completedTurnProcess(items: readonly AcpItem[]) {
   }
   if (first < 0 || final <= first || items.slice(final + 1).some(item => item.who === "tool")) return;
   const process = items.slice(first, final);
+  if(process.some(item=>item.who==='agent'&&item.semantic!=='commentary'))return;
   if (process.some(item => item.who === "user" || item.who === "resource") || !process.some(item => item.who === "tool")) return;
   return { first, final };
 }
@@ -261,8 +268,8 @@ export function turnElapsed(start?: number | null, end?: number | null) {
     ? end - start : undefined;
 }
 
-/** Prose before further tool work or a later reply belongs to the process.
- * A native message boundary can split prose within the same turn. */
+/** Only source-labelled commentary belongs to the process. A later tool or
+ * answer cannot retroactively turn already visible prose into progress. */
 export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "boundary"; turn?: string; missing?: boolean }>(
   items: readonly T[], awaitingReply = false,
 ) {
@@ -272,10 +279,9 @@ export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "bounda
   for (const item of items) {
     if (item.who === "agent") {
       if (!item.text.trim()) continue;
-      if (candidate) process.add(candidate);
+      if(item.semantic==='commentary'){process.add(item);candidate=undefined;continue;}
       candidate = item;
     } else if (item.who === "tool") {
-      if (candidate) process.add(candidate);
       candidate = undefined;
     } else if (isUserMessage(item) || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
       // Native histories may start the next prompt without an explicit turn end.
@@ -283,8 +289,10 @@ export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "bounda
       candidate = undefined;
     }
   }
-  if (awaitingReply && candidate) process.add(candidate);
-  else if (candidate) latest = candidate;
+  // Visible public prose is never retroactively progress. For legacy streams
+  // without a source phase, however, the unfinished next turn does not replace
+  // the last delivered reply's marker (including after an image-only prompt).
+  if (candidate && (!awaitingReply || (candidate.who === 'agent' && candidate.semantic))) latest = candidate;
   return { process, latest };
 }
 

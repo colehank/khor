@@ -332,6 +332,7 @@ fn dsh_is_available_without_registration_and_explicit_launches_still_win() {
     let r = root("dsh-default");
     let n = Node::open(r.to_path_buf()).unwrap();
     let expected = AgentSpec {
+        origin: Some(khor_sync::agents::Origin::Builtin { id: "dsh".into() }),
         command: "dsh".into(),
         args: vec!["--profile".into(), "acp".into()],
     };
@@ -1671,6 +1672,7 @@ mod finding_the_program {
 
     fn spec(command: &str) -> AgentSpec {
         AgentSpec {
+            origin: None,
             command: command.into(),
             args: vec!["-y".into(), "some-acp@1.0.0".into()],
         }

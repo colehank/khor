@@ -119,7 +119,13 @@ function transport(){
   if(args.binding==='touch-groups'){
    value.entries=entries.filter((_,index)=>index%24===0);
    for(const entry of value.entries)entry.frame.update.update={sessionUpdate:'tool_call',toolCallId:'touch-tool-'+entry.key,title:'读取工作区',kind:'execute',status:'completed',content:[]};
-   if(args.cursor===null){const entry=value.entries.at(-1);entry.starts_message=true;entry.frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'The reading paragraph. '+('正在阅读的同一段正文。'.repeat(500))}};}
+   if(args.cursor===null){
+    // Keep a page available for the gesture. On a wide viewport the group
+    // collapses to one row and initial two-screen fill can exhaust the source.
+    const repeats=500*Math.ceil(innerWidth/800);
+    const entry=value.entries.at(-1);entry.starts_message=true;
+    entry.frame.update.update={sessionUpdate:'agent_message_chunk',content:{type:'text',text:'The reading paragraph. '+('正在阅读的同一段正文。'.repeat(repeats))}};
+   }
   }
   if(args.binding.startsWith('deferred-')){
    for(const entry of entries)entry.starts_message=true;
@@ -145,8 +151,8 @@ function transport(){
    wire.thinLanding=null;
    value.entries=value.entries.slice(-1);
   }
-  if(wire.blankSeek>0){
-   wire.blankSeek--;
+  if(wire.blankSeek && args.binding==='scrollbar' && args.cursor==='page:64'){
+   wire.blankSeek.push(args.newer?'newer':'older');
    value.entries=[];
   }
   const slow=wire.slow;
@@ -247,7 +253,7 @@ try{
    if(!widths.includes(String(viewport.width)))continue;
    for(const scene of scenes){
    const context=await browser.newContext({viewport,locale:'zh-CN',colorScheme:'dark',...(scene.startsWith('touch')?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'}:{})}),page=await context.newPage(),errors=[];
-   page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.addInitScript(transport);
+   page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack?.split('\n').slice(0,8)}));await page.addInitScript(transport);
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
@@ -375,6 +381,7 @@ try{
       const group=view.locator('[data-chat-activity]').first();
       const groupStart=()=>group.evaluate(el=>Number(el.closest('[data-history-row]').dataset.historyStart));
       const old=await groupStart();
+      assert(old>0 && await view.getAttribute('data-scroll-before')!==null,'The gesture needs earlier tool records beyond the initial viewport fill');
       const before=await page.evaluate(()=>window.__touchProbe.move());
       await until(()=>groupStart().then(start=>start<old),'Earlier source positions join the existing activity row');await frame(page);await frame(page);
       assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Growing a preceding tool group must not replace its virtual anchor');
@@ -440,6 +447,26 @@ try{
      assert.deepEqual(errors,[]);results.push(name+' sparse pages retain the same visible text during an iPhone touch');continue;
     }
     if(scene==='continuity'){
+     const boundaryGeometry=()=>page.evaluate(()=>{
+      const view=document.querySelector('[data-chat-scroll]'),pane=view.getBoundingClientRect(),slot=view.querySelector('[data-history-boundary=older]'),list=view.querySelector('[data-virtual-list]'),header=document.querySelector('[data-band]').getBoundingClientRect();
+      if(!slot||!list)throw Error('A reserved source-side slot must exist outside the virtual body');
+      const bounds=slot.getBoundingClientRect(),body=list.getBoundingClientRect(),status=slot.querySelector('[data-history-edge-loading=older]'),loading=status?.getBoundingClientRect();
+      const paragraphs=[...view.querySelectorAll('[data-history-key] p')].map(node=>({node,rect:node.getBoundingClientRect()}));
+      const visible=paragraphs.filter(({rect})=>rect.bottom>Math.max(pane.top,header.bottom)&&rect.top<pane.bottom&&rect.height>0);
+      const overlap=!!loading&&visible.some(({rect})=>rect.top<loading.bottom&&rect.bottom>loading.top&&rect.left<loading.right&&rect.right>loading.left);
+      const sample=visible[0],top=sample&&Math.max(sample.rect.top,pane.top,header.bottom),bottom=sample&&Math.min(sample.rect.bottom,pane.bottom);
+      const hit=sample&&document.elementFromPoint((sample.rect.left+sample.rect.right)/2,(top+bottom)/2);
+      return{height:view.scrollHeight,scrollTop:view.scrollTop,slotHeight:bounds.height,hitFloor:parseFloat(getComputedStyle(slot).getPropertyValue('--hit')),
+       slotOrigin:bounds.top-pane.top+view.scrollTop,bodyOrigin:body.top-pane.top+view.scrollTop,outsideVirtualBody:!slot.closest('[data-virtual-list]'),bodyAfterSlot:body.top>=bounds.bottom-1,
+       status:!!status,statusContained:!loading||(loading.top>=bounds.top-1&&loading.bottom<=bounds.bottom+1&&loading.left>=bounds.left-1&&loading.right<=bounds.right+1),
+       belowHeader:!loading||loading.top>=header.bottom-1,overlap,visibleParagraphs:visible.length,paragraphHit:!!hit?.closest('[data-history-key]')};
+     });
+     const fixedSlot=(actual,prior)=>{
+      assert(actual.outsideVirtualBody&&actual.bodyAfterSlot,'The reserved feedback slot stays outside and before the virtual reading body');
+      assert(Number.isFinite(actual.hitFloor)&&actual.hitFloor>0&&Math.abs(actual.slotHeight-actual.hitFloor)<=1,'The reserved side uses exactly the normal hit height');
+      assert(Math.abs(actual.slotHeight-prior.slotHeight)<=1&&Math.abs(actual.bodyOrigin-prior.bodyOrigin)<=1,'Showing/hiding feedback keeps the fixed slot and body origin');
+      assert(actual.statusContained&&actual.belowHeader&&!actual.overlap&&actual.visibleParagraphs>0&&actual.paragraphHit,'Feedback is contained below the header and cannot cover or intercept visible reading text');
+     };
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=continuity');
      const view=page.locator('[data-chat-scroll]');await view.getByText(/^Message 2047/).waitFor();
      await emptyTurnIndex(page);
@@ -449,27 +476,43 @@ try{
      assert.equal(await view.getByText(/^Message 1920/).count(),0,'Warming leaves the transcript unchanged');
      const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
      await page.evaluate(()=>window.__scrollWire.hold=true);
-     await page.mouse.wheel(0,-box.height*2.5);
+     // Public replies retain their actual body height. A fixed 2.5-screen
+     // pan can now remain several screens above the older-page demand lead.
+     // Read toward that edge with native wheel input while leaving one full
+     // viewport readable; keep the cache/warming assertions below unchanged.
+     const pan=await view.evaluate(node=>({top:node.scrollTop,height:node.scrollHeight,viewport:node.clientHeight}));
+     const distance=Math.max(box.height*2.5,pan.top-pan.viewport);
+     writeFileSync(join(evidence,name+'-continuity-pan.json'),JSON.stringify({...pan,distance},null,2));
+     await page.mouse.wheel(0,-distance);
      await until(()=>page.evaluate(()=>!!window.__scrollWire.held),'The next adjacent page warms after the cached page is admitted');
      assert.equal(await page.evaluate(()=>window.__scrollWire.calls.filter(call=>call.cursor==='page:1984'&&!call.newer).length),1,
       'Consuming the warmed page reuses its source response');
      await settleWheel(view);
      assert.equal(await page.locator('[data-history-edge-loading]').count(),0,'Background IO stays quiet while readable content remains');
+     const quiet=await boundaryGeometry();
      await page.mouse.wheel(0,-100000);await settleWheel(view);
      const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
      const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
-     assert.equal(await loading.evaluate(node=>getComputedStyle(node).position),'absolute');
-     assert((await loading.boundingBox()).y>=(await page.locator('[data-band]').boundingBox()).y+(await page.locator('[data-band]').boundingBox()).height,'Loading feedback stays below the complete header');
+     const waiting=await boundaryGeometry();fixedSlot(waiting,quiet);assert(waiting.status);
      const edge=await view.evaluate(node=>parseFloat(getComputedStyle(node.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]')).height));
      assert(edge>=(await page.locator('[data-band]').boundingBox()).height,'The SDK edge continues to cover the complete header while an unloaded page waits');
      assert.equal(await view.evaluate(node=>node.scrollHeight),height,'Loading feedback never adds a transcript row');
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Showing the loading indicator preserves the reading line');
      await page.screenshot({path:join(evidence,name+'-waiting.png')});
      await page.mouse.wheel(0,100);await loading.waitFor({state:'detached'});await settleWheel(view);
+     const away=await boundaryGeometry();fixedSlot(away,waiting);assert(!away.status);
+     // The real pan may measure another virtual row. The reserved slot and
+     // body origin, rather than that newly measured row's total, stay fixed.
+     const awayPoint=await page.evaluate(point,before);
+     assert(Math.abs(awayPoint.top+away.scrollTop-before.top-waiting.scrollTop)<=2,'Only the real pan moves the paragraph while status hides');
      assert(await page.evaluate(()=>!!window.__scrollWire.held),'Leaving the edge hides feedback while its IO remains pending');
      await page.mouse.wheel(0,-100000);await settleWheel(view);await loading.waitFor();
+     const returned=await boundaryGeometry();fixedSlot(returned,waiting);assert(returned.status);
+     assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'Returning to the waiting edge does not move the reading line');
      await page.evaluate(()=>window.__scrollWire.held());
      await loading.waitFor({state:'detached'});await settleWheel(view);
+     const admitted=await boundaryGeometry();fixedSlot(admitted,waiting);assert(!admitted.status);
+     writeFileSync(join(evidence,name+'-continuity-boundary.json'),JSON.stringify({quiet,waiting,away,returned,admitted},null,2));
      assert(Math.abs((await page.evaluate(point,before)).top-before.top)<=2,'The awaited page joins without moving the settled reading line');
      assert.deepEqual(errors,[]);
      results.push(name+' adjacent cache avoids duplicate reads and slow edges report progress without layout movement');
@@ -565,9 +608,17 @@ try{
       const placed=await thumb.boundingBox(),target=box.y+box.height*.25;
       return placed && placed.y<=target+2 && placed.y+placed.height>=target-2;
      },'The destination is within the thumb representing the visible source range');
-     await page.evaluate(()=>{window.__scrollWire.blankSeek=2;});
+     // Hide rows 0–127 for this seek only. A late prefetch from the previous
+     // position may still arrive before either side of the page:64 boundary.
+     await page.evaluate(()=>{window.__scrollWire.blankSeek=[];});
      await bar.press('Home');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 128 —')&&el.scrollTop<2),'Home crosses two invisible pages without another gesture');
+     const hidden=await page.evaluate(()=>{
+      const wire=window.__scrollWire,seen=wire.blankSeek;
+      wire.blankSeek=null;
+      return seen;
+     });
+     assert.deepEqual(hidden,['older','newer'],'Home traverses both hidden ranges once');
      await bar.press('Home');
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 0 —')&&el.scrollTop<2),'Home opens the beginning');
      assert.equal(await bar.getAttribute('aria-valuenow'),'0');
@@ -645,6 +696,14 @@ try{
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=short');
     const scroll=page.locator('[data-chat-scroll]');await page.getByText('The latest answer.',{exact:true}).waitFor();await frame(page);
     const shortGap=await scroll.evaluate(node=>{const last=node.querySelector('[data-history-key]').getBoundingClientRect();const style=getComputedStyle(node);return node.getBoundingClientRect().bottom-parseFloat(style.paddingBottom)-last.bottom;});
+    const shortGeometry=await scroll.evaluate(node=>{
+      const list=node.querySelector('[data-virtual-list]'),boundary=node.querySelector('[data-history-boundary=newer]');
+      return{viewportHeight:node.clientHeight,paddingBottom:getComputedStyle(node).paddingBottom,
+        listBottomMargin:list?getComputedStyle(list).marginBlockEnd:null,
+        boundaryHeight:boundary?.getBoundingClientRect().height??null,
+        boundaryTopMargin:boundary?getComputedStyle(boundary).marginBlockStart:null};
+    });
+    writeFileSync(join(evidence,name+'-short-geometry.json'),JSON.stringify({gap:shortGap,...shortGeometry},null,2));
     assert(shortGap<=32,'SHORT_TAIL_GAP: latest answer is '+shortGap+'px above the visible bottom');
     await page.evaluate(()=>window.__resize('60vh'));await frame(page);
     const resizedGap=await scroll.evaluate(node=>node.getBoundingClientRect().bottom-parseFloat(getComputedStyle(node).paddingBottom)-node.querySelector('[data-history-key]').getBoundingClientRect().bottom);

@@ -1,4 +1,6 @@
-import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
+import {clearHistoryPageCache} from '@/lib/history-page-cache';
+import {readPerformance} from '@/lib/read-performance';
+import {NavigationFeedback} from '@/lib/navigation-feedback';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AppSidebar} from '@/components/AppSidebar';
 import {Button} from '@/components/ui/button';
@@ -83,7 +85,8 @@ import { SessionContentPane } from "@/views/SessionContent";
 import { useContentNavigation } from "@/hooks/use-content-navigation";
 import { MobileContentSheet } from "@/views/MobileSessionContent";
 import { useBrowseTabs } from "@/browse/use-browse-tabs";
-import { gui, msg, menu } from "@/gen/catalog";
+import { gui, msg, menu, speaking } from "@/gen/catalog";
+import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import { lasting } from "@/words";
 import {
   forgetSidePlace,
@@ -326,7 +329,7 @@ export default function App() {
    * fetched is drawn.
    */
   const lock = useLock();
-  useAgentDiscovery(!lock.locked&&windowFocused);
+  useEffect(()=>{if(lock.locked)clearHistoryPageCache()},[lock.locked]);
   // The two seats of the left block (docs/SHELL.md 第十三轮): where a
   // landing's head and its list column go. Made here, above every early
   // return, because they are a hook and the block is drawn below.
@@ -1223,18 +1226,16 @@ export default function App() {
   // are the user's first three landings; 更多 holds the rest, 设置 and
   // this machine, and is lit while any of them is on screen.
   const navOrder = useNavOrder();
-  const seatOf = (key: Landing): NavSeat => {
-    const l = landings().find((x) => x.key === key)!;
-    return {
-      key,
-      name: l.name,
-      glyph: l.glyph,
-      // Only the sessions seat counts anything: the badge rule is that it
-      // must be able to reach zero (docs/UX.md 状态呈现), and machines do
-      // not go away when you have looked at them.
-      badge: key === "sessions" ? blockedOrUnread : undefined,
+  const navigationLanguage=speaking();
+  const navigationSeats=useMemo(()=>{
+    const choices=landings();
+    const seatOf=(key:Landing):NavSeat=>{
+      const l=choices.find(item=>item.key===key)!;
+      // Only sessions counts; zero must reach visible and overflow seats.
+      return {key,name:l.name,glyph:l.glyph,badge:key==='sessions'?blockedOrUnread:undefined};
     };
-  };
+    return {shown:navOrder.slice(0,NAV_SHOWN).map(seatOf),more:navOrder.slice(NAV_SHOWN).map(seatOf)};
+  },[navOrder,blockedOrUnread,navigationLanguage]);
   // **Each seat keeps its place** (the audit fix plan F7.1; N11): the
   // narrow bar's seats each remember the screen they were on and how far
   // down it was, the wide landings how far down their list and board
@@ -1253,9 +1254,13 @@ export default function App() {
   useEffect(() => {
     if (morePage === null && !switchingTabs) seatScreen.current[landing] = screen;
   }, [landing, screen, morePage, switchingTabs]);
-  const goLanding = (key: Landing) => requestNavigation(() => {
+  const [navigationFeedback]=useState(()=>new NavigationFeedback());
+  const goLanding = (key: Landing) => requestNavigation(stillCurrent => {
+    const currentChoice=navigationFeedback.isCurrent(morePage===null?landing:null,key);
+    readPerformance('navigation.approved');
+    navigationFeedback.confirm(morePage===null?landing:null,key);
     // The seat that is showing, pressed again: its root, then its top.
-    if (narrow && morePage === null && key === landing) {
+    if (narrow && currentChoice) {
       setSwitchingTabs(false);
       if (screen === "detail") {
         forgetScroll(`${key}:detail:${openRow}`);
@@ -1266,10 +1271,9 @@ export default function App() {
       }
       return;
     }
-    // **A transition** (V08): the new landing is rendered in slices, so
-    // the chosen piece's slide, started on the press (`lib/travel`), is
-    // drawn while the page is being built instead of after it.
-    startTransition(() => {
+    // The confirmed selection has already reached the lightweight control.
+    // Keep the heavier destination render in its own transition.
+    const show = () => startTransition(() => {
       // A 「…」 page is open over this landing, so choosing a landing
       // closes it — the one press that always answers 「带我回去」.
       setMorePage(null);
@@ -1280,6 +1284,8 @@ export default function App() {
       // Choosing a landing brings a list put away back, at the width it had.
       listPane.expand();
     });
+    if (narrow || key === landing) show();
+    else navigationFeedback.afterSelection(stillCurrent, show);
   });
   const me = devices.find((d) => d.me) ?? null;
   /** The wide face's list put away by pressing the open landing again. */
@@ -1322,22 +1328,28 @@ export default function App() {
     setSwitchingTabs(false);
   });
   const dial = !narrow && morePage === "me";
+  // Avoid lending each owner render to unchanged SDK controls. Events still
+  // read the most recent committed route/guard, including pending selections.
+  const narrowNavigation=useCommittedCallback((key:string)=>goLanding(key as Landing));
+  const wideNavigation=useCommittedCallback((key:string)=>{
+    if(navigationFeedback.isCurrent(morePage===null?landing:null,key))listPane.toggle();
+    else goLanding(key as Landing);
+  });
+  const navigationMore=useCommittedCallback(enterMore),navigationMe=useCommittedCallback(openMyKhor);
   const strip = (
     <LandingStrip
       collapsed={folded}
       portalMenu={!folded&&!dial}
-      seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
-      more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      seats={navigationSeats.shown}
+      more={navigationSeats.more}
+      feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       // Tinted on every page reached through it, 我的 khor too (F3.6; W23),
       // and while the open landing is one of the folded ones.
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
-      onGo={(key) => {
-        if (morePage === null && landing === key) listPane.toggle();
-        else goLanding(key as Landing);
-      }}
-      onMore={enterMore}
-      onMe={openMyKhor}
+      onGo={wideNavigation}
+      onMore={navigationMore}
+      onMe={navigationMe}
     />
   );
   /** The SDK trigger is the leading control in the content toolbar. Normal
@@ -1348,13 +1360,14 @@ export default function App() {
   ) : null;
   const nav = (
     <FloatNav
-      seats={navOrder.slice(0, NAV_SHOWN).map(seatOf)}
-      more={navOrder.slice(NAV_SHOWN).map(seatOf)}
+      seats={navigationSeats.shown}
+      more={navigationSeats.more}
+      feedback={navigationFeedback}
       active={morePage === null ? landing : null}
       moreOn={morePage !== null || navOrder.slice(NAV_SHOWN).includes(landing)}
-      onGo={(key) => goLanding(key as Landing)}
-      onMore={enterMore}
-      onMe={openMyKhor}
+      onGo={narrowNavigation}
+      onMore={navigationMore}
+      onMe={navigationMe}
       className="absolute bottom-[var(--nav-bottom)] left-1/2 z-30 -translate-x-1/2"
     />
   );
@@ -1866,9 +1879,11 @@ export default function App() {
       if(creating.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
       setCreating(null);sessionTabs.open(id);setScreen('detail');
     }}/>:sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
+    watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&(!narrow||screen==='list')}
     previewKey={importPreview&&selected===IMPORT_PREVIEW_TAB?importRowKey(importPreview.home,importPreview.row):null}
     onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
     onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+    onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
     onImported={(choice,id)=>{
       justOpened.current.set(id,Date.now());
       const preview=importPreviewRef.current;
@@ -2515,7 +2530,7 @@ export default function App() {
   const detail = sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
       <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
-        <ObservedSession key={importPreview.id} preview row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
+        <ObservedSession key={importPreview.id} preview previewSource={{home:importPreview.home,agent:importPreview.row.agent,native:importPreview.row.native_id}} row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
       </SessionLinkScope>
     </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (

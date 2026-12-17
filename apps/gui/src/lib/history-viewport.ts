@@ -1,3 +1,4 @@
+import {measureRead} from './read-performance';
 /** One coordinate contract for the turn rail, source scrollbar and reading
  * anchors. Loading space and hidden rows never count as conversation text. */
 export function historyComposerRoom(element: HTMLElement): number {
@@ -21,11 +22,19 @@ export function historyReadingTop(element: HTMLElement): number {
 }
 const clamp = (n: number) => Math.min(1,Math.max(0,n));
 export function historyViewport(pane: HTMLElement, latest: boolean, entries: readonly (string|undefined)[] = []) {
+  const measured=measureRead('history.viewport');
   const view = pane.getBoundingClientRect(), top = historyReadingTop(pane);
   const bottom=Math.max(top,view.bottom-historyComposerRoom(pane));
   const line = top + (bottom-top)*.2;
   let entry: string|undefined, from: number|undefined, to: number|undefined;
-  for (const node of pane.querySelectorAll<HTMLElement>('[data-history-row], [data-virtual-list] > [data-index]')) {
+  // The primary list already owns its bounded mounted rows. Searching the
+  // whole transcript also visits every nested tool list just to reject it.
+  // Read live children rather than cache them: prepend/unmount is immediate.
+  const primary=pane.querySelector?.<HTMLElement>('[data-history-body] > [data-virtual-list]');
+  const nodes=primary?[...primary.children].filter((node):node is HTMLElement=>node instanceof HTMLElement
+    &&(node.hasAttribute('data-history-row')||node.hasAttribute('data-index')))
+    :pane.querySelectorAll<HTMLElement>('[data-history-row], [data-virtual-list] > [data-index]');
+  for (const node of nodes) {
     if(!node.hasAttribute('data-history-row')&&node.closest?.('[data-history-row]'))continue;
     const rect = node.getBoundingClientRect();
     if (rect.height<1 || rect.bottom<=top || rect.top>=bottom || node.hasAttribute('data-history-space')) continue;
@@ -41,5 +50,53 @@ export function historyViewport(pane: HTMLElement, latest: boolean, entries: rea
     const at=(y:number)=>start+(end-start)*clamp((y-rect.top)/rect.height);
     from ??= at(top);to=at(bottom);
   }
-  return {entry,from,to,tail:latest&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<=1};
+  const result={entry,from,to,tail:latest&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<=1};
+  measured();
+  return result;
+}
+
+type Entries = readonly (string | undefined)[];
+type ReadViewport = (latest: boolean, entries: Entries) => ReturnType<typeof historyViewport>;
+type ViewportListener = (read: ReadViewport) => void;
+type PendingView = {frame: number; task?: ReturnType<typeof setTimeout>; listeners: Set<ViewportListener>};
+const pendingViews = new WeakMap<HTMLElement, PendingView>();
+
+/** Share one live layout pass between the turn rail and scrollbar. Nothing
+ * survives the callback, even when the next frame has the same scrollTop. */
+export function historyViewportFrame(pane: HTMLElement, listener: ViewportListener) {
+  const schedule = () => {
+    const pending = pendingViews.get(pane);
+    if (pending) {
+      pending.listeners.add(listener);
+      return;
+    }
+    const listeners = new Set([listener]);
+    const sampleView = () => {
+      pendingViews.delete(pane);
+      let sample: {latest: boolean; entries: Entries; view: ReturnType<typeof historyViewport>} | undefined;
+      const read: ReadViewport = (latest, entries) => {
+        if (!sample || sample.latest !== latest || sample.entries !== entries)
+          sample = {latest, entries, view: historyViewport(pane, latest, entries)};
+        return sample.view;
+      };
+      for (const notify of listeners) notify(read);
+    };
+    // The virtualizer can write row sizes in this frame. Give the browser
+    // a chance to lay them out before these passive indicators read them.
+    // Anchoring and interactive scrolls still use historyViewport directly.
+    const frame = requestAnimationFrame(() => {
+      next.task = setTimeout(sampleView, 0);
+    });
+    const next: PendingView = {frame, listeners};
+    pendingViews.set(pane, next);
+  };
+  const cancel = () => {
+    const pending = pendingViews.get(pane);
+    if (pending?.listeners.delete(listener) && !pending.listeners.size) {
+      if (pending.task === undefined) cancelAnimationFrame(pending.frame);
+      else clearTimeout(pending.task);
+      pendingViews.delete(pane);
+    }
+  };
+  return {schedule, cancel};
 }

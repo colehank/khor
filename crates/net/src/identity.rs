@@ -15,6 +15,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 use khor_catalog::msg;
 
+/// Read an existing identity with the constructor's permission/length checks,
+/// without creating directories, keys or temporary publication files.
+pub fn load(path: &Path) -> Result<Option<iroh::SecretKey>> {
+    match File::open(path) {
+        Ok(file) => read_private(file, path).map(Some),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context(msg::identity_unreadable()),
+    }
+}
+
 /// Loads the identity, or publishes a complete private key without replacing
 /// another process's identity. All concurrent creators load the same winner.
 pub fn load_or_create(path: &Path) -> Result<iroh::SecretKey> {

@@ -10,7 +10,7 @@ async fn endpoint() -> iroh::Endpoint {
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), Proto::Main.alpn().to_vec()])
         .bind()
         .await
         .unwrap()
@@ -59,6 +59,10 @@ async fn incoming_reachability_uses_the_real_packet_age_without_waiting_for_a_ti
         served[0].heard = now - patience - Duration::from_secs(1);
     }
     let peer = a.id().to_string();
+    assert!(
+        !w.main_returned_after(&peer, now - Duration::from_secs(1)),
+        "wrong ALPN"
+    );
     let fresh_without_tick = !w.incoming_for_hop_at(&peer, now).is_empty();
     // This is a pure snapshot-age query at an explicit future instant,
     // not a simulated OS pause or a change to Iroh's running clock.
@@ -74,4 +78,43 @@ async fn incoming_reachability_uses_the_real_packet_age_without_waiting_for_a_ti
         expired_packet_rejected,
         "changed counters do not make an old packet recent"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reverse_sync_requires_newer_incoming_main_from_the_same_peer() {
+    let (a, b) = (endpoint().await, endpoint().await);
+    let before = Instant::now() - Duration::from_secs(1);
+    let (client, incoming) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(a.connect(b.addr(), Proto::Main.alpn()), async {
+            b.accept().await.unwrap().accept().unwrap().await
+        })
+    })
+    .await
+    .unwrap();
+    let (client, incoming) = (client.unwrap(), incoming.unwrap());
+    let w = Wires::default();
+    let peer = a.id().to_string();
+    w.transferring(&client);
+    assert!(!w.main_returned_after(&b.id().to_string(), before));
+    w.serving(&incoming);
+    assert!(w.main_returned_after(&peer, before));
+    assert!(!w.main_returned_after(&b.id().to_string(), before));
+    assert!(!w.main_returned_after(&peer, Instant::now() + Duration::from_secs(1)));
+    // The same old process can send one last packet on the other
+    // direction just before it exits. That is not a new handshake.
+    let cutoff = Instant::now();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut tx = client.open_uni().await.unwrap();
+        tx.write_all(b"last").await.unwrap();
+        tx.finish().unwrap();
+        let mut rx = incoming.accept_uni().await.unwrap();
+        assert_eq!(rx.read_to_end(4).await.unwrap(), b"last");
+    })
+    .await
+    .unwrap();
+    assert!(w.main_returned_after(&peer, before));
+    assert!(!w.main_returned_after(&peer, cutoff));
+    incoming.close(0u32.into(), b"finished");
+    assert!(!w.main_returned_after(&peer, before));
+    tokio::join!(a.close(), b.close());
 }

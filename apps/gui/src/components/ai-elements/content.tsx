@@ -2,21 +2,23 @@ import {messageAttachments,messageAttachmentText} from '@/lib/message-attachment
 import {UserChatMessage} from '@/views/UserChatMessage';
 import {AgentResource} from './resource';
 import {publicToolMedia} from '@/lib/chat-media';
-import {gui} from '@/gen/catalog';
+import {gui,speaking} from '@/gen/catalog';
 import {MessageActions} from '@/components/MessageActions';
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import { Message, MessageContent } from "@/components/ui/ai/message";
 import { Markdown } from "@/components/Markdown";
 import { agentReplies, completedTurnProcess, groupAgentActivity, projectAcp, turnElapsed, type AcpItem } from "@/lib/acp-view";
 import { AgentActivityDisclosure, AgentPlan, AgentReasoning, AgentTool, CompletedTurnActivity } from "./agent";
 
-function AgentMessage({ text, compact, atMs, latestReply }: { text: string; compact: boolean; atMs?: number | null; latestReply?: boolean }) {
+// Virtual row measurements can re-render the owner without changing any
+// message. Catalog labels are global, so include the language explicitly.
+const AgentMessage = memo(function AgentMessage({ text, compact, atMs, latestReply }: { language: string; text: string; compact: boolean; atMs?: number | null; latestReply?: boolean }) {
   if (!text.trim()) return null;
   const body = <Markdown text={text} className="text-read-ink" copyCode={!compact} />;
   return <Message role="article" aria-label="智能体" data-chat-message className={compact ? "text-read py-xxs" : "text-read py-row"}>
     <MessageContent>{compact ? body : <MessageActions text={text} atMs={atMs} latestReply={latestReply}>{body}</MessageActions>}</MessageContent>
   </Message>;
-}
+});
 
 /** Identical content components for ACP-hosted agents and khor's ACP receipts. */
 export function AgentContent({ item, streaming, process = false, active = true, open, onOpenChange, onOpenFile, atMs, latestReply }: {
@@ -43,9 +45,9 @@ export function AgentContent({ item, streaming, process = false, active = true, 
     </details>;
   }
   if(item.who==='resource')return <AgentResource item={item} onOpenFile={onOpenFile}/>;
-  if (item.who === "thought") return <AgentReasoning text={item.text} isStreaming={streaming} />;
+  if (item.who === "thought") return <AgentReasoning text={item.text} isStreaming={streaming} summary={item.semantic==='reasoning_summary'} />;
   if (item.who === "tool") return <AgentTool tool={item} active={active} open={open} onOpenChange={onOpenChange} onOpenFile={onOpenFile} />;
-  return <AgentMessage text={item.text} compact={item.who !== "agent" || streaming || process} atMs={atMs} latestReply={latestReply} />;
+  return <AgentMessage language={speaking()} text={item.text} compact={item.who !== "agent" || streaming || process} atMs={atMs} latestReply={latestReply} />;
 }
 
 export function CompletedTurnProcessItems({ items, renderItem, openTools, groupOpen, onGroupOpenChange,
@@ -149,6 +151,6 @@ export function AgentTranscript({ updates, busy, fallback, onOpenFile, completed
         {renderResults(group.indices.map(index=>items[index]))}
       </div>;
     })}
-    {!items.some(item => item.who === "agent" && item.text.trim()) && fallback && <AgentMessage text={fallback} compact={busy} atMs={completedAt} latestReply={latestReply} />}
+    {!items.some(item => item.who === "agent" && item.text.trim()) && fallback && <AgentMessage language={speaking()} text={fallback} compact={busy} atMs={completedAt} latestReply={latestReply} />}
   </>;
 }

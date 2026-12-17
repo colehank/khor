@@ -9,7 +9,7 @@ import type { HistoryPage } from "@/gen/bindings/HistoryPage";
 import { gui, speaking } from "@/gen/catalog";
 import { historyApi } from "@/lib/history-api";
 import { projectHistory, type HistoryPaintStep } from "@/lib/history-paint";
-import { historyTurns, mergeHistoryTurns, type TurnLocation, type TurnPreview } from "@/lib/history-turns";
+import { historyTurns, mergeHistoryTurns, enrichHistoryTurns, historyTurnIndex, type TurnLocation, type TurnPreview } from "@/lib/history-turns";
 import { EMPTY_HISTORY_WINDOW, historyEntries, historyReferences, receiveHistoryPage, type HistoryWindow } from "@/lib/history-window";
 
 const TICK_HEIGHT = 24;
@@ -79,19 +79,26 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
       setObserved(previous => mergeHistoryTurns(previous, current));
     }
   }, [current, directory]);
-  const indexed = useMemo(() => directory ? mergeHistoryTurns(directory, current, true) : observed,
+  const indexed = useMemo(() => directory ? enrichHistoryTurns(directory, current) : observed,
     [directory, current, observed]);
-  const previews = useMemo(() => new Map(indexed.map(turn => [turn.entry, turn])), [indexed]);
-  const locations = useMemo(() => favoritesOnly ? favorites.map(turn => previews.get(turn.entry) ?? turn) : indexed,
-    [favoritesOnly, favorites, indexed, previews]);
+  const previewPositions = useMemo(() => historyTurnIndex(indexed), [indexed]);
+  const previewFor = useCallback((entry: string) => {
+    const at = previewPositions.get(entry);
+    return at === undefined ? undefined : indexed[at];
+  }, [indexed, previewPositions]);
+  const locations = useMemo(() => favoritesOnly ? favorites.map(turn => previewFor(turn.entry) ?? turn) : indexed,
+    [favoritesOnly, favorites, indexed, previewFor]);
   const saved = useMemo(() => new Set(favorites.map(turn => turn.entry)), [favorites]);
   const activeTurn = useHistoryReadingTurn(scroller, readingRows, indexed, window.latest);
   const highlightedTurn = open ?? pointerTurn;
+  const positions = useMemo(() => historyTurnIndex(locations), [locations]);
+  const keyIndex = useMemo(() => ({items: locations, get: (key: unknown) => typeof key === 'string' ? positions.get(key) : undefined}), [locations, positions]);
   const rows = useVirtualRows(locations, turn => turn.entry, TICK_HEIGHT,
-    { retainedKey: highlightedTurn ?? activeTurn ?? undefined, scrollSelector: "[data-turn-index-scroll]" });
-  const activeIndex = locations.findIndex(turn => turn.entry === activeTurn);
-  const highlightedIndex = locations.findIndex(turn => turn.entry === highlightedTurn);
-  const previewTurn = open === null || previews.has(open) ? undefined : locations.find(turn => turn.entry === open);
+    { retainedKey: highlightedTurn ?? activeTurn ?? undefined, keyIndex, scrollSelector: "[data-turn-index-scroll]" });
+  const activeIndex = activeTurn === null ? -1 : positions.get(activeTurn) ?? -1;
+  const highlightedIndex = highlightedTurn === null ? -1 : positions.get(highlightedTurn) ?? -1;
+  const previewIndex = open === null ? undefined : positions.get(open);
+  const previewTurn = open === null || previewFor(open) !== undefined || previewIndex === undefined ? undefined : locations[previewIndex];
   useEffect(() => {
     setRemote(null);
     setPreviewFailed(false);
@@ -189,7 +196,7 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
       style={{ maxHeight: `${RAIL_HEIGHT_PERCENT}%` }}
       onScroll={event => markEdges(event.currentTarget)} onWheel={event => event.stopPropagation()}>
       <VirtualRows items={locations} rows={rows} onKeyDown={step}>{(turn, index) => {
-        const preview = previews.get(turn.entry) ?? (remote?.entry === turn.entry ? remote : undefined);
+        const preview = previewFor(turn.entry) ?? (remote?.entry === turn.entry ? remote : undefined);
         const trigger = (event: KeyboardEvent<HTMLButtonElement>) => {
           if ((event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey)) && previewSave.current && open === turn.entry) {
             event.preventDefault();

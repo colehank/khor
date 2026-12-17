@@ -12,9 +12,8 @@
  *
  * Two roads, and which one an account is on is not a detail:
  *
- *   - a **subscription** is read off this machine's own transcripts
- *     (`Usage::models`, `khor_node::usage`) — what the agents on this
- *     box wrote down;
+ *   - a subscription uses the owning machine's transcript report. Older
+ *     reports contain vendor totals per day without the model breakdown.
  *   - an **API account** is read from the provider
  *     (`AccountReading::model_tokens`) — what they billed.
  *
@@ -53,12 +52,9 @@
  *   - **still asking** — nothing at all. The first pass over a machine's
  *     transcripts is 18.5 s cold (`khor_node::usage::Meters::tally`),
  *     so this is a state a person really sits in, not a theoretical one.
- *   - **cannot tell** — a sentence in the chart's seat. Three different
- *     ones, and they are not the same fact: this provider publishes no
- *     token report at all (the ordinary answer — the wallets publish a
- *     balance and nothing else); the answering khor predates the
- *     per-model cut (`Usage::models` empty beside a non-empty `days`);
- *     or nothing was spent in this window.
+ *   - **cannot tell** — a sentence in the chart's seat. These
+ *     cases include a provider with no token report, an empty window,
+ *     or an unavailable source. A days-only report still has a trend.
  *   - **have it** — the two zones.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -359,8 +355,10 @@ export function UsageHalf({
   cacheKnown,
   source,
   board,
+  dailyOnly = false,
 }: {
   rows: UsageRow[] | null;
+  dailyOnly?: boolean;
   why: string | null;
   today: string | null;
   /** Whether `cached_input` and `cache_write` are figures the source
@@ -449,7 +447,7 @@ export function UsageHalf({
           2026-09-08, the machine card's then; that card's boxes went,
           so these did — 「一个产品」 either way. */}
       <>
-        <Trend days={days} agg={agg} rows={rows} bands={bands} view={view} win={win} onView={setView} onWin={setWin} />
+        <Trend days={days} agg={agg} rows={rows} bands={bands} dailyOnly={dailyOnly} view={dailyOnly ? "day" : view} win={win} onView={setView} onWin={setWin} />
         {/* ⚠️ **The stats zone goes when the window is empty; the trend
             zone stays.** Not because one is above the other:
             **the window picker is the way out of this state and the
@@ -470,7 +468,7 @@ export function UsageHalf({
             that had a worse shape than a missing sentence: the picker
             went with it, `win` kept its value, and **the only way back
             was to leave the account and come in again.** */}
-        {agg.length > 0 && (
+        {!dailyOnly && agg.length > 0 && (
         <Stats
           agg={agg}
           days={days}
@@ -514,6 +512,7 @@ const HAIR = 1.1;
  * day」 has no position on a chart whose height belongs to the peak.
  */
 function Trend({
+  dailyOnly,
   days,
   agg,
   rows,
@@ -523,6 +522,7 @@ function Trend({
   onView,
   onWin,
 }: {
+  dailyOnly: boolean;
   days: string[];
   agg: Agg[];
   rows: UsageRow[];
@@ -576,7 +576,7 @@ function Trend({
       <SectionHead title={gui.usage_title} mark={{ "data-usage-title": "" }}>
         <PlotSettings
           rows={[
-            {
+            ...(dailyOnly ? [] : [{
               key: "view",
               word: gui.usage_view_day,
               chosen: view,
@@ -584,7 +584,7 @@ function Trend({
                 { key: "day", word: gui.usage_view_day },
                 { key: "model", word: gui.usage_view_model },
               ],
-            },
+            }]),
             {
               key: "window",
               word: gui.usage_window,
@@ -619,11 +619,7 @@ function Trend({
           (`PLOT.padT`, 2026-09-28) and the bars kept their room. */}
       <div ref={canvas} className="relative h-52 w-full">
       {/* **The window has nothing in it, and that is a sentence, not an
-          empty chart.** The three faces this half already had are 「still
-          asking」, 「this provider publishes no token report」 and 「that
-          khor cannot cut by model」 — and each of them is about a
-          different subject (nobody yet, the provider, the answering
-          machine). **This fourth one's subject is the window**, and
+          empty chart.** This concerns the selected window, and
           until 2026-09-09 it had no words at all: the half returned
           nothing, which is exactly what 「still asking」 looks like.
           A reading that has arrived and says 「nothing here」 must not
@@ -673,7 +669,7 @@ function Trend({
             return (
               <g key={d} data-usage-day={d} data-usage-day-total={totals[i]}>
                 <title>
-                  {`${d} · ${count(totals[i])}\n` +
+                  {dailyOnly ? `${d} · ${count(totals[i])}` : `${d} · ${count(totals[i])}\n` +
                     stack
                       .filter((b) => at(d, b.model) > 0)
                       .map((b) => `  ${b.word} ${count(at(d, b.model))}`)
@@ -840,7 +836,17 @@ function Trend({
           ⚠️ **Tombstone: the sentence 「柱高是当天的输入加输出,柱里的
           分段是各个模型」 was here and is gone** (2026-09-08, the user
           did not want it). Its key went with it — see `zh.toml`. */}
-      <ul data-usage-key className="flex flex-wrap gap-x-3 gap-y-0.5 text-callout text-muted-foreground">
+      {dailyOnly ? <>
+        <p data-usage-daily-only className="text-callout text-muted-foreground">{gui.usage_no_models}</p>
+        {agg[0] && <dl className="grid grid-cols-2 gap-in text-callout">
+          {[AXES.input, AXES.output, AXES.read, AXES.write].map(axis => (
+            <div key={axis.word()} className="flex flex-wrap justify-between gap-in">
+              <dt className="text-muted-foreground">{axis.word()}</dt>
+              <dd className="tabular-nums">{axis.tick(axis.of(agg[0]))}</dd>
+            </div>
+          ))}
+        </dl>}
+      </> : <ul data-usage-key className="flex flex-wrap gap-x-3 gap-y-0.5 text-callout text-muted-foreground">
         {/* **A square swatch, with no corner of its own.** It carried
             an arbitrary 2px corner until 2026-09-08, and the type gate
             was red on it for as long (it reads that class as a radius
@@ -857,7 +863,7 @@ function Trend({
             {r.word}
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   );
 }
@@ -1458,18 +1464,20 @@ function berth(
 export function fromUsage(
   usage: Usage | null,
   vendor: string,
-): { rows: UsageRow[] | null; why: string | null; today: string | null; cacheKnown: boolean } {
+): { rows: UsageRow[] | null; why: string | null; today: string | null; cacheKnown: boolean; dailyOnly?: boolean } {
   // Not answered yet. **`null`, never `[]`** — the difference between
   // them is the difference between drawing nothing and drawing a claim.
   if (usage === null) return { rows: null, why: null, today: null, cacheKnown: true };
-  const mine = usage.models.filter((m) => m.category === vendor);
-  const why =
-    usage.models.length === 0 && usage.days.length > 0
-      ? gui.usage_no_models
-      : mine.length === 0
-        ? cli.usage_none
-        : null;
+  // Check coverage on the selected vendor. Another vendor's model rows
+  // say nothing about this one. Its daily totals already include all models.
+  const models = usage.models.filter(m => m.category === vendor);
+  const mine = models.length
+    ? models
+    : usage.days.filter(d => d.category === vendor).map(d => ({ ...d, model: null }));
+  const dailyOnly = models.length === 0 && mine.length > 0;
+  const why = mine.length === 0 ? cli.usage_none : null;
   return {
+    dailyOnly,
     rows: why
       ? null
       : mine.map((m) => ({

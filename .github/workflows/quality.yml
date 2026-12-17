@@ -413,7 +413,7 @@ jobs:
       - name: Verify indexed ACP history and legacy peer compatibility
         run: |
           cargo test --locked -p khor-node --lib session_content::message
-          cargo test --locked -p khor-node --lib paired_acp_message_history
+          cargo test --locked -p khor-node --lib -- session_content::wire_tests:: content_slots_do_not_block_control_or_metadata --test-threads=1
           cargo test --locked -p khor-node --lib transcript_page::messages
           cargo test --locked -p khor-gui-core --test message_history
       - name: Verify tmux control encoding, history and real terminal attachment
@@ -661,13 +661,14 @@ jobs:
             echo 'channel=' >> "$GITHUB_OUTPUT"
           fi
       - name: Build the real attachment transport for full interaction checks
+        id: interaction-transport
         if: ${{ inputs.interaction_scope != 'settings' && inputs.interaction_scope != 'dsh' && inputs.suite != 'updates' }}
         working-directory: .
         run: cargo build --locked -p khor-cli --bin khor -p khor-gui-core --bin bridge
       - name: Run the selected interaction groups and retain all failures
         run: |
           failed=0
-          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui windows-browse-ui session-import-environment)
+          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui new-session-render-ui import-controls-render-ui navigation-render-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui windows-browse-ui session-import-environment subscription-usage navigation-pending-ui glass-material-ui)
           if [ "$KHOR_QUALITY_SUITE" = updates ]; then
             gates=(updates-ui)
           elif [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
@@ -704,6 +705,11 @@ jobs:
           CHAT_POLL_WEBKIT: '1'
           CHAT_CANCEL_WEBKIT: '1'
           CHAT_RECOVERY_WEBKIT: '1'
+          GLASS_MATERIAL_OUT: ${{ runner.temp }}/quality-glass-material
+          IMPORT_RENDER_OUT: ${{ runner.temp }}/quality-import-controls-render
+          NEW_SESSION_RENDER_OUT: ${{ runner.temp }}/quality-new-session-render
+          NAV_PENDING_OUT: ${{ runner.temp }}/quality-navigation-pending
+          NAV_RENDER_OUT: ${{ runner.temp }}/quality-navigation-render
           ENDED_TERMINAL_OUT: ${{ runner.temp }}/quality-ended-terminal
           CHAT_RECOVERY_CHECK_DIR: ${{ runner.temp }}/quality-chat-recovery
           COMPOSE_OUT: ${{ runner.temp }}/quality-compose
@@ -718,13 +724,29 @@ jobs:
           TERMINAL_LINK_UI_DIR: ${{ runner.temp }}/quality-terminal-links
           KEY_ROW_CHECK_DIR: ${{ runner.temp }}/quality-key-row
           NOTIFICATION_UI_DIR: ${{ runner.temp }}/quality-notifications
+      - name: Compare tool activity and message semantics across two paired devices
+        if: ${{ !cancelled() && steps.interaction-transport.outcome == 'success' }}
+        timeout-minutes: 4
+        working-directory: .
+        run: |
+          set -euo pipefail
+          probe="$PWD/apps/gui/scripts/probes/history-wire"
+          run="$RUNNER_TEMP/history-wire"
+          python3 -B "$probe/probe.py" --root "$run" --native-codex \
+            --cli "$PWD/target/debug/khor" --bridge "$PWD/target/debug/bridge" --python "$(command -v python3)"
+          node "$probe/project.mjs" "$run/projection-input.json" \
+            "$PWD/apps/gui/src/lib/acp-view.ts" "$run/projection-report.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gui-interaction-evidence
           path: |
+            ${{ runner.temp }}/history-wire/report.json
+            ${{ runner.temp }}/history-wire/projection-report.json
             /tmp/khor-attachment-ui-check/ui
             ${{ runner.temp }}/khor-conversations-ui-evidence
+            ${{ runner.temp }}/quality-new-session-render
+            ${{ runner.temp }}/quality-import-controls-render
             ${{ runner.temp }}/khor-list-scroll-evidence
             ${{ runner.temp }}/quality-file-handoff
             ${{ runner.temp }}/quality-recent-places-ui
@@ -735,6 +757,9 @@ jobs:
             ${{ runner.temp }}/quality-chat-poll
             ${{ runner.temp }}/quality-chat-cancel
             ${{ runner.temp }}/quality-ended-terminal
+            ${{ runner.temp }}/quality-glass-material
+            ${{ runner.temp }}/quality-navigation-pending
+            ${{ runner.temp }}/quality-navigation-render
             ${{ runner.temp }}/quality-chat-recovery
             ${{ runner.temp }}/quality-pages
             ${{ runner.temp }}/quality-native-events

@@ -95,6 +95,8 @@ pub mod proto;
 pub mod quota;
 pub mod reach;
 pub mod reactor;
+pub mod read_service;
+pub mod read_trace;
 pub mod recognition;
 pub(crate) mod remote_cancel;
 pub mod road;
@@ -431,6 +433,7 @@ static USER_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub struct Node {
     root: PathBuf,
+    pub(crate) initialized_store_object: (u64, u64),
     storage_io: storage_io::StorageIo,
     receipts: std::sync::Arc<road::Receipts>,
     device_reader: std::sync::Arc<khor_sync::store::SnapshotReader<DeviceDoc>>,
@@ -1187,8 +1190,10 @@ impl Node {
     /// asked, no session started, the row says so) is about the node,
     /// not about the build.
     pub fn open_hosting(root: PathBuf, name: &str, hosts: bool) -> Result<Node, String> {
-        let permit = doc_transfer_state::RootPermit::acquire(&root).map_err(String::from)?;
-        Self::open_admitted(root, name, hosts, permit)
+        read_trace::measure("node_open", || {
+            let permit = doc_transfer_state::RootPermit::acquire(&root).map_err(String::from)?;
+            Self::open_admitted(root, name, hosts, permit)
+        })
     }
 
     fn open_admitted(
@@ -1205,9 +1210,12 @@ impl Node {
         // not a reason to move a process that is standing somewhere
         // real (`cwd`'s head).
         cwd::pin_if_adrift();
-        claim_store(&root)?;
-        let key = khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
-            .map_err(|e| e.to_string())?;
+        read_trace::measure("open_store", || claim_store(&root))?;
+        let initialized_store_object = read_service::store_object(&root)?;
+        let key = read_trace::measure("open_identity", || {
+            khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
+                .map_err(|e| e.to_string())
+        })?;
         let public = key.public();
         let device = DeviceId(*public.as_bytes());
         let device_str = public.to_string();
@@ -1234,9 +1242,9 @@ impl Node {
         // skipped, so every reader of `live` keeps working and simply
         // finds nothing here.
         let discovery = if hosts {
-            if let Err(error) =
+            if let Err(error) = read_trace::measure("open_legacy_hooks", || {
                 recognition::retire_status_hooks(&root, &adaptor::vendor_home(&root))
-            {
+            }) {
                 eprintln!("retiring legacy Khor status hooks: {error}");
             }
             adaptor::Discovery::for_root(&root)
@@ -1258,10 +1266,13 @@ impl Node {
         // The ledger is this khor home's, not the vendor home's: it is
         // khor's own record of what it counted, and it outlives the
         // transcripts it was counted from (`usage::ledger`).
+        let mut usage_trace = read_trace::Span::new("open_usage");
         let usage = usage::meters_for(
             &adaptor::vendor_home(&root),
             &root.join(".khor").join(usage::ledger::FILE),
         );
+        usage_trace.outcome("ok");
+        drop(usage_trace);
         // Read before `root` moves into the struct, not after — the
         // list is settled once, when the node opens, and every caller
         // that wants a changed list gets it by opening another node.
@@ -1271,6 +1282,7 @@ impl Node {
         let carry = khor_net::carry::Links::new(key.public());
         let mut node = Node {
             root,
+            initialized_store_object,
             storage_io: storage_io::StorageIo::default(),
             receipts: Default::default(),
             device_reader: Default::default(),
@@ -1321,11 +1333,14 @@ impl Node {
         };
         {
             let mut recovered = permit.attach().map_err(String::from)?;
-            node.recover_pairing_before_bootstrap(&mut recovered)?;
-            node.register_self()?;
+            read_trace::measure("open_pairing_recovery", || {
+                node.recover_pairing_before_bootstrap(&mut recovered)
+            })?;
+            read_trace::measure("open_register_self", || node.register_self())?;
             // After the row exists: the first machine's root certifies the
             // machine the table now holds (docs/CONNECT.md 身份).
-            node.root_born = node.bootstrap_trust(&recovered)?;
+            node.root_born =
+                read_trace::measure("open_bootstrap_trust", || node.bootstrap_trust(&recovered))?;
         }
         Ok(node)
     }
@@ -2293,7 +2308,7 @@ impl Node {
         cwd: Option<std::path::PathBuf>,
     ) -> Result<khor_acp::Listing, String> {
         let spec = self.agent_or_refuse(name)?;
-        let launch = Self::agent_launch(&spec)?;
+        let launch = session_import::history_command(self.root(), &spec)?;
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2365,6 +2380,12 @@ impl Node {
     /// row that is an admission of ignorance would collect rows that
     /// are not.
     pub fn register_agent(&self, name: &str, argv: &[String]) -> Result<(), String> {
+        let mut spec = AgentSpec::from_argv(argv).ok_or(msg::agent_needs_a_command())?;
+        spec.origin = Some(khor_sync::agents::Origin::Custom);
+        self.register_spec(name, spec)
+    }
+
+    fn register_spec(&self, name: &str, spec: AgentSpec) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
             return Err(msg::agent_name_blank().into());
@@ -2372,7 +2393,6 @@ impl Node {
         if Self::RESERVED_AGENT_NAMES.contains(&name) {
             return Err(msg::agent_name_reserved(name));
         }
-        let spec = AgentSpec::from_argv(argv).ok_or(msg::agent_needs_a_command())?;
         let loaded = self.agents_loaded()?;
         loaded.doc.set(name, &spec)?;
         let mut store = loaded.store;
@@ -2399,33 +2419,15 @@ impl Node {
         if !self.hosts {
             return Err(msg::agent_ask_needs_a_computer().to_owned());
         }
-        // **The refusal is recorded, not discarded.** An agent that
-        // cannot list is something khor now knows about it; throwing it
-        // away leaves the store saying "nobody has asked", which sends
-        // the next person to start the agent again for the same
-        // nothing.
-        let answer = match self.agent_sessions(name, None)? {
-            khor_acp::Listing::Cannot => AgentAnswer::Cannot {
-                home: Some(self.device().0),
-            },
-            khor_acp::Listing::Sessions(rows) => AgentAnswer::Sessions {
-                home: Some(self.device().0),
-                rows: rows
-                    .into_iter()
-                    .map(|r| AgentSeen {
-                        id: r.id,
-                        cwd: r.cwd.display().to_string(),
-                        title: r.title,
-                        updated_at: r.updated_at,
-                    })
-                    .collect(),
-            },
-        };
-        let loaded = self.agents_loaded()?;
-        loaded.doc.set_seen(name, &answer)?;
-        let mut store = loaded.store;
-        store.flush(&loaded.doc)?;
-        Ok(answer)
+        // Keep the compatibility "seen" list and the authoritative local
+        // snapshot on the same discovery path, including no-install reads.
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(self.refresh_import_here(name))?;
+        self.agent_seen(name)?
+            .ok_or_else(|| "The agent configuration changed during discovery".to_owned())
     }
 
     /// What khor remembers this agent said, without asking it again.
@@ -2676,47 +2678,45 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        let mut launch: serde_json::Value = serde_json::from_str(&Self::launch_on(
-            &agent_fleet::local_launch_spec(spec),
-            Self::user_path(),
-        )?)
-        .map_err(|e| e.to_string())?;
-        // The shipped adapter translates the agent installed on this home.
-        // Paths are resolved locally, never stored in the replicated Spec.
-        for (registry, native, variable) in [
-            ("codex-acp", "codex", "CODEX_PATH"),
-            ("claude-acp", "claude", "CLAUDE_CODE_EXECUTABLE"),
-        ] {
-            let builtin = agent_registry::builtin(registry).and_then(|entry| entry.spec());
-            if builtin.as_ref() != Some(spec) {
-                continue;
-            }
-            if std::env::var_os("npm_config_cache")
-                .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
-                .is_none()
-            {
-                launch["env"]["npm_config_cache"] =
-                    serde_json::json!(Self::root_from_env().join(".khor/agent-npm"));
-            }
-            let installed = if std::env::var_os(variable).is_some() {
-                true
-            } else if let Some(program) = agent_fleet::adapter_program(native) {
-                launch["env"][variable] = serde_json::json!(program);
-                true
+        Self::agent_launch_on(spec, Self::user_path(), &Self::root_from_env())
+    }
+
+    fn agent_launch_on(
+        spec: &AgentSpec,
+        path: &str,
+        root: &std::path::Path,
+    ) -> Result<String, String> {
+        if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
+            && let Some((provider, shim)) = agent_registry::shim(id)
+        {
+            // Do not look up an executable named "khor" on PATH. These
+            // shims and their protocol implementations ship in our own CLI.
+            let key = if provider == "codex" {
+                "KHOR_CODEX"
             } else {
-                false
+                "KHOR_CLAUDE"
             };
-            let args = launch["args"]
-                .as_array_mut()
-                .ok_or("Invalid adapter launch arguments")?;
-            args.insert(0, serde_json::json!("--prefer-offline"));
-            // An installed CLI supplies the platform binary; keep npm from
-            // downloading another set of optional native CLI distributions.
-            if installed {
-                args.insert(0, serde_json::json!("--omit=optional"));
+            let mut env = serde_json::json!({"PATH":path});
+            if std::env::var_os(key).is_none()
+                && let Some(program) = agent_fleet::adapter_program(provider)
+            {
+                env[key] = serde_json::json!(program);
             }
+            return Ok(serde_json::json!({
+                "command":installed_exe()?, "args":[shim], "env":env
+            })
+            .to_string());
         }
-        serde_json::to_string(&launch).map_err(|e| e.to_string())
+        let launch = Self::launch_on(&agent_fleet::local_launch_spec(spec), path)?;
+        if matches!(&spec.origin, Some(khor_sync::agents::Origin::Builtin { id }) if id == "dsh") {
+            // Like the Codex and Claude shims, the native DSH ACP process
+            // must use the same profile that supplied the local transcript.
+            let mut scoped: serde_json::Value =
+                serde_json::from_str(&launch).map_err(|e| e.to_string())?;
+            scoped["env"]["DSH_HOME"] = serde_json::json!(adaptor::dsh_home(root));
+            return Ok(scoped.to_string());
+        }
+        Ok(launch)
     }
 
     /// [`Self::agent_launch`], against a stated `PATH`. Split out so
@@ -2756,8 +2756,14 @@ impl Node {
     /// spawn anything at all, and the browser skin is the second
     /// caller of this table (`khor_gui_core::api`'s head).
     pub fn register_known_agent(&self, name: &str, id: &str) -> Result<(), String> {
-        let argv = self.known_argv(id)?;
-        self.register_agent(name, &argv)
+        let spec = if let Some(entry) = agent_registry::builtin(id) {
+            entry.spec()
+        } else {
+            agent_registry::Known::find(id)
+                .ok_or_else(|| msg::agents_unknown_id(id))?
+                .spec()
+        };
+        self.register_spec(name, spec.ok_or_else(|| msg::agents_id_not_startable(id))?)
     }
 
     /// One conversation this agent was recorded as having, by the id it
@@ -2998,8 +3004,13 @@ impl Node {
         let seen = self.seen_loaded()?;
         let now = crate::live::now_ms().max(0) as u64;
         let mut views: Vec<SessionView> = Vec::new();
-        for k in self.kinds() {
-            for row in k.rows(self)? {
+        for (k, stage) in self.kinds().into_iter().zip([
+            "rows_transfer",
+            "rows_live",
+            "rows_wide",
+            "rows_observation",
+        ]) {
+            for row in read_trace::measure(stage, || k.rows(self))? {
                 views.push(SessionView {
                     pinned: pins.doc.pinned(&row.id.0),
                     stale: false,
@@ -3090,12 +3101,15 @@ impl Node {
     /// Machine names come from the device table here, once, rather than
     /// being looked up per row.
     pub fn sessions_arranged(&self, mode: list::Arrange) -> Result<Vec<list::Arranged>, String> {
-        let by_id = self
-            .devices()?
-            .into_iter()
-            .map(|d| (d.id, d.name))
-            .collect();
-        self.sessions_arranged_with(mode, &by_id)
+        let result = read_trace::measure("cli_list_sessions", || {
+            let by_id = self
+                .devices()?
+                .into_iter()
+                .map(|d| (d.id, d.name))
+                .collect();
+            self.sessions_arranged_with(mode, &by_id)
+        });
+        result
     }
 
     /// The same list, for a caller that already holds the id→name table.
@@ -3119,8 +3133,9 @@ impl Node {
         mode: list::Arrange,
         by_id: &std::collections::BTreeMap<String, String>,
     ) -> Result<Vec<list::Arranged>, String> {
-        let views = self.sessions()?;
-        let (drafts, children) = self.session_attention()?;
+        let views = read_trace::measure("sessions", || self.sessions())?;
+        let (drafts, children) =
+            read_trace::measure("session_attention", || self.session_attention())?;
         Ok(list::arrange_with_attention(
             views,
             mode,
@@ -3140,6 +3155,14 @@ impl Node {
             return Ok(false);
         }
         if id.0.starts_with("observe/") {
+            // An upgrade keeps the old roster entry and SID. Retire its
+            // published host through LiveKind, never as a read-only cache.
+            if self.live.published_observation(id)?.is_some() {
+                loaded.doc.take_off(&id.0)?;
+                let mut store = loaded.store;
+                store.flush(&loaded.doc)?;
+                return Ok(false);
+            }
             self.live.remove_readonly_observation(id)?;
             loaded.doc.take_off(&id.0)?;
             let mut store = loaded.store;
@@ -3448,6 +3471,19 @@ impl Node {
     /// read-only observations; explicit terminal resources retain their seat.
     /// Answers the Khor row identity, never the observed agent's control identity.
     pub fn import(&self, id: &str) -> Result<SessionId, String> {
+        self.import_resource(id, false)
+    }
+
+    /// Compatibility endpoint for the old terminal picker. Agent sessions
+    /// are always admitted through SessionImportAction::Apply.
+    pub fn import_terminal(&self, id: &str) -> Result<SessionId, String> {
+        self.import_resource(id, true)
+    }
+
+    fn import_resource(&self, id: &str, terminal_only: bool) -> Result<SessionId, String> {
+        if terminal_only && (id.starts_with(ACP_CANDIDATE) || id.starts_with(DSH_CANDIDATE)) {
+            return Err("Use the session import catalog for agent conversations".into());
+        }
         if id.starts_with(ACP_CANDIDATE) {
             return self.import_listed_observation(id);
         }
@@ -3465,6 +3501,12 @@ impl Node {
         let Some(known) = known else {
             return Err(msg::not_a_candidate(id));
         };
+        if terminal_only
+            && (known.session.observation.is_some()
+                || !self.imports_terminal_resource(&known.session))
+        {
+            return Err("Use the session import catalog for agent conversations".into());
+        }
         if known.session.observation.is_some() {
             return self.import_observed_row(&known.session);
         }
@@ -3480,37 +3522,6 @@ impl Node {
         let mut store = loaded.store;
         store.flush(&loaded.doc)?;
         Ok(SessionId(id.to_owned()))
-    }
-
-    /// Opens a conversation a registered agent already has, by the id it
-    /// gave (`session/load`). This explicit resume action is independent of
-    /// importing a read-only observation. `session` is the provider's opaque
-    /// native ID qualified by `agent`; it is never resolved as a Khor row ID.
-    ///
-    /// **The id must be one khor recorded**: an id that was never listed
-    /// has no address to open at, so it is refused by name rather than
-    /// opened at some default — a fresh conversation called the old one
-    /// is the failure being avoided. It brings its own directory and
-    /// name, decided by it.
-    pub fn resume_agent_session(&self, agent: &str, session: &str) -> Result<SessionId, String> {
-        self.refuse_unless_hosting()?;
-        let spec = self.agent_or_refuse(agent)?;
-        let seen = self
-            .agent_seen_row(agent, session)?
-            .ok_or_else(|| msg::resume_unknown_session(session, agent))?;
-        let title = seen.title.clone().unwrap_or_else(|| {
-            std::path::Path::new(&seen.cwd)
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| agent.to_owned())
-        });
-        self.reopen_gui_as(
-            std::path::Path::new(&seen.cwd),
-            &title,
-            &[Node::agent_launch(&spec)?],
-            agent,
-            session,
-        )
     }
 
     /// Puts a session khor just started on the list (`khor_sync::roster`,
@@ -5296,8 +5307,7 @@ impl Node {
             }
         };
         // A deliberate registration wins even if its executable is missing.
-        // Otherwise a pinned vendor executable belongs to the native shim:
-        // finding npx must not switch the program or its login context.
+        // A pinned vendor executable always belongs to the native shim.
         if let Some(spec) = self.agents_loaded()?.doc.get(alias) {
             return Ok(Picked::Registered(native.into(), spec));
         }
@@ -6808,6 +6818,7 @@ impl Picked {
         let mine = |shim: &str, vendor: &str| -> Result<(String, String), String> {
             let exe = installed_exe()?;
             let spec = AgentSpec {
+                origin: None,
                 command: exe.display().to_string(),
                 args: vec![shim.to_owned()],
             };

@@ -26,14 +26,15 @@ export function running(status: string): boolean {
 
 // Reasoning pattern: upstream uses a text label and disclosure, no
 // decorative icon. Explicit user state wins over the streaming default.
-export function AgentReasoning({ text, isStreaming }: { text: string; isStreaming: boolean }) {
+export function AgentReasoning({ text, isStreaming, summary=false }: { text: string; isStreaming: boolean; summary?:boolean }) {
   const [open, setOpen] = useState<boolean>();
+  if(!text.trim())return null;
   return (
-    <Trace data-chat-reasoning>
+    <Trace data-chat-reasoning data-reasoning-kind={summary?"summary":"activity"}>
       <TraceCollapsible open={open ?? isStreaming} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger data-reasoning-toggle>
           <TraceLine className="text-callout" status={isStreaming ? "running" : undefined}>
-            <TraceTitle>{isStreaming ? gui.chat_reasoning_active : gui.chat_reasoning}</TraceTitle>
+            <TraceTitle>{summary?gui.chat_reasoning_summary:isStreaming ? gui.chat_reasoning_active : gui.chat_reasoning}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent><div className="text-read"><Markdown text={text} className="text-muted-foreground" /></div></TraceCollapsibleContent>
@@ -118,7 +119,7 @@ function ToolPreviewLine({ tool, active }: { tool: AgentToolData; active: boolea
   </>;
 }
 
-export function AgentActivityDisclosure({ kind, count, open, onOpenChange, children, latest, active, archived }: {
+export function AgentActivityDisclosure({ kind, count, open, onOpenChange, children, latest, active, archived, partial=false }: {
   kind: "tools" | "permissions";
   count?: number;
   open: boolean;
@@ -127,6 +128,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
   latest?: AgentToolData;
   active: boolean;
   archived?: boolean;
+  partial?: boolean;
 }) {
   const tools = kind === "tools";
   const value=count??0;
@@ -148,7 +150,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
   const joining = active && recent.previousCount === 1 && value > 1;
   const Icon = tools ? IconHistory : IconShield;
   const previewLine = "flex min-w-0 items-center gap-in text-body transition-colors data-[tool-status=failed]:text-destructive motion-reduce:transition-none";
-  return <Trace>
+  return <Trace data-chat-activity-kind={kind} data-chat-activity-partial={partial?"true":"false"}>
     <TraceCollapsible open={open} onOpenChange={onOpenChange}>
       <TraceCollapsibleTrigger data-chat-older-tools={tools ? "" : undefined}
         data-chat-archived-tools={archived ? "" : undefined} data-chat-permissions-toggle={tools ? undefined : ""}>
@@ -157,7 +159,7 @@ export function AgentActivityDisclosure({ kind, count, open, onOpenChange, child
             <span className="min-w-0 overflow-hidden">
               <span className={preview ? "me-in flex w-max items-center gap-2 border-e border-border pe-in" : "flex w-max items-center gap-2"}>
                 <TraceIcon><Icon /></TraceIcon>
-                <TraceTitle>{tools ? gui.history_tool_calls : gui.history_permission_activity}</TraceTitle>
+                <TraceTitle>{tools ? partial?gui.history_tools_loaded:gui.history_tool_calls : gui.history_permission_activity}</TraceTitle>
                 {count!==undefined&&<TraceDescription data-chat-activity-count={tools ? undefined : ""} className="rounded-full bg-fill px-in">
                   {tools ? <ToolCallCount count={count} previous={recent.previousCount} /> : count}
                 </TraceDescription>}

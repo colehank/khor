@@ -777,6 +777,7 @@ impl Node {
             std::fs::remove_file(&key_path).map_err(|e| msg::cant_write(key_path.display(), e))?;
             let _ = std::fs::remove_file(self.khor_file(UNSHOWN));
         }
+        crate::read_service::invalidate(self.root());
         let every: Vec<String> = doc.rosters().into_iter().map(|(k, _)| k).collect();
         doc.drop_rosters(&every)?;
         self.set_anchor(&theirs.root_key())?;
@@ -1153,6 +1154,7 @@ impl Node {
         if self.holds_root() {
             return Ok(());
         }
+        crate::read_service::invalidate(self.root());
         let every: Vec<String> = doc.rosters().into_iter().map(|(k, _)| k).collect();
         doc.drop_rosters(&every)?;
         let _ = std::fs::remove_file(self.khor_file(ROOT_PUB));
@@ -1306,11 +1308,12 @@ impl PairTrust {
         &self,
         context: &crate::doc_transfer_state::Context,
         state: &mut crate::doc_transfer_state::State,
+        guard: &crate::doc_transfer_state::RootMutationGuard,
     ) -> Result<(), crate::doc_transfer_state::Error> {
         let now = crate::now_ms();
         let retired = state.expired_pair_ids(now);
         if !retired.is_empty() {
-            let _guard = crate::doc_transfer_state::pairing::root_fence(&context.root)?;
+            guard.require_held(&context.root)?;
             state.recover_pairing(self, context)?;
             let mut loaded = self.devices_loaded()?;
             let keys: Vec<_> = retired

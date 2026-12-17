@@ -1,6 +1,7 @@
 import {ResourceContent} from '@/components/ai-elements/resource';
 import type {AcpResource} from '@/lib/acp-view';
-import type {Ref} from 'react';
+import {memo,type Ref} from 'react';
+import {speaking} from '@/gen/catalog';
 import {Bubble,BubbleContent} from '@/components/ui/ai/bubble';
 import {MessageActions} from '@/components/MessageActions';
 import {Markdown} from '@/components/Markdown';
@@ -8,9 +9,13 @@ import {splitAttachments} from '@/lib/paths';
 import {FileCard,SentAttachments} from './chat-files';
 
 /** A user's words and landed files are one message, in live and replay views. */
-export function UserChatMessage({text,machine,shown,atMs,contentRef,flash=false,onOpenFile,resources=[]}:{
+type UserMessageProps = {
  text:string;resources?:readonly AcpResource[];machine:string;shown:string;onOpenFile:(path:string)=>void;atMs?:number|null;contentRef?:Ref<HTMLDivElement>;flash?:boolean;
-}){
+};
+export function UserChatMessage(props:UserMessageProps){
+ return <UserMessageBody {...props} language={speaking()}/>;
+}
+const UserMessageBody=memo(function UserMessageBody({text,machine,shown,atMs,contentRef,flash=false,onOpenFile,resources=[]}:UserMessageProps & {language:string}){
  const {words,paths}=splitAttachments(text);
  const count=paths.length+resources.length,attached=count>0;
  // Provider image-slot labels carry no prose when the image is the whole message.
@@ -32,4 +37,4 @@ export function UserChatMessage({text,machine,shown,atMs,contentRef,flash=false,
    </Bubble>
   </div></MessageActions>
  </div>;
-}
+});

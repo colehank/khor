@@ -4,13 +4,31 @@ use super::{AgentSpec, Node, native_history_agent, stored};
 use khor_acp::{SessionCatalog, session_catalog::CatalogProbe};
 use serde_json::{Value, json};
 
+pub(crate) const LOGIN: &str = "Sign in to the agent on the execution machine and refresh";
+const VERSION: &str = "The agent requires a different ACP protocol version";
+const REFUSED: &str = "The agent refused or disconnected during the history request";
+
+/// A launcher can echo its command line or environment in stderr or an ACP
+/// error. Persist and send only the typed category across the machine boundary.
+pub(crate) fn public_refusal(error: khor_acp::Refusal) -> String {
+    match error {
+        khor_acp::Refusal::Login(_) => LOGIN,
+        khor_acp::Refusal::Version(_) => VERSION,
+        khor_acp::Refusal::Wont(_) => REFUSED,
+    }
+    .to_owned()
+}
+
 fn registry_runner(spec: &AgentSpec) -> bool {
-    spec.command == "npx"
+    !matches!(spec.origin, Some(khor_sync::agents::Origin::Builtin { .. }))
+        && spec.command == "npx"
         && spec.args.first().is_some_and(|arg| arg == "-y")
         && (native_history_agent(spec).is_some()
-            || crate::agent_registry::KNOWN
-                .iter()
-                .any(|known| known.spec().as_ref() == Some(spec)))
+            || crate::agent_registry::KNOWN.iter().any(|known| {
+                known
+                    .spec()
+                    .is_some_and(|known| known.command == spec.command && known.args == spec.args)
+            }))
 }
 
 fn read_only_command(spec: &AgentSpec, launch: String) -> Result<String, String> {
@@ -33,8 +51,10 @@ fn read_only_command(spec: &AgentSpec, launch: String) -> Result<String, String>
     serde_json::to_string(&command).map_err(|e| e.to_string())
 }
 
-pub(crate) fn history_command(spec: &AgentSpec) -> Result<String, String> {
-    read_only_command(spec, Node::agent_launch(spec)?)
+pub(crate) fn history_command(root: &std::path::Path, spec: &AgentSpec) -> Result<String, String> {
+    let command = Node::agent_launch_on(spec, Node::user_path(), root)
+        .map_err(|_| "The agent launcher is unavailable on the execution machine")?;
+    read_only_command(spec, command)
 }
 
 async fn local_catalog(node: &Node, native: &'static str) -> Result<SessionCatalog, String> {
@@ -58,10 +78,10 @@ impl Discovery {
     }
 
     pub async fn list(node: &Node, spec: &AgentSpec) -> Result<Self, String> {
-        let command = history_command(spec);
+        let command = history_command(node.root(), spec);
         let native = native_history_agent(spec);
         if let Some(provider) = native
-            && (command.is_err() || crate::agent_fleet::program(provider).is_none())
+            && (command.is_err() || super::exclusive::program(provider).is_none())
         {
             return Self::local(node, provider).await;
         }
@@ -82,7 +102,7 @@ impl Discovery {
         spec: &AgentSpec,
         probe: Result<CatalogProbe, khor_acp::Refusal>,
     ) -> Result<Self, String> {
-        match probe.map_err(|error| error.said().to_owned())? {
+        match probe.map_err(public_refusal)? {
             CatalogProbe::Unavailable(error) => {
                 // A native CLI can be installed yet fail before a handshake,
                 // just as a cold npx cache can have no adapter executable.
@@ -95,14 +115,44 @@ impl Discovery {
                         return Ok(local);
                     }
                 }
-                Err(error.said().to_owned())
+                Err(public_refusal(error))
             }
             CatalogProbe::Available {
-                catalog,
+                mut catalog,
                 agent_name,
                 agent_version,
             } => {
+                if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
+                    && let Some((provider, _)) = crate::agent_registry::shim(id)
+                {
+                    if agent_name.as_deref() != Some(format!("khor-{provider}").as_str())
+                        || agent_version.as_deref() != Some(crate::agent_registry::ADAPTER_VERSION)
+                    {
+                        return Err("The installed Khor adapter does not match this release".into());
+                    }
+                    // The in-process version contract qualifies execution;
+                    // the provider's native store supplies discovery only.
+                    let native = local_catalog(node, provider).await?;
+                    catalog.sessions = native.sessions;
+                    catalog.conflicts = native.conflicts;
+                    catalog.capabilities.list = true;
+                    return Ok(Self {
+                        catalog,
+                        verified_adapter: true,
+                    });
+                }
+                // ACP is authoritative about membership. DSH 0.2.1-rc.5
+                // lists no titles; join only unique rows from this profile.
+                if native_history_agent(spec) == Some("dsh")
+                    && !catalog.sessions.is_empty()
+                    && let Ok(local) = local_catalog(node, "dsh").await
+                {
+                    stored::fill_titles(&mut catalog, local);
+                }
                 let verified_adapter = match (agent_name, agent_version) {
+                    (Some(name), Some(version)) if native_history_agent(spec) == Some("dsh") => {
+                        name == "deepseek-harness-acp" && version == "0.0.1"
+                    }
                     (Some(name), Some(version)) if registry_runner(spec) => spec
                         .args
                         .get(1)
@@ -123,8 +173,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_import_refusals_do_not_publish_private_command_arguments() {
+        use khor_acp::Refusal;
+        for (error, reason) in [
+            (Refusal::Login("private authenticator output".into()), LOGIN),
+            (Refusal::Version("private launcher output".into()), VERSION),
+            (Refusal::Wont("--key private".into()), REFUSED),
+        ] {
+            assert_eq!(public_refusal(error), reason);
+        }
+    }
+
+    #[test]
     fn catalog_and_preview_cannot_install_a_registry_package() {
-        let spec = crate::agent_registry::builtin("codex-acp")
+        let spec = crate::agent_registry::Known::find("codex-acp")
             .unwrap()
             .spec()
             .unwrap();

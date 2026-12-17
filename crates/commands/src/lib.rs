@@ -158,7 +158,9 @@ pub fn run_cli(start_web: fn(&std::path::Path), write: fn(bool, &str)) -> i32 {
     // to say why.
     khor_node::config::apply_lang(&command_root());
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(e) = dispatch(&args) {
+    let result = khor_node::read_trace::measure("cli_command", || dispatch(&args));
+    khor_node::read_trace::export("cli", true);
+    if let Err(e) = result {
         eprintln!("{e}");
         return 1;
     }
@@ -4147,10 +4149,139 @@ fn find(rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `khor import` — what could be brought onto the session list, one per
-/// line with a number; `khor import <number|id>...` brings those. The
-/// numbers are this listing's, so they are asked again right before use
-/// — a number from a listing a minute old is not a promise.
+/// The same bounded read-only content route as the GUI. Print only the
+/// public text chunks. Neither a transport locator nor tool arguments, raw
+/// diagnostics, reasoning, images or private origins belong in this output.
+async fn preview_import(
+    n: &Node,
+    home: &str,
+    row: &khor_node::session_import::ImportRow,
+    root: &std::path::Path,
+    json: bool,
+) -> Result<(), String> {
+    use khor_node::session_content::{
+        ContentEvent, ContentLocator,
+        remote::{Action, ClientRead, Reply, Resolution},
+    };
+    use khor_node::session_import::{SessionImportAction, SessionImportReply};
+    let action = SessionImportAction::Preview {
+        agent: row.agent.clone(),
+        native_id: row.native_id.clone(),
+    };
+    let SessionImportReply::Previewed {
+        id,
+        home: source,
+        locator,
+    } = n.session_import_on(home, action).await?
+    else {
+        return Err("Unexpected preview response".into());
+    };
+    let locator = ContentLocator::decode(&locator, &SessionId(id))?;
+    if source != home || locator.home().hex() != home {
+        return Err("Preview belongs to another machine".into());
+    }
+    let binding = match n.content_read(Action::Resolve { locator }).await? {
+        Reply::Resolved(Resolution::Available { binding, .. }) => binding,
+        Reply::Resolved(Resolution::Unavailable(reason)) => {
+            return Err(format!("Preview unavailable: {reason:?}"));
+        }
+        _ => return Err("Unexpected content response".into()),
+    };
+    let token = n.content_begin(&binding).await?;
+    let result = match ClientRead::claim(root, binding.clone(), &token) {
+        Ok(request) => n.content_page(&request, None, false).await,
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        let _ = n.content_cancel(&binding, &token).await;
+    }
+    let page = result?;
+    let mut messages = Vec::new();
+    for event in page.events {
+        let update = match event.payload {
+            ContentEvent::Native(utterance) => {
+                let Some(update) = khor_node::replayed_update(utterance) else {
+                    continue;
+                };
+                serde_json::json!(update)
+            }
+            ContentEvent::Update { update, .. } => update["update"].clone(),
+            _ => continue,
+        };
+        let role = match update["sessionUpdate"].as_str() {
+            Some("user_message_chunk") => "user",
+            Some("agent_message_chunk") => "agent",
+            _ => continue,
+        };
+        let Some(text) = update
+            .pointer("/content/text")
+            .and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        if !json {
+            println!("{role}\t{}", text.escape_debug());
+        }
+        messages.push(serde_json::json!({"role":role,"text":text}));
+    }
+    let partial = page.older.is_some() || !page.references.is_empty();
+    let data = serde_json::json!({"kind":"preview","messages":messages,"partial":partial});
+    if json {
+        println!("{}", json_output(&data)?);
+    } else {
+        record_data(data);
+    }
+    Ok(())
+}
+
+/// Selection uses a fresh source catalog. A temporary preview has no action
+/// token, execution claim or roster mutation.
+/// ACP identifiers are opaque. A provider can use "1" as the original ID
+/// even when that session is no longer the first row in the filtered list.
+enum ImportTarget<'a> {
+    Number(usize),
+    Native(&'a str),
+    Positional(&'a str),
+}
+impl ImportTarget<'_> {
+    fn index<'a>(self, ids: impl Iterator<Item = &'a str>) -> Result<usize, &'static str> {
+        let text = match self {
+            Self::Number(number) => return number.checked_sub(1).ok_or("Row numbers start at one"),
+            Self::Native(text) | Self::Positional(text) => text,
+        };
+        let mut matches = ids.enumerate().filter(|(_, id)| *id == text);
+        let found = matches.next().map(|(index, _)| index);
+        if matches.next().is_some() {
+            return Err("This native ID occurs in multiple agents. Select an agent or use --row");
+        }
+        if matches!(self, Self::Positional(_))
+            && let Ok(number) = text.parse::<usize>()
+        {
+            let index = number.checked_sub(1);
+            if found.is_some() && found != index {
+                return Err("Numeric ID conflicts with row numbering. Use --native-id or --row");
+            }
+            return index.ok_or("Row numbers start at one");
+        }
+        found.ok_or("The requested session is not in this source catalog")
+    }
+}
+
+#[test]
+fn session_import_numeric_ids_never_silently_choose_another_row() {
+    let ids = ["other", "1", "0", "-a", "duplicate", "duplicate"];
+    let select = |target: ImportTarget<'_>| target.index(ids.into_iter());
+    assert!(select(ImportTarget::Positional("1")).is_err());
+    assert_eq!(select(ImportTarget::Number(1)), Ok(0));
+    assert_eq!(select(ImportTarget::Native("1")), Ok(1));
+    assert_eq!(select(ImportTarget::Native("0")), Ok(2));
+    assert_eq!(select(ImportTarget::Native("-a")), Ok(3));
+    assert!(select(ImportTarget::Native("duplicate")).is_err());
+    assert!(select(ImportTarget::Number(0)).is_err());
+    assert_eq!(select(ImportTarget::Positional("3")), Ok(2));
+    assert_eq!(select(ImportTarget::Positional("other")), Ok(0));
+}
+
 fn import(rest: &[String]) -> Result<(), String> {
     use khor_node::session_import::{ImportIntent, SessionImportAction, SessionImportReply};
     let n = node()?;
@@ -4159,18 +4290,41 @@ fn import(rest: &[String]) -> Result<(), String> {
     let mut agent = None;
     let mut which = None;
     let mut fork = false;
+    let mut preview = false;
+    let mut json = false;
     let mut token = None;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
-        match arg.as_str(){
-            "--machine"=>machine=args.next().ok_or("--machine requires a source")?.clone(),
-            "--refresh"=>refresh=Some(args.next().ok_or("--refresh requires an agent")?.clone()),
-            "--agent"=>agent=Some(args.next().ok_or("--agent requires a name")?.clone()),
-            "--token"=>token=Some(args.next().ok_or("--token requires a value")?.clone()),
-            "--fork"=>fork=true,
-            value if !value.starts_with('-')&&which.is_none()=>which=Some(value.to_owned()),
-            _=>return Err("Use khor import [--machine SOURCE] [--refresh AGENT] [--agent AGENT] [--fork] [NUMBER|NATIVE_ID] [--token TOKEN]".into()),
+        match arg.as_str() {
+            "--machine" => machine = args.next().ok_or("--machine requires a source")?.clone(),
+            "--refresh" => {
+                refresh = Some(args.next().ok_or("--refresh requires an agent")?.clone())
+            }
+            "--agent" => agent = Some(args.next().ok_or("--agent requires a name")?.clone()),
+            "--token" => token = Some(args.next().ok_or("--token requires a value")?.clone()),
+            "--fork" => fork = true,
+            "--preview" => preview = true,
+            "--json" => json = true,
+            "--native-id" if which.is_none() => {
+                which = Some(ImportTarget::Native(
+                    args.next().ok_or("--native-id requires an identifier")?,
+                ))
+            }
+            "--row" if which.is_none() => {
+                which = Some(ImportTarget::Number(
+                    args.next()
+                        .and_then(|n| n.parse().ok())
+                        .ok_or("--row requires a row number")?,
+                ))
+            }
+            value if !value.starts_with('-') && which.is_none() => {
+                which = Some(ImportTarget::Positional(value))
+            }
+            _ => return Err(format!("Use khor {}", execution::grammar("import"))),
         }
+    }
+    if preview && (fork || token.is_some() || which.is_none()) {
+        return Err("Use --preview with a row or native ID and without --fork or --token".into());
     }
     let home = if machine.is_empty() {
         n.device_str().to_owned()
@@ -4191,72 +4345,130 @@ fn import(rest: &[String]) -> Result<(), String> {
         .filter(|row| agent.as_ref().is_none_or(|agent| &row.agent == agent))
         .collect();
     let Some(which) = which else {
+        if json {
+            let mut selected = value.clone();
+            selected
+                .rows
+                .retain(|row| agent.as_ref().is_none_or(|name| &row.agent == name));
+            selected
+                .agents
+                .retain(|source| agent.as_ref().is_none_or(|name| &source.agent == name));
+            println!("{}", json_output(&selected)?);
+            return Ok(());
+        }
         record_data(serde_json::to_value(&value).map_err(|error| error.to_string())?);
         for source in &value.agents {
-            println!("{}\t{}", source.agent, source.status);
+            if agent.as_ref().is_some_and(|name| &source.agent != name) {
+                continue;
+            }
+            println!(
+                "{}\t{}\t{}\t{}",
+                source.agent,
+                source.status,
+                source.source.as_deref().unwrap_or("unknown"),
+                source.version.as_deref().unwrap_or("-")
+            );
+            if source.source.as_deref() == Some("legacy")
+                && matches!(source.agent.as_str(), "codex-acp" | "claude-acp" | "dsh")
+            {
+                println!(
+                    "To replace this registration with the built-in version, run khor agents add {0} @{0} on the source machine.",
+                    source.agent
+                );
+            }
         }
         if rows.is_empty() {
             println!("{}", khor_catalog::gui::import_empty());
         }
         for (index, row) in rows.iter().enumerate() {
             let action = match row.intent {
-                Some(ImportIntent::Import) => "import",
+                Some(ImportIntent::Import) if row.takeover == Some(true) => "import",
+                Some(ImportIntent::Import) => "update_source",
                 Some(ImportIntent::Fork) => "fork",
                 None => row.reason.as_deref().unwrap_or("unavailable"),
             };
             println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 index + 1,
-                row.agent,
-                row.title,
-                row.cwd,
+                row.agent.replace(char::is_control, " "),
+                row.title.replace(char::is_control, " "),
+                row.cwd.replace(char::is_control, " "),
                 action,
-                row.native_id
+                row.native_id.replace(char::is_control, " "),
+                if row.preview == Some(true) {
+                    "preview"
+                } else {
+                    "-"
+                },
+                if row.legacy_readonly == Some(true) {
+                    "legacy_readonly"
+                } else {
+                    "-"
+                }
             );
         }
         return Ok(());
     };
-    let row = if let Ok(index) = which.parse::<usize>() {
-        rows.get(index.saturating_sub(1))
-            .filter(|_| index > 0)
-            .copied()
-    } else {
-        let mut matches = rows.iter().filter(|row| row.native_id == which);
-        let found = matches.next().copied();
-        if matches.next().is_some() {
-            return Err(
-                "This native ID occurs in multiple agents; select an agent or row number".into(),
-            );
+    let index = which.index(rows.iter().map(|row| row.native_id.as_str()))?;
+    let row = rows
+        .get(index)
+        .copied()
+        .ok_or("The requested session is not in this source catalog")?;
+    if preview {
+        if row.preview == Some(false) {
+            return Err("This agent offers no safe history reader".into());
         }
-        found
+        return rt()?.block_on(preview_import(&n, &home, row, &command_root(), json));
     }
-    .ok_or("The requested session is not in this source catalog")?;
     let intent = if fork {
         ImportIntent::Fork
     } else {
         ImportIntent::Import
     };
-    if row.intent != Some(intent) {
+    let reconcile =
+        !fork && token.is_some() && row.existing_id.is_some() && row.legacy_readonly == Some(false);
+    if !reconcile && (row.intent != Some(intent) || !fork && row.takeover != Some(true)) {
         return Err(format!(
             "Requested import action is unavailable: {}",
             row.reason
                 .as_deref()
-                .unwrap_or("use --fork to create an independent branch")
+                .map(|reason| match reason {
+                    "auth_required" =>
+                        "auth_required. Sign in to the agent on the execution machine and refresh",
+                    other => other,
+                })
+                .unwrap_or(if row.intent == Some(ImportIntent::Fork) {
+                    "use --fork to create an independent branch"
+                } else {
+                    "the source did not confirm a writable import"
+                })
         ));
     }
     let token = token.unwrap_or(khor_node::link::fresh_hex()?);
-    let result = rt()?.block_on(n.session_import_on(
-        &home,
-        SessionImportAction::Apply {
-            agent: row.agent.clone(),
-            native_id: row.native_id.clone(),
-            intent,
-            token,
-        },
-    ))?;
+    let result = rt()?
+        .block_on(n.session_import_on(
+            &home,
+            SessionImportAction::Apply {
+                agent: row.agent.clone(),
+                native_id: row.native_id.clone(),
+                intent,
+                token,
+            },
+        ))
+        .map_err(|reason| match reason.as_str() {
+            "Session import refused: auth_required"
+            | "Session import is unavailable: auth_required" => {
+                format!("{reason}. Sign in to the agent on the execution machine and refresh")
+            }
+            _ => reason,
+        })?;
     record_data(serde_json::to_value(&result).map_err(|error| error.to_string())?);
-    if let SessionImportReply::Imported { id, .. } = result {
-        println!("{id}");
+    if let SessionImportReply::Imported { id, .. } = &result {
+        if json {
+            println!("{}", json_output(&result)?);
+        } else {
+            println!("{id}");
+        }
         Ok(())
     } else {
         Err("Unexpected import action response".into())
@@ -4774,6 +4986,9 @@ fn open(rest: &[String]) -> Result<(), String> {
     // sentence, rather than falling back to the shell — a typo that
     // opens a shell session is a session on the wrong thing.
     let vendor = match &agent {
+        // Both launch resolution and authorization happen on the execution
+        // home. Existing sessions are resolved by their recorded identity.
+        Some(name) if on.is_some() || resume.is_some() => Some(name.clone()),
         Some(name) => {
             // The refusal lives on `Node`, not here: the wizard has to
             // refuse the same way, and a judgment written in two faces
@@ -4848,20 +5063,7 @@ fn open(rest: &[String]) -> Result<(), String> {
         }
         // No terminal exists to attach to; the id is the deliverable.
         let id = match (&vendor, &resume) {
-            (Some(v), Some(sid)) => {
-                // **Where that conversation lives, not where this
-                // process stands.** `session/load` names a cwd and the
-                // real adaptor refuses a mismatch (`khor_acp::Handle`),
-                // so the address has to come from the row the agent
-                // itself handed over. Until 2026-08-31 this passed no
-                // cwd at all and resumed at whatever directory the
-                // command was typed in — which worked in the one run
-                // that happened to be typed in the right place.
-                let seen = n
-                    .agent_seen_row(v, sid)?
-                    .ok_or_else(|| khor_catalog::msg::resume_unknown_session(sid, v))?;
-                n.reopen_gui_as(std::path::Path::new(&seen.cwd), &title, &cmd, v, sid)?
-            }
+            (Some(v), Some(sid)) => n.resume_agent_session(v, sid)?,
             // The name is the user's own answer to "whose session is
             // this" — being told is not the guess `Session::category`
             // forbids (`gui_host`'s vendor door).
@@ -5645,7 +5847,7 @@ fn agents(rest: &[String]) -> Result<(), String> {
                 println!("{}", cli::agents_none());
             }
             for (name, spec) in listed {
-                println!("{name}\t{}", spec.typed());
+                println!("{name}\t{}", spec.display_launch());
             }
             for endpoint in native {
                 println!(
@@ -5868,11 +6070,8 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // who typed the separator should not be told they are
             // wrong for it.
             let (name, argv) = tail.split_first().ok_or_else(|| usage_text().to_string())?;
-            let argv: Vec<String> = argv
-                .iter()
-                .filter(|a| a.as_str() != "--")
-                .cloned()
-                .collect();
+            let explicit_command = argv.first().is_some_and(|word| word == "--");
+            let argv = if explicit_command { &argv[1..] } else { argv };
             // **`@id` expands out of the snapshot.** The sigil is what
             // keeps this from being a guess: without it, a single-word
             // argv that happens to match a registry id would be
@@ -5885,13 +6084,12 @@ fn agents(rest: &[String]) -> Result<(), String> {
             // **The expansion itself lives on `Node`** (2026-08-31):
             // the wizard expands `@id` too now, and this repo's own
             // judgment is that a rule written on two faces grows two.
-            let argv = match argv.split_first() {
-                Some((first, rest)) if rest.is_empty() && first.starts_with('@') => {
-                    n.known_argv(&first[1..])?
+            match argv {
+                [first] if !explicit_command && first.starts_with('@') => {
+                    n.register_known_agent(name, &first[1..])?
                 }
-                _ => argv,
-            };
-            n.register_agent(name, &argv)?;
+                _ => n.register_agent(name, argv)?,
+            }
             println!("{}", cli::agents_added(name));
             // **Asked once, here, because this is a moment the person
             // is already waiting on this agent.** A failure to answer

@@ -158,6 +158,12 @@ function watchBand(head: HTMLElement | null, parent: HTMLElement, locate: () => 
     frame = 0;
     const before = b.scroller?.hasAttribute('data-scroll-before') ?? false;
     const on = before || !!b.scroller && b.scroller.scrollTop > EDGE;
+    // Glisse owns its edge. With no legacy fades to position, measuring
+    // the port and header here would force layout after virtual row changes.
+    if (!targets.length) {
+      head?.toggleAttribute('data-scrolled', on);
+      return;
+    }
     if (stylesDirty) {
       stylesDirty = false;
       portPadding = b.scroller ? parseFloat(getComputedStyle(b.scroller).paddingTop) || 0 : 0;

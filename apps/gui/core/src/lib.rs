@@ -32,6 +32,7 @@ pub mod qr;
 pub mod recents;
 pub mod rejoin;
 pub mod resource_preview;
+mod session_reading;
 pub mod subscriptions;
 pub mod tabs;
 pub mod term;
@@ -1077,11 +1078,22 @@ pub fn restyle(
 /// the default — a typo'd preference would otherwise look like the
 /// setting silently not working.
 pub fn list_sessions(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
+    let result =
+        khor_node::read_trace::measure("gui_list_sessions", || list_session_rows(root, by));
+    khor_node::read_trace::export("gui", false);
+    result
+}
+
+fn list_session_rows(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
     let mode = Arrange::from_key(by).ok_or_else(|| {
         let all: Vec<&str> = Arrange::ALL.iter().map(|a| a.key()).collect();
         khor_catalog::msg::not_a_way_to_arrange(by, all.join(khor_catalog::cli::name_separator()))
     })?;
-    let n = open(root)?;
+    let n = khor_node::read_service::open(root)?;
+    session_reading::shared(&n, by, || project_session_rows(&n, mode))
+}
+
+fn project_session_rows(n: &Node, mode: Arrange) -> Result<Vec<SessionRow>, String> {
     // ⚠️ **One reading of the device table, three things derived from
     // it.** Until 2026-09-11 this line was three separate reads —
     // `faces_by_id` called `Node::devices`, the name table below called
@@ -1093,7 +1105,7 @@ pub fn list_sessions(root: &Path, by: &str) -> Result<Vec<SessionRow>, String> {
     // A face and a name are both pure functions of a row in this table,
     // so they are derived here rather than per session row: one machine
     // owns many rows.
-    let devices = n.devices()?;
+    let devices = khor_node::read_trace::measure("list_devices_table", || n.devices())?;
     let faces: HashMap<String, Avatar> = devices
         .iter()
         .filter_map(|d| n.face_of(d).map(|f| (d.id.clone(), f)))
@@ -1450,13 +1462,16 @@ pub fn day_strips(
 /// the background sampler's last round. The later table/store/cache reads in
 /// `rows_of_devices` still run on the existing blocking worker.
 pub async fn list_devices(root: &Path) -> Result<Vec<DeviceRow>, String> {
-    let n = open_async(root).await?;
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|error| error.to_string())??;
     // A resident that did not answer in time keeps its last reading
     // (`Node::links`); only with no reading at all is the road left
     // unsaid on every row — never a word for "the question failed".
     let links = n.links().await.unwrap_or_default();
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || rows_of_devices(&root, &n, links))
+    tokio::task::spawn_blocking(move || n.finish(rows_of_devices(&root, &n, links)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1600,6 +1615,40 @@ fn own_roads(links: &[(String, khor_node::Link)]) -> Vec<khor_node::Road> {
 /// with it.
 pub fn usage(root: &Path) -> Result<Usage, String> {
     open(root)?.usage_everywhere()
+}
+
+/// Keep the original unscoped wire shape for older clients. An explicit
+/// home may never fall back to the aggregate, even before the first sync.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum UsageAnswer {
+    Network(Usage),
+    Machine {
+        home: String,
+        usage: Option<Usage>,
+        age_ms: Option<u64>,
+    },
+}
+
+pub fn usage_answer(root: &Path, home: Option<String>) -> Result<UsageAnswer, String> {
+    let Some(home) = home else {
+        return usage(root).map(UsageAnswer::Network);
+    };
+    if home.len() != 64 || !home.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(khor_catalog::msg::not_a_machine_id(&home));
+    }
+    // A remote report is already on disk. Do not compete with the
+    // synchronizer for constructor admission just to read its cache.
+    let node = khor_node::read_service::open(root)?;
+    if !node.devices()?.iter().any(|d| d.id == home) {
+        return Err(khor_catalog::msg::no_such_machine(&home, String::new()));
+    }
+    let (usage, age_ms) = node.usage_of(&home).unzip();
+    node.finish(Ok(UsageAnswer::Machine {
+        home,
+        usage,
+        age_ms,
+    }))
 }
 
 /// What this machine's Claude subscription has left.
@@ -2268,7 +2317,7 @@ pub fn agents(root: &Path) -> Result<Vec<AgentRow>, String> {
         .map(|(name, spec)| AgentRow {
             registered: registered.contains(&name),
             name,
-            command: spec.typed(),
+            command: spec.display_launch(),
         })
         .collect())
 }
@@ -3415,7 +3464,8 @@ pub async fn agent_recognition(
 /// Local durable editor snapshots ride the network decision documents.
 pub use khor_node::DraftRevision;
 pub fn session_drafts(root: &Path) -> Result<Vec<DraftRevision>, String> {
-    open(root)?.session_drafts()
+    let reader = khor_node::read_service::open(root)?;
+    reader.finish(reader.session_drafts())
 }
 pub fn edit_session_draft(
     root: &Path,

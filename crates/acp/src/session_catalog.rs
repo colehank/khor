@@ -14,6 +14,12 @@ pub struct CatalogCapabilities {
     pub archive: bool,
     #[serde(default)]
     pub read: bool,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub close: bool,
 }
 impl CatalogCapabilities {
     pub fn from_initialize(hello: &Value) -> Result<Self, Refusal> {
@@ -23,6 +29,17 @@ impl CatalogCapabilities {
         let caps = &hello["agentCapabilities"];
         let session = &caps["sessionCapabilities"];
         Ok(Self {
+            initialized: true,
+            version: hello["agentInfo"]["version"]
+                .as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 64
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))
+                })
+                .map(str::to_owned),
+            close: session["close"].is_object(),
             list: session["list"].is_object(),
             load: caps["loadSession"].as_bool() == Some(true),
             resume: session["resume"].is_object(),
@@ -49,6 +66,9 @@ pub struct CatalogSession {
 pub struct SessionCatalog {
     pub capabilities: CatalogCapabilities,
     pub sessions: Vec<CatalogSession>,
+    /// Ambiguous IDs remain explainable but must never reach lookup or replay.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub conflicts: std::collections::BTreeSet<String>,
 }
 
 pub(crate) async fn raw_request(
@@ -156,13 +176,14 @@ async fn list_sessions(
     let mut catalog = SessionCatalog {
         capabilities,
         sessions: Vec::new(),
+        conflicts: Default::default(),
     };
     if !catalog.capabilities.list {
         return Ok(catalog);
     }
     let mut cursor = None;
     let mut cursors = std::collections::HashSet::new();
-    let mut ids = std::collections::HashSet::new();
+    let mut ids = std::collections::HashMap::new();
     let mut archived = std::collections::HashSet::new();
     let mut bytes = 0;
     for _ in 0..64 {
@@ -199,22 +220,32 @@ async fn list_sessions(
             }
             if row.archived == Some(true) {
                 archived.insert(row.id.clone());
-                catalog.sessions.retain(|previous| previous.id != row.id);
+                catalog.conflicts.remove(&row.id);
                 continue;
             }
             if archived.contains(&row.id) {
                 continue;
             }
-            if ids.insert(row.id.clone()) {
+            if let Some(first) = ids.get(&row.id) {
+                // Repeated page boundaries are common. A different workspace
+                // cannot be reconciled by title or translated on this client.
+                if first != &row.cwd {
+                    catalog.conflicts.insert(row.id);
+                }
+            } else {
+                ids.insert(row.id.clone(), row.cwd.clone());
                 catalog.sessions.push(row);
             }
-            if catalog.sessions.len() > 4096 {
+            if ids.len() > 4096 {
                 return Err(Refusal::Wont(
                     "Too many sessions in one import catalog".into(),
                 ));
             }
         }
         let Some(next) = answer.get("nextCursor").filter(|value| !value.is_null()) else {
+            catalog
+                .sessions
+                .retain(|row| !archived.contains(&row.id) && !catalog.conflicts.contains(&row.id));
             return Ok(catalog);
         };
         let next = next

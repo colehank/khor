@@ -362,6 +362,7 @@ mod tests {
     }
     fn catalog(cwd: &Path) -> khor_acp::SessionCatalog {
         khor_acp::SessionCatalog {
+            conflicts: Default::default(),
             capabilities: khor_acp::CatalogCapabilities {
                 list: true,
                 load: true,
@@ -400,6 +401,10 @@ mod tests {
     fn snapshot(root: &Path, previous: Option<&Snapshot>) -> Snapshot {
         let catalog = catalog(root);
         Snapshot {
+            workspaces: Default::default(),
+            profile: None,
+            exclusive_cli: None,
+            installation: Default::default(),
             spec: spec("codex-acp"),
             at_ms: crate::live::now_ms(),
             external_owners: collect(root, "codex", &catalog, previous),

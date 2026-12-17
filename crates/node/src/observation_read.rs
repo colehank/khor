@@ -52,6 +52,7 @@ fn save_receipt(path: &Path, receipt: &Receipt) -> Result<(), String> {
 }
 
 impl Node {
+    #[cfg(test)]
     pub(crate) async fn observe_acp_session(
         &self,
         agent: &str,
@@ -100,7 +101,13 @@ impl Node {
         publish: bool,
     ) -> Result<SessionImportReply, String> {
         self.refuse_unless_hosting()?;
-        let _admission = admission_lock(self.root(), agent, native)?;
+        // The import list prefetches visible excerpts. An ephemeral preview
+        // only writes to the separate observation cache (refresh.lock), and
+        // must not exclude a concurrent explicit import of the same source.
+        // Publication still shares the cross-process gate with admission.
+        let _admission = publish
+            .then(|| admission_lock(self.root(), agent, native))
+            .transpose()?;
         let (spec, row, acp_read) = self.observation_candidate(agent, native)?;
         if !acp_read {
             use crate::session_content::{NativeTranscript, Provider};
@@ -112,6 +119,7 @@ impl Node {
             // that disk work outside the async request and transport workers.
             let root = self.root().to_path_buf();
             let id = native.to_owned();
+            let expected = row.cwd.clone();
             tokio::task::spawn_blocking(move || {
                 let source = NativeTranscript::resolve(
                     &root,
@@ -121,6 +129,13 @@ impl Node {
                 )
                 .map_err(|reason| format!("Native session history is unavailable: {reason:?}"))?
                 .ok_or("The agent listed this session but its native history is unavailable")?;
+                if expected.is_absolute()
+                    && source
+                        .recorded_cwd(&root)
+                        .is_some_and(|cwd| !crate::session_import::same_directory(&expected, &cwd))
+                {
+                    return Err("Session preview is unavailable: identity_conflict".into());
+                }
                 source.open().map(|_| ()).map_err(|error| error.to_string())
             })
             .await
@@ -135,6 +150,7 @@ impl Node {
                 Some(row.cwd.display().to_string()),
                 None,
             );
+            crate::session_import::binding::registration(self.root(), &record.id, &spec)?;
             // Native and ACP observations share the ordinary bound reader.
             // This route never launches, loads, resumes or stops the agent.
             return self.observation_reply(record, publish);
@@ -149,7 +165,15 @@ impl Node {
             Some(row.cwd.display().to_string()),
             None,
         );
+        crate::session_import::binding::registration(self.root(), &record.id, &spec)?;
         if let Some(previous) = Observation::read(self.root(), &record.id)? {
+            if previous
+                .import_spec
+                .as_ref()
+                .is_some_and(|old| old != &spec)
+            {
+                return Err("Session preview is unavailable: identity_conflict".into());
+            }
             if publish
                 && (previous.adopt_on_open
                     || self.live.published_observation(&record.id)?.is_some())
@@ -227,7 +251,7 @@ impl Node {
                             .is_ok_and(|meta| meta.len() == receipt.bytes)
                 })
         });
-        let command = crate::session_import::history_command(&spec)?;
+        let command = crate::session_import::history_command(self.root(), &spec)?;
         let key = serde_json::to_string(&(self.root(), &spec)).map_err(|e| e.to_string())?;
         let reader = cached_reader(&key, &command).await?;
         let mut read = reader
@@ -240,7 +264,7 @@ impl Node {
                     .and_then(|r| r.cursor.clone()),
             )
             .await
-            .map_err(|e| e.said().to_owned())?;
+            .map_err(crate::session_import::public_refusal)?;
         let mut digest = if read.replace {
             String::new()
         } else {
@@ -271,7 +295,7 @@ impl Node {
         if let Some(configuration) = &read.configuration {
             settings
                 .merge_response(configuration)
-                .map_err(|e| e.said().to_owned())?;
+                .map_err(crate::session_import::public_refusal)?;
             has_settings = true;
         }
         let configuration = has_settings.then(|| settings.snapshot());
@@ -384,7 +408,7 @@ async fn cached_reader(key: &str, command: &str) -> Result<khor_acp::Reader, Str
     cell.get_or_try_init(|| async {
         khor_acp::Reader::connect(command)
             .await
-            .map_err(|e| e.said().to_owned())
+            .map_err(crate::session_import::public_refusal)
     })
     .await
     .cloned()
@@ -458,6 +482,9 @@ for line in sys.stdin:
         )
         .unwrap();
         node.refresh_import_here("fixture-reader").await.unwrap();
+        // Simulate a second window holding the writer gate. An excerpt is
+        // still readable, while both publication paths must stay exclusive.
+        let importing = admission_lock(root.path(), "fixture-reader", "native-original").unwrap();
         let SessionImportReply::Previewed {
             id: preview,
             locator,
@@ -481,6 +508,12 @@ for line in sys.stdin:
                 .home(),
             node.device()
         );
+        assert!(admission_lock(root.path(), "fixture-reader", "native-original").is_err());
+        assert!(matches!(
+            node.observe_acp_session("fixture-reader", "native-original").await,
+            Err(message) if message == "This session connection is already changing"
+        ));
+        drop(importing);
         let SessionImportReply::Observed { id, .. } = node
             .observe_acp_session("fixture-reader", "native-original")
             .await

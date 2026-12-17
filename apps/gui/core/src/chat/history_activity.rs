@@ -78,6 +78,7 @@ pub async fn history_activity(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    node.check_async().await?;
     Ok(HistoryActivity {
         tools,
         read,

@@ -15,7 +15,7 @@ const same=(a,b)=>a&&b&&a.length===b.length&&a.every((value,index)=>Object.is(va
 const globals=['window','document','navigator','location','fetch','CustomEvent','__asyncHooks','__asyncTransport'];
 const saved=new Map(globals.map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
 const put=(name,value)=>Object.defineProperty(globalThis,name,{configurable:true,writable:true,value});
-const words=`const count=value=>String(value);export const gui=new Proxy({import_identified_count:count,import_selected_count:count,import_completed_count:count},{get:(target,key)=>target[key]??String(key)});export const msg=new Proxy({},{get:(_,key)=>value=>String(key)+String(value)});`;
+const words=`export const speaking=()=>'en';const count=value=>String(value);export const gui=new Proxy({import_identified_count:count,import_selected_count:count,import_completed_count:count},{get:(target,key)=>target[key]??String(key)});export const msg=new Proxy({},{get:(_,key)=>value=>String(key)+String(value)});`;
 const api=`export const khorAgent=(...args)=>globalThis.__asyncTransport.khorAgent(...args);
 export const fetchDevices=(...args)=>globalThis.__asyncTransport.fetchDevices(...args);
 export const importSubscription=(...args)=>globalThis.__asyncTransport.importSubscription(...args);
@@ -25,11 +25,16 @@ export const sessionImport=(...args)=>globalThis.__asyncTransport.sessionImport(
 export const openLink=async()=>{};export const said=error=>error instanceof Error?error.message:String(error);`;
 const react=`export const useState=(...a)=>globalThis.__asyncHooks.state(...a);
 export const useRef=(...a)=>globalThis.__asyncHooks.ref(...a);
+export const memo=component=>typeof component==="function"?{renderFixture:component}:component;
+export const useLayoutEffect=(run,deps)=>globalThis.__asyncHooks.effect(run,deps,true);
 export const useEffect=(...a)=>globalThis.__asyncHooks.effect(...a);
 export const useCallback=(...a)=>globalThis.__asyncHooks.memo(...a);
 export const useMemo=(run,deps)=>globalThis.__asyncHooks.memoValue(run,deps);
 export const useContext=()=>null;export const useId=()=>"synthetic-id";`;
-const jsx=`export const Fragment="Fragment";export const jsx=(type,props,key)=>({type,props:props??{},key});export const jsxs=jsx;`;
+// Only expand memoized presentational functions so controls such as Refresh
+// still exercise the production callback. Real React memoization is checked
+// in the dual-engine control tests.
+const jsx=`export const Fragment="Fragment";export const jsx=(type,props,key)=>type?.renderFixture?type.renderFixture(props??{}):({type,props:props??{},key});export const jsxs=jsx;`;
 const exportsFor=names=>names.split(' ').map(name=>`export const ${name}=${JSON.stringify(name)};`).join('\n');
 const stubs={
   react,'react/jsx-runtime':jsx,'@/api':api,'@/gen/catalog':words,
@@ -90,11 +95,11 @@ function hooks(component,props){
   const runtime={
     state(initial){const index=cursor++;slots[index]??={value:typeof initial==='function'?initial():initial};return [slots[index].value,next=>{if(unmounted){lateSets++;return;}const value=typeof next==='function'?next(slots[index].value):next;if(!Object.is(slots[index].value,value)){slots[index].value=value;dirty=true;}}];},
     ref(initial){return slots[cursor++]??={current:initial};},
-    effect(run,deps){const index=cursor++;if(!same(slots[index]?.deps,deps))pending.push({index,run,deps});},
+    effect(run,deps,layout=false){const index=cursor++;if(!same(slots[index]?.deps,deps))pending.push({index,run,deps,layout});},
     memo(run,deps){const index=cursor++;if(!same(slots[index]?.deps,deps))slots[index]={run,deps};return slots[index].run;},
     memoValue(run,deps){const index=cursor++;if(!same(slots[index]?.deps,deps))slots[index]={value:run(),deps};return slots[index].value;},
   };
-  const render=()=>{put('__asyncHooks',runtime);let turns=0;do{assert(turns++<30,'hook updates did not settle');dirty=false;cursor=0;tree=component(props);const effects=pending;pending=[];for(const effect of effects){slots[effect.index]?.cleanup?.();slots[effect.index]={deps:effect.deps,cleanup:effect.run()};}}while(dirty);return tree;};
+  const render=()=>{put('__asyncHooks',runtime);let turns=0;do{assert(turns++<30,'hook updates did not settle');dirty=false;cursor=0;tree=component(props);const effects=pending.sort((a,b)=>Number(b.layout)-Number(a.layout));pending=[];for(const effect of effects){slots[effect.index]?.cleanup?.();slots[effect.index]={deps:effect.deps,cleanup:effect.run()};}}while(dirty);return tree;};
   const flush=async()=>{for(let i=0;i<32;i++){await Promise.resolve();if(dirty&&!unmounted)render();}};
   const find=predicate=>{const seen=new Set();function walk(value){if(!value||typeof value!=='object'||seen.has(value))return;seen.add(value);if(predicate(value))return value;for(const nested of Object.values(value)){const found=walk(nested);if(found)return found;}}return walk(tree);};
   const node=attribute=>{const found=find(value=>value.props&&Object.hasOwn(value.props,attribute));assert(found,'Missing production control '+attribute);return found;};
@@ -191,8 +196,38 @@ try{
   });
 
   const agent=name=>({agent:name,at_ms:null,status:'sessions',read:true});
-  const row=name=>({agent:name,native_id:name,title:name,cwd:'/synthetic',updated_at:null,intent:'import',execution:'ended',existing_id:null});
+  const row=name=>({agent:name,native_id:name,title:name,cwd:'/synthetic',updated_at:null,intent:'import',takeover:true,execution:'ended',existing_id:null});
   const catalog=(at_ms,names=['a','b'])=>({home:'source',at_ms,agents:[agent('a'),agent('b')],rows:names.map(row)});
+  await check('catalog','only the selected import source can start a background refresh',async()=>{
+    const window=environment(),timers=new Map(),started=[],calls=[],inventory=deferred();
+    let next=0;
+    window.setTimeout=run=>{timers.set(++next,run);return next;};
+    window.clearTimeout=id=>timers.delete(id);
+    const tick=()=>{assert.equal(timers.size,1);const [[id,run]]=timers;timers.delete(id);return run();};
+    const fleet={agents:['a','b'].map(id=>({id,program:'/test',road:'registry-acp'}))};
+    put('__asyncTransport',{
+      agentFleet:async home=>{started.push(home);return home==='previous'?inventory.promise:fleet;},
+      sessionImport:async(home,action)=>{
+        if(action.kind==='refresh')calls.push([home,action.agent]);
+        return {kind:'catalog',value:{...catalog(1),home}};
+      },
+    });
+    const {useAgentDiscovery}=await importCode(await bundle('src/hooks/use-agent-discovery.ts'));
+    const state={home:null},f=hooks(props=>useAgentDiscovery(props.home),state);
+    try{
+      assert.equal(timers.size,0);
+      state.home='previous';f.render();
+      const stale=tick();
+      state.home='active';f.render();
+      inventory.resolve(fleet);await stale;
+      assert.deepEqual(calls,[]);
+      document.hidden=true;await tick();assert.deepEqual(started,['previous']);
+      document.hidden=false;await tick();
+      assert.deepEqual(started,['previous','active']);
+      assert.deepEqual(calls,[['active','a'],['active','b']]);
+      state.home=null;f.render();assert.equal(timers.size,0);
+    }finally{f.unmount();}
+  });
   async function catalogFixture({installed=true}={}){
     const window=environment(),requests=[];
     put('__asyncTransport',{
@@ -227,6 +262,10 @@ try{
       assert.equal(limited.sub,'import_read_unsupported');
       assert.equal(limited.onOpen,undefined);
       assert.equal(limited.after.props.disabled,false,'a separate import offer remains available');
+      f.emit({home:'source',at_ms:201,agents:[{...agent('b'),read:false}],rows:[{...row('b'),takeover:undefined}]});
+      await f.flush();
+      const legacyOffer=f.find(value=>value.type==='SideList').props.rows.find(item=>item.title==='b');
+      assert.equal(legacyOffer.after.props.disabled,true,'an older executor without a takeover verdict cannot authorize import');
     }finally{await f.cleanup();}
   });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{

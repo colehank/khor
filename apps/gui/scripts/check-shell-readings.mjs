@@ -13,7 +13,7 @@ let source = sourceRef?execFileSync('git',['show',sourceRef+':apps/gui/src/hooks
 if (legacy) {
   // Execute the original App effects and refresh without maintaining a mock of
   // their policy. Fixed baseline is the RC43 B worktree's starting commit.
-  const app = execFileSync('git', ['show', base + ':apps/gui/src/App.tsx'], { encoding: 'utf8' });
+  const app = execFileSync('git', ['show', base + ':apps/gui/src/App.tsx'], { encoding: 'utf8' }).replace(/\r\n/g,'\n');
   const constants = app.slice(app.indexOf('const POLL_MS'), app.indexOf('/** How long the quit waits'));
   const effects = app.slice(app.indexOf('  // **Telling the resident'), app.indexOf('  // Also covers tab switching'));
   const refresh = app.slice(app.indexOf('  const refresh = useCallback(async () => {'), app.indexOf('\n\n\n', app.indexOf('  const refresh = useCallback(async () => {')));
@@ -26,10 +26,12 @@ if (legacy) {
     ${effects}\n${refresh}\nreturn {rawRows,devices,rowsRead,devicesRead,sessionReadError,refresh};
   }`;
 }
+if(process.argv.includes('--crlf'))source=source.replace(/\r?\n/g,'\r\n');
+source=source.replace(/\r\n/g,'\n');
 source = stripTypeScriptTypes(source.replace(/^import .*;\n/gm, ''));
 const reactNames = 'useState,useRef,useEffect,useLayoutEffect,useMemo,useCallback';
-const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable';
-source = `const {${reactNames}}=globalThis.__shellHooks;const {${apiNames}}=globalThis.__shellApi;const {pollQueue}=globalThis.__shellReal;const HIDDEN_MS=10000;\n` + source;
+const apiNames = 'fetchSessions,fetchDevices,faceHere,syncNow,syncSessionDrafts,BackendUnavailable,inspectBackendReadFailure';
+source = `const {readPerformance,readPerformanceRequest}=globalThis.__shellPerformance;const {${reactNames}}=globalThis.__shellHooks;const {${apiNames}}=globalThis.__shellApi;const {pollQueue}=globalThis.__shellReal;const HIDDEN_MS=10000;\n` + source;
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 let active;
 globalThis.__shellHooks={
@@ -44,16 +46,18 @@ class BackendUnavailable extends Error {}
 const transport={};
 globalThis.__shellApi=Object.fromEntries(apiNames.split(',').map(name=>[name,name==='BackendUnavailable'?BackendUnavailable:(...args)=>transport[name](...args)]));
 globalThis.__shellReal={pollQueue};
+globalThis.__shellPerformance={readPerformanceRequest(){return window.__sampling?++window.__perfSerial:0},readPerformance(stage,facts,request){window.__perfRecords.push({stage,facts,request})}};
 const {useShellReadings}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const originals={window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
 const turns=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 let timerId=0;
 function mount(overrides={}){
-  const timers=new Map(),sessions=[],devices=[],faces=[],announced=[],syncs=[];
-  globalThis.window={setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
+  const timers=new Map(),frames=new Map(),events=new Map(),dispatched=[],sessions=[],devices=[],faces=[],announced=[],syncs=[];
+  globalThis.window={__sampling:overrides.sampling===true,__perfSerial:0,__perfRecords:[],requestAnimationFrame(fn){const id=++timerId;frames.set(id,fn);return id},cancelAnimationFrame(id){frames.delete(id)},addEventListener(name,fn){let handlers=events.get(name);if(!handlers){handlers=new Set();events.set(name,handlers)}handlers.add(fn)},removeEventListener(name,fn){events.get(name)?.delete(fn);if(events.get(name)?.size===0)events.delete(name)},dispatchEvent(event){dispatched.push(event.type);for(const fn of [...events.get(event.type)??[]])fn(event);return true},setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
   globalThis.setInterval=window.setInterval;globalThis.clearInterval=window.clearInterval;globalThis.setTimeout=window.setTimeout;globalThis.clearTimeout=window.clearTimeout;
-  transport.fetchSessions=order=>{const d=deferred();sessions.push({...d,order});return d.promise;};
+  transport.fetchSessions=(order,signal)=>{const d=deferred();sessions.push({...d,order,signal});return d.promise;};
   transport.fetchDevices=()=>{const d=deferred();devices.push(d);return d.promise;};
+  transport.inspectBackendReadFailure=async error=>error?.name==='AbortError'?null:{message:error instanceof Error?error.message:String(error),unavailable:error instanceof BackendUnavailable,kind:error instanceof BackendUnavailable?'unreachable':'business'};
   transport.faceHere=async value=>{faces.push(value);};transport.syncNow=async()=>{syncs.push(true);};transport.syncSessionDrafts=()=>{};
   const h={slots:[],cursor:0,effects:[],closed:false,lateSets:0,options:{arrangeBy:'recent',hidden:false,woken:0,locked:false,watchDevices:false,onSessions:rows=>announced.push(rows),...overrides},
     render(change={}){Object.assign(h.options,change);h.cursor=0;h.effects=[];active=h;h.value=useShellReadings(h.options);active=null;for(const effect of h.effects)effect();return h.value;},
@@ -61,7 +65,7 @@ function mount(overrides={}){
     async flush(){await turns();if(!h.closed)h.render();},
     beat(ms){for(const t of [...timers.values()])if(t.interval&&t.ms===ms)t.fn();},
   };
-  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs});
+  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs,events,dispatched,frames,paint(){for(const [id,fn]of [...frames]){frames.delete(id);fn(performance.now())}}});
 }
 const results=[];
 const reported=[];const reportError=console.error;console.error=(...args)=>reported.push(args);
@@ -136,10 +140,83 @@ try {
   });
   await check('busy retains rows, distinguishes backend failure and clears on success',async own=>{
     const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'kept'}]);f.devices[0].resolve([]);await f.flush();
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError,null,'a single transient read failure must not flash');
     f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError.unavailable,false);assert.equal(f.value.rawRows[0].id,'kept');
     f.beat(2000);await f.flush();f.sessions.at(-1).reject(new BackendUnavailable('disconnected'));await f.flush();assert.equal(f.value.sessionReadError.unavailable,true);
     f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'recovered'}]);await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(window.__sessionReadError,undefined);
   });
+  await check('cancelled list read is silent and leaving aborts transport',async own=>{
+    const f=mount();own(f);await f.flush();const request=f.sessions[0];
+    request.reject(new DOMException('cancelled','AbortError'));await f.flush();assert.equal(f.value.sessionReadError,null);
+    f.beat(2000);await f.flush();const pending=f.sessions.at(-1);assert.equal(pending.signal.aborted,false);
+    f.render({locked:true});assert.equal(pending.signal.aborted,true);pending.resolve([{id:'late'}]);await f.flush();assert.deepEqual(f.value.rawRows,[]);
+  });
+  await check('persistent failure reports one episode and ordinary polling recovers',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'kept'}]);f.devices[0].resolve([]);await f.flush();const before=reported.length;
+    for(let i=0;i<3;i++){f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();}
+    assert.equal(reported.length,before+1);assert.equal(f.value.rawRows[0].id,'kept');assert.equal(f.value.sessionReadError.unavailable,false);
+    const same=f.value.sessionReadError;f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('document transfer state busy'));await f.flush();assert.equal(f.value.sessionReadError,same);
+    f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'fresh'}]);await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(f.value.rawRows[0].id,'fresh');
+  });
+  await check('a delayed liveness probe cannot overwrite a newer refresh',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old'}]);f.devices[0].resolve([]);await f.flush();
+    const probe=deferred();transport.inspectBackendReadFailure=()=>probe.promise;
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(new BackendUnavailable('old failure'));await f.flush();
+    const fresh=f.value.refresh();await f.flush();f.sessions.at(-1).resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await fresh;await f.flush();
+    probe.resolve({message:'old failure',unavailable:true,kind:'unreachable'});await f.flush();assert.equal(f.value.sessionReadError,null);assert.equal(window.__sessionReadError,undefined);assert.equal(f.value.rawRows[0].id,'fresh');
+  });
+  for(const kind of ['identity','permission']) await check(kind+' change clears previous identity and restarts once',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old-person'}]);f.devices[0].resolve([{id:'old-machine'}]);await f.flush();
+    f.beat(10000);await f.flush();const oldDevices=f.devices.at(-1);
+    transport.inspectBackendReadFailure=async()=>({message:'read access changed',unavailable:false,kind});
+    f.beat(2000);await f.flush();f.sessions.at(-1).reject(Error('changed'));await f.flush();await f.flush();
+    assert.deepEqual(f.value.rawRows,[]);assert.deepEqual(f.value.devices,[]);assert.equal(f.value.rowsRead,false);assert.equal(f.value.devicesRead,false);
+    const after=f.sessions.length;assert.equal(after,3,'one new committed identity should immediately read again');
+    f.sessions.at(-1).reject(Error('changed'));await f.flush();await f.flush();assert.equal(f.sessions.length,after,'persistent identity error must retain the ordinary bounded beat');
+    oldDevices.resolve([{id:'old-machine-late'}]);await f.flush();assert.deepEqual(f.value.devices,[]);
+    f.beat(2000);await f.flush();f.sessions.at(-1).resolve([{id:'new-person'}]);f.devices.at(-1).resolve([{id:'new-machine'}]);await f.flush();
+    assert.equal(f.value.rawRows[0].id,'new-person');assert.equal(f.value.devices[0].id,'new-machine');assert.equal(f.value.sessionReadError,null);
+  });
+  await check('history authority event clears old rows and refreshes only after new commit',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'old'}]);f.devices[0].resolve([]);await f.flush();
+    window.dispatchEvent(new Event('khor:read-authority-changed'));window.dispatchEvent(new Event('khor:read-authority-changed'));await f.flush();await f.flush();
+    assert.deepEqual(f.value.rawRows,[]);assert.equal(f.sessions.length,2);assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,0);
+    f.sessions.at(-1).resolve([{id:'new',content_locator:'new-locator'}]);f.devices.at(-1).resolve([]);await turns();
+    assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,0,'fetch resolution alone is not the new row commit');
+    f.render();assert.equal(f.value.rawRows[0].id,'new');assert.equal(f.dispatched.filter(name=>name==='khor:read-authority-refreshed').length,1);
+    f.close();assert.equal(f.events.size,0);
+  });
+  if (source.includes('beginReadSample')) {
+  await check('disabled session sampling adds no frame or performance record',async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([{id:'row'}]);await f.flush();
+    assert.equal(f.frames.size,0);assert.deepEqual(window.__perfRecords,[]);
+  });
+  await check('session sample ends only after list commit and its next frame',async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();
+    const begin=window.__perfRecords[0];assert.equal(begin.stage,'sessions.read');assert.equal(begin.request,1);
+    f.sessions[0].resolve([{id:'one'},{id:'two'}]);await turns();
+    assert.equal(window.__perfRecords.length,1,'transport resolution is not a React commit');assert.equal(f.frames.size,0);
+    f.render();assert.equal(f.frames.size,1);assert.equal(window.__perfRecords.length,1);
+    f.paint();const end=window.__perfRecords.at(-1);assert.equal(end.stage,'sessions.commit');assert.equal(end.request,begin.request);
+    assert.equal(end.facts.count,2);assert.equal(end.facts.result,'ready');assert.ok(end.facts.duration>=0);
+    const before=f.sessions.length;f.render();assert.equal(f.sessions.length,before);assert.equal(f.frames.size,0);
+  });
+  for(const departure of ['lock','sort','hidden','authority','unmount']) await check('session paint sample cancels on '+departure,async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();f.sessions[0].resolve([{id:'row'}]);await f.flush();
+    assert.equal(f.frames.size,1);
+    if(departure==='unmount')f.close();else if(departure==='authority')window.dispatchEvent(new Event('khor:read-authority-changed'));else f.render(departure==='lock'?{locked:true}:departure==='sort'?{arrangeBy:'name'}:{hidden:true});
+    await f.flush();f.paint();assert.ok(!window.__perfRecords.some(r=>r.stage==='sessions.commit'&&r.request===1));
+    assert.equal(window.__perfRecords.find(r=>r.request===1&&r.facts.result)?.facts.result,'cancelled');
+  });
+  await check('manual refresh and hidden reads respect anonymous sampling scope',async own=>{
+    const f=mount({sampling:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();f.paint();
+    const before=window.__perfRecords.length;const refresh=f.value.refresh();await f.flush();
+    const begin=window.__perfRecords[before];assert.equal(begin.stage,'sessions.read');
+    f.sessions.at(-1).resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await refresh;await f.flush();f.paint();
+    const end=window.__perfRecords.at(-1);assert.equal(end.stage,'sessions.commit');assert.equal(end.request,begin.request);assert.equal(end.facts.count,1);
+    f.render({hidden:true});await f.flush();const hiddenCount=window.__perfRecords.length;f.sessions.at(-1).resolve([]);await f.flush();f.paint();assert.equal(window.__perfRecords.length,hiddenCount);
+  });
+  }
   await check('device refresh cannot replace a newer device poll',async own=>{
     const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
     const refresh=f.value.refresh();await f.flush();const old=f.devices.at(-1),session=f.sessions.at(-1);
@@ -149,5 +226,5 @@ try {
   globalThis.window=originals.window;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;
 }
 console.error=reportError;
-console.log(JSON.stringify({mode:legacy?'legacy '+base:sourceRef?'production source '+sourceRef:'production',results},null,2));
+console.log(JSON.stringify({mode:legacy?'legacy '+base:sourceRef?'production source '+sourceRef:process.argv.includes('--crlf')?'production CRLF fixture':'production',results},null,2));
 if(results.some(r=>!r.pass))process.exitCode=1;

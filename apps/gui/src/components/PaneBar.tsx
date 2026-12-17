@@ -12,7 +12,7 @@
 //
 // Every control carries a name from the catalog. A control the eye reads
 // by its shape still has to say what it is out loud.
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import {HeaderIdentity} from '@/components/HeaderIdentity';
 
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
@@ -181,6 +181,7 @@ export function PaneBar({
   // gives the row to the window's corner and the buttons, and the name a
   // row of its own under it (below). The search circle opens the box in
   // the row's place; a query left in it keeps it open.
+  const searchIcon = useMemo(() => <IconSearch />, []);
   const glass = seat === "side";
   const banded = !!bandProp && seat === undefined;
   const [searching, setSearching] = useState(query !== "");
@@ -341,7 +342,7 @@ export function PaneBar({
               requestAnimationFrame(() => row?.querySelector<HTMLInputElement>("input")?.focus());
             }}
           >
-            <IconSearch />
+            {searchIcon}
           </GlassCircle>}
           </div>
         </>

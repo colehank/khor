@@ -1144,7 +1144,7 @@ ${serverLog}`);
   };
   await page.route("**/usage", async (r) => {
     if (usageHold.on) await new Promise((res) => usageHold.waiting.push(res));
-    await r.fulfill({ contentType: "application/json", body: JSON.stringify(usageHold.body) });
+    await r.fulfill({ contentType: "application/json", body: JSON.stringify({ home: r.request().postDataJSON().home, usage: usageHold.body, age_ms: 0 }) });
   });
   // **Three windows, two lengths.** The third is a week limited to one
   // model — the shape the endpoint grew on 2026-09-06 and the parser
@@ -38921,8 +38921,17 @@ ${serverLog}`);
       today: dayOf(0),
     };
     const json = (body) => (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    // This subscription lives on a different machine from the viewer.
+    // Both the phone and the wide walk below must draw its real model rows.
+    const remote = qBoard.find(row => row.reading.account === "q-max");
+    remote.mine = false;
+    remote.home_name = "peer";
+    remote.reading.home = "b".repeat(64);
     const boardRoute = json(qBoard);
-    const usageRoute = json(qUsage);
+    const usageRoute = r => {
+      const {home} = r.request().postDataJSON();
+      return json({home, usage: home === remote.reading.home ? qUsage : null, age_ms: 120000})(r);
+    };
     await page.unroute("**/quota_board");
     await page.route("**/quota_board", boardRoute);
     await page.route("**/usage", usageRoute);

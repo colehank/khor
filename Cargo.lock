@@ -5239,6 +5239,7 @@ dependencies = [
  "office_oxide",
  "pdfboss-core",
  "pdfboss-output",
+ "plist",
  "portable-pty",
  "pulldown-cmark",
  "reqwest",
@@ -5259,6 +5260,7 @@ dependencies = [
  "ts-rs",
  "vt100",
  "windows-sys 0.61.2",
+ "winreg 0.55.0",
 ]
 
 [[package]]
@@ -5285,6 +5287,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -36,6 +36,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const readerFrame = useRef(0);
   const pendingWheel = useRef<{top: number; direction: number} | null>(null);
   const nativeReading = useRef(false), pointerHeld = useRef(false);
+  const deferredLayout = useRef(false);
   const composerHadFocus = useRef(false);
   const viewportReading = useRef<{top: number; until: number} | null>(null);
   const position = useRef({ top: 0, height: 0, viewport: 0 });
@@ -71,6 +72,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     readerUntil.current = 0;
     pendingWheel.current = null;
     nativeReading.current = false;
+    deferredLayout.current = false;
     pointerHeld.current = false;
   }, []);
   const readPosition = useCallback(() => {
@@ -78,6 +80,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     if (!el) return;
     positionRevision.current++;
     const top = scrollOffset(el);
+    deferredLayout.current = false;
     // A real upward gesture can start with a single pixel before the rest of
     // the scroll arrives. Clamping the offset preserves that direction while
     // making a bounce beyond the bottom read as no movement.
@@ -114,6 +117,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const el = scroller.current;
     if (!el || el.clientHeight === 0) return;
     if (acceptReaderScroll()) return;
+    if (nativeReading.current) deferredLayout.current = true;
     // Input owns the interval before the compositor moves, as well as its
     // momentum. A layout write in either interval cancels native WebKit wheel
     // scrolling. scrollend retires that ownership; old engines use idle time.
@@ -160,6 +164,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       if (!nativeReading.current) return;
       nativeReading.current = false;
       readerUntil.current = 0;
+      // readPosition already captured this pan. Virtual rows have their own
+      // anchor. Measuring them again here forces layout of newly mounted rows
+      // before the browser has painted. A resize or revision that arrived
+      // after the last scroll still needs its deferred sync.
+      const settle = deferredLayout.current;
+      deferredLayout.current = false;
+      if (virtual && !following.current && !settle && !viewportReading.current && !anchor.current) return;
       remember();
       sync();
     };

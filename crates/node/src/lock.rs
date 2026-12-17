@@ -223,6 +223,7 @@ pub fn reset_identity(root: &Path, name_typed: &str, name: &str) -> Result<(), S
     if name_typed.trim() != name {
         return Err(msg::reset_wants_the_machine_name(name));
     }
+    crate::read_service::invalidate(root);
     let key = crate::doctor::identity_path(root);
     match std::fs::remove_file(&key) {
         Ok(()) => Ok(()),

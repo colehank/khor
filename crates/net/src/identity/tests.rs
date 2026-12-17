@@ -29,6 +29,17 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn readonly_load_never_creates_a_missing_key_or_parent() {
+    let dir = Scratch::new();
+    let missing = dir.0.join("missing/identity.key");
+    assert!(load(&missing).unwrap().is_none());
+    assert!(!dir.0.join("missing").exists());
+    let key = load_or_create(&dir.key()).unwrap();
+    assert_eq!(load(&dir.key()).unwrap().unwrap().public(), key.public());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
 fn the_same_identity_comes_back_on_the_second_call() {
     let dir = Scratch::new();
     let a = load_or_create(&dir.key()).unwrap();

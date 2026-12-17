@@ -111,7 +111,7 @@ export function checkMobileSources(gui) {
     "update_account", "remove_account", "seen", "rename_session",
     "rename_machine", "relays", "set_relays", "pin_session", "pin_device", "forget_device",
     "set_watch", "set_receive_dir", "face_choices", "restyle", "recents", "recent_visit", "forget_recent", "find",
-    "machine_log", "import_candidates", "import_sessions", "agents",
+    "machine_log", "import_candidates", "agents",
     "agents_known", "agents_known_taken", "register_known_agent", "agent_seen", "invite",
     "pending_list", "root_words", "set_paused", "set_machine_paused", "config", "set_config",
     "about", "web_key", "rotate_web_key", "reset_identity", "page_icons",
@@ -122,6 +122,7 @@ export function checkMobileSources(gui) {
     // ordered writes are admitted by native_io and complete asynchronously.
     "attachment_begin", "chat_poll", "chat_leave", "term_attach", "term_stream", "term_leave", "term_drop_progress",
     // Answers the build knows, or plain memory.
+    "backend_probe", "read_diagnostics", // empty probe and bounded in-memory trace snapshot
     "console_catalog", // static command descriptors; no node/network work
     "merge_text", "trash_here", "pdf_here", "scanner_here", "traffic_room", "menu_rows",
     "reveal_here", "file_handoff_supported", "file_preview_supported",
@@ -149,7 +150,7 @@ export function checkMobileSources(gui) {
   // red says which: each must be `async`.
   const WAITS = [
     "term_open", "chat_open", "term_drop", "close_session", "usage", "agent_ask",
-    "takeover", "takeover_term", "resume_session",
+    "takeover", "takeover_term", "resume_session", "import_sessions",
     "session_recovery", "recover_session", "new_shell_run",
     // 2026-10-04: a turn carrying photos to a far machine held the main
     // thread for minutes — a write to its socket is quick only while the

@@ -51,6 +51,12 @@ const JOIN_LATEST_MS: i64 = 60_000;
 /// installed.
 const PLACES_SCAN: usize = 300;
 
+/// Random history IDs cannot supply a process start time.
+struct IndexedRollout {
+    path: PathBuf,
+    v7_start: Option<i64>,
+}
+
 /// A rollout, identified without opening it.
 struct Rollout {
     path: PathBuf,
@@ -96,6 +102,35 @@ fn uuid_in_name(name: &str) -> Option<&str> {
     thread.get(thread.len().checked_sub(36)?..)
 }
 
+/// Canonical lower-case RFC UUIDv4. Never decode random bits as a time.
+fn history_v4(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => b == b'-',
+            14 => b == b'4',
+            19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
+}
+
+fn v4_history_name(name: &str, id: &str) -> bool {
+    let Some(stamp) = name
+        .strip_prefix("rollout-")
+        .and_then(|name| name.strip_suffix(".jsonl"))
+        .and_then(|stem| stem.strip_suffix(id))
+        .and_then(|prefix| prefix.strip_suffix('-'))
+    else {
+        return false;
+    };
+    history_v4(id)
+        && stamp.len() == 19
+        && stamp.bytes().enumerate().all(|(at, b)| match at {
+            4 | 7 | 13 | 16 => b == b'-',
+            10 => b == b'T',
+            _ => b.is_ascii_digit(),
+        })
+}
+
 pub struct Codex {
     root: PathBuf,
 }
@@ -108,17 +143,25 @@ impl Codex {
     /// Every rollout whose name gives a start instant. Names only — no
     /// file is opened here.
     fn rollouts(&self) -> Vec<Rollout> {
-        self.rollout_index(false).into_values().collect()
+        self.rollout_index(false)
+            .into_values()
+            .filter_map(|entry| {
+                Some(Rollout {
+                    path: entry.path,
+                    started_ms: entry.v7_start?,
+                })
+            })
+            .collect()
     }
 
     /// Only read-only history accepts compressed files. Never feed them to
     /// writer discovery, process joins, tail reads or terminal recovery.
-    fn rollout_index(&self, history: bool) -> std::collections::BTreeMap<String, Rollout> {
+    fn rollout_index(&self, history: bool) -> std::collections::BTreeMap<String, IndexedRollout> {
         let mut out = Vec::new();
         collect(&self.root.join("sessions"), &mut out, 0, history);
         // thread/revert leaves immutable older rollouts behind. Resolve
         // discovery, preview and replay to the same newest record.
-        let mut threads = std::collections::BTreeMap::<String, Rollout>::new();
+        let mut threads = std::collections::BTreeMap::<String, IndexedRollout>::new();
         for rollout in out {
             let Some(id) = rollout
                 .path
@@ -285,6 +328,11 @@ impl Codex {
             if crate::live::clean_leaf(&native) != leaf || exact.is_some_and(|id| id != native) {
                 continue;
             }
+            if rollout.v7_start.is_none()
+                && !read_meta(&rollout.path).is_some_and(|meta| meta.session_id == native)
+            {
+                continue;
+            }
             if chosen.is_some() {
                 return Err(());
             }
@@ -353,15 +401,15 @@ impl Codex {
         super::claude::heard_last(path, mtime, utterances_of)
     }
 
-    /// The rollout that belongs to this thread id — names carry the
-    /// uuid, so no file is opened to find it.
+    /// Require the full, matching session header for random IDs. Ordinary
+    /// v7 names still resolve without opening the file.
     pub fn rollout_path(&self, uuid: &str) -> Option<PathBuf> {
-        self.rollouts().into_iter().map(|r| r.path).find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .and_then(uuid_in_name)
-                .is_some_and(|u| u == uuid)
-        })
+        let random_id = history_v4(uuid);
+        let path = self.rollout_index(random_id).remove(uuid)?.path;
+        if random_id && read_meta(&path)?.session_id != uuid {
+            return None;
+        }
+        Some(path)
     }
 
     /// **Every directory this vendor remembers working in**, for the
@@ -389,6 +437,90 @@ impl Codex {
     pub fn recorded_cwd(&self, uuid: &str) -> Option<PathBuf> {
         let meta = read_meta(&self.rollout_path(uuid)?)?;
         meta.cwd.map(PathBuf::from)
+    }
+
+    /// For an import the user selected a particular profile, thread and
+    /// workspace. Check the current header before asking App Server to write.
+    /// App Server itself can unpack cold histories during thread/resume.
+    pub(crate) fn import_matches(&self, uuid: &str, cwd: &Path) -> bool {
+        self.rollout_index(true)
+            .get(uuid)
+            .filter(|row| row.path.symlink_metadata().is_ok_and(|m| m.is_file()))
+            .and_then(|row| read_meta(&row.path))
+            .is_some_and(|meta| {
+                meta.session_id == uuid
+                    && meta.cwd.as_deref().is_some_and(|recorded| {
+                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                    })
+            })
+    }
+
+    /// After acquiring the writer, bind replay to the plain rollout the
+    /// provider returned. Read complete JSONL records from this one handle.
+    /// An unreadable record must not create a partial writable journal.
+    pub(crate) fn import_transcript(
+        &self,
+        uuid: &str,
+        cwd: &Path,
+        reported: &Path,
+    ) -> Result<Vec<super::claude::Utterance>, String> {
+        use std::io::{BufRead, BufReader, Read};
+        const MAX_LINE: u64 = 16 * 1024 * 1024;
+        const MAX_VISIBLE_INPUT: usize = 128 * 1024 * 1024;
+        const CONFLICT: &str = "Codex import does not match the selected thread";
+        const INVALID: &str = "Codex could not replay the complete original history";
+        let path = self.rollout_path(uuid).ok_or(CONFLICT)?;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file())
+            || !reported.is_absolute()
+            || reported.canonicalize().map_err(|_| CONFLICT)?
+                != path.canonicalize().map_err(|_| CONFLICT)?
+        {
+            return Err(CONFLICT.into());
+        }
+        let mut input = BufReader::new(std::fs::File::open(path).map_err(|_| INVALID)?);
+        let mut line = String::new();
+        let mut out = Vec::new();
+        let mut header = false;
+        let mut visible_input = 0;
+        loop {
+            line.clear();
+            let n = input
+                .by_ref()
+                .take(MAX_LINE + 1)
+                .read_line(&mut line)
+                .map_err(|_| INVALID)?;
+            if n == 0 {
+                break;
+            }
+            if n as u64 > MAX_LINE || !line.ends_with('\n') {
+                return Err(INVALID.into());
+            }
+            if !header {
+                let meta = parse_meta(&line).ok_or(INVALID)?;
+                if meta.session_id != uuid
+                    || !meta.cwd.as_deref().is_some_and(|recorded| {
+                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                    })
+                {
+                    return Err(CONFLICT.into());
+                }
+                header = true;
+                continue;
+            }
+            serde_json::from_str::<serde::de::IgnoredAny>(&line).map_err(|_| INVALID)?;
+            let events = utterances_of(&line);
+            if !events.is_empty() {
+                visible_input += n;
+                if visible_input > MAX_VISIBLE_INPUT {
+                    return Err(INVALID.into());
+                }
+                out.extend(events);
+            }
+        }
+        if !header {
+            return Err(INVALID.into());
+        }
+        Ok(out)
     }
 
     /// The conversation as the rollout tells it, in the shared replay
@@ -552,6 +684,23 @@ fn public_diagnostic(payload: &serde_json::Value) -> Option<super::claude::Utter
     })
 }
 
+/// Only source-proven public message semantics travel with the visible block.
+fn public_message(text: String, phase: Option<&str>, id: Option<&str>) -> super::claude::Utterance {
+    use super::claude::Utterance;
+    let kind = match phase {
+        Some("commentary") => "commentary",
+        Some("partial_answer") => "partial_answer",
+        Some("final_answer") => "final_answer",
+        Some("reasoning_summary") => "reasoning_summary",
+        _ => return Utterance::Agent(text),
+    };
+    Utterance::Content {
+        user: false,
+        block: serde_json::json!({"type":"text","text":text,
+        "_meta":{"io.khor.message":{"source":"codex-rollout","kind":kind,"id":id}}}),
+    }
+}
+
 /// The rollout's lines as the shared replay shapes — **the one place
 /// codex's file format is read**, so the whole record and a followed
 /// tail cannot drift into two readings of the same bytes.
@@ -575,9 +724,11 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                     }
                     match (p["type"].as_str(), p["message"].as_str()) {
                         (Some("user_message"), Some(m)) => out.push(Utterance::User(m.to_owned())),
-                        (Some("agent_message"), Some(m)) => {
-                            out.push(Utterance::Agent(m.to_owned()))
-                        }
+                        (Some("agent_message"), Some(m)) => out.push(public_message(
+                            m.to_owned(),
+                            p["phase"].as_str(),
+                            p["id"].as_str(),
+                        )),
                         (Some("item_completed"), _) => {
                             let item = &p["item"];
                             let kind = item["type"].as_str();
@@ -599,7 +750,11 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                     out.push(if kind == Some("UserMessage") {
                                         Utterance::User(text)
                                     } else {
-                                        Utterance::Agent(text)
+                                        public_message(
+                                            text,
+                                            item["phase"].as_str(),
+                                            item["id"].as_str(),
+                                        )
                                     });
                                 }
                                 for content in item["content"].as_array().into_iter().flatten() {
@@ -664,6 +819,20 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                 "type":"tool_result","tool_use_id":id,"is_error":failed,
                                 "content":if content.is_string() || content.is_array() { content.clone() } else { serde_json::Value::String(content.to_string()) }
                             })));
+                        }
+                    } else if p["type"] == "reasoning" {
+                        // Raw content and encrypted_content are never display data.
+                        for summary in p["summary"].as_array().into_iter().flatten() {
+                            if matches!(summary["type"].as_str(), Some("summary_text" | "text"))
+                                && let Some(text) =
+                                    summary["text"].as_str().filter(|s| !s.trim().is_empty())
+                            {
+                                out.push(public_message(
+                                    text.to_owned(),
+                                    Some("reasoning_summary"),
+                                    p["id"].as_str(),
+                                ));
+                            }
                         }
                     } else if p["type"] == "message" {
                         for content in p["content"].as_array().into_iter().flatten() {
@@ -947,6 +1116,18 @@ fn read_meta(path: &Path) -> Option<Meta> {
         BufReader::new(decoder.take(1024 * 1024))
             .read_line(&mut first)
             .ok()?;
+    } else if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(uuid_in_name)
+        .is_some_and(history_v4)
+    {
+        BufReader::new(file.take(1024 * 1024))
+            .read_line(&mut first)
+            .ok()?;
+        if !first.ends_with('\n') {
+            return None;
+        }
     } else {
         BufReader::new(file).read_line(&mut first).ok()?;
     }
@@ -965,8 +1146,17 @@ fn parse_meta(first: &str) -> Option<Meta> {
         return None;
     }
     let p = &v["payload"];
+    let id = session_meta_id(p)?;
+    if history_v4(id) {
+        // Only an explicit thread ID and dated envelope qualify. A shared
+        // session_id alone cannot establish the original thread.
+        if p["id"].as_str() != Some(id) {
+            return None;
+        }
+        v["timestamp"].as_str()?.parse::<jiff::Timestamp>().ok()?;
+    }
     Some(Meta {
-        session_id: session_meta_id(p)?.to_owned(),
+        session_id: id.to_owned(),
         cwd: p["cwd"].as_str().map(str::to_owned),
         // originator is inherited by spawned threads. The source records
         // that role explicitly, independently of the shared session_id.
@@ -1186,7 +1376,7 @@ fn title_of(cwd: Option<&str>) -> String {
 /// Walks the `<year>/<month>/<day>` tree. Depth-capped: the layout is
 /// three levels and a symlink loop under someone's home must not hang a
 /// session list.
-fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize, history: bool) {
+fn collect(dir: &Path, out: &mut Vec<IndexedRollout>, depth: usize, history: bool) {
     if depth > 4 {
         return;
     }
@@ -1206,11 +1396,12 @@ fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize, history: bool) {
         if is_compressed(&path) && (!history || !ft.is_file()) {
             continue;
         }
-        if let Some(ms) = uuid_in_name(name).and_then(uuid_v7_ms) {
-            out.push(Rollout {
-                path,
-                started_ms: ms,
-            });
+        let Some(id) = uuid_in_name(name) else {
+            continue;
+        };
+        let v7_start = uuid_v7_ms(id);
+        if v7_start.is_some() || (history && ft.is_file() && v4_history_name(name, id)) {
+            out.push(IndexedRollout { path, v7_start });
         }
     }
 }
@@ -1297,6 +1488,93 @@ mod tests {
             Some("019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa")
         );
         assert_eq!(uuid_in_name("session_index.jsonl"), None);
+    }
+
+    #[test]
+    fn session_import_codex_v4_is_only_an_exact_dated_history() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let codex = Codex::at(root.path().to_owned());
+        let id = "aaaaaaaa-bbbb-40cc-8ddd-eeeeeeeeeeee";
+        let leaf = crate::live::clean_leaf(id);
+        let path = sessions.join(format!("rollout-2026-08-06T21-49-18-{id}.jsonl"));
+        let meta = serde_json::json!({"timestamp":"2026-08-06T13:49:18Z","type":"session_meta",
+            "payload":{"id":id,"cwd":root.path()}});
+        let user = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"visible"}});
+        let history = format!("{meta}\n{user}\n");
+        std::fs::write(&path, &history).unwrap();
+        assert!(codex.rollouts().is_empty());
+        assert!(codex.full_session_id(&leaf).is_none());
+        assert!(codex.unique_history(&leaf, None).unwrap().is_none());
+        assert_eq!(codex.stored_sessions()[0].id, id);
+        assert_eq!(
+            codex.unique_history(&leaf, Some(id)).unwrap(),
+            Some((id.to_owned(), path.clone()))
+        );
+        assert!(codex.import_matches(id, root.path()));
+        assert!(!codex.import_matches(id, &sessions));
+        assert_eq!(
+            codex
+                .import_transcript(id, root.path(), &path)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(codex.import_transcript(id, root.path(), &sessions).is_err());
+        for invalid in [
+            history.replace(id, "other"),
+            history.replace("2026-08-06T13:49:18Z", "not-a-time"),
+            history.replace("\"id\"", "\"session_id\""),
+            meta.to_string(),
+            format!("{}{}", " ".repeat(1024 * 1024), history),
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(codex.stored_sessions().is_empty());
+            assert!(codex.unique_history(&leaf, Some(id)).unwrap().is_none());
+            assert!(!codex.import_matches(id, root.path()));
+            assert!(codex.rollout_path(id).is_none());
+        }
+        assert!(!history_v4("aaaaaaaa-bbbb-40cc-cddd-eeeeeeeeeeee"));
+        assert!(!history_v4("aaaaaaaa-bbbb-40cc-8ddd-eeeeeeeeeee/"));
+        assert!(!v4_history_name(&format!("rollout-noise-{id}.jsonl"), id));
+        assert!(!v4_history_name(
+            &format!("rollout-2026-08-06T21-49-18-{id}.jsonl.zst"),
+            id
+        ));
+    }
+
+    #[test]
+    fn session_import_codex_replay_requires_matching_workspace_path_and_whole_records() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let codex = Codex::at(root.path().to_owned());
+        let id = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
+        let path = sessions.join(format!("rollout-2026-08-06T21-49-18-{id}.jsonl"));
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":root.path()}});
+        let user = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"visible"}});
+        let history = format!("{meta}\n{user}\n");
+        std::fs::write(&path, &history).unwrap();
+        assert!(codex.import_matches(id, root.path()));
+        assert!(!codex.import_matches(id, &sessions));
+        assert_eq!(
+            codex
+                .import_transcript(id, root.path(), &path)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(codex.import_transcript(id, &sessions, &path).is_err());
+        assert!(codex.import_transcript(id, root.path(), &sessions).is_err());
+        for changed in [
+            history.replace(id, "other"),
+            format!("{history}broken\n"),
+            format!("{history}{{"),
+        ] {
+            std::fs::write(&path, changed).unwrap();
+            assert!(codex.import_transcript(id, root.path(), &path).is_err());
+        }
     }
 
     #[test]
@@ -2056,6 +2334,25 @@ mod current {
             {"type":tag,"text":text}, {"type":"image","image_url":"hidden"}
         ]}}})
         .to_string()
+    }
+
+    #[test]
+    fn replay_preserves_public_phases_and_summaries_without_reading_private_content() {
+        let text = concat!(
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"part\",\"phase\":\"partial_answer\"}}\n",
+            "{\"type\":\"response_item\",\"payload\":{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"public\"}],\"content\":[{\"text\":\"private\"}],\"encrypted_content\":\"ciphertext\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"private\"}}\n"
+        );
+        let messages = utterances_of(text);
+        assert_eq!(messages.len(), 3);
+        for (index, kind) in [(0, "partial_answer"), (1, "reasoning_summary")] {
+            let Utterance::Content { block, .. } = &messages[index] else {
+                panic!("semantic block missing")
+            };
+            assert_eq!(block["_meta"]["io.khor.message"]["kind"], kind);
+            assert!(!block.to_string().contains("private"));
+        }
+        assert_eq!(messages[2], Utterance::User("private".into()));
     }
 
     #[test]

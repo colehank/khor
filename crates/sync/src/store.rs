@@ -1035,20 +1035,125 @@ fn read_blocks<D: Doc>(
     Ok(result)
 }
 
-/// Read an immutable configuration snapshot without a pen/pile lease, creating
-/// files, reseeding, updating a ledger or keeping a cache. A moving/incomplete
-/// document is a failed read; the caller may preserve its old display snapshot.
+const SNAPSHOT_CHANGED: &str = "configuration changed or is incomplete during read-only snapshot";
+
+/// Read-only recovery/configuration consumers remain strict: no retry can
+/// silently bind a write prerequisite to a different identity or generation.
 pub fn read_snapshot<D: Doc>(dir: &Path, peer: u64) -> Result<D, String> {
-    let before = snapshot_fingerprint(dir)?;
+    stable_snapshot(
+        dir,
+        None::<fn() -> Result<bool, String>>,
+        |blocks, epoch| read_snapshot_from(dir, peer, blocks, epoch),
+    )
+    .map(|(doc, _, _, _)| doc)
+}
+
+/// A caller with an existing authority proof may resample one moving
+/// publication. The proof is checked before and after the second attempt.
+pub fn read_snapshot_guarded<D: Doc>(
+    dir: &Path,
+    peer: u64,
+    unchanged_authority: impl Fn() -> Result<bool, String>,
+) -> Result<D, String> {
+    stable_snapshot(dir, Some(unchanged_authority), |blocks, epoch| {
+        read_snapshot_from(dir, peer, blocks, epoch)
+    })
+    .map(|(doc, _, _, _)| doc)
+}
+
+type DirectoryObject = Option<(u64, u64)>;
+
+fn snapshot_directory(dir: &Path) -> Result<DirectoryObject, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match fs::metadata(dir) {
+            Ok(meta) if meta.is_dir() => Ok(Some((meta.dev(), meta.ino()))),
+            Ok(_) => Err(SNAPSHOT_CHANGED.into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+            GetFileInformationByHandle,
+        };
+        let file = match fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !file.metadata().map_err(|error| error.to_string())?.is_dir() {
+            return Err(SNAPSHOT_CHANGED.into());
+        }
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(Some((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        )))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
+        Err("read-only snapshot directory identity is unsupported".into())
+    }
+}
+
+/// Never waits, writes or takes a pen/pile lock. Exactly one resample is
+/// allowed, and only a changed immutable-block publication can trigger it.
+fn stable_snapshot<T>(
+    dir: &Path,
+    authority: Option<impl Fn() -> Result<bool, String>>,
+    mut read: impl FnMut(&Fingerprint, u32) -> Result<T, String>,
+) -> Result<(T, Fingerprint, u32, DirectoryObject), String> {
+    let object = snapshot_directory(dir)?;
     let epoch = read_epoch(dir);
-    read_snapshot_from(dir, peer, &before, epoch)
+    let check_authority = || {
+        authority
+            .as_ref()
+            .map(|guard| guard())
+            .transpose()
+            .map(|proof| proof.unwrap_or(false))
+    };
+    for attempt in 0..=1 {
+        if attempt != 0 && !check_authority()? {
+            return Err(SNAPSHOT_CHANGED.into());
+        }
+        let before = snapshot_fingerprint(dir)?;
+        let result = read(&before, epoch);
+        let after = snapshot_fingerprint(dir)?;
+        if snapshot_directory(dir)? != object || read_epoch(dir) != epoch {
+            return Err(SNAPSHOT_CHANGED.into());
+        }
+        if after != before {
+            if attempt == 0 && check_authority()? {
+                continue;
+            }
+            return Err(SNAPSHOT_CHANGED.into());
+        }
+        if attempt != 0 && !check_authority()? {
+            return Err(SNAPSHOT_CHANGED.into());
+        }
+        return result.map(|value| (value, before, epoch, object));
+    }
+    unreachable!()
 }
 
 fn read_snapshot_from<D: Doc>(
     dir: &Path,
     peer: u64,
     before: &Fingerprint,
-    epoch: u32,
+    _epoch: u32,
 ) -> Result<D, String> {
     let doc = D::open(peer)?;
     let imported = read_blocks(dir, &doc, &Default::default())?;
@@ -1063,10 +1168,8 @@ fn read_snapshot_from<D: Doc>(
             .pending
             .iter()
             .any(|(writer, end)| version.get(writer).copied().unwrap_or(0) < *end)
-        || snapshot_fingerprint(dir)? != *before
-        || read_epoch(dir) != epoch
     {
-        return Err("configuration changed or is incomplete during read-only snapshot".into());
+        return Err(SNAPSHOT_CHANGED.into());
     }
     Ok(doc)
 }
@@ -1097,68 +1200,69 @@ fn snapshot_fingerprint(dir: &Path) -> Result<Fingerprint, String> {
     Ok(fingerprint)
 }
 
-/// A reader of one pile that never takes a writer's pen or rewrites its
-/// ledger. Validate the published blocks on every lookup. A cache hit is
-/// reusable across requests, including changes made by another process.
+/// A reader of one pile. Every result, including a cache hit, owes a
+/// publication check after the cache mutex is released.
 pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>);
-
 struct ReadSnapshot<D> {
     directory: PathBuf,
     blocks: Fingerprint,
     epoch: u32,
+    object: DirectoryObject,
+    peer: u64,
     doc: std::sync::Arc<D>,
 }
-
 impl<D> Default for SnapshotReader<D> {
     fn default() -> Self {
         Self(std::sync::Mutex::new(None))
     }
 }
-
 impl<D: Doc + 'static> SnapshotReader<D> {
     pub fn read(&self, dir: &Path, peer: u64) -> Result<std::sync::Arc<D>, String> {
-        let blocks = snapshot_fingerprint(dir)?;
-        let epoch = read_epoch(dir);
-        let kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(snapshot) = kept.as_ref().filter(|snapshot| {
-            snapshot.directory == dir && snapshot.epoch == epoch && snapshot.blocks == blocks
-        }) {
-            return Ok(snapshot.doc.clone());
-        }
-        drop(kept);
-
-        // A mutable open often already assembled this exact set of blocks.
-        // A partial or broken cache entry is never used for a fresh read.
-        let snapshot = KEPT
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(dir)
-            .filter(|kept| {
-                kept.kind == std::any::TypeId::of::<D>()
-                    && kept.broken.is_empty()
-                    && kept.fingerprint == blocks
-            })
-            .map(|kept| kept.snapshot.clone());
-        let doc = if let Some(snapshot) = snapshot {
-            let doc = D::open(peer)?;
-            let report = doc.merge_report(&snapshot)?;
-            if !report.pending.is_empty()
-                || snapshot_fingerprint(dir)? != blocks
-                || read_epoch(dir) != epoch
-            {
-                return Err(
-                    "configuration changed or is incomplete during read-only snapshot".into(),
-                );
+        self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>)
+    }
+    pub fn read_guarded(
+        &self,
+        dir: &Path,
+        peer: u64,
+        unchanged_authority: impl Fn() -> Result<bool, String>,
+    ) -> Result<std::sync::Arc<D>, String> {
+        self.read_inner(dir, peer, Some(unchanged_authority))
+    }
+    fn read_inner(
+        &self,
+        dir: &Path,
+        peer: u64,
+        authority: Option<impl Fn() -> Result<bool, String>>,
+    ) -> Result<std::sync::Arc<D>, String> {
+        let (doc, blocks, epoch, object) = stable_snapshot(dir, authority, |blocks, epoch| {
+            let object = snapshot_directory(dir)?;
+            let cached = self
+                .0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .filter(|snapshot| {
+                    snapshot.directory == dir
+                        && snapshot.blocks == *blocks
+                        && snapshot.epoch == epoch
+                        && snapshot.object == object
+                        && snapshot.peer == peer
+                })
+                .map(|snapshot| snapshot.doc.clone());
+            if let Some(doc) = cached {
+                return Ok(doc);
             }
-            doc
-        } else {
-            read_snapshot_from(dir, peer, &blocks, epoch)?
-        };
-        let doc = std::sync::Arc::new(doc);
+            // The writer's global KEPT snapshot is not bound to a directory
+            // object or authority. A new reader imports immutable blocks once
+            // rather than treating equal names/times as an identity proof.
+            read_snapshot_from(dir, peer, blocks, epoch).map(std::sync::Arc::new)
+        })?;
         *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(ReadSnapshot {
             directory: dir.to_path_buf(),
             blocks,
             epoch,
+            object,
+            peer,
             doc: doc.clone(),
         });
         Ok(doc)
@@ -1171,6 +1275,217 @@ fn remember_pending(pending: &mut BTreeMap<u64, i32>, report: &MergeReport) {
             .entry(span.writer)
             .and_modify(|end| *end = (*end).max(span.end))
             .or_insert(span.end);
+    }
+}
+
+#[cfg(test)]
+mod snapshot_boundaries {
+    use super::*;
+    use crate::devices::DeviceDoc;
+    use std::cell::Cell;
+
+    fn fixture(tag: &str) -> (PathBuf, Loaded<DeviceDoc>) {
+        let dir = crate::testutil::tmpdir(tag);
+        let mut writer = load_pile::<DeviceDoc>(&dir, 0x776).unwrap();
+        writer.doc.upsert("first", "first", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        (dir, writer)
+    }
+
+    #[test]
+    fn one_moving_publication_is_resampled_only_with_unchanged_authority() {
+        let (dir, mut writer) = fixture("snapshot-moving");
+        let mut attempts = 0;
+        let (doc, _, _, _) = stable_snapshot(&dir, Some(|| Ok(true)), |blocks, epoch| {
+            attempts += 1;
+            let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x777, blocks, epoch);
+            if attempts == 1 {
+                writer.doc.upsert("second", "second", &[]).unwrap();
+                writer.store.flush(&writer.doc).unwrap();
+            }
+            doc
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(doc.all().len(), 2);
+    }
+
+    #[test]
+    fn stable_corrupt_and_pending_publications_are_not_retried() {
+        let (dir, writer) = fixture("snapshot-corrupt");
+        drop(writer);
+        let block = blocks(&dir).unwrap().pop().unwrap();
+        fs::write(block, b"stable invalid block").unwrap();
+        let calls = Cell::new(0);
+        assert!(
+            read_snapshot_guarded::<DeviceDoc>(&dir, 0x778, || {
+                calls.set(calls.get() + 1);
+                Ok(true)
+            })
+            .is_err()
+        );
+        assert_eq!(
+            calls.get(),
+            0,
+            "stable corruption is not a moving publication"
+        );
+
+        let pending_dir = crate::testutil::tmpdir("snapshot-pending");
+        fs::create_dir_all(&pending_dir).unwrap();
+        let doc = DeviceDoc::open(0x779).unwrap();
+        doc.upsert("before", "before", &[]).unwrap();
+        let before = doc.version();
+        doc.upsert("after", "after", &[]).unwrap();
+        fs::write(
+            pending_dir.join("u-0000000000000779-00000000.loro"),
+            doc.changes_since(&before).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            read_snapshot_guarded::<DeviceDoc>(&pending_dir, 0x780, || {
+                calls.set(calls.get() + 1);
+                Ok(true)
+            })
+            .is_err()
+        );
+        assert_eq!(
+            calls.get(),
+            0,
+            "unresolved dependencies cannot authorize a retry"
+        );
+    }
+
+    #[test]
+    fn strict_read_and_changed_authority_never_resample() {
+        for guarded in [false, true] {
+            let (dir, mut writer) = fixture(if guarded {
+                "snapshot-authority"
+            } else {
+                "snapshot-strict"
+            });
+            let mut attempts = 0;
+            let result = stable_snapshot(
+                &dir,
+                if guarded { Some(|| Ok(false)) } else { None },
+                |blocks, epoch| {
+                    attempts += 1;
+                    let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x781, blocks, epoch);
+                    writer.doc.upsert("second", "second", &[]).unwrap();
+                    writer.store.flush(&writer.doc).unwrap();
+                    doc
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(attempts, 1);
+        }
+    }
+
+    #[test]
+    fn changed_identity_before_or_during_resample_rejects_prepared_data() {
+        for change_on in [1, 2] {
+            let (dir, mut writer) = fixture(if change_on == 1 {
+                "snapshot-identity-before"
+            } else {
+                "snapshot-identity-during"
+            });
+            let identity = dir.join("reader.identity");
+            fs::write(&identity, b"original private identity").unwrap();
+            let original = fs::read(&identity).unwrap();
+            let mut attempts = 0;
+            let result = stable_snapshot(
+                &dir,
+                Some(|| Ok(fs::read(&identity).map_err(|error| error.to_string())? == original)),
+                |blocks, epoch| {
+                    attempts += 1;
+                    let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x786, blocks, epoch);
+                    if attempts == 1 {
+                        writer.doc.upsert("second", "second", &[]).unwrap();
+                        writer.store.flush(&writer.doc).unwrap();
+                    }
+                    if attempts == change_on {
+                        fs::write(&identity, b"replacement private identity").unwrap();
+                    }
+                    doc
+                },
+            );
+            assert!(
+                result.is_err(),
+                "prepared data cannot cross an identity boundary"
+            );
+            assert_eq!(attempts, change_on);
+        }
+    }
+
+    #[test]
+    fn epoch_or_directory_replacement_cannot_resample() {
+        for replace in [false, true] {
+            let (dir, writer) = fixture(if replace {
+                "snapshot-directory"
+            } else {
+                "snapshot-epoch"
+            });
+            let mut attempts = 0;
+            let proof_calls = Cell::new(0);
+            let result = stable_snapshot(
+                &dir,
+                Some(|| {
+                    proof_calls.set(proof_calls.get() + 1);
+                    Ok(true)
+                }),
+                |blocks, epoch| {
+                    attempts += 1;
+                    let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x782, blocks, epoch);
+                    if replace {
+                        fs::rename(&dir, dir.with_extension("aside")).unwrap();
+                        fs::create_dir(&dir).unwrap();
+                    } else {
+                        fs::write(dir.join(EPOCH_FILE), format!("{}", epoch + 1)).unwrap();
+                    }
+                    doc
+                },
+            );
+            drop(writer);
+            assert!(result.is_err());
+            assert_eq!((attempts, proof_calls.get()), (1, 0));
+        }
+    }
+
+    #[test]
+    fn repeated_movement_is_bounded_and_guard_errors_stay_errors() {
+        let (dir, mut writer) = fixture("snapshot-bounded");
+        let mut attempts = 0;
+        let result = stable_snapshot(&dir, Some(|| Ok(true)), |blocks, epoch| {
+            attempts += 1;
+            let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x783, blocks, epoch);
+            writer
+                .doc
+                .upsert(&format!("row-{attempts}"), "changed", &[])
+                .unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+            doc
+        });
+        assert!(result.is_err());
+        assert_eq!(attempts, 2);
+        let result = stable_snapshot(
+            &dir,
+            Some(|| Err("authority IO refused".to_owned())),
+            |blocks, epoch| {
+                let doc = read_snapshot_from::<DeviceDoc>(&dir, 0x784, blocks, epoch);
+                writer.doc.upsert("last", "last", &[]).unwrap();
+                writer.store.flush(&writer.doc).unwrap();
+                doc
+            },
+        );
+        assert_eq!(result.err().as_deref(), Some("authority IO refused"));
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        assert_eq!(
+            reader
+                .read_guarded(&dir, 0x785, || Ok(true))
+                .unwrap()
+                .all()
+                .len(),
+            4
+        );
     }
 }
 

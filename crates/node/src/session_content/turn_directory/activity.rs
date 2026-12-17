@@ -316,11 +316,34 @@ pub enum ActivityState {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ActivityRead {
     pub state: ActivityState,
+    #[serde(serialize_with = "serialize_calls")]
     pub calls: Vec<ToolSummary>,
     pub records: Vec<ToolPosition>,
     pub handled: Vec<ToolPosition>,
     pub more: bool,
 }
+
+// Compact MessagePack structs are positional. Omitting a missing presentation
+// shifts the call ID into its slot, including in group.latest and span.latest.
+// Use named fields for these sparse trees on both the peer and resident hops.
+// Serde still accepts legacy positional structs. Materialize just one bounded
+// summary at a time and keep JSON, cursors and other frames unchanged.
+fn serialize_calls<S: serde::Serializer>(
+    calls: &[ToolSummary],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    if serializer.is_human_readable() {
+        return calls.serialize(serializer);
+    }
+    let mut seq = serializer.serialize_seq(Some(calls.len()))?;
+    for call in calls {
+        let named = serde_json::to_value(call).map_err(serde::ser::Error::custom)?;
+        seq.serialize_element(&named)?;
+    }
+    seq.end()
+}
+
 impl ActivityRead {
     pub fn state(state: ActivityState) -> Self {
         Self {
@@ -515,6 +538,13 @@ impl Context {
                 if !t.trim().is_empty() {
                     self.close(db, end, true)?
                 }
+                return Ok(());
+            }
+            ContentEvent::Native(Utterance::Content { user: false, block })
+                if block["type"] == "text"
+                    && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
+            {
+                self.close(db, end, true)?;
                 return Ok(());
             }
             ContentEvent::Native(_) => {

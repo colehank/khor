@@ -1,6 +1,6 @@
 //! Stdio transport for connecting ACP components via standard input/output.
 
-use crate::{ByteStreams, ConnectTo, LineDirection, Role};
+use crate::{ByteStreams, Channel, ConnectTo, ConnectionDriver, DynConnectTo, LineDirection, Role};
 use std::sync::Arc;
 
 /// A transport that connects to an ACP peer via standard input/output.
@@ -35,19 +35,8 @@ impl Stdio {
         self.debug_callback = Some(Arc::new(callback));
         self
     }
-}
 
-impl Default for Stdio {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
-    async fn connect_to(
-        self,
-        client: impl ConnectTo<Counterpart::Counterpart>,
-    ) -> Result<(), crate::Error> {
+    fn transport<R: Role>(self) -> DynConnectTo<R> {
         let stdin = blocking::Unblock::new(std::io::stdin());
         let stdout = blocking::Unblock::new(std::io::stdout());
 
@@ -73,13 +62,31 @@ impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
             ))
                 as std::pin::Pin<Box<dyn futures::Sink<String, Error = std::io::Error> + Send>>;
 
-            ConnectTo::<Counterpart>::connect_to(
-                crate::Lines::new(outgoing_sink, incoming_lines),
-                client,
-            )
-            .await
+            DynConnectTo::new(crate::Lines::new(outgoing_sink, incoming_lines))
         } else {
-            ConnectTo::<Counterpart>::connect_to(ByteStreams::new(stdout, stdin), client).await
+            DynConnectTo::new(ByteStreams::new(stdout, stdin))
         }
+    }
+}
+
+impl Default for Stdio {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
+    async fn connect_to(
+        self,
+        client: impl ConnectTo<Counterpart::Counterpart>,
+    ) -> Result<(), crate::Error> {
+        self.transport::<Counterpart>().connect_to(client).await
+    }
+
+    fn into_channel_and_future(self) -> (Channel, Option<ConnectionDriver>) {
+        // Khor: preserve the physical writer's finish hook. The default
+        // channel bridge can return from connect_with after stdin EOF while
+        // the last accepted reply is still waiting to be flushed to stdout.
+        self.transport::<Counterpart>().into_channel_and_future()
     }
 }

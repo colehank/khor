@@ -45,7 +45,9 @@
 //! mesh run different agents while both reported the same name.
 
 /// One agent the registry knows about.
-pub struct Known {
+/// The two tables can have identical names and rollback argv. Registration
+/// provenance comes from the table the user selected, never those strings.
+pub struct Known<const BUILTIN: bool = false> {
     /// The registry's own id, which is what a person types.
     pub id: &'static str,
     /// The registry's display name.
@@ -58,10 +60,22 @@ pub struct Known {
     pub argv: Option<&'static [&'static str]>,
 }
 
+/// These adapters live in the signed Khor CLI. A host may run a different
+/// release than the requesting client. The old argv remains for older peers.
+pub const ADAPTER_VERSION: &str = "0.2.0-rc.44";
+
+pub fn shim(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "codex-acp" => Some(("codex", "_codexagent")),
+        "claude-acp" => Some(("claude", "_cagent")),
+        _ => None,
+    }
+}
+
 /// First-party launch defaults, independent of the dated registry snapshot.
 /// DSH is installed and configured on the execution computer. No package is
 /// downloaded, and no credential or machine-specific path travels in this data.
-pub const BUILTIN_ACP: &[Known] = &[
+pub const BUILTIN_ACP: &[Known<true>] = &[
     Known {
         id: "claude-acp",
         name: "Claude",
@@ -82,7 +96,7 @@ pub const BUILTIN_ACP: &[Known] = &[
     },
 ];
 
-pub fn builtin(id: &str) -> Option<&'static Known> {
+pub fn builtin(id: &str) -> Option<&'static Known<true>> {
     BUILTIN_ACP.iter().find(|agent| agent.id == id)
 }
 
@@ -372,11 +386,24 @@ impl Known {
     pub fn find(id: &str) -> Option<&'static Known> {
         KNOWN.iter().find(|k| k.id == id)
     }
+}
 
+impl<const BUILTIN: bool> Known<BUILTIN> {
     /// This entry as a launch spec, when khor has an argv for it.
     pub fn spec(&self) -> Option<crate::agents::Spec> {
         let argv: Vec<String> = self.argv?.iter().map(|s| (*s).to_owned()).collect();
-        crate::agents::Spec::from_argv(&argv)
+        use super::Origin;
+        let mut spec = crate::agents::Spec::from_argv(&argv)?;
+        let id = self.id.to_owned();
+        spec.origin = Some(if BUILTIN {
+            Origin::Builtin { id }
+        } else {
+            Origin::Registry {
+                id,
+                revision: TAKEN.to_owned(),
+            }
+        });
+        Some(spec)
     }
 }
 

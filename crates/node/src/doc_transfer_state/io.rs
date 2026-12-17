@@ -19,7 +19,7 @@ const HEADER: usize = 8 + 8 + 8 + 32;
 static LOCAL: Mutex<()> = Mutex::new(());
 const ROOT_LIMIT: usize = 64;
 const WAITER_LIMIT: usize = 64;
-const OPEN_WAIT: Duration = Duration::from_secs(1);
+pub(super) const OPEN_WAIT: Duration = Duration::from_secs(1);
 static ROOTS: Mutex<RootAdmission> = Mutex::new(RootAdmission {
     owners: Vec::new(),
     waiters: Vec::new(),
@@ -36,9 +36,11 @@ pub(super) static TEST_SERIAL: Mutex<()> = Mutex::new(());
 pub(super) struct Gate {
     _local: MutexGuard<'static, ()>,
     _file: File,
+    trace_owner: u64,
 }
 impl Drop for Gate {
     fn drop(&mut self) {
+        crate::read_trace::Span::event("metadata_releasing", self.trace_owner);
         METADATA_HELD.set(false);
     }
 }
@@ -47,6 +49,7 @@ struct RootOwner {
     id: u64,
     root: PathBuf,
     thread: ThreadId,
+    trace: u64,
 }
 struct WaitingRoot {
     id: u64,
@@ -77,7 +80,9 @@ impl RootAdmission {
             id,
             root: root.into(),
             thread: std::thread::current().id(),
+            trace: crate::read_trace::Span::current(),
         });
+        crate::read_trace::Span::event("root_admitted", id);
         Ok(RootPermit {
             id,
             root: root.into(),
@@ -97,9 +102,13 @@ impl RootAdmission {
                 .iter()
                 .any(|owner| owner.thread == std::thread::current().id())
         {
+            crate::read_trace::Span::event("root_order_refused", 0);
             return Err(Error::busy());
         }
         let owned = self.owners.iter().any(|owner| owner.root == root);
+        if let Some(owner) = self.owners.iter().find(|owner| owner.root == root) {
+            crate::read_trace::Span::event("root_wait_local_owner", owner.trace);
+        }
         let first = self.waiters.iter().find(|waiting| waiting.root == root);
         let our_turn = first.is_none_or(|first| {
             waiter
@@ -162,6 +171,13 @@ pub(crate) struct RootPermit {
     _thread: PhantomData<Rc<()>>,
 }
 impl RootPermit {
+    #[cfg(test)]
+    pub(crate) fn has_waiter(&self) -> bool {
+        roots()
+            .waiters
+            .iter()
+            .any(|waiter| waiter.root == self.root)
+    }
     pub(crate) fn try_acquire(root: &Path) -> Result<Self, Error> {
         let mut admission = roots();
         if admission.owners.iter().any(|owner| owner.root == root) {
@@ -173,6 +189,8 @@ impl RootPermit {
         Self::acquire_with_wait(root, OPEN_WAIT)
     }
     pub(crate) fn acquire_with_wait(root: &Path, wait: Duration) -> Result<Self, Error> {
+        let mut trace = crate::read_trace::Span::new("root_admission_wait");
+        trace.outcome("busy");
         let until = Instant::now() + wait;
         // The mutex guard drops before a registered waiter's cleanup can lock it.
         let mut waiter = None;
@@ -187,6 +205,7 @@ impl RootPermit {
                 if permit.wait_remaining.is_some_and(|left| left.is_zero()) {
                     return Err(Error::busy());
                 }
+                trace.outcome("ok");
                 return Ok(permit);
             }
             let remaining = until.saturating_duration_since(Instant::now());
@@ -272,13 +291,14 @@ impl RootPermit {
             permit: self,
             file: None,
         };
-        owned.acquire_file(true)?;
+        crate::read_trace::measure("trust_fence_wait", || owned.acquire_file(true))?;
         Ok(owned)
     }
 }
 impl Drop for RootPermit {
     fn drop(&mut self) {
         roots().owners.retain(|owner| owner.id != self.id);
+        crate::read_trace::Span::event("root_released", self.id);
         root_changed();
     }
 }
@@ -288,6 +308,13 @@ pub(crate) struct RootGate {
     file: Option<File>,
 }
 impl RootGate {
+    pub(crate) fn require_held(&self, root: &Path) -> Result<(), Error> {
+        if self.permit.root != root || self.file.is_none() {
+            return Err("trust mutation requires the matching root fence".into());
+        }
+        Ok(())
+    }
+
     fn acquire_file(&mut self, wait: bool) -> Result<(), Error> {
         debug_assert!(self.file.is_none());
         if self
@@ -316,7 +343,10 @@ impl RootGate {
                     self.file = Some(file);
                     return Ok(());
                 }
-                Err(fs::TryLockError::WouldBlock) if wait => self.permit.wait_for_lock()?,
+                Err(fs::TryLockError::WouldBlock) if wait => {
+                    crate::read_trace::Span::event("trust_wait_external_or_unknown", 0);
+                    self.permit.wait_for_lock()?;
+                }
                 Err(fs::TryLockError::WouldBlock) => return Err(Error::busy()),
                 Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
             }
@@ -431,6 +461,169 @@ pub(super) enum BootstrapView {
     Recover,
 }
 
+pub(super) type ReaderDirectoryObject = Option<(u64, u64)>;
+
+/// A physical directory proof for one bounded read-only resample. No gate or
+/// writer is acquired; a missing/replaced/reparse directory cannot be followed.
+pub(super) fn reader_directory_object(root: &Path) -> Result<ReaderDirectoryObject, String> {
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(error(why)),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("unsafe transfer metadata directory".into());
+    }
+    private(&metadata)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Some((metadata.dev(), metadata.ino())))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
+        };
+        let file = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root)
+            .map_err(error)?;
+        let opened = file.metadata().map_err(error)?;
+        if !opened.is_dir() || opened.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("unsafe transfer metadata directory".into());
+        }
+        private(&opened)?;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        Ok(Some((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        )))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("transfer metadata directory identity is unsupported".into())
+    }
+}
+
+/// Read-only publication selector. `None` means a writer/recovery is in flight.
+/// This does not authorize bootstrap or recovery and never acquires a lease.
+/// A new selector is only reusable after its complete image has been validated.
+pub(super) fn reader_stamp(root: &Path) -> Result<Option<[u8; 32]>, String> {
+    match fs::symlink_metadata(root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(*blake3::hash(b"absent transfer journal").as_bytes()));
+        }
+        Err(why) => return Err(error(why)),
+        Ok(metadata) => {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("unsafe transfer metadata directory".into());
+            }
+            private(&metadata)?;
+        }
+    }
+    for (count, entry) in fs::read_dir(root).map_err(error)?.enumerate() {
+        let entry = entry.map_err(error)?;
+        if count >= 3
+            || !matches!(
+                entry.file_name().to_str(),
+                Some("gate" | "registry" | "registry.next")
+            )
+        {
+            return Err("unrecognized transfer metadata file; reconciliation required".into());
+        }
+        if entry.file_name().to_str() == Some("registry.next") {
+            return Ok(None);
+        }
+        let metadata = fs::symlink_metadata(entry.path()).map_err(error)?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err("unsafe transfer metadata file".into());
+        }
+        if entry.file_name().to_str() == Some("gate") {
+            private(&metadata)?;
+        } else {
+            private_snapshot(&metadata)?;
+        }
+    }
+    let path = root.join("registry");
+    let mut options = options();
+    options.write(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(*blake3::hash(b"absent transfer journal").as_bytes()));
+        }
+        Err(why) => return Err(error(why)),
+    };
+    let metadata = file.metadata().map_err(error)?;
+    if !metadata.is_file() {
+        return Err("transfer metadata control is not a file".into());
+    }
+    private_snapshot(&metadata)?;
+    let mut header = [0; HEADER];
+    (&mut file)
+        .take(HEADER as u64)
+        .read_exact(&mut header)
+        .map_err(error)?;
+    let length = u64::from_be_bytes(header[16..24].try_into().unwrap());
+    if &header[..8] != MAGIC
+        || u64::from_be_bytes(header[8..16].try_into().unwrap()) == 0
+        || length > MAX_IMAGE as u64
+        || metadata.len() != HEADER as u64 + length
+    {
+        return Err("invalid transfer metadata publication selector".into());
+    }
+    if root.join("registry.next").try_exists().map_err(error)? {
+        return Ok(None);
+    }
+    let mut stamp = blake3::Hasher::new();
+    stamp.update(&header);
+    // The immutable-publication contract gives the header its meaning. Also
+    // detect replacement/in-place corruption that retained an old header.
+    for time in [metadata.modified(), metadata.created()] {
+        if let Ok(time) = time {
+            if let Ok(age) = time.duration_since(std::time::UNIX_EPOCH) {
+                stamp.update(&age.as_nanos().to_be_bytes());
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        stamp.update(&metadata.dev().to_be_bytes());
+        stamp.update(&metadata.ino().to_be_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        stamp.update(&information.dwVolumeSerialNumber.to_be_bytes());
+        stamp.update(&information.nFileIndexHigh.to_be_bytes());
+        stamp.update(&information.nFileIndexLow.to_be_bytes());
+    }
+    Ok(Some(*stamp.finalize().as_bytes()))
+}
+
 /// Atomic registry reads do not acquire/mutate a transfer owner. Before any
 /// trust bootstrap, a critical intent must be recovered under both leases.
 /// The caller holds the root fence: Ready writers need that same fence, while
@@ -503,14 +696,18 @@ pub(super) fn bootstrap_view(root: &Path) -> Result<BootstrapView, String> {
     Ok(BootstrapView::Images(images))
 }
 
+#[cfg(test)]
 pub(super) fn gate(root: &Path) -> Result<Gate, Error> {
     try_gate(root)?.ok_or_else(Error::busy)
 }
-fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
+pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     let local = match LOCAL.try_lock() {
         Ok(guard) => guard,
         Err(TryLockError::Poisoned(error)) => error.into_inner(),
-        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::WouldBlock) => {
+            crate::read_trace::Span::event("metadata_wait_local_owner", 0);
+            return Ok(None);
+        }
     };
     private_dir(root)?;
     let file = open(root.join("gate").as_path(), true)?;
@@ -519,13 +716,18 @@ fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     }
     match file.try_lock() {
         Ok(()) => (),
-        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::WouldBlock) => {
+            crate::read_trace::Span::event("metadata_wait_external_or_unknown", 0);
+            return Ok(None);
+        }
         Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
     }
     METADATA_HELD.set(true);
+    crate::read_trace::Span::event("metadata_acquired", crate::read_trace::Span::current());
     Ok(Some(Gate {
         _local: local,
         _file: file,
+        trace_owner: crate::read_trace::Span::current(),
     }))
 }
 
@@ -1315,6 +1517,55 @@ mod tests {
             fs::remove_file(&target).unwrap();
         }
     }
+    #[test]
+    fn read_trace_identifies_local_holder_timeout_and_recovery() {
+        let _trace_serial = crate::read_trace::TEST_TRACE_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _capture = crate::read_trace::test_trace();
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fixture = Fixture::new();
+        let mut owner = crate::read_trace::Span::new("fixture_sync_owner");
+        let owner_id = crate::read_trace::Span::current();
+        let held = RootPermit::acquire(&fixture.0).unwrap();
+        let root = fixture.0.clone();
+        let (failed, waiter_id) = std::thread::spawn(move || {
+            let _capture = crate::read_trace::test_trace();
+            let mut waiter = crate::read_trace::Span::new("fixture_list_waiter");
+            let id = crate::read_trace::Span::current();
+            let failed = RootPermit::acquire_with_wait(&root, Duration::from_millis(30))
+                .err()
+                .is_some_and(|error| error.kind == crate::proto::DocTransferFailure::Busy);
+            waiter.outcome(if failed { "busy" } else { "unexpected" });
+            (failed, id)
+        })
+        .join()
+        .unwrap();
+        drop(held);
+        owner.outcome("ok");
+        drop(owner);
+        let recovered = RootPermit::acquire(&fixture.0).unwrap();
+        drop(recovered);
+        assert!(failed);
+        let rows = crate::read_trace::snapshot();
+        let admission = rows
+            .iter()
+            .find(|row| row.parent == owner_id && row.stage == "root_admission_wait")
+            .unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.stage == "root_wait_local_owner" && row.related == admission.id)
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.id == waiter_id && row.event == "busy")
+        );
+        // Export only this fixture's anonymous records, never the temp path.
+        for row in rows.into_iter().filter(|row| row.id >= owner_id) {
+            eprintln!("KHOR_READ_TRACE {}", serde_json::to_string(&row).unwrap());
+        }
+    }
+
     #[test]
     fn ordinary_open_waits_for_a_same_root_control_lease_then_reuses_its_anchor() {
         use std::sync::mpsc;

@@ -36,11 +36,11 @@ fn a_ghost_waiter_reaps_even_when_the_pid_receiver_leaves() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let pid = match spawn_ghost_with_waiter(normal, deadline) {
-        Ok(pid) => pid,
+    let ghost = match spawn_ghost_with_waiter(normal, deadline) {
+        Ok(ghost) => ghost,
         Err(_) => panic!("the actual ghost waiter did not report its child"),
     };
-    while crate::link::pid_alive(pid) {
+    while !ghost.reaped.load(Ordering::Acquire) || crate::link::pid_alive(ghost.pid) {
         assert!(
             Instant::now() < deadline,
             "the waiter left its child unreaped"

@@ -7,7 +7,7 @@ use khor_core::State;
 
 mod state;
 
-use super::{Adaptor, CRASH_GRACE_MS, Procs, Sighting, Sweep, id_for, read_text};
+use super::{Adaptor, CRASH_GRACE_MS, Procs, Sighting, Sweep, read_text};
 
 /// The one `waitingFor` reason that is 待批.
 ///
@@ -135,8 +135,7 @@ fn ms_of(at: std::time::SystemTime) -> i64 {
 /// The list's post-pass asks this for every claude row that has no
 /// place of its own, every poll. A transcript's `cwd` never changes
 /// once written, so a found answer is a fact about the file and is kept
-/// for the life of the process — the same reasoning `ai_title` gives
-/// for its permanent cache. A **miss is kept against the file's length
+/// for the life of the process. A **miss is kept against the file's length
 /// and mtime**: an unchanged file is not read again, so the placeless
 /// rows are not the ones read on every poll; but a transcript caught
 /// before its first entry is written gets that entry, and a miss
@@ -411,7 +410,7 @@ impl Claude {
                 rows.push(khor_acp::CatalogSession {
                     id: id.to_owned(),
                     cwd: cwd_in(&path).map(PathBuf::from).unwrap_or_default(),
-                    title: read_ai_title(&path),
+                    title: read_transcript_title(&path),
                     updated_at: super::modified_at(&path),
                     archived: None,
                 });
@@ -481,52 +480,12 @@ impl Claude {
         out
     }
 
-    /// The name claude gave this conversation itself, if it has given
-    /// one — what its own UI shows instead of `tokens-50`.
-    ///
-    /// # Why the head, and why 256 lines
-    ///
-    /// claude writes an `ai-title` record into the transcript, and
-    /// writes it **over and over**: measured across this machine's
-    /// transcripts on 2026-08-30, one 26 MB file carried 441 of them
-    /// and **every one held the same string**. So the first is the
-    /// answer and there is nothing later to prefer.
-    ///
-    /// The bound matters because these files get large — the biggest
-    /// here is 280 MB, and a list poll touches one per row. Measured on
-    /// that file, reading 128 lines costs **0.30 ms**. Across 93
-    /// transcripts the first `ai-title` sat at line 1 at the earliest,
-    /// 17 in the median, and **130 at the worst**; 256 is that worst
-    /// case with room, and still under a millisecond.
-    ///
-    /// **What a session past the bound degrades to is the row it has
-    /// today** — claude's own `tokens-50` — not a blank and not a
-    /// guess. That is the whole reason a bound is allowed here.
-    ///
-    /// # The cache is stronger than `last_said`'s, for a measured reason
-    ///
-    /// A found title is cached **forever**, with no mtime check,
-    /// because the value does not change within a file. A miss is
-    /// re-checked whenever the file moves: 49 of 93 transcripts had no
-    /// title at all, and a short session that has not earned one yet
-    /// may earn one later.
+    /// Prefer an explicit user rename over Claude's generated name.
+    /// A user can rename a session after a previous successful lookup,
+    /// so a found title must not be cached for the life of this process.
     pub fn ai_title(&self, leaf: &str) -> Option<String> {
-        use std::collections::HashMap;
-        use std::sync::{Mutex, OnceLock};
-        type Cache = HashMap<PathBuf, (std::time::SystemTime, Option<String>)>;
-        static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-        let (path, mtime) = self.transcript_path(leaf)?;
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Some((t, title)) = cache.lock().unwrap().get(&path) {
-            // A hit is final; a miss is only as good as the file it was
-            // taken from.
-            if title.is_some() || *t == mtime {
-                return title.clone();
-            }
-        }
-        let found = read_ai_title(&path);
-        cache.lock().unwrap().insert(path, (mtime, found.clone()));
-        found
+        let (path, _) = self.unique_transcript_path(leaf, None).ok()??;
+        read_transcript_title(&path)
     }
 
     pub(crate) fn transcript_path(&self, leaf: &str) -> Option<(PathBuf, std::time::SystemTime)> {
@@ -1405,7 +1364,7 @@ mod tests {
         sweep
             .rows
             .iter()
-            .find(|r| id_for(&r.vendor_session_id).0 == id)
+            .find(|r| crate::adaptor::id_for(&r.vendor_session_id).0 == id)
             .map(|r| r.word)
     }
 
@@ -1623,7 +1582,7 @@ mod tests {
         );
         assert_eq!(sweep.rows[0].word, State::Failed);
         assert_eq!(
-            id_for(&sweep.rows[0].vendor_session_id).0,
+            crate::adaptor::id_for(&sweep.rows[0].vendor_session_id).0,
             "tui/66666666-6666-4666-8666"
         );
 
@@ -1818,7 +1777,9 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let title = |t: &str| format!(r#"{{"type":"ai-title","aiTitle":"{t}","sessionId":"s"}}"#);
+        let title = |id: &str, t: &str| {
+            format!(r#"{{"type":"ai-title","aiTitle":"{t}","sessionId":"{id}"}}"#)
+        };
 
         // 1) Found near the head, and **repeated** — the same string
         //    several times over, which is what claude actually writes.
@@ -1828,9 +1789,9 @@ mod tests {
             format!(
                 "{}\n{}\n{}\n{}\n",
                 filler(3),
-                title("把工具调用的状态接上"),
+                title(a, "把工具调用的状态接上"),
                 filler(5),
-                title("把工具调用的状态接上")
+                title(a, "把工具调用的状态接上")
             ),
         )
         .unwrap();
@@ -1844,7 +1805,7 @@ mod tests {
         let b = "bbbbbbbb-1111-2222-3333-444444444444";
         std::fs::write(
             proj.join(format!("{b}.jsonl")),
-            format!("{}\n{}\n", filler(200), title("deep but reachable")),
+            format!("{}\n{}\n", filler(200), title(b, "deep but reachable")),
         )
         .unwrap();
         assert_eq!(
@@ -1858,7 +1819,7 @@ mod tests {
         let d = "dddddddd-1111-2222-3333-444444444444";
         std::fs::write(
             proj.join(format!("{d}.jsonl")),
-            format!("{}\n{}\n", filler(400), title("past the bound")),
+            format!("{}\n{}\n", filler(400), title(d, "past the bound")),
         )
         .unwrap();
         assert_eq!(c.ai_title(&crate::live::clean_leaf(d)), None);
@@ -1876,10 +1837,60 @@ mod tests {
         let f = "ffffffff-1111-2222-3333-444444444444";
         std::fs::write(
             proj.join(format!("{f}.jsonl")),
-            format!("{}\n{}\n", title("   "), filler(3)),
+            format!("{}\n{}\n", title(f, "   "), filler(3)),
         )
         .unwrap();
         assert_eq!(c.ai_title(&crate::live::clean_leaf(f)), None);
+    }
+
+    #[test]
+    fn session_import_claude_prefers_matching_user_renames_and_preserves_old_titles() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("projects").join("same-name");
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = Claude::at(root.path().into());
+        let id = "01234567-1111-2222-3333-444444444444";
+        let path = dir.join(format!("{id}.jsonl"));
+        let leaf = crate::live::clean_leaf(id);
+        let custom = |sid: &str, name: &str| {
+            serde_json::json!({
+                "type":"custom-title", "sessionId":sid, "customTitle":name
+            })
+            .to_string()
+                + "\n"
+        };
+        let legacy = "{\"type\":\"ai-title\",\"aiTitle\":\"Generated\"}\n";
+        let mut text = String::from(legacy);
+        text.push_str(&custom("unrelated", "Wrong session"));
+        text.push_str("{\"type\":\"custom-title\",\"customTitle\":\"Missing ID\"}\n");
+        text.push_str(&custom(id, &"你".repeat(1366)));
+        text.push_str(&custom(id, "bad\ntitle"));
+        text.push_str(&custom(id, "    "));
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(claude.ai_title(&leaf).as_deref(), Some("Generated"));
+
+        text.push_str(&custom(id, " First name "));
+        text.push_str(legacy);
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(claude.ai_title(&leaf).as_deref(), Some("First name"));
+        text.push_str(&"{}\n".repeat(100_000));
+        text.push_str(&custom(id, "新名称"));
+        text.push_str(&custom("another", "Not a match"));
+        text.push_str(legacy);
+        text.push_str("{\"type\":\"custom-title\",\"customTitle\":");
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(claude.ai_title(&leaf).as_deref(), Some("新名称"));
+        assert_eq!(claude.stored_sessions()[0].title.as_deref(), Some("新名称"));
+
+        let exact = "a".repeat(4096);
+        std::fs::write(&path, custom(id, &exact)).unwrap();
+        assert_eq!(claude.ai_title(&leaf), Some(exact));
+        std::fs::write(
+            &path,
+            r#"{"type":"ai-title","sessionId":"other","aiTitle":"Wrong"}"#,
+        )
+        .unwrap();
+        assert_eq!(claude.ai_title(&leaf), None);
     }
 
     struct Scratch(std::path::PathBuf);
@@ -1928,29 +1939,68 @@ mod tests {
     }
 }
 
-/// Shared title reader for live row metadata and read-only stored discovery.
-fn read_ai_title(path: &Path) -> Option<String> {
-    use std::io::{BufRead, BufReader};
-    /// The worst first-occurrence seen was 130. See `Claude::ai_title`.
-    const MAX_LINES: usize = 256;
-    std::fs::File::open(path).ok().and_then(|f| {
-        BufReader::new(f)
-            .lines()
-            .take(MAX_LINES)
-            .map_while(Result::ok)
-            .find_map(|l| {
-                // Cheap reject before parsing: most of these lines
-                // are large assistant messages, and parsing 256 of
-                // them per row per poll is the cost this avoids.
-                if !l.contains("\"ai-title\"") {
-                    return None;
+/// Generated names appear near the head (first occurrence at most line
+/// 130 in the original measurements). Keep the 256-line cutoff for them.
+/// A later user rename can supersede those repeated AI titles. Also inspect
+/// the last 64 KiB so finding a recent rename never requires a full scan.
+fn read_transcript_title(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const HEAD: u64 = 256 * 1024;
+    const TAIL: u64 = 64 * 1024;
+    let id = path.file_stem()?.to_str()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut bytes = Vec::with_capacity(len.min(HEAD) as usize);
+    file.by_ref().take(HEAD).read_to_end(&mut bytes).ok()?;
+    let mut generated = None;
+    let mut renamed = None;
+    let mut scan = |bytes: &[u8], head: bool| {
+        for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
+            // Even a fully escaped 4096-byte name fits this metadata budget.
+            if line.len() > 32 * 1024 {
+                continue;
+            }
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
+            };
+            let allow_ai = head && index < 256 && generated.is_none();
+            if !(line.contains("\"custom-title\"") || allow_ai && line.contains("\"ai-title\"")) {
+                continue;
+            }
+            let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            let sid = row.get("sessionId");
+            let matches_id = sid.and_then(|s| s.as_str()) == Some(id);
+            let (field, slot) = match row["type"].as_str() {
+                Some("custom-title") if matches_id => ("customTitle", &mut renamed),
+                // Older generated records sometimes omit sessionId.
+                Some("ai-title") if allow_ai && (matches_id || sid.is_none()) => {
+                    ("aiTitle", &mut generated)
                 }
-                let v: serde_json::Value = serde_json::from_str(&l).ok()?;
-                if v.get("type")?.as_str()? != "ai-title" {
-                    return None;
-                }
-                let t = v.get("aiTitle")?.as_str()?.trim();
-                (!t.is_empty()).then(|| t.to_owned())
-            })
-    })
+                _ => continue,
+            };
+            if let Some(title) = row[field].as_str()
+                && title.len() <= 4096
+                && !title.chars().any(char::is_control)
+                && !title.trim().is_empty()
+            {
+                *slot = Some(title.trim().to_owned());
+            }
+        }
+    };
+    if len > HEAD {
+        // Ignore a partial line at either edge of the read windows.
+        let end = bytes.iter().rposition(|&b| b == b'\n').unwrap_or(0);
+        scan(&bytes[..end], true);
+        bytes.clear();
+        file.seek(SeekFrom::Start(len - TAIL - 1)).ok()?;
+        file.take(TAIL + 1).read_to_end(&mut bytes).ok()?;
+        if let Some(first) = bytes.iter().position(|&b| b == b'\n') {
+            scan(&bytes[first + 1..], false);
+        }
+    } else {
+        scan(&bytes, true);
+    }
+    renamed.or(generated)
 }

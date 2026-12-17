@@ -1,4 +1,5 @@
-import type {ReactNode} from "react";
+import {readPerformance} from '@/lib/read-performance';
+import {useLayoutEffect,type ReactNode} from "react";
 import { RadioGroup, SegmentedControl as GlisseSegmentedControl } from "glisse";
 
 import { useCoarse } from "@/hooks/use-coarse";
@@ -25,6 +26,7 @@ export function SegmentedControl<K extends string>({ label, value, options, onCh
   appearance?: "standard" | "glass";
 }) {
   const coarse = useCoarse();
+  useLayoutEffect(()=>{readPerformance('selection.commit')},[value]);
   const icons=options.length>0&&options.every(option=>option.icon!=null);
   const items = options.map(option => ({ value: option.key, disabled: option.disabled,
     label: <span data-segment={option.key} data-on={option.key === value} title={option.title}

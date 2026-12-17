@@ -27,6 +27,15 @@
 /* The SDK sidebar supplies one continuous material for its header and
    lists. Nested readers must not paint an opaque rectangle over it. */
 [data-app-sidebar] .lg-scroll-view[data-glisse-backdrop]{background-color:transparent}
+/* WebView2 rasterizes the full viewport for Glisse's inline SVG filter.
+   Reuse its progressive blur layers just at the exposed edge instead.
+   Only the backdrop renderer measures distance from the foot, so keep
+   two-ended readers on their original renderer. */
+.lg-scroll-area.lg-scroll[data-soften=filter]:not([data-foot]){filter:none!important}
+.lg-scroll-area.lg-scroll[data-soften=filter]:not([data-foot])[data-under]>.lg-scroll-edge{
+  display:block;
+  --lg-edge-top:1;
+}
 /* The SDK owns the scroll edge, blur layers and measured bar. Its default
    fade retains 40% content at the top, leaving coloured ghosts under titles.
    Only adapt the alpha curve for actual bars: the upper edge now reveals its
@@ -100,6 +109,24 @@
   --lg-blur:var(--glass-control-medium-blur);
   -webkit-backdrop-filter:blur(var(--lg-blur)) var(--lg-filter,var(--lg-finish));
   backdrop-filter:blur(var(--lg-blur)) var(--lg-filter,var(--lg-finish));
+}
+/* In an opaque window the panel only samples the uniform window canvas.
+   Apply the SDK colour finish to that ground behind the glass tint. This
+   avoids re-blurring a full-height backdrop for every tab animation.
+   Controls above the list and transparent windows still sample live pixels. */
+:root[data-glisse-refraction=off]:not([data-window-transparent]) [data-app-sidebar-material-host].lg-glass::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-2;
+  border-radius:inherit;
+  pointer-events:none;
+  background-color:var(--background);
+  filter:var(--lg-finish);
+}
+:root[data-glisse-refraction=off]:not([data-window-transparent]) [data-app-sidebar-material-host].lg-glass>[data-app-sidebar-material].lg-glass{
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
 }
 /* A popup list is its own reading surface. Keep its semantic menu tint
    and frost when its field belongs to a Sidebar or a native task. */

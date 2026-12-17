@@ -1,9 +1,11 @@
+import {isImportApplying} from '@/lib/session-import-progress';
+import {historyReadAuthorityChanged} from '@/lib/history-read-retry';
 import type { SessionReading } from "@/hooks/use-session-attention";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { programOf, shortDir } from "@/components/DoingLine";
 import type { Doing } from "@/gen/bindings/Doing";
-import { fetchSessionContent, followObservation, type SessionRow } from "@/api";
+import { fetchSessionContent, followObservation,sessionImport, type SessionRow } from "@/api";
 import type { SessionContent } from "@/gen/bindings/SessionContent";
 import { StatusWord } from "@/components/StatusWord";
 import { SessionFace } from "@/components/SessionFace";
@@ -29,59 +31,82 @@ import {ConversationAccessProvider,ConversationState} from '@/components/Convers
 import {ConversationComposer} from '@/components/ConversationComposer';
 import {sessionCwd} from '@/lib/session-cwd';
 
-export function ObservedSession({ row, onReading, preview=false }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean }) {
+export function ObservedSession({ row, onReading, preview=false,previewSource }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
   const viewport=useRef<HTMLDivElement|null>(null);
+  const authority=useRef({generation:0,invalid:false});
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
   const [fault, setFault] = useState<{key: string; message: string} | null>(null);
   const [attempt, setAttempt] = useState(0);
+  useEffect(()=>{
+    const changed=()=>{authority.current.generation++;authority.current.invalid=true;setAnswer(null);setFault(null);};
+    const refreshed=()=>{if(authority.current.invalid){authority.current.invalid=false;setAttempt(value=>value+1);}};
+    window.addEventListener('khor:read-authority-changed',changed);window.addEventListener('khor:read-authority-refreshed',refreshed);
+    return()=>{window.removeEventListener('khor:read-authority-changed',changed);window.removeEventListener('khor:read-authority-refreshed',refreshed);};
+  },[]);
   const locator = row.content_locator;
   const queryKey = JSON.stringify([row.id, locator]);
   const content = answer?.key === queryKey ? answer.content : null;
   const failure = fault?.key === queryKey ? fault.message : null;
   useEffect(() => {
     let stopped = false;
+    const generation=authority.current.generation;
     setAnswer(null); setFault(null);
+    if(authority.current.invalid)return;
     if (!locator) {
       setAnswer({ key: queryKey, content: { kind: 'unavailable', reason: 'no_source' } });
       return;
     }
     fetchSessionContent(row.id, locator).then(answer => {
-      if (!stopped) setAnswer({key: queryKey, content: answer});
-    }, error => { if (!stopped) setFault({key: queryKey, message: String(error)}); });
+      if (!stopped&&generation===authority.current.generation) setAnswer({key: queryKey, content: answer});
+    }, error => {
+      if(stopped||generation!==authority.current.generation)return;
+      if(historyReadAuthorityChanged(error))window.dispatchEvent(new Event('khor:read-authority-changed'));
+      else setFault({key: queryKey, message: String(error)});
+    });
     return () => { stopped = true; };
   }, [row.id, locator, queryKey, attempt]);
-  const readBinding=!preview&&content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
+  const readBinding=content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
   const readRefresh=content?.kind==='available'&&!!content.read_refresh;
   useEffect(()=>{
     if(!readBinding||!locator)return;
     let stopped=false,asking=false;
+    const generation=authority.current.generation;
     let timer:ReturnType<typeof setTimeout>|undefined;
     const tick=async()=>{
-      if(stopped||asking)return;
-      if(document.hidden){timer=setTimeout(tick,4000);return;}
+      if(stopped||asking||authority.current.invalid||generation!==authority.current.generation)return;
+      if(document.hidden||previewSource&&isImportApplying(previewSource.home,previewSource.agent,previewSource.native)){timer=setTimeout(tick,3000);return;}
       asking=true;
       try{
-        if(readRefresh)await followObservation(row.id,readBinding);
-        if(stopped)return;
+        if(preview&&readRefresh){
+          if(!previewSource)return;
+          const refreshed=await sessionImport(previewSource.home,{kind:'preview',agent:previewSource.agent,native_id:previewSource.native});
+          if(refreshed.kind!=='previewed'||refreshed.id!==row.id||refreshed.home!==previewSource.home||refreshed.locator!==locator)throw new Error(gui.import_source_changed);
+        }else if(readRefresh)await followObservation(row.id,readBinding);
+        if(stopped||generation!==authority.current.generation)return;
         // Configuration may change without a transcript chunk. The source's
         // bounded metadata cache makes unchanged refreshes a stat-only read.
         const next=await fetchSessionContent(row.id,locator);
-        if(!stopped)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
+        if(!stopped&&generation===authority.current.generation)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
         if(!stopped)setFault(null);
-      }catch(error){if(!stopped)setFault({key:queryKey,message:String(error)});}
-      finally{asking=false;if(!stopped)timer=setTimeout(tick,1600);}
+      }catch(error){
+        if(!stopped&&generation===authority.current.generation){
+          if(historyReadAuthorityChanged(error))window.dispatchEvent(new Event('khor:read-authority-changed'));
+          else if(!/already (?:changing|refreshing)|import action.*progress/i.test(String(error)))setFault({key:queryKey,message:String(error)});
+        }
+      }
+      finally{asking=false;if(!stopped)timer=setTimeout(tick,preview?3000:1600);}
     };
-    timer=setTimeout(tick,800);
+    timer=setTimeout(tick,preview?2000:800);
     return()=>{stopped=true;if(timer)clearTimeout(timer);};
-  },[row.id,locator,queryKey,readBinding,readRefresh]);
+  },[row.id,locator,queryKey,readBinding,readRefresh,preview,previewSource?.home,previewSource?.agent,previewSource?.native]);
   const detail=preview?<p>{gui.import_preview_note}</p>:(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
     {row.kind==='observe'&&<p>{gui.session_observation_note}</p>}
     {content?.kind==='available'&&content.capture&&<p data-history-capture>{gui.history_capture_scope}</p>}
     {failure&&content?.kind==='available'&&<p>{gui.session_follow_failed}</p>}
   </>:undefined;
   if (content?.kind === 'available') {
-    return <ChatView id={row.id} still binding={content.binding} watch={!preview&&content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration}/>;
+    return <ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration} readFault={failure} onReadRetry={()=>setAttempt(value=>value+1)}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,
