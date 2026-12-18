@@ -1,11 +1,36 @@
 name: Frontend artifact
 on:
   workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        default: ''
+      source_ref:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      linux_runner:
+        type: string
+        default: ''
+      frontend_runner:
+        type: string
+        default: ''
+      runtime_linux_runner:
+        type: string
+        default: ''
+      runtime_macos_runner:
+        type: string
+        default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.frontend_runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: '0'
@@ -13,6 +38,9 @@ jobs:
       CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:

@@ -47,6 +47,13 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'new-platform-guard'):
             gate.evaluate(self.results, gate.declared_dependencies(workflow))
 
+    def test_remote_execution_preserves_the_complete_gate_and_propagates_failure(self):
+        results = {name: 'success' if name in {'route', 'remote-build'} else 'skipped' for name in self.expected}
+        self.assertEqual(gate.evaluate(results, self.expected, remote=True), (True, {}))
+        for state in ('failure', 'cancelled', 'skipped'):
+            results['remote-build'] = state
+            self.assertEqual(gate.evaluate(results, self.expected, remote=True)[1], {'remote-build': state})
+
     def test_current_aggregate_needs_covers_every_declared_job(self):
         import re
         block = self.workflow.split('  quality-gate:\n', 1)[1]

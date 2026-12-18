@@ -2,6 +2,31 @@ name: Session execution
 
 on:
   workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        default: ''
+      source_ref:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      linux_runner:
+        type: string
+        default: ''
+      frontend_runner:
+        type: string
+        default: ''
+      runtime_linux_runner:
+        type: string
+        default: ''
+      runtime_macos_runner:
+        type: string
+        default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:

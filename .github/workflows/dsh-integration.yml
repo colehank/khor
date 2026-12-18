@@ -18,6 +18,30 @@ on:
         default: ''
   workflow_call:
     inputs:
+      source_sha:
+        type: string
+        default: ''
+      source_ref:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      linux_runner:
+        type: string
+        default: ''
+      frontend_runner:
+        type: string
+        default: ''
+      runtime_linux_runner:
+        type: string
+        default: ''
+      runtime_macos_runner:
+        type: string
+        default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
       scope:
         type: string
         default: full
@@ -36,6 +60,15 @@ jobs:
   frontend:
     if: ${{ inputs.scope != 'format' && inputs.reuse_frontend_run == '' }}
     uses: ./.github/workflows/frontend.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   native:
     needs: frontend
     if: ${{ !cancelled() && (inputs.scope == 'format' || needs.frontend.result == 'success' || inputs.reuse_frontend_run != '') }}
@@ -48,6 +81,9 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - name: Isolate build and runtime paths
         run: |
           {

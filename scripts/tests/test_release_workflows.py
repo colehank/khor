@@ -26,7 +26,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         release = jobs('release.yml')
         for target in ('arm64', 'x86_64'):
             self.assertEqual(needs(release['mac-' + target]),
-                             {'prepare', 'frontend', 'agent-runtime-macos-' + target})
+                             {'route', 'prepare', 'frontend', 'agent-runtime-macos-' + target})
             self.assertIn('uses: ./.github/workflows/mac-platform.yml', release['mac-' + target])
         mac = jobs('mac-platform.yml')
         self.assertEqual(needs(mac['mac-submit']), {'mac-app'})
@@ -39,18 +39,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         runtimes = {name for name in release if name.startswith('agent-runtime-')}
         self.assertEqual(len(runtimes), 5)
         for name in runtimes:
-            self.assertEqual(needs(release[name]), {'frontend'})
+            self.assertEqual(needs(release[name]), {'route', 'frontend'})
             self.assertIn('uses: ./.github/workflows/agent-runtime.yml', release[name])
         self.assertNotIn('agent-runtime-windows-x86_64', needs(release['native']))
-        self.assertEqual(needs(release['windows-desktop']), {'frontend', 'agent-runtime-windows-x86_64'})
+        self.assertEqual(needs(release['windows-desktop']), {'route', 'frontend', 'agent-runtime-windows-x86_64'})
         self.assertEqual(needs(release['desktop']),
-                         {'frontend', 'agent-runtime-linux-x86_64', 'agent-runtime-linux-aarch64'})
+                         {'route', 'frontend', 'agent-runtime-linux-x86_64', 'agent-runtime-linux-aarch64'})
 
     def test_final_candidate_still_requires_all_product_and_quality_paths(self):
         release = jobs('release.yml')
         self.assertEqual(needs(release['candidate']),
-                         {'quality', 'native', 'ios', 'mac-arm64', 'mac-x86_64', 'desktop', 'windows-desktop'})
-        self.assertEqual(needs(release['distribute']), {'prepare', 'candidate'})
+                         {'route', 'quality', 'native', 'ios', 'mac-arm64', 'mac-x86_64', 'desktop', 'windows-desktop'})
+        self.assertEqual(needs(release['distribute']), {'route', 'prepare', 'candidate'})
         for name, block in release.items():
             self.assertTrue(needs(block) <= release.keys(), f'{name}: undefined dependency')
         # Keep actual installer checks, provenance validation, saved requests,

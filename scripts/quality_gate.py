@@ -20,13 +20,16 @@ def declared_dependencies(workflow):
     return set(names) - {'quality-gate'}
 
 
-def evaluate(results, expected, suite='', interaction_scope='', reuse_frontend=False):
+def evaluate(results, expected, suite='', interaction_scope='', reuse_frontend=False, remote=False):
     missing = expected - results.keys()
     unexpected = results.keys() - expected
     if missing or unexpected:
         raise ValueError(f'Quality gate needs mismatch: missing={sorted(missing)}, unexpected={sorted(unexpected)}')
     complete = suite in ('', 'all') and interaction_scope in ('', 'all')
-    allowed_skips = {'dsh-integration'} if complete else set(results)
+    if remote:
+        failed = {name: result for name, result in results.items() if result != ('success' if name in {'route', 'remote-build'} else 'skipped')}
+        return complete, failed
+    allowed_skips = {'dsh-integration', 'remote-build'} if complete else set(results)
     if reuse_frontend:
         allowed_skips.update(('frontend', 'session-attention-unit'))
     failed = {name: result for name, result in results.items()
@@ -39,7 +42,8 @@ def main():
     results = {name: value['result'] for name, value in json.loads(os.environ['RESULTS']).items()}
     complete, failed = evaluate(results, expected, os.environ.get('SUITE', ''),
                                 os.environ.get('INTERACTION_SCOPE', ''),
-                                os.environ.get('REUSE_FRONTEND') == 'true')
+                                os.environ.get('REUSE_FRONTEND') == 'true',
+                                os.environ.get('REMOTE_BUILD') == 'true')
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
         stream.write('Scope: ' + ('complete' if complete else 'focused (does not qualify the complete gate)') + '\n\n')
         stream.write('\n'.join(f'- {name}: {result}' for name, result in results.items()) + '\n')

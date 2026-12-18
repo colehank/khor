@@ -3,7 +3,7 @@ description: Use official HTTPS mirrors and bounded dependency transport waits
 runs:
   using: composite
   steps:
-    - if: runner.os == 'Linux'
+    - if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
         case "$(dpkg --print-architecture)" in
