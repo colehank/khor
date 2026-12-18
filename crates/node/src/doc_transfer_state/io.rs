@@ -1237,8 +1237,10 @@ mod tests {
         let query = crate::Node::open_hosting(fixture.0.clone(), "publication-query", false);
         let elapsed = started.elapsed();
         let still_owned = open(&directory.join("gate"), false).unwrap();
-        let writer_still_holds_metadata =
-            matches!(still_owned.khor_try_lock(), Err(FileTryLockError::WouldBlock));
+        let writer_still_holds_metadata = matches!(
+            still_owned.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        );
         drop(still_owned);
         let pending_before_release = if finishes {
             None
@@ -1766,7 +1768,8 @@ mod tests {
         let path = directory.join("gate");
         // Physical lock proof, not a warmed constructor or a Node retry.
         let free = open(&path, true).unwrap();
-        free.khor_try_lock().expect("new private OS gate is unowned");
+        free.khor_try_lock()
+            .expect("new private OS gate is unowned");
         drop(free);
         let admitted = RootPermit::acquire(&fixture.0).unwrap();
         let started = Instant::now();
