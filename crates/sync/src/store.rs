@@ -1201,8 +1201,8 @@ fn snapshot_fingerprint(dir: &Path) -> Result<Fingerprint, String> {
     Ok(fingerprint)
 }
 
-/// A reader of one pile. Every result, including a cache hit, owes a
-/// publication check after the cache mutex is released.
+/// Read-only access to one pile. Share the import across readers of the same
+/// publication. A version query alone need not keep the decoded CRDT alive.
 pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>);
 struct ReadSnapshot<D> {
     directory: PathBuf,
@@ -1210,7 +1210,8 @@ struct ReadSnapshot<D> {
     epoch: u32,
     object: DirectoryObject,
     peer: u64,
-    doc: std::sync::Arc<D>,
+    version: VersionVector,
+    doc: Option<std::sync::Arc<D>>,
 }
 impl<D> Default for SnapshotReader<D> {
     fn default() -> Self {
@@ -1219,7 +1220,9 @@ impl<D> Default for SnapshotReader<D> {
 }
 impl<D: Doc + 'static> SnapshotReader<D> {
     pub fn read(&self, dir: &Path, peer: u64) -> Result<std::sync::Arc<D>, String> {
-        self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>)
+        self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>, |s| {
+            s.doc.clone()
+        })
     }
     pub fn read_guarded(
         &self,
@@ -1227,46 +1230,85 @@ impl<D: Doc + 'static> SnapshotReader<D> {
         peer: u64,
         unchanged_authority: impl Fn() -> Result<bool, String>,
     ) -> Result<std::sync::Arc<D>, String> {
-        self.read_inner(dir, peer, Some(unchanged_authority))
+        self.read_inner(dir, peer, Some(unchanged_authority), |s| s.doc.clone())
     }
-    fn read_inner(
+    /// Inventory is a hint only. Older epochs and incomplete publications
+    /// still need the normal pile loader for reseeding or recovery.
+    pub fn pile_version(
+        &self,
+        dir: &Path,
+        peer: u64,
+    ) -> Result<crate::doc_transfer::DocumentVersion, String> {
+        self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>, |s| {
+            Some(crate::doc_transfer::DocumentVersion {
+                epoch: s.epoch,
+                version: s.version.clone(),
+            })
+        })
+        .and_then(|v| {
+            if v.epoch >= EPOCH {
+                Ok(v)
+            } else {
+                Err(SNAPSHOT_CHANGED.into())
+            }
+        })
+    }
+
+    fn read_inner<T>(
         &self,
         dir: &Path,
         peer: u64,
         authority: Option<impl Fn() -> Result<bool, String>>,
-    ) -> Result<std::sync::Arc<D>, String> {
-        let (doc, blocks, epoch, object) = stable_snapshot(dir, authority, |blocks, epoch| {
+        project: impl Fn(&ReadSnapshot<D>) -> Option<T>,
+    ) -> Result<T, String> {
+        // No lock across authority callbacks. Even a waiter that reuses the
+        // import owes its own publication check after releasing this mutex.
+        let (result, _, _, _) = stable_snapshot(dir, authority, |blocks, epoch| {
+            let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
             let object = snapshot_directory(dir)?;
-            let cached = self
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-                .filter(|snapshot| {
-                    snapshot.directory == dir
-                        && snapshot.blocks == *blocks
-                        && snapshot.epoch == epoch
-                        && snapshot.object == object
-                        && snapshot.peer == peer
-                })
-                .map(|snapshot| snapshot.doc.clone());
-            if let Some(doc) = cached {
-                return Ok(doc);
+            if let Some(snapshot) = slot.as_ref()
+                && snapshot.directory == dir
+                && snapshot.blocks == *blocks
+                && snapshot.epoch == epoch
+                && snapshot.object == object
+                && snapshot.peer == peer
+                && let Some(value) = project(snapshot)
+            {
+                return Ok(value);
             }
-            // The writer's global KEPT snapshot is not bound to a directory
-            // object or authority. A new reader imports immutable blocks once
-            // rather than treating equal names/times as an identity proof.
-            read_snapshot_from(dir, peer, blocks, epoch).map(std::sync::Arc::new)
+            // Do not import a stale listing after waiting behind another reader.
+            if snapshot_fingerprint(dir)? != *blocks || read_epoch(dir) != epoch {
+                return Err(SNAPSHOT_CHANGED.into());
+            }
+            // Release the cache's old document before allocating a replacement.
+            *slot = None;
+            let doc = std::sync::Arc::new(read_snapshot_from::<D>(dir, peer, blocks, epoch)?);
+            let mut snapshot = ReadSnapshot {
+                directory: dir.to_path_buf(),
+                blocks: blocks.clone(),
+                epoch,
+                object,
+                peer,
+                version: doc.version(),
+                doc: None,
+            };
+            let value = match project(&snapshot) {
+                Some(value) => value,
+                None => {
+                    snapshot.doc = Some(doc);
+                    project(&snapshot).ok_or_else(|| SNAPSHOT_CHANGED.to_owned())?
+                }
+            };
+            // A failed or moving import must never seed subsequent reads.
+            if snapshot_fingerprint(dir)? == *blocks
+                && snapshot_directory(dir)? == object
+                && read_epoch(dir) == epoch
+            {
+                *slot = Some(snapshot);
+            }
+            Ok(value)
         })?;
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(ReadSnapshot {
-            directory: dir.to_path_buf(),
-            blocks,
-            epoch,
-            object,
-            peer,
-            doc: doc.clone(),
-        });
-        Ok(doc)
+        Ok(result)
     }
 }
 
@@ -1291,6 +1333,73 @@ mod snapshot_boundaries {
         writer.doc.upsert("first", "first", &[]).unwrap();
         writer.store.flush(&writer.doc).unwrap();
         (dir, writer)
+    }
+
+    #[test]
+    fn cold_readers_share_one_import_and_refresh_after_a_write() {
+        use std::sync::{Arc, Barrier};
+        let (dir, mut writer) = fixture("snapshot-cold-readers");
+        for i in 0..200 {
+            writer
+                .doc
+                .upsert(&format!("machine-{i}"), "device", &[])
+                .unwrap();
+        }
+        writer.store.flush(&writer.doc).unwrap();
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        let start = Barrier::new(8);
+        let docs = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        reader.read(&dir, 0x777).unwrap()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            docs.iter().all(|d| Arc::ptr_eq(&docs[0], d)),
+            "concurrent reads decoded separate documents"
+        );
+        writer.doc.upsert("later", "later", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let next = reader.read(&dir, 0x777).unwrap();
+        assert!(docs[0].get("later").is_none());
+        assert!(next.get("later").is_some());
+        assert!(!Arc::ptr_eq(&next, &reader.read(&dir, 0x778).unwrap()));
+    }
+
+    #[test]
+    fn inventory_only_keeps_the_version_and_rejects_incomplete_piles() {
+        let (dir, mut writer) = fixture("snapshot-inventory");
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        let first = reader.pile_version(&dir, 0x777).unwrap();
+        assert_eq!(first.version, writer.doc.version());
+        assert_eq!(first.epoch, writer.store.epoch());
+        assert!(reader.0.lock().unwrap().as_ref().unwrap().doc.is_none());
+        writer.doc.upsert("next", "next", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let next = reader.pile_version(&dir, 0x777).unwrap();
+        assert_ne!(first, next);
+        assert_eq!(next.version, writer.doc.version());
+        let view = reader.read(&dir, 0x777).unwrap();
+        assert!(view.get("next").is_some());
+        assert_eq!(reader.pile_version(&dir, 0x777).unwrap(), next);
+        assert!(std::sync::Arc::ptr_eq(
+            &view,
+            &reader.read(&dir, 0x777).unwrap()
+        ));
+        fs::write(dir.join("bad.loro"), b"broken").unwrap();
+        assert!(reader.pile_version(&dir, 0x777).is_err());
+        fs::remove_file(dir.join("bad.loro")).unwrap();
+        assert_eq!(reader.pile_version(&dir, 0x777).unwrap(), next);
+        fs::remove_file(dir.join(EPOCH_FILE)).unwrap();
+        assert!(reader.pile_version(&dir, 0x777).is_err());
     }
 
     #[test]

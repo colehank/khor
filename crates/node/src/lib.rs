@@ -437,6 +437,7 @@ pub struct Node {
     storage_io: storage_io::StorageIo,
     receipts: std::sync::Arc<road::Receipts>,
     device_reader: std::sync::Arc<khor_sync::store::SnapshotReader<DeviceDoc>>,
+    agent_inventory: khor_sync::store::SnapshotReader<AgentDoc>,
     /// The identity key; also what the endpoint binds with. One live
     /// endpoint per key.
     key: iroh::SecretKey,
@@ -1288,6 +1289,7 @@ impl Node {
             storage_io: storage_io::StorageIo::default(),
             receipts: Default::default(),
             device_reader: Default::default(),
+            agent_inventory: Default::default(),
             key,
             device,
             device_str,
@@ -2815,7 +2817,12 @@ impl Node {
 
     /// Everyone in the network, this machine included.
     pub fn devices(&self) -> Result<Vec<DeviceInfo>, String> {
-        Ok(self.devices_loaded()?.doc.all())
+        // The GUI, dispatch and routing all read the same device publication.
+        // Keep the writer's partial recovery path if a strict snapshot fails.
+        match self.device_reader.read(&devices_dir(&self.root), self.peer) {
+            Ok(doc) => Ok(doc.all()),
+            Err(_) => Ok(self.devices_loaded()?.doc.all()),
+        }
     }
 
     async fn routing_devices(&self) -> Result<Vec<DeviceInfo>, String> {
@@ -4418,12 +4425,11 @@ impl Node {
         self.cached_peer_rows_with(table)
     }
     fn cached_peer_rows_readonly(&self) -> Vec<(String, u64, Session)> {
-        let table = khor_sync::store::read_snapshot::<khor_sync::devices::DeviceDoc>(
-            &devices_dir(&self.root),
-            self.peer,
-        )
-        .ok()
-        .map(|doc| doc.all().into_iter().map(|device| device.id).collect());
+        let table = self
+            .device_reader
+            .read(&devices_dir(&self.root), self.peer)
+            .ok()
+            .map(|doc| doc.all().into_iter().map(|device| device.id).collect());
         self.cached_peer_rows_with(table)
     }
     fn cached_peer_rows_with(

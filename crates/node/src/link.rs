@@ -93,21 +93,46 @@ impl SyncProgress {
     }
 }
 
-/// A document's version, as a [`Request::Versions`] digest: blake3 of
-/// its canonical spelling, 16 bytes.
-fn document_version<D: Doc>(
-    loaded: &khor_sync::store::Loaded<D>,
-) -> Result<serde_bytes::ByteBuf, String> {
-    khor_sync::doc_transfer::DocumentVersion {
-        epoch: loaded.store.epoch(),
-        version: loaded.doc.version(),
+impl Node {
+    /// Inventory asks for a version, never a mutable document. Share the hot
+    /// device table with readers and retain only the agent version between
+    /// rounds. The normal loader still handles old epochs and partial piles.
+    fn inventory_version(&self, name: &str) -> Result<serde_bytes::ByteBuf, String> {
+        use khor_sync::doc_transfer::DocumentVersion;
+        let version = match name {
+            "devices" => self
+                .device_reader
+                .pile_version(
+                    &khor_sync::devices::devices_dir(self.root()),
+                    self.writer_peer(),
+                )
+                .ok(),
+            "agents" => self
+                .agent_inventory
+                .pile_version(
+                    &khor_sync::agents::agents_dir(self.root()),
+                    self.writer_peer(),
+                )
+                .ok(),
+            _ => None,
+        };
+        let version = match version {
+            Some(version) => version,
+            None => with_doc!(self, name, |loaded| Ok::<_, String>(DocumentVersion {
+                epoch: loaded.store.epoch(),
+                version: loaded.doc.version(),
+            }))?,
+        };
+        version
+            .encode()
+            .map(serde_bytes::ByteBuf::from)
+            .map_err(|e| e.to_string())
     }
-    .encode()
-    .map(serde_bytes::ByteBuf::from)
-    .map_err(|e| e.to_string())
 }
-fn version_digest<D: Doc>(loaded: &khor_sync::store::Loaded<D>) -> Result<Vec<u8>, String> {
-    Ok(blake3::hash(&document_version(loaded)?).as_bytes()[..16].to_vec())
+
+/// BLAKE3 of the canonical document version, truncated to 16 bytes.
+fn version_digest(encoded: &[u8]) -> Vec<u8> {
+    blake3::hash(encoded).as_bytes()[..16].to_vec()
 }
 
 /// A reading's answer frame, as a [`Request::Versions`] digest.
@@ -13147,8 +13172,7 @@ impl Node {
             return Vec::new();
         }
         let list: Vec<DeviceInfo> = self
-            .devices_loaded()
-            .map(|l| l.doc.all())
+            .devices()
             .unwrap_or_default()
             .into_iter()
             .filter(|d| d.id != self.device_str())
@@ -13169,11 +13193,12 @@ impl Node {
     /// A round with one machine by id, now — backoff or not. Nothing for
     /// a key not in the table (a stranger pairing).
     async fn visit_now(&self, ep: &iroh::Endpoint, id: &str) {
-        let Ok(loaded) = self.devices_loaded() else {
+        let Ok(devices) = self.devices() else {
             return;
         };
-        let Some(d) = loaded.doc.get(id) else { return };
-        drop(loaded);
+        let Some(d) = devices.into_iter().find(|d| d.id == id) else {
+            return;
+        };
         let _ = self.round_with(ep, &d, true).await;
     }
 
@@ -13465,7 +13490,7 @@ impl Node {
         let mut docs = Vec::with_capacity(names.len());
         let mut failures = Vec::new();
         for name in &names {
-            let digest = (|| with_doc!(self, name.as_str(), |loaded| version_digest(loaded)))();
+            let digest = self.inventory_version(name).map(|v| version_digest(&v));
             match digest {
                 Ok(digest) => docs.push((name.clone(), serde_bytes::ByteBuf::from(digest))),
                 Err(why) => failures.push((name.clone(), why)),
@@ -13719,14 +13744,8 @@ impl Node {
                 differ.push((name, DocumentInventory::Deferred));
                 continue;
             }
-            let inventory = (|| {
-                with_doc!(self, name.as_str(), |loaded| Ok::<_, String>((
-                    version_digest(loaded)?,
-                    document_version(loaded)?
-                )))
-            })();
-            let inventory = match inventory {
-                Ok((mine, version)) if mine[..] != theirs[..] => {
+            let inventory = match self.inventory_version(&name) {
+                Ok(version) if version_digest(&version)[..] != theirs[..] => {
                     DocumentInventory::Version { version }
                 }
                 Ok(_) => continue,
@@ -16347,6 +16366,35 @@ mod handoff_recovery {
 #[cfg(test)]
 mod current_inventory {
     use super::*;
+    #[test]
+    fn hot_inventory_matches_writer_versions_after_publication() -> Result<(), String> {
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open_hosting(root.path().to_owned(), "test", false)?;
+        for round in 0..2 {
+            let mut agents = node.agents_loaded()?;
+            let name = format!("probe-{round}");
+            let spec = khor_sync::agents::Spec::from_argv(&[name.clone()]).unwrap();
+            agents.doc.set(&name, &spec)?;
+            agents.store.flush(&agents.doc)?;
+            let mut devices = node.devices_loaded()?;
+            devices.doc.upsert(&name, &name, &[])?;
+            devices.store.flush(&devices.doc)?;
+            assert!(node.devices()?.iter().any(|d| d.id == name));
+            for (key, epoch, version) in [
+                ("devices", devices.store.epoch(), devices.doc.version()),
+                ("agents", agents.store.epoch(), agents.doc.version()),
+            ] {
+                let expected = khor_sync::doc_transfer::DocumentVersion { epoch, version }
+                    .encode()
+                    .unwrap();
+                for _ in 0..2 {
+                    assert_eq!(&node.inventory_version(key)?[..], &expected[..]);
+                }
+            }
+        }
+        assert!(node.inventory_version("unknown-pile").is_err());
+        Ok(())
+    }
 
     #[test]
     fn a_general_refusal_remains_an_error_with_its_reason() {
