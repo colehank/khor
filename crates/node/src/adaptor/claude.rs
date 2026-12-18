@@ -708,27 +708,28 @@ fn said_in(bytes: &[u8], parse: fn(&str) -> Vec<Utterance>) -> Option<String> {
     parse(&String::from_utf8_lossy(bytes))
         .into_iter()
         .rev()
-        .find_map(|u| match u {
-            // The marks come off before the line is folded: a said line is
-            // markdown, and a preview has nowhere to render it to
-            // (`khor_core::plain`). `plain` first — its list and heading
-            // marks only exist at the head of a line, and `preview` is what
-            // takes the lines away.
-            Utterance::User(t) | Utterance::Agent(t) => {
-                // A blank assistant item can land before a tool call. Keep
-                // the previous preview until the agent actually says something.
-                let preview = khor_core::preview(&khor_core::plain(&t));
-                khor_core::says_something(&preview).then_some(preview)
-            }
-            // A thought or a tool name is the machine's bookkeeping — a
-            // preview line should say what was *said*, and skipping back to
-            // the newest real sentence reads better than "Read".
-            Utterance::Thought(_)
-            | Utterance::Compaction(_)
-            | Utterance::Diagnostic { .. }
-            | Utterance::Tool(_)
-            | Utterance::ToolDone(_)
-            | Utterance::Content { .. } => None,
+        .find_map(|u| {
+            let text = match &u {
+                Utterance::User(t) | Utterance::Agent(t) => t.as_str(),
+                // Codex preserves the phase of public replies in a text block.
+                // Reasoning summaries use the same container but aren't speech.
+                Utterance::Content { block, .. }
+                    if block["type"] == "text"
+                        && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
+                {
+                    block["text"].as_str()?
+                }
+                Utterance::Thought(_)
+                | Utterance::Compaction(_)
+                | Utterance::Diagnostic { .. }
+                | Utterance::Tool(_)
+                | Utterance::ToolDone(_)
+                | Utterance::Content { .. } => return None,
+            };
+            // Strip Markdown before folding lines. Blank items between tool
+            // calls leave the previous preview intact.
+            let preview = khor_core::preview(&khor_core::plain(text));
+            khor_core::says_something(&preview).then_some(preview)
         })
 }
 

@@ -5,6 +5,8 @@ import {
   fileHandoffState,
   fileHandoffCancel,
   fileHandoffOpen,
+  fileHandoffShareSupported,
+  fileHandoffShare,
   filePreviewSupported,
   filePreviewOpen,
   said,
@@ -18,7 +20,7 @@ type Progress = {
   moved: number;
   total: number;
   error: string | null;
-  intent: "open" | "preview";
+  intent: "open" | "preview" | "share";
 };
 type Pending = {
   id: string;
@@ -28,6 +30,7 @@ type Pending = {
 const idle: Progress = { phase: "idle", moved: 0, total: 0, error: null, intent: "open" };
 let capability: Promise<boolean> | undefined;
 let pdfCapability: Promise<boolean> | undefined;
+let shareCapability: Promise<boolean> | undefined;
 
 /** One original-file transfer belongs to one visible file page. A late
  * native response cannot open a file after its page has been left. */
@@ -40,8 +43,9 @@ export function useFileHandoff(machine: string, path: string, enabled = true, pa
   const pending = useRef<Pending | null>(null);
   const [supported, setSupported] = useState(false);
   const [pdfSupport, setPdfSupport] = useState<boolean | null>(null);
+  const [shareSupported, setShareSupported] = useState(false);
   const previewSupported = enabled && pdf ? pdfSupport : false;
-  const lastIntent = useRef<"open" | "preview">("open");
+  const lastIntent = useRef<"open" | "preview" | "share">("open");
   const [progress, setProgress] = useState<Progress>(idle);
 
   const stop = () => {
@@ -62,6 +66,9 @@ export function useFileHandoff(machine: string, path: string, enabled = true, pa
     if (enabled) {
       (capability ??= fileHandoffSupported().catch(() => { capability = undefined; return false; })).then(value => {
         if (alive) setSupported(value);
+      });
+      (shareCapability ??= fileHandoffShareSupported().catch(() => { shareCapability = undefined; return false; })).then(value => {
+        if (alive) setShareSupported(value);
       });
       if (pdf) {
         (pdfCapability ??= filePreviewSupported().catch(() => { pdfCapability = undefined; return false; })).then(value => {
@@ -88,9 +95,9 @@ export function useFileHandoff(machine: string, path: string, enabled = true, pa
     };
   }, [page]);
 
-  const start = (intent: "open" | "preview") => {
+  const start = (intent: "open" | "preview" | "share") => {
     if (!enabled || attached.current!==page) return;
-    if (!(intent === "preview" ? previewSupported : supported) || pending.current) return;
+    if (!(intent === "preview" ? previewSupported : intent === "share" ? shareSupported : supported) || pending.current) return;
     lastIntent.current = intent;
     const job: Pending = { id: crypto.randomUUID(), opening: false };
     pending.current = job;
@@ -122,7 +129,9 @@ export function useFileHandoff(machine: string, path: string, enabled = true, pa
         job.opening = true;
         try {
           const release = intent === "preview" ? holdNativeFilePreview() : () => {};
-          try { await (intent === "preview" ? filePreviewOpen(job.id) : fileHandoffOpen(job.id)); }
+          try {
+            await (intent === "preview" ? filePreviewOpen(job.id) : intent === "share" ? fileHandoffShare(job.id) : fileHandoffOpen(job.id));
+          }
           finally { release(); }
           // Dismissing the system sheet is an ordinary end, with the
           // file, scroll position and deck height left where they were.
@@ -139,6 +148,6 @@ export function useFileHandoff(machine: string, path: string, enabled = true, pa
     };
     void fileHandoffStart(job.id, machine, path).then(accept, fail);
   };
-  return { owner, supported, previewSupported, progress, open: () => start("open"), preview: () => start("preview"), retry: () => start(lastIntent.current), cancel };
+  return { owner, supported, previewSupported, shareSupported, progress, open: () => start("open"), preview: () => start("preview"), share: () => start("share"), retry: () => start(lastIntent.current), cancel };
 }
 export type FileHandoffControl = ReturnType<typeof useFileHandoff>;

@@ -1,4 +1,5 @@
 use crate::{Contract, Lease, Role, bundle, local};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -679,7 +680,7 @@ impl Store {
             .create(true)
             .truncate(false)
             .open(path)?;
-        file.lock()?;
+        file.khor_lock()?;
         Ok(file)
     }
 

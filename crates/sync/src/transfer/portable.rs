@@ -284,7 +284,11 @@ pub(super) fn cancel(
     platform::check_control_file(&File::open(object.join("manifest"))?)?;
     // An atomic hard link is a complete cancellation intent, including after
     // a crash before the first public unlink. A partial marker is impossible.
-    match fs::hard_link(object.join("manifest"), marker(root, &name)) {
+    #[cfg(target_os = "android")]
+    let publication = khor_fslock::publish_copy_new(&object.join("manifest"), &marker(root, &name));
+    #[cfg(not(target_os = "android"))]
+    let publication = fs::hard_link(object.join("manifest"), marker(root, &name));
+    match publication {
         Ok(()) => {}
         Err(why) => {
             if cancellation(root, &name).ok().as_ref() != Some(expected) {

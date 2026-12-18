@@ -34,7 +34,7 @@ p2p 组成用户自己的设备网络：在任意设备同步信息、发起任�
 ## 实现
 
 Rust 后端 + Tauri v2 前端，一套代码五端：macOS、Linux、Windows、iOS、Android
-（iOS 起得来了，现状见 [IOS.md](IOS.md)）。
+（iOS 与 Android 都已起得来，现状见 [IOS.md](IOS.md)、[ANDROID.md](ANDROID.md)）。
 网页脸是同一份前端：vite 产物编进那一个二进制（`crates/web`），
 落地的机器上仍然什么都不用装——浏览器每台设备本来就有。
 UI 用 shadcn/ui，参考 Apple。没有技术壁垒，体验就是壁垒。

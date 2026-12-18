@@ -25,7 +25,7 @@ export const hidePage=tab=>{calls.push({cmd:'hide',tab});if(pages.has(tab))pages
 export const showPage=tab=>{calls.push({cmd:'show',tab});if(pages.has(tab))pages.get(tab).visible=true;return Promise.resolve();};
 export const closePage=tab=>{calls.push({cmd:'close',tab});pages.delete(tab);return Promise.resolve();};
 export const pageIcon=()=>Promise.resolve(''),dropWebBorrow=()=>Promise.resolve(),onPageWord=()=>()=>{};
-export const fetchRecents=()=>Promise.resolve([]),pageStep=()=>Promise.resolve(),pageSteps=()=>Promise.resolve(null);
+export const fetchTabs=()=>Promise.resolve({tabs:[]}),goTab=()=>Promise.resolve(),fetchRecents=()=>Promise.resolve([]),pageStep=()=>Promise.resolve(),pageSteps=()=>Promise.resolve(null);
 export const hear=()=>()=>{},menuRows=()=>Promise.resolve(null),menuPick=()=>Promise.resolve(),sizeMenu=()=>Promise.resolve();
 export const showMenu=request=>{calls.push({cmd:'show-menu',request});return Promise.resolve(true);};
 export const hideMenu=id=>{calls.push({cmd:'hide-menu',id});return Promise.resolve();};

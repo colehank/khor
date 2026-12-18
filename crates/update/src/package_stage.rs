@@ -1,4 +1,5 @@
 use crate::{Offer, SignedRelease, TrustRoot};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -46,7 +47,7 @@ impl PackageStage {
             .create_new(true)
             .open(directory.path().join("lease"))
             .map_err(|e| e.to_string())?;
-        lease.lock().map_err(|e| e.to_string())?;
+        lease.khor_lock().map_err(|e| e.to_string())?;
         let owner = Owner {
             schema: 1,
             nonce: directory
@@ -153,7 +154,7 @@ fn collect_one(path: &Path, trust: &TrustRoot) -> Result<u64, String> {
         .open(path.join("lease"))
         .map_err(|e| e.to_string())?;
     lease
-        .try_lock()
+        .khor_try_lock()
         .map_err(|_| "download stage is still occupied")?;
     for name in FILES
         .iter()

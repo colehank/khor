@@ -139,6 +139,24 @@ export function viewportMoving(ms: number): boolean {
 /** A zero-size `fixed` box on the layout viewport's bottom edge. */
 let probe: HTMLElement | null = null;
 
+/** Native system-bar / IME insets from Android's MainActivity, in CSS px. */
+let androidInsets: { top: number; bottom: number; left: number; right: number; ime: number } | null = null;
+
+if (typeof window !== "undefined") {
+  (window as unknown as {
+    __khorAndroidInsets?: (top: number, bottom: number, left: number, right: number, ime: number) => void;
+  }).__khorAndroidInsets = (top, bottom, left, right, ime) => {
+    androidInsets = { top, bottom, left, right, ime };
+    const root = document.documentElement;
+    root.style.setProperty("--safe-top", `${Math.max(0, top)}px`);
+    // [data-keyboard] sets --safe-bottom to 0 (tokens.css); an inline value
+    // would win over it, so only the keyboard-up state drops the inline var.
+    if (ime > SLACK) root.style.removeProperty("--safe-bottom");
+    else root.style.setProperty("--safe-bottom", `${Math.max(0, bottom)}px`);
+    reapply?.();
+  };
+}
+
 /**
  * **How much of the layout viewport the soft keyboard covers**, in CSS
  * pixels — 0 where there is no keyboard.
@@ -157,8 +175,12 @@ let probe: HTMLElement | null = null;
  */
 export function keyboardCover(): number {
   const vv = window.visualViewport;
-  if (!vv || Math.abs(vv.scale - 1) >= 0.01) return 0;
-  const cover = Math.round(layoutBottom() - vv.height);
+  let measured = 0;
+  if (vv && Math.abs(vv.scale - 1) < 0.01) measured = Math.round(layoutBottom() - vv.height);
+  // Android's edge-to-edge WebView may not shrink visualViewport (and
+  // ignores interactive-widget), so MainActivity forwards the real IME
+  // inset; the larger of the two keeps one layout owner for both phones.
+  const cover = Math.max(measured, androidInsets?.ime ?? 0);
   return cover > SLACK ? cover : 0;
 }
 
@@ -227,7 +249,8 @@ export function followVisualViewport(): () => void {
     const covered = held === null ? keys : Math.max(held, keys);
     if (covered > 0) {
       root.setAttribute("data-keyboard", "");
-      root.style.setProperty("--app-h", `${Math.round(held === null ? vv.height : layoutBottom() - covered)}px`);
+      const nativeKeyboard = androidInsets !== null && androidInsets.ime > SLACK;
+      root.style.setProperty("--app-h", `${Math.round(held === null && !nativeKeyboard ? vv.height : layoutBottom() - covered)}px`);
       root.style.setProperty("--kb", `${covered}px`);
     } else {
       root.removeAttribute("data-keyboard");

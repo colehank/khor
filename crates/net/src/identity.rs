@@ -66,7 +66,11 @@ struct PendingIdentity {
 
 impl PendingIdentity {
     fn publish(&self, path: &Path) -> Result<()> {
-        match std::fs::hard_link(&self.path, path) {
+        #[cfg(target_os = "android")]
+        let linked = crate::atomic::rename_new(&self.path, path);
+        #[cfg(not(target_os = "android"))]
+        let linked = std::fs::hard_link(&self.path, path);
+        match linked {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(()),
             Err(err) => Err(err).with_context(|| msg::cant_write_file(path.display())),

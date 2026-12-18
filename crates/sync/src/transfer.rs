@@ -10,6 +10,7 @@
 //! the source/recipient and canonically encode the document/epoch/base/target
 //! (or other purpose) into `binding`; arbitrary JSON is not canonical encoding.
 
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -452,13 +453,13 @@ impl TransferStore {
                 continue;
             }
             let mut file = private_file(&path, true)?;
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => {
                     if available.is_none() {
                         available = Some((path, file));
                     }
                 }
-                Err(fs::TryLockError::WouldBlock) => {
+                Err(FileTryLockError::WouldBlock) => {
                     let mut active = Vec::new();
                     Read::by_ref(&mut file).take(33).read_to_end(&mut active)?;
                     if active.len() != 32 {
@@ -470,7 +471,7 @@ impl TransferStore {
                         return Err(Error::Busy);
                     }
                 }
-                Err(fs::TryLockError::Error(why)) => return Err(why.into()),
+                Err(FileTryLockError::Error(why)) => return Err(why.into()),
             }
         }
         available.ok_or(Error::ResourceLimit(
@@ -811,10 +812,10 @@ fn read_manifest(dir: &Path) -> Result<Manifest> {
 }
 
 fn try_lock(file: &File) -> Result<()> {
-    match file.try_lock() {
+    match file.khor_try_lock() {
         Ok(()) => Ok(()),
-        Err(fs::TryLockError::WouldBlock) => Err(Error::Busy),
-        Err(fs::TryLockError::Error(why)) => Err(why.into()),
+        Err(FileTryLockError::WouldBlock) => Err(Error::Busy),
+        Err(FileTryLockError::Error(why)) => Err(why.into()),
     }
 }
 

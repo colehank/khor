@@ -8,6 +8,7 @@ use crate::{
     mcp_worker::{Operation, Request, Worker},
 };
 use khor_core::DeviceId;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{HashMap, VecDeque},
@@ -282,7 +283,7 @@ pub(crate) fn gate(path: &Path) -> Result<File, String> {
         options.mode(0o600);
     }
     let file = options.open(path).map_err(|_| "LockUnavailable")?;
-    file.try_lock().map_err(|_| "Busy")?;
+    file.khor_try_lock().map_err(|_| "Busy")?;
     Ok(file)
 }
 fn safe_run(run: &str) -> bool {
@@ -1726,6 +1727,15 @@ impl Scheduler {
 }
 /// The reactor supplies cached pause/rest state. This function scans no files.
 pub(crate) fn pump(root: &Path, allowed: bool) {
+    // Android app processes are launched from /system/bin/app_process64, so
+    // re-executing self_exe() cannot run the Rust worker. The phone does not
+    // host sessions or agents; do not start the discovery loop (it would
+    // retry a doomed app_process spawn every second).
+    #[cfg(target_os = "android")]
+    {
+        let _ = (root, allowed);
+        return;
+    }
     let mut state = scheduler().lock().unwrap_or_else(|p| p.into_inner());
     wake_driver();
     if state.closing.contains(root) || state.closed.contains(root) {

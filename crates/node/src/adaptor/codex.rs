@@ -32,6 +32,7 @@
 use std::path::{Path, PathBuf};
 
 use khor_core::State;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 
 use super::{Adaptor, Proc, Procs, Sighting, Sweep};
 
@@ -369,16 +370,18 @@ impl Codex {
         let directory = self.root.join("thread-writer-locks");
         let coordination =
             std::fs::File::open(directory.join(".coordination.lock")).map_err(|e| e.to_string())?;
-        coordination.try_lock_shared().map_err(|e| e.to_string())?;
+        coordination
+            .khor_try_lock_shared()
+            .map_err(|e| e.to_string())?;
         let file = match std::fs::File::open(directory.join(format!("{uuid}.lock"))) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.to_string()),
         };
-        match file.try_lock_shared() {
+        match file.khor_try_lock_shared() {
             Ok(()) => Ok(false),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-            Err(std::fs::TryLockError::Error(error)) => Err(error.to_string()),
+            Err(FileTryLockError::WouldBlock) => Ok(true),
+            Err(FileTryLockError::Error(error)) => Err(error.to_string()),
         }
     }
 
@@ -1072,20 +1075,20 @@ fn writer_owned(path: &Path) -> std::io::Result<bool> {
     // Join that protocol so our short shared probe cannot make a concurrent
     // resume/create fail with "thread already has an active rollout writer".
     let coordination = std::fs::File::open(path.with_file_name(".coordination.lock"))?;
-    match coordination.try_lock_shared() {
+    match coordination.khor_try_lock_shared() {
         Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(std::io::ErrorKind::WouldBlock.into()),
-        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        Err(FileTryLockError::WouldBlock) => return Err(std::io::ErrorKind::WouldBlock.into()),
+        Err(FileTryLockError::Error(e)) => return Err(e),
     }
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
-    match file.try_lock_shared() {
+    match file.khor_try_lock_shared() {
         Ok(()) => Ok(false), // Closing the handle immediately releases our probe.
-        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
+        Err(FileTryLockError::WouldBlock) => Ok(true),
+        Err(FileTryLockError::Error(e)) => Err(e),
     }
 }
 
@@ -2096,6 +2099,68 @@ mod current {
     }
 
     #[test]
+    fn session_list_preview_follows_public_replies_on_first_read_and_append() {
+        use crate::adaptor::claude::newest_said;
+
+        let home = Home::new("public-reply-preview");
+        let path = home.rollout(THREAD, "", &(item("UserMessage", "question") + "\n"));
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        let mut previous = newest_said(&path, None, utterances_of).unwrap();
+        assert_eq!(previous.said.as_deref(), Some("question"));
+        for (event, expected) in [
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"commentary","message":"Checking"
+                }}),
+                "Checking",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"partial_answer","message":"First result"
+                }}),
+                "First result",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer",
+                    "content":[{"type":"Text","text":"**All done**\nnow"}]}
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"response_item","payload":{
+                    "type":"reasoning","summary":[{"type":"summary_text","text":"Not a reply"}]
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"response_item","payload":{
+                    "type":"function_call_output","call_id":"tool","output":"internal result"
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"final_answer","message":"  "
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"user_message","message":"Follow-up"
+                }}),
+                "Follow-up",
+            ),
+        ] {
+            writeln!(file, "{event}").unwrap();
+            previous = newest_said(&path, Some(&previous), utterances_of).unwrap();
+            assert_eq!(previous.said.as_deref(), Some(expected), "append {event}");
+            let cold = newest_said(&path, None, utterances_of).unwrap();
+            assert_eq!(cold.said.as_deref(), Some(expected), "cold {event}");
+        }
+    }
+
+    #[test]
     fn a_writer_backed_row_updates_its_preview_state_and_unread_without_a_pid() {
         use crate::adaptor::Discovery;
         use crate::live::LiveKind;
@@ -2118,7 +2183,10 @@ mod current {
         assert_eq!(first[0].state.unwrap().state, State::Busy);
 
         let mut f = OpenOptions::new().append(true).open(path).unwrap();
-        writeln!(f, "{}", item("AgentMessage", "latest answer")).unwrap();
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&item("AgentMessage", "latest answer")).unwrap();
+        answer["payload"]["item"]["phase"] = "final_answer".into();
+        writeln!(f, "{answer}").unwrap();
         writeln!(
             f,
             "{}",

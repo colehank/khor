@@ -227,9 +227,9 @@ fn dsh_lock(path: &Path) -> Option<bool> {
             return None;
         }
         let lease = std::fs::File::open(path).ok()?;
-        match lease.try_lock_shared() {
+        match lease.khor_try_lock_shared() {
             Ok(()) => Some(false),
-            Err(std::fs::TryLockError::WouldBlock) => Some(true),
+            Err(khor_fslock::TryLockError::WouldBlock) => Some(true),
             Err(_) => None,
         }
     }
@@ -345,7 +345,7 @@ mod tests {
         let path = root.path().join("session.lock");
         assert_eq!(dsh_lock(&path), None);
         let owner = std::fs::File::create(&path).unwrap();
-        owner.try_lock().unwrap();
+        owner.khor_try_lock().unwrap();
         assert_eq!(dsh_lock(&path), Some(true));
         drop(owner);
         assert_eq!(dsh_lock(&path), Some(false));
@@ -407,13 +407,13 @@ mod tests {
         let check = || execution(root, "codex", &row);
         assert_eq!(check(), RecoveryExecution::Unknown);
         let coordinator = std::fs::File::create(base.join(".coordination.lock")).unwrap();
-        coordinator.try_lock().unwrap();
+        coordinator.khor_try_lock().unwrap();
         assert_eq!(check(), RecoveryExecution::Unknown);
         drop(coordinator);
         assert_eq!(check(), RecoveryExecution::Ended);
         assert!(verify_occupied(root, "codex", &key, root).is_err());
         let held = std::fs::File::create(base.join(format!("{id}.lock"))).unwrap();
-        held.try_lock().unwrap();
+        held.khor_try_lock().unwrap();
         assert_eq!(check(), RecoveryExecution::Live);
         verify_occupied(root, "codex", &key, root).unwrap();
         drop(held);

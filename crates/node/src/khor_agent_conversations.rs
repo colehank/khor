@@ -1,5 +1,6 @@
 //! Each ordinary Khor conversation owns its config, Pi history and executor slot.
 use super::*;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use khor_sync::chat::AgentConversation;
 
 pub(super) fn deleted(root: &Path, board: &str) -> Result<bool, String> {
@@ -57,7 +58,8 @@ pub(super) fn claim_in(root: &Path, board: &str) -> Result<File, String> {
         .write(true)
         .open(path)
         .map_err(|e| e.to_string())?;
-    file.try_lock().map_err(|_| msg::agent_busy().to_owned())?;
+    file.khor_try_lock()
+        .map_err(|_| msg::agent_busy().to_owned())?;
     Ok(file)
 }
 
@@ -216,9 +218,9 @@ pub(super) fn close_claims(root: &Path) -> Result<Option<Vec<File>>, String> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.to_string()),
         };
-        match file.try_lock() {
+        match file.khor_try_lock() {
             Ok(()) => held.push(file),
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(FileTryLockError::WouldBlock) => return Ok(None),
             Err(error) => return Err(error.to_string()),
         }
     }

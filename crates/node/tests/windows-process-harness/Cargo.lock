@@ -129,11 +129,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "khor-fslock"
+version = "0.2.0"
+
+[[package]]
 name = "khor-runtime"
 version = "0.2.0"
 dependencies = [
  "blake3",
  "getrandom",
+ "khor-fslock",
  "libc",
  "serde",
  "serde_json",

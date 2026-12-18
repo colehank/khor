@@ -17,6 +17,7 @@ khor-core.workspace = true
 vt100.workspace = true
 khor-catalog.workspace = true
 khor-detect.workspace = true
+khor-fslock.workspace = true
 khor-net.workspace = true
 khor-sync.workspace = true
 khor-runtime.workspace = true

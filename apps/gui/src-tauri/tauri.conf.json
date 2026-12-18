@@ -37,6 +37,9 @@
         "PDFKit"
       ]
     },
+    "android": {
+      "minSdkVersion": 24
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

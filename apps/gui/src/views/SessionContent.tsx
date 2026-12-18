@@ -20,6 +20,8 @@ import { FilePage } from "@/views/FilePage";
 import type { Draft } from "@/views/FileView";
 import { releaseBorrows, releasePages } from "@/views/held";
 import { useNewAct, useTabHost } from "@/lib/shortcuts";
+import { singleExitPages } from "@/lib/here";
+import { usePageExit } from "@/lib/page-exit-wiring";
 import { sessionCwdOnScreen } from "@/lib/session-cwd";
 import { requestFileLocation } from "@/lib/file-location";
 import { movedFilePath } from "@/lib/file-actions";
@@ -151,6 +153,7 @@ export function SessionContentPane({ container, content, session, devices, rows,
   sessionFaces: TabFace[];onSelectSession:(id:string)=>void;onCloseSession:(id:string)=>void;onNewSession:()=>void;
   navigation: ContentNavigation; onClose: () => void;
 }) {
+  const exitState = usePageExit();
   const commitStates=useRef(new Map<string,{handle:string;state:CommitPageState}>());
   const visited = useRef(new Set<string>()), pickers = useRef(new Set<string>());
   // Strip order is navigation, not DOM order. Moving retained editor/page
@@ -218,7 +221,10 @@ export function SessionContentPane({ container, content, session, devices, rows,
   const pageIds = pages.map(content.handle).sort().join(',');
   const machines = [...new Set(pages.map(t => t.device))].sort().join(',');
   useEffect(() => { if (content.ready) releasePages(pageIds ? pageIds.split(',') : [], 'content'); }, [content.ready, pageIds]);
-  useEffect(() => { if (content.ready) releaseBorrows(machines ? machines.split(',') : [], 'content'); }, [content.ready, machines]);
+  useEffect(() => {
+    if (singleExitPages) return;
+    if (content.ready) releaseBorrows(machines ? machines.split(',') : [], 'content');
+  }, [content.ready, machines]);
   const filesMoved = (device:DeviceRow,from:string,to:string) => {
     const moves=content.allTabs.filter(tab=>tab.device===device.id && contentView(tab)==='file').flatMap(tab=>{
       const path=movedFilePath(tab.url,from,to);return path===null?[]:[{tab,path}];
@@ -258,7 +264,8 @@ export function SessionContentPane({ container, content, session, devices, rows,
       };
 
       const locateFile=()=>{if(!device)return;requestFileLocation(device.name,tab.url);scoped.update(tab.session,{source:'workspace',query:''});scoped.browse(tab.session,{device:device.id,root:directoryOf(tab.url)});};
-      const browser=(onBusy?:(busy:boolean)=>void,suspended=false)=><BrowserPane retentionOwner="content" suspended={suspended} onIcon={content.recordPageIcon} onBusy={onBusy} tab={key} device={device?.id||tab.device} machine={device?.name||''} here={!!device?.me} url={tab.url} onOpened={url=>{void recentVisit('page',device?.name||'',url,tab.session).catch(()=>{});}} onWent={url=>quiet(content.follow(tab.id,url))} onTitle={title=>quiet(content.rename(tab.id,title))} onPopped={url=>navigation.document(content.navigate({session:tab.session,key,device:device!.id,address:url,view:'page'}))}/>;
+      const surface = singleExitPages ? devices.find(d => d.id === exitState.exit?.deviceId) : device;
+      const browser=(onBusy?:(busy:boolean)=>void,suspended=false)=><BrowserPane retentionOwner="content" suspended={suspended} onIcon={content.recordPageIcon} onBusy={onBusy} tab={key} device={surface?.id||tab.device} machine={surface?.name||''} here={!!surface?.me} url={tab.url} onOpened={url=>{void recentVisit('page',surface?.name||'',url,tab.session).catch(()=>{});}} onWent={url=>quiet(content.follow(tab.id,url))} onTitle={title=>quiet(content.rename(tab.id,title))} onPopped={url=>navigation.document(content.navigate({session:tab.session,key,device:surface?.id||tab.device,address:url,view:'page'}))}/>;
       return <ImageAnnotationTarget key={key} value={row?.can_control&&!row.dead&&(row.kind==='gui'||row.kind==='broadcast')?annotationTarget(row):null}>
         {row&&face&&pickers.current.has(key)&&<ContentPosition session={tab.session} position={contentPickerPosition(key,p)} show={pickerShow} mobile={mobile} navigation={scoped} data-content-picker={tab.session} data-content-picker-handle={key} className={cn('session-content-view',!pickerShow&&'session-content-retained')} aria-hidden={!pickerShow} inert={!pickerShow}><ContentPicker active={pickerShow} onFilesMoved={filesMoved} onFilesGone={filesGone} desktop={!mobile} face={face} content={content} onClose={onClose} row={row} devices={devices} navigation={scoped} onWorkspaceFile={openWorkspaceFile} onOpenCommit={(device,root,commit)=>navigation.document(content.navigate({session:tab.session,key,device:device.id,address:commitAddress({root,id:commit.id}),view:'commit',title:commit.subject}))} onOpen={(device,path,view,line)=>openDocument(tab.session,device,path,view,line)}/></ContentPosition>}
         <ContentPosition session={tab.session} position={JSON.stringify(['document',key,tab.url])} show={show} mobile={mobile} navigation={scoped} data-session-content={tab.id} data-content-handle={key} data-content-visible={show} className={cn('session-content-view',!show&&'session-content-retained')} aria-hidden={!show} inert={!show}>

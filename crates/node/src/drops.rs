@@ -94,12 +94,29 @@ pub fn landing(dir: &Path, name: &str) -> Result<crate::files::Landing, String> 
 }
 
 /// The file name a path ends in, refused when it ends in none.
+///
+/// A remote path is written on the remote machine's terms. A Windows path
+/// pulled by a POSIX client has to land under its own name; on POSIX a
+/// backslash is a legal file-name character, so `Path::file_name` alone
+/// would keep the whole `C:\...` string as the name.
 pub fn name_of(path: &str) -> Result<String, String> {
-    Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
+    let name = if !cfg!(windows) && windows_absolute(path) {
+        path.rsplit(|c| c == '/' || c == '\\').next()
+    } else {
+        Path::new(path).file_name().and_then(|n| n.to_str())
+    };
+    name.filter(|name| !name.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| khor_catalog::msg::not_a_file_path(path))
+}
+
+fn windows_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || path.starts_with(r"\\")
 }
 
 /// The directory a drop was asked into (item 60 part 5): absolute, and
@@ -184,6 +201,25 @@ mod tests {
         assert_eq!(std::fs::read(dest.join("data/original")).unwrap(), b"keep");
     }
     use super::*;
+
+    #[test]
+    fn a_windows_path_is_named_by_its_last_component() {
+        assert_eq!(
+            name_of(r"C:\Users\a\real-share.txt").unwrap(),
+            "real-share.txt"
+        );
+        assert_eq!(
+            name_of(r"\\server\share\dir\report.pdf").unwrap(),
+            "report.pdf"
+        );
+        assert!(name_of(r"C:\Users\a\").is_err());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_posix_name_with_a_backslash_is_not_a_windows_path() {
+        assert_eq!(name_of(r"odd\name.txt").unwrap(), r"odd\name.txt");
+    }
 
     #[test]
     fn a_taken_name_is_suffixed_and_the_part_file_is_held() {

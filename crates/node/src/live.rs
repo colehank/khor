@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use khor_catalog::msg;
 use khor_core::{DeviceId, Kind, Millis, Session, SessionId, State, StateStamp};
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 
 use crate::adaptor::Discovery;
 
@@ -4336,14 +4337,14 @@ impl RowGate {
             if waiting_until.is_some_and(|until| Instant::now() >= until) {
                 return Err("session row is busy".into());
             }
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => {
                     return Ok(Self {
                         dir: dir.into(),
                         _file: file,
                     });
                 }
-                Err(fs::TryLockError::WouldBlock) => {
+                Err(FileTryLockError::WouldBlock) => {
                     if !wait {
                         return Err("session row is busy".into());
                     }
@@ -4357,7 +4358,7 @@ impl RowGate {
                     }
                     std::thread::sleep(left.min(Duration::from_millis(2)));
                 }
-                Err(fs::TryLockError::Error(why)) => return Err(why.to_string()),
+                Err(FileTryLockError::Error(why)) => return Err(why.to_string()),
             }
         }
     }

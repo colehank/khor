@@ -81,7 +81,7 @@ iOS build number为`1000+release workflow run_number.run_attempt`，高于历史
 
 GitHub正式发布与Apple审核是独立阶段：GitHub可能已经发布，而Apple因资料缺失仍未提交。此时补齐资料并重试分发，不能把GitHub成功当作App Store上线。
 
-Mac继续走Developer ID签名、公证和商店外分发。当前`macos-private-api`配置不等同Mac App Store兼容。Android 安装包尚未接入分发。
+Mac继续走Developer ID签名、公证和商店外分发。当前`macos-private-api`配置不等同Mac App Store兼容。Android 安装包尚未接入分发；调试 APK 的构建入口与手机边界见 [ANDROID.md](ANDROID.md)。
 
 ## GitHub一次性配置
 

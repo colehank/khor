@@ -1,3 +1,4 @@
+import "./lib/polyfills";
 import {installReadPerformance} from './lib/read-performance';
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -20,6 +21,58 @@ import { followFieldSwipe } from "./lib/field-swipe";
 import { wearTermPalette } from "./lib/term-theme";
 import { followWindowSurface } from "./lib/window-surface";
 import { followUpdatePreparation } from "./lib/update-lifecycle";
+
+// Android's system WebView can be arbitrarily old (the API 29 emulator image
+// ships Chrome 74). The JS bundle is lowered to chrome74 and polyfilled for
+// that engine, but Khor's CSS (Tailwind 4's @layer, oklch colours, :has) needs
+// roughly Chrome 111. Rather than render an unstyled, unusable screen, tell an
+// Android user with an old WebView exactly what to update. Other platforms
+// keep whatever WebKit/WebView they already ship.
+function webViewCssIsCurrent(): boolean {
+  try {
+    return typeof CSS !== "undefined"
+      && typeof CSS.supports === "function"
+      && CSS.supports("color", "oklch(50% 0.1 120)")
+      && CSS.supports("color", "color-mix(in srgb, red, blue)")
+      && CSS.supports("selector(:has(*))");
+  } catch {
+    return false;
+  }
+}
+const androidNeedsNewWebView = /\bAndroid\b/i.test(navigator.userAgent) && !webViewCssIsCurrent();
+
+function WebViewTooOld() {
+  return (
+    <div
+      role="alert"
+      style={{
+        // Numeric fallbacks (React emits px) are deliberate: this screen is
+        // shown only when the modern CSS tokens cannot be trusted.
+        minHeight: "100vh",
+        boxSizing: "border-box",
+        paddingTop: 32,
+        paddingBottom: 32,
+        paddingLeft: 24,
+        paddingRight: 24,
+        background: "#f4f4ef",
+        color: "#1a1a14",
+        fontFamily: "sans-serif",
+        fontSize: 16,
+        lineHeight: 1.6,
+      }}
+    >
+      <h1 style={{ marginTop: 0, marginBottom: 16, fontSize: 24 }}>需要更新 Android System WebView</h1>
+      <p style={{ marginTop: 0, marginBottom: 12 }}>
+        Khor 需要支持现代 CSS 的 Android System WebView。请在 Play 商店更新
+        “Android System WebView”或 Chrome，然后重新打开 Khor。
+      </p>
+      <p style={{ margin: 0 }}>
+        Khor needs a current Android System WebView. Update “Android System
+        WebView” or Chrome from the Play Store, then reopen Khor.
+      </p>
+    </div>
+  );
+}
 
 // Unified C: the browser composites live text and media behind the glass.
 // Keep Glisse's material and motion without a repainted/refraction backdrop.
@@ -98,7 +151,9 @@ followFieldSwipe();
 // and the window says one sentence with 重试 rather than going blank.
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <Fault name="app" className="h-dvh">{isMenuFace ? <MenuFace /> : <App />}</Fault>
+    {androidNeedsNewWebView
+      ? <WebViewTooOld />
+      : <Fault name="app" className="h-dvh">{isMenuFace ? <MenuFace /> : <App />}</Fault>}
   </React.StrictMode>,
 );
 if (!isMenuFace) followUpdatePreparation();
