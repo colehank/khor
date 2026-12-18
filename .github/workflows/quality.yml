@@ -46,6 +46,14 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      native_macos_runner:
+        description: macOS native checks with verified WebKit capability
+        type: string
+        default: ''
+      ui_macos_runner:
+        description: iOS simulator checks with verified UI capability
+        type: string
+        default: ''
       runtime_windows_runner:
         type: string
         default: ''
@@ -102,6 +110,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      native_macos_runner: ${{ inputs.native_macos_runner }}
       runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   dsh-integration:
     needs: [route]
@@ -276,14 +285,14 @@ jobs:
   mac-icon:
     needs: [route]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime') }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.native_macos_runner || 'macos-26' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: colehank/khor
           ref: ${{ inputs.source_sha || github.sha }}
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - uses: ./.github/actions/apple-tools
       - name: Compile the actual macOS layered icon
         run: python3 scripts/mac_icon.py compile --output "${{ runner.temp }}/khor-icon"
       - name: Verify the unsigned Mac installer and CLI ownership in a scratch volume
@@ -298,7 +307,7 @@ jobs:
   mac-updates:
     needs: [route, frontend]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.native_macos_runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -312,7 +321,7 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/restore-frontend
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - uses: ./.github/actions/apple-tools
       - name: Verify native App update admission, rollback and component recovery
         shell: bash
         run: |
@@ -354,7 +363,7 @@ jobs:
   ios-native-ui:
     needs: [route, frontend]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.ui_macos_runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -373,7 +382,7 @@ jobs:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - uses: ./.github/actions/apple-tools
       - name: Require the actual Apple Silicon simulator target
         run: test "$(uname -m)" = arm64
       - name: Verify shared notification DOM and actual iOS native presenter
@@ -408,7 +417,7 @@ jobs:
   ios-terminal-keyboard:
     needs: [route, developer-lab]
     if: ${{ needs.route.outputs.remote != 'true' && (!cancelled() && needs.developer-lab.result == 'success') }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.ui_macos_runner || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -422,7 +431,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - uses: ./.github/actions/apple-tools
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-apple-ios-sim

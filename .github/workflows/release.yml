@@ -36,6 +36,14 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      native_macos_runner:
+        description: macOS native checks with verified WebKit capability
+        type: string
+        default: ''
+      ui_macos_runner:
+        description: iOS simulator checks with verified UI capability
+        type: string
+        default: ''
       runtime_windows_runner:
         type: string
         default: ''
@@ -128,6 +136,8 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      native_macos_runner: ${{ inputs.native_macos_runner }}
+      ui_macos_runner: ${{ inputs.ui_macos_runner }}
       runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       reuse_frontend: true
   agent-runtime-linux-x86_64:
