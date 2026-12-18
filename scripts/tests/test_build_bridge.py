@@ -39,6 +39,7 @@ class BuildBridgeTests(unittest.TestCase):
             request = urlopen.call_args.args[0]
             self.assertEqual(request.full_url, 'https://api.github.com/app/installations/194380557/access_tokens')
             self.assertEqual(json.loads(request.data), {'permissions': {'actions': 'write'}})
+            self.assertEqual(request.get_header('Content-type'), 'application/json')
             self.assertEqual(client.token, 'fake-test-token')
             client.refresh()
             self.assertEqual(urlopen.call_count, 1)
