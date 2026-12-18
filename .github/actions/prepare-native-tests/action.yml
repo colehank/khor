@@ -23,9 +23,11 @@ runs:
       shell: bash
       working-directory: apps/gui
     - uses: ./.github/actions/restore-frontend
-    - run: sudo apt-get update && sudo apt-get install -y tmux openssh-server lsof
+    - if: runner.environment == 'github-hosted'
+      run: sudo apt-get update && sudo apt-get install -y tmux openssh-server lsof
       shell: bash
-    - run: sudo mkdir -p /run/sshd
+    - if: runner.environment == 'github-hosted'
+      run: sudo mkdir -p /run/sshd
       shell: bash
     - run: npm ci
       shell: bash

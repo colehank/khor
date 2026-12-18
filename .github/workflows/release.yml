@@ -13,17 +13,67 @@ on:
         description: Build Apple distribution artifacts (apple-signing environment required)
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        default: ''
+      source_ref:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      linux_runner:
+        type: string
+        default: ''
+      frontend_runner:
+        type: string
+        default: ''
+      runtime_linux_runner:
+        type: string
+        default: ''
+      runtime_macos_runner:
+        type: string
+        default: ''
+      scope:
+        type: string
+        default: 'all'
+      signed:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.source_run || github.ref }}
   cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_BUILD_JOBS: '2'
   CARGO_PROFILE_DEV_DEBUG: '0'
 jobs:
+  route:
+    runs-on: ubuntu-24.04
+    needs: prepare
+    timeout-minutes: 2
+    outputs:
+      remote: ${{ steps.decision.outputs.remote }}
+    steps:
+      - id: decision
+        env:
+          USE_REMOTE: ${{ github.repository == 'colehank/khor' && github.actor_id == '72941250' && github.triggering_actor == 'colehank' && (!github.event.pull_request || (github.event.pull_request.user.id == 72941250 && github.event.pull_request.head.repo.full_name == 'colehank/khor')) && vars.KHOR_BUILD_ROUTING == 'enabled' && github.event_name == 'workflow_dispatch' && !inputs.signed && needs.prepare.outputs.rc != 'true' }}
+        run: echo "remote=$USE_REMOTE" >> "$GITHUB_OUTPUT"
+  remote-build:
+    needs: route
+    if: needs.route.outputs.remote == 'true'
+    uses: ./.github/workflows/build-bridge.yml
+    with:
+      kind: release
+      scope: ${{ inputs.scope || 'all' }}
+    secrets:
+      KHOR_BUILD_APP_PRIVATE_KEY: ${{ secrets.KHOR_BUILD_APP_PRIVATE_KEY }}
   prepare:
     runs-on: ubuntu-24.04
     outputs:
@@ -31,6 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: 0
       - name: Keep desktop preflight unsigned and unpublished
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'desktop'
@@ -43,51 +95,106 @@ jobs:
             *) echo 'Desktop preflight requires a branch ref, never a release tag' >&2; exit 1 ;;
           esac
       - id: intent
+        if: github.repository == 'colehank/khor'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/distribute_candidate.py check-build
   frontend:
-    needs: prepare
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, prepare]
     uses: ./.github/workflows/frontend.yml
-  quality:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
-    needs: frontend
-    uses: ./.github/workflows/quality.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+  quality:
+    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
+    needs: [route, frontend]
+    uses: ./.github/workflows/quality.yml
+    secrets: inherit
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       reuse_frontend: true
   agent-runtime-linux-x86_64:
-    needs: frontend
+    needs: [route, frontend]
     uses: ./.github/workflows/agent-runtime.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: ubuntu-24.04
       target: x86_64-unknown-linux-gnu
   agent-runtime-linux-aarch64:
-    needs: frontend
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, frontend]
     uses: ./.github/workflows/agent-runtime.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: ubuntu-24.04
       target: aarch64-unknown-linux-gnu
   agent-runtime-macos-arm64:
-    needs: frontend
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, frontend]
     uses: ./.github/workflows/agent-runtime.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: macos-26
       target: aarch64-apple-darwin
   agent-runtime-macos-x86_64:
-    needs: frontend
+    needs: [route, frontend]
     uses: ./.github/workflows/agent-runtime.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: macos-26
       target: x86_64-apple-darwin
   agent-runtime-windows-x86_64:
-    needs: frontend
+    needs: [route, frontend]
     uses: ./.github/workflows/agent-runtime.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: windows-2025
       target: x86_64-pc-windows-msvc
   native:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
-    needs: [frontend, agent-runtime-linux-x86_64, agent-runtime-linux-aarch64, agent-runtime-macos-arm64, agent-runtime-macos-x86_64]
+    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
+    needs: [route, frontend, agent-runtime-linux-x86_64, agent-runtime-linux-aarch64, agent-runtime-macos-arm64, agent-runtime-macos-x86_64]
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -112,6 +219,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/restore-frontend
       - uses: ./.github/actions/restore-agent
         with:
@@ -174,33 +284,51 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   mac-arm64:
-    needs: [prepare, frontend, agent-runtime-macos-arm64]
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, prepare, frontend, agent-runtime-macos-arm64]
     uses: ./.github/workflows/mac-platform.yml
     secrets: inherit
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: macos-26
       target: aarch64-apple-darwin
       asset: khor-macos-arm64
       signed: ${{ inputs.signed || needs.prepare.outputs.rc == 'true' }}
       notarize: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
   mac-x86_64:
-    needs: [prepare, frontend, agent-runtime-macos-x86_64]
+    needs: [route, prepare, frontend, agent-runtime-macos-x86_64]
     uses: ./.github/workflows/mac-platform.yml
     secrets: inherit
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runner: macos-26-intel
       target: x86_64-apple-darwin
       asset: khor-macos-x86_64
       signed: ${{ inputs.signed || needs.prepare.outputs.rc == 'true' }}
       notarize: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
   ios:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
-    needs: [prepare, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
+    needs: [route, prepare, frontend]
     runs-on: macos-26
     timeout-minutes: 90
     environment: ${{ (inputs.signed || needs.prepare.outputs.rc == 'true') && 'apple-signing' || 'candidate' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/restore-frontend
       - uses: ./.github/actions/native-tools
         with:
@@ -226,8 +354,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   distribute:
-    needs: [prepare, candidate]
-    if: needs.prepare.outputs.rc == 'true'
+    needs: [route, prepare, candidate]
+    if: ${{ needs.route.outputs.remote != 'true' && (github.repository == 'colehank/khor' && needs.prepare.outputs.rc == 'true') }}
     permissions:
       contents: write
       actions: write
@@ -237,7 +365,8 @@ jobs:
       tag: ${{ github.ref_name }}
       run_id: ${{ github.run_id }}
   desktop:
-    needs: [frontend, agent-runtime-linux-x86_64, agent-runtime-linux-aarch64]
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, frontend, agent-runtime-linux-x86_64, agent-runtime-linux-aarch64]
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -257,6 +386,9 @@ jobs:
       KHOR_AGENT_BUNDLE: ${{ github.workspace }}/apps/agent/dist/khor-agent
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/restore-frontend
       - uses: ./.github/actions/restore-agent
         with:
@@ -289,16 +421,27 @@ jobs:
           path: ${{ runner.temp }}/installation.json
           if-no-files-found: error
   windows-desktop:
-    needs: [frontend, agent-runtime-windows-x86_64]
+    if: needs.route.outputs.remote != 'true'
+    needs: [route, frontend, agent-runtime-windows-x86_64]
     uses: ./.github/workflows/windows-desktop.yml
     with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       reuse_agent_runtime: true
   candidate:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
-    needs: [quality, native, ios, mac-arm64, mac-x86_64, desktop, windows-desktop]
+    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
+    needs: [route, quality, native, ios, mac-arm64, mac-x86_64, desktop, windows-desktop]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: khor-*

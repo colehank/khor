@@ -19,15 +19,45 @@ on:
         default: all
   workflow_call:
     inputs:
+      suite:
+        type: string
+        default: 'all'
+      interaction_scope:
+        type: string
+        default: 'all'
+      source_sha:
+        type: string
+        default: ''
+      source_ref:
+        type: string
+        default: ''
+      source_run:
+        type: string
+        default: ''
+      linux_runner:
+        type: string
+        default: ''
+      frontend_runner:
+        type: string
+        default: ''
+      runtime_linux_runner:
+        type: string
+        default: ''
+      runtime_macos_runner:
+        type: string
+        default: ''
       reuse_frontend:
         type: boolean
         default: false
+    secrets:
+      KHOR_BUILD_APP_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: quality-${{ github.workflow }}-${{ inputs.source_run || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -37,25 +67,75 @@ env:
   CARGO_BUILD_JOBS: '2'
 
 jobs:
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      remote: ${{ steps.decision.outputs.remote }}
+    steps:
+      - id: decision
+        env:
+          USE_REMOTE: ${{ github.repository == 'colehank/khor' && github.actor_id == '72941250' && github.triggering_actor == 'colehank' && (!github.event.pull_request || (github.event.pull_request.user.id == 72941250 && github.event.pull_request.head.repo.full_name == 'colehank/khor')) && vars.KHOR_BUILD_ROUTING == 'enabled' && !inputs.reuse_frontend }}
+        run: echo "remote=$USE_REMOTE" >> "$GITHUB_OUTPUT"
+  remote-build:
+    needs: route
+    if: needs.route.outputs.remote == 'true'
+    uses: ./.github/workflows/build-bridge.yml
+    with:
+      kind: quality
+      suite: ${{ inputs.suite || 'all' }}
+      interaction_scope: ${{ inputs.interaction_scope || 'all' }}
+    secrets:
+      KHOR_BUILD_APP_PRIVATE_KEY: ${{ secrets.KHOR_BUILD_APP_PRIVATE_KEY }}
   session-execution:
-    needs: frontend
-    if: ${{ !cancelled() && (inputs.suite == 'all' || inputs.suite == 'node' || inputs.suite == '') && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (!cancelled() && (inputs.suite == 'all' || inputs.suite == 'node' || inputs.suite == '') && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     uses: ./.github/workflows/session-execution.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
   dsh-integration:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'agent' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name == 'workflow_dispatch' && inputs.suite == 'agent') }}
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/dsh-integration.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
   runtime-store:
-    if: ${{ inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent') }}
     uses: ./.github/workflows/runtime-store.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
   session-attention-unit:
-    if: ${{ inputs.suite != 'agent' && inputs.suite != 'runtime' && !inputs.reuse_frontend }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'agent' && inputs.suite != 'runtime' && !inputs.reuse_frontend) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
@@ -67,16 +147,27 @@ jobs:
           node apps/gui/scripts/check-replicated-drafts.mjs
           node apps/gui/scripts/check-session-read.mjs
   frontend:
-    needs: session-attention-unit
-    if: ${{ inputs.suite != 'agent' && inputs.suite != 'runtime' && !inputs.reuse_frontend }}
+    needs: [route, session-attention-unit]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'agent' && inputs.suite != 'runtime' && !inputs.reuse_frontend) }}
     uses: ./.github/workflows/frontend.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      source_ref: ${{ inputs.source_ref }}
+      source_run: ${{ inputs.source_run }}
+      linux_runner: ${{ inputs.linux_runner }}
+      frontend_runner: ${{ inputs.frontend_runner }}
+      runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
+      runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
   developer-lab:
-    needs: frontend
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/ubuntu-apt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -143,10 +234,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   scripts:
-    if: ${{ inputs.suite != 'gui' && inputs.suite != 'agent' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'gui' && inputs.suite != 'agent') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.19.0
@@ -172,11 +267,15 @@ jobs:
       - run: node scripts/check-native-io.mjs
 
   mac-icon:
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime') }}
     runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - run: sudo xcode-select -s /Applications/Xcode_26.5.app
       - name: Compile the actual macOS layered icon
         run: python3 scripts/mac_icon.py compile --output "${{ runner.temp }}/khor-icon"
@@ -190,12 +289,15 @@ jobs:
           retention-days: 7
 
   mac-updates:
-    needs: frontend
-    if: ${{ inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -243,12 +345,15 @@ jobs:
           retention-days: 7
 
   ios-native-ui:
-    needs: frontend
-    if: ${{ inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -294,12 +399,15 @@ jobs:
           retention-days: 7
 
   ios-terminal-keyboard:
-    needs: developer-lab
-    if: ${{ !cancelled() && needs.developer-lab.result == 'success' }}
+    needs: [route, developer-lab]
+    if: ${{ needs.route.outputs.remote != 'true' && (!cancelled() && needs.developer-lab.result == 'success') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: developer-lab-review
@@ -337,10 +445,14 @@ jobs:
           retention-days: 7
 
   agent:
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'runtime' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'runtime') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.19.0
@@ -365,15 +477,18 @@ jobs:
           KHOR_TEST_AGENT_BIN: ${{ runner.temp }}/khor-agent
 
   node-native:
-    needs: frontend
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
-    runs-on: ubuntu-24.04
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
+    runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: '1'
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - name: Set the private native build directory
         run: |
           {
@@ -528,8 +643,8 @@ jobs:
           if-no-files-found: warn
 
   ssh-install-native:
-    needs: frontend
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -537,6 +652,9 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - name: Set the private signed SSH build directory
         run: |
           {
@@ -566,8 +684,8 @@ jobs:
 
   scroll-browser:
     name: ${{ matrix.group }} / verify (${{ matrix.engine }})
-    needs: frontend
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && inputs.interaction_scope != 'settings' && inputs.interaction_scope != 'dsh' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && inputs.interaction_scope != 'settings' && inputs.interaction_scope != 'dsh' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -583,6 +701,9 @@ jobs:
         working-directory: apps/gui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/ubuntu-apt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -618,8 +739,8 @@ jobs:
           if-no-files-found: error
 
   gui:
-    needs: frontend
-    if: ${{ inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend) }}
+    needs: [route, frontend]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -627,6 +748,9 @@ jobs:
         working-directory: apps/gui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/ubuntu-apt
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
@@ -773,11 +897,15 @@ jobs:
           if-no-files-found: warn
 
   windows-agent-process:
-    if: ${{ inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'runtime' }}
+    needs: [route]
+    if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'gui' && inputs.suite != 'runtime') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - name: Verify owned processes and cancellable pipes on Windows
         shell: pwsh
@@ -806,16 +934,20 @@ jobs:
 
   quality-gate:
     name: ${{ (inputs.suite == '' || inputs.suite == 'all') && (inputs.interaction_scope == '' || inputs.interaction_scope == 'all') && 'Quality gate' || 'Focused quality checks' }}
-    needs: [session-execution, dsh-integration, runtime-store, session-attention-unit, frontend, developer-lab, scripts, mac-icon, mac-updates, ios-native-ui, ios-terminal-keyboard, agent, node-native, ssh-install-native, scroll-browser, gui, windows-agent-process]
+    needs: [route, remote-build, session-execution, dsh-integration, runtime-store, session-attention-unit, frontend, developer-lab, scripts, mac-icon, mac-updates, ios-native-ui, ios-terminal-keyboard, agent, node-native, ssh-install-native, scroll-browser, gui, windows-agent-process]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ github.repository == 'colehank/khor-build' && 'main' || github.workflow_sha }}
       - name: Require every selected quality check and every full-suite dependency
         env:
           RESULTS: ${{ toJSON(needs) }}
           SUITE: ${{ inputs.suite }}
+          REMOTE_BUILD: ${{ needs.route.outputs.remote }}
           REUSE_FRONTEND: ${{ inputs.reuse_frontend }}
           INTERACTION_SCOPE: ${{ inputs.interaction_scope }}
         run: python3 scripts/quality_gate.py
