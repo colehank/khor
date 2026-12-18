@@ -1,5 +1,6 @@
 //! One host writes a capture; readers bind to one published display generation.
 use khor_core::DeviceId;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -214,7 +215,7 @@ impl JournalReservation {
             .create(true)
             .open(directory.join("writer.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
+        lock.khor_try_lock()
             .map_err(|e| format!("journal already has a writer: {e}"))?;
         let generation = active_generation(&directory)?;
         published_manifest(&directory, &identity, generation.as_deref())?;

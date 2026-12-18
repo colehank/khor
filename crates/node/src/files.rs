@@ -327,11 +327,8 @@ pub struct Landing {
 }
 
 pub fn landing(remote_path: &str, dir: &std::path::Path) -> Result<Landing, String> {
-    let name = std::path::Path::new(remote_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| msg::not_a_file_path(remote_path))?;
-    let dest = dir.join(name);
+    let name = crate::drops::name_of(remote_path)?;
+    let dest = dir.join(&name);
     if dest.exists() {
         return Err(msg::dest_exists(dest.display()));
     }
@@ -1164,6 +1161,16 @@ mod tests {
     #[test]
     fn a_relative_path_is_refused_by_name() {
         assert!(list_dir("some/where").is_err());
+    }
+
+    #[test]
+    fn a_windows_remote_path_lands_as_its_basename() {
+        let dir = tmp("win-landing");
+        let fell = landing(r"C:\Users\a\real-share.txt", &dir).unwrap();
+        assert_eq!(
+            fell.dest.file_name().and_then(|n| n.to_str()),
+            Some("real-share.txt")
+        );
     }
 
     /// Bigger than the cap says so — the difference between "that is

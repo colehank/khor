@@ -16,7 +16,7 @@ for (const name of scenarios) assert(known.includes(name), `Unknown scenario ${n
 const sources = ['src/api.ts', 'src/lib/native-events.ts', 'src/lib/window-drop.ts', 'src/views/ChatView.tsx', 'package-lock.json', '../../Cargo.lock',
   ...['core', 'event', 'window', 'webview', 'dpi'].map(name => `node_modules/@tauri-apps/api/${name}.js`),
   'scripts/check-native-helpers.mjs', 'scripts/fixtures/native-events/runtime.mjs', 'scripts/fixtures/native-events/helpers-probe.ts',
-  ...['core.js', 'event-mod.rs', 'event-init.js', 'manager-window.rs', 'manager-webview.rs'].map(file => `scripts/fixtures/native-events/tauri-2.11.5/${file}`)];
+  ...['core.js', 'event-mod.rs', 'event-init.js', 'manager-window.rs', 'manager-webview.rs'].map(file => `scripts/fixtures/native-events/tauri-2.12.7/${file}`)];
 const fingerprint = () => Object.fromEntries(sources.map(file => [file, existsSync(join(gui, file)) ? createHash('sha256').update(readFileSync(join(gui, file))).digest('hex') : null]));
 const sourceBefore = fingerprint(), results = [];
 const bootstrap = nativeEventRuntime(guiUrl) + '\nwindow.__TAURI_INTERNALS__.metadata = {currentWindow: {label: "window-alpha"}, currentWebview: {label: "webview-alpha"}};';

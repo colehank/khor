@@ -98,6 +98,13 @@ pub fn create(path: &Path, key: &iroh::SecretKey) -> Result<bool> {
     let n = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("new-{}-{n}", std::process::id()));
     save(&tmp, key)?;
+    #[cfg(target_os = "android")]
+    let won = match crate::atomic::rename_new(&tmp, path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(e).with_context(|| msg::cant_write_file(path.display())),
+    };
+    #[cfg(not(target_os = "android"))]
     let won = match std::fs::hard_link(&tmp, path) {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,

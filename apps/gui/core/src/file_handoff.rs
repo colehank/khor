@@ -1,5 +1,6 @@
 //! Whole original files staged for this device's other apps. Preview bytes
 //! never cross this boundary. The existing node file road streams to disk.
+use khor_fslock::FileLockExt;
 use khor_node::{Node, road::Job};
 use serde::Serialize;
 use std::{
@@ -59,7 +60,9 @@ fn cache_lock(cache: &Path) -> Result<File, String> {
 pub fn acquire_ready(root: &Path, id: &str) -> Result<ReadyFile, String> {
     let owner = entry(root, id)?;
     let admission = cache_lock(&cache_root(root))?;
-    admission.lock_shared().map_err(|error| error.to_string())?;
+    admission
+        .khor_lock_shared()
+        .map_err(|error| error.to_string())?;
     let path = ready_path(root, id)?;
     let cache = cache_root(root)
         .canonicalize()
@@ -72,7 +75,9 @@ pub fn acquire_ready(root: &Path, id: &str) -> Result<ReadyFile, String> {
         .next()
         .ok_or("missing original-file version")?;
     let lease = cache_lock(&cache.join(version.as_os_str()))?;
-    lease.lock_shared().map_err(|error| error.to_string())?;
+    lease
+        .khor_lock_shared()
+        .map_err(|error| error.to_string())?;
     Ok(ReadyFile {
         path,
         owner,
@@ -353,7 +358,7 @@ pub(crate) fn prune_cache(root: &Path, current: &Path) {
     let Ok(admission) = cache_lock(root) else {
         return;
     };
-    if admission.try_lock().is_err() {
+    if admission.khor_try_lock().is_err() {
         return;
     }
     fn size(path: &Path) -> u64 {
@@ -400,7 +405,7 @@ pub(crate) fn prune_cache(root: &Path, current: &Path) {
         let Ok(lease) = cache_lock(&path) else {
             continue;
         };
-        if lease.try_lock().is_ok() && std::fs::remove_dir_all(path).is_ok() {
+        if lease.khor_try_lock().is_ok() && std::fs::remove_dir_all(path).is_ok() {
             total = total.saturating_sub(bytes);
         }
     }

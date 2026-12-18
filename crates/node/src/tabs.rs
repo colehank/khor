@@ -49,6 +49,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use khor_catalog::msg;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 
 /// One open tab: a machine, a place on it, and what to call it.
@@ -253,7 +254,7 @@ impl Hold {
         // purpose: what is held is one read-modify-write of a few
         // hundred bytes, so the wait is bounded by that and not by
         // anything a person or a network does.
-        f.lock().map_err(|e| msg::cant_write(p.display(), e))?;
+        f.khor_lock().map_err(|e| msg::cant_write(p.display(), e))?;
         Ok(Hold(f))
     }
 }
@@ -262,7 +263,7 @@ impl Drop for Hold {
     fn drop(&mut self) {
         // Closing the fd releases it; this is the explicit spelling so
         // the release is not a thing a reader has to know about `File`.
-        let _ = self.0.unlock();
+        let _ = self.0.khor_unlock();
     }
 }
 

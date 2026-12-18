@@ -6,6 +6,7 @@ use crate::{
 };
 use a2a_client::{A2AClient, A2AClientFactory, Transport};
 use khor_core::DeviceId;
+use khor_fslock::FileLockExt;
 use reqwest::{
     Client, Url,
     header::{AUTHORIZATION, HeaderMap, HeaderValue},
@@ -147,7 +148,7 @@ impl Files {
         action: impl FnOnce(&mut Ledger) -> Result<T, String>,
     ) -> Result<T, String> {
         let gate = private(&self.directory.join("ledger.lock"))?;
-        gate.lock().map_err(|e| e.to_string())?;
+        gate.khor_lock().map_err(|e| e.to_string())?;
         let mut ledger = self.read::<Ledger>("ledger.json")?.unwrap_or(Ledger {
             version: 1,
             ..Default::default()
@@ -376,7 +377,7 @@ impl Node {
         };
         let files = Files::new(self.root(), &name)?;
         let gate = private(&files.directory.join("connect.lock"))?;
-        gate.lock().map_err(|e| e.to_string())?;
+        gate.khor_lock().map_err(|e| e.to_string())?;
         let address = card_url(address)?;
         if let Some(prior) = files.read::<String>("service.json")? {
             if prior != address.as_str() {
@@ -478,7 +479,7 @@ impl Node {
         self.refuse_unless_hosting()?;
         let files = Files::new(self.root(), name)?;
         let gate = private(&files.directory.join("connect.lock"))?;
-        gate.lock().map_err(|e| e.to_string())?;
+        gate.khor_lock().map_err(|e| e.to_string())?;
         match fs::remove_file(files.directory.join("endpoint.json")) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -774,7 +775,7 @@ async fn handle_async(
             let request = message.message_id.clone();
             message.message_id = wire_id(node.device(), caller, &agent, &request);
             let gate = private(&files.directory.join(format!("input-{key}.lock")))?;
-            gate.try_lock().map_err(|_| "This A2A input is already being sent; query or retry the same request later".to_owned())?;
+            gate.khor_try_lock().map_err(|_| "This A2A input is already being sent; query or retry the same request later".to_owned())?;
             let prior = files.transaction(|l| Ok(l.inputs.get(&key).cloned()))?;
             if let Some(input) = prior {
                 check_binding(&input.endpoint, expected)?;
@@ -886,7 +887,7 @@ async fn handle_async(
             for input in pending {
                 let key = task_key(caller, &input.request);
                 let gate = private(&files.directory.join(format!("input-{key}.lock")))?;
-                if gate.try_lock().is_err() { continue; }
+                if gate.khor_try_lock().is_err() { continue; }
                 if let Ok(value) = recover_input(node.root(), &input).await {
                     response(&files, node, caller, &agent, &input, value)?;
                 }
@@ -967,7 +968,7 @@ fn task_gate(files: &Files, caller: DeviceId, id: &str) -> Result<File, String> 
             .directory
             .join(format!("task-{}.lock", task_key(caller, id))),
     )?;
-    gate.try_lock()
+    gate.khor_try_lock()
         .map_err(|_| "This A2A task is being updated; query again shortly".to_owned())?;
     Ok(gate)
 }

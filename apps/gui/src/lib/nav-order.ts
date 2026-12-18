@@ -18,6 +18,7 @@
 // storage simply keeps the default.
 import { useEffect, useState } from "react";
 
+import { pagesHere } from "@/lib/here";
 import { heardFrom } from "@/lib/other-windows";
 
 /** The five landings, by key. */
@@ -27,7 +28,9 @@ export type NavKey = "sessions" | "devices" | "workspaces" | "browser" | "quota"
     the rest are under 更多. */
 export const NAV_SHOWN = 4;
 
-export const NAV_DEFAULT: NavKey[] = ["devices", "sessions", "quota", "workspaces", "browser"];
+export const NAV_DEFAULT: NavKey[] = pagesHere
+  ? ["devices", "sessions", "quota", "workspaces", "browser"]
+  : ["devices", "sessions", "quota", "workspaces"];
 
 const KEY = "khor.nav-order";
 const CHANGED = "khor:nav-order";

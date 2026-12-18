@@ -174,7 +174,7 @@ iOS 在 app 离开屏幕几秒后挂起它，节点手里的东西都聋了：�
 - `khor_gui_core::file_handoff` 管理任务、进度、取消、版本缓存和重试；下载复用 node 的 file road，分片落盘，不走预览字节。
 - `phone_share` 是文件页和浏览器下载共用的 UIKit 适配器。渲染端只提交已完成的任务 ID，不能指定要打开的任意缓存路径。iPad 锚点同时指定 sourceView 和 sourceRect。
 - 缓存为系统临时目录中的应用文件，不是接收目录；按版本复用，七天过期，512 MiB 为软预算，刚使用的副本至少保留一小时，单个大于预算的原文件仍可打开。取消和失败删除未完成副本。
-- 原生能力由后端报告：iOS 使用系统活动面板，macOS 使用默认应用；Android 通过应用私有 FileProvider URI 只读授权给 ACTION_VIEW，找不到应用时显示失败并可重试。网页使用 Web Share（仅分享可完整读取的文件）。Android 尚无已配置的 SDK／APK 实机验证，不声明 Office 原生预览能力。
+- 原生能力由后端报告：iOS 使用系统活动面板，macOS 使用默认应用；Android 通过应用私有 FileProvider URI 只读授权给 ACTION_VIEW，找不到应用时显示失败并可重试；保存拷贝另有 `ACTION_CREATE_DOCUMENT`（见 [ANDROID.md](ANDROID.md)）。网页使用 Web Share（仅分享可完整读取的文件）。Android 已能构建调试 APK 并在 API 36 模拟器验收核心流程（[记录](ANDROID-EMULATOR.md)），仍待真机验收，不声明 Office 原生预览能力。
 
 ## Office 文件
 

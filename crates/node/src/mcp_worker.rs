@@ -282,6 +282,14 @@ impl Worker {
         budget: Duration,
         path: Option<String>,
     ) -> Result<Self, String> {
+        // current_exe() on Android is the zygote launcher
+        // (/system/bin/app_process64), not the Rust executable. Re-execing it
+        // with `_mcp_worker` aborts immediately with ANDROID_DATA unset.
+        #[cfg(target_os = "android")]
+        {
+            let _ = (request, control, budget, path);
+            return Err("MCP worker is not available on Android".into());
+        }
         let output_limit = match &request.operation {
             Operation::Tool { .. } => OUTPUT_LIMIT,
             Operation::CancelStep { .. } => 16 * 1024,

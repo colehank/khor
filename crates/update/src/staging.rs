@@ -1,6 +1,7 @@
 use crate::{
     Channel, Component, Offer, Platform, ReleaseIdentity, SignedRelease, TrustRoot, VerifiedRelease,
 };
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -56,7 +57,7 @@ impl Staging {
             .truncate(false)
             .open(lock_path)
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
+        lock.khor_try_lock()
             .map_err(|_| "another application instance is preparing an update".to_owned())?;
         Ok(Self { root, _lock: lock })
     }

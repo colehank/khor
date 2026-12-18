@@ -1,6 +1,7 @@
 //! A packed Codex rollout is an immutable source. The ordinary paged history
 //! reader needs a seekable file; materialize it once, outside the vendor store.
 use crate::adaptor::codex;
+use khor_fslock::FileLockExt;
 use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek},
@@ -43,7 +44,7 @@ pub(super) fn snapshot(root: &Path, path: &Path, native: &str) -> io::Result<Pat
         .create(true)
         .truncate(false)
         .open(dir.join("cache.lock"))?;
-    lock.lock()?;
+    lock.khor_lock()?;
     if target.is_file() {
         return Ok(target);
     }

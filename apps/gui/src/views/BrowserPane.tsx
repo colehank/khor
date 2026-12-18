@@ -19,8 +19,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { hidePage, inApp, movePage, onPageWord, pageIcon, showPage } from "@/api";
 import { gui } from "@/gen/catalog";
+import { singleExitPages } from "@/lib/here";
+import { pageExit, usePageExit } from "@/lib/page-exit-wiring";
 import { cn } from "@/lib/utils";
-import { openNativePage } from "@/lib/native-page-open";
+import { closeNativePage, openNativePage } from "@/lib/native-page-open";
 import { nativePageYielded, visiblePageOwner, watchNativePageYield } from "@/lib/native-page-yield";
 import { holdBorrow, holdPage } from "@/views/held";
 
@@ -143,6 +145,7 @@ export function BrowserPane({
      browses through a machine again. A branch with no caller is a
      second behaviour nobody can see. */
 }) {
+  const exitState = usePageExit();
   const [opening, setOpening] = useState<Opening | null>(null);
   /** The proxy this page's webview wears — its borrow's local address,
       `""` for a page this machine opens itself. The icon is asked
@@ -274,6 +277,12 @@ export function BrowserPane({
     if (!want) return;
     const at = boxOf();
     if (!at) return;
+    const epoch = exitState.epoch;
+    const exitTarget = { deviceId: device, machine, direct: here };
+    // While a single-exit switch is running there is no proxy we may open on.
+    // `BrowseLanding` normally unmounts this body at that instant; this guard
+    // also covers a render that still holds the old props.
+    if (singleExitPages && !pageExit.allows(epoch, exitTarget)) return;
     let stopped = false;
     const me = {refresh: () => { presented.current = null; place(); }};
     showing.set(tab, me);
@@ -296,6 +305,13 @@ export function BrowserPane({
     // true of the *borrow* and said nothing about opening the page.
     openNativePage(tab, here ? "" : machine, want, at).then(
       (borrow) => {
+        // The broker bumped the epoch and cleared the ledger while this open
+        // was in flight. Never retain a page/borrow on the exited proxy: the
+        // native page may have attached late, so close it and forget it.
+        if (singleExitPages && !pageExit.allows(epoch, exitTarget)) {
+          void closeNativePage(tab).catch(() => {});
+          return;
+        }
         // **Written down before the unmount check, on purpose.** The
         // borrow is open on the far machine whether or not this pane is
         // still on screen; a record skipped because the tab was closed
@@ -387,7 +403,7 @@ export function BrowserPane({
       present(tab, () => !showing.has(tab), () => hidePage(tab));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, machine, url, here, retentionOwner]);
+  }, [tab, machine, url, here, retentionOwner, exitState.epoch]);
 
   // The page is a native view laid over this rectangle, not something in
   // the layout, so nothing moves it when the layout moves. This is the

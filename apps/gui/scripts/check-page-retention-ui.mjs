@@ -31,7 +31,7 @@ try {
  export const hidePage=tab=>{calls.push({kind:'hide',tab});if(pages.has(tab))pages.get(tab).visible=false;return Promise.resolve();};
  export const showPage=tab=>{calls.push({kind:'show',tab});if(pages.has(tab))pages.get(tab).visible=true;return Promise.resolve();};
  export const movePage=()=>Promise.resolve(),pageIcon=()=>Promise.resolve(''),onPageWord=()=>()=>{};
- export const fetchRecents=()=>Promise.resolve([]),pageStep=()=>Promise.resolve(),pageSteps=()=>Promise.resolve(null),hear=()=>()=>{};
+ export const fetchTabs=()=>Promise.resolve({tabs:[]}),goTab=()=>Promise.resolve(),fetchRecents=()=>Promise.resolve([]),pageStep=()=>Promise.resolve(),pageSteps=()=>Promise.resolve(null),hear=()=>()=>{};
  export const menuRows=()=>Promise.resolve(null),menuPick=()=>Promise.resolve(),sizeMenu=()=>Promise.resolve(),showMenu=()=>Promise.resolve(true),hideMenu=()=>Promise.resolve();
  window.nativeFixture={calls,state:tab=>pages.get(tab),holdOpen:value=>holdOpen=value,holdClose:value=>holdClose=value,settleOpen:()=>opens.splice(0).forEach(f=>f()),settleClose:()=>closes.splice(0).forEach(f=>f())};
  `);

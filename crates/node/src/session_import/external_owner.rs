@@ -395,7 +395,7 @@ mod tests {
             .truncate(false)
             .open(directory.join(format!("{ID}.lock")))
             .unwrap();
-        file.try_lock().unwrap();
+        file.khor_try_lock().unwrap();
         file
     }
     fn snapshot(root: &Path, previous: Option<&Snapshot>) -> Snapshot {
@@ -503,7 +503,7 @@ mod tests {
             native_home(root.path(), "codex").join("thread-writer-locks/.coordination.lock"),
         )
         .unwrap();
-        coordination.try_lock().unwrap();
+        coordination.khor_try_lock().unwrap();
         assert_eq!(
             executions(root.path(), "codex-acp", &released)[ID],
             RecoveryExecution::Unknown

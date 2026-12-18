@@ -1,6 +1,7 @@
 //! Codex's native thread-id OSC title identifies the currently selected thread.
 //! It is selection metadata, never transcript/screen text or a process-start guess.
 use crate::adaptor::{Findings, Procs};
+use khor_fslock::FileLockExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ fn remember_clients(root: &Path, known: &TitleClients, procs: &Procs) {
     else {
         return;
     };
-    if lock.try_lock().is_err() {
+    if lock.khor_try_lock().is_err() {
         return;
     }
     // Merge concurrently verified clients, but prune all dead/recycled ones.

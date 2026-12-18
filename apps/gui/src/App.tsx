@@ -71,7 +71,9 @@ import { LandingStrip } from "@/components/LandingStrip";
 import { ListPane } from "@/components/ListPane";
 import { type OmniAxis } from "@/components/Omnibox";
 import { useCodeWindow } from "@/components/CodeWindow";
-import { HereHostsProvider, hereHosts } from "@/lib/here";
+import { HereHostsProvider, hereHosts, pagesHere, singleExitPages } from "@/lib/here";
+import { switchPageExitFor } from "@/lib/page-exit-wiring";
+import { openSystemUrl } from "@/lib/client-opener";
 import { PaneBar, type PaneAction } from "@/components/PaneBar";
 import { StatusBar } from "@/components/StatusBar";
 import { GlassCircle } from "@/components/Glass";
@@ -313,6 +315,34 @@ const stemOf = (name: string) => {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(0, dot) : name;
 };
+
+/** Surfaces Escape/system back may close, newest/topmost last.
+    Passive notices (`PillNotice`) wear role=dialog but own no Escape, and a
+    busy terminal attachment panel refuses to close; neither may swallow
+    the back key. Closed/inert/aria-hidden leftovers are not open surfaces. */
+const OPEN_SURFACE_SELECTOR = [
+  '[role="dialog"]:not([data-notice-island]):not([data-notice-panel])',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[data-deck-selector]',
+  '[data-mobile-content-sheet]',
+  '[data-attachment-picker]:not([data-attachment-busy])',
+  '[data-image-annotation]:not([data-task-chrome])',
+].join(", ");
+
+function closableSurface(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const surfaces = Array.from(document.querySelectorAll<HTMLElement>(OPEN_SURFACE_SELECTOR))
+    .filter((element) => {
+      if (!element.getClientRects().length) return false;
+      if (element.matches('[data-state="closed"]')) return false;
+      if (element.closest('[inert], [aria-hidden="true"]')) return false;
+      const style = getComputedStyle(element);
+      return style.display !== "none" && style.visibility !== "hidden";
+    });
+  return surfaces[surfaces.length - 1] ?? null;
+}
 
 export default function App() {
   const narrow = useNarrow();
@@ -1765,6 +1795,10 @@ export default function App() {
       it): a directory, or a file to open in place — the file page inside
       the 附栏, whose ‹ is the seat's own (the listing, then up). */
   const openContent = (view: ContentView, machine: string, path: string, line?: number | null, session = selectedRow?.id) => {
+    // Android's process-wide proxy cannot have a page inside a session's
+    // column beside another exit: send every page open to the one browser
+    // landing, after the single-exit broker has chosen its exit.
+    if (view === "page" && singleExitPages) { openUrlMain(machine, path, false); return; }
     if (!session) return;
     const device = devices.find(d => machine ? d.name === machine || d.id === machine : d.me);
     if (!device) return content.fail(gui.content_machine_gone);
@@ -1847,6 +1881,25 @@ export default function App() {
       this one — so a page here opened with no machine and the pill asked
       for one and an address. */
   const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => requestNavigation(() => {
+    if (!pagesHere) {
+      void openSystemUrl(url).catch(() => {});
+      return;
+    }
+    if (singleExitPages) {
+      const target = devices.find((x) => device !== undefined && x.id === device)
+        ?? (machine === "" ? devices.find((x) => x.me) : devices.find((x) => x.name === machine));
+      if (!target) { void openSystemUrl(url).catch(() => {}); return; }
+      const source = fromSession();
+      // Serialize the exit switch before opening a page on it. This covers
+      // terminal links, recent rows, pins and session links alike; the
+      // landing then sees the already-chosen exit and only opens the page.
+      void (async () => {
+        try { await switchPageExitFor(target); } catch { return; }
+        setMorePage(null); setLanding("browser"); setScreen("detail");
+        void openTab("page", target.id, url, source).catch(() => {});
+      })();
+      return;
+    }
     if (column && selectedRow) return openContent("page", device || machine || selectedRow.home, url);
     const d = devices.find((x) => device !== undefined && x.id === device) ?? (machine === "" ? null : devices.find((x) => x.name === machine));
     // Leaving the editor and creating a browsing tab are one approved act.
@@ -1855,7 +1908,10 @@ export default function App() {
     setMorePage(null);setLanding("browser");setScreen("detail");
     void openTab("page", d?.id ?? device ?? "", url, fromSession()).catch(() => {});
   });
-  openUrlRef.current = (machine, url, session) => session?openContent("page",machine,url,null,session):openUrlMain(machine,url,inColumn());
+  openUrlRef.current = (machine, url, session) => {
+    if (singleExitPages) { openUrlMain(machine, url, false); return; }
+    return session ? openContent("page", machine, url, null, session) : openUrlMain(machine, url, inColumn());
+  };
   useEffect(() => {
     const path = (e: Event) => {
       const { machine, path: p, dir, line, session } = (e as CustomEvent<{ machine: string; path: string; dir: boolean; line: number | null;session?:string }>).detail;
@@ -1863,6 +1919,10 @@ export default function App() {
     };
     const url = (e: Event) => {
       const { machine, url: u, session } = (e as CustomEvent<{ machine: string; url: string;session?:string }>).detail;
+      if (!pagesHere) {
+        void openSystemUrl(u).catch(() => {});
+        return;
+      }
       openUrlRef.current(machine, u,session);
     };
     window.addEventListener(OPEN_PATH_EVENT, path);
@@ -2918,26 +2978,54 @@ export default function App() {
   };
   /** Where a swipe from the left edge goes (F7.3, narrow): the same
       place each screen's ‹ goes, or nowhere on a screen with no back. */
-  const swipeBack: (() => void) | null = !narrow
-    ? null
-    : switchingTabs && openTabs.length > 0
-      ? () => setSwitchingTabs(false)
-      : screen !== "detail"
-        ? null
-        : morePage
-          ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
-          : landing === "devices" && fileBack
-            ? fileBack.go
-            : () => setScreen("list");
+  const pageBack: (() => void) | null = switchingTabs && openTabs.length > 0
+    ? () => setSwitchingTabs(false)
+    : screen !== "detail"
+      ? null
+      : morePage
+        ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
+        : landing === "devices" && fileBack
+          ? fileBack.go
+          : () => setScreen("list");
+  const swipeBack: (() => void) | null = narrow ? pageBack : null;
   const [swipeHost, setSwipeHost] = useState<HTMLDivElement | null>(null);
-  const revealing = useEdgeSwipe(swipeHost, swipeBack);
+  // Android 10+ owns the edge-back gesture at the system level and reports
+  // it through MainActivity; a second left-edge handler would race it.
+  const revealing = useEdgeSwipe(swipeHost, /\bAndroid\b/i.test(navigator.userAgent) ? null : swipeBack);
   // **Esc is the same way back** (UX-7, keyboard only): a narrow screen's
   // ‹, for someone without a pointer. Only where nothing nearer wants the
   // key — a field or the terminal keeps Esc (a shell needs it), and an
   // open sheet or menu closes first (its own Escape runs before this, in
   // the bubble phase, and it is still in the document when this asks).
   const backKey = useRef(swipeBack);
-  backKey.current = settingsOpen ? null : swipeBack;
+  backKey.current = settingsOpen ? null : (narrow ? swipeBack : pageBack);
+  // **Android's hardware/gesture back** asks the page before MainActivity
+  // backgrounds the task. It goes where a left-edge swipe goes; an open
+  // dialog, menu or listbox gets Escape first so back closes the nearest
+  // surface instead of leaving the whole page.
+  const androidBack = useRef(swipeBack);
+  androidBack.current = pageBack;
+  useEffect(() => {
+    const host = window as unknown as { __khorAndroidBack?: () => boolean };
+    const back = () => {
+      const surface = closableSurface();
+      if (surface) {
+        // Dispatch on the surface itself: Radix menus/dialogs observe the
+        // document, while the terminal's attachment panel owns an onKeyDown
+        // handler that receives the escaping event only from inside it.
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        return true;
+      }
+      const go = androidBack.current;
+      if (!go) return false;
+      go();
+      return true;
+    };
+    host.__khorAndroidBack = back;
+    return () => {
+      if (host.__khorAndroidBack === back) delete host.__khorAndroidBack;
+    };
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
@@ -2946,7 +3034,7 @@ export default function App() {
       if (!go) return;
       const at = document.activeElement;
       if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at instanceof HTMLElement && at.isContentEditable)) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]')) return;
+      if (closableSurface()) return;
       e.preventDefault();
       go();
     };

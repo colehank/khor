@@ -132,8 +132,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # **加入网络's 扫码** (docs/IOS.md 第三步): the official v2 barcode
 # scanner, on the phone builds only (it compiles to nothing elsewhere,
 # `#![cfg(mobile)]`, and supports Android and iOS alone). MIT OR
-# Apache-2.0. **Held to 2.4**: 2.5 asks for tauri 2.12, and this tree is
-# on 2.11 — the scanner is not worth moving the whole shell for. The
+# Apache-2.0. **Held to 2.4**: the JS package is on the matching 2.4.6
+# line; the shell has since moved to Tauri 2.12. The
 # face reaches it through the plugin's own JS (`@tauri-apps/plugin-
 # barcode-scanner`, same version line), under the narrow grant in
 # `capabilities/scan.json`.
@@ -142,6 +142,7 @@ tauri-plugin-barcode-scanner = "~2.4"
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-khor-files = { path = "../native-files" }
+tauri-plugin-khor-pages = { path = "../native-pages" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"

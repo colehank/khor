@@ -1,5 +1,6 @@
 name: Build routing verification
 on:
+  workflow_dispatch:
   push:
     branches: [infra/build-routing-20261218]
 permissions:

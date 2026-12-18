@@ -131,7 +131,17 @@ const previewAssets: Plugin = {
 
 // 1430, not tauri's usual 1420: mandala's dev server owns 1420 on this
 // machine and the two must be able to run side by side.
+// Android's stock WebView can lag far behind the desktop engines: Android 10's
+// google_apis image ships WebView 74, which cannot parse optional chaining or
+// nullish coalescing in the default Vite 7 target. Tauri sets
+// TAURI_ENV_PLATFORM=android for the beforeBuildCommand hook, so keep the
+// Android bundle at a syntax level those system WebViews can parse. Devices
+// with an updated WebView are unaffected; old Android 7–9 stock WebViews may
+// still need a WebView update (see docs/ANDROID.md).
+const androidWebView = process.env.TAURI_ENV_PLATFORM === "android";
+
 export const sharedConfig = defineConfig({
+  build: androidWebView ? { target: "chrome74" } : undefined,
   plugins: [contextMenuGesture, react(), tailwindcss(), katexWoff2Only, previewAssets],
   resolve: { alias: {
     "@": path.resolve(import.meta.dirname, "src"),

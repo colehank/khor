@@ -2,6 +2,7 @@ use crate::{
     AgentTarget, DeviceId, Error, InputResolution, Record, Result, SessionRef, Submission, TaskRef,
 };
 use a2a::{Message, Role, Task, TaskState, TaskStatus};
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -249,10 +250,10 @@ fn private_file(path: &Path) -> std::io::Result<File> {
 }
 fn try_lease(path: &Path) -> Result<File> {
     let file = private_file(path)?;
-    match file.try_lock() {
+    match file.khor_try_lock() {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
-        Err(std::fs::TryLockError::Error(error)) => Err(Error::Io(error)),
+        Err(FileTryLockError::WouldBlock) => Err(Error::Busy),
+        Err(FileTryLockError::Error(error)) => Err(Error::Io(error)),
     }
 }
 
@@ -340,7 +341,7 @@ impl Store {
         action: impl FnOnce(&mut Ledger) -> Result<T>,
     ) -> Result<T> {
         let gate = private_file(&self.directory.join("store.lock"))?;
-        gate.lock()?;
+        gate.khor_lock()?;
         let mut state = self.load()?;
         let result = action(&mut state)?;
         if write {

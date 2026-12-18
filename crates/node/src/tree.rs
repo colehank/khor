@@ -265,10 +265,69 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<(), String> {
             Err(std::io::Error::last_os_error().to_string())
         };
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", windows)))]
+    #[cfg(target_os = "android")]
     {
-        // Android and other targets have no verified exclusive primitive
-        // here. A precheck plus std::fs::rename could overwrite a raced name.
+        use std::ffi::{CString, c_long};
+        use std::os::unix::ffi::OsStrExt;
+        let from = CString::new(from.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let to = CString::new(to.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        // Bionic exposes renameat2 only from API 30 while khor's Android floor
+        // is 24. A direct kernel syscall keeps RENAME_NOREPLACE on every
+        // supported release; an unlisted ABI refuses instead of reintroducing
+        // a precheck-then-rename overwrite race.
+        let number: c_long = if cfg!(all(target_arch = "aarch64", target_pointer_width = "64")) {
+            276
+        } else if cfg!(all(target_arch = "x86_64", target_pointer_width = "64")) {
+            316
+        } else if cfg!(all(
+            target_arch = "arm",
+            target_pointer_width = "32",
+            target_abi = "eabi"
+        )) {
+            382
+        } else if cfg!(all(target_arch = "x86", target_pointer_width = "32")) {
+            353
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "exclusive rename is unsupported on this Android ABI",
+            )
+            .to_string());
+        };
+        const AT_FDCWD: c_long = -100;
+        const RENAME_NOREPLACE: c_long = 1;
+        unsafe extern "C" {
+            fn syscall(number: c_long, ...) -> c_long;
+        }
+        // SAFETY: both C strings stay alive across the call, the kernel does
+        // not retain their pointers, and RENAME_NOREPLACE refuses occupied
+        // names and cross-filesystem moves without falling back to replace.
+        let result = unsafe {
+            syscall(
+                number,
+                AT_FDCWD,
+                from.as_ptr(),
+                AT_FDCWD,
+                to.as_ptr(),
+                RENAME_NOREPLACE,
+            )
+        };
+        return if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().to_string())
+        };
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    )))]
+    {
+        // Other targets have no verified exclusive primitive here. A precheck
+        // plus std::fs::rename could overwrite a raced name.
         let _ = (from, to);
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,

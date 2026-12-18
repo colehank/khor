@@ -10,6 +10,7 @@ pub use khor_a2a::{
     dispatch, protocol,
 };
 use khor_core::{DeviceId, SessionId};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +41,7 @@ fn start_gate(root: &Path, context: &str) -> Result<fs::File, String> {
         options.mode(0o600);
     }
     let gate = options.open(path).map_err(|e| e.to_string())?;
-    gate.lock().map_err(|e| e.to_string())?;
+    gate.khor_lock().map_err(|e| e.to_string())?;
     Ok(gate)
 }
 

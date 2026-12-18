@@ -17,7 +17,7 @@ const sources = ['src/api.ts', 'src/lib/native-events.ts', 'package-lock.json', 
   '../../Cargo.lock', 'node_modules/@tauri-apps/api/core.js', 'node_modules/@tauri-apps/api/event.js',
   ...['window', 'webview', 'dpi'].map(name => `node_modules/@tauri-apps/api/${name}.js`),
   'scripts/fixtures/native-events/runtime.mjs', 'scripts/fixtures/native-events/probe.tsx',
-  ...['core.js', 'event-mod.rs', 'event-init.js'].map(file => `scripts/fixtures/native-events/tauri-2.11.5/${file}`)];
+  ...['core.js', 'event-mod.rs', 'event-init.js'].map(file => `scripts/fixtures/native-events/tauri-2.12.7/${file}`)];
 const fingerprint = () => Object.fromEntries(sources.map(file => [file, existsSync(join(gui, file)) ? createHash('sha256').update(readFileSync(join(gui, file))).digest('hex') : null]));
 const sourceBefore = fingerprint(), results = [];
 const evidence = process.env.NATIVE_EVENTS_CHECK_DIR || mkdtempSync(join(tmpdir(), 'khor-native-events-'));

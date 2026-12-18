@@ -114,11 +114,11 @@ def main():
         "tests/net-idle-cost-v1/lib.rs",
         "tests/net-nat64-coverage-v1/lib.rs",
     })
-    thirdparty_root = "apps/gui/scripts/fixtures/native-events/tauri-2.11.5/"
+    thirdparty_root = "apps/gui/scripts/fixtures/native-events/tauri-2.12.7/"
     thirdparty = {
-        thirdparty_root + "event-mod.rs": "dfcb7cf11d7674903f71196e64ae0fa95286757ac816bfbc3139ebdedcb25dea",
-        thirdparty_root + "manager-window.rs": "882caf1fdd15f3cd93c6b419ae19748d91387ba5e8283ee2b7b89bc7187a1535",
-        thirdparty_root + "manager-webview.rs": "24d3d51920ccd56db5c44db73c0deca09cba4a0811921a2f66b78e6213789f51",
+        thirdparty_root + "event-mod.rs": "dad05d91113bb2c932318db93a2dcf534d995c49039cd24cc66463690c82d6d3",
+        thirdparty_root + "manager-window.rs": "01afc333b4d626650a3e23cd526018bb6dd01e7dab8b45680b9f99404dc63b25",
+        thirdparty_root + "manager-webview.rs": "3bfb8bba5dbd61d08ec5ff4ce2fa882997df78666b840a8f13b30aea2c2e7381",
     }
     paths = inventory(root)
     for relative, expected in thirdparty.items():
