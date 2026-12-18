@@ -41,7 +41,7 @@ class Client:
         now = int(time.time())
         body = encode(b'{"alg":"RS256","typ":"JWT"}') + '.' + encode(json.dumps({'iat': now-30, 'exp': now+540, 'iss': self.app_id}).encode())
         jwt = body + '.' + encode(sign(body.encode(), self.pem))
-        request = urllib.request.Request('https://api.github.com/app/installations/' + self.installation + '/access_tokens', data=b'{"permissions":{"actions":"write"}}', method='POST', headers={'Authorization': 'Bearer '+jwt, 'Accept': 'application/vnd.github+json', 'User-Agent': 'khor-build-router'})
+        request = urllib.request.Request('https://api.github.com/app/installations/' + self.installation + '/access_tokens', data=b'{"permissions":{"actions":"write"}}', method='POST', headers={'Authorization': 'Bearer '+jwt, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'khor-build-router'})
         with urllib.request.urlopen(request, timeout=30) as response:
             data = json.load(response)
         self.token = data['token']
@@ -52,10 +52,20 @@ class Client:
         self.refresh()
         request = urllib.request.Request('https://api.github.com/' + path, method=method,
             data=json.dumps(data).encode() if data is not None else None,
-            headers={'Authorization': 'Bearer '+self.token, 'Accept': 'application/vnd.github+json', 'User-Agent': 'khor-build-router'})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            raw = response.read()
-            return json.loads(raw) if raw else None
+            headers={'Authorization': 'Bearer '+self.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'khor-build-router'})
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    raw = response.read()
+                    return json.loads(raw) if raw else None
+            except urllib.error.HTTPError as error:
+                if method != 'GET' or attempt == 3 or error.code not in {429, 500, 502, 503, 504}:
+                    raise
+            except (urllib.error.URLError, TimeoutError):
+                if method != 'GET' or attempt == 3:
+                    raise
+            time.sleep(2 ** attempt)
+
 
 
 def origin(env, event):
@@ -129,9 +139,13 @@ def dispatch(client, args):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as target:
             target.write('Khor source `'+sha+'` → [khor-build execution]('+run['html_url']+')\n\nResult: **'+str(run['conclusion'])+'**\n')
     finally:
-        if run and not finished:
+        if not finished:
             try:
-                client.api('repos/'+BUILD_REPO+'/actions/runs/'+str(run['id'])+'/cancel', 'POST')
+                if run is None:
+                    candidates = client.api('repos/'+BUILD_REPO+'/actions/workflows/fleet.yml/runs?event=workflow_dispatch&per_page=100')['workflow_runs']
+                    run = next((item for item in candidates if item['display_title'] == display and item['head_sha'] == executor and item['status'] != 'completed'), None)
+                if run is not None:
+                    client.api('repos/'+BUILD_REPO+'/actions/runs/'+str(run['id'])+'/cancel', 'POST')
             except (urllib.error.URLError, TimeoutError):
                 pass
 
