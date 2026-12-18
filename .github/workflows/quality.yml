@@ -292,7 +292,19 @@ jobs:
         with:
           repository: colehank/khor
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: ./.github/actions/apple-tools
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Compile the actual macOS layered icon
         run: python3 scripts/mac_icon.py compile --output "${{ runner.temp }}/khor-icon"
       - name: Verify the unsigned Mac installer and CLI ownership in a scratch volume
@@ -321,7 +333,19 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/restore-frontend
-      - uses: ./.github/actions/apple-tools
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Verify native App update admission, rollback and component recovery
         shell: bash
         run: |
@@ -382,7 +406,19 @@ jobs:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - uses: ./.github/actions/apple-tools
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Require the actual Apple Silicon simulator target
         run: test "$(uname -m)" = arm64
       - name: Verify shared notification DOM and actual iOS native presenter
@@ -431,7 +467,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-      - uses: ./.github/actions/apple-tools
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-apple-ios-sim
