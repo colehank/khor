@@ -1394,6 +1394,25 @@ export function scanTicket(scanning: () => void, signal: AbortSignal): Promise<S
   return result;
 }
 
+/** The barcode plugin's permission dialog is a JS plugin call, so Android's
+ * system-UI guard (which keeps the resident from treating our own dialog as
+ * a real trip to the background) is held from the face around that one call.
+ * The camera preview is not held: leaving the app mid-scan still suspends. */
+async function withScanSystemUi<T>(run: () => Promise<T>): Promise<T> {
+  let held = false;
+  try {
+    await call<null>("scan_ui_begin");
+    held = true;
+  } catch {
+    // A face without that command (desktop/web) has no system UI to guard.
+  }
+  try {
+    return await run();
+  } finally {
+    if (held) await call<null>("scan_ui_end").catch(() => {});
+  }
+}
+
 async function readCamera(scanning: () => void, signal: AbortSignal): Promise<Scan> {
   if (signal.aborted) return scanCancelled;
   try {
@@ -1402,7 +1421,7 @@ async function readCamera(scanning: () => void, signal: AbortSignal): Promise<Sc
     let permission: string = await scanner.checkPermissions();
     if (signal.aborted) return scanCancelled;
     if (permission === "prompt" || permission === "prompt-with-rationale") {
-      permission = await scanner.requestPermissions();
+      permission = await withScanSystemUi(() => scanner.requestPermissions());
     }
     if (signal.aborted) return scanCancelled;
     if (permission !== "granted") return { refused: "denied" };
@@ -1766,10 +1785,13 @@ export const pullTemp = (machine: string, path: string) => call<string>("pull_te
 export type { FileHandoff } from "./gen/bindings/FileHandoff";
 import type { FileHandoff } from "./gen/bindings/FileHandoff";
 export const fileHandoffSupported = () => inApp ? call<boolean>("file_handoff_supported") : Promise.resolve(false);
+/** Android's Sharesheet is a separate act from "open with" and "save as". */
+export const fileHandoffShareSupported = () => inApp ? call<boolean>("file_handoff_share_supported") : Promise.resolve(false);
 export const fileHandoffStart = (id:string,machine:string,path:string) => call<FileHandoff>("file_handoff_start",{id,machine,path});
 export const fileHandoffState = (id:string) => call<FileHandoff>("file_handoff_state",{id});
 export const fileHandoffCancel = (id:string) => call<null>("file_handoff_cancel",{id});
 export const fileHandoffOpen = (id:string) => call<boolean>("file_handoff_open",{id});
+export const fileHandoffShare = (id:string) => call<boolean>("file_handoff_share",{id});
 export const fileExportBegin=(id:string,name:string)=>call<null>("file_export_begin",{id,name});
 export const fileExportAppend=(id:string,offset:number,data:string)=>call<null>("file_export_append",{id,offset,data});
 export const fileExportFinish=(id:string,total:number)=>call<null>("file_export_finish",{id,total});
@@ -2469,7 +2491,9 @@ export const termDropItems = (id: string, lease: string, items: DropItem[], into
 export const termDropFolder = (name: string, dirs: string[]) => call<string>("term_drop_folder", { name, dirs });
 /** Releases only app-owned selection tokens, without cancelling a different transfer. */
 export const termDropForget = (paths: string[]) => call<null>("term_drop_forget", { paths });
-export const nativeFolders = () => inApp && (windowTransport !== undefined || !bridge) && !/Android/i.test(navigator.userAgent);
+/** Native folder picking: desktop, iOS and Android (SAF) all hand back real
+    local staging paths; browser faces keep the in-page directory picker. */
+export const nativeFolders = () => inApp && (windowTransport !== undefined || !bridge);
 export const termPickFolders = () => call<string[]>("term_pick_folders");
 /** How far this terminal's drop has got, 0 to 1, or `null` when none is
     under way (item 60): what its pill's line draws. */

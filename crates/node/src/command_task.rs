@@ -4,6 +4,7 @@
 //! durable task identity; cancellation never signals a PID read from a file.
 use crate::agent_process::{Control, Session};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -233,7 +234,7 @@ fn gate(path: &Path) -> Result<File, String> {
         options.mode(0o600);
     }
     let file = options.open(path).map_err(|error| error.to_string())?;
-    file.lock().map_err(|error| error.to_string())?;
+    file.khor_lock().map_err(|error| error.to_string())?;
     Ok(file)
 }
 

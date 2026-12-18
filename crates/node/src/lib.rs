@@ -839,19 +839,21 @@ fn claim_store(root: &std::path::Path) -> Result<(), String> {
 /// names are the phone's `localhost`, only the id had moved.
 ///
 /// And the refusal protects nothing there. A store in the app's sandbox
-/// can only be on this device — no shared home reaches it, and the one
-/// way out, a backup restored onto another phone, is closed by
-/// [`backup::keep_out`]. So on iOS the store is this machine's whatever
-/// the stamp says, and the stamp is rewritten with today's fingerprint
-/// and name (the 「fallen behind」 branch below). macOS and Linux keep the
-/// check: there the store is a directory any machine on the mount can open.
+/// can only be on this device — no shared home reaches it — and on iOS
+/// the one way out, a backup restored onto another phone, is closed by
+/// [`backup::keep_out`]; Android opts out of backup and excludes `.khor`
+/// from device transfer (`AndroidManifest.xml` / `data_extraction_rules`).
+/// So on a phone the store is this machine's whatever the stamp says, and
+/// the stamp is rewritten with today's fingerprint and name (the
+/// 「fallen behind」 branch below). macOS and Linux keep the check: there
+/// the store is a directory any machine on the mount can open.
 fn claim_store_stamp(root: &std::path::Path) -> Result<(), String> {
     let here = gethostname::gethostname().to_string_lossy().to_string();
     stamp_store(
         root,
         &here,
         hardware::fingerprint(),
-        cfg!(target_os = "ios"),
+        cfg!(any(target_os = "ios", target_os = "android")),
     )
 }
 
@@ -1999,7 +2001,12 @@ impl Node {
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
         #[cfg(target_os = "ios")]
         return Self::sandbox_root(&home);
-        #[cfg(not(target_os = "ios"))]
+        // Android's entry activity points HOME at the app's private files dir
+        // and sets KHOR_HOME to the same place. There is no shared home to
+        // search for side rooms, so the diagnostic path agrees with the store.
+        #[cfg(target_os = "android")]
+        return home;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         Self::store_under(&home)
     }
 

@@ -27,6 +27,7 @@
 //! | Linux | `/etc/machine-id`, else `/var/lib/dbus/machine-id` |
 //! | macOS | `IOPlatformUUID` out of `ioreg` |
 //! | iOS | `UIDevice.identifierForVendor` |
+//! | Android | `Settings.Secure.ANDROID_ID`, passed in by `KhorApplication` |
 //!
 //! **Hashed before it is written down.** Both are stable identifiers of
 //! somebody's computer, and `~/.khor/owner` is a file that travels on a
@@ -131,7 +132,24 @@ fn raw_id() -> Option<String> {
     })
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+/// **An Android phone: `Settings.Secure.ANDROID_ID`.** Android scopes the
+/// value to the app signing key, the user and the device, so it survives
+/// app updates and a rename. The Android Application entry reads it before
+/// Rust starts and passes it as `KHOR_ANDROID_ID`; this crate stays free
+/// of a JNI dependency and the value is hashed before it reaches disk.
+#[cfg(target_os = "android")]
+fn raw_id() -> Option<String> {
+    std::env::var("KHOR_ANDROID_ID")
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+)))]
 fn raw_id() -> Option<String> {
     None
 }

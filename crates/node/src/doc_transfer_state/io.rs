@@ -1,6 +1,7 @@
 //! Private bounded metadata publication. File sync + atomic rename supports
 //! process restart; this is not a cross-platform power-loss transaction.
 use super::Error;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use std::{
     cell::Cell,
     fs::{self, File, OpenOptions},
@@ -338,17 +339,17 @@ impl RootGate {
             return Err("unexpected trust mutation gate bytes".into());
         }
         loop {
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => {
                     self.file = Some(file);
                     return Ok(());
                 }
-                Err(fs::TryLockError::WouldBlock) if wait => {
+                Err(FileTryLockError::WouldBlock) if wait => {
                     crate::read_trace::Span::event("trust_wait_external_or_unknown", 0);
                     self.permit.wait_for_lock()?;
                 }
-                Err(fs::TryLockError::WouldBlock) => return Err(Error::busy()),
-                Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
+                Err(FileTryLockError::WouldBlock) => return Err(Error::busy()),
+                Err(FileTryLockError::Error(why)) => return Err(error(why).into()),
             }
         }
     }
@@ -714,13 +715,13 @@ pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     if file.metadata().map_err(error)?.len() != 0 {
         return Err("unexpected transfer metadata gate bytes".to_owned().into());
     }
-    match file.try_lock() {
+    match file.khor_try_lock() {
         Ok(()) => (),
-        Err(fs::TryLockError::WouldBlock) => {
+        Err(FileTryLockError::WouldBlock) => {
             crate::read_trace::Span::event("metadata_wait_external_or_unknown", 0);
             return Ok(None);
         }
-        Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
+        Err(FileTryLockError::Error(why)) => return Err(error(why).into()),
     }
     METADATA_HELD.set(true);
     crate::read_trace::Span::event("metadata_acquired", crate::read_trace::Span::current());
@@ -1217,7 +1218,7 @@ mod tests {
             // Separate file descriptions exercise the actual OS metadata lock,
             // as with a different process; no LOCAL mutex is held by this owner.
             let held = open(&worker_window.directory.join("gate"), false).unwrap();
-            held.try_lock().unwrap();
+            held.khor_try_lock().unwrap();
             let (mut journal, body) = Journal::load(&worker_window.directory, |bytes| {
                 crate::doc_transfer_state::validate_records(bytes, local).map_err(String::from)
             })
@@ -1237,7 +1238,7 @@ mod tests {
         let elapsed = started.elapsed();
         let still_owned = open(&directory.join("gate"), false).unwrap();
         let writer_still_holds_metadata =
-            matches!(still_owned.try_lock(), Err(fs::TryLockError::WouldBlock));
+            matches!(still_owned.khor_try_lock(), Err(FileTryLockError::WouldBlock));
         drop(still_owned);
         let pending_before_release = if finishes {
             None
@@ -1308,7 +1309,7 @@ mod tests {
         private_dir(&directory).unwrap();
         for settled in [false, true] {
             let mut held = Some(open(&directory.join("gate"), true).unwrap());
-            held.as_ref().unwrap().try_lock().unwrap();
+            held.as_ref().unwrap().khor_try_lock().unwrap();
             let mut root = RootPermit::acquire(&fixture.0).unwrap().attach().unwrap();
             let mut observations = 0;
             let started = Instant::now();
@@ -1316,7 +1317,7 @@ mod tests {
                 assert!(!METADATA_HELD.get());
                 let fence = open(&fixture.0.join(".khor/trust-mutation/gate"), false).unwrap();
                 assert!(
-                    matches!(fence.try_lock(), Err(fs::TryLockError::WouldBlock)),
+                    matches!(fence.khor_try_lock(), Err(FileTryLockError::WouldBlock)),
                     "every recheck requires its real root fence"
                 );
                 observations += 1;
@@ -1347,7 +1348,7 @@ mod tests {
             );
         }
         let held = open(&directory.join("gate"), false).unwrap();
-        held.try_lock().unwrap();
+        held.khor_try_lock().unwrap();
         let mut control = root_gate(&fixture.0).unwrap();
         assert!(control.permit.wait_remaining.is_none());
         let mut called = false;
@@ -1765,7 +1766,7 @@ mod tests {
         let path = directory.join("gate");
         // Physical lock proof, not a warmed constructor or a Node retry.
         let free = open(&path, true).unwrap();
-        free.try_lock().expect("new private OS gate is unowned");
+        free.khor_try_lock().expect("new private OS gate is unowned");
         drop(free);
         let admitted = RootPermit::acquire(&fixture.0).unwrap();
         let started = Instant::now();
@@ -1775,7 +1776,7 @@ mod tests {
         assert!(started.elapsed() >= OPEN_WAIT);
         assert!(!METADATA_HELD.get());
         let free = open(&path, false).unwrap();
-        free.try_lock()
+        free.khor_try_lock()
             .expect("the same physical gate remains unowned");
         drop(free);
         let attached = admitted.attach();
@@ -1802,7 +1803,7 @@ mod tests {
             .write(true)
             .open(fixture.0.join(".khor/trust-mutation/gate"))
             .unwrap();
-        file.try_lock().unwrap();
+        file.khor_try_lock().unwrap();
 
         let mut expired = RootPermit::acquire(&fixture.0).unwrap();
         assert!(
@@ -1887,18 +1888,18 @@ mod tests {
         assert!(METADATA_HELD.get());
         let same_file = open(&fixture.0.join(".khor/trust-mutation/gate"), false).unwrap();
         assert!(matches!(
-            same_file.try_lock(),
-            Err(fs::TryLockError::WouldBlock)
+            same_file.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
         ));
         drop(metadata);
         assert!(!METADATA_HELD.get());
         assert!(matches!(
-            same_file.try_lock(),
-            Err(fs::TryLockError::WouldBlock)
+            same_file.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
         ));
         drop(joint);
         same_file
-            .try_lock()
+            .khor_try_lock()
             .expect("joint owner released the OS fence");
     }
 
@@ -1962,7 +1963,7 @@ mod tests {
             .write(true)
             .open(fixture.0.join(".khor/trust-mutation/gate"))
             .unwrap();
-        file.try_lock().unwrap();
+        file.khor_try_lock().unwrap();
         let permit = RootPermit::acquire(&fixture.0).unwrap();
         let error = permit
             .attach()

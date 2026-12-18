@@ -5,6 +5,7 @@ use crate::{
     session_content::{Observation, journal},
 };
 use khor_core::{ObservationNamespace, session_import::SessionImportReply};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -235,7 +236,7 @@ impl Node {
             .write(true)
             .open(directory.join("refresh.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
+        lock.khor_try_lock()
             .map_err(|_| "This observation is already refreshing".to_owned())?;
         let old = journal::Source::find(&root, identity.clone())?;
         let receipt = read_receipt(&directory.join("read.json"))?;
@@ -429,7 +430,7 @@ pub(crate) fn admission_lock(
         .write(true)
         .open(directory.join(format!("{key}.lock")))
         .map_err(|e| e.to_string())?;
-    lock.try_lock()
+    lock.khor_try_lock()
         .map_err(|_| "This session connection is already changing".to_owned())?;
     Ok(lock)
 }

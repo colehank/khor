@@ -79,7 +79,7 @@ impl Node {
             .write(true)
             .open(directory.join("action.lock"))
             .map_err(|error| error.to_string())?;
-        lock.try_lock()
+        lock.khor_try_lock()
             .map_err(|_| "This import action is already in progress".to_owned())?;
         let request_path = directory.join("request.json");
         let previous = match crate::session_content::read_metadata(&request_path)? {

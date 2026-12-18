@@ -25,6 +25,7 @@ import type { BodyProps, BrowseKind, HeldTab, RestProps, SecondSegment } from "@
 import { Button } from "@/components/ui/button";
 import { IconBack, IconForward, IconReload } from "@/components/icons";
 import { gui } from "@/gen/catalog";
+import { singleExitPages } from "@/lib/here";
 import { releaseBorrows, releasePages } from "@/views/held";
 import { BrowserPane, normalize } from "@/views/BrowserPane";
 
@@ -168,6 +169,9 @@ function useBorrowsHeld(open: readonly HeldTab[]): void {
   const machines = [...new Set(open.map((t) => t.device))].sort().join(",");
   const tabs = open.map((t) => t.id).sort().join(",");
   useEffect(() => {
+    // In single-exit mode the broker owns the whole borrow ledger: a second
+    // owner here would republish an obsolete exit after the broker cleared it.
+    if (singleExitPages) return;
     releaseBorrows(machines ? machines.split(",") : []);
   }, [machines]);
   useEffect(() => {

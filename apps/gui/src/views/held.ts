@@ -26,6 +26,7 @@
 // screen, and the browsing windows it opened do not close with it.
 import { dropWebBorrow } from "@/api";
 import { closeNativePage } from "@/lib/native-page-open";
+import { singleExitPages } from "@/lib/here";
 
 class RetentionOwners {
   private collections = new Map<string, readonly string[]>();
@@ -45,6 +46,12 @@ class RetentionOwners {
   wanted(): Set<string> {
     return new Set([...this.collections.values()].flat());
   }
+
+  /** Forget every owner's answer; used only by the Android single-exit broker. */
+  clear(): void {
+    this.collections.clear();
+    this.published.clear();
+  }
 }
 
 const borrowOwners = new RetentionOwners();
@@ -52,7 +59,45 @@ const pageOwners = new RetentionOwners();
 
 /** device id → the borrow session opened for it. */
 const open = new Map<string, string>();
-const dropping = new Set<string>();
+const dropping = new Map<string, Promise<void>>();
+
+/** A process that dies (or an Activity that is recreated) takes this ledger
+ * with it but leaves the borrow alive in the resident serve. Keep the
+ * Android single-exit sessions in localStorage so the next broker start can
+ * give them back before dialling a fresh one. */
+const BORROW_STORE = "khor.page.borrows";
+
+function readPersistedBorrows(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(BORROW_STORE) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string" && s.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistedBorrows(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (open.size > 0) localStorage.setItem(BORROW_STORE, JSON.stringify([...new Set(open.values())]));
+    else localStorage.removeItem(BORROW_STORE);
+  } catch {
+    /* storage is a recovery hint, never the owner of a lease */
+  }
+}
+
+function dropSession(session: string): Promise<void> {
+  const before = dropping.get(session);
+  if (before) return before;
+  const promise: Promise<void> = dropWebBorrow(session).then(() => undefined, () => {
+    /* nothing holds it but the serve's own process; see releaseBorrows */
+  }).finally(() => {
+    if (dropping.get(session) === promise) dropping.delete(session);
+  });
+  dropping.set(session, promise);
+  return promise;
+}
 
 /**
  * Remembers the borrow a page was opened through.
@@ -63,6 +108,7 @@ const dropping = new Set<string>();
  */
 export function holdBorrow(device: string, session: string, owner = "page"): void {
   open.set(device, session);
+  writePersistedBorrows();
   borrowOwners.acquire(device, owner);
   sweepBorrows();
 }
@@ -93,15 +139,30 @@ export function releaseBorrows(keep: readonly string[], owner = "page"): void {
 
 function sweepBorrows(): void {
   const wanted = borrowOwners.wanted();
+  let changed = false;
   for (const [device, session] of [...open]) {
     if (wanted.has(device)) continue;
     open.delete(device);
-    if (dropping.has(session)) continue;
-    dropping.add(session);
-    void dropWebBorrow(session).catch(() => {
-      /* nothing holds it but the serve's own process; see above */
-    }).finally(() => { dropping.delete(session); });
+    changed = true;
+    void dropSession(session);
   }
+  if (changed) writePersistedBorrows();
+}
+
+/**
+ * Android's single-exit switch: give back every borrow, whoever still names
+ * it. The ordinary ledger keeps one borrow per owner union; a process-wide
+ * proxy cannot honour "another screen still wants the old machine", so this
+ * clears the whole ledger and waits for the drop calls to settle. A failed
+ * drop is forgotten on purpose, the same rule `releaseBorrows` follows.
+ */
+export async function dropAllBorrows(): Promise<void> {
+  const persisted = singleExitPages ? readPersistedBorrows() : [];
+  const sessions = [...new Set([...open.values(), ...dropping.keys(), ...persisted])];
+  borrowOwners.clear();
+  open.clear();
+  writePersistedBorrows();
+  await Promise.allSettled(sessions.map(dropSession));
 }
 
 /**
@@ -173,6 +234,25 @@ export function releasePages(keep: readonly string[], owner = "page"): void {
   sweepPages();
 }
 
+/** The tab ids currently holding a live native page, most recent last. */
+export function livePages(): string[] {
+  return [...pages];
+}
+
+/**
+ * Android's single-exit switch: close every live page, whoever owns it, and
+ * resolve only after each native close has settled. A rejected close is
+ * rethrown: the proxy must not be changed under a page whose close failed.
+ */
+export async function closeAllPages(): Promise<void> {
+  const doomed = [...new Set([...pages, ...pageOwners.wanted()])];
+  pageOwners.clear();
+  pages.length = 0;
+  const results = await Promise.allSettled(doomed.map((tab) => closeNativePage(tab)));
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 function sweepPages(): void {
   const wanted = pageOwners.wanted();
   // **Two reasons a page goes, and the order matters.** First the tabs
@@ -191,4 +271,3 @@ function sweepPages(): void {
     });
   }
 }
-

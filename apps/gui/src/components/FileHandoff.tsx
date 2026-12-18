@@ -15,6 +15,9 @@ export function FileHandoffAction({ handoff, preview = false }: Props & {preview
     {handoff.supported && <Button data-file-open-other disabled={busy} onClick={handoff.open}>
       {gui.file_open_other}
     </Button>}
+    {handoff.shareSupported && <Button data-file-share disabled={busy} onClick={handoff.share}>
+      {gui.chat_file_share}
+    </Button>}
     </div>
   );
 }

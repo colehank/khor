@@ -2,6 +2,7 @@
 //! never a saved UI boolean. Codex uses native title settings, not a launcher.
 use crate::{Node, adaptor};
 use khor_catalog::msg;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -134,7 +135,7 @@ fn title_active_since(root: &Path, path: &Path) -> Option<i64> {
         .write(true)
         .open(root.join(".khor/recognition.lock"))
         .ok()?;
-    lock.try_lock().ok()?;
+    lock.khor_try_lock().ok()?;
     let enabled = read(path)
         .ok()
         .flatten()
@@ -428,7 +429,7 @@ pub(crate) fn retire_status_hooks(root: &Path, home: &Path) -> Result<bool, Stri
         .write(true)
         .open(root.join(".khor/recognition.lock"))
         .map_err(|e| e.to_string())?;
-    lock.try_lock()
+    lock.khor_try_lock()
         .map_err(|_| msg::recognition_busy().to_owned())?;
     let path = write_target(&source)?;
     let backup = root.join(".khor/migrations").join(format!(
@@ -507,7 +508,7 @@ impl Node {
                 .write(true)
                 .open(self.root.join(".khor/recognition.lock"))
                 .map_err(|e| e.to_string())?;
-            lock.try_lock()
+            lock.khor_try_lock()
                 .map_err(|_| msg::recognition_busy().to_owned())?;
             match action {
                 Action::Enable(Agent::Claude) | Action::Disable(Agent::Claude) => {}

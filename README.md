@@ -74,6 +74,9 @@ Khor uses a Rust backend and a shared Tauri / web frontend. Start with the [prod
 
 - [Frontend and native Labs](docs/development/LAB.md)
 - [Remote development and builds](docs/REMOTE-DEVELOPMENT.md)
+- [Android build and device boundary](docs/ANDROID.md)
+- [Android emulator acceptance](docs/ANDROID-EMULATOR.md)
+- [Android next-phase plan](docs/ANDROID-NEXT.md)
 - [Engineering conventions](docs/code-quality/ENGINEERING.md)
 
 For a source-only checkout, use the remote build workflow. Architecture details live in [networking](docs/NET.md), [sessions](docs/SESSION.md), [workspaces](docs/WORKSPACE.md), and [Khor Agent](docs/AGENT.md).

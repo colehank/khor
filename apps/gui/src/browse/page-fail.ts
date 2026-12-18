@@ -16,6 +16,15 @@ const REASONS: [number[], () => string][] = [
   [[-1200, -1201, -1202, -1203, -1204, -1205, -1206], () => gui.page_fail_tls],
   [[-1022, -1002], () => gui.page_fail_blocked],
 ];
+/** Android WebViewClient constants (ERROR_*), mapped to the same short
+ * wording as the Apple domains. The raw net::ERR_* stays in `detail`. */
+const ANDROID_REASONS: [number[], () => string][] = [
+  [[-2], () => gui.page_fail_host],
+  [[-6, -7], () => gui.page_fail_connect],
+  [[-8], () => gui.page_fail_timeout],
+  [[-11], () => gui.page_fail_tls],
+  [[-3, -4, -5, -9, -10, -12, -13, -14, -15, -16], () => gui.page_fail_blocked],
+];
 
 export function pageFail(error: PageNavigationError | null): PageFail | null {
   if (!error) return null;
@@ -29,6 +38,10 @@ export function pageFail(error: PageNavigationError | null): PageFail | null {
   if (domain === "NSURLErrorDomain") {
     if (PASSABLE.includes(n)) return result(gui.page_fail_cert, true);
     const reason = REASONS.find(([codes]) => codes.includes(n));
+    if (reason) return result(reason[1]());
+  }
+  if (domain === "android.webkit.WebViewClient") {
+    const reason = ANDROID_REASONS.find(([codes]) => codes.includes(n));
     if (reason) return result(reason[1]());
   }
   if (domain === "WebKitErrorDomain" && [100, 101, 103, 104].includes(n)) return result(gui.page_fail_blocked);

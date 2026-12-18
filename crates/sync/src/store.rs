@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use khor_catalog::msg;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use loro::VersionVector;
 
 use crate::plan::{Ledger, Side};
@@ -243,9 +244,9 @@ impl Lease {
         let pile = open_owner_only(&dir.join(PILE_LOCK)).filter(|f| {
             let began = std::time::Instant::now();
             loop {
-                match f.try_lock_shared() {
+                match f.khor_try_lock_shared() {
                     Ok(()) => return true,
-                    Err(fs::TryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
+                    Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
                         std::thread::sleep(std::time::Duration::from_millis(5))
                     }
                     Err(_) => return false,
@@ -291,10 +292,10 @@ impl Lease {
         let Some(mut file) = open_owner_only(&dir.join(format!("{PEN}{k}"))) else {
             return give_back(Some(Err(())));
         };
-        match file.try_lock() {
+        match file.khor_try_lock() {
             Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return give_back(None),
-            Err(fs::TryLockError::Error(_)) => return give_back(Some(Err(()))),
+            Err(FileTryLockError::WouldBlock) => return give_back(None),
+            Err(FileTryLockError::Error(_)) => return give_back(Some(Err(()))),
         }
         // Under the lock: the name the pen holds, or a new one written
         // and synced before any op can carry it.
@@ -508,7 +509,7 @@ fn reseed(dir: &Path) -> bool {
     let Some(pile) = open_owner_only(&dir.join(PILE_LOCK)) else {
         return false;
     };
-    if pile.try_lock().is_err() || read_epoch(dir) >= EPOCH {
+    if pile.khor_try_lock().is_err() || read_epoch(dir) >= EPOCH {
         return false;
     }
     // A copy whose pile lock would not take may still hold a pen.
@@ -516,7 +517,7 @@ fn reseed(dir: &Path) -> bool {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_name().to_string_lossy().starts_with(PEN) {
             match open_owner_only(&e.path()) {
-                Some(f) if f.try_lock().is_ok() => pens.push((e.path(), f)),
+                Some(f) if f.khor_try_lock().is_ok() => pens.push((e.path(), f)),
                 _ => return false,
             }
         }

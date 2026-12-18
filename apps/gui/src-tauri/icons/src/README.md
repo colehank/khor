@@ -47,6 +47,13 @@ python3 scripts/app_icon.py check
 `gen/apple/Assets.xcassets/AppIcon.appiconset/Contents.json` 统一派生。
 Icon Composer 的单图层不再附加玻璃材质或阴影，背景与外缘仍由系统决定。
 
+Android 资源由 `scripts/android_icon.py` 从同一母图派生：legacy/round mipmap、
+adaptive foreground（母图放进 66% 安全区）、按四角采样的背景色，以及
+`mipmap-anydpi-v26/ic_launcher*.xml`。它不依赖 Xcode，在 `apps/gui` 下运行
+`npm run android:icons` 即可重生成，生成结果进 `gen/android/.../res/` 并随
+Android 工程提交（见 `docs/ANDROID.md`）。改母图后不要只手工替换某一张
+Android PNG。
+
 兼容资源 `icon.png`、`icon.icns`、`icon.ico` 从同一图稿生成，只应用原有的连续圆角
 透明蒙版，不额外绘制玻璃外缘。不同系统的遮罩、布局和材质处理仍可能产生外观差异。
 不要用手工拷贝某张 PNG 的方式只更新一个平台。

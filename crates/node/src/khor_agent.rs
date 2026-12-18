@@ -2,6 +2,7 @@
 //! Replicated receipts are display data and never enqueue model or tool work.
 use crate::{AgentApproval, AgentConfig, AgentTurn, CommandRecord, Node};
 use khor_catalog::msg;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[path = "agent_accounts.rs"]
@@ -276,7 +277,7 @@ fn configuration_lock(root: &Path) -> Result<File, String> {
         .write(true)
         .open(directory(root).join("config.lock"))
         .map_err(|e| e.to_string())?;
-    file.lock().map_err(|e| e.to_string())?;
+    file.khor_lock().map_err(|e| e.to_string())?;
     Ok(file)
 }
 fn claim(root: &Path) -> Result<File, String> {
@@ -291,9 +292,9 @@ fn try_claim(root: &Path) -> Result<Option<File>, String> {
         .write(true)
         .open(directory(root).join("executor.lock"))
         .map_err(|e| e.to_string())?;
-    match lock.try_lock() {
+    match lock.khor_try_lock() {
         Ok(()) => Ok(Some(lock)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(FileTryLockError::WouldBlock) => Ok(None),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -324,9 +325,9 @@ fn close_claim(root: &Path, admission: bool) -> Result<CloseClaim, String> {
         }
         Err(error) => return Err(error.to_string()),
     };
-    match file.try_lock() {
+    match file.khor_try_lock() {
         Ok(()) => Ok(CloseClaim::Held(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(CloseClaim::Busy),
+        Err(FileTryLockError::WouldBlock) => Ok(CloseClaim::Busy),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -340,7 +341,8 @@ fn prompt_admission(root: &Path) -> Result<File, String> {
         .write(true)
         .open(directory(root).join("config.lock"))
         .map_err(|e| e.to_string())?;
-    file.try_lock().map_err(|_| msg::agent_busy().to_owned())?;
+    file.khor_try_lock()
+        .map_err(|_| msg::agent_busy().to_owned())?;
     crate::remote_cancel::acquire(root)?;
     Ok(file)
 }

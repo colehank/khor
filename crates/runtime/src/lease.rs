@@ -1,3 +1,4 @@
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use std::{
     fs::{File, OpenOptions},
     io,
@@ -76,7 +77,7 @@ impl Lease {
         }
         let file = options.open(path)?;
         #[cfg(unix)]
-        file.lock_shared()?;
+        file.khor_lock_shared()?;
         Ok(Self(file))
     }
 
@@ -106,10 +107,10 @@ impl Lease {
         #[cfg(unix)]
         {
             let file = OpenOptions::new().read(true).write(true).open(path)?;
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => Ok(true),
-                Err(std::fs::TryLockError::WouldBlock) => Ok(false),
-                Err(std::fs::TryLockError::Error(error)) => Err(error),
+                Err(FileTryLockError::WouldBlock) => Ok(false),
+                Err(FileTryLockError::Error(error)) => Err(error),
             }
         }
         #[cfg(windows)]

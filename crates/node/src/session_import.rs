@@ -3,6 +3,7 @@
 use crate::{AgentSpec, KindSurface, Node, SessionId};
 pub use khor_core::session_import::*;
 use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -666,7 +667,7 @@ impl Node {
             .write(true)
             .open(path.with_extension("lock"))
             .map_err(|error| error.to_string())?;
-        lock.try_lock()
+        lock.khor_try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
         let initial_profile = exclusive::profile(self.root(), &spec);

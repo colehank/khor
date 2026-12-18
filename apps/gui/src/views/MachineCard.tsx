@@ -50,7 +50,7 @@ import "@/day/day.css";
 import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
 import { MachineUpdates } from "@/views/MachineUpdates";
 import { useHiddenRows, useOverflows, useTight } from "@/hooks/use-tight";
-import { pagesHere } from "@/lib/here";
+import { pagesHere, singleExitPages } from "@/lib/here";
 import { CopyId } from "@/views/DetailPane";
 import { agoOf, hopRoad, hopWord, lasting, legWord, reachWord, systemWord, count } from "@/words";
 
@@ -856,7 +856,7 @@ export function MachineVerbs({
   const verbs = [
     {key:'sessions',label:gui.machine_sessions,icon:<IconSessions/>,run:onSessions},
     {key:'browse-files',label:gui.browse_files,icon:<IconFiles/>,run:onFiles},
-    ...(pagesHere?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
+    ...(pagesHere && !singleExitPages?[{key:'borrow-web',label:gui.borrow_web,icon:<IconBrowser/>,run:onWeb}]:[]),
     {key:'metrics',label:gui.machine_metrics,icon:<IconPulse/>,run:onMetrics},
   ];
   const active=sessionsOn?'sessions':filesOn?'browse-files':webOn?'borrow-web':'metrics';

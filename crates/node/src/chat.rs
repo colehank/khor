@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use khor_catalog::msg;
 use khor_core::{DeviceId, Event, Kind, Millis, Session, SessionId, State, StateStamp, kind};
+use khor_fslock::FileLockExt;
 use khor_sync::chat::{ChatDoc, Fate, Message, Sender, board_dir, open_channel};
 use khor_sync::store::Loaded;
 
@@ -316,7 +317,7 @@ impl ChatKind {
             .write(true)
             .open(dir.join(".command-lock"))
             .map_err(|e| e.to_string())?;
-        lock.lock().map_err(|e| e.to_string())?;
+        lock.khor_lock().map_err(|e| e.to_string())?;
         let loaded = self.load(channel)?;
         let id = loaded.doc.command(&self.me, record)?;
         let mut store = loaded.store;

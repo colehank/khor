@@ -883,13 +883,24 @@ async fn open_copy_id(ask: khor_gui_core::add::LoginAsk) -> Result<String, Strin
 /// path only — the key is never read here. `None` = cancelled.
 #[tauri::command]
 async fn pick_key_file(app: tauri::AppHandle) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    let mut pick = app.dialog().file();
-    if let Some(home) = std::env::home_dir() {
-        pick = pick.set_directory(home.join(".ssh"));
+    #[cfg(target_os = "android")]
+    {
+        let _system_ui = AndroidSystemUiGuard::enter();
+        return tauri_plugin_khor_files::pick_file(&app)
+            .await
+            .ok()
+            .flatten();
     }
-    let picked = pick.blocking_pick_file()?;
-    picked.into_path().ok().map(|p| p.display().to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let mut pick = app.dialog().file();
+        if let Some(home) = std::env::home_dir() {
+            pick = pick.set_directory(home.join(".ssh"));
+        }
+        let picked = pick.blocking_pick_file()?;
+        picked.into_path().ok().map(|p| p.display().to_string())
+    }
 }
 
 /// 经由's ProxyCommand line (`khor_gui_core::proxy_line`): shown with a
@@ -1048,10 +1059,21 @@ fn page_icons() -> std::collections::BTreeMap<String, String> {
     khor_gui_core::web::page_icons(&Node::root_from_env())
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     khor_gui_core::web::open_link(&url)
+}
+
+/// Android's half: the URL is validated by the same system-target rule and
+/// handed to the system browser through the native adapter. Async keeps the
+/// plugin round-trip off the Android main thread and preserves failures for
+/// the face instead of only logging them.
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    khor_gui_core::web::system_target(&url)?;
+    tauri_plugin_khor_files::open_url(&app, &url).await
 }
 
 /// The phone's half (docs/IOS.md 第二步): **the system opens the page**,
@@ -1303,7 +1325,18 @@ async fn file_handoff_save(
     })
     .await
     .map_err(|error| error.to_string())?;
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "android")]
+    {
+        let source = khor_gui_core::file_handoff::ready_path(&Node::root_from_env(), &id)?;
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("export")
+            .to_owned();
+        let _system_ui = AndroidSystemUiGuard::enter();
+        return tauri_plugin_khor_files::save_as(&app, &source, &name).await;
+    }
+    #[cfg(not(any(desktop, target_os = "android")))]
     file_handoff_open(app, webview, id).await
 }
 
@@ -1362,6 +1395,34 @@ fn file_handoff_supported() -> bool {
         target_os = "android",
         target_os = "windows"
     ))
+}
+#[tauri::command]
+fn file_handoff_share_supported() -> bool {
+    cfg!(target_os = "android")
+}
+#[tauri::command]
+async fn file_handoff_share(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    id: String,
+) -> Result<bool, String> {
+    if webview.label() != "main" {
+        return Err("file sharing is only available in the app".into());
+    }
+    let file = khor_gui_core::file_handoff::acquire_ready(&Node::root_from_env(), &id)?;
+    #[cfg(target_os = "android")]
+    {
+        // The Sharesheet is a real trip out of Khor (the chosen app may take
+        // over the screen), so it is not wrapped in AndroidSystemUiGuard:
+        // the resident suspends while it is up and resumes on return.
+        tauri_plugin_khor_files::share(&app, file.path()).await?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, file);
+        Err("System share is only available on Android".into())
+    }
 }
 #[tauri::command]
 async fn file_handoff_open(
@@ -1656,20 +1717,31 @@ async fn term_wait(
 /// (roadmap 2.4): the face decides when (`lib/finished`), this only shows
 /// it. The first one asks for the permission where the system wants that
 /// asked (a phone); a refusal is the system's answer and costs nothing.
+///
+/// Async and off the main thread: a sync command runs on the WebView's
+/// thread, and `request_permission()` blocks there until Android's permission
+/// activity answers. The emulator showed the whole page frozen behind the
+/// first notification prompt. The plugin's own command is async for the same
+/// reason.
 #[tauri::command]
-fn notify_finished(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
-    use tauri_plugin_notification::{NotificationExt, PermissionState};
-    let n = app.notification();
-    if n.permission_state().map_err(|e| e.to_string())? != PermissionState::Granted
-        && n.request_permission().map_err(|e| e.to_string())? != PermissionState::Granted
-    {
-        return Ok(());
-    }
-    n.builder()
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|e| e.to_string())
+async fn notify_finished(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let _system_ui = AndroidSystemUiGuard::enter();
+    off_main(move || {
+        use tauri_plugin_notification::{NotificationExt, PermissionState};
+        let n = app.notification();
+        if n.permission_state().map_err(|e| e.to_string())? != PermissionState::Granted
+            && n.request_permission().map_err(|e| e.to_string())? != PermissionState::Granted
+        {
+            return Ok(());
+        }
+        n.builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// **A line from the page into the app's log** (item 18 A): what a
@@ -1700,7 +1772,14 @@ fn bell_haptic(app: tauri::AppHandle) {
             }
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, "bell").await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = app;
 }
 
@@ -1832,7 +1911,14 @@ fn haptic(app: tauri::AppHandle, kind: String) {
             }
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let kind = kind.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, &kind).await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, kind);
 }
 
@@ -1885,7 +1971,14 @@ fn joy_haptic(app: tauri::AppHandle, kind: String) {
             });
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let kind = kind.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, &kind).await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, kind);
 }
 
@@ -3115,7 +3208,14 @@ async fn control_page_navigation(
 /// The current lifecycle snapshot belongs to the native page owner.
 #[tauri::command]
 fn page_state(tab: String) -> Option<khor_gui_core::web::PageNavigationState> {
-    page_navigation::snapshot(&tab)
+    #[cfg(target_os = "android")]
+    {
+        tauri_plugin_khor_pages::state(&tab)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        page_navigation::snapshot(&tab)
+    }
 }
 
 /// A snapshot of the actual native session history. Null means that this
@@ -3158,7 +3258,15 @@ async fn page_steps(
         .map_err(|e| e.to_string())?;
         rx.await.map_err(|e| e.to_string())
     }
-    #[cfg(not(any(desktop, target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let steps = tauri_plugin_khor_pages::steps(&app, &tab).await?;
+        Ok(steps.map(|steps| page_history::PageSteps {
+            back: steps.back,
+            forward: steps.forward,
+        }))
+    }
+    #[cfg(not(any(desktop, target_os = "ios", target_os = "android")))]
     {
         let _ = (app, tab);
         Ok(None)
@@ -3853,7 +3961,77 @@ async fn open_page(
         rx.await.map_err(|e| e.to_string())??;
         Ok(borrow)
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        want_page(&tab, true);
+        let direct = machine.is_empty();
+        let borrow = if direct {
+            khor_gui_core::web::WebBorrow {
+                session: String::new(),
+                addr: String::new(),
+            }
+        } else {
+            khor_gui_core::web::borrow_web(&Node::root_from_env(), &machine).await?
+        };
+        let parsed: tauri::Url = url.parse().map_err(|_| format!("not a url: {url}"))?;
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if !matches!(parsed.scheme(), "http" | "https")
+            || host == "tauri.localhost"
+            || host == "ipc.localhost"
+            || host.ends_with(".tauri.localhost")
+        {
+            if !direct {
+                let _ =
+                    khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session)
+                        .await;
+            }
+            return Err("only http(s) pages outside khor's own origin are allowed".into());
+        }
+        let loopback = if !direct {
+            if let Some((host, port)) = khor_gui_core::web::loopback_of(&url) {
+                Some(khor_gui_core::web::hold_loopback(&host, port, &borrow.addr).await?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(lease) = loopback {
+            android_pages::keep_loopback(&tab, lease);
+        }
+        let proxy = (!direct).then_some(borrow.addr.as_str());
+        let browser_agent = if direct { None } else { as_a_browser(&agent) };
+        let shim = if direct {
+            None
+        } else {
+            Some(khor_gui_core::web::PAGE_SHIM)
+        };
+        if let Err(error) = tauri_plugin_khor_pages::open(
+            &app,
+            &tab,
+            &url,
+            proxy,
+            browser_agent.as_deref(),
+            shim,
+            if direct { "" } else { machine.as_str() },
+            at.x,
+            at.y,
+            at.w,
+            at.h,
+        )
+        .await
+        {
+            android_pages::forget(&tab);
+            if !direct {
+                let _ =
+                    khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session)
+                        .await;
+            }
+            return Err(error);
+        }
+        Ok(borrow)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let _ = (app, tab, machine, url, at, agent);
         Err(khor_catalog::msg::page_needs_desktop().into())
@@ -3869,7 +4047,9 @@ fn move_page(app: tauri::AppHandle, tab: String, at: PageBox) -> Result<(), Stri
             phone_page::place(pw.inner() as *mut objc2::runtime::AnyObject, &tab, at)
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::move_page(&app, &tab, at.x, at.y, at.w, at.h)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab, at);
     Ok(())
 }
@@ -3877,11 +4057,13 @@ fn move_page(app: tauri::AppHandle, tab: String, at: PageBox) -> Result<(), Stri
 #[cfg(not(desktop))]
 #[tauri::command]
 fn hide_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     want_page(&tab, false);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::hide(&tab, true));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::hide_page(&app, &tab)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -3889,11 +4071,16 @@ fn hide_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
 #[cfg(not(desktop))]
 #[tauri::command]
 fn close_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     forget_page(&tab);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::close(&tab));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        android_pages::forget(&tab);
+        tauri_plugin_khor_pages::close_page(&app, &tab)?;
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -3901,11 +4088,13 @@ fn close_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
 #[cfg(not(desktop))]
 #[tauri::command]
 fn show_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     want_page(&tab, true);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::hide(&tab, false));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::show_page(&app, &tab)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -3999,7 +4188,9 @@ async fn page_step(app: tauri::AppHandle, tab: String, way: String) -> Result<()
     #[cfg(target_os = "ios")]
     app.run_on_main_thread(move || phone_page::step(&tab, &way))
         .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::step(&app, &tab, &way)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab, way);
     Ok(())
 }
@@ -4255,7 +4446,49 @@ async fn term_pick_folders(
     {
         phone_files::pick(app, window).await
     }
-    #[cfg(not(any(desktop, target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
+        let picked = {
+            let _system_ui = AndroidSystemUiGuard::enter();
+            tauri_plugin_khor_files::pick_folders(&app)
+                .await
+                .map_err(|error| {
+                    eprintln!("khor android folder picker: {error}");
+                    if error.contains("already open") {
+                        khor_catalog::msg::folder_picker_busy().to_owned()
+                    } else {
+                        khor_catalog::msg::folder_picker_unavailable().to_owned()
+                    }
+                })?
+        };
+        let root = Node::root_from_env();
+        let mut staged = Vec::new();
+        let mut failure: Option<String> = None;
+        for source in picked.paths {
+            let path = std::path::PathBuf::from(&source);
+            match khor_gui_core::term::term_drop_stage_native(&root, &path) {
+                Ok(staged_path) => staged.push(staged_path),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        for batch in picked.batches {
+            if let Err(error) = std::fs::remove_dir_all(&batch) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("khor android folder picker cleanup: {error}");
+                }
+            }
+        }
+        if let Some(error) = failure {
+            khor_gui_core::term::term_drop_forget(&root, &staged);
+            Err(error)
+        } else {
+            Ok(staged)
+        }
+    }
+    #[cfg(not(any(desktop, target_os = "ios", target_os = "android")))]
     {
         let _ = (app, window);
         Err(khor_catalog::msg::folder_picker_unavailable().to_owned())
@@ -4337,7 +4570,14 @@ fn pick_desktop_paths(app: &tauri::AppHandle, folders: bool) -> Result<Vec<Strin
 async fn pick_paths(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     #[cfg(desktop)]
     return pick_desktop_paths(&app, false);
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "android")]
+    {
+        let _system_ui = AndroidSystemUiGuard::enter();
+        return tauri_plugin_khor_files::pick_file(&app)
+            .await
+            .map(|picked| picked.into_iter().collect());
+    }
+    #[cfg(not(any(desktop, target_os = "android")))]
     {
         use tauri_plugin_dialog::DialogExt;
         app.dialog()
@@ -4804,7 +5044,18 @@ fn set_window_theme(app: tauri::AppHandle, theme: String) {
     {
         let _ = app.run_on_main_thread(move || wear_on_the_windows(&theme));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let dark = match theme.as_str() {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        };
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::set_system_bars(&app, dark).await;
+        });
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     let _ = (app, theme);
 }
 
@@ -5165,6 +5416,34 @@ fn scanner_here() -> bool {
     cfg!(mobile)
 }
 
+/// Holds the Android system-UI guard across the barcode plugin's CAMERA
+/// permission dialog. `requestPermissions()` is a JS plugin call, so Rust
+/// cannot put a scoped `AndroidSystemUiGuard` around it; the face brackets
+/// only that call with `scan_ui_begin`/`scan_ui_end`. The camera preview
+/// itself is not bracketed: leaving Khor mid-scan must still suspend the
+/// resident the way any other real trip to the background does.
+#[tauri::command]
+fn scan_ui_begin() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        std::mem::forget(AndroidSystemUiGuard::enter());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn scan_ui_end() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = ANDROID_SYSTEM_UI.fetch_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |count| count.checked_sub(1),
+        );
+    }
+    Ok(())
+}
+
 /// Where the phone's app has gone — what its resident is told about
 /// (docs/IOS.md 前后台). On iOS these are UIKit's own notifications
 /// (`watch_the_front`); on Android, tauri's window events.
@@ -5488,6 +5767,54 @@ mod push_grace {
 #[cfg(target_os = "android")]
 static ANDROID_FRONT: std::sync::OnceLock<std::sync::mpsc::Sender<Front>> =
     std::sync::OnceLock::new();
+
+/// System document pickers, save panels and permission prompts pause the
+/// Activity while the person is still using this app. Keep the resident's
+/// ears during our own system-UI round trips; a real trip to the browser or
+/// home still suspends normally (neither takes this guard).
+#[cfg(target_os = "android")]
+static ANDROID_SYSTEM_UI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a `Suspended` was actually handed to the front worker. A
+/// suppressed system-UI pause must not be paired with a later `Resumed`,
+/// or returning from a picker runs an unnecessary resume/sync round.
+#[cfg(target_os = "android")]
+static ANDROID_FRONT_BACKGROUNDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+struct AndroidSystemUiGuard;
+
+#[cfg(target_os = "android")]
+impl AndroidSystemUiGuard {
+    fn enter() -> Self {
+        ANDROID_SYSTEM_UI.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for AndroidSystemUiGuard {
+    fn drop(&mut self) {
+        ANDROID_SYSTEM_UI.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Kotlin's default-network callback calls this through JNI. The resident
+/// hears the path changed without depending on the (possibly paused) page;
+/// the same wake the iPhone's `nw_path_monitor` sends.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_cloud_khor_files_KhorFilesPlugin_nativeNetworkChanged(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    usable: u8,
+) {
+    let usable = usable != 0;
+    eprintln!("khor android network: usable={usable}");
+    khor_node::link::mobile_network_changed(&Node::root_from_env(), usable);
+    khor_gui_core::rejoin::kick();
+}
 
 /// **UIKit's own word on where the app is**, from the default
 /// notification centre: did enter background, will enter foreground, did
@@ -5939,6 +6266,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_khor_files::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_khor_pages::init());
     // 加入网络's 扫码 (docs/IOS.md 第三步): the camera reads a pairing
     // ticket's QR code on a phone. Its grant is `capabilities/scan.json`;
     // whether the face draws the entry at all is `scanner_here`.
@@ -6161,8 +6490,27 @@ pub fn run() {
                     tauri::WindowEvent::Resumed => Some(Front::Foreground),
                     _ => None,
                 };
-                if let (Some(on), Some(front)) = (on, ANDROID_FRONT.get()) {
-                    let _ = front.send(on);
+                let suppress = matches!(on, Some(Front::Background))
+                    && ANDROID_SYSTEM_UI.load(std::sync::atomic::Ordering::SeqCst) > 0;
+                if suppress {
+                    eprintln!("khor front: system UI still using this app; keep the resident awake");
+                } else if let Some(on) = on {
+                    // Only pair a Resumed with a Background that was really
+                    // forwarded; a suppressed picker pause leaves the worker
+                    // in the foreground already.
+                    let send = match on {
+                        Front::Foreground => ANDROID_FRONT_BACKGROUNDED
+                            .swap(false, std::sync::atomic::Ordering::SeqCst),
+                        Front::Background => {
+                            ANDROID_FRONT_BACKGROUNDED
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            true
+                        }
+                        Front::Active => true,
+                    };
+                    if send && let Some(front) = ANDROID_FRONT.get() {
+                        let _ = front.send(on);
+                    }
                 }
             }
         })
@@ -6318,6 +6666,8 @@ pub fn run() {
             file_handoff_state,
             file_handoff_cancel,
             file_handoff_supported,
+            file_handoff_share_supported,
+            file_handoff_share,
             file_handoff_open,
             file_preview_supported,
             file_preview_open,
@@ -6443,6 +6793,8 @@ pub fn run() {
             menu_state,
             invite,
             scanner_here,
+            scan_ui_begin,
+            scan_ui_end,
             pending_list,
             approve,
             root_words,
@@ -6646,6 +6998,8 @@ fn say_signals() {
     }
 }
 
+#[cfg(target_os = "android")]
+mod android_pages;
 #[cfg(target_os = "ios")]
 mod edit_menu;
 #[cfg(desktop)]

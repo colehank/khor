@@ -32,6 +32,7 @@
 use std::path::{Path, PathBuf};
 
 use khor_core::State;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 
 use super::{Adaptor, Proc, Procs, Sighting, Sweep};
 
@@ -369,16 +370,18 @@ impl Codex {
         let directory = self.root.join("thread-writer-locks");
         let coordination =
             std::fs::File::open(directory.join(".coordination.lock")).map_err(|e| e.to_string())?;
-        coordination.try_lock_shared().map_err(|e| e.to_string())?;
+        coordination
+            .khor_try_lock_shared()
+            .map_err(|e| e.to_string())?;
         let file = match std::fs::File::open(directory.join(format!("{uuid}.lock"))) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.to_string()),
         };
-        match file.try_lock_shared() {
+        match file.khor_try_lock_shared() {
             Ok(()) => Ok(false),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-            Err(std::fs::TryLockError::Error(error)) => Err(error.to_string()),
+            Err(FileTryLockError::WouldBlock) => Ok(true),
+            Err(FileTryLockError::Error(error)) => Err(error.to_string()),
         }
     }
 
@@ -1072,20 +1075,20 @@ fn writer_owned(path: &Path) -> std::io::Result<bool> {
     // Join that protocol so our short shared probe cannot make a concurrent
     // resume/create fail with "thread already has an active rollout writer".
     let coordination = std::fs::File::open(path.with_file_name(".coordination.lock"))?;
-    match coordination.try_lock_shared() {
+    match coordination.khor_try_lock_shared() {
         Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(std::io::ErrorKind::WouldBlock.into()),
-        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        Err(FileTryLockError::WouldBlock) => return Err(std::io::ErrorKind::WouldBlock.into()),
+        Err(FileTryLockError::Error(e)) => return Err(e),
     }
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
-    match file.try_lock_shared() {
+    match file.khor_try_lock_shared() {
         Ok(()) => Ok(false), // Closing the handle immediately releases our probe.
-        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
+        Err(FileTryLockError::WouldBlock) => Ok(true),
+        Err(FileTryLockError::Error(e)) => Err(e),
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::{Channel, Component, Download, Offer, Platform, ReleaseIdentity};
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use khor_runtime::{Image, Limits, Role, Source, Store};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -419,9 +420,9 @@ impl CliInstallation {
             return Ok(observed);
         }
         let lock = self.open_lock()?;
-        match lock.try_lock() {
+        match lock.khor_try_lock() {
             Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(observed),
+            Err(FileTryLockError::WouldBlock) => return Ok(observed),
             Err(error) => return Err(error.to_string()),
         }
         let Some(mut receipt) = self.receipt()? else {
@@ -550,9 +551,9 @@ impl CliInstallation {
         let file = self.open_lock()?;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => return Ok(file),
-                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                Err(FileTryLockError::WouldBlock) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(50))
                 }
                 Err(error) => return Err(format!("another CLI update is active: {error}")),

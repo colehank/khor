@@ -3,6 +3,7 @@
 //! durability across power loss. Commit errors may leave live or disk changes.
 
 use super::*;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use std::fmt;
 use std::io;
 
@@ -206,13 +207,13 @@ impl<D: Doc> Loaded<D> {
         let started = std::time::Instant::now();
         loop {
             let locked = if exclusive {
-                file.try_lock()
+                file.khor_try_lock()
             } else {
-                file.try_lock_shared()
+                file.khor_try_lock_shared()
             };
             match locked {
                 Ok(()) => break,
-                Err(fs::TryLockError::WouldBlock) if started.elapsed() < PILE_WAIT => {
+                Err(FileTryLockError::WouldBlock) if started.elapsed() < PILE_WAIT => {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 Err(e) => return Err(ApplyError::FenceUnavailable(e.to_string())),

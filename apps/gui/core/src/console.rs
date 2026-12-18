@@ -2,6 +2,7 @@
 //! carries receipts: it never schedules work. A disk claim is written
 //! before starting a command so a lost HTTP answer cannot run it twice.
 
+use khor_fslock::FileLockExt;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,7 +91,7 @@ fn lock(root: &Path, id: &str) -> Result<std::fs::File, String> {
         .write(true)
         .open(path(root, id).with_extension("lock"))
         .map_err(|e| e.to_string())?;
-    file.lock().map_err(|e| e.to_string())?;
+    file.khor_lock().map_err(|e| e.to_string())?;
     Ok(file)
 }
 

@@ -1,6 +1,7 @@
 //! A seekable DSH snapshot keeps its identity while the source only grows.
 //! Decode complete zstd frames incrementally; publish replacements atomically.
 use crate::adaptor::transcript_page::FileVersion;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -269,7 +270,7 @@ fn snapshot_once(
         .create(true)
         .truncate(false)
         .open(dir.join(format!("{key}.lock")))?;
-    lock.lock()?;
+    lock.khor_lock()?;
     let (before, source_change) = source_observation(&source)?;
     let saved = fs::read(&stamp)
         .ok()

@@ -34,14 +34,27 @@ export function hereHosts(devices: DeviceRow[]): boolean {
   return devices.find((d) => d.me)?.hosts ?? true;
 }
 
+/** C1/C2 experiment gate: the Android single-exit broker is only allowed to
+ * drive pages when this is explicitly on. It is build-time (not a settings
+ * toggle) and off in the default/release build; isolation checks and the
+ * native-pages plugin on the same commit are what make an experimental
+ * debug build able to offer pages. */
+export const singleExitPages: boolean = (() => {
+  const env = (import.meta as ImportMeta & { env?: { VITE_KHOR_ANDROID_PAGES?: string } }).env;
+  if (env?.VITE_KHOR_ANDROID_PAGES !== "1") return false;
+  return /\bAndroid\b/i.test(navigator.userAgent) && "__TAURI_INTERNALS__" in window;
+})();
+
 /** **Whether a page can open in this face** (round UX-3), which is not
     whether this machine hosts: a phone hosts nothing and still browses,
     since the iOS page is a WKWebView of the app's own (`phone_page.rs`).
     It needs `proxyConfigurations` to browse through a machine, which is
     iOS 17 — older iOS refuses every borrow, so nothing offers one there.
-    The Mac app and the web face answer yes; the web face says why a page
-    needs the app when one is opened (`openPage`). */
+    The Mac app and the web face answer yes. Android uses the embedded
+    native-pages plugin only in the explicit single-exit experiment build;
+    otherwise links go to the system browser and no machine offers a page. */
 export const pagesHere: boolean = (() => {
+  const androidApp = /\bAndroid\b/i.test(navigator.userAgent) && "__TAURI_INTERNALS__" in window;
   const ios = /\b(?:iPhone|iPad|iPod)\b.*? OS (\d+)_/.exec(navigator.userAgent);
-  return ios === null || Number(ios[1]) >= 17;
+  return singleExitPages || (!androidApp && (ios === null || Number(ios[1]) >= 17));
 })();
