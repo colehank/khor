@@ -24,6 +24,9 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
 
 permissions:
   contents: read

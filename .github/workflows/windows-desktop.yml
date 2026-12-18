@@ -24,6 +24,9 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
       reuse_agent_runtime:
         description: Use the Windows agent runtime already built in this run
         type: boolean

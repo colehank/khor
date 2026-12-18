@@ -36,6 +36,9 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
       scope:
         type: string
         default: 'all'
@@ -111,6 +114,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   quality:
     if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
     needs: [route, frontend]
@@ -124,6 +128,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       reuse_frontend: true
   agent-runtime-linux-x86_64:
     needs: [route, frontend]
@@ -136,6 +141,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: ubuntu-24.04
       target: x86_64-unknown-linux-gnu
   agent-runtime-linux-aarch64:
@@ -150,6 +156,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: ubuntu-24.04
       target: aarch64-unknown-linux-gnu
   agent-runtime-macos-arm64:
@@ -164,6 +171,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: macos-26
       target: aarch64-apple-darwin
   agent-runtime-macos-x86_64:
@@ -177,6 +185,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: macos-26
       target: x86_64-apple-darwin
   agent-runtime-windows-x86_64:
@@ -190,6 +199,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: windows-2025
       target: x86_64-pc-windows-msvc
   native:
@@ -296,6 +306,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: macos-26
       target: aarch64-apple-darwin
       asset: khor-macos-arm64
@@ -313,6 +324,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       runner: macos-26-intel
       target: x86_64-apple-darwin
       asset: khor-macos-x86_64
@@ -432,6 +444,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       reuse_agent_runtime: true
   candidate:
     if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}

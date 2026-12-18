@@ -46,6 +46,9 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      runtime_windows_runner:
+        type: string
+        default: ''
       reuse_frontend:
         type: boolean
         default: false
@@ -99,6 +102,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   dsh-integration:
     needs: [route]
     if: ${{ needs.route.outputs.remote != 'true' && (github.event_name == 'workflow_dispatch' && inputs.suite == 'agent') }}
@@ -114,6 +118,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   runtime-store:
     needs: [route]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent') }}
@@ -126,6 +131,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   session-attention-unit:
     needs: [route]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'agent' && inputs.suite != 'runtime' && !inputs.reuse_frontend) }}
@@ -158,6 +164,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   developer-lab:
     needs: [route, frontend]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
