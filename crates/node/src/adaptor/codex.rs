@@ -2099,6 +2099,68 @@ mod current {
     }
 
     #[test]
+    fn session_list_preview_follows_public_replies_on_first_read_and_append() {
+        use crate::adaptor::claude::newest_said;
+
+        let home = Home::new("public-reply-preview");
+        let path = home.rollout(THREAD, "", &(item("UserMessage", "question") + "\n"));
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        let mut previous = newest_said(&path, None, utterances_of).unwrap();
+        assert_eq!(previous.said.as_deref(), Some("question"));
+        for (event, expected) in [
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"commentary","message":"Checking"
+                }}),
+                "Checking",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"partial_answer","message":"First result"
+                }}),
+                "First result",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer",
+                    "content":[{"type":"Text","text":"**All done**\nnow"}]}
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"response_item","payload":{
+                    "type":"reasoning","summary":[{"type":"summary_text","text":"Not a reply"}]
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"response_item","payload":{
+                    "type":"function_call_output","call_id":"tool","output":"internal result"
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"agent_message","phase":"final_answer","message":"  "
+                }}),
+                "All done now",
+            ),
+            (
+                serde_json::json!({"type":"event_msg","payload":{
+                    "type":"user_message","message":"Follow-up"
+                }}),
+                "Follow-up",
+            ),
+        ] {
+            writeln!(file, "{event}").unwrap();
+            previous = newest_said(&path, Some(&previous), utterances_of).unwrap();
+            assert_eq!(previous.said.as_deref(), Some(expected), "append {event}");
+            let cold = newest_said(&path, None, utterances_of).unwrap();
+            assert_eq!(cold.said.as_deref(), Some(expected), "cold {event}");
+        }
+    }
+
+    #[test]
     fn a_writer_backed_row_updates_its_preview_state_and_unread_without_a_pid() {
         use crate::adaptor::Discovery;
         use crate::live::LiveKind;
@@ -2121,7 +2183,10 @@ mod current {
         assert_eq!(first[0].state.unwrap().state, State::Busy);
 
         let mut f = OpenOptions::new().append(true).open(path).unwrap();
-        writeln!(f, "{}", item("AgentMessage", "latest answer")).unwrap();
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&item("AgentMessage", "latest answer")).unwrap();
+        answer["payload"]["item"]["phase"] = "final_answer".into();
+        writeln!(f, "{answer}").unwrap();
         writeln!(
             f,
             "{}",
