@@ -225,11 +225,11 @@ fn native_command(
                 argument(args, "pane")?,
                 argument(args, "machine")?,
             ))?),
-            "notify_finished" => encode(crate::notify_finished(
+            "notify_finished" => encode(rt.block_on(crate::notify_finished(
                 app.clone(),
                 text("title")?,
                 text("body")?,
-            )?),
+            ))?),
             "window_appearance_support" => encode(crate::window_appearance_support()),
             "set_window_appearance" => encode(crate::set_window_appearance(
                 app.clone(),

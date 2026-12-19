@@ -51,6 +51,10 @@ def main():
     commands.append(["cargo", "test", "--locked", "--no-fail-fast", "-p", "khor-cli", "--test", "command_tasks",
                      "--test", "mcp_terminals", "--test", "run", "--test", "open",
                      "--", "--nocapture", "--test-threads=1"])
+    if sys.platform == "win32":
+        # Only the Windows Tauri library compiles the native command transport.
+        # Catch changes to async command signatures before release packaging.
+        commands.append(["cargo", "check", "--locked", "-p", "khor-gui", "--lib"])
     report = {"source": source, "platform": platform.platform(), "checks": []}
     code = 0
     try:
