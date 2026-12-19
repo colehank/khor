@@ -366,7 +366,10 @@ impl Reader {
             return Err(changed());
         }
         let result = read_trace::measure("read_service_finish", || self.check_generation());
-        if result.is_err() {
+        if result
+            .as_ref()
+            .is_err_and(|why| why != crate::doc_transfer_state::BUSY_MESSAGE)
+        {
             self.valid.store(false, Ordering::SeqCst);
         }
         result
@@ -498,7 +501,13 @@ pub fn open(root: &Path) -> Result<Reader, String> {
         if let Some((id, node)) = candidate {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
-                if let Ok(Some(generation)) = Generation::capture(&node) {
+                let generation = match Generation::capture(&node) {
+                    // Reconstructing a Node while this valid service's ordinary
+                    // publication is moving only adds owner-lock contention.
+                    Err(why) if why == crate::doc_transfer_state::BUSY_MESSAGE => return Err(why),
+                    result => result,
+                };
+                if let Ok(Some(generation)) = generation {
                     if generation.authority.root == canonical
                         && generation.authority.anchor.is_some()
                         && generation.admitted

@@ -505,6 +505,19 @@ fn settled_reader_stamp_inner(
                     resample = Some(span);
                     continue;
                 }
+                return Ok(None);
+            }
+        }
+        // All observed images were complete and contained no pending Ready
+        // settlement. A moving ordinary publication rejects this result, but
+        // does not prove that identity or authorization changed. Keep the
+        // owning reader usable for a later, fully validated query. Ambiguous,
+        // corrupt, Ready and replaced-directory cases still return None above.
+        if complete {
+            if let Some(guard) = guard {
+                if guard()? {
+                    return Err(Error::busy());
+                }
             }
         }
         return Ok(None);
@@ -1474,7 +1487,12 @@ mod tests {
                     publish_settled(&fixture);
                 },
             );
-            if case == 3 {
+            if case == 2 {
+                assert_eq!(
+                    result.unwrap_err().kind,
+                    crate::proto::DocTransferFailure::Busy
+                );
+            } else if case == 3 {
                 assert!(result.is_err());
             } else {
                 assert!(result.unwrap().is_none());
@@ -1485,7 +1503,7 @@ mod tests {
                 if case == 0 {
                     0
                 } else if case == 2 {
-                    2
+                    3
                 } else {
                     1
                 }
@@ -1547,12 +1565,17 @@ mod tests {
                 Ok(true)
             };
             let result = settled_reader_stamp_guarded(&fixture.0, [42; 32], &guard);
-            if case == 2 {
+            if case == 0 {
+                assert_eq!(
+                    result.unwrap_err().kind,
+                    crate::proto::DocTransferFailure::Busy
+                );
+            } else if case == 2 {
                 assert!(result.is_err());
             } else {
                 assert!(result.unwrap().is_none());
             }
-            assert_eq!(calls.get(), 0);
+            assert_eq!(calls.get(), usize::from(case == 0));
             assert_eq!(fs::read(directory.join("registry")).unwrap(), current);
             assert_eq!(fs::read(directory.join("registry.next")).ok(), next);
         }

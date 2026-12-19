@@ -1179,13 +1179,17 @@ mod tests {
 
     #[test]
     fn ordinary_publication_busy_does_not_retire_a_live_reader() {
-        let _serial = TEST_SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+        let _serial = TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let fixture = Fixture::new();
         let node = std::sync::Arc::new(
             crate::Node::open_hosting(fixture.0.clone(), "reader-publication", false).unwrap(),
         );
         let context = crate::doc_transfer_state::Context {
-            root: fixture.0.clone(), writer: 90001, local: node.device().0,
+            root: fixture.0.clone(),
+            writer: 90001,
+            local: node.device().0,
         };
         let mut initial = crate::doc_transfer_state::State::open(&context).unwrap();
         initial.save().unwrap();
@@ -1195,7 +1199,9 @@ mod tests {
         assert_eq!(reader.finish(Ok(42)).unwrap(), 42);
         let directory = fixture.0.join(".khor/doc-transfer-state");
         let window = PublicationWindow {
-            directory: directory.clone(), partial: false, finishes: false,
+            directory: directory.clone(),
+            partial: false,
+            finishes: false,
             prepared: fixture.0.join("ordinary-prepared"),
             observed: fixture.0.join("ordinary-observed"),
             committed: fixture.0.join("ordinary-committed"),
@@ -1207,14 +1213,19 @@ mod tests {
             let owner = open(&worker_window.directory.join("gate"), false).unwrap();
             owner.khor_try_lock().unwrap();
             let (mut journal, body) = Journal::load(&worker_window.directory, |bytes| {
-                crate::doc_transfer_state::validate_records(bytes, context.local).map_err(String::from)
-            }).unwrap();
+                crate::doc_transfer_state::validate_records(bytes, context.local)
+                    .map_err(String::from)
+            })
+            .unwrap();
             journal.save(&body.unwrap()).unwrap();
             signal(&worker_window.committed);
             await_signal(&worker_window.release);
             drop(owner);
         });
-        let held = HeldPublication { window, worker: Some(worker) };
+        let held = HeldPublication {
+            window,
+            worker: Some(worker),
+        };
         await_signal(&held.window.prepared);
         // The real writer has a complete, valid ordinary publication pending.
         // It changes no owner, key, grant or signed roster, and still owns gate.
@@ -1223,9 +1234,16 @@ mod tests {
         await_signal(&held.window.committed);
         let recovered = reader.finish(Ok(42));
         drop(held);
-        assert!(pending.is_err(), "an unvalidated publication cannot return query data");
+        assert!(
+            pending.is_err(),
+            "an unvalidated publication cannot return query data"
+        );
         assert_eq!(pending.unwrap_err(), "document transfer state busy");
-        assert_eq!(recovered.unwrap(), 42, "ordinary publication cannot permanently revoke a reader");
+        assert_eq!(
+            recovered.unwrap(),
+            42,
+            "ordinary publication cannot permanently revoke a reader"
+        );
     }
 
     fn query_during_publication(partial: bool, finishes: bool) {
