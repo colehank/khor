@@ -1,0 +1,298 @@
+#![cfg(all(feature = "p2p", unix))]
+use khor_host::peer::{PeerHost, Result};
+use khor_network::p2p::{DirectEndpoint, PrivateStore};
+use std::{
+    fs,
+    net::SocketAddr,
+    os::unix::fs::{PermissionsExt, symlink},
+    sync::Arc,
+};
+use tempfile::TempDir;
+use tokio::{sync::oneshot, task::JoinHandle};
+
+fn fixture() -> (TempDir, PeerHost) {
+    let directory = tempfile::tempdir().unwrap();
+    let host = PeerHost::initialize(&directory.path().join("peer")).unwrap();
+    (directory, host)
+}
+fn local() -> SocketAddr {
+    "127.0.0.1:0".parse().unwrap()
+}
+struct Server {
+    endpoint: Arc<DirectEndpoint>,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<Result<()>>,
+}
+impl Server {
+    async fn start(host: &PeerHost) -> Self {
+        let endpoint = Arc::new(host.bind(local()).await.unwrap());
+        let (stop, receive) = oneshot::channel();
+        let serving = endpoint.clone();
+        let host = host.clone();
+        let task = tokio::spawn(async move {
+            host.serve(&serving, async {
+                let _ = receive.await;
+            })
+            .await
+        });
+        Self {
+            endpoint,
+            stop,
+            task,
+        }
+    }
+    fn address(&self) -> SocketAddr {
+        self.endpoint.addresses()[0]
+    }
+    async fn shutdown(self) {
+        self.stop.send(()).unwrap();
+        self.task.await.unwrap().unwrap();
+    }
+}
+fn pair(a: &PeerHost, b: &PeerHost) {
+    a.set_pair(b.id(), true).unwrap();
+    b.set_pair(a.id(), true).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_status_rechecks_pairing_on_the_same_connection() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    pair(&alice, &bob);
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    let reply = client.status().await.unwrap();
+    assert_eq!(reply.node, bob.id().to_string());
+    assert_eq!(reply.subject, alice.id().to_string());
+    bob.set_pair(alice.id(), false).unwrap();
+    assert!(
+        client.status().await.is_err(),
+        "revoked peer received business data on its old connection"
+    );
+    bob.set_pair(alice.id(), true).unwrap();
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    alice.set_pair(bob.id(), false).unwrap();
+    assert!(
+        client.status().await.is_err(),
+        "outbound revocation was ignored"
+    );
+    assert!(
+        alice
+            .connect(&endpoint, bob.id(), server.address())
+            .await
+            .is_err()
+    );
+    endpoint.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unpaired_wrong_identity_and_other_local_identity_get_no_business_reply() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    let (_c, charlie) = fixture();
+    alice.set_pair(bob.id(), true).unwrap();
+    alice.set_pair(charlie.id(), true).unwrap();
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    if let Ok(client) = alice.connect(&endpoint, bob.id(), server.address()).await {
+        assert!(client.status().await.is_err());
+    }
+    assert!(
+        alice
+            .connect(&endpoint, charlie.id(), server.address())
+            .await
+            .is_err()
+    );
+    let other_endpoint = charlie.bind(local()).await.unwrap();
+    assert!(
+        alice
+            .connect(&other_endpoint, bob.id(), server.address())
+            .await
+            .is_err()
+    );
+    assert!(
+        alice
+            .serve(&other_endpoint, std::future::ready(()))
+            .await
+            .is_err()
+    );
+    pair(&alice, &bob);
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    endpoint.close().await;
+    other_endpoint.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_caller_endpoint_finds_same_identity_at_a_replaced_address() {
+    let (_a, alice) = fixture();
+    let (b, bob) = fixture();
+    pair(&alice, &bob);
+    let old = Server::start(&bob).await;
+    let old_address = old.address();
+    let endpoint = alice.bind(local()).await.unwrap();
+    let caller_address = endpoint.addresses();
+    let client = alice
+        .connect(&endpoint, bob.id(), old_address)
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    client.close();
+    old.shutdown().await;
+    let restarted = PeerHost::open(&b.path().join("peer")).unwrap();
+    assert_eq!(bob.id(), restarted.id());
+    let new = Server::start(&restarted).await;
+    assert_ne!(old_address, new.address());
+    let client = alice
+        .connect(&endpoint, bob.id(), new.address())
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    assert_eq!(
+        endpoint.addresses(),
+        caller_address,
+        "caller silently replaced its endpoint"
+    );
+    endpoint.close().await;
+    new.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bounded_invalid_requests_do_not_block_another_authenticated_connection() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    pair(&alice, &bob);
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    // An idle handshaken connection must not serialize the whole accept loop.
+    let idle = endpoint.connect(bob.id(), server.address()).await.unwrap();
+    for data in [
+        vec![b'x'; 1025],
+        b"{\"version\":1,\"operation\":\"shell\"}".to_vec(),
+        b"{\"version\":2,\"operation\":\"status\"}".to_vec(),
+        b"{\"version\":1,\"operation\":\"status\",\"subject\":\"owner\"}".to_vec(),
+    ] {
+        let conn = endpoint.connect(bob.id(), server.address()).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let _ = send.write_all(&data).await;
+        let _ = send.finish();
+        assert!(
+            recv.read_to_end(1024).await.is_err(),
+            "invalid request received business data"
+        );
+    }
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    idle.close(0u32.into(), b"done");
+    endpoint.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn last_allowed_reply_is_delivered_before_connection_close() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    pair(&alice, &bob);
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    for _ in 0..128 {
+        client.status().await.unwrap();
+    }
+    assert!(client.status().await.is_err());
+    endpoint.close().await;
+    server.shutdown().await;
+}
+
+#[test]
+fn identity_survives_restart_and_concurrent_initialization() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("peer");
+    let jobs: Vec<_> = (0..8)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || PeerHost::initialize(&path).map(|h| h.id()))
+        })
+        .collect();
+    let ids: Vec<_> = jobs
+        .into_iter()
+        .filter_map(|j| j.join().unwrap().ok())
+        .collect();
+    assert!(!ids.is_empty());
+    assert!(ids.iter().all(|id| *id == ids[0]));
+    assert_eq!(PeerHost::initialize(&path).unwrap().id(), ids[0]);
+    assert_eq!(PeerHost::open(&path).unwrap().id(), ids[0]);
+    assert_eq!(
+        fs::metadata(path.join("identity.key"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn malformed_missing_or_unsafe_identity_is_never_silently_replaced() {
+    let (dir, _host) = fixture();
+    let path = dir.path().join("peer");
+    let key = path.join("identity.key");
+    let seed = fs::read(&key).unwrap();
+    fs::write(&key, b"broken").unwrap();
+    assert!(PeerHost::initialize(&path).is_err());
+    assert_eq!(fs::read(&key).unwrap(), b"broken");
+    fs::remove_file(&key).unwrap();
+    assert!(PeerHost::initialize(&path).is_err());
+    fs::write(&key, &seed).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    PeerHost::open(&path).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(PeerHost::open(&path).is_err());
+    fs::remove_file(&key).unwrap();
+    let outside = dir.path().join("outside");
+    fs::write(&outside, seed).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&outside, &key).unwrap();
+    assert!(PeerHost::initialize(&path).is_err());
+    let alias = dir.path().join("alias");
+    symlink(&path, &alias).unwrap();
+    assert!(PrivateStore::open(&alias).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn damaged_pairing_record_fails_closed_on_existing_connection() {
+    let (_a, alice) = fixture();
+    let (b, bob) = fixture();
+    pair(&alice, &bob);
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    let client = alice
+        .connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    fs::write(b.path().join("peer/peers.json"), b"bad json").unwrap();
+    assert!(client.status().await.is_err());
+    assert!(bob.set_pair(alice.id(), true).is_err());
+    endpoint.close().await;
+    server.shutdown().await;
+}

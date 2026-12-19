@@ -2,7 +2,7 @@
 
 Khor 以用户任务为中心，在授权范围内协调设备、资源、智能体和插件。访问、执行与网络出口可以分别选择。
 
-重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；真实 P2P、图形客户端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
+重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；可选的私有 iroh 连接提供认证状态查询，图形客户端、远程终端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
 
 ## 运行首个 Task
 
@@ -51,6 +51,7 @@ python3 tests/runtime/resources.py target/release/khor-node target/release/khor-
 - [五个领域与 Host](docs/architecture/workspace.md) 说明代码目录、执行路径、依赖约束和扩展方式。
 - [架构总图与会话模型](docs/architecture/rebuild.md) 说明任务在哪里执行、谁能操作，以及断线后怎样接回原会话。
 - [选型记录](docs/decisions/README.md) 区分已确定方向和待验证方案。
+- [私有设备连接](docs/architecture/device-network.md) 提供 P2.1 的稳定身份、配对与两机认证命令。
 - [网络继承审计](docs/architecture/network-inheritance.md) 对照旧网络能力、补丁退出条件和 P2 分阶段验收。
 - [技术尽调](docs/research/README.md) 汇集上游源码调查、替换条件与验收用例。
 

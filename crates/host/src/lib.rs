@@ -112,3 +112,6 @@ impl Executor for Client<'_> {
             .ok_or(TaskError::Unavailable)?
     }
 }
+
+#[cfg(all(feature = "p2p", unix))]
+pub mod peer;

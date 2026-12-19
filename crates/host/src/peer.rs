@@ -1,0 +1,267 @@
+//! Minimal read-only remote status. No Runtime, Session, shell or local cookie forwarding.
+pub use khor_network::p2p::{DeviceId, Result};
+use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
+use khor_trust::PairedDevices;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet, future::Future, net::SocketAddr, path::Path, sync::Arc, time::Duration,
+};
+use tokio::{sync::Semaphore, task::JoinSet};
+
+const MAX_PEERS: usize = 128;
+const CONNECTIONS: usize = 16;
+const IDLE: Duration = Duration::from_secs(30);
+const REQUEST: Duration = Duration::from_secs(5);
+const MAX_FRAME: usize = 1024;
+const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairRecord {
+    version: u32,
+    node: String,
+    peers: BTreeSet<String>,
+}
+impl Default for PairRecord {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            node: String::new(),
+            peers: BTreeSet::new(),
+        }
+    }
+}
+impl PairRecord {
+    fn validate(&self, node: DeviceId) -> Result<()> {
+        if self.version != VERSION || self.node != node.to_string() || self.peers.len() > MAX_PEERS
+        {
+            return error("invalid pairing record");
+        }
+        for id in &self.peers {
+            let parsed: DeviceId = id.parse().map_err(|_| "invalid paired identity")?;
+            if parsed.to_string() != *id || parsed == node {
+                return error("invalid paired identity");
+            }
+        }
+        Ok(())
+    }
+    fn allows(self, peer: DeviceId) -> bool {
+        PairedDevices::from_ids(self.peers).allows(&peer.to_string())
+    }
+}
+
+#[derive(Clone)]
+pub struct PeerHost {
+    store: PrivateStore,
+    id: DeviceId,
+    io: Arc<Semaphore>,
+}
+impl PeerHost {
+    pub fn initialize(path: &Path) -> Result<Self> {
+        Self::from_store(PrivateStore::initialize(path)?)
+    }
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::from_store(PrivateStore::open(path)?)
+    }
+    fn from_store(store: PrivateStore) -> Result<Self> {
+        let id = store.identity()?.id();
+        Ok(Self {
+            store,
+            id,
+            io: Arc::new(Semaphore::new(4)),
+        })
+    }
+    pub fn id(&self) -> DeviceId {
+        self.id
+    }
+    pub fn set_pair(&self, peer: DeviceId, allow: bool) -> Result<()> {
+        if peer == self.id {
+            return error("cannot pair this device with itself");
+        }
+        self.store.update_record::<PairRecord>(|record| {
+            if record.node.is_empty() {
+                record.node = self.id.to_string();
+            }
+            record.validate(self.id)?;
+            if allow {
+                record.peers.insert(peer.to_string());
+            } else {
+                record.peers.remove(&peer.to_string());
+            }
+            record.validate(self.id)
+        })
+    }
+    async fn identity(&self) -> Result<Identity> {
+        let store = self.store.clone();
+        let permit = self.io.clone().acquire_owned().await?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            store.identity()
+        })
+        .await?
+    }
+    async fn authorize(&self, peer: DeviceId) -> Result<()> {
+        let store = self.store.clone();
+        let node = self.id;
+        // A timed-out NFS job keeps its own slot until the real call returns.
+        let permit = self.io.clone().acquire_owned().await?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if store.identity()?.id() != node {
+                return error("identity changed; restart explicitly");
+            }
+            let record: PairRecord = store.read_record()?.ok_or("device is not paired")?;
+            record.validate(node)?;
+            if !record.allows(peer) {
+                return error("device is not paired");
+            }
+            Ok(())
+        })
+        .await?
+    }
+    pub async fn bind(&self, bind: SocketAddr) -> Result<DirectEndpoint> {
+        tokio::time::timeout(REQUEST, async {
+            let identity = self.identity().await?;
+            if identity.id() != self.id {
+                return error("identity changed");
+            }
+            DirectEndpoint::bind(&identity, bind).await
+        })
+        .await?
+    }
+    pub async fn connect(
+        &self,
+        endpoint: &DirectEndpoint,
+        peer: DeviceId,
+        address: SocketAddr,
+    ) -> Result<PeerClient> {
+        if endpoint.id() != self.id {
+            return error("endpoint identity mismatch");
+        }
+        tokio::time::timeout(REQUEST, async {
+            self.authorize(peer).await?;
+            let connection = endpoint.connect(peer, address).await?;
+            Ok(PeerClient {
+                host: self.clone(),
+                connection,
+            })
+        })
+        .await?
+    }
+    /// Handshakes and requests have independent bounded slots and deadlines.
+    pub async fn serve(
+        &self,
+        endpoint: &DirectEndpoint,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<()> {
+        if endpoint.id() != self.id {
+            return error("endpoint identity mismatch");
+        }
+        let slots = Arc::new(Semaphore::new(CONNECTIONS));
+        let mut tasks = JoinSet::new();
+        tokio::pin!(shutdown);
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => break,
+                _ = tasks.join_next(), if !tasks.is_empty() => {},
+                incoming = endpoint.incoming() => {
+                    let Some(incoming) = incoming else { break; };
+                    let Ok(permit) = slots.clone().try_acquire_owned() else { incoming.refuse(); continue; };
+                    let host = self.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        if let Ok(connection) = DirectEndpoint::handshake(incoming).await {
+                            let result = tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await;
+                            let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
+                            connection.close(1u32.into(), reason);
+                        }
+                    });
+                }
+            }
+        }
+        endpoint.close().await;
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+        Ok(())
+    }
+    async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
+        let peer = VerifiedPeer::of(connection);
+        tokio::time::timeout(REQUEST, self.authorize(peer.id())).await??;
+        for _ in 0..128 {
+            let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
+            tokio::time::timeout(REQUEST, async {
+                let bytes = recv.read_to_end(MAX_FRAME).await?;
+                let request: StatusRequest = serde_json::from_slice(&bytes)?;
+                if request.version != VERSION || request.operation != "status" {
+                    return error("unsupported request");
+                }
+                // Re-read current policy on every operation, including this same connection.
+                // This decision is the operation's authorization point. Status has no side effects.
+                self.authorize(peer.id()).await?;
+                let reply = StatusReply {
+                    version: VERSION,
+                    node: self.id.to_string(),
+                    subject: peer.id().to_string(),
+                    operation: "status".into(),
+                };
+                send.write_all(&serde_json::to_vec(&reply)?).await?;
+                send.finish()?;
+                if send.stopped().await?.is_some() {
+                    return error("reply stopped by peer");
+                }
+                Result::Ok(())
+            })
+            .await??;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusRequest {
+    version: u32,
+    operation: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusReply {
+    pub version: u32,
+    pub node: String,
+    pub subject: String,
+    pub operation: String,
+}
+
+pub struct PeerClient {
+    host: PeerHost,
+    connection: khor_network::p2p::Connection,
+}
+impl PeerClient {
+    pub async fn status(&self) -> Result<StatusReply> {
+        tokio::time::timeout(REQUEST, async {
+            let peer = VerifiedPeer::of(&self.connection).id();
+            self.host.authorize(peer).await?;
+            let (mut send, mut recv) = self.connection.open_bi().await?;
+            send.write_all(&serde_json::to_vec(&StatusRequest {
+                version: VERSION,
+                operation: "status".into(),
+            })?)
+            .await?;
+            send.finish()?;
+            let bytes = recv.read_to_end(MAX_FRAME).await?;
+            let reply: StatusReply = serde_json::from_slice(&bytes)?;
+            if reply.version != VERSION
+                || reply.node != peer.to_string()
+                || reply.subject != self.host.id.to_string()
+                || reply.operation != "status"
+            {
+                return error("reply identity or version mismatch");
+            }
+            Ok(reply)
+        })
+        .await?
+    }
+    pub fn close(&self) {
+        self.connection.close(0u32.into(), b"finished");
+    }
+}

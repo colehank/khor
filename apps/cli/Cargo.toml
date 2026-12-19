@@ -12,3 +12,20 @@ workspace = true
 khor-host.workspace = true
 khor-workbench.workspace = true
 khor-text-stats.workspace = true
+
+[features]
+p2p = ["khor-host/p2p", "dep:tokio", "dep:serde_json"]
+
+[[bin]]
+name = "khor-peer"
+path = "src/peer.rs"
+required-features = ["p2p"]
+
+[dependencies.tokio]
+version = "1"
+features = ["rt-multi-thread", "macros", "signal", "time", "io-std", "io-util"]
+optional = true
+
+[dependencies.serde_json]
+version = "1"
+optional = true

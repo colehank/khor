@@ -41,3 +41,6 @@ impl<E: Endpoint> InProcess<E> {
         self.peers.get(id).map(deliver)
     }
 }
+
+#[cfg(all(feature = "p2p", unix))]
+pub mod p2p;

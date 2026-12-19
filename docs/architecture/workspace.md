@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | [Runtime](../../crates/runtime/src/lib.rs) | 注册、首次调用时初始化、复用和释放插件实例 | 无 |
 | [Trust](../../crates/trust/src/lib.rs) | 操作范围、授权有效期、撤销 | 无 |
-| [Network](../../crates/network/src/lib.rs) | 按节点标识绑定、寻址和断开进程内端点 | 无 |
+| [Network](../../crates/network/src/lib.rs) | 进程内端点，以及可选的 iroh 身份、私有直连与内存地址提示 | 无 |
 | [Resource Graph](../../crates/resource-graph/src/lib.rs) | 调用方可见的资源与能力快照 | Trust |
 | [Workbench](../../crates/workbench/src/lib.rs) | Task、候选选择、执行接口、Artifact | Resource Graph |
 | [Host](../../crates/host/src/lib.rs) | 将五个领域装配到一起，在执行节点检查权限 | 五个领域 |
@@ -31,7 +31,7 @@
 
 - 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
 - 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
-- 接入真实传输时，按[网络继承审计](network-inheritance.md)在 Network 与 Host 对接 iroh。连接对端身份和操作主体要有可验证的绑定。现在的 `Host::client` 接受本地示例提供的标签，绝不能把远端传来的用户名直接传给它。
+- [私有设备连接](device-network.md)通过显式 `p2p` feature 接入 iroh，Host 将完成握手的设备身份绑定到 Trust 配对判定。`Host::client` 仍只供本地示例标签，远端不会调用它。后续恢复能力按[网络继承审计](network-inheritance.md)推进。
 - 持久任务、会话关联和结果对账由 Workbench 推进。执行机保存接单与结果回执。当前 Task 只执行一次同步操作，进程退出即丢失状态，不能用来保证外部写操作只执行一次。
 
 ## 如何防止依赖倒置失效

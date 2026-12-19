@@ -25,9 +25,15 @@ jobs:
       - name: Check architecture
         run: cargo arch
       - name: Lint
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Test authenticated private network feature
+        run: |
+          cargo test --locked --all-features -p khor-host
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer
+          mkdir -m 700 "$RUNNER_TEMP/network-lab"
+          python3 tests/network/verify.py target/debug/khor-peer "$RUNNER_TEMP/network-lab/check"
       - name: Test real local Runtime processes
         run: |
           cargo build --workspace --locked
