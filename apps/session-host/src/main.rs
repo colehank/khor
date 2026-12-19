@@ -79,11 +79,11 @@ mod platform {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let mut b = capture.lock().expect("capture mutex");
-                        b.bytes.extend(&bytes[..n]);
-                        b.end += n as u64;
-                        while b.bytes.len() > WINDOW {
+                        while b.bytes.len() + n > WINDOW {
                             b.bytes.pop_front();
                         }
+                        b.bytes.extend(&bytes[..n]);
+                        b.end += n as u64;
                     }
                 }
             }
@@ -100,6 +100,7 @@ mod platform {
             result
         });
         let mut highwater: u64 = 0;
+        let mut receipt_order: VecDeque<String> = VecDeque::new();
         loop {
             if done.load(Ordering::Acquire) {
                 break;
@@ -131,7 +132,10 @@ mod platform {
                                 Ok(Reply::yes(receipt))
                             }
                             Op::Input { request, bytes, .. } => {
-                                if request.parse::<u64>().is_err() || bytes.len() > CHUNK {
+                                if !valid_id(&request)
+                                    || request.parse::<u64>().is_err()
+                                    || bytes.len() > CHUNK
+                                {
                                     return fail("invalid input id or size");
                                 }
                                 let path = dir.join("receipts").join(&request);
@@ -157,25 +161,18 @@ mod platform {
                                     digest: digest(&bytes),
                                     state: "unknown".into(),
                                 };
+                                while receipt_order.len() >= 1024 {
+                                    let oldest =
+                                        receipt_order.front().expect("receipt window nonempty");
+                                    fs::remove_file(dir.join("receipts").join(oldest))?;
+                                    receipt_order.pop_front();
+                                }
                                 save(&path, &receipt)?;
+                                receipt_order.push_back(request.clone());
                                 writer.write_all(&bytes)?;
                                 writer.flush()?;
                                 receipt.state = "delivered".into();
                                 save(&path, &receipt)?;
-                                // Prune by sequence, with the persisted fence retaining replay protection.
-                                if sequence > 1024 {
-                                    for entry in fs::read_dir(dir.join("receipts"))? {
-                                        let entry = entry?;
-                                        if entry
-                                            .file_name()
-                                            .to_string_lossy()
-                                            .parse::<u64>()
-                                            .is_ok_and(|n| n < sequence - 1024)
-                                        {
-                                            fs::remove_file(entry.path())?;
-                                        }
-                                    }
-                                }
                                 Ok(Reply::yes(receipt))
                             }
                             Op::End { .. } => {

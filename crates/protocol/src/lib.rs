@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     net::{SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
@@ -147,8 +147,10 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 pub fn private_dir(path: &Path) -> Result<()> {
-    if !path.exists() {
-        fs::DirBuilder::new().mode(0o700).create(path)?;
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
     }
     let m = fs::symlink_metadata(path)?;
     if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
@@ -185,7 +187,11 @@ pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        serde_json::to_writer(&mut f, value)?;
+        {
+            let mut writer = BufWriter::new(&mut f);
+            serde_json::to_writer(&mut writer, value)?;
+            writer.flush()?;
+        }
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         File::open(
@@ -209,7 +215,7 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     {
         return fail("unsafe or oversized record");
     }
-    Ok(serde_json::from_reader(File::open(path)?)?)
+    Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
 }
 pub fn send(stream: &mut TcpStream, value: &impl Serialize) -> Result<()> {
     stream.set_nodelay(true)?;

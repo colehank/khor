@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Linux resource samples for real Node / Host / Shell processes. No mock processes."""
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -20,13 +21,28 @@ def metrics(pid):
     stat = (root/'stat').read_text().split(') ', 1)[1].split()
     totals['cpu_ticks'] = int(stat[11])+int(stat[12])
     totals['threads'] = int(stat[17])
-    status = (root/'status').read_text()
-    for line in status.splitlines():
-        if line.startswith(('voluntary_ctxt_switches:', 'nonvoluntary_ctxt_switches:')):
-            key, value = line.split()
-            totals[key[:-1]] = int(value)
+    for key in ('voluntary_ctxt_switches','nonvoluntary_ctxt_switches'):
+        totals[key]=0
+    for task in (root/'task').iterdir():
+        try:
+            for line in (task/'status').read_text().splitlines():
+                if line.startswith(('voluntary_ctxt_switches:', 'nonvoluntary_ctxt_switches:')):
+                    key,value=line.split()
+                    totals[key[:-1]]+=int(value)
+        except FileNotFoundError:
+            pass
     totals['io'] = dict((key[:-1], int(value)) for key, value in (line.split() for line in (root/'io').read_text().splitlines()))
     return totals
+
+
+def actual_children(pid):
+    children=set()
+    for task in (Path('/proc')/str(pid)/'task').iterdir():
+        try:
+            children.update(int(p) for p in (task/'children').read_text().split())
+        except FileNotFoundError:
+            pass
+    return children
 
 
 def quantiles(values):
@@ -49,6 +65,8 @@ def main():
         lab.ready()
         pid = lab.endpoint()['pid']
         before = metrics(pid)
+        initial_children=actual_children(pid)
+        assert not initial_children
         time.sleep(2)
         samples.append({'active':0,'before':before,'after':metrics(pid),'sample_seconds':2})
         # Synthetic HISTORY RECORDS, explicitly no synthetic process measurements.
@@ -61,7 +79,7 @@ def main():
         lab.call({'History':{'session':'history-9999'}})
         before = metrics(pid)
         time.sleep(2)
-        samples.append({'active':0,'history_records':10000,'before':before,'after':metrics(pid),'sample_seconds':2,'hosts_created':len(lab.sessions)})
+        samples.append({'active':0,'history_records':10000,'before':before,'after':metrics(pid),'sample_seconds':2,'actual_child_count_before':len(initial_children),'actual_child_count_after':len(actual_children(pid))})
         for count in (1,10,50):
             creation, interaction = [], []
             while len(lab.sessions)<count:
@@ -74,14 +92,18 @@ def main():
                 lab.input(session,count,"printf 'RESOURCE-OK\\n'\n")
                 lab.until_text(session,'RESOURCE-OK\r\n',cursor)
                 interaction.append(time.monotonic()-start)
-            # Reusing a view creates neither a host nor a shell.
-            for session in lab.sessions:
-                lab.call({'History':{'session':session['id']}})
+            # Independent concurrent readers reuse real children, checked through /proc.
+            children_before=actual_children(pid)
+            assert children_before=={s['host_pid'] for s in lab.sessions}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                results=list(pool.map(lambda s:lab.call({'History':{'session':s['id']}}),lab.sessions*2))
+            assert all(r['session']['host_pid'] in children_before for r in results)
+            assert actual_children(pid)==children_before
             roles={'node':[pid], 'host':[s['host_pid'] for s in lab.sessions], 'shell':[s['shell_pid'] for s in lab.sessions]}
             start_metrics={role:[metrics(p) for p in pids] for role,pids in roles.items()}
             time.sleep(2)
             end_metrics={role:[metrics(p) for p in pids] for role,pids in roles.items()}
-            samples.append({'active':count,'create':quantiles(creation),'interaction':quantiles(interaction),'before':start_metrics,'after':end_metrics,'sample_seconds':2,'image_refs':sum(Path('/proc',str(p),'exe').resolve()==image for p in roles['host'])})
+            samples.append({'active':count,'create':quantiles(creation),'interaction':quantiles(interaction),'before':start_metrics,'after':end_metrics,'sample_seconds':2,'actual_host_children':len(children_before),'concurrent_views':2*count,'image_refs':sum(Path('/proc',str(p),'exe').resolve()==image for p in roles['host'])})
         for session in lab.sessions:
             lab.call({'End':lab.target(session)})
         wait_for(lambda: all(not Path('/proc',str(s['host_pid'])).exists() for s in lab.sessions))

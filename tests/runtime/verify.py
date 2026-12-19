@@ -208,8 +208,10 @@ def verify(lab, alternate):
     capacity = lab.create('receipt-capacity')
     for sequence in range(1, 1030):
         lab.input(capacity, sequence, '')
+        if sequence in (1023,1024,1025,1029):
+            assert len(list((lab.root/'sessions'/capacity['id']/'receipts').iterdir())) == min(sequence,1024)
     receipt_dir = lab.root/'sessions'/capacity['id']/'receipts'
-    assert len(list(receipt_dir.iterdir())) <= 1025
+    assert len(list(receipt_dir.iterdir())) <= 1024
     assert not wire(lab.endpoint(), {'Input':lab.target(capacity, request='1', bytes=[])})['ok']
     assert lab.input(capacity, 1030, "printf 'CAPACITY-OK\\n'\n")['state'] == 'delivered'
     lab.until_text(capacity,'CAPACITY-OK\r\n')
