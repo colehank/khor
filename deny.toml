@@ -1,5 +1,9 @@
 [advisories]
 yanked = "deny"
+unmaintained = "all"
+# Windows-only transitive chrono. Exact graph scope is checked before cargo-deny.
+# Review reminder 2027-01-31; mandatory reassessment before Windows product support.
+ignore = [{ id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 only through Windows netwatch 0.20.3 / wmi 0.18.4; tools/architecture/check-network-policy.py enforces scope; see decision 0003" }]
 
 [licenses]
 include-dev = true
@@ -16,3 +20,93 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "async_io_stream"
+version = "=0.3.3"
+allow = ["Unlicense"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "curve25519-dalek"
+version = "=5.1.0"
+allow = ["BSD-3-Clause"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "ed25519-dalek"
+version = "=3.0.0"
+allow = ["BSD-3-Clause"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "foldhash"
+version = "=0.2.0"
+allow = ["Zlib"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "pharos"
+version = "=0.5.3"
+allow = ["Unlicense"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "ring"
+version = "=0.17.14"
+allow = ["ISC"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "rustls-webpki"
+version = "=0.103.17"
+allow = ["ISC"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "sha1_smol"
+version = "=1.0.1"
+allow = ["BSD-3-Clause"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "slotmap"
+version = "=1.1.1"
+allow = ["Zlib"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "spez"
+version = "=0.1.2"
+allow = ["BSD-2-Clause"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "subtle"
+version = "=2.6.1"
+allow = ["BSD-3-Clause"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "untrusted"
+version = "=0.9.0"
+allow = ["ISC"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "webpki-root-certs"
+version = "=1.0.12"
+allow = ["CDLA-Permissive-2.0"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "webpki-roots"
+version = "=1.0.12"
+allow = ["CDLA-Permissive-2.0"]
+
+# P2.1 iroh transitive dependency; exact version only. Decision 0003.
+[[licenses.exceptions]]
+name = "ws_stream_wasm"
+version = "=0.7.5"
+allow = ["Unlicense"]

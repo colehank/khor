@@ -31,3 +31,13 @@ Network 的 `p2p` feature 使用 Minimal preset 和显式 RelayMode::Disabled，
 最多16条并发连接/握手，每条最多8个同时接收的双向流，没有单向流。握手和每次状态请求各有5秒总期限，流读取上限1024字节，空闲30秒，连接最长300秒/128次操作。最后一笔回复在原请求期限内等待确认再关闭。文件工作使用独立 blocking worker，最多4个并发名额，已超时的真实文件调用未返回前不释放自己的名额，避免 NFS 卡住网络 worker 或不断补开任务。
 
 这些限制用于这个有界状态接口，不是重调历史选路参数或网络性能收益证明。CI 除默认回归外显式编译/测试 p2p feature，并用真实 CLI 进程验证拒绝、撤销、服务重启和同一拨号 Endpoint 更新地址。[验收方法](../architecture/device-network.md)列出源、产物和两台设备的独立验收。相同机器回环通过不替代两台真机验收。
+
+## 全目标依赖政策
+
+CI仍检查全feature、全目标解析图，不为了Unix首批实现而隐藏Windows/Wasm传递依赖。15个新增许可证只按crate和精确版本增加例外，全球允许列表保持Apache-2.0、MIT、Unicode-3.0。实际归档校验和、SPDX表达式和逐项额外许可见[复核清单](../architecture/evidence/p21/dependency-review.json)，[自动检查](../../tools/architecture/check-network-policy.py)逐项核对Cargo.lock与metadata。ring的表达式为Apache-2.0 AND ISC，只额外允许ISC；没有重新解释上游许可证或忽略许可证文件。
+
+[公告RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)说明chrono所有版本均不再维护、没有修补版。2026-12-20核对crates.io，兼容的iroh1.7.0、netwatch0.20.3和wmi0.18.4均为最新稳定版。netwatch固定源码 `900a2e64d244f21bbf0dfd610506d511fae5a45a` 的[清单](https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/netwatch/Cargo.toml)直接在Windows依赖chrono，且wmi默认启用chrono，禁用wmi的feature不能移除前一条非可选依赖。此时为移除它引入vendor或重写接口监听不符合本阶段范围。
+
+只对该一个公告设临时例外，保留其诊断为note，其余漏洞、unmaintained、来源、yanked和许可证检查继续执行。脚本在cargo-deny前验证chrono必须是crates.io的0.4.46，每条进入边必须来自netwatch0.20.3或wmi0.18.4，并且全部为 `cfg(target_os = "windows")`；两类父包均须存在。同名其他版本、新父包、非Windows边或SPDX/归档变化均失败。脚本也检查P2.1仍是Unix产品入口，Windows产品接入前必须复核该例外。2027-01-31是复核提醒，届时输出提醒，不因日历单独阻断不相关变更。
+
+升级上游、移除chrono、改变平台支持或依赖路径时重审并尽可能删除例外。不得全局关闭unmaintained，不能用这份维护状态例外忽略chrono未来的其他安全公告。自动检查另有四个负控制，分别验证版本、父包版本、新父包和非Windows可达变化会被拒绝。

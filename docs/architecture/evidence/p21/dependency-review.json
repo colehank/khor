@@ -1,0 +1,147 @@
+{
+  "reviewed": "2026-12-20",
+  "review_reminder": "2027-01-31",
+  "advisory": "RUSTSEC-2026-0543",
+  "chrono": "0.4.46",
+  "windows_parents": {
+    "netwatch": "0.20.3",
+    "wmi": "0.18.4"
+  },
+  "licenses": [
+    {
+      "name": "async_io_stream",
+      "version": "0.3.3",
+      "allow": [
+        "Unlicense"
+      ],
+      "declared_license": "Unlicense",
+      "checksum": "b6d7b9decdf35d8908a7e3ef02f64c5e9b1695e230154c0e8de3969142d9b94c"
+    },
+    {
+      "name": "curve25519-dalek",
+      "version": "5.1.0",
+      "allow": [
+        "BSD-3-Clause"
+      ],
+      "declared_license": "BSD-3-Clause",
+      "checksum": "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+    },
+    {
+      "name": "ed25519-dalek",
+      "version": "3.0.0",
+      "allow": [
+        "BSD-3-Clause"
+      ],
+      "declared_license": "BSD-3-Clause",
+      "checksum": "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
+    },
+    {
+      "name": "foldhash",
+      "version": "0.2.0",
+      "allow": [
+        "Zlib"
+      ],
+      "declared_license": "Zlib",
+      "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+    },
+    {
+      "name": "pharos",
+      "version": "0.5.3",
+      "allow": [
+        "Unlicense"
+      ],
+      "declared_license": "Unlicense",
+      "checksum": "e9567389417feee6ce15dd6527a8a1ecac205ef62c2932bcf3d9f6fc5b78b414"
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "allow": [
+        "ISC"
+      ],
+      "declared_license": "Apache-2.0 AND ISC",
+      "checksum": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+    },
+    {
+      "name": "rustls-webpki",
+      "version": "0.103.17",
+      "allow": [
+        "ISC"
+      ],
+      "declared_license": "ISC",
+      "checksum": "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+    },
+    {
+      "name": "sha1_smol",
+      "version": "1.0.1",
+      "allow": [
+        "BSD-3-Clause"
+      ],
+      "declared_license": "BSD-3-Clause",
+      "checksum": "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
+    },
+    {
+      "name": "slotmap",
+      "version": "1.1.1",
+      "allow": [
+        "Zlib"
+      ],
+      "declared_license": "Zlib",
+      "checksum": "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
+    },
+    {
+      "name": "spez",
+      "version": "0.1.2",
+      "allow": [
+        "BSD-2-Clause"
+      ],
+      "declared_license": "BSD-2-Clause",
+      "checksum": "c87e960f4dca2788eeb86bbdde8dd246be8948790b7618d656e68f9b720a86e8"
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "allow": [
+        "BSD-3-Clause"
+      ],
+      "declared_license": "BSD-3-Clause",
+      "checksum": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+    },
+    {
+      "name": "untrusted",
+      "version": "0.9.0",
+      "allow": [
+        "ISC"
+      ],
+      "declared_license": "ISC",
+      "checksum": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+    },
+    {
+      "name": "webpki-root-certs",
+      "version": "1.0.12",
+      "allow": [
+        "CDLA-Permissive-2.0"
+      ],
+      "declared_license": "CDLA-Permissive-2.0",
+      "checksum": "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+    },
+    {
+      "name": "webpki-roots",
+      "version": "1.0.12",
+      "allow": [
+        "CDLA-Permissive-2.0"
+      ],
+      "declared_license": "CDLA-Permissive-2.0",
+      "checksum": "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+    },
+    {
+      "name": "ws_stream_wasm",
+      "version": "0.7.5",
+      "allow": [
+        "Unlicense"
+      ],
+      "declared_license": "Unlicense",
+      "checksum": "6c173014acad22e83f16403ee360115b38846fe754e735c5d9d3803fe70c6abc"
+    }
+  ]
+}

@@ -47,6 +47,7 @@ jobs:
           bash tools/architecture/check-cli-budget.sh target/release/khor-cli
       - name: Check dependency policy
         run: |
+          python3 tools/architecture/check-network-policy.py
           archive=cargo-deny-0.20.2-x86_64-unknown-linux-musl
           curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$archive.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
           cd "$RUNNER_TEMP"
