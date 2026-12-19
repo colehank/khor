@@ -223,7 +223,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     };
     const focusChanged = () => {
       composerHadFocus.current = document.activeElement?.matches("[data-composer-text]") ?? false;
-      if (document.activeElement !== document.body && !composerHadFocus.current) pendingWheel.current = null;
+      if (document.activeElement !== document.body && !composerHadFocus.current) {
+        pendingWheel.current = null;
+        // Explicit control focus retires the old composer's queued layout.
+        // BODY alone remains passive while keyboard/caret restoration settles.
+        viewportReading.current = null;
+        releaseLayout();
+      }
     };
     const viewportChanged = () => {
       const now = performance.now();
