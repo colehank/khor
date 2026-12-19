@@ -674,6 +674,7 @@ impl PeerHost {
     ) -> Result<()> {
         self.sharing.as_ref().ok_or("sharing service disabled")?;
         for sequence in 0..256 {
+            self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             let started = Instant::now();
             let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -765,7 +766,8 @@ impl PeerHost {
                             let endpoint:local::Endpoint=local::load(&clock.runtime.join("node.json"))?;
                             let reply=local::call(&endpoint,local::Op::Read{session:resource.id,generation:resource.generation,cursor})?;
                             if !reply.ok { return error("Runtime read rejected"); }
-                            let output:local::Output=serde_json::from_value(reply.value)?;
+                            let mut output:local::Output=serde_json::from_value(reply.value)?;
+                            output.input_ready=None;
                             Ok(serde_json::to_value(output)?)
                         }
                         Kind::Inbox=>host.sharing_read(Some(clock),|r,now| {context.authorize(r,host.id,now)?;let messages:Vec<_>=r.messages.iter().filter(|m| m.resource==resource.id).collect();let next=r.resources.iter().find(|p|p.id==resource.id).ok_or("inbox missing")?.start;Ok(json!({"messages":messages.iter().filter(|m| m.sequence>=cursor).map(|m|json!({"sequence":m.sequence,"text":m.text})).collect::<Vec<_>>(),"next":next,"gap":cursor<messages.first().map_or(next,|m|m.sequence)}))}),
@@ -912,10 +914,23 @@ impl PeerHost {
         address: SocketAddr,
         grant: String,
     ) -> Result<GuestClient> {
-        if endpoint.id() != self.id || !local::valid_id(&grant) {
+        self.guest_connect_address(endpoint, peer, Address::Ip(address), grant)
+            .await
+    }
+    pub async fn guest_connect_address(
+        &self,
+        endpoint: &DirectEndpoint,
+        peer: DeviceId,
+        address: Address,
+        grant: String,
+    ) -> Result<GuestClient> {
+        if endpoint.id() != self.id
+            || !endpoint.policy_matches(&self.network)
+            || !local::valid_id(&grant)
+        {
             return error("guest endpoint identity or grant invalid");
         }
-        let connection = endpoint.connect_sharing(peer, address).await?;
+        let connection = endpoint.connect_sharing_address(peer, address).await?;
         Ok(GuestClient {
             node: peer,
             subject: self.id,
@@ -1011,6 +1026,7 @@ impl GuestClient {
         .await?
     }
     async fn exchange(&self, command: Command, deadline: Instant) -> Result<Reply> {
+        self.connection.check_policy()?;
         let (mut send, mut recv) = self.connection.open_bi().await?;
         let within_ms = deadline
             .saturating_duration_since(Instant::now())

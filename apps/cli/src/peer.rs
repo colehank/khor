@@ -14,8 +14,20 @@ fn print_json(value: serde_json::Value) -> Result<()> {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
     use serde_json::json;
-    use std::{net::SocketAddr, path::Path, time::Duration};
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    use std::{path::Path, time::Duration};
+    let process_started = std::time::Instant::now();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let network = if args.first().is_some_and(|a| a == "--network") {
+        if args.len() < 4 {
+            return Err("--network requires a private configuration file and command".into());
+        }
+        let config = khor_host::peer::NetworkConfig::load(Path::new(&args[1]))?;
+        args.drain(..2);
+        Some(config)
+    } else {
+        None
+    };
+    let mut diagnostic = NetworkDiagnostic::new(process_started, network.as_ref());
     let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
@@ -25,7 +37,8 @@ async fn main() -> Result<()> {
         PeerHost::initialize(data)?
     } else {
         PeerHost::open(data)?
-    };
+    }
+    .with_network(network.unwrap_or_default());
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
         "pair" | "revoke" if args.len() == 3 => {
@@ -36,9 +49,11 @@ async fn main() -> Result<()> {
             )
         }
         "serve" if args.len() == 3 => {
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                json!({"id": host.id().to_string(), "mode":"direct-private", "addresses":endpoint.addresses()}),
+                diagnostic.ready(json!({"id": host.id().to_string(), "mode":if endpoint.mode()=="relay_only"{"relay-only"}else{"direct-private"}, "addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -75,9 +90,11 @@ async fn main() -> Result<()> {
         }
         "serve-sharing" if args.len() == 4 => {
             let host = host.with_sharing(Path::new(&args[3]))?;
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                json!({"id":host.id().to_string(),"mode":"sharing-direct-private","addresses":endpoint.addresses()}),
+                diagnostic.ready(json!({"id":host.id().to_string(),"mode":if endpoint.mode()=="relay_only"{"sharing-relay-only"}else{"sharing-direct-private"},"addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -86,10 +103,12 @@ async fn main() -> Result<()> {
         }
         "guest" if args.len() == 6 => {
             use khor_host::peer::sharing::{Action, Command};
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             let result = async {
                 let client = host
-                    .guest_connect(
+                    .guest_connect_address(
                         &endpoint,
                         args[3].parse()?,
                         args[4].parse()?,
@@ -123,9 +142,11 @@ async fn main() -> Result<()> {
         }
         "serve-terminal" if args.len() == 4 => {
             let host = host.with_terminal(Path::new(&args[3]))?;
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                json!({"id":host.id().to_string(),"mode":"terminal-direct-private","addresses":endpoint.addresses()}),
+                diagnostic.ready(json!({"id":host.id().to_string(),"mode":if endpoint.mode()=="relay_only"{"terminal-relay-only"}else{"terminal-direct-private"},"addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -156,11 +177,17 @@ async fn main() -> Result<()> {
                 "resume" => (true, true),
                 _ => return Err("view mode read|write|resume".into()),
             };
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             let result = async {
+                let dial_started = std::time::Instant::now();
                 let mut client = host
-                    .terminal_connect(&endpoint, args[3].parse()?, args[4].parse()?)
+                    .terminal_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
                     .await?;
+                diagnostic.dial = dial_started.elapsed();
+                let before = diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
+                let response_started = std::time::Instant::now();
                 let reply = client
                     .attach(
                         Scope {
@@ -172,7 +199,13 @@ async fn main() -> Result<()> {
                         resume,
                     )
                     .await?;
-                print_json(serde_json::to_value(&reply)?)?;
+                let response = response_started.elapsed();
+                print_json(diagnostic.response(
+                    serde_json::to_value(&reply)?,
+                    response,
+                    before,
+                    diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                ))?;
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
                 }
@@ -182,8 +215,17 @@ async fn main() -> Result<()> {
                         break;
                     };
                     let action: Action = serde_json::from_slice(&line)?;
+                    let before =
+                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
+                    let response_started = std::time::Instant::now();
                     let reply = client.act(action).await?;
-                    print_json(serde_json::to_value(reply)?)?;
+                    let response = response_started.elapsed();
+                    print_json(diagnostic.response(
+                        serde_json::to_value(reply)?,
+                        response,
+                        before,
+                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                    ))?;
                 }
                 client.close();
                 Result::Ok(())
@@ -193,23 +235,42 @@ async fn main() -> Result<()> {
             result
         }
         "probe" if args.len() == 5 || args.len() == 7 => {
-            let bind: SocketAddr = args[2].parse()?;
+            let bind: khor_host::peer::Address = args[2].parse()?;
             let peer: DeviceId = args[3].parse()?;
-            let address: SocketAddr = args[4].parse()?;
+            let address: khor_host::peer::Address = args[4].parse()?;
             let count: u32 = if args.len() == 7 { args[5].parse()? } else { 1 };
             let interval: u64 = if args.len() == 7 { args[6].parse()? } else { 0 };
             if !(1..=128).contains(&count) || interval > 20_000 {
                 return Err("count 1..128, interval 0..20000 ms".into());
             }
-            let endpoint = host.bind(bind).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(bind).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             let result = async {
-                let connection = host.connect(&endpoint, peer, address).await?;
+                let dial_started = std::time::Instant::now();
+                let connection = host.connect_address(&endpoint, peer, address).await?;
+                diagnostic.dial = dial_started.elapsed();
                 for sequence in 0..count {
                     if sequence != 0 {
                         tokio::time::sleep(Duration::from_millis(interval)).await;
                     }
+                    let before =
+                        diagnostic.snapshot(|| serde_json::to_value(connection.diagnostics()))?;
+                    let response_started = std::time::Instant::now();
                     let reply = connection.status().await?;
-                    print_json(json!({"ok":true,"sequence":sequence,"reply":reply,"transport":connection.transport()}))?;
+                    let response = response_started.elapsed();
+                    let transport = if diagnostic.enabled {
+                        connection.diagnostics()
+                    } else {
+                        connection.transport()
+                    };
+                    let after = diagnostic.snapshot(|| serde_json::to_value(&transport))?;
+                    print_json(diagnostic.response(
+                        json!({"ok":true,"sequence":sequence,"reply":reply,"transport":transport}),
+                        response,
+                        before,
+                        after,
+                    ))?;
                 }
                 connection.close();
                 Result::Ok(())
@@ -219,9 +280,17 @@ async fn main() -> Result<()> {
             result
         }
         "probe-hints" if args.len() == 4 => {
+            if diagnostic.enabled {
+                return Err(
+                    "probe-hints only accepts direct_private IP hints; use probe for relay_only"
+                        .into(),
+                );
+            }
             use tokio::io::AsyncReadExt;
             let peer: DeviceId = args[3].parse()?;
-            let endpoint = host.bind(args[2].parse()?).await?;
+            let ready_started = std::time::Instant::now();
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            diagnostic.endpoint_ready = ready_started.elapsed();
             let mut input = tokio::io::stdin();
             let result = async {
                 let mut failed = false;
@@ -239,9 +308,9 @@ async fn main() -> Result<()> {
                         if line.len() == 127 { return Err("address line too long".into()); }
                         line.push(byte[0]);
                     }
-                    let address: SocketAddr = std::str::from_utf8(&line)?.trim().parse()?;
+                    let address: khor_host::peer::Address = std::str::from_utf8(&line)?.trim().parse()?;
                     let result = async {
-                        let connection = host.connect(&endpoint, peer, address).await?;
+                        let connection = host.connect_address(&endpoint, peer, address).await?;
                         let reply = connection.status().await;
                         let transport = connection.transport();
                         connection.close();
@@ -293,4 +362,72 @@ fn permissions(
     Ok(serde_json::from_value(serde_json::json!(
         text.split(',').collect::<Vec<_>>()
     ))?)
+}
+
+#[cfg(unix)]
+struct NetworkDiagnostic {
+    enabled: bool,
+    mode: &'static str,
+    relay: Option<String>,
+    started: std::time::Instant,
+    endpoint_ready: std::time::Duration,
+    dial: std::time::Duration,
+    first_response: Option<std::time::Duration>,
+}
+#[cfg(unix)]
+impl NetworkDiagnostic {
+    fn snapshot(
+        &self,
+        capture: impl FnOnce() -> serde_json::Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        if self.enabled {
+            Ok(capture()?)
+        } else {
+            Ok(serde_json::Value::Null)
+        }
+    }
+    fn new(started: std::time::Instant, config: Option<&khor_host::peer::NetworkConfig>) -> Self {
+        Self {
+            enabled: config.is_some(),
+            mode: config.map_or("direct_private", |c| c.mode()),
+            relay: config.and_then(|c| c.relay_url()).map(ToString::to_string),
+            started,
+            endpoint_ready: std::time::Duration::ZERO,
+            dial: std::time::Duration::ZERO,
+            first_response: None,
+        }
+    }
+    fn ready(&self, mut value: serde_json::Value) -> serde_json::Value {
+        if self.enabled {
+            let addresses = value["addresses"].clone();
+            value["_network"] = self.info(
+                std::time::Duration::ZERO,
+                serde_json::Value::Null,
+                serde_json::json!({"local_addresses":addresses,"paths":[]}),
+            );
+        }
+        value
+    }
+    fn response(
+        &mut self,
+        mut value: serde_json::Value,
+        response: std::time::Duration,
+        before: serde_json::Value,
+        after: serde_json::Value,
+    ) -> serde_json::Value {
+        if self.enabled {
+            self.first_response
+                .get_or_insert_with(|| self.started.elapsed());
+            value["_network"] = self.info(response, before, after);
+        }
+        value
+    }
+    fn info(
+        &self,
+        response: std::time::Duration,
+        before: serde_json::Value,
+        after: serde_json::Value,
+    ) -> serde_json::Value {
+        serde_json::json!({"mode":self.mode,"relay_url":self.relay,"udp_bound":after["local_addresses"].as_array().is_some_and(|v|!v.is_empty()),"timing_ms":{"endpoint_ready":self.endpoint_ready.as_secs_f64()*1000.0,"dial":self.dial.as_secs_f64()*1000.0,"response":response.as_secs_f64()*1000.0,"first_response":self.first_response.map(|d|d.as_secs_f64()*1000.0),"overall":self.started.elapsed().as_secs_f64()*1000.0},"before":before,"after":after})
+    }
 }

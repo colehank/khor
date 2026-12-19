@@ -118,6 +118,8 @@ try:
     def new_output():
         r=act(reader,command(resource,'read',cursor=resource['start']));assert r['ok'];return r if b'AFTER_MARKER' in bytes(r['value']['bytes']) else None
     output=wait(new_output);assert b'PAST_MARKER' not in bytes(output['value']['bytes'])
+    private=act(reader,command(resource,'read',cursor=2**64-1))
+    assert private['ok'] and 'input_ready' not in private['value'], 'local writer capacity leaked to guest'
     eof(reader);reader,again=guest(c,sharing);assert again['ok'] and again['value']['resources']==inspect['value']['resources']
     wrong_guest,rejected=guest(d,sharing);assert not rejected['ok'];assert wrong_guest.wait(timeout=5)!=0
     run(peer,'pair',c,bid)

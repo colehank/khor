@@ -31,6 +31,10 @@ khor-peer grant-terminal PEER_DATA RUNTIME_DATA CLIENT_ID SESSION read
 
 自动验收入口为 `python3 tests/terminal/verify.py KHOR_PEER KHOR_NODE KHOR_SESSION_HOST NEW_PRIVATE_DIRECTORY`。测试使用真实独立PTY和认证QUIC，在私有目录验证状态权限不升级、附件/主体竞争、原PID与输出、丢失控制端回复后查询原回执、重复请求只输入一次、127条写命令边界、resume与迟到旧控制、撤权重授、状态服务拒绝终端ALPN、Node失联与宿主退出时发送前拒绝。物理Mac到Linux与更多故障回归另记，未有证据不预填通过。
 
+慢回执发布的确定性回归为 `tests/terminal/admission.py`，复用P1的fsync_gate测试夹具，只注入新建的私有Session Host。修复前e0f3e414f在首笔执行并返回unknown后，下一笔因busy提前拒绝，固定红测保留。新版预检等待容量时不重发Input，验证释放后仅写一次、撤权/接管/五秒超时后无迟到写入，同时验证只读视图、原本允许的另一会话写者回执和本机管理回执不被等待阻塞。CLI仍只发送一次WriteReady和一次Input，不增加wire预算。已接纳的首笔仍可能在撤权后完成，按原回执追踪。
+
+同一回归还持有实际内核会话锁六十毫秒，再释放并确认首个Read成功，持续占用则在原五秒内结束且没有输入回执或副作用。`session_lock_contention_waits_only_for_the_lock_and_releases_io_capacity`固定四个并行等待者，核对IO池仍可用、释放后成功、持续占用有界失败和取消生效。测试不重发Read掩盖锁竞争，原127次写入边界断言也保持不变。容量修复只对新版宿主提供确定的忙闲预检，已存在的旧宿主不重启，保留旧协议与显式busy结果。
+
 
 ## 本轮源码与进程自验
 

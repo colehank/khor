@@ -8,6 +8,30 @@ const FRAME: usize = 8192;
 const REPLY: usize = 128 * 1024;
 const INPUT: usize = 1024;
 
+fn contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<std::fs::TryLockError>(),
+        Some(std::fs::TryLockError::WouldBlock)
+    ) || error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+}
+fn admin_session_lock(store: &PrivateStore, session: &str) -> Result<File> {
+    let deadline = Instant::now() + REQUEST;
+    loop {
+        if Instant::now() >= deadline {
+            return error("session administration lock deadline");
+        }
+        match store.session_lock(session) {
+            Ok(file) => return Ok(file),
+            Err(error) if contended(error.as_ref()) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
@@ -214,7 +238,7 @@ pub enum Action {
     Detach,
     WriteReady,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     version: u32,
@@ -271,7 +295,7 @@ impl PeerHost {
         id: &str,
         write: bool,
     ) -> Result<Scope> {
-        let _lock = self.store.session_lock(id)?;
+        let _lock = admin_session_lock(&self.store, id)?;
         let current = session(runtime, id)?;
         let generation = current.generation.clone();
         let grant_id = local::token()?;
@@ -310,7 +334,7 @@ impl PeerHost {
         })
     }
     pub fn revoke_terminal(&self, peer: DeviceId, id: &str) -> Result<()> {
-        let _lock = self.store.session_lock(id)?;
+        let _lock = admin_session_lock(&self.store, id)?;
         self.store.update_record::<PairRecord>(|record| {
             record.validate(self.id)?;
             record
@@ -325,21 +349,31 @@ impl PeerHost {
         peer: DeviceId,
         address: SocketAddr,
     ) -> Result<TerminalClient> {
-        if endpoint.id() != self.id {
-            return error("endpoint identity mismatch");
+        self.terminal_connect_address(endpoint, peer, Address::Ip(address))
+            .await
+    }
+    pub async fn terminal_connect_address(
+        &self,
+        endpoint: &DirectEndpoint,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<TerminalClient> {
+        if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
+            return error("endpoint identity or network policy mismatch");
         }
         tokio::time::timeout(REQUEST, async {
             self.authorize(peer).await?;
             Ok(TerminalClient {
                 host: self.clone(),
-                connection: endpoint.connect_terminal(peer, address).await?,
+                connection: endpoint.connect_terminal_address(peer, address).await?,
                 scope: None,
                 grant: None,
                 writable: false,
                 write_view: false,
             })
         })
-        .await?
+        .await
+        .map_err(|_| std::io::Error::other("network deadline at peer_connect"))?
     }
     pub(super) async fn serve_terminal_connection(
         &self,
@@ -369,6 +403,7 @@ impl PeerHost {
                 },
             );
         for sequence in 0..256 {
+            self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             let _pending = Pending::start(gateway.clone(), connection.stable_id())?;
             let started = Instant::now();
@@ -438,26 +473,134 @@ impl PeerHost {
         deadline: Instant,
         live: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Value> {
+        if !matches!(request.action, Action::WriteReady) {
+            return self
+                .terminal_dispatch_once(peer, connection, request, deadline, live)
+                .await;
+        }
+        loop {
+            let value = self
+                .terminal_dispatch_once(peer, connection, request.clone(), deadline, live.clone())
+                .await?;
+            if value["input_ready"] != false {
+                return Ok(json!({"writable":true}));
+            }
+            // Safe Read only. No Input is submitted or replayed here. Release
+            // the per-session lock and blocking IO permit between bounded polls.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    async fn terminal_lock(
+        &self,
+        peer: DeviceId,
+        scope: &Scope,
+        deadline: Instant,
+        live: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<File> {
+        loop {
+            let permit =
+                tokio::time::timeout_at(deadline.into(), self.io.clone().acquire_owned()).await??;
+            let store = self.store.clone();
+            let scope = scope.clone();
+            let live = live.clone();
+            let node = self.id;
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
+                    return error("session lock wait expired or cancelled");
+                }
+                let record: PairRecord = store.read_record()?.ok_or("not paired")?;
+                record.validate(node)?;
+                // Never create files for arbitrary remote session names.
+                if !record
+                    .terminals
+                    .iter()
+                    .any(|g| g.allows(peer, &scope, false))
+                {
+                    return error("terminal denied");
+                }
+                store.session_lock(&scope.session)
+            })
+            .await?;
+            match result {
+                Ok(file) => return Ok(file),
+                Err(error) if contended(error.as_ref()) => {
+                    // Retry only lock acquisition, never a business operation.
+                    // The blocking IO permit has already been released.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    async fn recheck_preflight(
+        &self,
+        peer: DeviceId,
+        connection: usize,
+        scope: Scope,
+        grant: Option<String>,
+        deadline: Instant,
+        live: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let session_lock = self.terminal_lock(peer, &scope, deadline, &live).await?;
+        let permit = self.io.clone().acquire_owned().await?;
+        let store = self.store.clone();
+        let node = self.id;
+        let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
+        tokio::task::spawn_blocking(move || {
+            let (_session, _permit) = (session_lock, permit);
+            let latest: PairRecord = store.read_record()?.ok_or("not paired")?;
+            latest.validate(node)?;
+            if Instant::now() >= deadline
+                || !live.load(std::sync::atomic::Ordering::Acquire)
+                || store.identity()?.id() != node
+                || !latest.peers.contains(&peer.to_string())
+                || !latest.terminals.iter().any(|g| {
+                    Some(&g.id) == grant.as_ref()
+                        && g.allows(peer, &scope, true)
+                        && g.attachment.as_deref() == Some(&scope.attachment)
+                })
+            {
+                return error("preflight authorization changed or expired");
+            }
+            let active = gateway
+                .active
+                .lock()
+                .map_err(|_| "writer registry poisoned")?;
+            if !active.writers.get(&scope.session).is_some_and(|w| {
+                w.connection == connection
+                    && w.view.attachment == scope.attachment
+                    && Some(&w.view.grant) == grant.as_ref()
+            }) {
+                return error("writer superseded");
+            }
+            Ok(())
+        })
+        .await?
+    }
+    async fn terminal_dispatch_once(
+        &self,
+        peer: DeviceId,
+        connection: usize,
+        request: Request,
+        deadline: Instant,
+        live: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Value> {
         let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
         let store = self.store.clone();
         let node = self.id;
+        let session_lock = self
+            .terminal_lock(peer, &request.scope, deadline, &live)
+            .await?;
+        let recheck = matches!(request.action, Action::WriteReady)
+            .then(|| (request.scope.clone(), request.grant.clone(), live.clone()));
         let permit = self.io.clone().acquire_owned().await?;
-        tokio::task::spawn_blocking(move || {
+        let value = tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _session = session_lock;
             if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
                 return error("request expired before execution");
             }
-            let preliminary: PairRecord = store.read_record()?.ok_or("not paired")?;
-            preliminary.validate(node)?;
-            // Do not create lock files for arbitrary remote session names.
-            if !preliminary
-                .terminals
-                .iter()
-                .any(|g| g.allows(peer, &request.scope, false))
-            {
-                return error("terminal denied");
-            }
-            let _session = store.session_lock(&request.scope.session)?;
             if store.identity()?.id() != node {
                 return error("identity changed");
             }
@@ -634,22 +777,35 @@ impl PeerHost {
                 return error("request expired before local dispatch");
             }
             let output = matches!(op, local::Op::Read { .. });
+            // Capacity may be occupied by a slow durable receipt publication.
+            // Do not hold authorization serialization across this readonly IPC.
+            let _session = if preflight {
+                drop(_session);
+                None
+            } else {
+                Some(_session)
+            };
             let reply = local::call(&endpoint, op)?;
             if !reply.ok {
                 return error("local Runtime rejected request");
             }
             // Re-encode only safe P1 DTOs; never forward a cookie or raw control reply.
             if output {
-                let output: local::Output = serde_json::from_value(reply.value)?;
+                let mut output: local::Output = serde_json::from_value(reply.value)?;
                 if preflight {
                     if output.exited {
                         return error("host exited");
                     }
-                    return Ok(json!({"writable":true}));
+                    // Missing capacity on an old Host keeps the old best-effort
+                    // readiness semantics; its authoritative Input may refuse busy.
+                    return Ok(
+                        json!({"writable":true,"input_ready":output.input_ready.unwrap_or(true)}),
+                    );
                 }
                 if !live.load(std::sync::atomic::Ordering::Acquire) {
                     return error("read cancelled");
                 }
+                output.input_ready = None;
                 gateway
                     .active
                     .lock()
@@ -662,7 +818,12 @@ impl PeerHost {
                 >(reply.value)?)?)
             }
         })
-        .await?
+        .await??;
+        if let Some((scope, grant, live)) = recheck {
+            self.recheck_preflight(peer, connection, scope, grant, deadline, live)
+                .await?;
+        }
+        Ok(value)
     }
 }
 
@@ -675,6 +836,12 @@ pub struct TerminalClient {
     write_view: bool,
 }
 impl TerminalClient {
+    pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.diagnostics()
+    }
+    pub fn transport(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.transport()
+    }
     pub async fn attach(&mut self, scope: Scope, write: bool, resume: bool) -> Result<Reply> {
         scope.validate()?;
         self.scope = None;
@@ -764,6 +931,7 @@ impl TerminalClient {
     }
     async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
         tokio::time::timeout(REQUEST, async {
+            self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             self.host.authorize(peer).await?;
             let (mut send, mut recv) = self.connection.open_bi().await?;
@@ -937,6 +1105,80 @@ mod tests {
             .unwrap()
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn session_lock_contention_waits_only_for_the_lock_and_releases_io_capacity() {
+        let lab = Lab::new().await;
+        let held = lab.owner.store.session_lock("alpha").unwrap();
+        let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut jobs = vec![];
+        for _ in 0..4 {
+            let owner = lab.owner.clone();
+            let peer = lab.caller.id;
+            let live = live.clone();
+            jobs.push(tokio::spawn(async move {
+                let file = owner
+                    .terminal_lock(peer, &scope("alpha"), Instant::now() + REQUEST, &live)
+                    .await?;
+                drop(file);
+                Result::Ok(())
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            jobs.iter().all(|j| !j.is_finished()),
+            "lock contention was reported as business denial"
+        );
+        let all_io = tokio::time::timeout(
+            Duration::from_millis(200),
+            lab.owner.io.clone().acquire_many_owned(4),
+        )
+        .await
+        .expect("lock wait occupied the IO pool")
+        .unwrap();
+        drop(all_io);
+        drop(held);
+        for job in jobs {
+            job.await.unwrap().unwrap();
+        }
+        let held = lab.owner.store.session_lock("alpha").unwrap();
+        let started = Instant::now();
+        assert!(
+            lab.owner
+                .terminal_lock(
+                    lab.caller.id,
+                    &scope("alpha"),
+                    started + Duration::from_millis(100),
+                    &live
+                )
+                .await
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let owner = lab.owner.clone();
+        let peer = lab.caller.id;
+        let waiting_live = live.clone();
+        let cancelled = tokio::spawn(async move {
+            owner
+                .terminal_lock(
+                    peer,
+                    &scope("alpha"),
+                    Instant::now() + REQUEST,
+                    &waiting_live,
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        live.store(false, std::sync::atomic::Ordering::Release);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), cancelled)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+        drop(held);
+        lab.finish().await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn multiplexed_writer_detach_reply_arrives_before_reclamation_and_other_readers_survive()
     {
         let lab = Lab::new().await;
@@ -1047,6 +1289,7 @@ mod tests {
                     gap: false,
                     bytes: b"beta!".to_vec(),
                     exited: false,
+                    input_ready: None,
                 }),
             )
             .unwrap();

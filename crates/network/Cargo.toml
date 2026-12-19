@@ -22,4 +22,19 @@ zeroize = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util"] }
+
+[[example]]
+name = "private-relay"
+path = "examples/private-relay.rs"
+required-features = ["p2p"]
+
+[dev-dependencies.iroh-relay]
+version = "=1.7.0"
+default-features = false
+features = ["server", "tls-ring-ml-kem"]
+
+[dev-dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["std", "ring", "tls12"]
