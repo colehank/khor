@@ -1,0 +1,1 @@
+CLI release: 539152/1048576 bytes, peak RSS 2204/8192 KiB, warm median 0/200 ms

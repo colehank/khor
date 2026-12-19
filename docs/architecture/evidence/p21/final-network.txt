@@ -1,0 +1,42 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running unittests src/lib.rs (/dev/shm/khor-rebuild-p21-1110-20261220/target/debug/deps/khor_host-0ae31bf00563da41)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/peer.rs (/dev/shm/khor-rebuild-p21-1110-20261220/target/debug/deps/peer-de8c315061a2626d)
+
+running 11 tests
+test malformed_missing_or_unsafe_identity_is_never_silently_replaced ... ok
+test identity_survives_restart_and_concurrent_initialization ... ok
+test damaged_pairing_record_fails_closed_on_existing_connection ... ok
+test authenticated_status_rechecks_pairing_on_the_same_connection ... ok
+test same_caller_endpoint_finds_same_identity_at_a_replaced_address ... ok
+test unpaired_wrong_identity_and_other_local_identity_get_no_business_reply ... ok
+test bounded_invalid_requests_do_not_block_another_authenticated_connection ... ok
+test last_allowed_reply_is_delivered_before_connection_close ... ok
+test a_silent_dial_does_not_block_another_device_and_close_stops_new_dials ... ok
+test first_new_hint_succeeds_when_another_identity_occupies_the_old_address ... ok
+test changed_hint_preserves_other_peer_and_reuses_the_isolated_generation ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.78s
+
+     Running unittests src/lib.rs (/dev/shm/khor-rebuild-p21-1110-20261220/target/debug/deps/khor_network-2d88b8372800bc5a)
+
+running 1 test
+test p2p::tests::isolation_capacity_evicts_only_idle_real_tls_channels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+   Doc-tests khor_host
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests khor_network
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
