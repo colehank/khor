@@ -95,8 +95,8 @@ def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_docu
             capabilities = {
                 'platformName':'iOS', 'appium:automationName':'XCUITest', 'appium:udid':simulator,
                 'appium:bundleId':identifier, 'appium:noReset':True,
-                # Consent is addressed by its English label, including on
-                # self-hosted Macs whose simulator inherits another language.
+                # Keep the app locale deterministic. SpringBoard consent can
+                # still retain the host language on an already booted device.
                 'appium:language':'en', 'appium:locale':'en_US',
                 'appium:connectHardwareKeyboard':False, 'appium:forceSimulatorSoftwareKeyboardPresence':True,
                 'appium:newCommandTimeout':180, 'appium:webviewConnectTimeout':60000}
@@ -237,7 +237,8 @@ def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_docu
 
 def wait_for_terminal_paste(command, read_input, expected):
     # A cold SpringBoard accessibility snapshot can take over a minute.
-    # Retry only the named consent button while observing the original tap.
+    # Retry only a recognized paste-consent button while observing the original
+    # tap. Never accept an unrelated alert or choose a button by its position.
     deadline = time.monotonic() + 180
     consent = 'not observed'
     accepted = False
@@ -257,8 +258,13 @@ def wait_for_terminal_paste(command, read_input, expected):
             raise ValueError(f'A single tap delivered no iOS clipboard input (Allow Paste: {consent})')
         if not accepted:
             try:
+                buttons = command('/execute/sync', {'script': 'mobile: alert',
+                                                    'args': [{'action': 'getButtons'}]})
+                labels = [label for label in buttons if label in ('Allow Paste', '允许粘贴')] if isinstance(buttons, list) else []
+                if len(labels) != 1:
+                    raise ValueError('No unambiguous recognized paste-consent button')
                 command('/execute/sync', {'script': 'mobile: alert',
-                                          'args': [{'action': 'accept', 'buttonLabel': 'Allow Paste'}]})
+                                          'args': [{'action': 'accept', 'buttonLabel': labels[0]}]})
             except ValueError:
                 consent = 'rejected'
             else:

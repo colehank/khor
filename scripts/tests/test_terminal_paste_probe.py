@@ -21,6 +21,8 @@ class TerminalPasteProbeTests(unittest.TestCase):
             if len(commands) == 1:
                 clock += 75
                 raise ValueError('Timed out while fetching snapshot from testmanagerd')
+            if data['args'][0]['action'] == 'getButtons':
+                return ["Don’t Allow Paste", 'Allow Paste']
             chunks.append(self.payload)
 
         with patch.object(mobile, 'time') as timer:
@@ -28,7 +30,8 @@ class TerminalPasteProbeTests(unittest.TestCase):
             mobile.wait_for_terminal_paste(command, lambda: chunks, self.payload)
         accept = ('/execute/sync', {'script': 'mobile: alert',
                                     'args': [{'action': 'accept', 'buttonLabel': 'Allow Paste'}]})
-        self.assertEqual(commands, [accept, accept])
+        buttons = ('/execute/sync', {'script': 'mobile: alert', 'args': [{'action': 'getButtons'}]})
+        self.assertEqual(commands, [buttons, buttons, accept])
 
     def test_previously_allowed_paste_needs_no_alert(self):
         command = Mock()
@@ -48,6 +51,8 @@ class TerminalPasteProbeTests(unittest.TestCase):
         def command(path, data):
             nonlocal accepted
             self.assertEqual(path, '/execute/sync')
+            if data == {'script': 'mobile: alert', 'args': [{'action': 'getButtons'}]}:
+                return ["Don’t Allow Paste", 'Allow Paste']
             self.assertEqual(data, {'script': 'mobile: alert',
                                     'args': [{'action': 'accept', 'buttonLabel': 'Allow Paste'}]})
             accepted = True
@@ -56,6 +61,41 @@ class TerminalPasteProbeTests(unittest.TestCase):
             timer.monotonic.return_value = 0
             mobile.wait_for_terminal_paste(command, read_input, self.payload)
         self.assertEqual(reads, [False, True])
+
+    def test_chinese_system_consent_accepts_only_the_named_paste_button(self):
+        accepted = False
+        clock = 0
+        commands = []
+
+        def command(path, data):
+            nonlocal accepted, clock
+            clock += 10
+            commands.append((path, data))
+            self.assertEqual(path, '/execute/sync')
+            action = data['args'][0]
+            if action == {'action': 'getButtons'}:
+                return ['不允许粘贴', '允许粘贴']
+            if action != {'action': 'accept', 'buttonLabel': '允许粘贴'}:
+                raise ValueError('Requested button is absent from the Chinese system alert')
+            accepted = True
+
+        with patch.object(mobile, 'time') as timer:
+            timer.monotonic.side_effect = lambda: clock
+            mobile.wait_for_terminal_paste(command, lambda: [self.payload] if accepted else [], self.payload)
+        self.assertEqual([data['args'][0]['action'] for _, data in commands], ['getButtons', 'accept'])
+
+    def test_unknown_or_ambiguous_alert_buttons_never_get_accepted(self):
+        for buttons in (['Cancel', 'OK'], ['Allow Paste', '允许粘贴'], None):
+            with self.subTest(buttons=buttons), patch.object(mobile, 'time') as timer:
+                clock = 0
+                def command(path, data):
+                    nonlocal clock
+                    clock += 60
+                    self.assertEqual(data['args'][0], {'action': 'getButtons'})
+                    return buttons
+                timer.monotonic.side_effect = lambda: clock
+                with self.assertRaisesRegex(ValueError, 'single tap delivered no iOS clipboard input'):
+                    mobile.wait_for_terminal_paste(command, lambda: [], self.payload)
 
     def test_observation_loss_still_expires_at_the_paste_deadline(self):
         clock = 0
