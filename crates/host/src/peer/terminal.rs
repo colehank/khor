@@ -47,12 +47,116 @@ impl Grant {
 pub(super) struct Gateway {
     runtime: PathBuf,
     _owner: File,
-    active: Mutex<BTreeMap<String, Writer>>,
+    active: Mutex<Registry>,
+}
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct View {
+    subject: DeviceId,
+    session: String,
+    generation: String,
+    attachment: String,
+    grant: String,
+    write: bool,
+}
+impl View {
+    fn new(scope: &Scope, grant: &str, subject: DeviceId, write: bool) -> Self {
+        Self {
+            subject,
+            session: scope.session.clone(),
+            generation: scope.generation.clone(),
+            attachment: scope.attachment.clone(),
+            grant: grant.into(),
+            write,
+        }
+    }
+    fn same_scope(&self, other: &Self) -> bool {
+        self.subject == other.subject
+            && self.session == other.session
+            && self.generation == other.generation
+            && self.attachment == other.attachment
+            && self.grant == other.grant
+    }
 }
 struct Writer {
     connection: usize,
-    attachment: String,
-    grant: String,
+    view: View,
+}
+struct TrackedConnection {
+    connection: khor_network::p2p::Connection,
+    views: BTreeSet<View>,
+    pending: bool,
+    retiring: bool,
+}
+#[derive(Default)]
+struct Registry {
+    writers: BTreeMap<String, Writer>,
+    connections: BTreeMap<usize, TrackedConnection>,
+}
+impl Registry {
+    fn add_view(&mut self, connection: usize, view: View, implicit_read: bool) -> Result<()> {
+        let tracked = self
+            .connections
+            .get_mut(&connection)
+            .ok_or("terminal connection closed")?;
+        if implicit_read && tracked.views.iter().any(|v| v.same_scope(&view)) {
+            return Ok(());
+        }
+        if tracked.views.len() == 256 && !tracked.views.contains(&view) {
+            return error("terminal view capacity reached");
+        }
+        tracked.views.insert(view);
+        Ok(())
+    }
+    fn retire(&mut self, previous: Writer) -> Option<khor_network::p2p::Connection> {
+        let tracked = self.connections.get_mut(&previous.connection)?;
+        tracked.views.remove(&previous.view);
+        tracked.retiring = true;
+        (tracked.views.is_empty() && !tracked.pending).then(|| tracked.connection.clone())
+    }
+}
+fn close_superseded(connection: Option<khor_network::p2p::Connection>) {
+    if let Some(connection) = connection {
+        connection.close(
+            1u32.into(),
+            b"terminal writer resumed on another connection",
+        );
+    }
+}
+struct Pending {
+    gateway: Arc<Gateway>,
+    connection: usize,
+}
+impl Pending {
+    fn start(gateway: Arc<Gateway>, connection: usize) -> Result<Self> {
+        {
+            let mut registry = gateway
+                .active
+                .lock()
+                .map_err(|_| "writer registry poisoned")?;
+            let tracked = registry
+                .connections
+                .get_mut(&connection)
+                .ok_or("terminal connection closed")?;
+            if tracked.retiring && tracked.views.is_empty() {
+                return error("terminal connection superseded");
+            }
+            tracked.pending = true;
+        }
+        Ok(Self {
+            gateway,
+            connection,
+        })
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let close = self.gateway.active.lock().ok().and_then(|mut registry| {
+            let tracked = registry.connections.get_mut(&self.connection)?;
+            tracked.pending = false;
+            (tracked.retiring && tracked.views.is_empty()).then(|| tracked.connection.clone())
+        });
+        close_superseded(close);
+    }
 }
 struct Cleanup {
     gateway: Arc<Gateway>,
@@ -62,8 +166,11 @@ struct Cleanup {
 impl Drop for Cleanup {
     fn drop(&mut self) {
         self.live.store(false, std::sync::atomic::Ordering::Release);
-        if let Ok(mut active) = self.gateway.active.lock() {
-            active.retain(|_, writer| writer.connection != self.connection);
+        if let Ok(mut registry) = self.gateway.active.lock() {
+            registry.connections.remove(&self.connection);
+            registry
+                .writers
+                .retain(|_, writer| writer.connection != self.connection);
         }
     }
 }
@@ -242,13 +349,28 @@ impl PeerHost {
         let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
         let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let _cleanup = Cleanup {
-            gateway,
+            gateway: gateway.clone(),
             connection: connection.stable_id(),
             live: live.clone(),
         };
         self.authorize(peer).await?;
+        gateway
+            .active
+            .lock()
+            .map_err(|_| "writer registry poisoned")?
+            .connections
+            .insert(
+                connection.stable_id(),
+                TrackedConnection {
+                    connection: connection.clone(),
+                    views: BTreeSet::new(),
+                    pending: false,
+                    retiring: false,
+                },
+            );
         for sequence in 0..256 {
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
+            let _pending = Pending::start(gateway.clone(), connection.stable_id())?;
             let started = Instant::now();
             let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let _cancel = Cancellation(live.clone());
@@ -259,6 +381,7 @@ impl PeerHost {
                     return error("unsupported terminal version");
                 }
                 request.scope.validate()?;
+                let detach = matches!(request.action, Action::Detach);
                 let deadline = started + Duration::from_millis(request.within_ms.min(5000));
                 let value = tokio::time::timeout_at(
                     deadline.into(),
@@ -295,10 +418,10 @@ impl PeerHost {
                 }
                 send.write_all(&bytes).await?;
                 send.finish()?;
-                // Only the final response precedes connection close. Earlier
-                // streams retain QUIC flow control without serializing the next
-                // request behind the peer's delayed transport ACK.
-                if sequence == 255 && send.stopped().await?.is_some() {
+                // Detach can remove the final surviving view of a multiplexed
+                // connection. Keep Pending until that reply is acknowledged,
+                // before it can close the otherwise superseded connection.
+                if (sequence == 255 || detach) && send.stopped().await?.is_some() {
                     return error("reply stopped");
                 }
                 Result::Ok(())
@@ -371,8 +494,9 @@ impl PeerHost {
                             .lock()
                             .map_err(|_| "writer registry poisoned")?;
                         if active
+                            .writers
                             .get(&request.scope.session)
-                            .is_some_and(|w| w.grant == grant.id && w.connection != connection)
+                            .is_some_and(|w| w.view.grant == grant.id && w.connection != connection)
                             && !resume
                         {
                             return error("writer connected; resume must be explicit");
@@ -401,14 +525,30 @@ impl PeerHost {
                     if !live.load(std::sync::atomic::Ordering::Acquire) {
                         return error("attachment cancelled");
                     }
-                    active.insert(
+                    let view = View::new(&request.scope, &grant.id, peer, true);
+                    active.add_view(connection, view.clone(), false)?;
+                    let previous = active.writers.insert(
                         request.scope.session.clone(),
                         Writer {
                             connection,
-                            attachment: request.scope.attachment.clone(),
-                            grant: grant.id.clone(),
+                            view: view.clone(),
                         },
                     );
+                    let close = previous
+                        .filter(|old| resume && old.connection != connection && old.view == view)
+                        .and_then(|old| active.retire(old));
+                    drop(active);
+                    close_superseded(close);
+                } else {
+                    gateway
+                        .active
+                        .lock()
+                        .map_err(|_| "writer registry poisoned")?
+                        .add_view(
+                            connection,
+                            View::new(&request.scope, &grant.id, peer, false),
+                            false,
+                        )?;
                 }
                 return Ok(json!({"session":current.public(),"grant":grant.id,"writable":write}));
             }
@@ -428,10 +568,10 @@ impl PeerHost {
                     .active
                     .lock()
                     .map_err(|_| "writer registry poisoned")?;
-                if !active.get(&request.scope.session).is_some_and(|w| {
+                if !active.writers.get(&request.scope.session).is_some_and(|w| {
                     w.connection == connection
-                        && w.attachment == request.scope.attachment
-                        && w.grant == grant.id
+                        && w.view.attachment == request.scope.attachment
+                        && w.view.grant == grant.id
                 }) {
                     return error("writer superseded");
                 }
@@ -446,11 +586,16 @@ impl PeerHost {
                     g.attachment = None;
                     Ok(())
                 })?;
-                gateway
+                let mut registry = gateway
                     .active
                     .lock()
-                    .map_err(|_| "writer registry poisoned")?
-                    .remove(&request.scope.session);
+                    .map_err(|_| "writer registry poisoned")?;
+                registry.writers.remove(&request.scope.session);
+                if let Some(tracked) = registry.connections.get_mut(&connection) {
+                    tracked
+                        .views
+                        .remove(&View::new(&request.scope, &grant.id, peer, true));
+                }
                 return Ok(json!({"detached":true}));
             }
             let scope = &request.scope;
@@ -502,6 +647,14 @@ impl PeerHost {
                     }
                     return Ok(json!({"writable":true}));
                 }
+                if !live.load(std::sync::atomic::Ordering::Acquire) {
+                    return error("read cancelled");
+                }
+                gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?
+                    .add_view(connection, View::new(scope, &grant.id, peer, false), true)?;
                 Ok(serde_json::to_value(output)?)
             } else {
                 Ok(serde_json::to_value(serde_json::from_value::<
@@ -641,5 +794,423 @@ impl TerminalClient {
     pub fn close(&self) {
         self.connection
             .close(0u32.into(), b"view disconnected; PTY retained");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::oneshot;
+
+    struct Lab {
+        _directory: tempfile::TempDir,
+        runtime: PathBuf,
+        owner: PeerHost,
+        caller: PeerHost,
+        server: Arc<DirectEndpoint>,
+        endpoint: DirectEndpoint,
+        stop: oneshot::Sender<()>,
+        task: tokio::task::JoinHandle<Result<()>>,
+    }
+    fn scope(id: &str) -> Scope {
+        Scope {
+            session: id.into(),
+            generation: format!("generation-{id}"),
+            attachment: format!("view-{id}"),
+        }
+    }
+    impl Lab {
+        async fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let runtime = directory.path().join("runtime");
+            local::private_dir(&runtime).unwrap();
+            local::private_dir(&runtime.join("sessions")).unwrap();
+            let owner = PeerHost::initialize(&directory.path().join("owner")).unwrap();
+            let caller = PeerHost::initialize(&directory.path().join("caller")).unwrap();
+            owner.set_pair(caller.id, true).unwrap();
+            caller.set_pair(owner.id, true).unwrap();
+            for id in ["alpha", "beta", "gamma"] {
+                let path = runtime.join("sessions").join(id);
+                local::private_dir(&path).unwrap();
+                local::save(
+                    &path.join("session.json"),
+                    &local::Session {
+                        id: id.into(),
+                        generation: scope(id).generation,
+                        host_pid: 1,
+                        shell_pid: 2,
+                        endpoint: local::Endpoint {
+                            version: 1,
+                            port: 0,
+                            cookie: "unused-fixture".into(),
+                            generation: scope(id).generation,
+                            pid: 1,
+                        },
+                    },
+                )
+                .unwrap();
+                owner.grant_terminal(&runtime, caller.id, id, true).unwrap();
+            }
+            let owner = owner.with_terminal(&runtime).unwrap();
+            let server = Arc::new(owner.bind("127.0.0.1:0".parse().unwrap()).await.unwrap());
+            let serving = server.clone();
+            let serving_host = owner.clone();
+            let (stop, receive) = oneshot::channel();
+            let task = tokio::spawn(async move {
+                serving_host
+                    .serve(&serving, async {
+                        let _ = receive.await;
+                    })
+                    .await
+            });
+            let endpoint = caller.bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+            Self {
+                _directory: directory,
+                runtime,
+                owner,
+                caller,
+                server,
+                endpoint,
+                stop,
+                task,
+            }
+        }
+        async fn client(&self) -> TerminalClient {
+            self.caller
+                .terminal_connect(&self.endpoint, self.owner.id, self.server.addresses()[0])
+                .await
+                .unwrap()
+        }
+        fn writer(&self, id: &str) -> usize {
+            self.owner
+                .terminal
+                .as_ref()
+                .unwrap()
+                .active
+                .lock()
+                .unwrap()
+                .writers[id]
+                .connection
+        }
+        async fn connections(&self, expected: usize) {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if self
+                        .owner
+                        .terminal
+                        .as_ref()
+                        .unwrap()
+                        .active
+                        .lock()
+                        .unwrap()
+                        .connections
+                        .len()
+                        == expected
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("terminal tasks or connection slots were retained");
+        }
+        async fn finish(self) {
+            self.endpoint.close().await;
+            self.stop.send(()).unwrap();
+            self.task.await.unwrap().unwrap();
+        }
+    }
+    async fn raw(client: &TerminalClient, scope: Scope, grant: String, action: Action) -> Reply {
+        client
+            .exchange(
+                Request {
+                    version: VERSION,
+                    scope,
+                    grant: Some(grant),
+                    action,
+                    within_ms: 5000,
+                },
+                Instant::now() + REQUEST,
+            )
+            .await
+            .unwrap()
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn multiplexed_writer_detach_reply_arrives_before_reclamation_and_other_readers_survive()
+    {
+        let lab = Lab::new().await;
+        let mut reader = lab.client().await;
+        let mut read_scope = scope("alpha");
+        read_scope.attachment = "independent-reader".into();
+        assert!(
+            reader
+                .attach(read_scope.clone(), false, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        let mut gamma = lab.client().await;
+        assert!(gamma.attach(scope("gamma"), true, false).await.unwrap().ok);
+        let gamma_id = lab.writer("gamma");
+        for _ in 0..8 {
+            let mut old = lab.client().await;
+            let attached = old.attach(scope("alpha"), true, true).await.unwrap();
+            assert!(attached.ok);
+            let old_grant = attached.value["grant"].as_str().unwrap().to_string();
+            let old_id = lab.writer("alpha");
+            assert!(old.attach(scope("beta"), true, false).await.unwrap().ok);
+            let mut replacement = lab.client().await;
+            assert!(
+                replacement
+                    .attach(scope("alpha"), true, true)
+                    .await
+                    .unwrap()
+                    .ok
+            );
+            let current = lab.writer("alpha");
+            assert_ne!(old_id, current);
+            assert!(
+                old.connection.close_reason().is_none(),
+                "another writable session was closed"
+            );
+            assert!(
+                !raw(&old, scope("alpha"), old_grant, Action::Detach)
+                    .await
+                    .ok,
+                "late old detach took the new writer"
+            );
+            assert!(
+                old.act(Action::Detach).await.unwrap().ok,
+                "normal beta detach reply was lost"
+            );
+            tokio::time::timeout(Duration::from_secs(2), old.connection.closed())
+                .await
+                .expect("empty superseded connection stayed open");
+            assert_eq!(
+                lab.writer("alpha"),
+                current,
+                "old cleanup erased the replacement"
+            );
+            assert!(
+                replacement
+                    .attach(scope("alpha"), true, false)
+                    .await
+                    .unwrap()
+                    .ok
+            );
+            assert!(
+                reader
+                    .attach(read_scope.clone(), false, false)
+                    .await
+                    .unwrap()
+                    .ok
+            );
+            assert!(gamma.attach(scope("gamma"), true, false).await.unwrap().ok);
+            assert_eq!(lab.writer("gamma"), gamma_id);
+            replacement.close();
+            lab.connections(2).await;
+        }
+        reader.close();
+        gamma.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_in_flight_other_session_read_survives_writer_resume_on_the_same_connection() {
+        let lab = Lab::new().await;
+        // This typed private Node fixture blocks a valid beta Read. The separate
+        // process regression exercises real PTYs; here the barrier fixes the race.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node = local::Endpoint {
+            version: 1,
+            port: listener.local_addr().unwrap().port(),
+            cookie: local::token().unwrap(),
+            generation: "fixture-node".into(),
+            pid: 1,
+        };
+        local::save(&lab.runtime.join("node.json"), &node).unwrap();
+        let (started, ready) = oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let node_thread = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request: local::Request = local::receive(&mut socket).unwrap();
+            local::authorize(&request, &node).unwrap();
+            assert!(matches!(request.op,local::Op::Read{session,..} if session=="beta"));
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            local::send(
+                &mut socket,
+                &local::Reply::yes(local::Output {
+                    start: 0,
+                    next: 5,
+                    gap: false,
+                    bytes: b"beta!".to_vec(),
+                    exited: false,
+                }),
+            )
+            .unwrap();
+        });
+        let mut old = lab.client().await;
+        assert!(old.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let record: PairRecord = lab.owner.store.read_record().unwrap().unwrap();
+        let grant = record
+            .terminals
+            .iter()
+            .find(|g| g.session == "beta")
+            .unwrap()
+            .id
+            .clone();
+        let pending = tokio::spawn(async move {
+            let reply = raw(&old, scope("beta"), grant, Action::Read { cursor: 0 }).await;
+            (old, reply)
+        });
+        ready.await.unwrap();
+        let mut replacement = lab.client().await;
+        assert!(
+            replacement
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok
+        );
+        release.send(()).unwrap();
+        let (mut old, reply) = pending.await.unwrap();
+        node_thread.join().unwrap();
+        assert!(reply.ok);
+        assert_eq!(reply.value["bytes"], json!(b"beta!"));
+        assert!(old.connection.close_reason().is_none());
+        assert!(
+            old.attach(scope("beta"), false, false).await.unwrap().ok,
+            "in-flight reader was not retained"
+        );
+        old.close();
+        lab.connections(1).await;
+        assert!(
+            replacement
+                .attach(scope("alpha"), true, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        replacement.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_resume_and_failed_authorization_only_retire_exact_committed_writers() {
+        let lab = Lab::new().await;
+        let mut original = lab.client().await;
+        assert!(
+            original
+                .attach(scope("alpha"), true, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        let before = lab.writer("alpha");
+        assert!(
+            original
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok,
+            "same connection closed itself"
+        );
+        assert_eq!(before, lab.writer("alpha"));
+        let mut denied = lab.client().await;
+        let mut wrong = scope("alpha");
+        wrong.attachment = "other-attachment".into();
+        assert!(!denied.attach(wrong, true, true).await.unwrap().ok);
+        let mut wrong = scope("alpha");
+        wrong.generation = "wrong-generation".into();
+        assert!(!denied.attach(wrong, true, true).await.unwrap().ok);
+        assert_eq!(before, lab.writer("alpha"));
+        assert!(original.connection.close_reason().is_none());
+        denied.close();
+        let other = PeerHost::initialize(&lab._directory.path().join("readonly-peer")).unwrap();
+        other.set_pair(lab.owner.id, true).unwrap();
+        lab.owner.set_pair(other.id, true).unwrap();
+        lab.owner
+            .grant_terminal(&lab.runtime, other.id, "alpha", false)
+            .unwrap();
+        let other_endpoint = other.bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let mut unauthorized = other
+            .terminal_connect(&other_endpoint, lab.owner.id, lab.server.addresses()[0])
+            .await
+            .unwrap();
+        assert!(
+            !unauthorized
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert_eq!(before, lab.writer("alpha"));
+        unauthorized.close();
+        other_endpoint.close().await;
+        original.close();
+        lab.connections(0).await;
+        for _ in 0..8 {
+            let mut original = lab.client().await;
+            assert!(
+                original
+                    .attach(scope("alpha"), true, false)
+                    .await
+                    .unwrap()
+                    .ok
+            );
+            let mut jobs = vec![];
+            for _ in 0..4 {
+                let mut client = lab.client().await;
+                jobs.push(tokio::spawn(async move {
+                    let result = client.attach(scope("alpha"), true, true).await;
+                    (client, result)
+                }));
+            }
+            let mut candidates = vec![];
+            for job in jobs {
+                let (client, result) = job.await.unwrap();
+                if result.is_ok_and(|reply| reply.ok) {
+                    candidates.push(client);
+                } else {
+                    client.close();
+                }
+            }
+            assert!(!candidates.is_empty(), "no resume committed");
+            // Transport close notifications can lag the commits. Wait for real
+            // server cleanup, then probe without resume instead of guessing a
+            // winner from completion order or a momentary close_reason.
+            lab.connections(1).await;
+            let mut winner = None;
+            for mut client in candidates {
+                if client
+                    .attach(scope("alpha"), true, false)
+                    .await
+                    .is_ok_and(|r| r.ok)
+                {
+                    assert!(winner.is_none(), "two connections retained write ownership");
+                    winner = Some(client);
+                } else {
+                    client.close();
+                }
+            }
+            let winner = winner.expect("final committed writer disappeared");
+            tokio::time::timeout(Duration::from_secs(2), original.connection.closed())
+                .await
+                .unwrap();
+            winner.close();
+            lab.connections(0).await;
+        }
+        let mut winner = lab.client().await;
+        assert!(winner.attach(scope("alpha"), true, false).await.unwrap().ok);
+        lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        assert!(
+            !winner.attach(scope("alpha"), true, true).await.unwrap().ok,
+            "revocation was restored by resume"
+        );
+        winner.close();
+        lab.connections(0).await;
+        lab.finish().await;
     }
 }

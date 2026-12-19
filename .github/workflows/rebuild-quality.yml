@@ -45,6 +45,11 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
           python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
+      - name: Test terminal resume resource reclamation
+        run: |
+          python3 tests/terminal/resume.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/kill" kill
+          python3 tests/terminal/resume.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/eof" eof
+          python3 tests/terminal/resume.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/kill-readers" kill-readers
       - name: Test scoped expiring guest access
         run: |
           mkdir -m 700 "$RUNNER_TEMP/sharing-lab"
