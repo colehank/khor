@@ -18,6 +18,12 @@ mod platform {
         bytes: VecDeque<u8>,
         end: u64,
     }
+    struct WriteJob {
+        bytes: Vec<u8>,
+        path: PathBuf,
+        receipt: InputReceipt,
+        reply: std::sync::mpsc::Sender<Result<InputReceipt>>,
+    }
     pub fn main() -> Result<()> {
         let dir = PathBuf::from(
             std::env::args()
@@ -66,6 +72,22 @@ mod platform {
         };
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
+        let busy = Arc::new(AtomicBool::new(false));
+        let writing = busy.clone();
+        let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<WriteJob>(1);
+        std::thread::spawn(move || {
+            while let Ok(mut job) = write_rx.recv() {
+                let result = (|| -> Result<InputReceipt> {
+                    writer.write_all(&job.bytes)?;
+                    writer.flush()?;
+                    job.receipt.state = "delivered".into();
+                    save(&job.path, &job.receipt)?;
+                    Ok(job.receipt)
+                })();
+                writing.store(false, Ordering::Release);
+                let _ = job.reply.send(result);
+            }
+        });
         let buffer = Arc::new(Mutex::new(Buffer {
             bytes: VecDeque::new(),
             end: 0,
@@ -148,6 +170,9 @@ mod platform {
                                     }
                                     return Ok(Reply::yes(old));
                                 }
+                                if busy.load(Ordering::Acquire) {
+                                    return fail("input busy; request not accepted");
+                                }
                                 let sequence = request.parse::<u64>()?;
                                 if sequence <= highwater {
                                     return fail("receipt expired or unknown; input not replayed");
@@ -156,7 +181,7 @@ mod platform {
                                 // below it can never cause replay, even after a partial persistence failure.
                                 save(&dir.join("input-highwater.json"), &sequence)?;
                                 highwater = sequence;
-                                let mut receipt = InputReceipt {
+                                let receipt = InputReceipt {
                                     generation: session.generation.clone(),
                                     digest: digest(&bytes),
                                     state: "unknown".into(),
@@ -169,11 +194,26 @@ mod platform {
                                 }
                                 save(&path, &receipt)?;
                                 receipt_order.push_back(request.clone());
-                                writer.write_all(&bytes)?;
-                                writer.flush()?;
-                                receipt.state = "delivered".into();
-                                save(&path, &receipt)?;
-                                Ok(Reply::yes(receipt))
+                                let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+                                busy.store(true, Ordering::Release);
+                                if write_tx
+                                    .try_send(WriteJob {
+                                        bytes,
+                                        path,
+                                        receipt: receipt.clone(),
+                                        reply: reply_tx,
+                                    })
+                                    .is_err()
+                                {
+                                    busy.store(false, Ordering::Release);
+                                    return fail(
+                                        "input writer unavailable; reserved outcome unknown",
+                                    );
+                                }
+                                match reply_rx.recv_timeout(std::time::Duration::from_millis(10)) {
+                                    Ok(result) => Ok(Reply::yes(result?)),
+                                    Err(_) => Ok(Reply::yes(receipt)),
+                                }
                             }
                             Op::End { .. } => {
                                 killer.kill()?;
@@ -190,7 +230,7 @@ mod platform {
         }
         // Reap before releasing the image. The bounded capture outlives clients and Node.
         waiter.join().map_err(|_| "child waiter panicked")??;
-        drop(writer);
+        drop(write_tx);
         drop(pair.master);
         // A descendant may keep the PTY open; do not wait forever on the reader.
         let _ = drained_rx.recv_timeout(std::time::Duration::from_millis(250));

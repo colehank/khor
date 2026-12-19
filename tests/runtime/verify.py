@@ -82,7 +82,14 @@ class Lab:
         op = {'Input':self.target(session, request=str(sequence), bytes=list(text.encode()))}
         if discard:
             return wire(self.endpoint(), op, discard=True)
-        return self.call(op)
+        result=self.call(op)
+        if result['state']=='unknown':
+            result=wait_for(lambda: self.receipt_delivered(session,sequence))
+        return result
+
+    def receipt_delivered(self,session,sequence):
+        result=self.call({'Receipt':self.target(session,request=str(sequence))})
+        return result if result['state']=='delivered' else None
 
     def until_text(self, session, expected, cursor=0):
         def probe():
@@ -108,6 +115,12 @@ class Lab:
 
 
 def verify(lab, alternate):
+    # A truly absent directory is created safely by concurrent first clients.
+    cold=lab.root/'cold'
+    cold_processes=[lab.start(cold) for _ in range(4)]
+    lab.ready(cold)
+    wait_for(lambda:sum(p.poll() is None for p in cold_processes)==1)
+    assert all(p.poll() is None or p.returncode==0 for p in cold_processes)
     # Cold contention, stale lock contents, shared node and independent directory.
     (lab.root/'node.lock').write_text('stale pid 999999999')
     (lab.root/'node.lock').chmod(0o600)
@@ -205,6 +218,21 @@ def verify(lab, alternate):
     os.kill(incompatible['host_pid'], 0)
     os.kill(incompatible['shell_pid'], 0)
     record.write_text(saved)
+    # Real kernel PTY backpressure: raw mode, echo off, child deliberately never reads.
+    blocked=lab.create('backpressure',args=['-c','stty raw -echo; echo ok > ready; sleep 7'])
+    wait_for(lambda:(lab.root/'ready').exists())
+    started=time.monotonic()
+    response=wire(lab.endpoint(),{'Input':lab.target(blocked,request='1',bytes=[65]*16384)})
+    assert response['ok'] and response['value']['state'] in ('unknown','delivered')
+    assert time.monotonic()-started<1
+    time.sleep(.25)
+    assert lab.read(blocked)['exited'] is False
+    receipt=lab.call({'Receipt':lab.target(blocked,request='1')})
+    if receipt['state']=='unknown':
+        assert lab.call({'Input':lab.target(blocked,request='1',bytes=[65]*16384)})['state']=='unknown'
+        assert not wire(lab.endpoint(),{'Input':lab.target(blocked,request='2',bytes=[66])})['ok']
+    lab.call({'End':lab.target(blocked)})
+    wait_for(lambda:not Path('/proc',str(blocked['host_pid'])).exists(),timeout=4)
     capacity = lab.create('receipt-capacity')
     for sequence in range(1, 1030):
         lab.input(capacity, sequence, '')
@@ -215,7 +243,7 @@ def verify(lab, alternate):
     assert not wire(lab.endpoint(), {'Input':lab.target(capacity, request='1', bytes=[])})['ok']
     assert lab.input(capacity, 1030, "printf 'CAPACITY-OK\\n'\n")['state'] == 'delivered'
     lab.until_text(capacity,'CAPACITY-OK\r\n')
-    print(json.dumps({'receipt_window':True,'real_pty':True,'single_owner':True,'credential_rejection':True,'persistent_pid':True,'input_once':True,'bounded_replay':True,'final_tail':True,'cross_build':bool(alternate)}))
+    print(json.dumps({'backpressure_control':True,'receipt_window':True,'real_pty':True,'single_owner':True,'credential_rejection':True,'persistent_pid':True,'input_once':True,'bounded_replay':True,'final_tail':True,'cross_build':bool(alternate)}))
 
 
 def main():

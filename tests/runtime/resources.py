@@ -103,7 +103,7 @@ def main():
             start_metrics={role:[metrics(p) for p in pids] for role,pids in roles.items()}
             time.sleep(2)
             end_metrics={role:[metrics(p) for p in pids] for role,pids in roles.items()}
-            samples.append({'active':count,'create':quantiles(creation),'interaction':quantiles(interaction),'before':start_metrics,'after':end_metrics,'sample_seconds':2,'actual_host_children':len(children_before),'concurrent_views':2*count,'image_refs':sum(Path('/proc',str(p),'exe').resolve()==image for p in roles['host'])})
+            samples.append({'active':count,'create':quantiles(creation),'interaction':quantiles(interaction),'before':start_metrics,'after':end_metrics,'sample_seconds':2,'actual_host_children':len(children_before),'view_requests_total':2*count,'max_parallel_readers':4,'image_refs':sum(Path('/proc',str(p),'exe').resolve()==image for p in roles['host'])})
         for session in lab.sessions:
             lab.call({'End':lab.target(session)})
         wait_for(lambda: all(not Path('/proc',str(s['host_pid'])).exists() for s in lab.sessions))

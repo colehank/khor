@@ -2,7 +2,7 @@
 
 Khor 以用户任务为中心，在授权范围内协调设备、资源、智能体和插件。访问、执行与网络出口可以分别选择。
 
-重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。真实 P2P、图形客户端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
+重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；真实 P2P、图形客户端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
 
 ## 运行首个 Task
 
@@ -28,6 +28,21 @@ cargo deny --locked --workspace --all-features check
 ```
 
 `cargo arch` 检查声明的本地依赖和完整解析图中的传递依赖，工作区测试也会执行它。最后一项需安装 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.20.2)，首次运行需获取公告库。
+
+## 本机 Runtime 验证
+
+在构建机使用独立私有目录。下面的验证脚本只操作自己创建的节点、宿主与 Shell，保留测试记录供复核。
+
+```sh
+cargo build --workspace --locked
+mkdir -m 700 "$PWD/runtime-lab"
+python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$PWD/runtime-lab/check"
+# Linux release 资源测量；10000 条合成历史记录不创建工作进程
+cargo build --workspace --release --locked
+python3 tests/runtime/resources.py target/release/khor-node target/release/khor-session-host "$PWD/runtime-lab/resources"
+```
+
+`khor-node serve DATA HOST_BINARY` 提供显式数据目录入口，`khor-node request DATA OP_JSON` 用于无敏感数据的开发调试。OP_JSON 是命令行参数，可能被进程列表看到，不能用它投递密码、密钥或私人终端输入。正式客户端应直接使用协议库连接私有端点，并按回执状态处理输入。协议、支持范围和实测见 [本机 Runtime](docs/architecture/runtime-validation.md)。
 
 ## 从这里开始
 

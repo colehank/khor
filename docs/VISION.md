@@ -8,7 +8,7 @@ Khor 是一个以任务为中心、以设备身份为信任基础的去中心化
 
 **用户回来时，应该一眼看到已经取得的成果、当前的阻碍，以及下一步需要自己做的决定。**
 
-这份文档描述产品目标。当前 `rebuild` 已有可运行的 Rust 工作区、领域依赖检查，以及单进程内完成一次任务的 CLI 示例。持久任务、跨设备执行和图形客户端仍待实现。实际进度见[工作区与模块](../docs/architecture/workspace.md)，技术选择见[选型记录](../docs/decisions/README.md)。
+这份文档描述产品目标。当前 `rebuild` 已有可运行的 Rust 工作区、领域依赖检查、单进程任务 CLI 示例，以及本机 Unix Node 与独立 PTY 宿主。持久任务、跨设备执行和图形客户端仍待实现。实际进度见[工作区与模块](../docs/architecture/workspace.md)，技术选择见[选型记录](../docs/decisions/README.md)。
 
 ## 一项工作，从手机开始
 
