@@ -38,11 +38,11 @@ mod platform {
             Err(_) => {
                 let deadline = Instant::now() + Duration::from_secs(3);
                 loop {
-                    if let Ok(endpoint) = load::<Endpoint>(&root.join("node.json")) {
-                        if call(&endpoint, Op::Ping).is_ok_and(|r| r.ok) {
-                            println!("existing node {}", endpoint.pid);
-                            return Ok(());
-                        }
+                    if let Ok(endpoint) = load::<Endpoint>(&root.join("node.json"))
+                        && call(&endpoint, Op::Ping).is_ok_and(|r| r.ok)
+                    {
+                        println!("existing node {}", endpoint.pid);
+                        return Ok(());
                     }
                     if Instant::now() >= deadline {
                         return fail("existing owner not ready; retained");
@@ -66,6 +66,25 @@ mod platform {
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         };
+        let (reaper_tx, reaper_rx) = std::sync::mpsc::channel::<std::process::Child>();
+        std::thread::spawn(move || {
+            let mut children: Vec<std::process::Child> = Vec::new();
+            loop {
+                let incoming = if children.is_empty() {
+                    reaper_rx
+                        .recv()
+                        .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+                } else {
+                    reaper_rx.recv_timeout(Duration::from_secs(1))
+                };
+                match incoming {
+                    Ok(child) => children.push(child),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => {}
+                }
+                children.retain_mut(|child| child.try_wait().is_ok_and(|status| status.is_none()));
+            }
+        });
         let stopping = Arc::new(AtomicBool::new(false));
         let active = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming() {
@@ -85,20 +104,25 @@ mod platform {
                 stopping.clone(),
                 active.clone(),
             );
+            let reaper_tx = reaper_tx.clone();
             std::thread::spawn(move || {
                 let reply = match receive::<Request>(&mut stream) {
                     Ok(request) => match authorize(&request, &endpoint) {
                         Err(e) => Reply::no(e),
                         Ok(()) => {
                             if matches!(request.op, Op::Stop) {
+                                let _ =
+                                    send(&mut stream, &Reply::yes("stopped; sessions retained"));
+                                active.fetch_sub(1, Ordering::AcqRel);
                                 stopping.store(true, Ordering::Release);
                                 let _ = std::net::TcpStream::connect((
                                     std::net::Ipv4Addr::LOCALHOST,
                                     endpoint.port,
                                 ));
-                                Reply::yes("stopped; sessions retained")
+                                return;
                             } else {
-                                dispatch(&root, &host, request.op).unwrap_or_else(Reply::no)
+                                dispatch(&root, &host, request.op, &reaper_tx)
+                                    .unwrap_or_else(Reply::no)
                             }
                         }
                     },
@@ -111,14 +135,19 @@ mod platform {
         Ok(())
     }
 
-    fn dispatch(root: &Path, host: &str, op: Op) -> Result<Reply> {
+    fn dispatch(
+        root: &Path,
+        host: &str,
+        op: Op,
+        reaper: &std::sync::mpsc::Sender<std::process::Child>,
+    ) -> Result<Reply> {
         if matches!(op, Op::Ping) {
             return Ok(Reply::yes(
                 serde_json::json!({"pid":std::process::id(),"version":VERSION}),
             ));
         }
         if let Op::Create(start) = &op {
-            return create(root, host, start);
+            return create(root, host, start, reaper);
         }
         let (id, generation) = op.target().ok_or("unsupported node operation")?;
         if !valid_id(id) {
@@ -149,25 +178,30 @@ mod platform {
                 return Ok(Reply::yes(receipt));
             }
         }
-        if let Op::Read { cursor, .. } = &op {
-            if let Ok(mut output) = load::<Output>(&dir.join("final.json")) {
-                let end = output.start + output.bytes.len() as u64;
-                let start = (*cursor).max(output.start).min(end);
-                output.gap = *cursor < output.start || *cursor > end;
-                output.bytes = output
-                    .bytes
-                    .into_iter()
-                    .skip((start - output.start) as usize)
-                    .take(CHUNK)
-                    .collect();
-                output.start = start;
-                output.next = start + output.bytes.len() as u64;
-                return Ok(Reply::yes(output));
-            }
+        if let Op::Read { cursor, .. } = &op
+            && let Ok(mut output) = load::<Output>(&dir.join("final.json"))
+        {
+            let end = output.start + output.bytes.len() as u64;
+            let start = (*cursor).max(output.start).min(end);
+            output.gap = *cursor < output.start || *cursor > end;
+            output.bytes = output
+                .bytes
+                .into_iter()
+                .skip((start - output.start) as usize)
+                .take(CHUNK)
+                .collect();
+            output.start = start;
+            output.next = start + output.bytes.len() as u64;
+            return Ok(Reply::yes(output));
         }
         call(&session.endpoint, op)
     }
-    fn create(root: &Path, host: &str, start: &Start) -> Result<Reply> {
+    fn create(
+        root: &Path,
+        host: &str,
+        start: &Start,
+        reaper: &std::sync::mpsc::Sender<std::process::Child>,
+    ) -> Result<Reply> {
         if !valid_id(&start.request) {
             return fail("invalid request id");
         }
@@ -187,16 +221,16 @@ mod platform {
             save(&dir.join("start.json"), start)?;
             // No inherited terminal, pipe, credential arguments or client lifetime.
             use std::os::unix::process::CommandExt;
-            let mut child = Command::new(host)
+            let child = Command::new(host)
                 .arg(&dir)
                 .process_group(0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+            reaper
+                .send(child)
+                .map_err(|_| "node child reaper unavailable")?;
             (start.clone(), id)
         };
         let _ = saved;

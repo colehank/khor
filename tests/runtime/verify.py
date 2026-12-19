@@ -205,7 +205,15 @@ def verify(lab, alternate):
     os.kill(incompatible['host_pid'], 0)
     os.kill(incompatible['shell_pid'], 0)
     record.write_text(saved)
-    print(json.dumps({'real_pty':True,'single_owner':True,'credential_rejection':True,'persistent_pid':True,'input_once':True,'bounded_replay':True,'final_tail':True,'cross_build':bool(alternate)}))
+    capacity = lab.create('receipt-capacity')
+    for sequence in range(1, 1030):
+        lab.input(capacity, sequence, '')
+    receipt_dir = lab.root/'sessions'/capacity['id']/'receipts'
+    assert len(list(receipt_dir.iterdir())) <= 1025
+    assert not wire(lab.endpoint(), {'Input':lab.target(capacity, request='1', bytes=[])})['ok']
+    assert lab.input(capacity, 1030, "printf 'CAPACITY-OK\\n'\n")['state'] == 'delivered'
+    lab.until_text(capacity,'CAPACITY-OK\r\n')
+    print(json.dumps({'receipt_window':True,'real_pty':True,'single_owner':True,'credential_rejection':True,'persistent_pid':True,'input_once':True,'bounded_replay':True,'final_tail':True,'cross_build':bool(alternate)}))
 
 
 def main():

@@ -212,6 +212,7 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_reader(File::open(path)?)?)
 }
 pub fn send(stream: &mut TcpStream, value: &impl Serialize) -> Result<()> {
+    stream.set_nodelay(true)?;
     let data = serde_json::to_vec(value)?;
     if data.len() > MAX_FRAME {
         return fail("frame too large");
