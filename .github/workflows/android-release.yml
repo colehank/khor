@@ -1,0 +1,242 @@
+name: Signed Android candidate
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        default: ''
+      tools_sha:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      frontend_run:
+        type: string
+        default: ''
+      reuse_apk_run:
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    environment: android-signing
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '4'
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: colehank/khor
+          ref: ${{ inputs.source_sha || github.sha }}
+          fetch-depth: 0
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.tools_sha || github.sha }}
+          fetch-depth: 0
+          path: release-tools
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+        if: inputs.reuse_apk_run == ''
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.reuse_apk_run == ''
+        with:
+          key: android-release-aarch64
+          workspaces: product -> target
+          cache-targets: true
+          cache-on-failure: true
+          save-if: true
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: product/apps/gui/package-lock.json
+
+      - name: Install Android SDK packages
+        if: inputs.reuse_apk_run == ''
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-37.0" \
+            "platforms;android-36" \
+            "build-tools;37.0.0" \
+            "ndk;29.0.14206865"
+          test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+
+      - name: Install JS dependencies
+        if: inputs.reuse_apk_run == ''
+        run: npm ci --prefix product/apps/gui
+
+      # The generated Gradle project's rustBuild* tasks call `cargo tauri
+      # android android-studio-script`, while the npm CLI above only provides
+      # the `tauri` command. Install the cargo subcommand so Gradle can build
+      # the Rust library for the selected Android target.
+      - name: Install Tauri CLI for Gradle
+        if: inputs.reuse_apk_run == ''
+        run: cargo install tauri-cli --version 2.12.4 --locked
+
+      # Maven Central rate-limits shared GitHub runners (HTTP 429). Resolve
+      # Maven Central artifacts through Google's official mirror first, while
+      # keeping the Google, Gradle Plugin Portal and Maven Central repositories
+      # as fallbacks. Also configure buildSrc, whose plugins are resolved in a
+      # nested Gradle build before the project repositories are visible.
+      - name: Configure Maven Central mirror for hosted runners
+        if: inputs.reuse_apk_run == ''
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/00-central-mirror.gradle" <<'EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              clear()
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+              gradlePluginPortal()
+              google()
+              mavenCentral()
+            }
+          }
+          allprojects {
+            buildscript.repositories {
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+            }
+            repositories {
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+            }
+          }
+          EOF
+          mkdir -p product/apps/gui/src-tauri/gen/android/buildSrc
+          cat > product/apps/gui/src-tauri/gen/android/buildSrc/settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+                  gradlePluginPortal()
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+      - name: Mobile source contracts
+        if: inputs.reuse_apk_run == ''
+        run: npm run mobile:static --prefix product/apps/gui
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: frontend
+          path: frontend
+          run-id: ${{ inputs.frontend_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Bind the exact source, frontend and Android version
+        working-directory: product
+        run: python3 ../release-tools/scripts/android_release.py prepare --tag "$ANDROID_RELEASE_TAG" --frontend ../frontend
+      - name: Build signed release APK
+        if: inputs.reuse_apk_run == ''
+        working-directory: product/apps/gui
+        env:
+          NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
+          KHOR_ANDROID_KEYSTORE_B64: ${{ secrets.KHOR_ANDROID_KEYSTORE_B64 }}
+          KHOR_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KHOR_ANDROID_KEYSTORE_PASSWORD }}
+          KHOR_ANDROID_KEY_PASSWORD: ${{ secrets.KHOR_ANDROID_KEY_PASSWORD }}
+          KHOR_ANDROID_KEY_ALIAS: ${{ vars.KHOR_ANDROID_KEY_ALIAS }}
+          ANDROID_CERTIFICATE: ${{ vars.KHOR_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$KHOR_ANDROID_KEYSTORE_B64"
+          export KHOR_ANDROID_KEYSTORE="$RUNNER_TEMP/khor-android.p12"
+          umask 077
+          python3 -c 'import base64,os,pathlib; pathlib.Path(os.environ["KHOR_ANDROID_KEYSTORE"]).write_bytes(base64.b64decode(os.environ["KHOR_ANDROID_KEYSTORE_B64"],validate=True))'
+          unset KHOR_ANDROID_KEYSTORE_B64
+          trap 'rm -f "$KHOR_ANDROID_KEYSTORE"' EXIT
+          keytool -exportcert -keystore "$KHOR_ANDROID_KEYSTORE" -storetype PKCS12 -storepass:env KHOR_ANDROID_KEYSTORE_PASSWORD -alias "$KHOR_ANDROID_KEY_ALIAS" -file "$RUNNER_TEMP/android-signing.der"
+          python3 -c 'import hashlib,os,pathlib; assert hashlib.sha256(pathlib.Path(os.environ["RUNNER_TEMP"],"android-signing.der").read_bytes()).hexdigest()==os.environ["ANDROID_CERTIFICATE"], "Keystore certificate differs before compilation"'
+          for attempt in 1 2 3 4; do
+            log="$RUNNER_TEMP/android-release-$attempt.log"
+            if npm run tauri -- android build --apk --target aarch64 --config src-tauri/tauri.android-release.json 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -qE 'status code 429|Too Many Requests' "$log" || [ "$attempt" -eq 4 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 30))
+          done
+      - name: Validate prior compilation provenance
+        if: inputs.reuse_apk_run != ''
+        id: reuse
+        working-directory: product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_REUSE_RUN: ${{ inputs.reuse_apk_run }}
+        run: python3 ../release-tools/scripts/android_release.py reuse --tag "$ANDROID_RELEASE_TAG" --frontend ../frontend --reuse-run "$ANDROID_REUSE_RUN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.reuse_apk_run != ''
+        with:
+          artifact-ids: ${{ steps.reuse.outputs.artifact_id }}
+          path: retained-apk
+          run-id: ${{ inputs.reuse_apk_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - name: Restore retained APK and install inspection tools
+        if: inputs.reuse_apk_run != ''
+        working-directory: product
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          files=list(Path('../retained-apk').rglob('*.apk'))
+          if len(files)!=1: raise ValueError('Expected one retained signed APK')
+          target=Path('apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk')
+          target.parent.mkdir(parents=True,exist_ok=True)
+          shutil.copyfile(files[0],target)
+          PY
+      - name: Verify signer, install metadata, frontend and 16 KB alignment
+        working-directory: product
+        env:
+          ANDROID_CERTIFICATE: ${{ vars.KHOR_ANDROID_CERT_SHA256 }}
+        run: |
+          python3 ../release-tools/scripts/android_release.py package --tag "$ANDROID_RELEASE_TAG" --frontend ../frontend --apk apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk --tools "$ANDROID_HOME/build-tools/37.0.0" --certificate "$ANDROID_CERTIFICATE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: khor-android-arm64-app
+          path: product/android-product/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.reuse_apk_run != ''
+        with:
+          name: android-reuse-origin
+          path: product/android-reuse-origin.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Preserve only public signing diagnostics and APK on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-release-diagnostics
+          path: |
+            product/apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+            ${{ runner.temp }}/android-signature.txt
+            ${{ runner.temp }}/android-badging.txt
+          if-no-files-found: ignore
+          retention-days: 3
