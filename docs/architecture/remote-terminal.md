@@ -66,3 +66,16 @@ Linux候选源码为 `6eb199417340168f81bf196887b6c920468f765b`，冻结khor-pee
 - 独立连续70批输入无断开，到首回执p50/p95为15.4/17.5 ms，Shell核对结果恰好70字节。停止Node时输入被拒绝，重启后查询同请求无迟到副作用。detach后当前客户端不能输入。
 
 这些结果覆盖P2.2的私有局域网CLI路径，未验证公网Relay、Peer Relay、切网与借网，也不表示P2.3访客隔离已实现。后续仍按[网络继承审计](network-inheritance.md)分阶段验收。
+
+
+## P2.4首项 · 接管后回收旧连接
+
+同一已认证主体、同一授权、会话及宿主代次、相同写附件成功resume后，执行端回收被替换的旧写视图。旧连接不再承载其他视图或在途请求时立即关闭，释放实际连接名额，不等待全局闲置超时。失败的授权、错误代次、不同附件以及同连接重附均不会触发误关。
+
+一条连接仍可承载多个会话或读者。旧连接上的其他有效视图保留，在途操作也受保护，不能因A被接管而切断B。B主动detach若移除最后一个保留视图，先在原有期限内等待成功回执的QUIC确认，再关闭这条已被替换的空连接。普通read/input不逐笔等待传输ACK。旧连接清理只移除自己的登记，不清除新写者。已接纳但结果未知的输入仍按原请求查回执，不重放。
+
+修复前的固定产品38242da1a与合并基线f6c93e42b树相同。真实Shell每轮先确认匹配回显，再kill -9并间隔30 ms，完成16轮后第17次连接被拒；正常EOF对照32/32通过。失败记录保留为红阶段证据。自动回归入口为 `tests/terminal/resume.py`，模式kill、kill-readers和eof分别验证强退、并存两个读者及正常退出。
+
+附加真实QUIC测试 `multiplexed_writer_detach_reply_arrives_before_reclamation_and_other_readers_survive` 验A/B同连接写、独立读者和别的会话继续、B detach回执与实际关闭。`an_in_flight_other_session_read_survives_writer_resume_on_the_same_connection` 用有界本机协议夹具固定B在途读取的竞态。`concurrent_resume_and_failed_authorization_only_retire_exact_committed_writers` 多轮并发后核对唯一写者、旧任务回收以及撤权拒绝。实际PTY和输入回执由进程回归单独保护。连接总额16、访客上限、5秒请求/30秒闲置等预算均未增加或缩短。
+
+本次候选的强退、并存两个读者强退、正常EOF三种模式均32/32通过。并存读者的修复前对照完成14轮后第15次失败。三个QUIC竞态测试连续三轮通过，每轮内部重复8次多写会话detach及8次并发接管，核对真实任务退出与唯一写者，不按短暂的客户端close_reason推测获胜连接。

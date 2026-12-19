@@ -45,6 +45,17 @@ def act(p, value):
     p.stdin.write((json.dumps(value)+'\n').encode());p.stdin.flush()
     return receive(p)
 
+def denied_or_closed(p,value):
+    if p.poll() is not None:
+        assert p.returncode!=0
+        return
+    try:
+        reply=act(p,value)
+    except (BrokenPipeError,RuntimeError):
+        assert p.wait(timeout=5)!=0
+        return
+    assert not reply['ok']
+
 def stop(p):
     if p.poll() is None:
         p.send_signal(signal.SIGINT)
@@ -134,8 +145,8 @@ try:
     # Explicit resume fences the still-open writer; no PTY restart.
     resumed=view(a,bid,address,session,mode='resume');r=receive(resumed);assert r['ok']
     assert r['value']['session']==attached['value']['session']
-    assert not act(writer,{'op':'input','request':'2000','bytes':[10]})['ok']
-    assert not act(writer,{'op':'detach'})['ok']
+    denied_or_closed(writer,{'op':'input','request':'2000','bytes':[10]})
+    denied_or_closed(writer,{'op':'detach'})
     continuation=b"printf 'P22_%s\\n' CONTINUE\n"
     assert act(resumed,{'op':'input','request':'1500','bytes':list(continuation)})['ok']
     for _ in range(100):
