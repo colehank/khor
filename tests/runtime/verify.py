@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Real Unix process/PTY checks; all resources stay beneath the supplied private root."""
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import struct
+import subprocess
+import time
+
+
+def wire(endpoint, op, version=1, cookie=None, discard=False):
+    data = json.dumps(dict(version=version, cookie=endpoint['cookie'] if cookie is None else cookie, op=op)).encode()
+    with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=4) as sock:
+        sock.sendall(struct.pack('!I', len(data)) + data)
+        if discard:
+            return
+        def exact(n):
+            result = b''
+            while len(result) < n:
+                chunk = sock.recv(n-len(result))
+                if not chunk:
+                    raise RuntimeError('unexpected EOF')
+                result += chunk
+            return result
+        return json.loads(exact(struct.unpack('!I', exact(4))[0]))
+
+
+def wait_for(fn, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            value = fn()
+            if value:
+                return value
+        except (OSError, ValueError):
+            pass
+        time.sleep(.02)
+    raise AssertionError('condition timed out')
+
+
+class Lab:
+    def __init__(self, root, node, host):
+        self.root, self.node, self.host = root, str(node.resolve()), str(host.resolve())
+        self.processes, self.sessions = [], []
+        root.mkdir(mode=0o700)
+
+    def start(self, directory=None, binary=None):
+        directory = directory or self.root
+        process = subprocess.Popen([binary or self.node, 'serve', str(directory), self.host], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.processes.append(process)
+        return process
+
+    def endpoint(self, directory=None):
+        return json.loads(((directory or self.root)/'node.json').read_text())
+
+    def ready(self, directory=None):
+        return wait_for(lambda: wire(self.endpoint(directory), 'Ping')['ok'])
+
+    def call(self, op):
+        response = wire(self.endpoint(), op)
+        assert response['ok'], response
+        return response['value']
+
+    def create(self, request='create', program='/bin/sh', args=None):
+        value = self.call({'Create':dict(request=request, cwd=str(self.root), program=program, args=args or [])})
+        assert 'cookie' not in json.dumps(value), value
+        self.sessions.append(value)
+        return value
+
+    @staticmethod
+    def target(session, **extra):
+        return dict(session=session['id'], generation=session['generation'], **extra)
+
+    def read(self, session, cursor=0):
+        return self.call({'Read':self.target(session, cursor=cursor)})
+
+    def input(self, session, sequence, text, discard=False):
+        op = {'Input':self.target(session, request=str(sequence), bytes=list(text.encode()))}
+        if discard:
+            return wire(self.endpoint(), op, discard=True)
+        return self.call(op)
+
+    def until_text(self, session, expected, cursor=0):
+        def probe():
+            value = self.read(session, cursor)
+            return value if expected.encode() in bytes(value['bytes']) else None
+        return wait_for(probe)
+
+    def cleanup(self):
+        try:
+            for session in self.sessions:
+                wire(self.endpoint(), {'End':self.target(session)})
+        except OSError:
+            pass
+        for process in self.processes:
+            if process.poll() is None:
+                process.terminate()
+        for process in self.processes:
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def verify(lab, alternate):
+    # Cold contention, stale lock contents, shared node and independent directory.
+    (lab.root/'node.lock').write_text('stale pid 999999999')
+    (lab.root/'node.lock').chmod(0o600)
+    processes = [lab.start() for _ in range(6)]
+    lab.ready()
+    time.sleep(.4)
+    assert sum(p.poll() is None for p in processes) == 1
+    original = lab.endpoint()
+    owner = next(p for p in processes if p.poll() is None)
+    other = lab.root/'other'
+    other.mkdir(mode=0o700)
+    lab.start(other)
+    lab.ready(other)
+    assert lab.endpoint(other)['pid'] != original['pid']
+    assert not wire(original, 'Ping', cookie='invalid')['ok']
+    assert not wire(original, 'Ping', version=999)['ok']
+    assert wire(original, 'Ping')['ok']
+    before = len(list((lab.root/'sessions').iterdir()))
+    missing = wire(original, {'History':{'session':'missing'}})
+    assert not missing['ok'] and len(list((lab.root/'sessions').iterdir())) == before
+    # A partial malicious client cannot stall an unrelated request.
+    with socket.create_connection(('127.0.0.1', original['port'])) as slow:
+        slow.sendall(b'\0')
+        started = time.monotonic()
+        assert wire(original, 'Ping')['ok']
+        assert time.monotonic()-started < 1
+    session = lab.create()
+    same = lab.create()
+    assert same == session
+    bad = wire(original, {'Create':dict(request='create', cwd=str(lab.root), program='/bin/false', args=[])})
+    assert not bad['ok']
+    lab.input(session, 1, "test -t 0 && printf 'PTY-OK\\n'\n")
+    lab.until_text(session, 'PTY-OK\r\n')
+    cursor = lab.read(session)['next']
+    # Drop the response after fully submitting the frame, then query and retry.
+    command = "printf x >> count; printf 'ONCE-DONE\\n'\n"
+    lab.input(session, 2, command, discard=True)
+    wait_for(lambda: (lab.root/'count').exists())
+    receipt = lab.call({'Receipt':lab.target(session, request='2')})
+    assert receipt['state'] == 'delivered'
+    lab.input(session, 2, command)
+    lab.until_text(session, 'ONCE-DONE\r\n', cursor)
+    assert (lab.root/'count').read_text() == 'x'
+    assert not wire(original, {'Input':lab.target(session, request='2', bytes=[120])})['ok']
+    assert not wire(original, {'Input':dict(session=session['id'], generation='wrong', request='3', bytes=[120])})['ok']
+    # All clients close, Node dies; host and Shell continue with identical identities.
+    owner.kill()
+    owner.wait()
+    os.kill(session['host_pid'], 0)
+    os.kill(session['shell_pid'], 0)
+    replacement = lab.start(binary=str(alternate.resolve()) if alternate else None)
+    lab.ready()
+    lab.input(session, 3, "printf 'AFTER-UPGRADE\\n'\n")
+    lab.until_text(session, 'AFTER-UPGRADE\r\n')
+    replacement.terminate()
+    replacement.wait()
+    lab.start()  # Roll back to the original executable.
+    lab.ready()
+    recovered = lab.call({'History':{'session':session['id']}})['session']
+    assert recovered == session
+    lab.input(session, 4, "printf 'AFTER-ROLLBACK\\n'\n")
+    lab.until_text(session, 'AFTER-ROLLBACK\r\n')
+    # Exceed the replay window; the caller observes an explicit gap.
+    lab.input(session, 5, "head -c 1200000 /dev/zero | tr '\\000' z; printf 'WINDOW-END\\n'\n")
+    wait_for(lambda: lab.read(session)['gap'])
+    tail_cursor = 0
+    deadline = time.monotonic()+15
+    found = False
+    while time.monotonic() < deadline:
+        output = lab.read(session, tail_cursor)
+        tail_cursor = output['next']
+        if b'WINDOW-END\r\n' in bytes(output['bytes']):
+            found = True
+            break
+    assert found
+    # Natural exit persists the complete bounded window and final tail, releases image.
+    lab.input(session, 6, "printf 'FINAL-TAIL\\n'; exit\n")
+    final_path = lab.root/'sessions'/session['id']/'final.json'
+    wait_for(final_path.exists)
+    final = json.loads(final_path.read_text())
+    assert len(final['bytes']) <= 1024*1024 and len(final['bytes']) > 16384
+    assert b'FINAL-TAIL\r\n' in bytes(final['bytes'])
+    wait_for(lambda: not Path('/proc') .joinpath(str(session['host_pid'])).exists())
+    assert lab.read(session, final['next']-128)['exited']
+    assert lab.call({'Receipt':lab.target(session, request='2')})['state']=='delivered'
+    assert command not in (lab.root/'sessions'/session['id']/'receipts'/'2').read_text()
+    # Explicit incompatible host endpoint never kills the existing process.
+    incompatible = lab.create('incompatible')
+    record = lab.root/'sessions'/incompatible['id']/'session.json'
+    saved = record.read_text()
+    changed = json.loads(saved)
+    changed['endpoint']['version'] = 999
+    record.write_text(json.dumps(changed))
+    assert not wire(lab.endpoint(), {'Read':lab.target(incompatible, cursor=0)})['ok']
+    os.kill(incompatible['host_pid'], 0)
+    os.kill(incompatible['shell_pid'], 0)
+    record.write_text(saved)
+    print(json.dumps({'real_pty':True,'single_owner':True,'credential_rejection':True,'persistent_pid':True,'input_once':True,'bounded_replay':True,'final_tail':True,'cross_build':bool(alternate)}))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('node', type=Path)
+    parser.add_argument('host', type=Path)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--alternate-node', type=Path)
+    args = parser.parse_args()
+    lab = Lab(args.root, args.node, args.host)
+    try:
+        verify(lab, args.alternate_node)
+    finally:
+        lab.cleanup()
+
+
+if __name__ == '__main__':
+    main()

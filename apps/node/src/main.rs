@@ -1,0 +1,225 @@
+#[cfg(unix)]
+mod platform {
+    use khor_protocol::*;
+    use std::{
+        env,
+        net::TcpListener,
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    pub fn main() -> Result<()> {
+        let args: Vec<_> = env::args().collect();
+        if args.len() < 3 {
+            return fail("usage: khor-node serve DATA HOST_BINARY | request DATA OP_JSON");
+        }
+        let root = PathBuf::from(&args[2]);
+        private_dir(&root)?;
+        match args[1].as_str() {
+            "serve" => serve(&root, args.get(3).ok_or("host binary required")?),
+            "request" => {
+                let endpoint: Endpoint = load(&root.join("node.json"))?;
+                let op = serde_json::from_str(args.get(3).ok_or("operation JSON required")?)?;
+                let reply = call(&endpoint, op)?;
+                println!("{}", serde_json::to_string(&reply)?);
+                if reply.ok {
+                    Ok(())
+                } else {
+                    fail("operation rejected")
+                }
+            }
+            _ => fail("unknown command"),
+        }
+    }
+    fn serve(root: &Path, host: &str) -> Result<()> {
+        let _owner = match lock(&root.join("node.lock")) {
+            Ok(f) => f,
+            Err(_) => {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                loop {
+                    if let Ok(endpoint) = load::<Endpoint>(&root.join("node.json")) {
+                        if call(&endpoint, Op::Ping).is_ok_and(|r| r.ok) {
+                            println!("existing node {}", endpoint.pid);
+                            return Ok(());
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        return fail("existing owner not ready; retained");
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
+        private_dir(&root.join("sessions"))?;
+        private_dir(&root.join("creates"))?;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let endpoint = Endpoint {
+            version: VERSION,
+            port: listener.local_addr()?.port(),
+            cookie: token()?,
+            generation: token()?,
+            pid: std::process::id(),
+        };
+        save(&root.join("node.json"), &endpoint)?;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        let stopping = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(AtomicUsize::new(0));
+        for stream in listener.incoming() {
+            if stopping.load(Ordering::Acquire) {
+                break;
+            }
+            let mut stream = stream?;
+            if active.fetch_add(1, Ordering::AcqRel) >= 16 {
+                active.fetch_sub(1, Ordering::AcqRel);
+                let _ = send(&mut stream, &Reply::no("node busy"));
+                continue;
+            }
+            let (root, host, endpoint, stopping, active) = (
+                root.to_owned(),
+                host.to_owned(),
+                endpoint.clone(),
+                stopping.clone(),
+                active.clone(),
+            );
+            std::thread::spawn(move || {
+                let reply = match receive::<Request>(&mut stream) {
+                    Ok(request) => match authorize(&request, &endpoint) {
+                        Err(e) => Reply::no(e),
+                        Ok(()) => {
+                            if matches!(request.op, Op::Stop) {
+                                stopping.store(true, Ordering::Release);
+                                let _ = std::net::TcpStream::connect((
+                                    std::net::Ipv4Addr::LOCALHOST,
+                                    endpoint.port,
+                                ));
+                                Reply::yes("stopped; sessions retained")
+                            } else {
+                                dispatch(&root, &host, request.op).unwrap_or_else(Reply::no)
+                            }
+                        }
+                    },
+                    Err(e) => Reply::no(e),
+                };
+                let _ = send(&mut stream, &reply);
+                active.fetch_sub(1, Ordering::AcqRel);
+            });
+        }
+        Ok(())
+    }
+
+    fn dispatch(root: &Path, host: &str, op: Op) -> Result<Reply> {
+        if matches!(op, Op::Ping) {
+            return Ok(Reply::yes(
+                serde_json::json!({"pid":std::process::id(),"version":VERSION}),
+            ));
+        }
+        if let Op::Create(start) = &op {
+            return create(root, host, start);
+        }
+        let (id, generation) = op.target().ok_or("unsupported node operation")?;
+        if !valid_id(id) {
+            return fail("invalid session id");
+        }
+        let dir = root.join("sessions").join(id);
+        if !dir.is_dir() {
+            return fail("session not found");
+        }
+        private_dir(&dir)?;
+        if matches!(op, Op::History { .. }) {
+            // Only metadata and final output. Never executes a host or command.
+            let session: Session = load(&dir.join("session.json"))?;
+            let output: Option<Output> = load(&dir.join("final.json")).ok();
+            return Ok(Reply::yes(
+                serde_json::json!({"session":session.public(),"output":output.map(|mut o| {o.bytes.truncate(CHUNK);o.next=o.start+o.bytes.len() as u64;o})}),
+            ));
+        }
+        let session: Session = load(&dir.join("session.json"))?;
+        if generation != Some(session.generation.as_str()) {
+            return fail("wrong generation; original process retained");
+        }
+        if let Op::Receipt { request, .. } = &op {
+            if !valid_id(request) {
+                return fail("invalid request id");
+            }
+            if let Ok(receipt) = load::<InputReceipt>(&dir.join("receipts").join(request)) {
+                return Ok(Reply::yes(receipt));
+            }
+        }
+        if let Op::Read { cursor, .. } = &op {
+            if let Ok(mut output) = load::<Output>(&dir.join("final.json")) {
+                let end = output.start + output.bytes.len() as u64;
+                let start = (*cursor).max(output.start).min(end);
+                output.gap = *cursor < output.start || *cursor > end;
+                output.bytes = output
+                    .bytes
+                    .into_iter()
+                    .skip((start - output.start) as usize)
+                    .take(CHUNK)
+                    .collect();
+                output.start = start;
+                output.next = start + output.bytes.len() as u64;
+                return Ok(Reply::yes(output));
+            }
+        }
+        call(&session.endpoint, op)
+    }
+    fn create(root: &Path, host: &str, start: &Start) -> Result<Reply> {
+        if !valid_id(&start.request) {
+            return fail("invalid request id");
+        }
+        let intent = root.join("creates").join(&start.request);
+        let _creation = lock(&intent.with_extension("lock"))?;
+        let (saved, id): (Start, String) = if intent.exists() {
+            let saved: (Start, String) = load(&intent)?;
+            if saved.0 != *start {
+                return fail("create request conflict");
+            }
+            saved
+        } else {
+            let id = token()?;
+            save(&intent, &(start, &id))?;
+            let dir = root.join("sessions").join(&id);
+            private_dir(&dir)?;
+            save(&dir.join("start.json"), start)?;
+            // No inherited terminal, pipe, credential arguments or client lifetime.
+            use std::os::unix::process::CommandExt;
+            let mut child = Command::new(host)
+                .arg(&dir)
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            (start.clone(), id)
+        };
+        let _ = saved;
+        let path = root.join("sessions").join(id).join("session.json");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            if path.exists() {
+                let session: Session = load(&path)?;
+                return Ok(Reply::yes(session.public()));
+            }
+            if Instant::now() >= deadline {
+                return fail("create outcome unknown; retain request id and query again");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+#[cfg(unix)]
+fn main() -> khor_protocol::Result<()> {
+    platform::main()
+}
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("local runtime currently requires Unix");
+    std::process::exit(1);
+}

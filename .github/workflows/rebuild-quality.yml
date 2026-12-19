@@ -28,6 +28,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Test real local Runtime processes
+        run: |
+          cargo build --workspace --locked
+          mkdir -m 700 "$RUNNER_TEMP/runtime-lab"
+          python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli

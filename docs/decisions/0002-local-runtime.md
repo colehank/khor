@@ -16,7 +16,7 @@ Session ID 与宿主代次分别为随机标识，不使用 PID 或客户端版�
 
 宿主持有 PTY、工作进程及 1 MiB 字节窗口。读取携带绝对游标，响应最多 16 KiB，落后窗口明确返回 gap。无客户端时继续消费输出，不建立每观察者后台任务或无界队列。Node 与客户端停止不停止宿主。
 
-输入请求绑定 Session、代次和请求 ID。宿主先原子持久化 unknown，再写 PTY，完整写入才持久化 delivered。重复 token 查询原回执，不重新投递；相同 token 不同输入拒绝。崩溃、部分写入和最终落盘失败保持 unknown。delivered 表示字节交给 PTY，不表示命令执行成功。输入回执持久保留，容量上限到达时拒绝新增输入，不淘汰去重依据。
+输入请求绑定 Session、代次和请求 ID。宿主先原子持久化 unknown，再写 PTY，完整写入才持久化 delivered。重复 token 查询原回执，不重新投递；相同 token 不同输入拒绝。崩溃、部分写入和最终落盘失败保持 unknown。delivered 表示字节交给 PTY，不表示命令执行成功。输入使用单写者递增序号；只存摘要与状态，不落盘明文按键。保留最近 1024 份回执，持久高水位使旧序号即使回执已淘汰也不能重新投递。未知或过期序号拒绝重放，新序号仍可输入。事务级批次提交并同步确认，延迟须实测，不能把每次按键无条件变成一次磁盘事务。
 
 退出会话关闭原工作进程并保存退出状态；宿主退出释放镜像引用。普通终端自然结束后保存最终有界输出与回执，历史查询不重新执行命令。整机重启只可回看；P1 不自动重放启动命令或交互输入。
 
@@ -25,3 +25,9 @@ Session ID 与宿主代次分别为随机标识，不使用 PID 或客户端版�
 真实 Linux PTY 验证单实例、多目录、遗留锁、凭证拒绝、Node 终止／兼容版本切换／回滚、相同 PID 和代次、游标补读及缺口、丢回执重试、冲突输入、错误代次、不兼容保留和终态回收。资源记录空闲、1/10/50 路及一万条历史，按 Node／Host／Shell 分开测量 PSS、RSS、CPU、唤醒和 I/O。未执行的平台不计通过。
 
 参考：[portable-pty](https://docs.rs/portable-pty/0.9.0/portable_pty/)、[getrandom](https://docs.rs/getrandom/latest/getrandom/fn.fill.html)、[rustix getuid](https://docs.rs/rustix/latest/rustix/process/fn.getuid.html)。
+
+## 与旧实现的关系
+
+保留旧协议的行为约束及真实测试场景：单实例竞争、用户私有凭证、创建结果未知不重复创建、代次绑定、丢回执先查询、兼容升级／回退接回同 PID、拒绝不兼容并保留活进程、关闭客户端与关闭节点不等于结束会话。旧的 two_serves、serve_keeper、attach_version、terminal input receipts 场景转为本工作区独立真实进程测试。
+
+不直接搬迁旧 crates/node 与 keeper：它们与同步、网络、GUI 和旧数据布局耦合，违反独立 SessionHost 的传递依赖边界。当前 rebuild 还没有这些成员，移植其状态机会造成无法在 P1 独立验证的兼容承诺。本协议是新的本机协议 v1，不声称能读取旧安装版数据或接管其宿主。整机重启恢复、ACP/Web、设备间访问、NFS 多机数据归属分别留在对应阶段，不能用旧版测试结果填本版通过。

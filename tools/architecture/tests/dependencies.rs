@@ -7,6 +7,9 @@ use cargo_metadata::{Metadata, MetadataCommand};
 
 // Direct local dependencies only. Keep entries in dependency-first order.
 const RULES: &[(&str, &[&str])] = &[
+    ("khor-protocol", &[]),
+    ("khor-node", &["khor-protocol"]),
+    ("khor-session-host", &["khor-protocol"]),
     ("khor-runtime", &[]),
     ("khor-trust", &[]),
     ("khor-network", &[]),
