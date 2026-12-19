@@ -75,6 +75,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('android_release.py package', android)
         self.assertNotIn('android build --debug', android)
 
+    def test_android_companion_publishes_only_from_main_with_its_own_provenance_check(self):
+        publication = jobs('android-publish.yml')['publish']
+        self.assertIn("if: github.ref == 'refs/heads/main'", publication)
+        self.assertIn('environment: github-release', publication)
+        self.assertIn('run-id: ${{ inputs.source_run }}', publication)
+        self.assertIn('android_supplement.py', publication)
+
     def test_unsigned_preflight_guard_accepts_only_an_unsigned_branch(self):
         prepare = jobs('release.yml')['prepare']
         block = prepare.split('        run: |\n', 1)[1].split('      - id: intent', 1)[0]

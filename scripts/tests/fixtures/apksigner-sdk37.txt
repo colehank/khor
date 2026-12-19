@@ -1,0 +1,18 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V3.0 Signer: certificate DN: O=Khor, CN=Khor Android
+V3.0 Signer: certificate SHA-256 digest: 6bc3b45a13ae3c1a1b1e6bd187efab7e74e5079e48365f2669a315829f414c0c
+V3.0 Signer: certificate SHA-1 digest: 2de0d8059c73ca4a2d653ce73fa17640b297f6a9
+V3.0 Signer: certificate MD5 digest: 22f61b286badbadb24a4f486eeb05d16
+V3.0 Signer: key algorithm: RSA
+V3.0 Signer: key size (bits): 3072
+V3.0 Signer: public key SHA-256 digest: 9b99014e11f2f1f762c69f03b3ea14b877ae6c14dc544d6a96d62dee24754b62
+V3.0 Signer: public key SHA-1 digest: 9cacf2f4357e6431b9cd904886b362541c102a3b
+V3.0 Signer: public key MD5 digest: d6df4c5a005b3b61db8f5be53acf104e

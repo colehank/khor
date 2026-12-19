@@ -30,3 +30,15 @@ GitHub digests match. Later RCs serve the APK directly from their own release.
 The website workflow pins the maintained website source commit, avoiding
 the retired feat/site-story branch. Its download selector validates both
 the ordinary release manifest and Android receipts before showing links.
+
+The Android companion uploader runs on GitHub using android-publish.yml after
+the signed builder is successful and its driver commit has reached main.
+It checks the original candidate and frontend, verifies artifact bytes and
+publishes an immutable android-vX.Y.Z-rc.N release. Large APKs stay in GitHub's
+build and publication network. This avoids a local download and reupload.
+After publication, dispatch site-pages.yml from main for the original RC.
+
+APK certificate output is read from the official apksigner. SDK 37 uses the
+V3.0 Signer prefix in verbose output. A real SDK 37 signing report is retained
+as a regression fixture. Numbered and SDK-range signer formats remain accepted,
+and every reported application certificate must match the pinned certificate.

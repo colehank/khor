@@ -27,12 +27,12 @@ def version_code(tag):
 CERTIFICATE_SHA256 = "6bc3b45a13ae3c1a1b1e6bd187efab7e74e5079e48365f2669a315829f414c0c"
 
 
-def validate_build(record, build):
+def validate_build(record, build, *, frontend_run_id=None):
     numeric, code = version_code(record["tag"])
     expected = {
         "schema": 1, "tag": record["tag"], "source_sha": record["source_sha"],
         "version": numeric, "version_code": code, "run_id": record["run_id"],
-        "frontend_run_id": record["run_id"], "package": "io.github.colehank.khor",
+        "frontend_run_id": frontend_run_id or record["run_id"], "package": "io.github.colehank.khor",
         "abi": "arm64-v8a", "certificate_sha256": CERTIFICATE_SHA256,
         "debuggable": False, "min_sdk": 24,
     }
@@ -47,6 +47,26 @@ def output(path, value):
 
 def command(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
+
+
+def verify_signer(report, expected):
+    # Detailed apksigner output labels signers by scheme or Android SDK
+    # range. Every application signer must match, including older ranges.
+    pattern = (r"(?:Signer (?:#\d+|\(minSdkVersion=\d+, maxSdkVersion=\d+\))|V[1-4]\.\d+ Signer:) "
+               r"certificate SHA-256 digest: ([0-9a-fA-F]{64})")
+    observed = set()
+    for line in report.splitlines():
+        if "certificate SHA-256 digest:" not in line:
+            continue
+        if re.fullmatch(r"Source Stamp Signer:? certificate SHA-256 digest: [0-9a-fA-F]{64}", line.strip()):
+            continue
+        match = re.fullmatch(pattern, line.strip())
+        if not match:
+            raise ValueError("Unsupported APK signing certificate report format")
+        observed.add(match[1].lower())
+    if observed != {expected}:
+        raise ValueError(f"APK signer fingerprints {sorted(observed)} differ from {expected}")
+    return observed
 
 
 def prepare(tag, frontend):
@@ -78,9 +98,10 @@ def package(tag, frontend, apk, tools, certificate):
     if not re.fullmatch(r"[0-9a-f]{64}", certificate):
         raise ValueError("A pinned Android signing certificate is required")
     signing = command(str(tools / "apksigner"), "verify", "--verbose", "--print-certs", str(apk))
-    certs = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)", signing)
-    if certs != [certificate]:
-        raise ValueError("APK has a different signer")
+    # This report contains public certificates, never keystore credentials.
+    Path(os.environ["RUNNER_TEMP"], "android-signature.txt").write_text(signing)
+    print(signing, end="")
+    verify_signer(signing, certificate)
     command(str(tools / "zipalign"), "-c", "-P", "16", "4", str(apk))
     badging = command(str(tools / "aapt2"), "dump", "badging", str(apk))
     expected = f"package: name='io.github.colehank.khor' versionCode='{code}' versionName='{numeric}'"

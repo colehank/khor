@@ -5,11 +5,35 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from android_release import CERTIFICATE_SHA256, validate_build, version_code
+from android_release import CERTIFICATE_SHA256, validate_build, verify_signer, version_code
 from release_candidate import CURRENT_PLATFORMS, SCHEMA2_PLATFORMS, platforms
 
 
 class AndroidReleaseTests(unittest.TestCase):
+    def test_sdk37_real_tool_output(self):
+        report = (Path(__file__).parent / "fixtures/apksigner-sdk37.txt").read_text()
+        self.assertEqual(verify_signer(report, CERTIFICATE_SHA256), {CERTIFICATE_SHA256})
+
+    def test_actual_apksigner_numbered_and_sdk_range_output(self):
+        digest = CERTIFICATE_SHA256
+        for report in [f"Signer #1 certificate SHA-256 digest: {digest}\n",
+                       f"Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: {digest}\n"
+                       f"Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: {digest}\n",
+                       f"Signer #1 certificate SHA-256 digest: {digest.upper()}\n"]:
+            self.assertEqual(verify_signer(report, digest), {digest})
+
+    def test_source_stamp_cannot_replace_app_signers_and_mixed_keys_fail(self):
+        digest = CERTIFICATE_SHA256
+        wrong = "0" * 64
+        for report in ["", f"Source Stamp Signer certificate SHA-256 digest: {digest}\n",
+                       f"Signer #1 certificate SHA-256 digest: {wrong}\n",
+                       f"Signer #1 certificate SHA-256 digest: {digest}\nSigner #2 certificate SHA-256 digest: {wrong}\n",
+                       f"Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: {wrong}\n"
+                       f"Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: {digest}\n",
+                       f"V3.0 Signer: certificate SHA-256 digest: {digest}\nUnexpected Signer: certificate SHA-256 digest: {wrong}\n"]:
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                verify_signer(report, digest)
+
     def test_version_codes_order_rcs_patches_and_minor_versions(self):
         tags = ["v0.2.0-rc.47", "v0.2.0-rc.48", "v0.2.1-rc.1", "v0.3.0-rc.1"]
         codes = [version_code(tag)[1] for tag in tags]

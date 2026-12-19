@@ -54,6 +54,7 @@ jobs:
           key: android-release-aarch64
           workspaces: product -> target
           cache-targets: true
+          cache-on-failure: true
           save-if: true
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -143,7 +144,8 @@ jobs:
           KHOR_ANDROID_KEYSTORE_B64: ${{ secrets.KHOR_ANDROID_KEYSTORE_B64 }}
           KHOR_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KHOR_ANDROID_KEYSTORE_PASSWORD }}
           KHOR_ANDROID_KEY_PASSWORD: ${{ secrets.KHOR_ANDROID_KEY_PASSWORD }}
-          KHOR_ANDROID_KEY_ALIAS: ${{ secrets.KHOR_ANDROID_KEY_ALIAS }}
+          KHOR_ANDROID_KEY_ALIAS: ${{ vars.KHOR_ANDROID_KEY_ALIAS }}
+          ANDROID_CERTIFICATE: ${{ vars.KHOR_ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
           test -n "$KHOR_ANDROID_KEYSTORE_B64"
@@ -152,6 +154,8 @@ jobs:
           python3 -c 'import base64,os,pathlib; pathlib.Path(os.environ["KHOR_ANDROID_KEYSTORE"]).write_bytes(base64.b64decode(os.environ["KHOR_ANDROID_KEYSTORE_B64"],validate=True))'
           unset KHOR_ANDROID_KEYSTORE_B64
           trap 'rm -f "$KHOR_ANDROID_KEYSTORE"' EXIT
+          keytool -exportcert -keystore "$KHOR_ANDROID_KEYSTORE" -storetype PKCS12 -storepass:env KHOR_ANDROID_KEYSTORE_PASSWORD -alias "$KHOR_ANDROID_KEY_ALIAS" -file "$RUNNER_TEMP/android-signing.der"
+          python3 -c 'import hashlib,os,pathlib; assert hashlib.sha256(pathlib.Path(os.environ["RUNNER_TEMP"],"android-signing.der").read_bytes()).hexdigest()==os.environ["ANDROID_CERTIFICATE"], "Keystore certificate differs before compilation"'
           for attempt in 1 2 3 4; do
             log="$RUNNER_TEMP/android-release-$attempt.log"
             if npm run tauri -- android build --apk --target aarch64 --config src-tauri/tauri.android-release.json 2>&1 | tee "$log"; then
@@ -174,3 +178,14 @@ jobs:
           path: product/android-product/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Preserve only public signing diagnostics and APK on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-release-diagnostics
+          path: |
+            product/apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+            ${{ runner.temp }}/android-signature.txt
+          if-no-files-found: ignore
+          retention-days: 3
