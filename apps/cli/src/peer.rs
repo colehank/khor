@@ -16,7 +16,7 @@ async fn main() -> Result<()> {
     use serde_json::json;
     use std::{net::SocketAddr, path::Path, time::Duration};
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line)";
+    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin)";
     if args.len() < 2 {
         return Err(usage.into());
     }
@@ -44,6 +44,77 @@ async fn main() -> Result<()> {
                 let _ = tokio::signal::ctrl_c().await;
             })
             .await
+        }
+        "serve-terminal" if args.len() == 4 => {
+            let host = host.with_terminal(Path::new(&args[3]))?;
+            let endpoint = host.bind(args[2].parse()?).await?;
+            print_json(
+                json!({"id":host.id().to_string(),"mode":"terminal-direct-private","addresses":endpoint.addresses()}),
+            )?;
+            host.serve(&endpoint, async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await
+        }
+        "grant-terminal" if args.len() == 6 => {
+            let write = match args[5].as_str() {
+                "read" => false,
+                "write" => true,
+                _ => return Err("grant mode read|write".into()),
+            };
+            let scope =
+                host.grant_terminal(Path::new(&args[2]), args[3].parse()?, &args[4], write)?;
+            print_json(
+                json!({"session":scope.session,"generation":scope.generation,"writable":write}),
+            )
+        }
+        "revoke-terminal" if args.len() == 4 => {
+            host.revoke_terminal(args[2].parse()?, &args[3])?;
+            print_json(json!({"revoked":true}))
+        }
+        "terminal" if args.len() == 9 => {
+            use khor_host::peer::terminal::{Action, Scope};
+            let (write, resume) = match args[8].as_str() {
+                "read" => (false, false),
+                "write" => (true, false),
+                "resume" => (true, true),
+                _ => return Err("view mode read|write|resume".into()),
+            };
+            let endpoint = host.bind(args[2].parse()?).await?;
+            let result = async {
+                let mut client = host
+                    .terminal_connect(&endpoint, args[3].parse()?, args[4].parse()?)
+                    .await?;
+                let reply = client
+                    .attach(
+                        Scope {
+                            session: args[5].clone(),
+                            generation: args[6].clone(),
+                            attachment: args[7].clone(),
+                        },
+                        write,
+                        resume,
+                    )
+                    .await?;
+                print_json(serde_json::to_value(&reply)?)?;
+                if !reply.ok {
+                    return Err("terminal attachment denied or busy".into());
+                }
+                let mut input = tokio::io::stdin();
+                for _ in 0..127 {
+                    let Some(line) = terminal_line(&mut input).await? else {
+                        break;
+                    };
+                    let action: Action = serde_json::from_slice(&line)?;
+                    let reply = client.act(action).await?;
+                    print_json(serde_json::to_value(reply)?)?;
+                }
+                client.close();
+                Result::Ok(())
+            }
+            .await;
+            endpoint.close().await;
+            result
         }
         "probe" if args.len() == 5 || args.len() == 7 => {
             let bind: SocketAddr = args[2].parse()?;
@@ -118,4 +189,23 @@ async fn main() -> Result<()> {
 fn main() {
     eprintln!("P2.1 private identity storage currently requires Unix");
     std::process::exit(1);
+}
+
+#[cfg(unix)]
+async fn terminal_line(input: &mut tokio::io::Stdin) -> Result<Option<Vec<u8>>> {
+    use tokio::io::AsyncReadExt;
+    let mut line = Vec::new();
+    loop {
+        let mut byte = [0];
+        if input.read(&mut byte).await? == 0 {
+            return Ok((!line.is_empty()).then_some(line));
+        }
+        if byte[0] == b'\n' {
+            return Ok(Some(line));
+        }
+        if line.len() >= 8192 {
+            return Err("terminal command too large".into());
+        }
+        line.push(byte[0]);
+    }
 }

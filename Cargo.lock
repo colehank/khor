@@ -1528,6 +1528,7 @@ name = "khor-host"
 version = "0.1.0"
 dependencies = [
  "khor-network",
+ "khor-protocol",
  "khor-resource-graph",
  "khor-runtime",
  "khor-trust",

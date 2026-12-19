@@ -1,5 +1,6 @@
-//! Minimal read-only remote status. No Runtime, Session, shell or local cookie forwarding.
+//! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{DeviceId, Result};
+pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
 use khor_trust::PairedDevices;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ struct PairRecord {
     version: u32,
     node: String,
     peers: BTreeSet<String>,
+    #[serde(default)]
+    terminals: Vec<terminal::Grant>,
 }
 impl Default for PairRecord {
     fn default() -> Self {
@@ -28,6 +31,7 @@ impl Default for PairRecord {
             version: VERSION,
             node: String::new(),
             peers: BTreeSet::new(),
+            terminals: Vec::new(),
         }
     }
 }
@@ -43,6 +47,12 @@ impl PairRecord {
                 return error("invalid paired identity");
             }
         }
+        if self.terminals.len() > 24 {
+            return error("too many terminal grants");
+        }
+        for grant in &self.terminals {
+            grant.validate(&self.peers)?;
+        }
         Ok(())
     }
     fn allows(self, peer: DeviceId) -> bool {
@@ -55,6 +65,7 @@ pub struct PeerHost {
     store: PrivateStore,
     id: DeviceId,
     io: Arc<Semaphore>,
+    terminal: Option<Arc<terminal::Gateway>>,
 }
 impl PeerHost {
     pub fn initialize(path: &Path) -> Result<Self> {
@@ -69,6 +80,7 @@ impl PeerHost {
             store,
             id,
             io: Arc::new(Semaphore::new(4)),
+            terminal: None,
         })
     }
     pub fn id(&self) -> DeviceId {
@@ -78,6 +90,21 @@ impl PeerHost {
         if peer == self.id {
             return error("cannot pair this device with itself");
         }
+        let record: PairRecord = self.store.read_record()?.unwrap_or_default();
+        let sessions: BTreeSet<_> = record
+            .terminals
+            .iter()
+            .filter(|g| g.subject == peer.to_string())
+            .map(|g| g.session.clone())
+            .collect();
+        let _locks: Vec<_> = if allow {
+            Vec::new()
+        } else {
+            sessions
+                .iter()
+                .map(|s| self.store.session_lock(s))
+                .collect::<Result<_>>()?
+        };
         self.store.update_record::<PairRecord>(|record| {
             if record.node.is_empty() {
                 record.node = self.id.to_string();
@@ -86,6 +113,14 @@ impl PeerHost {
             if allow {
                 record.peers.insert(peer.to_string());
             } else {
+                if record
+                    .terminals
+                    .iter()
+                    .any(|g| g.subject == peer.to_string() && !sessions.contains(&g.session))
+                {
+                    return error("terminal policy changed; retry revocation");
+                }
+                record.terminals.retain(|g| g.subject != peer.to_string());
                 record.peers.remove(&peer.to_string());
             }
             record.validate(self.id)
@@ -125,7 +160,11 @@ impl PeerHost {
             if identity.id() != self.id {
                 return error("identity changed");
             }
-            DirectEndpoint::bind(&identity, bind).await
+            if self.terminal.is_some() {
+                DirectEndpoint::bind_terminal(&identity, bind).await
+            } else {
+                DirectEndpoint::bind(&identity, bind).await
+            }
         })
         .await?
     }
@@ -186,6 +225,9 @@ impl PeerHost {
     }
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
         let peer = VerifiedPeer::of(connection);
+        if connection.alpn() == khor_network::p2p::TERMINAL_ALPN {
+            return self.serve_terminal_connection(connection, peer.id()).await;
+        }
         tokio::time::timeout(REQUEST, self.authorize(peer.id())).await??;
         for _ in 0..128 {
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;

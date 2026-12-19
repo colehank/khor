@@ -18,6 +18,7 @@ const RULES: &[(&str, &[&str])] = &[
     (
         "khor-host",
         &[
+            "khor-protocol",
             "khor-runtime",
             "khor-trust",
             "khor-network",
