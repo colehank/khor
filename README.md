@@ -42,7 +42,7 @@ cargo build --workspace --release --locked
 python3 tests/runtime/resources.py target/release/khor-node target/release/khor-session-host "$PWD/runtime-lab/resources"
 ```
 
-`khor-node serve DATA HOST_BINARY` 提供显式数据目录入口，`khor-node request DATA OP_JSON` 用于无敏感数据的开发调试。OP_JSON 是命令行参数，可能被进程列表看到，不能用它投递密码、密钥或私人终端输入。正式客户端应直接使用协议库连接私有端点，并按回执状态处理输入。协议、支持范围和实测见 [本机 Runtime](docs/architecture/runtime-validation.md)。
+`khor-node serve DATA HOST_BINARY` 提供显式数据目录入口，`khor-node request DATA OP_JSON` 用于无敏感数据的开发调试。OP_JSON 是命令行参数，可能被进程列表看到，不能用它投递密码、密钥或私人终端输入。正式客户端应直接使用协议库连接私有端点，并按回执状态处理输入。丢失写入答复时，Runtime CLI 会输出带原请求号和只读核实操作的 `unknown` JSON，并以非零状态退出；不会自动重发业务写入。协议、支持范围和实测见 [本机 Runtime](docs/architecture/runtime-validation.md)。
 
 ## 从这里开始
 

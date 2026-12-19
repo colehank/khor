@@ -19,14 +19,18 @@ mod platform {
         match args[1].as_str() {
             "serve" => serve(&root, args.get(3).ok_or("host binary required")?),
             "request" => {
-                let endpoint: Endpoint = load(&root.join("node.json"))?;
-                let op = serde_json::from_str(args.get(3).ok_or("operation JSON required")?)?;
-                let reply = call(&endpoint, op)?;
+                let op: Op = serde_json::from_str(args.get(3).ok_or("operation JSON required")?)
+                    .map_err(|_| "invalid operation JSON; request not sent")?;
+                let reply = match load::<Endpoint>(&root.join("node.json")) {
+                    Ok(endpoint) => call(&endpoint, op.clone())
+                        .unwrap_or_else(|error| transport_failure(&op, error.as_ref())),
+                    Err(_) => unresolved(&op, Delivery::NotSent),
+                };
                 println!("{}", serde_json::to_string(&reply)?);
                 if reply.ok {
                     Ok(())
                 } else {
-                    fail("operation rejected")
+                    fail("request did not confirm success; inspect JSON outcome")
                 }
             }
             _ => fail("unknown command"),
@@ -149,6 +153,28 @@ mod platform {
         if let Op::Create(start) = &op {
             return create(root, host, start, reaper);
         }
+        if let Op::CreateReceipt { request } = &op {
+            if !valid_id(request) {
+                return fail("invalid request id");
+            }
+            let (saved, id) = match create_record(root, request) {
+                Ok(Some(saved)) => saved,
+                Ok(None) => {
+                    return Ok(Reply::yes(
+                        serde_json::json!({"request":request,"state":"not_found"}),
+                    ));
+                }
+                Err(_) => return Ok(unresolved(&op, Delivery::Unknown)),
+            };
+            return match recorded_session(root, &id, &saved) {
+                Ok(session) => Ok(Reply::yes(
+                    serde_json::json!({"request":request,"state":"confirmed","session":session.public()}),
+                )),
+                Err(_) => Ok(Reply::yes(
+                    serde_json::json!({"request":request,"state":"unknown"}),
+                )),
+            };
+        }
         let (id, generation) = op.target().ok_or("unsupported node operation")?;
         if !valid_id(id) {
             return fail("invalid session id");
@@ -217,7 +243,41 @@ mod platform {
             output.next = start + output.bytes.len() as u64;
             return Ok(Reply::yes(output));
         }
-        call(&session.endpoint, op)
+        let reply = call(&session.endpoint, op.clone())
+            .unwrap_or_else(|error| transport_failure(&op, error.as_ref()));
+        Ok(reply)
+    }
+    fn create_record(root: &Path, request: &str) -> Result<Option<(Start, String)>> {
+        check_private_dir(&root.join("creates"))?;
+        let path = root.join("creates").join(request);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        let (saved, id): (Start, String) =
+            load(&path).map_err(|_| "create record unavailable; reconcile original request")?;
+        if saved.request != request || !valid_id(&id) {
+            return fail("create record identity mismatch");
+        }
+        Ok(Some((saved, id)))
+    }
+    fn recorded_session(root: &Path, id: &str, start: &Start) -> Result<Session> {
+        if !valid_id(id) {
+            return fail("invalid recorded session id");
+        }
+        check_private_dir(&root.join("sessions"))?;
+        let dir = root.join("sessions").join(id);
+        check_private_dir(&dir)?;
+        let bound: Start = load(&dir.join("start.json"))?;
+        if bound != *start {
+            return fail("recorded start identity mismatch");
+        }
+        let session: Session = load(&dir.join("session.json"))?;
+        if session.id != id || !valid_id(&session.generation) {
+            return fail("recorded session identity mismatch");
+        }
+        Ok(session)
     }
     fn create(
         root: &Path,
@@ -228,47 +288,49 @@ mod platform {
         if !valid_id(&start.request) {
             return fail("invalid request id");
         }
+        check_private_dir(&root.join("creates"))?;
+        check_private_dir(&root.join("sessions"))?;
         let intent = root.join("creates").join(&start.request);
         let _creation = lock(&intent.with_extension("lock"))?;
-        let (saved, id): (Start, String) = if intent.exists() {
-            let saved: (Start, String) = load(&intent)?;
-            if saved.0 != *start {
-                return fail("create request conflict");
-            }
-            saved
-        } else {
-            let id = token()?;
-            save(&intent, &(start, &id))?;
-            let dir = root.join("sessions").join(&id);
-            private_dir(&dir)?;
-            save(&dir.join("start.json"), start)?;
-            // No inherited terminal, pipe, credential arguments or client lifetime.
-            use std::os::unix::process::CommandExt;
-            let child = Command::new(host)
-                .arg(&dir)
-                .process_group(0)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?;
-            reaper
-                .send(child)
-                .map_err(|_| "node child reaper unavailable")?;
-            (start.clone(), id)
-        };
-        let _ = saved;
-        let path = root.join("sessions").join(id).join("session.json");
-        let deadline = Instant::now() + Duration::from_secs(1);
-        loop {
-            if path.exists() {
-                let session: Session = load(&path)?;
-                return Ok(Reply::yes(session.public()));
-            }
-            if Instant::now() >= deadline {
-                return fail("create outcome unknown; retain request id and query again");
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        let existing = create_record(root, &start.request)?;
+        if existing.as_ref().is_some_and(|(saved, _)| saved != start) {
+            return fail("create request conflict");
         }
+        let accepted = (|| -> Result<Reply> {
+            let id = if let Some((_, id)) = existing {
+                id
+            } else {
+                let id = token()?;
+                save(&intent, &(start, &id))?;
+                let dir = root.join("sessions").join(&id);
+                private_dir(&dir)?;
+                save(&dir.join("start.json"), start)?;
+                use std::os::unix::process::CommandExt;
+                let child = Command::new(host)
+                    .arg(&dir)
+                    .process_group(0)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()?;
+                reaper
+                    .send(child)
+                    .map_err(|_| "node child reaper unavailable")?;
+                id
+            };
+            let path = root.join("sessions").join(&id).join("session.json");
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                if path.exists() {
+                    return Ok(Reply::yes(recorded_session(root, &id, start)?.public()));
+                }
+                if Instant::now() >= deadline {
+                    return Ok(unresolved(&Op::Create(start.clone()), Delivery::Unknown));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })();
+        accepted.or_else(|_| Ok(unresolved(&Op::Create(start.clone()), Delivery::Unknown)))
     }
 }
 #[cfg(unix)]

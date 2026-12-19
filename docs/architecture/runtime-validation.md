@@ -52,3 +52,34 @@ python3 tests/runtime/receipt_publication.py target/debug/khor-node target/debug
 ```
 
 `--case publish-pause|publish-error|owner-close` 可单独复现相应边界。旧基线 `c5c31ebdf` 的三个定向用例分别失败，修复后全部通过；没有增加输入重试或延长生产超时。
+
+## Runtime 请求结果未知
+
+本机传输期限维持 2 秒，不把等不到答复当成撤销或明确拒绝。`khor-node request` 对可能已投递、但失去答复的写请求输出非零退出码和 JSON：`ok:false`，`value.state:"unknown"`，携带原 `operation`、`request` 以及只读 `reconcile` 操作。JSON 不包含 cookie、工作目录、启动参数或输入字节。打印恢复操作不会自动执行它，也不会重发业务写入。
+
+| 观察结果 | 含义与下一步 |
+|---|---|
+| `not_sent` | 在端点读取、版本／帧检查或连接阶段就失败，还未发送本次请求帧，不会覆盖同号旧操作的状态。不会自动重试 |
+| `unknown` | 可能已接单或执行；保留原请求号，执行返回的只读核实操作。不能换号重发输入 |
+| 明确的 `ok:false` 拒绝答复 | 原端点已返回拒绝，如错误代次、凭据失效、请求参数冲突或忙；不改写为 unknown |
+| `unavailable` | 只读核实本身暂不可用；原业务结果仍须保留，不能据此推断未执行 |
+
+创建使用新增的只读 `CreateReceipt`，输入使用原 `Receipt`。例如：
+
+```json
+{"CreateReceipt":{"request":"original-create-id"}}
+```
+
+查询不加载 Start 参数去执行，也不创建宿主。`confirmed` 带原会话公开身份，只表示已有创建记录，不保证当前仍在线或可写；`unknown` 表示已见接纳意图但尚不能确认对应宿主。`not_found` 仅说明本次读取时没有观察到意图，**不能证明此前结果未知的 Create 没有执行**：并发请求可能尚未发布记录。保持原号只读核实，不能以 not_found 触发自动重建。
+
+保存的 request、Session ID、会话私有子目录中的 start.json 与原始 Start、最终 session.id 必须相互一致；start.json 会持久保留。悬空链接、读取错误、不安全目录、无效 ID 或损坏记录不得被当成 not_found／confirmed，也不能被 Create 覆盖后再启动第二个宿主。
+
+旧 Node 可能明确拒绝不认识的 CreateReceipt；这是只读查询能力不可用，不是原 Create 已被拒绝。保留原 unknown 与请求号，待可核实的 Node 或人工对账，不回退为自动重发 Create。Input 的 delivered 仍只表示字节交给原代次 PTY，不表示 Shell 命令成功。
+
+`tests/runtime/outcome.py` 只暂停自己创建的真实 Node，使 Create 和 Input 都在原期限内丢失答复；恢复后按原号只读核实，重启 Node 仍为相同 Host／Shell、一个输入副作用，缺失查询不产生宿主。另测明确拒绝、错误凭据、未发送、损坏和不一致记录。原基线 f95e8f71d 在 Create、Input 两项分别红测，协议单测还覆盖收到完整帧后丢答复、拒绝答复保持不变、发送前超大帧失败和恢复 JSON 脱敏。
+
+```sh
+python3 tests/runtime/outcome.py target/debug/khor-node target/debug/khor-session-host "$PWD/runtime-lab/outcome"
+```
+
+协议库的 `call` 继续通过 Result/Err 返回传输故障，不把故障伪装成成功回执；Runtime CLI／Node 边界才生成上述 JSON。远端终端、分享、接管与撤权继续使用既有授权和回执路径。
