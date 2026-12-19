@@ -14,6 +14,9 @@ on:
       frontend_run:
         type: string
         default: ''
+      reuse_apk_run:
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
@@ -43,13 +46,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.tools_sha || github.sha }}
+          fetch-depth: 0
           path: release-tools
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.95.0
+        if: inputs.reuse_apk_run == ''
         with:
           targets: aarch64-linux-android, x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
+        if: inputs.reuse_apk_run == ''
         with:
           key: android-release-aarch64
           workspaces: product -> target
@@ -64,6 +70,7 @@ jobs:
           cache-dependency-path: product/apps/gui/package-lock.json
 
       - name: Install Android SDK packages
+        if: inputs.reuse_apk_run == ''
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
@@ -75,6 +82,7 @@ jobs:
           test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 
       - name: Install JS dependencies
+        if: inputs.reuse_apk_run == ''
         run: npm ci --prefix product/apps/gui
 
       # The generated Gradle project's rustBuild* tasks call `cargo tauri
@@ -82,6 +90,7 @@ jobs:
       # the `tauri` command. Install the cargo subcommand so Gradle can build
       # the Rust library for the selected Android target.
       - name: Install Tauri CLI for Gradle
+        if: inputs.reuse_apk_run == ''
         run: cargo install tauri-cli --version 2.12.4 --locked
 
       # Maven Central rate-limits shared GitHub runners (HTTP 429). Resolve
@@ -90,6 +99,7 @@ jobs:
       # as fallbacks. Also configure buildSrc, whose plugins are resolved in a
       # nested Gradle build before the project repositories are visible.
       - name: Configure Maven Central mirror for hosted runners
+        if: inputs.reuse_apk_run == ''
         shell: bash
         run: |
           mkdir -p "$HOME/.gradle/init.d"
@@ -126,6 +136,7 @@ jobs:
           EOF
 
       - name: Mobile source contracts
+        if: inputs.reuse_apk_run == ''
         run: npm run mobile:static --prefix product/apps/gui
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -138,6 +149,7 @@ jobs:
         working-directory: product
         run: python3 ../release-tools/scripts/android_release.py prepare --tag "$ANDROID_RELEASE_TAG" --frontend ../frontend
       - name: Build signed release APK
+        if: inputs.reuse_apk_run == ''
         working-directory: product/apps/gui
         env:
           NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
@@ -166,6 +178,36 @@ jobs:
             fi
             sleep $((attempt * 30))
           done
+      - name: Validate prior compilation provenance
+        if: inputs.reuse_apk_run != ''
+        id: reuse
+        working-directory: product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_REUSE_RUN: ${{ inputs.reuse_apk_run }}
+        run: python3 ../release-tools/scripts/android_release.py reuse --tag "$ANDROID_RELEASE_TAG" --frontend ../frontend --reuse-run "$ANDROID_REUSE_RUN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.reuse_apk_run != ''
+        with:
+          artifact-ids: ${{ steps.reuse.outputs.artifact_id }}
+          path: retained-apk
+          run-id: ${{ inputs.reuse_apk_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - name: Restore retained APK and install inspection tools
+        if: inputs.reuse_apk_run != ''
+        working-directory: product
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          files=list(Path('../retained-apk').rglob('*.apk'))
+          if len(files)!=1: raise ValueError('Expected one retained signed APK')
+          target=Path('apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk')
+          target.parent.mkdir(parents=True,exist_ok=True)
+          shutil.copyfile(files[0],target)
+          PY
       - name: Verify signer, install metadata, frontend and 16 KB alignment
         working-directory: product
         env:
@@ -179,6 +221,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.reuse_apk_run != ''
+        with:
+          name: android-reuse-origin
+          path: product/android-reuse-origin.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Preserve only public signing diagnostics and APK on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -187,5 +237,6 @@ jobs:
           path: |
             product/apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
             ${{ runner.temp }}/android-signature.txt
+            ${{ runner.temp }}/android-badging.txt
           if-no-files-found: ignore
           retention-days: 3

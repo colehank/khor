@@ -38,7 +38,20 @@ publishes an immutable android-vX.Y.Z-rc.N release. Large APKs stay in GitHub's
 build and publication network. This avoids a local download and reupload.
 After publication, dispatch site-pages.yml from main for the original RC.
 
-APK certificate output is read from the official apksigner. SDK 37 uses the
-V3.0 Signer prefix in verbose output. A real SDK 37 signing report is retained
-as a regression fixture. Numbered and SDK-range signer formats remain accepted,
-and every reported application certificate must match the pinned certificate.
+APK certificate output is read from the official apksigner. SDK 37 uses V2 and
+V3.0 signer prefixes, and aapt2 reports minSdkVersion instead of sdkVersion.
+Real SDK output is retained as regression fixtures. Numbered and SDK-range
+signer formats remain accepted. Every application certificate must match the
+pinned certificate; conflicting SDK levels or additional ABIs fail validation.
+
+If compilation succeeds but packaging fails, a manual Android supplement run
+can set reuse_apk_run to the failed compilation run. Its driver must be an
+ancestor of the current driver, its source binding, mobile contracts and
+compilation must have succeeded, and the retained diagnostic artifact must
+match that run and its immutable GitHub digest. The exact artifact ID is used
+for download. All signature, package, version, ABI, alignment and embedded
+frontend checks run again. The original compilation is recorded in the separate
+android-reuse-origin artifact; the candidate receipt belongs to the successful
+revalidation run. This path uses the existing signed bytes without exporting
+the private signing key or invoking compilation. Ordinary RC builds still
+compile and sign by default.

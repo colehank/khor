@@ -5,11 +5,47 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from android_release import CERTIFICATE_SHA256, validate_build, verify_signer, version_code
+from android_release import CERTIFICATE_SHA256, validate_build, validate_reuse, verify_badging, verify_signer, version_code
 from release_candidate import CURRENT_PLATFORMS, SCHEMA2_PLATFORMS, platforms
 
 
 class AndroidReleaseTests(unittest.TestCase):
+    def test_real_sdk37_badging_and_legacy_sdk_label(self):
+        report = (Path(__file__).parent / "fixtures/aapt2-sdk37.txt").read_text()
+        for value in (report, report.replace("minSdkVersion:", "sdkVersion:")):
+            verify_badging(value, "v0.2.0-rc.47")
+        for value in (report.replace("'24'", "'25'"), report.replace("'arm64-v8a'", "'x86_64'"),
+                      report.replace("'arm64-v8a'", "'arm64-v8a' 'x86_64'"), report + "application-debuggable\n",
+                      report + "sdkVersion:'23'\n", report.replace("versionCode='2000094'", "versionCode='2000096'")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                verify_badging(value, "v0.2.0-rc.47")
+
+    def test_reuse_requires_reviewed_successful_compilation_and_bound_artifact(self):
+        run = dict(id=12, repository={"full_name": "colehank/khor"}, event="workflow_dispatch",
+                   status="completed", conclusion="failure", path=".github/workflows/android.yml", head_sha="a" * 40)
+        jobs = [dict(name="signed-supplement / apk", status="completed", steps=[
+            dict(name=name, conclusion="success") for name in
+            ("Mobile source contracts", "Bind the exact source, frontend and Android version", "Build signed release APK")])]
+        artifacts = [dict(id=13, name="android-release-diagnostics", expired=False,
+                          workflow_run=dict(id=12, head_sha="a" * 40), digest="sha256:" + "b" * 64)]
+        self.assertEqual(validate_reuse(run, jobs, artifacts, ancestor=True), artifacts[0])
+        with self.assertRaises(ValueError):
+            validate_reuse(run, jobs, artifacts, ancestor=False)
+        for key,value in (("repository", {"full_name":"other/repo"}), ("event","pull_request"),
+                          ("status","in_progress"), ("path",".github/workflows/release.yml"), ("id",None)):
+            bad = dict(run, **{key:value})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate_reuse(bad, jobs, artifacts, ancestor=True)
+        for key,value in (("expired",True), ("workflow_run",dict(id=99,head_sha="a"*40)),
+                          ("workflow_run",dict(id=12,head_sha="c"*40)), ("digest",""), ("id",0)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate_reuse(run, jobs, [dict(artifacts[0],**{key:value})], ancestor=True)
+        for compiled in ([], [dict(jobs[0],steps=jobs[0]["steps"][:-1])]):
+            with self.assertRaises(ValueError):
+                validate_reuse(run, compiled, artifacts, ancestor=True)
+        with self.assertRaises(ValueError):
+            validate_reuse(run, jobs, artifacts * 2, ancestor=True)
+
     def test_sdk37_real_tool_output(self):
         for name in ("apksigner-sdk37.txt", "apksigner-sdk37-v2.txt"):
             report = (Path(__file__).parent / "fixtures" / name).read_text()

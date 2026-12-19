@@ -15,6 +15,10 @@ on:
         description: Original RC run containing its frontend artifact
         type: string
         default: ''
+      reuse_apk_run:
+        description: Failed signed run whose compiled APK should be fully revalidated
+        type: string
+        default: ''
   pull_request:
     paths:
       - apps/gui/**
@@ -199,4 +203,5 @@ jobs:
       tools_sha: ${{ github.sha }}
       release_tag: ${{ inputs.release_tag }}
       frontend_run: ${{ inputs.frontend_run }}
+      reuse_apk_run: ${{ inputs.reuse_apk_run }}
     secrets: inherit
