@@ -80,7 +80,7 @@ export function PathField({
   const [offer,setOffer]=useState<Offer|null>(null),[picking,setPicking]=useState(false);
   const [home,setHome]=useState<{machine:string;path:string}|null>(null);
   const [focused,setFocused]=useState(false);
-  const input=useRef<HTMLInputElement>(null);
+  const focus=useRef(false);
   const edits=useRef({machine,typed:false});
   if(edits.current.machine!==machine)edits.current={machine,typed:false};
   useEffect(()=>{
@@ -91,7 +91,7 @@ export function PathField({
   useEffect(()=>{
     // A delayed home can land between focus and the first keystroke.
     // Leave the caret alone. Blur can still fill an untouched field.
-    if(!focused&&document.activeElement!==input.current&&value===""&&!edits.current.typed&&home?.machine===machine)onValueChange(home.path);
+    if(!focus.current&&value===""&&!edits.current.typed&&home?.machine===machine)onValueChange(home.path);
   },[focused,value,machine,home,onValueChange]);
 
   // A different machine is a different disk: nothing listed for the
@@ -170,13 +170,13 @@ export function PathField({
 
  const browser=picking?<Suspense fallback={null}><PathLocationPicker key={machine} machine={machine} path={settledPath(value)} onCancel={()=>setPicking(false)} onPick={path=>{onValueChange(path);setPicking(false);}}/></Suspense>:null;
  const trailing=!files?<FieldIconButton data-path-browse aria-label={gui.dir_picker} title={gui.dir_picker} disabled={rest.disabled||picking} onMouseDown={event=>event.preventDefault()} onClick={()=>setPicking(true)}>{picking?<Spinner size="sm"/>:<IconFiles/>}</FieldIconButton>:undefined;
- return <><Combobox {...rest} ref={input} embedded={inPill} data-path-field data-path-in-pill={inPill||undefined}
+ return <><Combobox {...rest} embedded={inPill} data-path-field data-path-in-pill={inPill||undefined}
   icon={icon} trailing={trailing} hideToggle={!!trailing} allowCustom keepOpen
   placeholder={rest.placeholder??gui.dir_path_hint} inputValue={value} value={null}
   items={names.map(name=>({value:name,label:name,mark:{'data-path-completion':name,'data-omni-item':name}}))} filter={()=>true} empty={null}
   listMark={{'data-path-suggestions':true}} listNote={fresh?.truncated?gui.path_results_cut:undefined} side={placement==='above'?'top':undefined}
-  onFocus={event=>{setFocused(true);rest.onFocus?.(event);}}
-  onBlur={event=>{setFocused(false);rest.onBlur?.(event);}}
+  onFocus={event=>{focus.current=true;setFocused(true);rest.onFocus?.(event);}}
+  onBlur={event=>{focus.current=false;setFocused(false);rest.onBlur?.(event);}}
   onInputValueChange={next=>{edits.current.typed=true;onValueChange(next);}}
   onItemSelect={take}
   onKeyDown={event=>{
