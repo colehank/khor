@@ -156,7 +156,12 @@ mod platform {
                         }
                         match request.op {
                             Op::Read { cursor, .. } => {
-                                Ok(Reply::yes(snapshot(&buffer, cursor, false)))
+                                let mut output = snapshot(&buffer, cursor, false);
+                                if cursor == u64::MAX {
+                                    output.input_ready =
+                                        Some(!state.lock().expect("writer state mutex").busy);
+                                }
+                                Ok(Reply::yes(output))
                             }
                             Op::Receipt { request, .. } => {
                                 if !valid_id(&request) {
@@ -295,6 +300,7 @@ mod platform {
             gap: cursor < oldest || cursor > b.end,
             bytes,
             exited,
+            input_ready: None,
         }
     }
 }

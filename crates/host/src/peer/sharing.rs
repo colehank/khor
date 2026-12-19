@@ -766,7 +766,8 @@ impl PeerHost {
                             let endpoint:local::Endpoint=local::load(&clock.runtime.join("node.json"))?;
                             let reply=local::call(&endpoint,local::Op::Read{session:resource.id,generation:resource.generation,cursor})?;
                             if !reply.ok { return error("Runtime read rejected"); }
-                            let output:local::Output=serde_json::from_value(reply.value)?;
+                            let mut output:local::Output=serde_json::from_value(reply.value)?;
+                            output.input_ready=None;
                             Ok(serde_json::to_value(output)?)
                         }
                         Kind::Inbox=>host.sharing_read(Some(clock),|r,now| {context.authorize(r,host.id,now)?;let messages:Vec<_>=r.messages.iter().filter(|m| m.resource==resource.id).collect();let next=r.resources.iter().find(|p|p.id==resource.id).ok_or("inbox missing")?.start;Ok(json!({"messages":messages.iter().filter(|m| m.sequence>=cursor).map(|m|json!({"sequence":m.sequence,"text":m.text})).collect::<Vec<_>>(),"next":next,"gap":cursor<messages.first().map_or(next,|m|m.sequence)}))}),

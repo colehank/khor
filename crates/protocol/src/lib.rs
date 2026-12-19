@@ -136,6 +136,10 @@ pub struct Output {
     pub gap: bool,
     pub bytes: Vec<u8>,
     pub exited: bool,
+    /// Live Host capacity for a Read at u64::MAX. Missing on older Hosts or
+    /// ordinary output; never a reservation or permission to replay Input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_ready: Option<bool>,
 }
 
 pub fn token() -> Result<String> {
@@ -276,5 +280,27 @@ pub fn digest(bytes: &[u8]) -> String {
 impl Session {
     pub fn public(&self) -> serde_json::Value {
         serde_json::json!({"id":self.id,"generation":self.generation,"host_pid":self.host_pid,"shell_pid":self.shell_pid,"protocol":self.endpoint.version})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_output_omits_optional_live_capacity() {
+        let legacy = serde_json::json!({"start":0,"next":0,"gap":false,"bytes":[],"exited":false});
+        let output: Output = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(output.input_ready, None);
+        assert_eq!(serde_json::to_value(&output).unwrap(), legacy);
+        let mut live = output;
+        live.input_ready = Some(false);
+        let encoded = serde_json::to_value(live).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Output>(encoded)
+                .unwrap()
+                .input_ready,
+            Some(false)
+        );
     }
 }
