@@ -174,9 +174,32 @@ mod platform {
             if !valid_id(request) {
                 return fail("invalid request id");
             }
-            if let Ok(receipt) = load::<InputReceipt>(&dir.join("receipts").join(request)) {
-                return Ok(Reply::yes(receipt));
+            // A renamed record is visible before its directory sync and write permit release.
+            // The live Host owns publication; do not bypass it by reading that file.
+            if session.endpoint.version != VERSION {
+                return fail("incompatible endpoint; original process retained");
             }
+            let mut owner = lock(&dir.join("host.lock")).ok();
+            if owner.is_none() {
+                if let Ok(reply) = call(&session.endpoint, op.clone()) {
+                    return Ok(reply);
+                }
+                // The listener may have closed while we connected. Recheck ownership.
+                owner = lock(&dir.join("host.lock")).ok();
+            }
+            let path = dir.join("receipts").join(request);
+            let mut receipt: InputReceipt = load(&path)?;
+            if owner.is_some() {
+                // The Host may have crashed between rename and fsync. Explicitly reconcile
+                // the surviving record before reporting a durable outcome.
+                std::fs::File::open(&path)?.sync_all()?;
+                std::fs::File::open(dir.join("receipts"))?.sync_all()?;
+            } else {
+                // During shutdown the listener can close before the owner lock is released.
+                // Preserve queryability without treating an unpublished record as committed.
+                receipt.state = "unknown".into();
+            }
+            return Ok(Reply::yes(receipt));
         }
         if let Op::Read { cursor, .. } = &op
             && let Ok(mut output) = load::<Output>(&dir.join("final.json"))

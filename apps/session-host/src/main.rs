@@ -3,7 +3,7 @@ mod platform {
     use khor_protocol::*;
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     use std::{
-        collections::VecDeque,
+        collections::{BTreeMap, VecDeque},
         fs,
         io::{Read, Write},
         net::TcpListener,
@@ -18,7 +18,14 @@ mod platform {
         bytes: VecDeque<u8>,
         end: u64,
     }
+    #[derive(Default)]
+    struct WriterState {
+        busy: bool,
+        // Bounded by receipt_order. Only a fully successful durable save publishes delivered.
+        receipts: BTreeMap<String, InputReceipt>,
+    }
     struct WriteJob {
+        request: String,
         bytes: Vec<u8>,
         path: PathBuf,
         receipt: InputReceipt,
@@ -72,8 +79,8 @@ mod platform {
         };
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
-        let busy = Arc::new(AtomicBool::new(false));
-        let writing = busy.clone();
+        let state = Arc::new(Mutex::new(WriterState::default()));
+        let writing = state.clone();
         let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<WriteJob>(1);
         std::thread::spawn(move || {
             while let Ok(mut job) = write_rx.recv() {
@@ -84,7 +91,13 @@ mod platform {
                     save(&job.path, &job.receipt)?;
                     Ok(job.receipt)
                 })();
-                writing.store(false, Ordering::Release);
+                {
+                    let mut state = writing.lock().expect("writer state mutex");
+                    if let Ok(receipt) = &result {
+                        state.receipts.insert(job.request, receipt.clone());
+                    }
+                    state.busy = false;
+                }
                 let _ = job.reply.send(result);
             }
         });
@@ -149,8 +162,11 @@ mod platform {
                                 if !valid_id(&request) {
                                     return fail("invalid request id");
                                 }
-                                let receipt: InputReceipt =
-                                    load(&dir.join("receipts").join(&request))?;
+                                let state = state.lock().expect("writer state mutex");
+                                let receipt = state
+                                    .receipts
+                                    .get(&request)
+                                    .ok_or("receipt expired or unknown")?;
                                 Ok(Reply::yes(receipt))
                             }
                             Op::Input { request, bytes, .. } => {
@@ -161,8 +177,13 @@ mod platform {
                                     return fail("invalid input id or size");
                                 }
                                 let path = dir.join("receipts").join(&request);
-                                if path.exists() {
-                                    let old: InputReceipt = load(&path)?;
+                                let old = state
+                                    .lock()
+                                    .expect("writer state mutex")
+                                    .receipts
+                                    .get(&request)
+                                    .cloned();
+                                if let Some(old) = old {
                                     if old.digest != digest(&bytes)
                                         || old.generation != session.generation
                                     {
@@ -170,7 +191,7 @@ mod platform {
                                     }
                                     return Ok(Reply::yes(old));
                                 }
-                                if busy.load(Ordering::Acquire) {
+                                if state.lock().expect("writer state mutex").busy {
                                     return fail("input busy; request not accepted");
                                 }
                                 let sequence = request.parse::<u64>()?;
@@ -190,14 +211,24 @@ mod platform {
                                     let oldest =
                                         receipt_order.front().expect("receipt window nonempty");
                                     fs::remove_file(dir.join("receipts").join(oldest))?;
+                                    state
+                                        .lock()
+                                        .expect("writer state mutex")
+                                        .receipts
+                                        .remove(oldest);
                                     receipt_order.pop_front();
                                 }
                                 save(&path, &receipt)?;
                                 receipt_order.push_back(request.clone());
                                 let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-                                busy.store(true, Ordering::Release);
+                                {
+                                    let mut state = state.lock().expect("writer state mutex");
+                                    state.receipts.insert(request.clone(), receipt.clone());
+                                    state.busy = true;
+                                }
                                 if write_tx
                                     .try_send(WriteJob {
+                                        request,
                                         bytes,
                                         path,
                                         receipt: receipt.clone(),
@@ -205,7 +236,7 @@ mod platform {
                                     })
                                     .is_err()
                                 {
-                                    busy.store(false, Ordering::Release);
+                                    state.lock().expect("writer state mutex").busy = false;
                                     return fail(
                                         "input writer unavailable; reserved outcome unknown",
                                     );
