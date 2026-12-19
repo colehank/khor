@@ -51,6 +51,7 @@ python3 tests/runtime/resources.py target/release/khor-node target/release/khor-
 - [五个领域与 Host](docs/architecture/workspace.md) 说明代码目录、执行路径、依赖约束和扩展方式。
 - [架构总图与会话模型](docs/architecture/rebuild.md) 说明任务在哪里执行、谁能操作，以及断线后怎样接回原会话。
 - [选型记录](docs/decisions/README.md) 区分已确定方向和待验证方案。
+- [网络继承审计](docs/architecture/network-inheritance.md) 对照旧网络能力、补丁退出条件和 P2 分阶段验收。
 - [技术尽调](docs/research/README.md) 汇集上游源码调查、替换条件与验收用例。
 
 ![设备连接、资源归属和开放插件接口](docs/architecture/rebuild.svg)

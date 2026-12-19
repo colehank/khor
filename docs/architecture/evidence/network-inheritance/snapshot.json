@@ -1,0 +1,1204 @@
+{
+  "schema": 1,
+  "scope": "static-source-only; test existence is not execution",
+  "history": "609cf5c1c67d31243ef29f1996e8580a05d3581c",
+  "rebuild_base": "c5c31ebdf",
+  "research_snapshot": "99875be2afdcf4bac1a911502412b61c0ef6a182",
+  "manifest_sha256": "fa385cc5e55a20551207953799ef87e0d2d52bc88e628bfb6ebf9beaf212b473",
+  "upstream_archive_check": "Four network candidate archives SHA-256 verified in memory 2026-12-19; no runtime/compatibility claim. patchbay archive not fetched this run.",
+  "packages": [
+    {
+      "crate": "iroh",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db",
+        "release": "2026-11-19T04:26:23Z",
+        "upstream_commit": "ea3bbb6ab41fa23816d7f9e3220ab77d444435b2",
+        "url": "https://static.crates.io/crates/iroh/iroh-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+        "release": "2026-12-10T19:54:16Z",
+        "upstream_commit": "21eba9a79aacee3542db5ca2e820c8414e36f26f",
+        "url": "https://static.crates.io/crates/iroh/iroh-1.7.0.crate"
+      },
+      "changed_files": [
+        {
+          "path": "vendor/iroh/src/address_lookup.rs",
+          "sha256": "9b67a6a4e5c6fbc07b7eb48bb1c3de3d80e41ba9d4764b58cd1d635ff477713f"
+        },
+        {
+          "path": "vendor/iroh/src/address_lookup/pkarr.rs",
+          "sha256": "ce3c7b19e0e9f3be6f9f1da1e147103b18208cc8db3f80e3ec589cdabce085bd"
+        },
+        {
+          "path": "vendor/iroh/src/endpoint.rs",
+          "sha256": "9d737b66792862ccccc89dfe01a3982a0147f971c60443f48bc5e1a0a1d36427"
+        },
+        {
+          "path": "vendor/iroh/src/net_report.rs",
+          "sha256": "5ecf44493b806fcccf529c024536767a6a19117fb168b949b3e10aa85cfa09de"
+        },
+        {
+          "path": "vendor/iroh/src/net_report/reportgen.rs",
+          "sha256": "0544f65f287c81ca15530c26dc3d5b47a678485a211fda9e740edf2459c87642"
+        },
+        {
+          "path": "vendor/iroh/src/socket.rs",
+          "sha256": "d1ce44f0ad55efcfedad0a292d6fd4c2c039e55d48f62673b30d85eb01629bb3"
+        },
+        {
+          "path": "vendor/iroh/src/socket/biased_rtt_path_selector.rs",
+          "sha256": "c0b394b97c34859baf5d7f62f0f2d09b33d2a90761667f27c8f9f8f894eb3276"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map.rs",
+          "sha256": "01d7230385fa72ba6694de34f3d599a7486de6975d6c89ebb4d749f91f42dfa5"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+          "sha256": "8741d9ce83758dc682da321763ffe0a992cf6761d9e99ba830fbe00d27f8fa79"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/cold_hint_tests.rs",
+          "sha256": "687d22c4e522b61120581741f79ab05d84035869ca27b667fc82c8ea08361af3"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/confirmation_identity_tests.rs",
+          "sha256": "1602b456be3a745cce9e09201ef669131d7ce2972b02a90f3bc2b92ac0ce1fca"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/normal_gain_tests.rs",
+          "sha256": "1a438be8efad936f2c6ad78487145d5c09258b07933ca5fffcfdc8d69f2cf56e"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/path_state.rs",
+          "sha256": "d911b79cf2672ded50aeeb2b32831182b5b9b64d3ecc165e82f6bde2448f5b84"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/path_watcher.rs",
+          "sha256": "0f8482d19ef1248c83bdd73dea669c4768c46c80b89c40357dfab72ea8a12a3e"
+        },
+        {
+          "path": "vendor/iroh/src/socket/remote_map/remote_state/recovery_baseline_tests.rs",
+          "sha256": "1e56dd45ed612194c81d2bbeed9dab2cb401104157f5e874d7727d4aec73b8d0"
+        },
+        {
+          "path": "vendor/iroh/src/socket/transports.rs",
+          "sha256": "d051455f7bbf5a83ada8d437243e12752bd2d67398e332142a1c7ad618da8dcd"
+        },
+        {
+          "path": "vendor/iroh/src/socket/transports/relay.rs",
+          "sha256": "8240769e9ef8adaf20bc6f8a4d1f981d011d66d82539dd3275606f1c283c8644"
+        },
+        {
+          "path": "vendor/iroh/src/socket/transports/relay/actor.rs",
+          "sha256": "adb7221dbda8865c6d51e7230229cd4ae08f256ab48ce97af8736d0953f64365"
+        },
+        {
+          "path": "vendor/iroh/src/socket/transports/relay/send_watch.rs",
+          "sha256": "a256538b3f7cec45538f08000cc9e068f66c17409c467669744e7405367f2b60"
+        },
+        {
+          "path": "vendor/iroh/src/test_utils/test_transport.rs",
+          "sha256": "835872eb94c871851f987d63cdb59f0ce25706f66516662ed4915e7d7c899311"
+        },
+        {
+          "path": "vendor/iroh/src/util.rs",
+          "sha256": "46e9504cc35f994788faa3abed5625a262de51bee5f2703f88f859062da88391"
+        }
+      ]
+    },
+    {
+      "crate": "noq-proto",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "afb15c81d1f9b529d0c1f5095ee2e799eca9f361aa5f712424e758ce90f825d3",
+        "release": "2026-11-19T03:01:24Z",
+        "upstream_commit": "c7b87d5843c2335c8a15b21324fb4fce99572ed8",
+        "url": "https://static.crates.io/crates/noq-proto/noq-proto-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+        "release": "2026-12-09T18:59:43Z",
+        "upstream_commit": "192aa482b8f4cdbf39f97b757cebb6b4a787f023",
+        "url": "https://static.crates.io/crates/noq-proto/noq-proto-1.7.0.crate"
+      },
+      "changed_files": [
+        {
+          "path": "vendor/noq-proto/src/config/transport.rs",
+          "sha256": "e4a69e1642e5991121dde63b77628dd1bf12b8cdccece0cef555769e74cbb169"
+        },
+        {
+          "path": "vendor/noq-proto/src/congestion.rs",
+          "sha256": "bc89582d5895cd2aed2b90188e42f6c66893c5a3b1a0e9135e46179b7b9fef2b"
+        },
+        {
+          "path": "vendor/noq-proto/src/congestion/bbr3/mod.rs",
+          "sha256": "bcfb599eb0315e04cf9ea2325802b41e20dd3d6c26a652faec9e520208e1155c"
+        },
+        {
+          "path": "vendor/noq-proto/src/connection/ack_sampling_contract.rs",
+          "sha256": "851887f5a380648547d34eca927ed30788f197748114cb960669116208f75613"
+        },
+        {
+          "path": "vendor/noq-proto/src/connection/mod.rs",
+          "sha256": "19c3f595384627ac10887fcdb073f5508265def631800c80ca7ffd3a08cef9bd"
+        },
+        {
+          "path": "vendor/noq-proto/src/connection/paths.rs",
+          "sha256": "d5b91314310ea2c128f97b2c00ac2d5e539eec3397ef3166c5b671ddfb10a7d9"
+        },
+        {
+          "path": "vendor/noq-proto/src/connection/state.rs",
+          "sha256": "35f41a6aaa9810ded86375116a42c5f2a471cb0438e5c3ba5801d330289998e3"
+        },
+        {
+          "path": "vendor/noq-proto/src/connection/stats.rs",
+          "sha256": "c5aa90ec5f2dd75c64553b0cfffd3bf3051e50c6729b6bb8ad0e2c6dca54d9c0"
+        },
+        {
+          "path": "vendor/noq-proto/src/frame.rs",
+          "sha256": "f1e14b0e1be095e3e33b7459408ac4a4971c07f8bf1eca42e2275a20855ca697"
+        },
+        {
+          "path": "vendor/noq-proto/src/packet.rs",
+          "sha256": "57ee70282b2e7d25fe07891e98c0a4c0ec20badb7ada2332f0251b4437d3bfe1"
+        },
+        {
+          "path": "vendor/noq-proto/src/tests/ack_sampling.rs",
+          "sha256": "1e4fbe73eff8610518299d4cc42057d7b506c30e7730ab9c065e4484eab8d686"
+        },
+        {
+          "path": "vendor/noq-proto/src/tests/mod.rs",
+          "sha256": "cb50c8c0db914b06df55fe07821721549af617cd529813c2250b6587414e7a67"
+        },
+        {
+          "path": "vendor/noq-proto/src/tests/multipath.rs",
+          "sha256": "8652392d56c7500c6073fa4f5fa3434f919623c0c93747337bae285f17f5656a"
+        },
+        {
+          "path": "vendor/noq-proto/src/tests/path_probe.rs",
+          "sha256": "6ed845597f100eae42ddfc2861069e7da0b50ce0e5565d0f7b6d1f1587edbcb9"
+        }
+      ]
+    },
+    {
+      "crate": "noq-udp",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "716df6621d528211d75608903c0dd54bee78745444cdcbb791bcfbc55717a29f",
+        "release": "2026-11-19T03:01:28Z",
+        "upstream_commit": "c7b87d5843c2335c8a15b21324fb4fce99572ed8",
+        "url": "https://static.crates.io/crates/noq-udp/noq-udp-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684",
+        "release": "2026-12-09T18:59:46Z",
+        "upstream_commit": "192aa482b8f4cdbf39f97b757cebb6b4a787f023",
+        "url": "https://static.crates.io/crates/noq-udp/noq-udp-1.7.0.crate"
+      },
+      "changed_files": [
+        {
+          "path": "vendor/noq-udp/src/apple_fast.rs",
+          "sha256": "024b0c2c13caf75286b7357f9adfd037fadd58ed4691b27aaef23d60a672fb88"
+        },
+        {
+          "path": "vendor/noq-udp/src/unix.rs",
+          "sha256": "f1dbc08bb8afb5c756bb06ba71d6f1f08186b31ed3c77fb888bea1af8cdc641a"
+        }
+      ]
+    },
+    {
+      "crate": "iroh-mdns-address-lookup",
+      "base": {
+        "version": "0.6.1",
+        "sha256": "c7e00b132891c9cfad726fb437b62315e722949d409717b6c7dcb535e9f24112",
+        "release": "2026-10-20T17:50:15Z",
+        "upstream_commit": "0f5f547cc65514e4537d4e66f776319ea8e30a2e",
+        "url": "https://static.crates.io/crates/iroh-mdns-address-lookup/iroh-mdns-address-lookup-0.6.1.crate"
+      },
+      "candidate": {
+        "version": "0.6.1",
+        "sha256": "c7e00b132891c9cfad726fb437b62315e722949d409717b6c7dcb535e9f24112",
+        "release": "2026-10-20T17:50:15Z",
+        "upstream_commit": "0f5f547cc65514e4537d4e66f776319ea8e30a2e",
+        "url": "https://static.crates.io/crates/iroh-mdns-address-lookup/iroh-mdns-address-lookup-0.6.1.crate"
+      },
+      "changed_files": [
+        {
+          "path": "vendor/iroh-mdns-address-lookup/src/lib.rs",
+          "sha256": "54297efc39621a657efd047bf352df61df6d067566cf91680631ba0c0110247b"
+        }
+      ]
+    },
+    {
+      "crate": "patchbay",
+      "base": {
+        "version": "0.8.0",
+        "sha256": "b052053ccd61b55cc1df2e5ba29d6eef234bf6fc9a37fcb225edeaad6d358ae6",
+        "release": "2026-11-26T14:07:23Z",
+        "upstream_commit": "03245af2422e3d833200f21b99fe69936fb3fdca",
+        "url": "https://static.crates.io/crates/patchbay/patchbay-0.8.0.crate"
+      },
+      "candidate": {
+        "version": "0.8.0",
+        "sha256": "b052053ccd61b55cc1df2e5ba29d6eef234bf6fc9a37fcb225edeaad6d358ae6",
+        "release": "2026-11-26T14:07:23Z",
+        "upstream_commit": "03245af2422e3d833200f21b99fe69936fb3fdca",
+        "url": "https://static.crates.io/crates/patchbay/patchbay-0.8.0.crate"
+      },
+      "changed_files": [
+        {
+          "path": "vendor/patchbay/src/core.rs",
+          "sha256": "70a2e86b2f9045e0c98671eedd46c2e8cf62c72641ddec6fa762212c4f5b64e5"
+        },
+        {
+          "path": "vendor/patchbay/src/lab.rs",
+          "sha256": "a33d92ecc775ad5453aca5f97c469af1695fe36f923d22ca0b533fe763f1b8ba"
+        },
+        {
+          "path": "vendor/patchbay/src/nft.rs",
+          "sha256": "35342adc0cb9cfdd0bba527e5a556ce35c25db0d63f776bb2387be8df49f79b3"
+        },
+        {
+          "path": "vendor/patchbay/src/router.rs",
+          "sha256": "a8380b3011ed1fd091bfd9f95fc72b8ba29294e4d68063b36bfd9df5477fff85"
+        }
+      ]
+    }
+  ],
+  "khor_sections": [
+    {
+      "path": "vendor/iroh/KHOR.md",
+      "sections": [
+        {
+          "line": 51,
+          "heading": "### Relay 重连后探测待确认的 QUIC 路径"
+        },
+        {
+          "line": 58,
+          "heading": "### 51. 当前家中继连接断开后立即重测原Relay表（2026-11-16，隔离候选待验）"
+        },
+        {
+          "line": 78,
+          "heading": "### 50. 隔离诊断的STREAM计数与连接集合见证（2026-11-12，默认库/诊断准入过，完整N1未接受）"
+        },
+        {
+          "line": 97,
+          "heading": "### 49. 单一实际路径不被另一连接的首选路径遮住（2026-11-11，候选未验收）"
+        },
+        {
+          "line": 105,
+          "heading": "### 48. 新承载握手有独立的初始路径（2026-11-11，候选未验收）"
+        },
+        {
+          "line": 115,
+          "heading": "### 47. 质量和确认次数来自同一个连接副本（2026-11-11，feat/net候选）"
+        },
+        {
+          "line": 131,
+          "heading": "### 46. 已知路回到故障前实测水平时，只刷新首次恢复质量窗口（2026-11-11，候选未验收）"
+        },
+        {
+          "line": 141,
+          "heading": "### 45. 无live连接时按失败边界撤回旧IP提示（2026-11-11，分项已验证）"
+        },
+        {
+          "line": 149,
+          "heading": "### 41. 恢复中的显著向下变化开启新质量窗口，旧packet不得刷新新窗口（2026-11-10，feat/net候选）"
+        },
+        {
+          "line": 159,
+          "heading": "### 40. 恢复采样保留同一live副本，有限决策到期精确唤醒（2026-11-10，feat/net候选）"
+        },
+        {
+          "line": 167,
+          "heading": "### 39. 已知路收到恢复提示但PTO已清时，有界确认新的往返（2026-11-10，feat/net）"
+        },
+        {
+          "line": 175,
+          "heading": "### 38. 被动地址迁移后按真实FourTuple更新缓存与测量归属（2026-11-09，feat/net）"
+        },
+        {
+          "line": 183,
+          "heading": "### 37. 无当前副本接收提示时保留故障后的快速备用证据（2026-11-09，feat/net）"
+        },
+        {
+          "line": 193,
+          "heading": "### 36. 故障确认也取决定后的备用应答，并探测当前故障副本（2026-11-09，feat/net）"
+        },
+        {
+          "line": 208,
+          "heading": "### 35. 首次恢复的可用性不依赖质量与承载类型（2026-11-09，feat/net）"
+        },
+        {
+          "line": 223,
+          "heading": "### 诊断说明：迁移与恢复的实际输入（2026-11-09，feat/net）"
+        },
+        {
+          "line": 231,
+          "heading": "### 34. 普通慢质量先验证，再触发打洞（2026-11-09，feat/net）"
+        },
+        {
+          "line": 248,
+          "heading": "### 33. 快速迁移也使用决定后的往返，并同时复测当前路（2026-11-09，feat/net）"
+        },
+        {
+          "line": 261,
+          "heading": "### 32. 窗口样本过期时重算同一份质量（2026-11-09，feat/net）"
+        },
+        {
+          "line": 272,
+          "heading": "### 31. 新鲜性使用采样包的真实时间窗（2026-11-09，feat/net）"
+        },
+        {
+          "line": 285,
+          "heading": "### 30. 不应答判据与在飞重排共用（2026-11-09，feat/net）"
+        },
+        {
+          "line": 292,
+          "heading": "### 29. ACK样本新鲜度、近期质量与有界备用刷新（2026-11-09，feat/net）"
+        },
+        {
+          "line": 311,
+          "heading": "### 28. 速度优先时所有路径都确认新鲜测量（2026-11-09，feat/net）"
+        },
+        {
+          "line": 324,
+          "heading": "### 27. `src/socket.rs`：容器和虚拟机的网桥地址不进直接地址（2026-10-21，net-home）"
+        },
+        {
+          "line": 334,
+          "heading": "### 26. `src/net_report.rs`：QAD 连接真的复用；一族的探测拿到地址才算完（2026-10-21，net-home）"
+        },
+        {
+          "line": 350,
+          "heading": "### 25. `src/net_report.rs`：「量到」只认 HTTPS；老断的接班者停用一小时（2026-10-21，net-home）"
+        },
+        {
+          "line": 364,
+          "heading": "### 24. `src/net_report.rs`：家的滞回对等、最短驻留（2026-10-21，net-home）"
+        },
+        {
+          "line": 376,
+          "heading": "### 23. `src/net_report.rs`：兜底的那档只在别的都没答上时当家（2026-10-21，net-home）"
+        },
+        {
+          "line": 394,
+          "heading": "### 22. `src/net_report.rs`：主机是 IPv6 字面地址的中继也能问 QAD v6（2026-10-17，path-fix）"
+        },
+        {
+          "line": 402,
+          "heading": "### 21. `src/socket/remote_map/remote_state/path_watcher.rs`：路径事件的缓冲放大，路径可以单独 ping（2026-10-16，path-fix）"
+        },
+        {
+          "line": 411,
+          "heading": "### 20. `src/socket.rs`、`src/socket/remote_map/remote_state.rs`：直接地址只看地址、不看来源（2026-10-16，path-fix）"
+        },
+        {
+          "line": 427,
+          "heading": "### 19. `src/socket/remote_map/remote_state.rs`：选中的直连变差了当场打洞（2026-10-16，path-fix）"
+        },
+        {
+          "line": 458,
+          "heading": "### 18. `src/socket/remote_map/remote_state.rs`：选路器可以留一条备用直连（2026-10-16，path-fix）"
+        },
+        {
+          "line": 476,
+          "heading": "### 17. `src/socket/remote_map/remote_state.rs`、`src/socket/biased_rtt_path_selector.rs`：按测量持续选路，不答的路不算（2026-10-16，path-fix）"
+        },
+        {
+          "line": 655,
+          "heading": "### 16. `src/socket.rs`、`src/endpoint.rs`：公开「大的网络变化」（2026-10-09，net-r）"
+        },
+        {
+          "line": 659,
+          "heading": "### 15. `src/socket/transports/relay/actor.rs`：一条中继连接不再卡住所有中继；慢的 pong 不算断（2026-10-09，NET-DIRECT，net-g）"
+        },
+        {
+          "line": 690,
+          "heading": "### 14. `src/net_report.rs`：完整报告要等不答 QAD 的中继量完（2026-10-09，NET-DIRECT，net-f）"
+        },
+        {
+          "line": 704,
+          "heading": "### 13. `src/socket/remote_map/remote_state.rs`、`src/socket.rs`、`src/endpoint.rs`：转连的路断了，当场关掉自定义路径（2026-10-09，NET-DIRECT）"
+        },
+        {
+          "line": 719,
+          "heading": "### 12. `src/socket/remote_map/remote_state.rs`、`src/endpoint.rs`：连接活着时交来的转连地址当场打开（2026-10-09，NET-DIRECT 第四步）"
+        },
+        {
+          "line": 727,
+          "heading": "### 11. `src/net_report.rs`：增量报告量不到家中继时不换家（2026-10-09，NET-DIRECT）"
+        },
+        {
+          "line": 742,
+          "heading": "### 10. `src/socket/remote_map/remote_state.rs`、`src/socket.rs`：对端看到的地址（2026-10-09，NET-DIRECT）"
+        },
+        {
+          "line": 753,
+          "heading": "### 9. `src/socket/remote_map/remote_state.rs`、`src/address_lookup.rs`：打洞只给发布过滤留下的地址（2026-10-09，NET-DIRECT）"
+        },
+        {
+          "line": 761,
+          "heading": "### 8. `src/socket/remote_map/remote_state.rs`、`src/socket/remote_map.rs`、`src/socket.rs`、`src/endpoint.rs`：每一轮打洞（2026-10-09，NET-DIRECT 第一步）"
+        },
+        {
+          "line": 772,
+          "heading": "### 7. `src/endpoint.rs`：带来源的直接地址（2026-10-08，NET-STABLE 第二步）"
+        },
+        {
+          "line": 783,
+          "heading": "### 6. `src/socket/remote_map/remote_state.rs`：中继先答时也打开自定义地址（2026-10-08，ROAD-3 轮）"
+        },
+        {
+          "line": 795,
+          "heading": "### 5. `src/net_report.rs`：中继的接班者（2026-10-04，NET-7 轮）"
+        },
+        {
+          "line": 817,
+          "heading": "### 4. `src/socket/transports/relay/actor.rs`、`src/socket.rs`、`src/endpoint.rs`：中继说谁走了（2026-10-04，NET-5 轮）"
+        },
+        {
+          "line": 829,
+          "heading": "### 3. `src/net_report.rs`：首选中继（2026-10-03，NET-2 轮，负责人批）"
+        },
+        {
+          "line": 840,
+          "heading": "### 2. `src/util.rs`：探测的 HTTP 客户端不读系统代理（2026-10-01，负责人定）"
+        },
+        {
+          "line": 850,
+          "heading": "### 1. `src/socket/remote_map/remote_state.rs`"
+        }
+      ]
+    },
+    {
+      "path": "vendor/noq-proto/KHOR.md",
+      "sections": [
+        {
+          "line": 26,
+          "heading": "### 13. 显式路径PING在已协商的1-RTT上要求立即确认（2026-11-11，feat/net，候选）"
+        },
+        {
+          "line": 45,
+          "heading": "### 12. 选路质量在ACK-delay校正越过已测下界时夹到下界（2026-11-09，feat/net）"
+        },
+        {
+          "line": 53,
+          "heading": "### 11. 已经移路之后失效的Backup也在原PTO上重检（2026-11-09，feat/net）"
+        },
+        {
+          "line": 65,
+          "heading": "### 10. RTT样本携带发送与ACK处理时刻（2026-11-09，feat/net）"
+        },
+        {
+          "line": 76,
+          "heading": "### 9. 同速但不应答的Backup也释放在飞数据（2026-11-09，feat/net）"
+        },
+        {
+          "line": 91,
+          "heading": "### 8. 路径RTT公开最新ACK样本与计数（2026-11-09，feat/net）"
+        },
+        {
+          "line": 99,
+          "heading": "### 7. `src/connection/mod.rs`：离开慢得多的路时，它上面在飞的东西在新路上重发（2026-10-23，carry）"
+        },
+        {
+          "line": 115,
+          "heading": "### 6. `src/connection/mod.rs`：连接级的保活只 ping 没有自己保活的路径（2026-10-17，path-fix 第三棒）"
+        },
+        {
+          "line": 130,
+          "heading": "### 5. `src/connection/mod.rs`：最大确认号不是新确认的，不取 RTT 样本（2026-10-17，path-fix）"
+        },
+        {
+          "line": 139,
+          "heading": "### 4. `src/connection/mod.rs`：一条路径的 ACK 走它自己（2026-10-17，path-fix）"
+        },
+        {
+          "line": 171,
+          "heading": "### 3. `src/connection/stats.rs`、`src/connection/paths.rs`、`src/connection/mod.rs`：`PathStats` 带上 `pto_count`、`last_received`（2026-10-16、10-17，path-fix）"
+        },
+        {
+          "line": 192,
+          "heading": "### 2. `src/connection/mod.rs`：OBSERVED_ADDRESS 不进 0-RTT（2026-10-09，NET-DIRECT，net-g）"
+        },
+        {
+          "line": 209,
+          "heading": "### 1. BBRv3 不知道连接闲下来了（2026-10-04，NET-5 轮）"
+        },
+        {
+          "line": 227,
+          "heading": "### 诊断说明：ACK采样分量（2026-11-09，feat/net）"
+        }
+      ]
+    },
+    {
+      "path": "vendor/noq-udp/KHOR.md",
+      "sections": []
+    },
+    {
+      "path": "vendor/iroh-mdns-address-lookup/KHOR.md",
+      "sections": [
+        {
+          "line": 17,
+          "heading": "### 1. 先拿原始 id 字符串比，再解码（2026-10-05，TERM 38）"
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "path": "crates/cli/tests/netlab.rs",
+      "blob": "82306bab8849b200678bb47ad5a7fb80bc3c0308",
+      "sha256": "7472fb2204ab8d2a70896426fba035efb72f4c26eda0553283493ff13335d817"
+    },
+    {
+      "path": "crates/cli/tests/netlab/relay/borrow.rs",
+      "blob": "c328a3ce220485d2956d32a073baf943c2357b14",
+      "sha256": "224c85e9c676ba32601985fdffeb2d7f417899870ab8300435339d5d31c8b187"
+    },
+    {
+      "path": "crates/cli/tests/relay_https.rs",
+      "blob": "46f230e5b256610ad0fd05367dd85528b6b1ad8f",
+      "sha256": "58e64ee50c5cb37d51e125e38f6a5e6b82d861de42db7551d541d1d4634269fc"
+    },
+    {
+      "path": "crates/net/src/carry.rs",
+      "blob": "d5ea52e2c9d117f90f4ee497c7422e3ff3638f8e",
+      "sha256": "ff430006a7011740587a1de86c4b445ccecc2e69d1586857fa20fb1a1deab469"
+    },
+    {
+      "path": "crates/net/src/configuration.rs",
+      "blob": "81d5084f3240a241cd45c6c5fd704c3e1ccb114e",
+      "sha256": "b5ab84b079dd487f7bb927441040d9af2be51ba5aefa55b9b54fda6b3058e795"
+    },
+    {
+      "path": "crates/net/src/endpoint.rs",
+      "blob": "aa014fe1927d590cb168781b41925442b7e039e7",
+      "sha256": "9719859de692841e0a313272989bdb23758cd463d7d84de10b3745686aa178a2"
+    },
+    {
+      "path": "crates/net/tests/carry.rs",
+      "blob": "dede72f02fa800993543257c75ac0ea0f07b5c71",
+      "sha256": "dd912dc29721fea586e37f74c0a1b12401154bff5eed0071f97e1570c4f74804"
+    },
+    {
+      "path": "crates/net/tests/congestion.rs",
+      "blob": "7c2ba586e40d22003dafb6622738c542855d949a",
+      "sha256": "27142b3982996f7ecb2708b33239ef5a9a0de707562346a350710e9fee8c792b"
+    },
+    {
+      "path": "crates/net/tests/network_policy.rs",
+      "blob": "858d85833cc8fc4e9f51537fbd0c5506e47d5d3a",
+      "sha256": "278ff82e9f480199f99eb72e3a1dfec57dcf3649f1f0d50dc696b072792bbc88"
+    },
+    {
+      "path": "crates/net/tests/pkarr.rs",
+      "blob": "7a6781c13c7621dbc71160ccd5c5cdfdd70727a1",
+      "sha256": "3406c15a8d057680514d612a4113dea9ef9a93b6fd7063ec4305a310d259ddf0"
+    },
+    {
+      "path": "crates/net/tests/qad_home.rs",
+      "blob": "ef677be45441d0cb832f81fc62ee37c4f716107f",
+      "sha256": "1562bda6182655c25d9fe182acddcea5b2f68863df09f77a3bd254a73419a72e"
+    },
+    {
+      "path": "crates/node/src/directory_timing.rs",
+      "blob": "1f14da12be670a599e72328c39852b2d0cb8a4d4",
+      "sha256": "75adaa262854a3b55a4e831ffb467f1b98cb1d8ee4d4973d046bb3d9724f263b"
+    },
+    {
+      "path": "crates/node/src/link.rs",
+      "blob": "94888f76af6aea7bb5da8eb479cb7747ba28d0e1",
+      "sha256": "8be06f499a7144dfb0204c6a1fccd1998d9adc92aa7ebcc9f3af0ccc15508bce"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/admission.rs",
+      "blob": "48199fb77f17a715d446936cc3bc6d2b1db99d25",
+      "sha256": "d401193bdc11b922cf0f0d0a7884f6594173a60084eda8b346befd62dfe15241"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/cached_quotas.rs",
+      "blob": "b0c03a1a56fe07a8898bdadda697714764518cf6",
+      "sha256": "3290d317aba2ce49e0c5f48f8ba3fbce172ab620ac13504a713cb6d0410486b2"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/initial_custom.rs",
+      "blob": "f12dfed2bdd359f50dfb6611ba8dcb6777fc63a9",
+      "sha256": "ddab1a48721a0df9aeb39667d1e7f41a91b47c4184970f9a975a3baecba97369"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/peer_contact.rs",
+      "blob": "ce938d5be2ccd965a9ca3ce1d1cb31b9990b5792",
+      "sha256": "8fcf6e17ba8bd4c27632ce8e183fd9261e9d2ece099364ef68da69256280a6e9"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "blob": "3ebacafe790fd2c329d1142c681b79a0aba2c350",
+      "sha256": "5412708a4932f6435b8e6c21ca5411dd998f271ed1099fce99b07b7b502627e0"
+    },
+    {
+      "path": "crates/node/src/link_storage_isolation_tests.rs",
+      "blob": "cda0f4364392addcef6a121fc41efc80c3d09f76",
+      "sha256": "e1fcb68e638a7927d2beb7ab220ef28da92f97dc01bf0a4fc77656f95c90e32e"
+    },
+    {
+      "path": "crates/node/src/storage_io.rs",
+      "blob": "fb7d11ea242214b25d0d1a36e349df6466f6d40a",
+      "sha256": "e9acabd5b540650dd9498276d22b80efc896dd43813377533952961583c784f5"
+    },
+    {
+      "path": "crates/node/src/tunnel.rs",
+      "blob": "2d02789ed94c21fae065335e385bd9659bec28b9",
+      "sha256": "cf0f953706f2bf342b76806773e74b8ce8eff0492cf8cc1b7d901c5f14ab0d4e"
+    },
+    {
+      "path": "crates/node/src/wires.rs",
+      "blob": "bda7ba189826baa74f71e0af9b386bed8044eb8f",
+      "sha256": "6a5435ff40c15fd8d75010157272c8fa7a9455ba2ccb87ac863bc5b14df62266"
+    },
+    {
+      "path": "crates/node/tests/early.rs",
+      "blob": "cd2872c0f711e2dc9627a00477213586a9941461",
+      "sha256": "a0ec260cc8644a386142fe434bf218609d88d33df72e66b43f1a468436a17e84"
+    },
+    {
+      "path": "crates/node/tests/resume.rs",
+      "blob": "34238724c14e6b9f75bb8b65faf3e05fa173f52d",
+      "sha256": "b4de1e2e111bfa8d271b60cb8b6a3cbf0eff5bca39af9ffc189f00f55413c71c"
+    },
+    {
+      "path": "docs/NETLAB.md",
+      "blob": "243027469cdabb9bd2e3a6e2a01528005b403d7e",
+      "sha256": "92c7fc198f26ac0614d9ee807e73c3e36bfeb9a8c7a9f83c27540567b18382c7"
+    },
+    {
+      "path": "docs/net-optimization/ACCEPTANCE.md",
+      "blob": "26a87f43fdb72513c0e1f2eca76fdb52630074d1",
+      "sha256": "7fe74561b454bbc3ea78250ce8e6e0eacf651f4d79479fc19c463bb467af40fe"
+    },
+    {
+      "path": "docs/net-optimization/COEXISTENCE-DECISION.md",
+      "blob": "1bbe21c28e1b2dc550cf8bef6a6f8f738a1004f9",
+      "sha256": "ec143df0efc899985fb9f698e0b1c88af84e5bda0062f60637bcf9ed979ae101"
+    },
+    {
+      "path": "docs/net-optimization/COST.md",
+      "blob": "c313787125434ea7d110adfa2d21e2e45345e65e",
+      "sha256": "69831a74ebb7c40f77efea0d0a703c18527c00ae1729d728f465cb9c0c369e6b"
+    },
+    {
+      "path": "docs/net-optimization/DNS-NAT64.md",
+      "blob": "361c2550b0449c3df637a9abd2a7adb19733a352",
+      "sha256": "803b75ec291a555e3e9ff1b0707ccb86ce45186a3b6166f822eb26736cb7c0a2"
+    },
+    {
+      "path": "docs/net-optimization/PATCH-REVIEW.md",
+      "blob": "79e0d2f77941df4f85d6761d7dadc6d1b9b2194a",
+      "sha256": "569fb4b6a37a511753c802d8d569e3f1a1b8544c3e3fbd56e2b8fe67a0d5f8d7"
+    },
+    {
+      "path": "docs/net-optimization/PLAN.md",
+      "blob": "248e62db03088db3776cea7da88d0dd5ba4aa051",
+      "sha256": "5a978084d3b9e2b8616c76ef9d04a048fd9354810a781a04f408eee50305de59"
+    },
+    {
+      "path": "docs/net-optimization/STATE.md",
+      "blob": "fb8cb0965ea8ddb1a421df98629ca6e8b5d64a62",
+      "sha256": "610cc6529bb13bcd80676e977a5bc03283e88829ca1856988378b81c33623c21"
+    },
+    {
+      "path": "scripts/netlab-first-action-streams.py",
+      "blob": "956f2725878b8d46050ea3df34475b02eb01282e",
+      "sha256": "aef2c2993b9db90e4aeec4e661beb7b5558a7e8f396c050ad01da4cd5dfe501c"
+    },
+    {
+      "path": "scripts/netlab-first-action.py",
+      "blob": "2087d6f9291d95ad55abf429b80ef39071c7c510",
+      "sha256": "6a1eea80e856f121d929ea582a375dcfc376faf6bf46f0482aab3cbc39ca5da9"
+    },
+    {
+      "path": "scripts/netlab-idle-action-guard.py",
+      "blob": "573455ce4d535f6cb95fdc9870623595cecf7b4c",
+      "sha256": "27bbfc8e518660f45fca6d1ddb7921f4c9a3f5c02edfb3011a1102ccb266ba2e"
+    },
+    {
+      "path": "scripts/netlab-observer.py",
+      "blob": "f4e3117b7cf47a23dd43be131215c17e2ab68f68",
+      "sha256": "3874f3b71cf7ac8f05f5c8ca943c91d081f3ab75e7fed6cc30a1752c23a61af2"
+    },
+    {
+      "path": "scripts/netlab.sh",
+      "blob": "8a2bc476e0c25426f41219a5ec58c85a14048e46",
+      "sha256": "0f133edfbeca38a0ff3e30488e33d820148933aa8eced53dd3ad6978a46ce71f"
+    },
+    {
+      "path": "scripts/tests/test_netlab_first_action.py",
+      "blob": "c7cd12c9726e99f2f9df27edcf2fa79673e847c6",
+      "sha256": "9f660e335e4ad1d27e0694e3e55de865134a49a2f0b7ef7d8767f35314ff9389"
+    },
+    {
+      "path": "scripts/tests/test_netlab_first_action_streams.py",
+      "blob": "95e5e4cc91756da107f2064094572164689244d4",
+      "sha256": "3783a7e536992595673dd0444f29b5e242418936b16a1a9395ba673d45e321df"
+    },
+    {
+      "path": "scripts/tests/test_netlab_idle_action_guard.py",
+      "blob": "3536b0e796e2f34fba2a75560f1fd6e114e5668a",
+      "sha256": "612a1accacf739f1e7ee76de7a58ce52cee5cdf28297c604b7ac801cf2f1a675"
+    },
+    {
+      "path": "scripts/tests/test_netlab_observer.py",
+      "blob": "63fee286969675ac8a3e380344e4089ebd8be2b5",
+      "sha256": "c40dfc2fe85ca4cc34647a3307db536f6abf4b6ff10b6a11a2805b3ab17283d6"
+    },
+    {
+      "path": "vendor/iroh-mdns-address-lookup/KHOR.md",
+      "blob": "a7d7fb9a5f957bd201a499b153dca3062f8190d7",
+      "sha256": "0d7d9f6861f7fc3ab60ef348483c7f3e986ef5baf9f287a3614de568452dfc54"
+    },
+    {
+      "path": "vendor/iroh-mdns-address-lookup/src/lib.rs",
+      "blob": "18827261e47ceecb80b8efc62621a58b7940fc88",
+      "sha256": "54297efc39621a657efd047bf352df61df6d067566cf91680631ba0c0110247b"
+    },
+    {
+      "path": "vendor/iroh/KHOR.md",
+      "blob": "d7ed7a85ac1df145dfc04f2b622433516b804200",
+      "sha256": "0c6c218022ac74bcd8a80ae23025c3c0728138235f5530a3e9692a5ef419dca6"
+    },
+    {
+      "path": "vendor/iroh/src/address_lookup.rs",
+      "blob": "8aa822138067be07d409b2376d4fda0d1de6d65f",
+      "sha256": "9b67a6a4e5c6fbc07b7eb48bb1c3de3d80e41ba9d4764b58cd1d635ff477713f"
+    },
+    {
+      "path": "vendor/iroh/src/address_lookup/pkarr.rs",
+      "blob": "9dde008e0b211f877725f2afd2af0aeb3d8e3e80",
+      "sha256": "ce3c7b19e0e9f3be6f9f1da1e147103b18208cc8db3f80e3ec589cdabce085bd"
+    },
+    {
+      "path": "vendor/iroh/src/endpoint.rs",
+      "blob": "70d9132a7833c03a179b38bcf0d883e8750311c9",
+      "sha256": "9d737b66792862ccccc89dfe01a3982a0147f971c60443f48bc5e1a0a1d36427"
+    },
+    {
+      "path": "vendor/iroh/src/net_report.rs",
+      "blob": "2cf17572c8d5ad926adead86dd484e7ba9acc410",
+      "sha256": "5ecf44493b806fcccf529c024536767a6a19117fb168b949b3e10aa85cfa09de"
+    },
+    {
+      "path": "vendor/iroh/src/net_report/reportgen.rs",
+      "blob": "113beb8e7ab16cf8dddfedc9ca4a45d74a09744d",
+      "sha256": "0544f65f287c81ca15530c26dc3d5b47a678485a211fda9e740edf2459c87642"
+    },
+    {
+      "path": "vendor/iroh/src/socket.rs",
+      "blob": "fc0aa3dbb01ba41dbfc9cd1f4940092b5d39bb7e",
+      "sha256": "d1ce44f0ad55efcfedad0a292d6fd4c2c039e55d48f62673b30d85eb01629bb3"
+    },
+    {
+      "path": "vendor/iroh/src/socket/biased_rtt_path_selector.rs",
+      "blob": "ef1e833edd80078308004021572948917895f78a",
+      "sha256": "c0b394b97c34859baf5d7f62f0f2d09b33d2a90761667f27c8f9f8f894eb3276"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map.rs",
+      "blob": "b622a5655158e8ebcfda468e460394e12d18a47c",
+      "sha256": "01d7230385fa72ba6694de34f3d599a7486de6975d6c89ebb4d749f91f42dfa5"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "blob": "0bf4cbd1d0481e973648a2d30bb41decec40743e",
+      "sha256": "8741d9ce83758dc682da321763ffe0a992cf6761d9e99ba830fbe00d27f8fa79"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/cold_hint_tests.rs",
+      "blob": "3670456648100da2ccde038bf23cd64bc715bb91",
+      "sha256": "687d22c4e522b61120581741f79ab05d84035869ca27b667fc82c8ea08361af3"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/confirmation_identity_tests.rs",
+      "blob": "c93a150c3277f8932bdf408a3f106b7c61ec1c45",
+      "sha256": "1602b456be3a745cce9e09201ef669131d7ce2972b02a90f3bc2b92ac0ce1fca"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/normal_gain_tests.rs",
+      "blob": "504761e4c8ba79c46611e996f271cd2b56c769d3",
+      "sha256": "1a438be8efad936f2c6ad78487145d5c09258b07933ca5fffcfdc8d69f2cf56e"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/path_state.rs",
+      "blob": "4fcef408df1342a43fe2b7173037bce0c7f5074b",
+      "sha256": "d911b79cf2672ded50aeeb2b32831182b5b9b64d3ecc165e82f6bde2448f5b84"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/path_watcher.rs",
+      "blob": "c5f1385ab29cb112532bdcc277b515be3dbea613",
+      "sha256": "0f8482d19ef1248c83bdd73dea669c4768c46c80b89c40357dfab72ea8a12a3e"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state/recovery_baseline_tests.rs",
+      "blob": "dd21b84ea89a94ad32db2f90d83d82516461dea6",
+      "sha256": "1e56dd45ed612194c81d2bbeed9dab2cb401104157f5e874d7727d4aec73b8d0"
+    },
+    {
+      "path": "vendor/iroh/src/socket/transports.rs",
+      "blob": "b286fd5233c33405f1cce9def545003d4fd5b8d7",
+      "sha256": "d051455f7bbf5a83ada8d437243e12752bd2d67398e332142a1c7ad618da8dcd"
+    },
+    {
+      "path": "vendor/iroh/src/socket/transports/relay.rs",
+      "blob": "e290b6a2c8930318809ab4ba9d1d0b8b8d0b6f48",
+      "sha256": "8240769e9ef8adaf20bc6f8a4d1f981d011d66d82539dd3275606f1c283c8644"
+    },
+    {
+      "path": "vendor/iroh/src/socket/transports/relay/actor.rs",
+      "blob": "b2fa7b0d94f04191cd9989305bd09605f6cd9c55",
+      "sha256": "adb7221dbda8865c6d51e7230229cd4ae08f256ab48ce97af8736d0953f64365"
+    },
+    {
+      "path": "vendor/iroh/src/socket/transports/relay/send_watch.rs",
+      "blob": "06ea1db1e2caf2dc44fa7f7ddde09c4980a676be",
+      "sha256": "a256538b3f7cec45538f08000cc9e068f66c17409c467669744e7405367f2b60"
+    },
+    {
+      "path": "vendor/iroh/src/test_utils/test_transport.rs",
+      "blob": "84fbcc76de59025281456b5dc8cc94e097d5ae67",
+      "sha256": "835872eb94c871851f987d63cdb59f0ce25706f66516662ed4915e7d7c899311"
+    },
+    {
+      "path": "vendor/iroh/src/util.rs",
+      "blob": "d2f9eee3a680d8c2504dd76ce3df2bbc9720287e",
+      "sha256": "46e9504cc35f994788faa3abed5625a262de51bee5f2703f88f859062da88391"
+    },
+    {
+      "path": "vendor/noq-proto/KHOR.md",
+      "blob": "d2323bbb9a732d6ce30637b6072353e9ce7c5841",
+      "sha256": "219cda40a1ddea568bbb8dd6ec0f6de853ed60802be4129daa0d04a39517bc71"
+    },
+    {
+      "path": "vendor/noq-proto/src/config/transport.rs",
+      "blob": "0afdec5e710d2a3770c1982f1697a9063b715047",
+      "sha256": "e4a69e1642e5991121dde63b77628dd1bf12b8cdccece0cef555769e74cbb169"
+    },
+    {
+      "path": "vendor/noq-proto/src/congestion.rs",
+      "blob": "cbe8206892423f26a2445c46c07f413698db129f",
+      "sha256": "bc89582d5895cd2aed2b90188e42f6c66893c5a3b1a0e9135e46179b7b9fef2b"
+    },
+    {
+      "path": "vendor/noq-proto/src/congestion/bbr3/mod.rs",
+      "blob": "f9f59ae6d7299a841d51c0548f0ba309dad5118f",
+      "sha256": "bcfb599eb0315e04cf9ea2325802b41e20dd3d6c26a652faec9e520208e1155c"
+    },
+    {
+      "path": "vendor/noq-proto/src/connection/ack_sampling_contract.rs",
+      "blob": "4305b82436a7672c3338270e1e6db2158f92dfa9",
+      "sha256": "851887f5a380648547d34eca927ed30788f197748114cb960669116208f75613"
+    },
+    {
+      "path": "vendor/noq-proto/src/connection/mod.rs",
+      "blob": "bf6a9e75ed8120f3a388259e32bf562bdf606125",
+      "sha256": "19c3f595384627ac10887fcdb073f5508265def631800c80ca7ffd3a08cef9bd"
+    },
+    {
+      "path": "vendor/noq-proto/src/connection/paths.rs",
+      "blob": "4110ec8d6d5f654838fb1af3b9dde93b4bb176c8",
+      "sha256": "d5b91314310ea2c128f97b2c00ac2d5e539eec3397ef3166c5b671ddfb10a7d9"
+    },
+    {
+      "path": "vendor/noq-proto/src/connection/state.rs",
+      "blob": "092eb8ade7c13fdef6c1e5fafc7e48b2e0be29f2",
+      "sha256": "35f41a6aaa9810ded86375116a42c5f2a471cb0438e5c3ba5801d330289998e3"
+    },
+    {
+      "path": "vendor/noq-proto/src/connection/stats.rs",
+      "blob": "4e7577797b93f39ee034c596d53f7841d57d4f9c",
+      "sha256": "c5aa90ec5f2dd75c64553b0cfffd3bf3051e50c6729b6bb8ad0e2c6dca54d9c0"
+    },
+    {
+      "path": "vendor/noq-proto/src/frame.rs",
+      "blob": "257f029ef66234fcf0d012f08fcabf490b61b1c5",
+      "sha256": "f1e14b0e1be095e3e33b7459408ac4a4971c07f8bf1eca42e2275a20855ca697"
+    },
+    {
+      "path": "vendor/noq-proto/src/packet.rs",
+      "blob": "92b4a23c6fd1aca9cae1369a3c768f3205b4268b",
+      "sha256": "57ee70282b2e7d25fe07891e98c0a4c0ec20badb7ada2332f0251b4437d3bfe1"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/ack_sampling.rs",
+      "blob": "3869a264d1e57f9b1bc5ee32042bc2c75866a650",
+      "sha256": "1e4fbe73eff8610518299d4cc42057d7b506c30e7730ab9c065e4484eab8d686"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/mod.rs",
+      "blob": "3f3f205bb0e930cd86ff68129382f442db04e9ae",
+      "sha256": "cb50c8c0db914b06df55fe07821721549af617cd529813c2250b6587414e7a67"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "blob": "0054c8fc4d437721638d4ae9b6896ce46aad4b0a",
+      "sha256": "8652392d56c7500c6073fa4f5fa3434f919623c0c93747337bae285f17f5656a"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/path_probe.rs",
+      "blob": "1128b7bfb9d339bf88b077c89c2fa0f362542bb3",
+      "sha256": "6ed845597f100eae42ddfc2861069e7da0b50ce0e5565d0f7b6d1f1587edbcb9"
+    },
+    {
+      "path": "vendor/noq-udp/KHOR.md",
+      "blob": "e03adc1ea357c6a67f23a534e3bdb9b9c98a35a4",
+      "sha256": "25999a181ca7e388631098b057a10af8b4c83dc348347750630a87c0aa824379"
+    },
+    {
+      "path": "vendor/noq-udp/src/apple_fast.rs",
+      "blob": "e6a192b04131d44064c9afb2bee90d8da72bc239",
+      "sha256": "024b0c2c13caf75286b7357f9adfd037fadd58ed4691b27aaef23d60a672fb88"
+    },
+    {
+      "path": "vendor/noq-udp/src/unix.rs",
+      "blob": "7f5e4e97dbba113791d9c7e75647301bda70a52c",
+      "sha256": "f1dbc08bb8afb5c756bb06ba71d6f1f08186b31ed3c77fb888bea1af8cdc641a"
+    },
+    {
+      "path": "vendor/patchbay/src/core.rs",
+      "blob": "6f25311dcdf16b7e9949617ca5732b85a01ee068",
+      "sha256": "70a2e86b2f9045e0c98671eedd46c2e8cf62c72641ddec6fa762212c4f5b64e5"
+    },
+    {
+      "path": "vendor/patchbay/src/lab.rs",
+      "blob": "03b994f3cbfa71c39a0b13a5a0630ea8d81e7477",
+      "sha256": "a33d92ecc775ad5453aca5f97c469af1695fe36f923d22ca0b533fe763f1b8ba"
+    },
+    {
+      "path": "vendor/patchbay/src/nft.rs",
+      "blob": "c77c36d2aaa0b1b440d5dc4fd2ed8d81616fd2e5",
+      "sha256": "35342adc0cb9cfdd0bba527e5a556ce35c25db0d63f776bb2387be8df49f79b3"
+    },
+    {
+      "path": "vendor/patchbay/src/router.rs",
+      "blob": "6cf0f5b7a84badf0cd1e6deba1ac8ae300654e06",
+      "sha256": "a8380b3011ed1fd091bfd9f95fc72b8ba29294e4d68063b36bfd9df5477fff85"
+    }
+  ],
+  "test_index": [
+    {
+      "path": "crates/cli/tests/netlab/relay/borrow.rs",
+      "line": 52,
+      "test": "borrowed_web_connect_recovers_after_relay_wedge"
+    },
+    {
+      "path": "crates/net/src/carry.rs",
+      "line": 768,
+      "test": "measured_speed_wins_for_every_transport_pair"
+    },
+    {
+      "path": "crates/net/src/carry.rs",
+      "line": 815,
+      "test": "a_healthy_road_holds_when_a_near_direct_is_available"
+    },
+    {
+      "path": "crates/net/src/carry.rs",
+      "line": 1051,
+      "test": "a_rejected_carrier_keeps_the_protected_stream_and_its_owner"
+    },
+    {
+      "path": "crates/net/src/carry.rs",
+      "line": 1106,
+      "test": "a_blocked_carrier_stops_on_detach_or_replacement"
+    },
+    {
+      "path": "crates/net/src/endpoint.rs",
+      "line": 1253,
+      "test": "a_closed_endpoint_takes_its_mdns_with_it"
+    },
+    {
+      "path": "crates/net/src/endpoint.rs",
+      "line": 1557,
+      "test": "a_punching_round_offers_no_unroutable_address"
+    },
+    {
+      "path": "crates/net/src/endpoint.rs",
+      "line": 1673,
+      "test": "only_the_unroutable_range_is_hidden"
+    },
+    {
+      "path": "crates/net/tests/network_policy.rs",
+      "line": 10,
+      "test": "configured_relay_works_and_an_advertised_relay_receives_no_connection"
+    },
+    {
+      "path": "crates/net/tests/network_policy.rs",
+      "line": 88,
+      "test": "self_hosted_lookup_finds_a_peer_by_key_and_keeps_ips_private"
+    },
+    {
+      "path": "crates/net/tests/pkarr.rs",
+      "line": 426,
+      "test": "a_whole_relay_and_registry_domain_can_fail_without_restarting_the_peer"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/admission.rs",
+      "line": 39,
+      "test": "a_remote_directory_can_open_while_metadata_reads_are_stalled"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 581,
+      "test": "a_written_directory_without_ack_fails_when_its_only_relay_is_silent"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 586,
+      "test": "a_written_directory_without_ack_recovers_on_a_live_direct_path"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 591,
+      "test": "an_acknowledged_directory_does_not_open_a_backup_for_a_slow_reply"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 596,
+      "test": "a_relay_with_live_control_and_stalled_peer_data_recovers_the_pending_stream"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 601,
+      "test": "a_relay_with_reverse_traffic_recovers_an_unacknowledged_request"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 606,
+      "test": "one_sided_relay_stall_recovers_the_original_session_creation"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 611,
+      "test": "one_sided_relay_stall_recovers_the_original_file_slice"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 766,
+      "test": "one_sided_relay_stall_recovers_a_fixed_terminal_pipe"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 771,
+      "test": "one_sided_relay_stall_recovers_an_active_borrow_tunnel"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 776,
+      "test": "one_sided_relay_stall_recovers_a_half_closed_borrow_tunnel"
+    },
+    {
+      "path": "crates/node/src/link_storage_isolation_tests.rs",
+      "line": 4,
+      "test": "stalled_receipts_do_not_hold_the_directory_listing"
+    },
+    {
+      "path": "crates/node/src/link_storage_isolation_tests.rs",
+      "line": 41,
+      "test": "blocked_admission_does_not_starve_the_resident_reactor"
+    },
+    {
+      "path": "crates/node/src/link_storage_isolation_tests.rs",
+      "line": 120,
+      "test": "stalled_network_file_keeps_its_slot_while_a_fresh_wire_reads_local_files"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4002,
+      "test": "an_initial_estimate_change_is_not_a_fresh_ack"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4021,
+      "test": "a_delayed_stats_read_does_not_make_an_old_ack_new"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4043,
+      "test": "a_backlogged_ack_cannot_confirm_a_post_stall_round_trip"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4111,
+      "test": "expiring_an_old_sample_updates_quality_without_creating_an_ack"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4432,
+      "test": "silent_closed_and_expired_recovery_episodes_disarm_their_due_wake"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 4564,
+      "test": "recovery_probe_requests_are_paced_and_cannot_refill_the_same_epoch"
+    },
+    {
+      "path": "vendor/iroh/src/socket/remote_map/remote_state.rs",
+      "line": 5166,
+      "test": "a_fault_move_probes_the_current_road_and_requires_a_post_decision_backup_sample"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/mod.rs",
+      "line": 675,
+      "test": "congestion"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/mod.rs",
+      "line": 4221,
+      "test": "address_discovery"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/mod.rs",
+      "line": 4262,
+      "test": "address_discovery_reporting_waits_for_one_rtt_on_resumption"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 98,
+      "test": "a_backup_probe_is_acked_when_the_responders_data_road_is_blackholed"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 147,
+      "test": "a_path_keepalive_is_not_shortened_by_the_connection_timer"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 463,
+      "test": "open_path"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 2865,
+      "test": "what_is_in_flight_on_a_far_slower_backup_is_resent_on_the_new_path"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 2934,
+      "test": "what_is_in_flight_on_a_backup_of_one_speed_is_not_resent"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 2993,
+      "test": "a_blackholed_backup_resends_in_flight_even_if_its_last_rtt_was_fast"
+    },
+    {
+      "path": "vendor/noq-proto/src/tests/multipath.rs",
+      "line": 2998,
+      "test": "a_backup_that_fails_after_the_path_move_releases_its_in_flight_data"
+    }
+  ]
+}
