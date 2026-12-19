@@ -279,10 +279,22 @@ try {
   assert.equal(await page.locator('[data-new-session-page]').count(),1,'a response from an abandoned form must not navigate away from the new form');
   assert.equal(await page.locator('[data-chat-composer]').count(),0);
   const pickMachine=async name=>{await page.locator('[data-new-session-machines] input').click();await page.locator(`[data-choice-option="${name}"]`).click();};
+  const pathTiming=[];
+  const capturePath=async stage=>{
+   pathTiming.push({stage,state:await page.evaluate(()=>({
+    value:document.querySelector('[data-new-session-dir]')?.value,
+    focused:document.activeElement?.matches('[data-new-session-dir]'),
+    remembered:localStorage.getItem('khor.new-session.v1'),
+   })),listings:calls.filter(call=>call.cmd==='ls').slice(-8)});
+   writeFileSync(join(out,`${name}-remembered-path-timing.json`),JSON.stringify(pathTiming,null,2));
+  };
   await page.locator('[data-new-session-dir]').fill('/changed/a');await page.keyboard.press('Escape');await choose('agent:claude');
   await page.locator('[data-new-session-name]').fill('Do not remember this title');
-  await pickMachine('other-fixture');await page.locator('[data-new-session-dir]').fill('C:\\projects\\b');await page.keyboard.press('Escape');await choose('term:codex');
+  await pickMachine('other-fixture');await page.locator('[data-new-session-dir]').fill('C:\\projects\\b');
+  await capturePath('filled');await page.keyboard.press('Escape');await capturePath('escaped');
+  await choose('term:codex');await capturePath('chosen');
   await page.evaluate(()=>window.showNewWith());await page.locator('[data-new-session-launch][data-selected="term:codex"]').waitFor();
+  await capturePath('reopened');
   assert.equal(await page.locator('[data-new-session-machines]').getAttribute('data-machine'),'other-fixture');
   assert.equal(await page.locator('[data-new-session-dir]').inputValue(),'C:\\projects\\b');
   assert.equal(await page.locator('[data-new-session-name]').inputValue(),'');
