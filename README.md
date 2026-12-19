@@ -52,6 +52,7 @@ python3 tests/runtime/resources.py target/release/khor-node target/release/khor-
 - [架构总图与会话模型](docs/architecture/rebuild.md) 说明任务在哪里执行、谁能操作，以及断线后怎样接回原会话。
 - [选型记录](docs/decisions/README.md) 区分已确定方向和待验证方案。
 - [私有设备连接](docs/architecture/device-network.md) 提供 P2.1 的稳定身份、配对与两机认证命令。
+- [远端终端](docs/architecture/remote-terminal.md) 提供 P2.2 的显式会话授权、CLI 接续与输入回执。
 - [网络继承审计](docs/architecture/network-inheritance.md) 对照旧网络能力、补丁退出条件和 P2 分阶段验收。
 - [技术尽调](docs/research/README.md) 汇集上游源码调查、替换条件与验收用例。
 

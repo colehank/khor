@@ -1,4 +1,4 @@
-//! Explicit, noninteractive P2.1 acceptance CLI. Never opens a local Runtime or shell.
+//! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
 #[cfg(unix)]
 use khor_host::peer::{DeviceId, PeerHost, Result};
 

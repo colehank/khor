@@ -21,7 +21,7 @@
 | [Network](../../crates/network/src/lib.rs) | 进程内端点，以及可选的 iroh 身份、私有直连与内存地址提示 | 无 |
 | [Resource Graph](../../crates/resource-graph/src/lib.rs) | 调用方可见的资源与能力快照 | Trust |
 | [Workbench](../../crates/workbench/src/lib.rs) | Task、候选选择、执行接口、Artifact | Resource Graph |
-| [Host](../../crates/host/src/lib.rs) | 将五个领域装配到一起，在执行节点检查权限 | 五个领域 |
+| [Host](../../crates/host/src/lib.rs) | 将五个领域装配到一起，在执行节点检查权限 | 五个领域、可选 Protocol |
 
 **运行时的调用顺序和源码依赖方向可以不同。** Workbench 声明 `Executor`，Host 中的 `Client` 实现该接口。网络模块无需理解任务，Workbench 无需直接依赖网络或界面。应用入口决定启用哪些插件，Host 不引用具体官方插件。
 
@@ -32,6 +32,7 @@
 - 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
 - 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
 - [私有设备连接](device-network.md)通过显式 `p2p` feature 接入 iroh，Host 将完成握手的设备身份绑定到 Trust 配对判定。`Host::client` 仍只供本地示例标签，远端不会调用它。后续恢复能力按[网络继承审计](network-inheritance.md)推进。
+- [远端终端](remote-terminal.md)通过显式会话授权接回已有P1 PTY。Host可选依赖Protocol，只映射有界读写与回执，不把传输依赖引入Protocol或Session Host。边界见[决策0004](../decisions/0004-remote-terminal.md)。
 - 持久任务、会话关联和结果对账由 Workbench 推进。执行机保存接单与结果回执。当前 Task 只执行一次同步操作，进程退出即丢失状态，不能用来保证外部写操作只执行一次。
 
 ## 如何防止依赖倒置失效

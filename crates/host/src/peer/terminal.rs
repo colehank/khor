@@ -247,7 +247,7 @@ impl PeerHost {
             live: live.clone(),
         };
         self.authorize(peer).await?;
-        for _ in 0..256 {
+        for sequence in 0..256 {
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             let started = Instant::now();
             let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -295,7 +295,10 @@ impl PeerHost {
                 }
                 send.write_all(&bytes).await?;
                 send.finish()?;
-                if send.stopped().await?.is_some() {
+                // Only the final response precedes connection close. Earlier
+                // streams retain QUIC flow control without serializing the next
+                // request behind the peer's delayed transport ACK.
+                if sequence == 255 && send.stopped().await?.is_some() {
                     return error("reply stopped");
                 }
                 Result::Ok(())
