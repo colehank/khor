@@ -456,9 +456,17 @@ jobs:
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
       runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
       reuse_agent_runtime: true
+  android:
+    needs: [route, prepare, frontend]
+    if: needs.route.outputs.remote != 'true' && needs.prepare.outputs.rc == 'true'
+    uses: ./.github/workflows/android-release.yml
+    secrets: inherit
+    with:
+      source_sha: ${{ inputs.source_sha || github.sha }}
+      release_tag: ${{ github.ref_name }}
   candidate:
-    if: ${{ needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
-    needs: [route, quality, native, ios, mac-arm64, mac-x86_64, desktop, windows-desktop]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.route.outputs.remote != 'true' && (github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop') }}
+    needs: [route, quality, native, ios, mac-arm64, mac-x86_64, desktop, windows-desktop, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

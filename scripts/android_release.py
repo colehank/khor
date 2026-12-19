@@ -1,6 +1,5 @@
 """Build receipts for signed Android RCs, including same-source supplements."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,8 @@ import zipfile
 
 
 def version_code(tag):
-    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)-rc\.([1-9]\d*)", tag)
+    number = r"(0|[1-9]\d*)"
+    match = re.fullmatch(rf"v{number}\.{number}\.{number}-rc\.([1-9]\d*)", tag)
     if not match:
         raise ValueError("Android candidates require vX.Y.Z-rc.N")
     major, minor, patch, rc = map(int, match.groups())
@@ -22,6 +22,23 @@ def version_code(tag):
     if not 0 < code <= 2_100_000_000:
         raise ValueError("Invalid Android version code")
     return ".".join(match.groups()[:3]), code
+
+
+CERTIFICATE_SHA256 = "6bc3b45a13ae3c1a1b1e6bd187efab7e74e5079e48365f2669a315829f414c0c"
+
+
+def validate_build(record, build):
+    numeric, code = version_code(record["tag"])
+    expected = {
+        "schema": 1, "tag": record["tag"], "source_sha": record["source_sha"],
+        "version": numeric, "version_code": code, "run_id": record["run_id"],
+        "frontend_run_id": record["run_id"], "package": "io.github.colehank.khor",
+        "abi": "arm64-v8a", "certificate_sha256": CERTIFICATE_SHA256,
+        "debuggable": False, "min_sdk": 24,
+    }
+    if build != expected:
+        raise ValueError("Android signing or candidate provenance differs")
+    return build
 
 
 def output(path, value):
@@ -56,7 +73,7 @@ def prepare(tag, frontend):
 
 
 def package(tag, frontend, apk, tools, certificate):
-    from release_manifest import assert_embedded, create, digest, source_sha, verify
+    from release_manifest import create, digest, source_sha, verify
     numeric, code = version_code(tag)
     if not re.fullmatch(r"[0-9a-f]{64}", certificate):
         raise ValueError("A pinned Android signing certificate is required")
