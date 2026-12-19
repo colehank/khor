@@ -336,3 +336,115 @@ async fn first_new_hint_succeeds_when_another_identity_occupies_the_old_address(
     occupant.shutdown().await;
     moved.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    let (_c, charlie) = fixture();
+    let (_d, dora) = fixture();
+    pair(&alice, &bob);
+    pair(&alice, &dora);
+    let original = Server::start(&bob).await;
+    let old_address = original.address();
+    let healthy = Server::start(&dora).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    let main_addresses = endpoint.addresses();
+    let healthy_client = alice
+        .connect(&endpoint, dora.id(), healthy.address())
+        .await
+        .unwrap();
+    let client = alice
+        .connect(&endpoint, bob.id(), old_address)
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    client.close();
+    original.shutdown().await;
+    let occupant = Server::start_at(&charlie, old_address).await;
+    assert!(
+        alice
+            .connect(&endpoint, bob.id(), old_address)
+            .await
+            .is_err()
+    );
+    let moved = Server::start(&bob).await;
+    let mut selected = None;
+    for _ in 0..5 {
+        let client = alice
+            .connect(&endpoint, bob.id(), moved.address())
+            .await
+            .unwrap();
+        assert_eq!(client.status().await.unwrap().node, bob.id().to_string());
+        let transport = client.transport();
+        if transport.isolated {
+            assert_eq!(transport.local_addresses[0].ip(), main_addresses[0].ip());
+            assert_ne!(transport.local_addresses, main_addresses);
+        }
+        if let Some(previous) = selected.as_ref() {
+            assert_eq!(
+                previous, &transport.local_addresses,
+                "same hint replaced its generation"
+            );
+        }
+        selected = Some(transport.local_addresses);
+        client.close();
+        assert_eq!(
+            healthy_client.status().await.unwrap().node,
+            dora.id().to_string()
+        );
+        assert_eq!(endpoint.addresses(), main_addresses);
+    }
+    endpoint.close().await;
+    assert!(healthy_client.status().await.is_err());
+    occupant.shutdown().await;
+    moved.shutdown().await;
+    healthy.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_dial_does_not_block_another_device_and_close_stops_new_dials() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    let (_d, dora) = fixture();
+    pair(&alice, &bob);
+    pair(&alice, &dora);
+    let healthy = Server::start(&dora).await;
+    let endpoint = Arc::new(alice.bind(local()).await.unwrap());
+    let silent = tokio::net::UdpSocket::bind(local()).await.unwrap();
+    let pending_endpoint = endpoint.clone();
+    let pending_host = alice.clone();
+    let silent_address = silent.local_addr().unwrap();
+    let pending = tokio::spawn(async move {
+        pending_host
+            .connect(&pending_endpoint, bob.id(), silent_address)
+            .await
+    });
+    let mut packet = [0u8; 2048];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        silent.recv_from(&mut packet),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let client = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        alice.connect(&endpoint, dora.id(), healthy.address()),
+    )
+    .await
+    .expect("silent peer blocked another device's dial")
+    .unwrap();
+    client.status().await.unwrap();
+    endpoint.close().await;
+    assert!(
+        alice
+            .connect(&endpoint, dora.id(), healthy.address())
+            .await
+            .is_err()
+    );
+    assert!(client.status().await.is_err());
+    pending.abort();
+    let _ = pending.await;
+    healthy.shutdown().await;
+}

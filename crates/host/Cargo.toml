@@ -20,7 +20,7 @@ p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json"]
 
 [dependencies.tokio]
 version = "1"
-features = ["rt-multi-thread", "macros", "time", "sync"]
+features = ["rt-multi-thread", "macros", "time", "sync", "net"]
 optional = true
 
 [dependencies.serde]

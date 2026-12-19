@@ -11,5 +11,13 @@
     "exit": 101,
     "observed": "first new hint to expected B fails UnknownIssuer after C occupies old X; caller endpoint unchanged"
   },
-  "excluded_attempt": "v1 used an abbreviated exact filter and executed zero tests; no acceptance credit"
+  "excluded_attempt": "v1 used an abbreviated exact filter and executed zero tests; no acceptance credit",
+  "regression_function_sha256": "2932c8605878870e19024c52f10c40c2227a00707eaac84ae2ad20525707eb43",
+  "protection_test_commit": "20ec8bf0b",
+  "wip_failures_retained": [
+    "explicit EndpointAddr: one green, then full group 8pass/1fail",
+    "immediate retry: two passes then UnknownIssuer in repeated round 3",
+    "50ms settling: one pass then UnknownIssuer in repeated round 2",
+    "integration capacity fixture required primary failure and did not prepare that branch; replaced with real Network carrier-helper/TLS test"
+  ]
 }

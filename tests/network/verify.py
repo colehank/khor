@@ -103,15 +103,21 @@ try:
     hints.stdin.flush()
     assert output(hints)["reply"]["node"] == bid
     stop(serving)
+    occupant = launch("serve", c, address)
+    assert output(occupant)["id"] == cid
+    hints.stdin.write((address + "\n").encode())
+    hints.stdin.flush()
+    assert output(hints)["ok"] is False
     serving, moved = server(b)
     assert moved["id"] == bid and moved["addresses"][0] != address
     hints.stdin.write((moved["addresses"][0] + "\n").encode())
     hints.stdin.flush()
     assert output(hints)["reply"]["node"] == bid
     hints.stdin.close()
-    assert hints.wait(timeout=15) == 0
-    record("same_caller_endpoint_replaces_address_hint_after_server_restart")
-    # Recover from an obsolete hint without restarting the caller process.
+    assert hints.wait(timeout=15) != 0  # Retain the explicit wrong-identity failure.
+    record("same_endpoint_first_new_hint_succeeds_after_wrong_identity_takes_old_address")
+    stop(occupant)
+    # Recover from an offline obsolete hint without restarting the caller process.
     hints = launch("probe-hints", a, "127.0.0.1:0", bid, stdin=subprocess.PIPE)
     for hint, expected in [(address, False), (moved["addresses"][0], True)]:
         hints.stdin.write((hint + "\n").encode())

@@ -62,7 +62,7 @@ async fn main() -> Result<()> {
                         tokio::time::sleep(Duration::from_millis(interval)).await;
                     }
                     let reply = connection.status().await?;
-                    print_json(json!({"ok":true,"sequence":sequence,"reply":reply}))?;
+                    print_json(json!({"ok":true,"sequence":sequence,"reply":reply,"transport":connection.transport()}))?;
                 }
                 connection.close();
                 Result::Ok(())
@@ -96,11 +96,12 @@ async fn main() -> Result<()> {
                     let result = async {
                         let connection = host.connect(&endpoint, peer, address).await?;
                         let reply = connection.status().await;
+                        let transport = connection.transport();
                         connection.close();
-                        reply
+                        reply.map(|reply| (reply, transport))
                     }.await;
                     match result {
-                        Ok(reply) => print_json(json!({"ok":true,"sequence":sequence,"reply":reply}))?,
+                        Ok((reply, transport)) => print_json(json!({"ok":true,"sequence":sequence,"reply":reply,"transport":transport}))?,
                         Err(_) => { failed = true; print_json(json!({"ok":false,"sequence":sequence,"error":"connection or authorization failed"}))?; },
                     }
                 }

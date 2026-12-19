@@ -234,9 +234,12 @@ pub struct StatusReply {
 
 pub struct PeerClient {
     host: PeerHost,
-    connection: khor_network::p2p::Connection,
+    connection: khor_network::p2p::OpenedConnection,
 }
 impl PeerClient {
+    pub fn transport(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.transport()
+    }
     pub async fn status(&self) -> Result<StatusReply> {
         tokio::time::timeout(REQUEST, async {
             let peer = VerifiedPeer::of(&self.connection).id();
