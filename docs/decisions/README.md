@@ -31,3 +31,5 @@
 - **会话与智能体**　核对上游适配器能否完成发现、只读预览、发送确认、审批与恢复。区分执行机接单、明确拒绝和结果未知。[会话验证](../research/sessions.md) · [Sailry 调查](../research/sailry.md)
 
 - [0005 · 指定主体的临时分享](0005-temporary-sharing.md)
+
+- [0006 · 显式自建Relay与实际路径证据](0006-explicit-relay.md)

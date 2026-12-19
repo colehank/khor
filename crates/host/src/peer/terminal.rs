@@ -325,21 +325,31 @@ impl PeerHost {
         peer: DeviceId,
         address: SocketAddr,
     ) -> Result<TerminalClient> {
-        if endpoint.id() != self.id {
-            return error("endpoint identity mismatch");
+        self.terminal_connect_address(endpoint, peer, Address::Ip(address))
+            .await
+    }
+    pub async fn terminal_connect_address(
+        &self,
+        endpoint: &DirectEndpoint,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<TerminalClient> {
+        if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
+            return error("endpoint identity or network policy mismatch");
         }
         tokio::time::timeout(REQUEST, async {
             self.authorize(peer).await?;
             Ok(TerminalClient {
                 host: self.clone(),
-                connection: endpoint.connect_terminal(peer, address).await?,
+                connection: endpoint.connect_terminal_address(peer, address).await?,
                 scope: None,
                 grant: None,
                 writable: false,
                 write_view: false,
             })
         })
-        .await?
+        .await
+        .map_err(|_| std::io::Error::other("network deadline at peer_connect"))?
     }
     pub(super) async fn serve_terminal_connection(
         &self,
@@ -369,6 +379,7 @@ impl PeerHost {
                 },
             );
         for sequence in 0..256 {
+            self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             let _pending = Pending::start(gateway.clone(), connection.stable_id())?;
             let started = Instant::now();
@@ -675,6 +686,12 @@ pub struct TerminalClient {
     write_view: bool,
 }
 impl TerminalClient {
+    pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.diagnostics()
+    }
+    pub fn transport(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.transport()
+    }
     pub async fn attach(&mut self, scope: Scope, write: bool, resume: bool) -> Result<Reply> {
         scope.validate()?;
         self.scope = None;
@@ -764,6 +781,7 @@ impl TerminalClient {
     }
     async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
         tokio::time::timeout(REQUEST, async {
+            self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             self.host.authorize(peer).await?;
             let (mut send, mut recv) = self.connection.open_bi().await?;

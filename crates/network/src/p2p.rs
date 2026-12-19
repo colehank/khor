@@ -1,4 +1,5 @@
-//! Explicit-IP, authenticated iroh transport. No public discovery, relays or port mapping.
+//! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
+mod policy;
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -9,6 +10,7 @@ pub use iroh::{
     EndpointId as DeviceId,
     endpoint::{Connection, Incoming, RecvStream, SendStream},
 };
+pub use policy::{Address, NetworkConfig};
 use std::{
     net::SocketAddr,
     ops::Deref,
@@ -49,6 +51,29 @@ impl VerifiedPeer {
 pub struct TransportInfo {
     pub isolated: bool,
     pub local_addresses: Vec<SocketAddr>,
+    pub mode: &'static str,
+    pub paths: Vec<PathInfo>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PathInfo {
+    pub id: String,
+    pub kind: &'static str,
+    pub selected: bool,
+    pub on_configured_relay: bool,
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+    pub tx_datagrams: u64,
+    pub rx_datagrams: u64,
+    pub stream_frames_tx: u64,
+    pub stream_frames_rx: u64,
+    pub rtt_ms: f64,
+}
+fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
+    connection.paths().iter().map(|path| {
+        let stats=path.stats();
+        PathInfo{id:format!("{:?}",path.id()),kind:if path.is_relay(){"relay"}else if path.is_ip(){"ip"}else{"other"},selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
+    }).collect()
 }
 
 pub struct OpenedConnection {
@@ -56,6 +81,7 @@ pub struct OpenedConnection {
     // Keep this generation alive while a caller still uses its connection.
     _owner: Option<Arc<Outbound>>,
     transport: TransportInfo,
+    config: NetworkConfig,
 }
 impl Deref for OpenedConnection {
     type Target = Connection;
@@ -64,8 +90,16 @@ impl Deref for OpenedConnection {
     }
 }
 impl OpenedConnection {
+    pub fn check_policy(&self) -> Result<()> {
+        self.config.check_connection(&self.connection)
+    }
     pub fn transport(&self) -> TransportInfo {
         self.transport.clone()
+    }
+    pub fn diagnostics(&self) -> TransportInfo {
+        let mut result = self.transport.clone();
+        result.paths = paths(&self.connection, &self.config);
+        result
     }
 }
 
@@ -95,6 +129,7 @@ impl Drop for Outbound {
 }
 
 pub struct DirectEndpoint {
+    config: NetworkConfig,
     endpoint: Endpoint,
     hints: MemoryLookup,
     devices: std::sync::Mutex<BTreeMap<DeviceId, DeviceGate>>,
@@ -104,9 +139,26 @@ pub struct DirectEndpoint {
 }
 impl DirectEndpoint {
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
+        Self::bind_with(identity, Address::Ip(bind), NetworkConfig::default()).await
+    }
+    pub async fn bind_with(
+        identity: &Identity,
+        bind: Address,
+        config: NetworkConfig,
+    ) -> Result<Self> {
+        Self::bind_until(identity, bind, config, tokio::time::Instant::now() + WITHIN).await
+    }
+    pub async fn bind_until(
+        identity: &Identity,
+        bind: Address,
+        config: NetworkConfig,
+        deadline: tokio::time::Instant,
+    ) -> Result<Self> {
         let hints = MemoryLookup::default();
-        let endpoint = build(identity.key(), bind, hints.clone(), true).await?;
+        let endpoint =
+            build_with_until(identity.key(), bind, hints.clone(), true, &config, deadline).await?;
         Ok(Self {
+            config,
             endpoint,
             hints,
             devices: Default::default(),
@@ -116,27 +168,47 @@ impl DirectEndpoint {
         })
     }
     pub async fn bind_terminal(identity: &Identity, bind: SocketAddr) -> Result<Self> {
-        let endpoint = Self::bind(identity, bind).await?;
-        endpoint
-            .endpoint
-            .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
-        Ok(endpoint)
+        Self::bind_terminal_with(identity, Address::Ip(bind), NetworkConfig::default()).await
+    }
+    pub async fn bind_terminal_with(
+        identity: &Identity,
+        bind: Address,
+        config: NetworkConfig,
+    ) -> Result<Self> {
+        let endpoint = Self::bind_with(identity, bind, config).await?;
+        Ok(endpoint.enable_terminal())
     }
     pub async fn bind_sharing(identity: &Identity, bind: SocketAddr) -> Result<Self> {
-        let endpoint = Self::bind(identity, bind).await?;
-        endpoint.endpoint.set_alpns(vec![
+        Self::bind_sharing_with(identity, Address::Ip(bind), NetworkConfig::default()).await
+    }
+    pub async fn bind_sharing_with(
+        identity: &Identity,
+        bind: Address,
+        config: NetworkConfig,
+    ) -> Result<Self> {
+        let endpoint = Self::bind_with(identity, bind, config).await?;
+        Ok(endpoint.enable_sharing())
+    }
+    pub fn enable_terminal(self) -> Self {
+        self.endpoint
+            .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
+        self
+    }
+    pub fn enable_sharing(self) -> Self {
+        self.endpoint.set_alpns(vec![
             ALPN.to_vec(),
             TERMINAL_ALPN.to_vec(),
             SHARING_ALPN.to_vec(),
         ]);
-        Ok(endpoint)
+        self
     }
     pub async fn connect_sharing(
         &self,
         peer: DeviceId,
         address: SocketAddr,
     ) -> Result<OpenedConnection> {
-        self.connect_for(peer, address, SHARING_ALPN).await
+        self.connect_for(peer, Address::Ip(address), SHARING_ALPN)
+            .await
     }
     pub fn id(&self) -> DeviceId {
         self.endpoint.id()
@@ -155,40 +227,114 @@ impl DirectEndpoint {
         Ok(tokio::time::timeout(WITHIN, async { incoming.await }).await??)
     }
     pub async fn connect(&self, peer: DeviceId, address: SocketAddr) -> Result<OpenedConnection> {
-        self.connect_for(peer, address, ALPN).await
+        self.connect_for(peer, Address::Ip(address), ALPN).await
     }
     pub async fn connect_terminal(
         &self,
         peer: DeviceId,
         address: SocketAddr,
     ) -> Result<OpenedConnection> {
+        self.connect_for(peer, Address::Ip(address), TERMINAL_ALPN)
+            .await
+    }
+    pub async fn connect_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, ALPN).await
+    }
+    pub async fn connect_terminal_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
         self.connect_for(peer, address, TERMINAL_ALPN).await
+    }
+    pub async fn connect_sharing_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, SHARING_ALPN).await
+    }
+    pub fn policy_matches(&self, config: &NetworkConfig) -> bool {
+        self.config.same_instance(config)
+    }
+    pub fn mode(&self) -> &'static str {
+        self.config.mode()
+    }
+    pub fn configured_relay(&self) -> Option<String> {
+        self.config.relay_url().map(ToString::to_string)
+    }
+    fn device(&self, peer: DeviceId) -> Result<DeviceGate> {
+        let mut devices = self
+            .devices
+            .lock()
+            .map_err(|_| "device registry poisoned")?;
+        if !devices.contains_key(&peer) && devices.len() == 128 {
+            return error("device dial capacity reached");
+        }
+        Ok(devices
+            .entry(peer)
+            .or_insert_with(|| Arc::new(Mutex::new(DeviceState::default())))
+            .clone())
+    }
+    async fn dial_relay(&self, peer: DeviceId, alpn: &'static [u8]) -> Result<OpenedConnection> {
+        tokio::time::timeout(WITHIN, async {
+            let device = self.device(peer)?;
+            let _gate = device.lock().await;
+            if self.closed.load(Ordering::Acquire) || self.endpoint.is_closed() {
+                return error("endpoint closed");
+            }
+            let url = self
+                .config
+                .relay_url()
+                .ok_or("relay not configured")?
+                .clone();
+            let hint = EndpointAddr::new(peer).with_relay_url(url);
+            self.hints.set_endpoint_info(hint.clone());
+            let connection = self
+                .endpoint
+                .connect(hint, alpn)
+                .await
+                .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
+            if self.closed.load(Ordering::Acquire) || connection.remote_id() != peer {
+                connection.close(1u32.into(), b"endpoint closed or identity mismatch");
+                return error("relay endpoint closed or peer identity mismatch");
+            }
+            self.config.check_connection(&connection)?;
+            Ok(OpenedConnection {
+                connection,
+                _owner: None,
+                transport: TransportInfo {
+                    isolated: false,
+                    local_addresses: self.addresses(),
+                    mode: self.mode(),
+                    paths: vec![],
+                },
+                config: self.config.clone(),
+            })
+        })
+        .await?
     }
     async fn connect_for(
         &self,
         peer: DeviceId,
-        address: SocketAddr,
+        address: Address,
         alpn: &'static [u8],
     ) -> Result<OpenedConnection> {
+        self.config.check_address(address)?;
+        let Address::Ip(address) = address else {
+            return self.dial_relay(peer, alpn).await;
+        };
         if address.port() == 0 || !unicast(address) {
             return error("invalid peer IP hint");
         }
         tokio::time::timeout(WITHIN, async {
             // Only this device's dials serialize. Another slow peer cannot consume
             // a healthy device's setup budget or replace its cached generation.
-            let device = {
-                let mut devices = self
-                    .devices
-                    .lock()
-                    .map_err(|_| "device registry poisoned")?;
-                if !devices.contains_key(&peer) && devices.len() == 128 {
-                    return error("device dial capacity reached");
-                }
-                devices
-                    .entry(peer)
-                    .or_insert_with(|| Arc::new(Mutex::new(DeviceState::default())))
-                    .clone()
-            };
+            let device = self.device(peer)?;
             let mut generation = device.lock().await;
             if self.closed.load(Ordering::Acquire) || self.endpoint.is_closed() {
                 return error("endpoint closed");
@@ -225,6 +371,8 @@ impl DirectEndpoint {
                 return error("unexpected authenticated peer");
             }
             let transport = TransportInfo {
+                mode: self.mode(),
+                paths: vec![],
                 isolated: owner.is_some(),
                 local_addresses: owner
                     .as_ref()
@@ -234,6 +382,7 @@ impl DirectEndpoint {
                 connection,
                 _owner: owner,
                 transport,
+                config: self.config.clone(),
             })
         })
         .await?
@@ -347,30 +496,148 @@ async fn build(
     hints: MemoryLookup,
     accept: bool,
 ) -> Result<Endpoint> {
-    if !unicast(bind) {
-        return error("bind an explicit unicast IP; wildcard bindings are not supported in P2.1");
-    }
+    build_with(
+        key,
+        Address::Ip(bind),
+        hints,
+        accept,
+        &NetworkConfig::default(),
+    )
+    .await
+}
+async fn build_with(
+    key: SecretKey,
+    bind: Address,
+    hints: MemoryLookup,
+    accept: bool,
+    config: &NetworkConfig,
+) -> Result<Endpoint> {
+    build_with_until(
+        key,
+        bind,
+        hints,
+        accept,
+        config,
+        tokio::time::Instant::now() + WITHIN,
+    )
+    .await
+}
+async fn build_with_until(
+    key: SecretKey,
+    bind: Address,
+    hints: MemoryLookup,
+    accept: bool,
+    config: &NetworkConfig,
+    deadline: tokio::time::Instant,
+) -> Result<Endpoint> {
+    config.check_address(bind)?;
     let transport = QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
         .stream_receive_window(4096u32.into())
         .receive_window(32768u32.into())
         .build();
-    Ok(Endpoint::builder(presets::Minimal)
+    let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
-        .alpns(if accept {
-            vec![ALPN.to_vec()]
-        } else {
-            Vec::new()
-        })
-        .relay_mode(RelayMode::Disabled)
+        .keylog(false)
+        .alpns(if accept { vec![ALPN.to_vec()] } else { vec![] })
+        .clear_address_lookup()
         .address_lookup(hints)
         .clear_ip_transports()
-        .bind_addr(bind)?
-        .transport_config(transport)
-        .bind()
-        .await?)
+        .relay_mode(RelayMode::Disabled)
+        .transport_config(transport);
+    match bind {
+        Address::Ip(bind) => {
+            if !unicast(bind) {
+                return error("bind an explicit unicast IP; wildcard bindings are not supported");
+            }
+            builder = builder.bind_addr(bind)?;
+        }
+        Address::Relay => {
+            builder = builder
+                .relay_mode(RelayMode::Custom(
+                    config.relay_map().ok_or("relay not configured")?,
+                ))
+                .min_relay_protocol_version(iroh::RelayProtocolVersion::V3);
+            if let Some(ca) = config.ca() {
+                builder = builder.ca_tls_config(ca);
+            }
+        }
+    }
+    let endpoint = tokio::time::timeout_at(deadline, builder.bind())
+        .await
+        .map_err(|_| std::io::Error::other("network ready deadline at transport_bind"))?
+        .map_err(|_| std::io::Error::other("network ready failed at transport_bind"))?;
+    if config.relay_url().is_some() {
+        if !endpoint.bound_sockets().is_empty() {
+            close_failed(endpoint);
+            return error("relay_only unexpectedly created IP transport");
+        }
+        use iroh::Watcher;
+        let mut watch = endpoint.home_relay_status();
+        let wait = async {
+            loop {
+                let observed = watch.get();
+                if observed.iter().any(|s| Some(s.url()) != config.relay_url()) {
+                    return error("network ready failed: unconfigured relay observed");
+                }
+                if observed.len() == 1 && observed[0].is_connected() {
+                    return Ok(());
+                }
+                if observed.iter().any(|s| s.is_protocol_incompatible()) {
+                    return error(
+                        "network ready failed at relay_registration: protocol_incompatible_observed",
+                    );
+                }
+                if observed.iter().any(|s| s.auth_denied_reason().is_some()) {
+                    return error(
+                        "network ready failed at relay_registration: authentication_denied_observed",
+                    );
+                }
+                watch.updated().await.map_err(|_| {
+                    std::io::Error::other("network ready failed: relay observation stopped")
+                })?;
+            }
+        };
+        match tokio::time::timeout_at(deadline, wait).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                drop(watch);
+                close_failed(endpoint);
+                return Err(error);
+            }
+            Err(_) => {
+                let observed = watch.get();
+                let state = if observed.iter().any(|s| s.last_error().is_some()) {
+                    "relay_failure_observed"
+                } else {
+                    "no_connected_relay_observed"
+                };
+                drop(watch);
+                close_failed(endpoint);
+                return Err(std::io::Error::other(format!(
+                    "network ready deadline at relay_registration: {state}; check V3 compatibility and configured relay URLs (cause not determined)"
+                ))
+                .into());
+            }
+        }
+        drop(watch);
+        let addr = endpoint.addr();
+        let urls: Vec<_> = addr.relay_urls().collect();
+        if urls.len() != 1 || urls.first().copied() != config.relay_url() {
+            close_failed(endpoint);
+            return error("network ready failed: unconfigured home relay");
+        }
+    }
+    Ok(endpoint)
 }
+
+fn close_failed(endpoint: Endpoint) {
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
+    });
+}
+
 fn unicast(address: SocketAddr) -> bool {
     !address.ip().is_unspecified()
         && !address.ip().is_multicast()
@@ -428,7 +695,10 @@ mod tests {
                 transport: TransportInfo {
                     isolated: true,
                     local_addresses: Vec::new(),
+                    mode: "direct_private",
+                    paths: vec![],
                 },
+                config: NetworkConfig::default(),
             }));
         }
         assert_eq!(main.isolated_channels(), 4);

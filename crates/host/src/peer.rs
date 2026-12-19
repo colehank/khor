@@ -1,5 +1,5 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
-pub use khor_network::p2p::{DeviceId, Result};
+pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
 pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
@@ -65,6 +65,7 @@ impl PairRecord {
 pub struct PeerHost {
     store: PrivateStore,
     id: DeviceId,
+    network: NetworkConfig,
     io: Arc<Semaphore>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
@@ -81,10 +82,15 @@ impl PeerHost {
         Ok(Self {
             store,
             id,
+            network: NetworkConfig::default(),
             io: Arc::new(Semaphore::new(4)),
             terminal: None,
             sharing: None,
         })
+    }
+    pub fn with_network(mut self, network: NetworkConfig) -> Self {
+        self.network = network;
+        self
     }
     pub fn id(&self) -> DeviceId {
         self.id
@@ -158,20 +164,25 @@ impl PeerHost {
         .await?
     }
     pub async fn bind(&self, bind: SocketAddr) -> Result<DirectEndpoint> {
-        tokio::time::timeout(REQUEST, async {
-            let identity = self.identity().await?;
-            if identity.id() != self.id {
-                return error("identity changed");
-            }
-            if self.sharing.is_some() {
-                DirectEndpoint::bind_sharing(&identity, bind).await
-            } else if self.terminal.is_some() {
-                DirectEndpoint::bind_terminal(&identity, bind).await
-            } else {
-                DirectEndpoint::bind(&identity, bind).await
-            }
+        self.bind_address(Address::Ip(bind)).await
+    }
+    pub async fn bind_address(&self, bind: Address) -> Result<DirectEndpoint> {
+        let deadline = tokio::time::Instant::now() + REQUEST;
+        let identity = tokio::time::timeout_at(deadline, self.identity())
+            .await
+            .map_err(|_| std::io::Error::other("network ready deadline at identity_read"))??;
+        if identity.id() != self.id {
+            return error("identity changed");
+        }
+        let endpoint =
+            DirectEndpoint::bind_until(&identity, bind, self.network.clone(), deadline).await?;
+        Ok(if self.sharing.is_some() {
+            endpoint.enable_sharing()
+        } else if self.terminal.is_some() {
+            endpoint.enable_terminal()
+        } else {
+            endpoint
         })
-        .await?
     }
     pub async fn connect(
         &self,
@@ -179,18 +190,28 @@ impl PeerHost {
         peer: DeviceId,
         address: SocketAddr,
     ) -> Result<PeerClient> {
-        if endpoint.id() != self.id {
-            return error("endpoint identity mismatch");
+        self.connect_address(endpoint, peer, Address::Ip(address))
+            .await
+    }
+    pub async fn connect_address(
+        &self,
+        endpoint: &DirectEndpoint,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<PeerClient> {
+        if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
+            return error("endpoint identity or network policy mismatch");
         }
         tokio::time::timeout(REQUEST, async {
             self.authorize(peer).await?;
-            let connection = endpoint.connect(peer, address).await?;
+            let connection = endpoint.connect_address(peer, address).await?;
             Ok(PeerClient {
                 host: self.clone(),
                 connection,
             })
         })
-        .await?
+        .await
+        .map_err(|_| std::io::Error::other("network deadline at peer_connect"))?
     }
     /// Handshakes and requests have independent bounded slots and deadlines.
     pub async fn serve(
@@ -198,8 +219,8 @@ impl PeerHost {
         endpoint: &DirectEndpoint,
         shutdown: impl Future<Output = ()>,
     ) -> Result<()> {
-        if endpoint.id() != self.id {
-            return error("endpoint identity mismatch");
+        if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
+            return error("endpoint identity or network policy mismatch");
         }
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
         // Guest views cannot retain all established service slots.
@@ -236,6 +257,7 @@ impl PeerHost {
         Ok(())
     }
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
+        self.network.check_connection(connection)?;
         let peer = VerifiedPeer::of(connection);
         if connection.alpn() == khor_network::p2p::SHARING_ALPN {
             return self.serve_sharing_connection(connection, peer.id()).await;
@@ -245,6 +267,7 @@ impl PeerHost {
         }
         tokio::time::timeout(REQUEST, self.authorize(peer.id())).await??;
         for _ in 0..128 {
+            self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             tokio::time::timeout(REQUEST, async {
                 let bytes = recv.read_to_end(MAX_FRAME).await?;
@@ -294,11 +317,15 @@ pub struct PeerClient {
     connection: khor_network::p2p::OpenedConnection,
 }
 impl PeerClient {
+    pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
+        self.connection.diagnostics()
+    }
     pub fn transport(&self) -> khor_network::p2p::TransportInfo {
         self.connection.transport()
     }
     pub async fn status(&self) -> Result<StatusReply> {
         tokio::time::timeout(REQUEST, async {
+            self.connection.check_policy()?;
             let peer = VerifiedPeer::of(&self.connection).id();
             self.host.authorize(peer).await?;
             let (mut send, mut recv) = self.connection.open_bi().await?;
