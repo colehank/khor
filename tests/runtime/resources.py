@@ -56,8 +56,10 @@ def main():
     parser.add_argument('host', type=Path)
     parser.add_argument('root', type=Path)
     args = parser.parse_args()
-    image = args.root.parent/'resource-host-image'
-    shutil.copy2(args.host, image)
+    image = args.root.with_name(args.root.name+'-host-image')
+    with args.host.open('rb') as source, image.open('xb') as destination:
+        shutil.copyfileobj(source,destination)
+    shutil.copymode(args.host,image)
     lab = Lab(args.root, args.node, image)
     samples = []
     try:

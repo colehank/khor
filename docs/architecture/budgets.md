@@ -34,3 +34,7 @@ bash tools/architecture/check-cli-budget.sh target/release/khor-cli
 在相同系统、构建配置和负载下对照候选与基线，保留提交、命令和原始样本。Linux 进程组优先合计 PSS，macOS 单独记录物理占用。分开统计 Khor 与实际智能体、Shell 的开销，避免把多进程共享页重复相加。
 
 这些场景在对应功能交付时确定各平台的数值预算。没有真实宿主、网络与客户端的阶段不填模拟数字，也不将缺少的验收标记为已通过。
+
+## P1 · 首个 Linux 基线
+
+真实 Unix Node／PTY 宿主的空闲、10000 条合成历史、1／10／50 路及镜像引用释放已经建立 [实测基线](runtime-validation.md#2026-12-19-linux-x86_64-实测)。原始 `/proc` 数据、分角色 PSS／RSS、创建和交互分位数、采样限制及复现命令一并保留。该数据来自隔离 tmpfs 的短测；不能当作持久盘、跨平台或长稳门通过。原 P0 CLI 上限保持不变。

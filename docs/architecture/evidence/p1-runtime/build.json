@@ -1,0 +1,16 @@
+{
+  "source_revision": "222e1bf99",
+  "toolchain": "Rust 1.95.0",
+  "profile": "release",
+  "platform": "Linux x86_64",
+  "data_filesystem": "isolated tmpfs",
+  "release_sha256": {
+    "khor-node": "e99250f950521a4ee9b7a907b2a5489af30baabbe2483b215c712728fdcb84d1",
+    "khor-session-host": "603015fdee34649f0d873755c9df99aa64bdc067c12be15ad182e8b38115bd0e"
+  },
+  "comparison_node_sources": [
+    "60e00587e",
+    "222e1bf99"
+  ],
+  "historical_records": "10000 synthetic records; all measured processes are real"
+}
