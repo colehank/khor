@@ -380,14 +380,20 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
         if transport.isolated {
             assert_eq!(transport.local_addresses[0].ip(), main_addresses[0].ip());
             assert_ne!(transport.local_addresses, main_addresses);
-        }
-        if let Some(previous) = selected.as_ref() {
-            assert_eq!(
-                previous, &transport.local_addresses,
-                "same hint replaced its generation"
+            if let Some(previous) = selected.as_ref() {
+                assert_eq!(
+                    previous, &transport.local_addresses,
+                    "isolated generation changed"
+                );
+            }
+            selected = Some(transport.local_addresses);
+        } else {
+            assert_eq!(transport.local_addresses, main_addresses);
+            assert!(
+                selected.is_none(),
+                "isolated generation fell back to the stale primary route"
             );
         }
-        selected = Some(transport.local_addresses);
         client.close();
         assert_eq!(
             healthy_client.status().await.unwrap().node,
