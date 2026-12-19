@@ -43,7 +43,7 @@ const answer=(cmd,a)=>{
  if(cmd==='git_windows'||cmd==='recents'||cmd==='devices'||cmd==='workspaces'||cmd==='code_windows')return [];
  return null;
 };
-const until=async check=>{const end=Date.now()+10000;while(!check()){assert(Date.now()<end,'Controlled IO did not settle');await new Promise(r=>setTimeout(r,20));}};
+const until=async check=>{const end=Date.now()+10000;while(!await check()){assert(Date.now()<end,'Controlled IO did not settle');await new Promise(r=>setTimeout(r,20));}};
 const results=[];
 try{
  server=await createServer({configFile:join(gui,'vite.config.ts'),root:gui,cacheDir:join(fixture,'.vite'),optimizeDeps:{entries:[join(fixture,'index.html')]},server:{host:'127.0.0.1',port:Number(process.env.WORKSPACE_CONTENT_PORT||23834),strictPort:true,hmr:false},clearScreen:false,logLevel:'error',plugins:[{name:'private-workspace-io',configureServer(s){s.middlewares.use(async(req,res,next)=>{if(!req.url?.startsWith('/api/'))return next();try{let raw='';for await(const part of req)raw+=part;const value=answer(req.url.slice(5),raw?JSON.parse(raw):{});res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));}catch(e){res.statusCode=400;res.end(JSON.stringify(String(e)));}});}}]});
