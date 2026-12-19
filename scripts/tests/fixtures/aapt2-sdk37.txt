@@ -1,0 +1,5 @@
+package: name='io.github.colehank.khor' versionCode='2000094' versionName='0.2.0' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+minSdkVersion:'24'
+targetSdkVersion:'37'
+application: label='Khor' icon='res/BW.xml'
+native-code: 'arm64-v8a'

@@ -1,0 +1,53 @@
+name: Publish Android RC supplement
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: Published immutable RC to supplement
+        type: string
+        required: true
+      source_run:
+        description: Successful signed Android APK workflow run
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-publication-${{ inputs.candidate_tag }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: github-release
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: khor-android-arm64-app
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: android-product
+      - name: Verify the original RC and publish its matching signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          ANDROID_RUN: ${{ inputs.source_run }}
+        run: python3 scripts/android_supplement.py --root android-product --tag "$CANDIDATE_TAG" --source-run "$ANDROID_RUN"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-publication
+          path: android-publication.json
+          if-no-files-found: error
+          retention-days: 90
