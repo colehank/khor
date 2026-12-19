@@ -260,6 +260,12 @@ impl Record {
         Ok(r.clone())
     }
 }
+fn current_session(runtime: &Path, resource: &Resource) -> bool {
+    let path = runtime.join("sessions").join(&resource.id);
+    PrivateStore::open(&path).is_ok()
+        && local::load::<local::Session>(&path.join("session.json"))
+            .is_ok_and(|s| s.id == resource.id && s.generation == resource.generation)
+}
 fn millis() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)?
@@ -650,7 +656,14 @@ impl PeerHost {
         live: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Option<Resource>> {
         self.sharing_job(deadline, live, move |host, clock| {
-            host.sharing_read(Some(clock), |r, now| context.authorize(r, host.id, now))
+            let resource =
+                host.sharing_read(Some(clock), |r, now| context.authorize(r, host.id, now))?;
+            if resource.as_ref().is_some_and(|r| {
+                matches!(r.kind, Kind::Session) && !current_session(&clock.runtime, r)
+            }) {
+                return error("shared session replaced");
+            }
+            Ok(resource)
         })
         .await
     }
@@ -733,7 +746,7 @@ impl PeerHost {
             return self.sharing_job(deadline,live,move|host,clock| host.sharing_read(Some(clock),|r,now| {
                 context.authorize(r,host.id,now)?;
                 let g=r.grant(host.id,context.peer,&context.grant,now)?;
-                let resources:Vec<_>=g.resources.iter().filter(|v| matches!(v.kind,Kind::Session) || r.resources.iter().any(|p| p.id==v.id && p.generation==v.generation)).collect();
+                let resources:Vec<_>=g.resources.iter().filter(|v| (matches!(v.kind,Kind::Session) && current_session(&clock.runtime,v)) || r.resources.iter().any(|p| p.id==v.id && p.generation==v.generation)).collect();
                 let permissions:Vec<_>=g.rights.iter().filter(|p| resources.iter().any(|r|r.supports(**p))).collect();
                 Ok(json!({"grant":g.id,"node":g.node,"subject":g.subject,"until_ms":g.until_ms,"permissions":permissions,"resources":resources.iter().map(|v| json!({"id":v.id,"generation":v.generation,"start":v.start,"kind":match v.kind {Kind::Session=>"session",Kind::Inbox=>"inbox",Kind::Exit{..}=>"exit"}})).collect::<Vec<_>>()}))
             })).await;
@@ -755,7 +768,7 @@ impl PeerHost {
                             let output:local::Output=serde_json::from_value(reply.value)?;
                             Ok(serde_json::to_value(output)?)
                         }
-                        Kind::Inbox=>host.sharing_read(Some(clock),|r,now| {context.authorize(r,host.id,now)?;let messages:Vec<_>=r.messages.iter().filter(|m| m.resource==resource.id).collect();let next=r.resources.iter().find(|p|p.id==resource.id).ok_or("inbox missing")?.start;Ok(json!({"messages":messages.iter().filter(|m| m.sequence>=cursor).map(|m|json!({"sequence":m.sequence,"text":m.text})).collect::<Vec<_>>(),"next":next,"gap":messages.first().is_some_and(|m| cursor<m.sequence)}))}),
+                        Kind::Inbox=>host.sharing_read(Some(clock),|r,now| {context.authorize(r,host.id,now)?;let messages:Vec<_>=r.messages.iter().filter(|m| m.resource==resource.id).collect();let next=r.resources.iter().find(|p|p.id==resource.id).ok_or("inbox missing")?.start;Ok(json!({"messages":messages.iter().filter(|m| m.sequence>=cursor).map(|m|json!({"sequence":m.sequence,"text":m.text})).collect::<Vec<_>>(),"next":next,"gap":cursor<messages.first().map_or(next,|m|m.sequence)}))}),
                         _=>error("resource does not provide output"),
                     }
                 }).await
@@ -1030,5 +1043,163 @@ impl GuestClient {
     pub fn close(&self) {
         self.connection
             .close(0u32.into(), b"guest view disconnected");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hosts() -> (tempfile::TempDir, PeerHost, PeerHost) {
+        let root = tempfile::tempdir().unwrap();
+        let owner = PeerHost::initialize(&root.path().join("owner")).unwrap();
+        let guest = PeerHost::initialize(&root.path().join("guest")).unwrap();
+        (root, owner, guest)
+    }
+    #[test]
+    fn each_grant_matches_subject_node_resource_generation_operation_and_deadline() {
+        let (_root, owner, guest) = hosts();
+        let resource = Resource {
+            id: "inbox".into(),
+            generation: "generation".into(),
+            kind: Kind::Inbox,
+            start: 0,
+        };
+        let mut record = Record {
+            node: owner.id.to_string(),
+            resources: vec![resource.clone()],
+            ..Default::default()
+        };
+        record.grants.push(Grant {
+            epoch: String::new(),
+            id: "grant".into(),
+            node: owner.id.to_string(),
+            subject: guest.id.to_string(),
+            issued_ms: 10,
+            until_ms: 20,
+            rights: BTreeSet::from([Permission::View]),
+            resources: vec![resource],
+            highwater: 0,
+        });
+        let target = Target {
+            resource: "inbox".into(),
+            generation: "generation".into(),
+        };
+        assert!(
+            record
+                .authorize(owner.id, guest.id, "grant", &target, Permission::View, 19)
+                .is_ok()
+        );
+        for now in [9, 20, 21] {
+            assert!(
+                record
+                    .authorize(owner.id, guest.id, "grant", &target, Permission::View, now)
+                    .is_err()
+            );
+        }
+        assert!(
+            record
+                .authorize(owner.id, owner.id, "grant", &target, Permission::View, 19)
+                .is_err()
+        );
+        assert!(
+            record
+                .authorize(guest.id, guest.id, "grant", &target, Permission::View, 19)
+                .is_err()
+        );
+        for permission in [Permission::Input, Permission::Export, Permission::Egress] {
+            assert!(
+                record
+                    .authorize(owner.id, guest.id, "grant", &target, permission, 19)
+                    .is_err()
+            );
+        }
+        for target in [
+            Target {
+                resource: "sibling".into(),
+                ..target.clone()
+            },
+            Target {
+                generation: "old".into(),
+                ..target.clone()
+            },
+        ] {
+            assert!(
+                record
+                    .authorize(owner.id, guest.id, "grant", &target, Permission::View, 19)
+                    .is_err()
+            );
+        }
+        record.resources.clear();
+        assert!(
+            record
+                .authorize(owner.id, guest.id, "grant", &target, Permission::View, 19)
+                .is_err()
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn expired_or_cancelled_queued_work_never_runs_an_inbox_mutation() {
+        let (root, owner, guest) = hosts();
+        let runtime = root.path().join("runtime");
+        local::private_dir(&runtime).unwrap();
+        let owner = owner.with_sharing(&runtime).unwrap();
+        owner.publish_inbox("inbox").unwrap();
+        let grant = owner
+            .share_machine(
+                guest.id,
+                &["inbox".into()],
+                BTreeSet::from([Permission::Input]),
+                1,
+            )
+            .unwrap();
+        let target: Target = serde_json::from_value(
+            json!({"resource":"inbox","generation":grant["resources"][0]["generation"]}),
+        )
+        .unwrap();
+        let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let context = Context {
+            peer: guest.id,
+            grant: grant["id"].as_str().unwrap().into(),
+            target: Some(target),
+            permission: Some(Permission::Input),
+            deadline,
+            live: live.clone(),
+        };
+        let gate = owner.sharing.as_ref().unwrap();
+        let all = gate.io.clone().acquire_many_owned(4).await.unwrap();
+        let caller = owner.clone();
+        let pending: tokio::task::JoinHandle<Result<()>> = tokio::spawn(async move {
+            caller
+                .sharing_job(deadline, live, move |host, clock| {
+                    host.sharing_update(Some(clock), |record, now| {
+                        context.authorize(record, host.id, now)?;
+                        panic!("expired queued mutation reached execution")
+                    })
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        drop(all);
+        assert!(pending.await.unwrap().is_err());
+        let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        assert!(
+            owner
+                .sharing_job(deadline, live, |_, _| -> Result<()> {
+                    panic!("cancelled work ran")
+                })
+                .await
+                .is_err()
+        );
+        assert_eq!(owner.inbox("inbox").unwrap(), json!([]));
+    }
+    #[test]
+    fn sharing_records_do_not_allow_identity_rotation_after_marker_loss() {
+        let (root, owner, _guest) = hosts();
+        owner.publish_inbox("inbox").unwrap();
+        let data = root.path().join("owner");
+        std::fs::remove_file(data.join("identity.key")).unwrap();
+        std::fs::remove_file(data.join("identity.id")).unwrap();
+        assert!(PeerHost::initialize(&data).is_err());
     }
 }

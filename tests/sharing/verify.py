@@ -125,6 +125,17 @@ try:
     wrong_protocol=launch(peer,'terminal',c,'127.0.0.1:0',bid,address,session['id'],session['generation'],'visitor','read');assert wrong_protocol.wait(timeout=8)!=0
     passed.append('single_gateway_guest_identity_scope_cursor_and_no_personal_protocols')
     inbox_grant=mint(['notes'],'view,input,export');writer,info=guest(c,inbox_grant);assert info['ok'];note=info['value']['resources'][0]
+    # The guest quota leaves established service slots for the owner's protocols.
+    eof(reader)
+    pool=[writer]
+    for _ in range(11):
+        extra,extra_info=guest(c,inbox_grant);assert extra_info['ok'];pool.append(extra)
+    excess=launch(peer,'guest',c,'127.0.0.1:0',bid,address,inbox_grant['id']);assert excess.wait(timeout=8)!=0
+    assert act(owner,{'op':'read','cursor':0})['ok']
+    assert run(peer,'probe',a,'127.0.0.1:0',bid,address)[0]['ok']
+    for extra in pool[1:]:eof(extra)
+    reader,again=guest(c,sharing);assert again['ok']
+    passed.append('guest_connection_quota_keeps_owner_terminal_and_status_available')
     text='$(touch must-not-execute); just a note'
     result=act(writer,command(note,'input',request=1,text=text));assert result['ok'] and result['value']['state']=='accepted'
     assert act(writer,command(note,'input',request=1,text=text))['ok']
@@ -161,7 +172,13 @@ try:
     serving_node.send_signal(signal.SIGCONT)
     assert not receive(reader)['ok']
     assert act(owner,{'op':'read','cursor':0})['ok']
-    passed.append('late_runtime_output_is_discarded_without_blocking_revocation_or_owner')
+    export_grant=run(peer,'share-session',b,runtime,cid,session['id'],'export',60,'--raw-output')[0]
+    exporter,export_info=guest(c,export_grant);assert export_info['ok'];export_target=export_info['value']['resources'][0]
+    serving_node.send_signal(signal.SIGSTOP)
+    send(exporter,command(export_target,'export',cursor=export_target['start']));time.sleep(.1)
+    revoke(export_grant);serving_node.send_signal(signal.SIGCONT)
+    assert not receive(exporter)['ok']
+    passed.append('late_runtime_output_and_export_are_discarded_without_blocking_revocation_or_owner')
     expiry=mint(['notes'],'input',1);expired,expired_info=guest(c,expiry);assert expired_info['ok'];expired_target=expired_info['value']['resources'][0]
     time.sleep(1.1);assert not act(expired,command(expired_target,'input',request=1,text='too late'))['ok']
     denied,denied_info=guest(c,expiry);assert not denied_info['ok'];assert denied.wait(timeout=5)!=0

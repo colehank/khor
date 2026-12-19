@@ -202,6 +202,8 @@ impl PeerHost {
             return error("endpoint identity mismatch");
         }
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
+        // Guest views cannot retain all established service slots.
+        let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
         let mut tasks = JoinSet::new();
         tokio::pin!(shutdown);
         loop {
@@ -212,9 +214,14 @@ impl PeerHost {
                     let Some(incoming) = incoming else { break; };
                     let Ok(permit) = slots.clone().try_acquire_owned() else { incoming.refuse(); continue; };
                     let host = self.clone();
+                    let guests = guests.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
                         if let Ok(connection) = DirectEndpoint::handshake(incoming).await {
+                            let _guest = if connection.alpn() == khor_network::p2p::SHARING_ALPN {
+                                let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
+                                Some(permit)
+                            } else { None };
                             let result = tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await;
                             let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
                             connection.close(1u32.into(), reason);
