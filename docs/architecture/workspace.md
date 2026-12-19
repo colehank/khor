@@ -31,7 +31,7 @@
 
 - 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
 - 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
-- 接入真实传输时，在 Network 与 Host 对接 iroh。连接对端身份和操作主体要有可验证的绑定。现在的 `Host::client` 接受本地示例提供的标签，绝不能把远端传来的用户名直接传给它。
+- 接入真实传输时，按[网络继承审计](network-inheritance.md)在 Network 与 Host 对接 iroh。连接对端身份和操作主体要有可验证的绑定。现在的 `Host::client` 接受本地示例提供的标签，绝不能把远端传来的用户名直接传给它。
 - 持久任务、会话关联和结果对账由 Workbench 推进。执行机保存接单与结果回执。当前 Task 只执行一次同步操作，进程退出即丢失状态，不能用来保证外部写操作只执行一次。
 
 ## 如何防止依赖倒置失效
