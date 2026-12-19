@@ -39,6 +39,24 @@ pub struct Resource {
     pub updated_at: SystemTime,
 }
 
+impl Resource {
+    /// Kind participates in the exact Trust target; callers must grant this scope.
+    /// Fixed tags and a separator keep arbitrary resource IDs unambiguous.
+    pub fn authorization_scope(&self) -> Scope {
+        let tag = match self.kind {
+            ResourceKind::File => "file",
+            ResourceKind::Session => "session",
+            ResourceKind::Agent => "agent",
+            ResourceKind::Quota => "quota",
+        };
+        Scope {
+            node: self.scope.node.clone(),
+            resource: format!("{tag}:{}", self.scope.resource),
+            capability: self.scope.capability.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceKind {
     File,
@@ -62,8 +80,21 @@ pub fn catalog<'a>(
     subject: &str,
     now: SystemTime,
 ) -> Vec<Resource> {
-    resources.into_iter()
-        .filter(|resource| grants.allows(subject, &resource.scope, now))
+    resources
+        .into_iter()
+        .filter(|resource| grants.allows(subject, &resource.authorization_scope(), now))
+        .cloned()
+        .collect()
+}
+
+/// Read-only matching adapter for an already authenticated provider's live policy.
+pub fn catalog_by<'a>(
+    resources: impl IntoIterator<Item = &'a Resource>,
+    allows: impl Fn(&Resource) -> bool,
+) -> Vec<Resource> {
+    resources
+        .into_iter()
+        .filter(|resource| allows(resource))
         .cloned()
         .collect()
 }
@@ -77,17 +108,34 @@ mod catalog_tests {
     fn fresh_views_respect_subject_revocation_and_expiry() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
         let resource = Resource {
-            scope: Scope { node: "source".into(), resource: "session".into(), capability: "view".into() },
+            scope: Scope {
+                node: "source".into(),
+                resource: "session".into(),
+                capability: "view".into(),
+            },
             kind: ResourceKind::Session,
             availability: Availability::Unavailable,
             updated_at: now,
         };
         let mut grants = Grants::default();
-        grants.grant("alice", resource.scope.clone(), now + Duration::from_secs(1));
-        assert_eq!(catalog([&resource], &grants, "alice", now), vec![resource.clone()]);
+        grants.grant(
+            "alice",
+            resource.authorization_scope(),
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(
+            catalog([&resource], &grants, "alice", now),
+            vec![resource.clone()]
+        );
         assert!(catalog([&resource], &grants, "bob", now).is_empty());
         assert!(catalog([&resource], &grants, "alice", now + Duration::from_secs(1)).is_empty());
-        grants.revoke("alice", &resource.scope);
+        let mut other = resource.clone();
+        other.kind = ResourceKind::File;
+        assert!(catalog([&other], &grants, "alice", now).is_empty());
+        other = resource.clone();
+        other.scope.node = "different-source".into();
+        assert!(catalog([&other], &grants, "alice", now).is_empty());
+        grants.revoke("alice", &resource.authorization_scope());
         assert!(catalog([&resource], &grants, "alice", now).is_empty());
     }
 }

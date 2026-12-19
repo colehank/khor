@@ -69,7 +69,7 @@ impl Grant {
 }
 
 pub(super) struct Gateway {
-    runtime: PathBuf,
+    pub(super) runtime: PathBuf,
     _owner: File,
     active: Mutex<Registry>,
 }
@@ -263,7 +263,7 @@ pub struct Reply {
     pub value: Value,
 }
 
-fn session(runtime: &Path, id: &str) -> Result<local::Session> {
+pub(super) fn session(runtime: &Path, id: &str) -> Result<local::Session> {
     if !local::valid_id(id) {
         return error("invalid session ID");
     }

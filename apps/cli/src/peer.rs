@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
         None
     };
     let mut diagnostic = NetworkDiagnostic::new(process_started, network.as_ref());
-    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
+    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
     }
@@ -234,7 +234,7 @@ async fn main() -> Result<()> {
             endpoint.close().await;
             result
         }
-        "probe" if args.len() == 5 || args.len() == 7 => {
+        "probe" | "catalog" if args.len() == 5 || args.len() == 7 => {
             let bind: khor_host::peer::Address = args[2].parse()?;
             let peer: DeviceId = args[3].parse()?;
             let address: khor_host::peer::Address = args[4].parse()?;
@@ -257,7 +257,11 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(connection.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = connection.status().await?;
+                    let reply = if args[0] == "catalog" {
+                        serde_json::to_value(connection.catalog().await?)?
+                    } else {
+                        serde_json::to_value(connection.status().await?)?
+                    };
                     let response = response_started.elapsed();
                     let transport = if diagnostic.enabled {
                         connection.diagnostics()

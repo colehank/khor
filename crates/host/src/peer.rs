@@ -1,5 +1,6 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
+pub mod catalog;
 pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
@@ -67,6 +68,7 @@ pub struct PeerHost {
     id: DeviceId,
     network: NetworkConfig,
     io: Arc<Semaphore>,
+    catalog_io: Arc<Semaphore>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
 }
@@ -84,6 +86,7 @@ impl PeerHost {
             id,
             network: NetworkConfig::default(),
             io: Arc::new(Semaphore::new(4)),
+            catalog_io: Arc::new(Semaphore::new(1)),
             terminal: None,
             sharing: None,
         })
@@ -272,6 +275,12 @@ impl PeerHost {
             tokio::time::timeout(REQUEST, async {
                 let bytes = recv.read_to_end(MAX_FRAME).await?;
                 let request: StatusRequest = serde_json::from_slice(&bytes)?;
+                if request.version == VERSION && request.operation == "catalog" {
+                    let reply = self.catalog_for(peer.id()).await?;
+                    send.write_all(&serde_json::to_vec(&reply)?).await?;
+                    send.finish()?;
+                    return Result::Ok(());
+                }
                 if request.version != VERSION || request.operation != "status" {
                     return error("unsupported request");
                 }
