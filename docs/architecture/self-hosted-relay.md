@@ -17,7 +17,7 @@ khor-peer --network PRIVATE_CONFIG serve-terminal DATA relay RUNTIME_DATA
 khor-peer --network PRIVATE_CONFIG terminal DATA relay PEER_ID relay SESSION GENERATION ATTACHMENT write
 ```
 
-两端分别配置自己的Relay接入。relay占位明确表示不创建IP传输，不能在该模式传IP作为静默兜底。只握手或HTTP探针成功不代表业务可用。serve只有在指定Relay完成原生握手/认证、地址精确匹配且UDP绑定为空后才输出ready。身份读取、传输绑定、Relay注册共享五秒截止，错误指出阶段，仅枚举已观察到的拒绝/版本不兼容/未在线状态，不回显服务器不可信错误。
+两端分别配置自己的Relay接入。probe-hints仅用于原有私有IP地址提示，relay_only明确拒绝该入口。临时访客可用相同--network前缀访问serve-sharing和guest，但其grant独立于本人配对，Relay令牌也不能替代临时授权，授权中不会附带接入令牌。relay占位明确表示不创建IP传输，不能在该模式传IP作为静默兜底。只握手或HTTP探针成功不代表业务可用。serve只有在指定Relay完成原生握手/认证、地址精确匹配且UDP绑定为空后才输出ready。身份读取、传输绑定、Relay注册共享五秒截止，错误指出阶段，仅枚举已观察到的拒绝/版本不兼容/未在线状态，不回显服务器不可信错误。
 
 probe保持顶层ok、sequence、reply与transport。terminal保持原version、node、subject、ok、value，每笔一行，--network时额外带本地_network字段，不修改线上业务协议，也不增加stdout事件行。_network.timing_ms给出endpoint_ready、dial、response、first_response、overall。first_response从CLI开始到首个实际业务回包，overall在交互命令中包含等待stdin的时间，response只计本笔操作，input包含写前预检。
 
@@ -27,4 +27,6 @@ before/after是实际连接路径快照，列出kind、selected、是否配置Re
 
 旧1.5中继只支持V2，须升级并配置规范Relay URL才能用于本策略，客户端固定V3且不降级。无法仅由通用注册超时区分旧版本、TLS、链路或其他原因。回环夹具复用未改动的iroh-relay 1.7原生server，支持标准HTTP与校验测试CA的HTTPS，开发构建入口为 `cargo build --locked -p khor-network --features p2p --example private-relay`。它不开放非回环监听或自动申请证书。
 
-本轮已先完成隔离回环HTTP/Bearer与HTTPS自定义CA的真实status冒烟，证书先独立openssl verify。完整正反回归和跨机结果另行补充，不能把HTTP探针或夹具当成公网中继、切网、假活与多路径均已验收。
+自动验收入口为[tests/relay/verify.py](../../tests/relay/verify.py)，已接入CI。隔离回环HTTP/Bearer与HTTPS自定义CA均使用真实原生Relay、QUIC和PTY，证书先独立openssl verify。覆盖已授权status、访客Inspect与撤权、Shell输入/输出、丢失回复后的原ID回执和去重、唯一Relay停止后不执行新输入、恢复后原回执可查，以及V2-only、错误根证书、缺失令牌、重定向不转发凭据等负例。每次恢复先在十秒内确认服务网关重新注册，再开始各自五秒的客户端操作，另记重新注册耗时。未接纳的输入没有回执槽，应返回拒绝并保持实际副作用不变，另查已接纳ID证明恢复通路有效。
+
+这组回归已在Linux开发构建通过。公网跨机结果单独验收，不能把HTTP探针或夹具当成公网中继、切网、假活与多路径均已验收。

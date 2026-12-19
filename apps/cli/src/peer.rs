@@ -108,7 +108,7 @@ async fn main() -> Result<()> {
             diagnostic.endpoint_ready = ready_started.elapsed();
             let result = async {
                 let client = host
-                    .guest_connect(
+                    .guest_connect_address(
                         &endpoint,
                         args[3].parse()?,
                         args[4].parse()?,
@@ -280,6 +280,12 @@ async fn main() -> Result<()> {
             result
         }
         "probe-hints" if args.len() == 4 => {
+            if diagnostic.enabled {
+                return Err(
+                    "probe-hints only accepts direct_private IP hints; use probe for relay_only"
+                        .into(),
+                );
+            }
             use tokio::io::AsyncReadExt;
             let peer: DeviceId = args[3].parse()?;
             let ready_started = std::time::Instant::now();
