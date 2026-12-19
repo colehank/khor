@@ -114,6 +114,13 @@ fn edit(path: &Path, node: DeviceId, change: impl FnOnce(&mut Record) -> Result<
     }
     khor_protocol::save(&path.join("catalog.json"), &record)
 }
+fn require_live_gateway(root: &Path) -> Result<()> {
+    match khor_protocol::lock(&root.join("catalog-gateway.lock")) {
+        Ok(_) => error("catalog service is not running; start it before granting"),
+        Err(error) if terminal::contended(error.as_ref()) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
 impl PeerHost {
     /// Prepare an exclusive service epoch. Retain the returned owner through serve.
     /// Read-only callers must not invoke this lifecycle operation.
@@ -217,6 +224,37 @@ impl PeerHost {
             return error("grant lifetime limit");
         }
         let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        let preview = load(root, self.id)?;
+        let publication = preview
+            .publications
+            .iter()
+            .find(|p| p.kind == kind && p.id == id)
+            .ok_or("resource not published")?;
+        if ttl_ms == 0 {
+            return edit(root, self.id, |record| {
+                let publication = record
+                    .publications
+                    .iter_mut()
+                    .find(|p| p.kind == kind && p.id == id)
+                    .ok_or("resource not published")?;
+                publication
+                    .grants
+                    .retain(|grant| grant.subject != subject.to_string());
+                Ok(())
+            });
+        }
+        if preview.gateway.is_empty() {
+            return error("start catalog service before granting");
+        }
+        require_live_gateway(root)?;
+        if publication.grants.len() >= 128
+            && !publication
+                .grants
+                .iter()
+                .any(|g| g.subject == subject.to_string())
+        {
+            return error("grant capacity");
+        }
         let now = now_ms()?;
         let pairing: PairRecord = self.store.read_record()?.ok_or("not paired")?;
         pairing.validate(self.id)?;
@@ -240,8 +278,8 @@ impl PeerHost {
             issued.ok_or("admission unavailable")?
         };
         edit(root, self.id, |record| {
-            if record.gateway.is_empty() {
-                return error("start catalog service before granting");
+            if record.gateway != preview.gateway {
+                return error("catalog service changed; retry grant");
             }
             let gateway = record.gateway.clone();
             let publication = record
@@ -266,7 +304,13 @@ impl PeerHost {
                 });
             }
             Ok(())
-        })
+        })?;
+        require_live_gateway(root)?;
+        let current = load(root, self.id)?;
+        if current.gateway != preview.gateway {
+            return error("catalog service changed; retry grant");
+        }
+        Ok(())
     }
 }
 

@@ -109,6 +109,10 @@ try:
     run(peer,'grant-resource',b,'file','same-id',aid,0)
     # A gateway restart invalidates old temporary publication grants.
     stop(service)
+    before_pairing=(b/'peers.json').read_bytes()
+    run(peer,'grant-resource',b,'file','same-id',aid,60000,success=False)
+    run(peer,'grant-resource',b,'file','missing',aid,60000,success=False)
+    assert (b/'peers.json').read_bytes()==before_pairing
     service=launch(peer,'serve',b,'127.0.0.1:0');address=receive(service)['addresses'][0]
     assert catalog(c)==[]
     # Corrupt independent metadata cannot prevent authenticated status startup.
