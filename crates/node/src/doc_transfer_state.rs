@@ -20,6 +20,8 @@ pub(crate) mod pairing;
 pub(crate) mod registry;
 use registry::with_doc;
 
+pub(crate) const BUSY_MESSAGE: &str = "document transfer state busy";
+
 #[derive(Clone, Debug)]
 pub(crate) struct Error {
     pub kind: crate::proto::DocTransferFailure,
@@ -29,7 +31,7 @@ impl Error {
     pub(crate) fn busy() -> Self {
         Self {
             kind: crate::proto::DocTransferFailure::Busy,
-            why: "document transfer state busy".into(),
+            why: BUSY_MESSAGE.into(),
         }
     }
     pub(crate) fn from_std<E: std::error::Error + 'static>(error: E) -> Self {
