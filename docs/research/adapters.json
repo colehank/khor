@@ -1,0 +1,506 @@
+{
+  "source": "crates/sync/src/agents/registry.rs",
+  "khor": "99875be2afdcf4bac1a911502412b61c0ef6a182",
+  "registry_url": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  "registry_snapshot": "2026-12-18",
+  "registry_sha256": "a33f394b346691c9a33bd9272b19a38be3b7edcf9e18af9be214b3598a0dea68",
+  "method": "KNOWN vs public ACP registry. Literal ID intersection only. Distinct names may be aliases. Package equality compares package@version, not executable, flags or vendor. Builtin dispatch can be rewritten locally. No installations, sign-ins or process probes.",
+  "matrix": "https://github.com/agentclientprotocol/registry/blob/4a648bfb580c1870a33886a1373abf9b98c06ca9/.protocol-matrix/latest.md",
+  "matrix_sha256": "9ee8fbf08f9a4caab0035d5861b3fc339fdba6f72a01032c3aa4b9a10cbbfbab",
+  "local": 40,
+  "remote": 46,
+  "matched": 38,
+  "local_only": [
+    "agoragentic-acp",
+    "github-copilot"
+  ],
+  "remote_only": [
+    "bob",
+    "gitlab-duo",
+    "kimchi",
+    "kimi-code",
+    "kiro",
+    "minimax-code",
+    "muse-code",
+    "opencode-v2"
+  ],
+  "comparable_npx": 19,
+  "same_npx": 1,
+  "rows": [
+    {
+      "id": "amp-acp",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "antigravity-acp",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "auggie",
+      "khor_npx": "@augmentcode/auggie@0.36.0",
+      "registry_npx": "@augmentcode/auggie@1.3.0",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "autohand",
+      "khor_npx": "@autohandai/autohand-acp@0.2.1",
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "claude-acp",
+      "khor_npx": "@agentclientprotocol/claude-agent-acp@0.115.0",
+      "registry_npx": "@agentclientprotocol/claude-agent-acp@0.118.1",
+      "distribution": [
+        "binary",
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "cline",
+      "khor_npx": "cline@3.0.60",
+      "registry_npx": "cline@3.0.77",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "codebuddy-code",
+      "khor_npx": "@tencent-ai/codebuddy-code@2.142.0",
+      "registry_npx": "@tencent-ai/codebuddy-code@2.191.3",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "codex-acp",
+      "khor_npx": "@agentclientprotocol/codex-acp@2.13.0",
+      "registry_npx": "@agentclientprotocol/codex-acp@2.16.1",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "cortex-code",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "corust-agent",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "crow-cli",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "cursor",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "deepagents",
+      "khor_npx": "deepagents-acp@0.1.7",
+      "registry_npx": "deepagents-acp@0.1.7",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": true
+    },
+    {
+      "id": "devin",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "dimcode",
+      "khor_npx": "dimcode@0.3.22",
+      "registry_npx": "dimcode@0.5.38",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "dirac",
+      "khor_npx": "dirac-cli@0.5.1",
+      "registry_npx": "dirac-cli@0.6.7",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "factory-droid",
+      "khor_npx": "droid@0.208.1",
+      "registry_npx": "droid@1.37.0",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "fast-agent",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "uvx"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "gemini",
+      "khor_npx": "@google/gemini-cli@0.57.0",
+      "registry_npx": "@google/gemini-cli@0.74.1",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "github-copilot-cli",
+      "khor_npx": "@github/copilot@1.0.82",
+      "registry_npx": "@github/copilot@1.0.128",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "glm-acp-agent",
+      "khor_npx": "glm-acp-agent@1.7.0",
+      "registry_npx": "glm-acp-agent@1.21.0",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "goose",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "grok-build",
+      "khor_npx": "@xai-official/grok@1.0.13",
+      "registry_npx": "@xai-official/grok@1.0.117",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "harn",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "junie",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "kilo",
+      "khor_npx": "@kilocode/cli@7.5.6",
+      "registry_npx": "@kilocode/cli@7.8.32",
+      "distribution": [
+        "binary",
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "kimi",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "minion-code",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "uvx"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "mistral-vibe",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "nova",
+      "khor_npx": "@compass-ai/nova@1.1.37",
+      "registry_npx": "@compass-ai/nova@1.1.71",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "opencode",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "pi-acp",
+      "khor_npx": "pi-acp@0.0.33",
+      "registry_npx": "pi-acp@0.0.36",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "poolside",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "qoder",
+      "khor_npx": "@qoder-ai/qodercli@0.2.14",
+      "registry_npx": "@qoder-ai/qodercli@1.2.0",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "qwen-code",
+      "khor_npx": "@qwen-code/qwen-code@0.22.3",
+      "registry_npx": "@qwen-code/qwen-code@0.30.6",
+      "distribution": [
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "sigit",
+      "khor_npx": "@smbcloud/sigit@1.5.2",
+      "registry_npx": "@smbcloud/sigit@1.7.12",
+      "distribution": [
+        "binary",
+        "npx"
+      ],
+      "same_package_string": false
+    },
+    {
+      "id": "stakpak",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    },
+    {
+      "id": "vtcode",
+      "khor_npx": null,
+      "registry_npx": null,
+      "distribution": [
+        "binary"
+      ],
+      "same_package_string": null
+    }
+  ],
+  "builtins": [
+    {
+      "id": "claude-acp",
+      "recorded_argv": [
+        "npx",
+        "-y",
+        "@agentclientprotocol/claude-agent-acp@0.115.0"
+      ],
+      "shim_rewrite": true
+    },
+    {
+      "id": "codex-acp",
+      "recorded_argv": [
+        "npx",
+        "-y",
+        "@agentclientprotocol/codex-acp@2.13.0"
+      ],
+      "shim_rewrite": true
+    },
+    {
+      "id": "dsh",
+      "recorded_argv": [
+        "dsh",
+        "--profile",
+        "acp"
+      ],
+      "shim_rewrite": false
+    }
+  ],
+  "candidate_files_lines_including_tests_and_comments": {
+    "claude_candidates": {
+      "cagent.rs": 1805,
+      "cagent_config.rs": 82,
+      "cagent_exec_title.rs": 217
+    },
+    "codex_candidates": {
+      "codexagent.rs": 1225,
+      "codexagent_config.rs": 91,
+      "codexagent_updates.rs": 332
+    }
+  },
+  "release_check": {
+    "method": "Compare GitHub release metadata by archive URL and digest to registry distribution.binary. No binaries downloaded or executed. Null registry_platform indicates an asset absent from this exact registry snapshot.",
+    "packages": [
+      {
+        "id": "claude-acp",
+        "package": "@agentclientprotocol/claude-agent-acp@0.118.1",
+        "release": "https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.118.1",
+        "published": "2026-12-16T14:24:14Z",
+        "manifest": "https://github.com/agentclientprotocol/claude-agent-acp/blob/37be4f3713172c663ab048485f34e683e117bdc7/package.json",
+        "dependencies": {
+          "@agentclientprotocol/sdk": "2.15.0",
+          "@anthropic-ai/claude-agent-sdk": "0.3.347",
+          "diff": "9.0.0",
+          "zod": "4.6.7"
+        },
+        "package_engines": {
+          "node": ">=22"
+        },
+        "assets": [
+          {
+            "asset": "claude-agent-acp-darwin-arm64.zip",
+            "bytes": 190795880,
+            "github_digest": "sha256:70b58429c886114e06c808ae7f3fa5367999920d2859eceaff6321aa431cabf0",
+            "registry_platform": "darwin-aarch64"
+          },
+          {
+            "asset": "claude-agent-acp-darwin-x64.zip",
+            "bytes": 194727180,
+            "github_digest": "sha256:e3a36cbbeb9bd322ece5c8acd032a07858ad50a3a2f6b26a796caf1d8d7c54a5",
+            "registry_platform": "darwin-x86_64"
+          },
+          {
+            "asset": "claude-agent-acp-linux-arm64-musl.tar.gz",
+            "bytes": 202856564,
+            "github_digest": "sha256:61078c8cdcb82e9ace63b7ab7ba6910e2b5d526069ca95c0ab8615f3d93d771b",
+            "registry_platform": "linux-aarch64-musl"
+          },
+          {
+            "asset": "claude-agent-acp-linux-arm64.tar.gz",
+            "bytes": 211041763,
+            "github_digest": "sha256:fe94ba58d0057920098b038c367af9ccf8bdc129cdaaf4f158876b22a54907bb",
+            "registry_platform": "linux-aarch64"
+          },
+          {
+            "asset": "claude-agent-acp-linux-x64-musl.tar.gz",
+            "bytes": 200799240,
+            "github_digest": "sha256:a8da9bcf2ef1d717641e1f81a1a5b68747affe0fa0c4271a2a14eed629fd833c",
+            "registry_platform": "linux-x86_64-musl"
+          },
+          {
+            "asset": "claude-agent-acp-linux-x64.tar.gz",
+            "bytes": 208881296,
+            "github_digest": "sha256:803c87cf98d0b4e2b2ac14bf7d29b8c95618df77f6be6bf6b6d1170ec6b568d3",
+            "registry_platform": "linux-x86_64"
+          },
+          {
+            "asset": "claude-agent-acp-windows-arm64.zip",
+            "bytes": 214902057,
+            "github_digest": "sha256:8736f2bed479f92ae9531d43a0fc47308d506ba5d456034cb2c4c7bbe1ac7019",
+            "registry_platform": null
+          },
+          {
+            "asset": "claude-agent-acp-windows-x64.zip",
+            "bytes": 218716864,
+            "github_digest": "sha256:85c91056fc299783b94dbb2bf73589b8f13b5ed77320baefcf75f867ea39222b",
+            "registry_platform": null
+          }
+        ]
+      },
+      {
+        "id": "codex-acp",
+        "package": "@agentclientprotocol/codex-acp@2.16.1",
+        "release": "https://github.com/agentclientprotocol/codex-acp/releases/tag/v2.16.1",
+        "published": "2026-12-16T13:42:28Z",
+        "manifest": "https://github.com/agentclientprotocol/codex-acp/blob/39db6945183e308712631e1f2ecec94f2ce4139c/package.json",
+        "dependencies": {
+          "@agentclientprotocol/sdk": "~2.15.0",
+          "@openai/codex": "^0.178.0",
+          "cross-spawn": "^7.0.6",
+          "diff": "^9.0.0",
+          "open": "^11.0.1",
+          "vscode-jsonrpc": "^9.0.1",
+          "zod": "^4.0.0"
+        },
+        "package_engines": null,
+        "assets": []
+      }
+    ]
+  }
+}

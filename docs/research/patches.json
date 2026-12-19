@@ -1,0 +1,653 @@
+{
+  "khor": "99875be2afdcf4bac1a911502412b61c0ef6a182",
+  "as_of": "2026-12-18T10:52:44Z",
+  "method": "All workspace [patch.crates-io] names & local lock versions checked. Compare vendored git archive at khor commit against each base crates.io tarball (SHA-256 checked against the sparse index). For each changed src/**/*.rs use git diff --no-index --numstat with Myers. Includes src tests, comments and formatting. Excludes integration tests outside src, manifests and other files. Candidate field is a comparison version, never an assertion of compatibility. File status compares whole bytes at the same path, not feature equivalence.",
+  "rows": [
+    {
+      "crate": "iroh",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db",
+        "release": "2026-11-19T04:26:23Z",
+        "upstream_commit": "ea3bbb6ab41fa23816d7f9e3220ab77d444435b2",
+        "url": "https://static.crates.io/crates/iroh/iroh-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+        "release": "2026-12-10T19:54:16Z",
+        "upstream_commit": "21eba9a79aacee3542db5ca2e820c8414e36f26f",
+        "url": "https://static.crates.io/crates/iroh/iroh-1.7.0.crate"
+      },
+      "changed_files": 21,
+      "added": 6924,
+      "removed": 422,
+      "changes": [
+        {
+          "path": "src/address_lookup.rs",
+          "add": 12,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "9b67a6a4e5c6fbc07b7eb48bb1c3de3d80e41ba9d4764b58cd1d635ff477713f",
+          "baseline_sha256": "17e5d51b1a68ffee426f28b21afccc41e2824be76b01d747b44996f8a5efd192"
+        },
+        {
+          "path": "src/address_lookup/pkarr.rs",
+          "add": 4,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "ce3c7b19e0e9f3be6f9f1da1e147103b18208cc8db3f80e3ec589cdabce085bd",
+          "baseline_sha256": "619f5f91da7307bbef42f5bfede9cd4bba2fb07fac59452f3d245168611b31bd"
+        },
+        {
+          "path": "src/endpoint.rs",
+          "add": 197,
+          "remove": 4,
+          "upstream_file": "different",
+          "khor_sha256": "9d737b66792862ccccc89dfe01a3982a0147f971c60443f48bc5e1a0a1d36427",
+          "baseline_sha256": "0fb1aa4db63800edab6d70cb0ca5c438bb42e8d59b6586ca1a35175788084f23"
+        },
+        {
+          "path": "src/net_report.rs",
+          "add": 629,
+          "remove": 31,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "5ecf44493b806fcccf529c024536767a6a19117fb168b949b3e10aa85cfa09de",
+          "baseline_sha256": "23d6cc44f82a4db8ab2484f0e9fd6a7cf73b14005dfbe33bb096b92466c07a79"
+        },
+        {
+          "path": "src/net_report/reportgen.rs",
+          "add": 11,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "0544f65f287c81ca15530c26dc3d5b47a678485a211fda9e740edf2459c87642",
+          "baseline_sha256": "8a61d2e558eddfc8f58853069e8239644dff8b69777bcd0eca252790beae92b6"
+        },
+        {
+          "path": "src/socket.rs",
+          "add": 335,
+          "remove": 10,
+          "upstream_file": "different",
+          "khor_sha256": "d1ce44f0ad55efcfedad0a292d6fd4c2c039e55d48f62673b30d85eb01629bb3",
+          "baseline_sha256": "053c6fd1cdd704f774e59b9d69a6b97d8132ce7ae03b766e107ef44710f2a897"
+        },
+        {
+          "path": "src/socket/biased_rtt_path_selector.rs",
+          "add": 7,
+          "remove": 1,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "c0b394b97c34859baf5d7f62f0f2d09b33d2a90761667f27c8f9f8f894eb3276",
+          "baseline_sha256": "6c7412b78d187fa5cf279a99d112e0fd4a056e43735ce8a66779eecf87cc4eba"
+        },
+        {
+          "path": "src/socket/remote_map.rs",
+          "add": 23,
+          "remove": 2,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "01d7230385fa72ba6694de34f3d599a7486de6975d6c89ebb4d749f91f42dfa5",
+          "baseline_sha256": "b6528e089e56538ba18930c3964ff849c9e03af251ab09156e5e2580764db502"
+        },
+        {
+          "path": "src/socket/remote_map/remote_state.rs",
+          "add": 4122,
+          "remove": 252,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "8741d9ce83758dc682da321763ffe0a992cf6761d9e99ba830fbe00d27f8fa79",
+          "baseline_sha256": "17dd20d0da85f70d68ae16850cf0141fd3b5409ff890fbdaeb4aa37e211d1e92"
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/cold_hint_tests.rs",
+          "add": 58,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "687d22c4e522b61120581741f79ab05d84035869ca27b667fc82c8ea08361af3",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/confirmation_identity_tests.rs",
+          "add": 94,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "1602b456be3a745cce9e09201ef669131d7ce2972b02a90f3bc2b92ac0ce1fca",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/normal_gain_tests.rs",
+          "add": 160,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "1a438be8efad936f2c6ad78487145d5c09258b07933ca5fffcfdc8d69f2cf56e",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/path_state.rs",
+          "add": 19,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "d911b79cf2672ded50aeeb2b32831182b5b9b64d3ecc165e82f6bde2448f5b84",
+          "baseline_sha256": "d320c4becfacc9ecc32475e0cfa1cc52c9698b2011804f7bbb95b7f860b0a3ab"
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/path_watcher.rs",
+          "add": 85,
+          "remove": 4,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "0f8482d19ef1248c83bdd73dea669c4768c46c80b89c40357dfab72ea8a12a3e",
+          "baseline_sha256": "57fdb494d870ec2bbfcac69bccf253c9d35d1c0465e05543f3a2910b10dc2abe"
+        },
+        {
+          "path": "src/socket/remote_map/remote_state/recovery_baseline_tests.rs",
+          "add": 144,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "1e56dd45ed612194c81d2bbeed9dab2cb401104157f5e874d7727d4aec73b8d0",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/socket/transports.rs",
+          "add": 8,
+          "remove": 1,
+          "upstream_file": "different",
+          "khor_sha256": "d051455f7bbf5a83ada8d437243e12752bd2d67398e332142a1c7ad618da8dcd",
+          "baseline_sha256": "f38774ff7f1bb5d3c406a7d61a562607db4a94fb033160934efeed3f390900b2"
+        },
+        {
+          "path": "src/socket/transports/relay.rs",
+          "add": 13,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "8240769e9ef8adaf20bc6f8a4d1f981d011d66d82539dd3275606f1c283c8644",
+          "baseline_sha256": "ec31bef761136bb7e4eba361dba510094462ff925c16008f374e648065e53f17"
+        },
+        {
+          "path": "src/socket/transports/relay/actor.rs",
+          "add": 822,
+          "remove": 91,
+          "upstream_file": "different",
+          "khor_sha256": "adb7221dbda8865c6d51e7230229cd4ae08f256ab48ce97af8736d0953f64365",
+          "baseline_sha256": "2be3c2ffc6b256338d44223db725d525a513a97db68d3ec0bd2465ff50b16d49"
+        },
+        {
+          "path": "src/socket/transports/relay/send_watch.rs",
+          "add": 118,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "a256538b3f7cec45538f08000cc9e068f66c17409c467669744e7405367f2b60",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/test_utils/test_transport.rs",
+          "add": 51,
+          "remove": 26,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "835872eb94c871851f987d63cdb59f0ce25706f66516662ed4915e7d7c899311",
+          "baseline_sha256": "926ca2193ea0d5ffe19d67df3073cf7ae5bf1cbb961fb087999c98042d6ac62f"
+        },
+        {
+          "path": "src/util.rs",
+          "add": 12,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "46e9504cc35f994788faa3abed5625a262de51bee5f2703f88f859062da88391",
+          "baseline_sha256": "9cec3dbcc06abf195aac152dc6343cae754e306b9e2d9bc239dcd4cda126abae"
+        }
+      ]
+    },
+    {
+      "crate": "noq-proto",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "afb15c81d1f9b529d0c1f5095ee2e799eca9f361aa5f712424e758ce90f825d3",
+        "release": "2026-11-19T03:01:24Z",
+        "upstream_commit": "c7b87d5843c2335c8a15b21324fb4fce99572ed8",
+        "url": "https://static.crates.io/crates/noq-proto/noq-proto-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+        "release": "2026-12-09T18:59:43Z",
+        "upstream_commit": "192aa482b8f4cdbf39f97b757cebb6b4a787f023",
+        "url": "https://static.crates.io/crates/noq-proto/noq-proto-1.7.0.crate"
+      },
+      "changed_files": 14,
+      "added": 1237,
+      "removed": 22,
+      "changes": [
+        {
+          "path": "src/config/transport.rs",
+          "add": 2,
+          "remove": 2,
+          "upstream_file": "different",
+          "khor_sha256": "e4a69e1642e5991121dde63b77628dd1bf12b8cdccece0cef555769e74cbb169",
+          "baseline_sha256": "1ee89f71b44af05ae33e03490bc4b66dcb9f234e3c454830d197c830e2dea404"
+        },
+        {
+          "path": "src/congestion.rs",
+          "add": 12,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "bc89582d5895cd2aed2b90188e42f6c66893c5a3b1a0e9135e46179b7b9fef2b",
+          "baseline_sha256": "18aef533818655b07c3a18f1121341e64cc907595e660f93d137f22740339dca"
+        },
+        {
+          "path": "src/congestion/bbr3/mod.rs",
+          "add": 19,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "bcfb599eb0315e04cf9ea2325802b41e20dd3d6c26a652faec9e520208e1155c",
+          "baseline_sha256": "6ff531e359fceae3ee3c50672bca91cda5a2f96934e188cde5388fb3b0a76183"
+        },
+        {
+          "path": "src/connection/ack_sampling_contract.rs",
+          "add": 138,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "851887f5a380648547d34eca927ed30788f197748114cb960669116208f75613",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/connection/mod.rs",
+          "add": 231,
+          "remove": 15,
+          "upstream_file": "different",
+          "khor_sha256": "19c3f595384627ac10887fcdb073f5508265def631800c80ca7ffd3a08cef9bd",
+          "baseline_sha256": "880b5abd53a081afc35315fcb5aa7e3e01cb898a9789d4e618fd0803af399c6c"
+        },
+        {
+          "path": "src/connection/paths.rs",
+          "add": 135,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "d5b91314310ea2c128f97b2c00ac2d5e539eec3397ef3166c5b671ddfb10a7d9",
+          "baseline_sha256": "7f289652b61b37c1a52335e325e45133c1ed46e6698f1ddbbe2f8d2e68a4615a"
+        },
+        {
+          "path": "src/connection/state.rs",
+          "add": 3,
+          "remove": 1,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "35f41a6aaa9810ded86375116a42c5f2a471cb0438e5c3ba5801d330289998e3",
+          "baseline_sha256": "aa37c010de83b4452e4a443cbdc319d1c4f60181ee933f469f3fa600a4e6e858"
+        },
+        {
+          "path": "src/connection/stats.rs",
+          "add": 61,
+          "remove": 1,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "c5aa90ec5f2dd75c64553b0cfffd3bf3051e50c6729b6bb8ad0e2c6dca54d9c0",
+          "baseline_sha256": "ee191ee02f7adfe31ca2b5e4bbd55040a96468c4d379c5b6fab6597bdc6e0faa"
+        },
+        {
+          "path": "src/frame.rs",
+          "add": 2,
+          "remove": 2,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "f1e14b0e1be095e3e33b7459408ac4a4971c07f8bf1eca42e2275a20855ca697",
+          "baseline_sha256": "e2623e9265081ffe4a1af68b8ce091a7de0fb63a53aa9d76f0854800ed0d6e12"
+        },
+        {
+          "path": "src/packet.rs",
+          "add": 3,
+          "remove": 1,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "57ee70282b2e7d25fe07891e98c0a4c0ec20badb7ada2332f0251b4437d3bfe1",
+          "baseline_sha256": "43951f851fa5be891fd2b24fe44846a019269f4ad1c63185785bbf4e62df9fd8"
+        },
+        {
+          "path": "src/tests/ack_sampling.rs",
+          "add": 34,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "1e4fbe73eff8610518299d4cc42057d7b506c30e7730ab9c065e4484eab8d686",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/tests/mod.rs",
+          "add": 59,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "cb50c8c0db914b06df55fe07821721549af617cd529813c2250b6587414e7a67",
+          "baseline_sha256": "1cd88ba531782c1049ea55d4b29526c383c47f50f28d8f48d0e0c3f9378ba860"
+        },
+        {
+          "path": "src/tests/multipath.rs",
+          "add": 411,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "8652392d56c7500c6073fa4f5fa3434f919623c0c93747337bae285f17f5656a",
+          "baseline_sha256": "d8e9fb3ac62977571cc783eb0adc006316b08ae5ff61bc226941a438d1a5e4cf"
+        },
+        {
+          "path": "src/tests/path_probe.rs",
+          "add": 127,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "6ed845597f100eae42ddfc2861069e7da0b50ce0e5565d0f7b6d1f1587edbcb9",
+          "baseline_sha256": null
+        }
+      ]
+    },
+    {
+      "crate": "noq-udp",
+      "base": {
+        "version": "1.5.0",
+        "sha256": "716df6621d528211d75608903c0dd54bee78745444cdcbb791bcfbc55717a29f",
+        "release": "2026-11-19T03:01:28Z",
+        "upstream_commit": "c7b87d5843c2335c8a15b21324fb4fce99572ed8",
+        "url": "https://static.crates.io/crates/noq-udp/noq-udp-1.5.0.crate"
+      },
+      "candidate": {
+        "version": "1.7.0",
+        "sha256": "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684",
+        "release": "2026-12-09T18:59:46Z",
+        "upstream_commit": "192aa482b8f4cdbf39f97b757cebb6b4a787f023",
+        "url": "https://static.crates.io/crates/noq-udp/noq-udp-1.7.0.crate"
+      },
+      "changed_files": 2,
+      "added": 11,
+      "removed": 5,
+      "changes": [
+        {
+          "path": "src/apple_fast.rs",
+          "add": 7,
+          "remove": 3,
+          "upstream_file": "different",
+          "khor_sha256": "024b0c2c13caf75286b7357f9adfd037fadd58ed4691b27aaef23d60a672fb88",
+          "baseline_sha256": "d68ef454fb4d2f6d3d56f8315629310a82aece6ab31846a9195fa29535473d66"
+        },
+        {
+          "path": "src/unix.rs",
+          "add": 4,
+          "remove": 2,
+          "upstream_file": "different",
+          "khor_sha256": "f1dbc08bb8afb5c756bb06ba71d6f1f08186b31ed3c77fb888bea1af8cdc641a",
+          "baseline_sha256": "15706590b1f7e9b83e82f08b18869a759fbdcf7bb611b788a3c488376b4fa5e5"
+        }
+      ]
+    },
+    {
+      "crate": "iroh-mdns-address-lookup",
+      "base": {
+        "version": "0.6.1",
+        "sha256": "c7e00b132891c9cfad726fb437b62315e722949d409717b6c7dcb535e9f24112",
+        "release": "2026-10-20T17:50:15Z",
+        "upstream_commit": "0f5f547cc65514e4537d4e66f776319ea8e30a2e",
+        "url": "https://static.crates.io/crates/iroh-mdns-address-lookup/iroh-mdns-address-lookup-0.6.1.crate"
+      },
+      "candidate": {
+        "version": "0.6.1",
+        "sha256": "c7e00b132891c9cfad726fb437b62315e722949d409717b6c7dcb535e9f24112",
+        "release": "2026-10-20T17:50:15Z",
+        "upstream_commit": "0f5f547cc65514e4537d4e66f776319ea8e30a2e",
+        "url": "https://static.crates.io/crates/iroh-mdns-address-lookup/iroh-mdns-address-lookup-0.6.1.crate"
+      },
+      "changed_files": 1,
+      "added": 43,
+      "removed": 13,
+      "changes": [
+        {
+          "path": "src/lib.rs",
+          "add": 43,
+          "remove": 13,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "54297efc39621a657efd047bf352df61df6d067566cf91680631ba0c0110247b",
+          "baseline_sha256": "c0c1f8d3a66fc1f866062ae627cc21ca60e1a28ba5b7b79deb8ce798c9f3550e"
+        }
+      ]
+    },
+    {
+      "crate": "loro-internal",
+      "base": {
+        "version": "1.16.2",
+        "sha256": "8d5806b65ee68c3ae7891959dd968898860dab74fbf6498b312de9b548dce5ec",
+        "release": "2026-09-21T09:43:14Z",
+        "upstream_commit": "af130d97d8b110add13283fc5bfc81d97a9a609f",
+        "url": "https://static.crates.io/crates/loro-internal/loro-internal-1.16.2.crate"
+      },
+      "candidate": {
+        "version": "1.21.1",
+        "sha256": "3c48b4da3b72cbfa4ad68c6761a1e8ba79c26388fd17111f8a4483c27478eec5",
+        "release": "2026-12-14T09:27:06Z",
+        "upstream_commit": "b78f10c7ffbf6f54bdb52d281a7320048eec91cd",
+        "url": "https://static.crates.io/crates/loro-internal/loro-internal-1.21.1.crate"
+      },
+      "changed_files": 1,
+      "added": 8,
+      "removed": 6,
+      "changes": [
+        {
+          "path": "src/version.rs",
+          "add": 8,
+          "remove": 6,
+          "upstream_file": "different",
+          "khor_sha256": "1d3b5fa17c90580d9fe37e1c31a4f30efa6f59fde9b73b82ed7732e6c5f6bbc1",
+          "baseline_sha256": "d516d28e741ae823ec2fbf4a79dffcb6089148286246afb010b9f89a280e88f3"
+        }
+      ]
+    },
+    {
+      "crate": "agent-client-protocol",
+      "base": {
+        "version": "3.5.0",
+        "sha256": "9bbe69c878aef64a3d92041e256e75acdb1bf2ea8e55ef3313e69dbb2f5bd75a",
+        "release": "2026-10-22T10:55:02Z",
+        "upstream_commit": "305aefda6fbe88be6ae8b9088003e383f909b135",
+        "url": "https://static.crates.io/crates/agent-client-protocol/agent-client-protocol-3.5.0.crate"
+      },
+      "candidate": {
+        "version": "5.9.0",
+        "sha256": "850c00c4b4b8c11da040463d1ccffa079e2714e19179c3d859a4fdb9c662e186",
+        "release": "2026-12-11T18:09:28Z",
+        "upstream_commit": "ba6ead7e57b622fa7bc8ceb07c9c7a93dec3ddd0",
+        "url": "https://static.crates.io/crates/agent-client-protocol/agent-client-protocol-5.9.0.crate"
+      },
+      "changed_files": 9,
+      "added": 361,
+      "removed": 60,
+      "changes": [
+        {
+          "path": "src/acp_agent.rs",
+          "add": 10,
+          "remove": 1,
+          "upstream_file": "different",
+          "khor_sha256": "dfbbfbf01c4693eab84c1613cd0bf431dd765f630f81a1a470612619fd17c68c",
+          "baseline_sha256": "6ea8e30fcb2d5e28b96e44875369ca17ae30efd9089de3d4a83d4131d39c0094"
+        },
+        {
+          "path": "src/jsonrpc.rs",
+          "add": 61,
+          "remove": 6,
+          "upstream_file": "different",
+          "khor_sha256": "d59e89b67ef148bd69c586cef510db478364d93e753fa69a604a952267c85e04",
+          "baseline_sha256": "5e3da6af16cbef049f50b2a71ae8f5b1d5a861108f0b4d8ba8dc01eecd01ebb7"
+        },
+        {
+          "path": "src/jsonrpc/incoming_actor.rs",
+          "add": 2,
+          "remove": 0,
+          "upstream_file": "different",
+          "khor_sha256": "c405d430e31f1063a7bc515336b7e94fdb5c2e9768c23bf78660eff729381fc9",
+          "baseline_sha256": "95d564d8abb2f0e6814d2d9800df06e22b29bbcda993a40cba3c8e8a2cb7362c"
+        },
+        {
+          "path": "src/jsonrpc/ingress.rs",
+          "add": 203,
+          "remove": 0,
+          "upstream_file": "missing",
+          "khor_sha256": "0e293dd8f127933dc3098309184d210246b5bf5452db37735660e26f6ccb5826",
+          "baseline_sha256": null
+        },
+        {
+          "path": "src/jsonrpc/transport_actor.rs",
+          "add": 21,
+          "remove": 16,
+          "upstream_file": "different",
+          "khor_sha256": "c357c3ede34b2631d2ad5c91733118809c7d3263fc99147da167a0d908c64871",
+          "baseline_sha256": "a7b6b579e7f352d3bdf1d2058ec6e7892bca10c681bde85f9520e76c6013c386"
+        },
+        {
+          "path": "src/lib.rs",
+          "add": 7,
+          "remove": 7,
+          "upstream_file": "different",
+          "khor_sha256": "e33f0f0fc24eb7cd43ab19e9cc5421b57893cf5ffd1c186bc65a0249f4a188d6",
+          "baseline_sha256": "c4b2fd0552d4320e1f1c554c25ff987ada04cd22c689fd66f39604d1c54f23b2"
+        },
+        {
+          "path": "src/mcp_server/active_session.rs",
+          "add": 2,
+          "remove": 1,
+          "upstream_file": "different",
+          "khor_sha256": "94c5c1de59b41e7924642ea818ea8b2a3603ce46436c54928bd2634cb1ce68dc",
+          "baseline_sha256": "fecbaf1bf30236ca2ff41a17fc01980a933cfdffafe2d6c079a1c32869cf7217"
+        },
+        {
+          "path": "src/role/acp.rs",
+          "add": 29,
+          "remove": 10,
+          "upstream_file": "different",
+          "khor_sha256": "b8714ff9168e5ec18d8365b584de12ec656c9b875c9272d119b6003a2ee92906",
+          "baseline_sha256": "624c749ed1d341c5c5b6cb109aa3214c4be1059593082cfa0bcae9209ffda350"
+        },
+        {
+          "path": "src/stdio.rs",
+          "add": 26,
+          "remove": 19,
+          "upstream_file": "different",
+          "khor_sha256": "602f6792c121f090839873eea74716c9683694ac40cb115ddf33cc16197dc16b",
+          "baseline_sha256": "61d3e0b00e98ce27ada96d27e9dccaa93b150cc296efba00674098345ad4d6a9"
+        }
+      ]
+    },
+    {
+      "crate": "portable-pty",
+      "base": {
+        "version": "0.9.0",
+        "sha256": "b4a596a2b3d2752d94f51fac2d4a96737b8705dddd311a32b9af47211f08671e",
+        "release": "2025-02-11T04:20:35Z",
+        "upstream_commit": "f8921727a11b9f8b073e8c24821d72fd41283500",
+        "url": "https://static.crates.io/crates/portable-pty/portable-pty-0.9.0.crate"
+      },
+      "candidate": {
+        "version": "0.9.0",
+        "sha256": "b4a596a2b3d2752d94f51fac2d4a96737b8705dddd311a32b9af47211f08671e",
+        "release": "2025-02-11T04:20:35Z",
+        "upstream_commit": "f8921727a11b9f8b073e8c24821d72fd41283500",
+        "url": "https://static.crates.io/crates/portable-pty/portable-pty-0.9.0.crate"
+      },
+      "changed_files": 2,
+      "added": 15,
+      "removed": 3,
+      "changes": [
+        {
+          "path": "src/cmdbuilder.rs",
+          "add": 7,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "e37ecff7b2ab178ea3ff4db39bcf8c43bba87f7abfb44ecfa2a2afbcf7d1e746",
+          "baseline_sha256": "db95387276f7f5a2e6bfd27a0c21ad99090f5d29e3663ad0446becec86748283"
+        },
+        {
+          "path": "src/win/psuedocon.rs",
+          "add": 8,
+          "remove": 3,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "55eefc22efdb06a915880c58c4f372e35511a636085a7456e1e3bcd917eac2e2",
+          "baseline_sha256": "297d0622d7b0401708f1ce3b92076632dd5a0c188b4a8d09b2f4891190b0e392"
+        }
+      ]
+    },
+    {
+      "crate": "tiny_http",
+      "base": {
+        "version": "0.12.0",
+        "sha256": "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82",
+        "release": "2022-10-06T16:24:54Z",
+        "upstream_commit": "212b1c45852fef2093dc1374875a9393c55eb4b9",
+        "url": "https://static.crates.io/crates/tiny_http/tiny_http-0.12.0.crate"
+      },
+      "candidate": {
+        "version": "0.12.0",
+        "sha256": "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82",
+        "release": "2022-10-06T16:24:54Z",
+        "upstream_commit": "212b1c45852fef2093dc1374875a9393c55eb4b9",
+        "url": "https://static.crates.io/crates/tiny_http/tiny_http-0.12.0.crate"
+      },
+      "changed_files": 2,
+      "added": 142,
+      "removed": 4,
+      "changes": [
+        {
+          "path": "src/util/equal_reader.rs",
+          "add": 55,
+          "remove": 3,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "082ea7c408a59b9639477031c6c2d2bef5e869642276f30cb831cef09e721896",
+          "baseline_sha256": "7d7916b42316d745c12185509fa5719dd9a032fef1c19fe8057b154f48e8db55"
+        },
+        {
+          "path": "src/util/task_pool.rs",
+          "add": 87,
+          "remove": 1,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "1d3c076a37e10ad4a8fef76572e6e6548587431bfd17ea3b30a9054e9cb9a206",
+          "baseline_sha256": "08e3cc8139d1512bb751f828e9838579d8848607e7172ae41b4033d8ecc46fdb"
+        }
+      ]
+    },
+    {
+      "crate": "patchbay",
+      "base": {
+        "version": "0.8.0",
+        "sha256": "b052053ccd61b55cc1df2e5ba29d6eef234bf6fc9a37fcb225edeaad6d358ae6",
+        "release": "2026-11-26T14:07:23Z",
+        "upstream_commit": "03245af2422e3d833200f21b99fe69936fb3fdca",
+        "url": "https://static.crates.io/crates/patchbay/patchbay-0.8.0.crate"
+      },
+      "candidate": {
+        "version": "0.8.0",
+        "sha256": "b052053ccd61b55cc1df2e5ba29d6eef234bf6fc9a37fcb225edeaad6d358ae6",
+        "release": "2026-11-26T14:07:23Z",
+        "upstream_commit": "03245af2422e3d833200f21b99fe69936fb3fdca",
+        "url": "https://static.crates.io/crates/patchbay/patchbay-0.8.0.crate"
+      },
+      "changed_files": 4,
+      "added": 24,
+      "removed": 5,
+      "changes": [
+        {
+          "path": "src/core.rs",
+          "add": 5,
+          "remove": 2,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "70a2e86b2f9045e0c98671eedd46c2e8cf62c72641ddec6fa762212c4f5b64e5",
+          "baseline_sha256": "dc8d592541ec9e1110e49ea8710268915d39b6da59134467c2e19fb97f9b9fb1"
+        },
+        {
+          "path": "src/lab.rs",
+          "add": 1,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "a33d92ecc775ad5453aca5f97c469af1695fe36f923d22ca0b533fe763f1b8ba",
+          "baseline_sha256": "13d6e1877b05f46551967b6ebca665ef11ae272736e303f179933597cad0303f"
+        },
+        {
+          "path": "src/nft.rs",
+          "add": 5,
+          "remove": 3,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "35342adc0cb9cfdd0bba527e5a556ce35c25db0d63f776bb2387be8df49f79b3",
+          "baseline_sha256": "afc731cdb04a95db49cf498bd871de95c81ec72bc8da7c478a0d6d809eaaa801"
+        },
+        {
+          "path": "src/router.rs",
+          "add": 13,
+          "remove": 0,
+          "upstream_file": "equals_baseline",
+          "khor_sha256": "a8380b3011ed1fd091bfd9f95fc72b8ba29294e4d68063b36bfd9df5477fff85",
+          "baseline_sha256": "7694c3e4959cb5a86cf542242773c68ee8548ab476e376b8cc35fa703b792ce5"
+        }
+      ]
+    }
+  ]
+}

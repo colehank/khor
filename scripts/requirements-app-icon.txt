@@ -1,2 +1,0 @@
-# Asset packaging only; serving the studio uses the Python standard library.
-Pillow==12.2.0

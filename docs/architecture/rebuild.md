@@ -1,6 +1,6 @@
 # Khor rebuild · 跨设备架构与社区插件
 
-2026-12-19 · 分支起点 `origin/main@609cf5c1c` · 架构设计记录
+2026-12-19 · [选型记录](../decisions/README.md) · [技术尽调](../research/README.md)
 
 ## 架构总图
 
@@ -8,7 +8,7 @@
 
 ![访问设备、执行设备和可选出口之间的关系，以及各端共享的核心、设备资源和社区插件](rebuild.svg)
 
-图中实心圆表示已有能力，菱形表示已确定的设计方向，空心圆表示有待验证的方案。分层与连线表达目标中的职责关系。当前桌面客户端仍使用 Tauri，Zed 内嵌、通用插件接口和访客隔离尚未交付。
+实心圆表示原版 Khor 在 `609cf5c1c` 已有的能力，菱形表示已确定的设计方向，空心圆表示待验证方案。下面的「现有设计依据」链接固定到该提交。原版桌面使用 Tauri，本分支尚未实现客户端、插件接口或访客隔离。
 
 ## 会话、宿主与权限
 
@@ -18,11 +18,11 @@
 
 | 概念 | 归属与约束 | 现有设计依据 |
 | --- | --- | --- |
-| 设备与访问 | 个人设备依据根信任和设备名单配对。单会话、单机邀请另行授权，访客不继承整张网的可见性 | [设备网络](../NET.md) · [身份与连接目标](../CONNECT.md) |
-| 工作区与文件 | 工作区由用户指定，以设备和路径标识。同步工作区记录不自动复制目录。文件在所属设备读写，SSH 卫星由代管设备转交操作 | [工作区](../WORKSPACE.md) · [设备网络](../NET.md) |
-| 会话与进程 | 对话、终端和传输复用会话身份与状态。可复制的记录、实时 PTY 和有终点的传输分别处理。只读视图关闭时释放自己的订阅 | [会话](../SESSION.md) · [终端](../TERMINAL.md) |
-| 智能体与任务 | Khor 主会话可以委派任务。一个任务、子会话记录与可写执行进程有各自的生命周期。账号凭据留在账户设备，审批对应具体操作 | [智能体](../AGENT.md) · [协作](../A2A.md) · [ACP](acp-unification.md) |
-| 应用与扩展 | 桌面、手机、Web、CLI 共用能力和授权规则。社区插件可独立发布。编辑器扩展、智能体和工具沿用各自生态 | [产品入口](../KHOR.md) · [命令](../CONSOLE.md) |
+| 设备与访问 | 个人设备依据根信任和设备名单配对。单会话、单机邀请另行授权，访客不继承整张网的可见性 | [设备网络](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/NET.md) · [身份与连接目标](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/CONNECT.md) |
+| 工作区与文件 | 工作区由用户指定，以设备和路径标识。同步工作区记录不自动复制目录。文件在所属设备读写，SSH 卫星由代管设备转交操作 | [工作区](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/WORKSPACE.md) · [设备网络](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/NET.md) |
+| 会话与进程 | 对话、终端和传输复用会话身份与状态。可复制的记录、实时 PTY 和有终点的传输分别处理。只读视图关闭时释放自己的订阅 | [会话](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/SESSION.md) · [终端](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/TERMINAL.md) |
+| 智能体与任务 | Khor 主会话可以委派任务。一个任务、子会话记录与可写执行进程有各自的生命周期。账号凭据留在账户设备，审批对应具体操作 | [智能体](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/AGENT.md) · [协作](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/A2A.md) · [ACP](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/architecture/acp-unification.md) |
+| 应用与扩展 | 桌面、手机、Web、CLI 共用能力和授权规则。社区插件可独立发布。编辑器扩展、智能体和工具沿用各自生态 | [产品入口](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/KHOR.md) · [命令](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/CONSOLE.md) |
 
 ## 社区插件与性能边界
 
@@ -47,7 +47,7 @@
 | --- | --- |
 | 给会话、机器、工作区增加操作 | Khor 的公开接口。宿主绘制界面，插件只申请实际使用的能力 |
 | 增加编辑器语言、主题或片段 | 复用 [Zed 扩展](https://zed.dev/docs/extensions/developing-extensions)。另行确认分发许可和市场服务接入条件 |
-| 增加智能体、工具 | 沿用 [现有 ACP 接入](acp-unification.md)和 MCP，无需再实现一套 Khor 协议 |
+| 增加智能体、工具 | 沿用 [原版 ACP 接入](https://github.com/colehank/khor/blob/609cf5c1c67d31243ef29f1996e8580a05d3581c/docs/architecture/acp-unification.md) 和 MCP，无需再实现一套 Khor 协议 |
 | 管理可信的内部模块 | 用作用域区分设备、项目与会话，跟踪每项服务和资源的归属。保留执行端的身份、授权、撤权和进程管理 |
 
 ## Cordis 能省下哪些工作

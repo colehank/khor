@@ -1,0 +1,20 @@
+# 选型记录
+
+2026-12-19 · [架构总图](../architecture/rebuild.md) · [技术尽调](../research/README.md)
+
+## 已确定的方向
+
+| 议题 | 决定 | 依据 |
+| --- | --- | --- |
+| 重建起点 | 保留 Git 历史，从文档开始逐项引入实现。优先复用成熟项目，旧模块按需求评估 | [首轮筛选](../research/initial-review.md) |
+| 桌面编辑器 | 直接内嵌 Zed 编辑器，打开文件即可编辑。移动端单独验证 | [Zed 接入边界](../research/zed-editor.md) |
+| 社区扩展 | 独立作者能给 Khor 的设备、会话与工作区新增能力，无须向 Zed 市场投稿。编辑器扩展可复用 Zed 生态 | [插件架构](../research/plugins.md) |
+| 会话 | 同一个会话可按宿主能力呈现 Native-GUI、GUI like TUI 或 TUI。历史记录与可写进程分别判断 | [三种视图](../research/session-views.md) |
+| 设备与分享 | 保留个人设备网，支持单条会话或单台机器的临时授权。访客不自动加入个人网 | [分享边界](../research/sharing.md) |
+| 连接与借网 | 按可用性与实测质量选择直连、中继或同伴转发。访问端、执行端和网络出口各自独立 | [网络调查](../research/network.md) |
+
+## 待验证的方案
+
+- **客户端**　核对 Zed 的分发条件和依赖范围。验证 GPUI、移动端 libghostty、内置浏览器与借网的组合。内存收益仍需实测。[客户端](../research/clients.md) · [移动终端](../research/mobile-terminal.md) · [浏览器](../research/zed.md)
+- **扩展**　借鉴 Cordis 的依赖与清理机制。第三方代码隔离、运行时、扩展分发和市场接入仍待验证。[Cordis](../research/cordis-internals.md) · [Zed 扩展](../research/zed-extensions.md)
+- **会话与智能体**　核对上游适配器能否完成发现、只读预览、发送确认、审批与恢复。区分执行机接单、明确拒绝和结果未知。[会话验证](../research/sessions.md) · [Sailry 调查](../research/sailry.md)
