@@ -1,0 +1,40 @@
+name: Rebuild quality
+
+on:
+  pull_request:
+    branches: [rebuild]
+  push:
+    branches: [rebuild]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load pinned toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check architecture
+        run: cargo arch
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Run offline example
+        run: cargo run --offline --locked -p khor-cli -- demo 'Khor 中文'
+      - name: Check dependency policy
+        run: |
+          archive=cargo-deny-0.20.2-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$archive.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  deny.tar.gz' | sha256sum -c -
+          tar -xzf deny.tar.gz "$archive/cargo-deny"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check

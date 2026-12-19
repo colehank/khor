@@ -7,6 +7,8 @@
 | 议题 | 决定 | 依据 |
 | --- | --- | --- |
 | 重建起点 | 保留 Git 历史，从文档开始逐项引入实现。优先复用成熟项目，旧模块按需求评估 | [首轮筛选](../research/initial-review.md) |
+| 工程架构 | Rust 优先，单个 Cargo Workspace。Runtime、Trust、Network、Resource Graph、Workbench 五个领域由 Host 组装，架构规则由工作区测试执行 | [工作区](../architecture/workspace.md) |
+| 任务与会话 | Task 记录目标，Session 提供交互，Artifact 承载成果。允许无界面任务和独立会话。首个样例支持一次性内存任务，持久执行引擎待选 | [编排与恢复](../research/task-orchestration.md) |
 | 桌面编辑器 | 直接内嵌 Zed 编辑器，打开文件即可编辑。移动端单独验证 | [Zed 接入边界](../research/zed-editor.md) |
 | 社区扩展 | 独立作者能给 Khor 的设备、会话与工作区新增能力，无须向 Zed 市场投稿。编辑器扩展可复用 Zed 生态 | [插件架构](../research/plugins.md) |
 | 会话 | 同一个会话可按宿主能力呈现 Native-GUI、GUI like TUI 或 TUI。历史记录与可写进程分别判断 | [三种视图](../research/session-views.md) |

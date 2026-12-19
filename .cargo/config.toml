@@ -1,0 +1,2 @@
+[alias]
+arch = "test --locked -p khor-architecture"

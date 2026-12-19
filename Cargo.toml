@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+khor-runtime = { path = "crates/runtime" }
+khor-trust = { path = "crates/trust" }
+khor-network = { path = "crates/network" }
+khor-resource-graph = { path = "crates/resource-graph" }
+khor-workbench = { path = "crates/workbench" }
+khor-host = { path = "crates/host" }
+khor-text-stats = { path = "plugins/text-stats" }
+cargo_metadata = "0.23.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

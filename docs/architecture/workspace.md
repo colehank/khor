@@ -1,0 +1,43 @@
+# Khor 的五个领域与 Host
+
+[运行示例](../../README.md) · [设备与会话设计](rebuild.md) · [任务调研](../research/task-orchestration.md)
+
+## 从一项任务看代码
+
+在 [CLI](../../apps/cli/src/main.rs) 运行 `demo 'Khor 中文'`。目标是统计一段文本，成果是行数、Unicode 标量数与 UTF-8 字节数。输入在本进程内处理，不读写用户文件。这个例子让任务从发起走到交付，无需启动图形界面或连接真实设备。
+
+1. Host 创建演示节点，把 [TextStats](../../plugins/text-stats/src/lib.rs) 注册为资源 `document` 的 `text.stats` 能力。此时只登记如何创建插件。
+2. 节点给演示用户一份 60 秒的授权，只覆盖这一台节点、这一项资源、这一个操作。客户端发现资源时只得到自己当前可用的条目。
+3. Workbench 按能力从快照中选择目标。没有候选时返回 `NoCandidate`。有多个候选时返回 `ChooseTarget`，调用方可传入明确的目标。
+4. Host 按目标节点交付请求。目标离线时返回 `Unavailable`。执行侧重新核验当前授权，过期或撤销返回 `AccessDenied`。只有通过检查才会首次加载插件。
+5. Workbench 返回 `Artifact`，其中保留原始目标、执行来源和统计结果。已选资源消失时，不将输入发往其他设备。
+
+## 模块和依赖方向
+
+| 模块 | 控制的状态与操作 | 允许直接依赖的核心模块 |
+| --- | --- | --- |
+| [Runtime](../../crates/runtime/src/lib.rs) | 注册、首次调用时初始化、复用和释放插件实例 | 无 |
+| [Trust](../../crates/trust/src/lib.rs) | 操作范围、授权有效期、撤销 | 无 |
+| [Network](../../crates/network/src/lib.rs) | 按节点标识绑定、寻址和断开进程内端点 | 无 |
+| [Resource Graph](../../crates/resource-graph/src/lib.rs) | 调用方可见的资源与能力快照 | Trust |
+| [Workbench](../../crates/workbench/src/lib.rs) | Task、候选选择、执行接口、Artifact | Resource Graph |
+| [Host](../../crates/host/src/lib.rs) | 将五个领域装配到一起，在执行节点检查权限 | 五个领域 |
+
+**运行时的调用顺序和源码依赖方向可以不同。** Workbench 声明 `Executor`，Host 中的 `Client` 实现该接口。网络模块无需理解任务，Workbench 无需直接依赖网络或界面。应用入口决定启用哪些插件，Host 不引用具体官方插件。
+
+## 如何扩展
+
+- 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
+- 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前只有 CLI，其他入口等有实际功能时再加入工作区。
+- 接入真实传输时，在 Network 与 Host 对接 iroh。连接对端身份和操作主体要有可验证的绑定。现在的 `Host::client` 接受本地示例提供的标签，绝不能把远端传来的用户名直接传给它。
+- 持久任务、会话关联和结果对账由 Workbench 推进。执行机保存接单与结果回执。当前 Task 只执行一次同步操作，进程退出即丢失状态，不能用来保证外部写操作只执行一次。
+
+## 如何防止依赖倒置失效
+
+[架构测试](../../tools/architecture/tests/dependencies.rs)使用 `cargo_metadata` 读取每个成员清单中声明的依赖。检查包含未启用的可选依赖、改名依赖、平台限定依赖、构建依赖与开发依赖。按规范化路径识别成员，工作区外的本地路径默认拒绝。
+
+新增 crate 时把它加入 `RULES`，列出允许直接依赖的成员。被依赖方排在调用方前面。新成员缺少规则、规则已失效、依赖未知成员或出现反向引用都会失败。插件和应用同样受检。
+
+检查覆盖 Cargo 成员间的直接依赖。第三方依赖由 `cargo-deny` 单独检查。动态加载、跨进程调用、真实设备身份和第三方插件隔离需要独立的运行时验证。将来若为原生库冲突拆出独立工作区，须先明确跨工作区通信方式及检查范围。
+
+[集成测试](../../apps/cli/tests/task.rs)覆盖撤权、越权、节点离线、候选冲突和重复绑定。[质量检查](../../.github/workflows/rebuild-quality.yml)只针对推送到 `rebuild` 和以它为目标的拉取请求，使用 Linux，未配置签名、部署或发布。

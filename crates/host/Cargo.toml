@@ -1,0 +1,16 @@
+[package]
+name = "khor-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+khor-runtime.workspace = true
+khor-trust.workspace = true
+khor-network.workspace = true
+khor-resource-graph.workspace = true
+khor-workbench.workspace = true

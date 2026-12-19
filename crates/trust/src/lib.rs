@@ -1,0 +1,78 @@
+//! Local grants for an already identified principal. Callers supply the execution clock.
+use std::collections::BTreeMap;
+use std::time::SystemTime;
+
+/// A grant applies to exactly one operation on one resource on one node.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Scope {
+    pub node: String,
+    pub resource: String,
+    pub capability: String,
+}
+
+#[derive(Default)]
+pub struct Grants {
+    subjects: BTreeMap<String, BTreeMap<Scope, SystemTime>>,
+}
+
+impl Grants {
+    pub fn grant(&mut self, subject: &str, scope: Scope, until: SystemTime) {
+        self.subjects
+            .entry(subject.to_owned())
+            .or_default()
+            .insert(scope, until);
+    }
+
+    pub fn revoke(&mut self, subject: &str, scope: &Scope) {
+        if let Some(scopes) = self.subjects.get_mut(subject) {
+            scopes.remove(scope);
+            if scopes.is_empty() {
+                self.subjects.remove(subject);
+            }
+        }
+    }
+
+    pub fn allows(&self, subject: &str, scope: &Scope, now: SystemTime) -> bool {
+        self.subjects
+            .get(subject)
+            .and_then(|scopes| scopes.get(scope))
+            .is_some_and(|until| now < *until)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn only_the_exact_grant_is_valid_before_its_deadline() {
+        let mut grants = Grants::default();
+        let scope = Scope {
+            node: "a".into(),
+            resource: "doc".into(),
+            capability: "read".into(),
+        };
+        let until = UNIX_EPOCH + Duration::from_secs(10);
+        grants.grant("guest", scope.clone(), until);
+        assert!(grants.allows("guest", &scope, UNIX_EPOCH));
+        assert!(!grants.allows("guest", &scope, until));
+        assert!(!grants.allows("other", &scope, UNIX_EPOCH));
+        for other in [
+            Scope {
+                node: "b".into(),
+                ..scope.clone()
+            },
+            Scope {
+                resource: "other".into(),
+                ..scope.clone()
+            },
+            Scope {
+                capability: "edit".into(),
+                ..scope.clone()
+            },
+        ] {
+            assert!(!grants.allows("guest", &other, UNIX_EPOCH));
+        }
+    }
+}
