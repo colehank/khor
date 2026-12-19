@@ -84,7 +84,7 @@ async fn run() -> Result<()> {
     let legacy = args.first().is_some_and(|v| v == "http-v2");
     if !(https && (args.len() == 4 || args.len() == 5)
         || args.first().is_some_and(|v| v == "http" || v == "http-v2")
-            && (args.len() == 2 || args.len() == 3))
+            && (args.len() == 2 || args.len() == 3 || args.len() == 4))
     {
         return Err("private-relay http TOKEN_FILE [LOOPBACK_BIND] | https TOKEN_FILE CERT_PEM KEY_PEM [LOOPBACK_BIND]".into());
     }
@@ -125,6 +125,28 @@ async fn run() -> Result<()> {
     } else {
         format!("http://{}/", config.http_bind_addr)
     };
+    let listen_url = url.clone();
+    let url = if !https && args.len() == 4 {
+        let advertised: iroh::RelayUrl = args[3].parse()?;
+        let loopback = advertised
+            .host_str()
+            .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+            .is_some_and(|ip| ip.is_loopback());
+        if legacy
+            || !loopback
+            || advertised.scheme() != "http"
+            || advertised.path() != "/"
+            || advertised.query().is_some()
+            || advertised.fragment().is_some()
+            || !advertised.username().is_empty()
+            || advertised.password().is_some()
+        {
+            return Err("fixture advertised URL must be plain literal loopback HTTP".into());
+        }
+        advertised.to_string()
+    } else {
+        url
+    };
     config.min_protocol_version = if legacy {
         iroh_relay::http::ProtocolVersion::V2
     } else {
@@ -137,7 +159,9 @@ async fn run() -> Result<()> {
     let mut server_config = ServerConfig::default();
     server_config.relay = Some(config);
     let server = Server::spawn(server_config).await?;
-    print(serde_json::json!({"relay_url":url,"tls":https,"native_version":"1.7.0"}))?;
+    print(
+        serde_json::json!({"relay_url":url,"listen_url":listen_url,"tls":https,"native_version":"1.7.0"}),
+    )?;
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
         if line == "stop" {

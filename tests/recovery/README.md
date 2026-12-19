@@ -1,0 +1,11 @@
+# P2.4 业务恢复夹具
+
+标准 iroh-relay 1.7 服务保持原样，透明 WebSocket 故障层只在测试中丢 V3 Datagram/Batch 帧，并继续向同一个已认证服务发原生 Ping、观察对应 Pong。测试先确认真实 QUIC 业务路径和在途请求，再改变故障。新的 TLS 连接或服务进程仍活着不算恢复，必须收到匹配的业务回复并核对 STREAM 路径计数、Shell 与回执。
+
+`udp_gate.c` 只注入本轮创建的子进程，控制文件是私有常规文件。它保留真实 socket，仅在指定故障期间丢 UDP 发送；不创建系统网络规则，不改其他进程。回环 Relay 夹具的可选第四个 HTTP 参数只允许本地测试代理公开 URL，V3 认证仍由原生服务完成。
+
+`verify.py` 参数依次为 peer、node、session-host、private-relay、UDP interposer、记录目录、短期运行目录，末尾选 `relay-to-direct` 或 `direct-to-relay`。两个目录必须不存在。脚本只操作自己创建的身份、授权、宿主和 Shell，结束时关闭这些进程。需要待验版本支持显式 `auto_direct_relay` 配置。
+
+`recovery-probe` 是无业务授权副作用的原生 API 实验。确认原 Direct 读无回包及 UDP 丢包，再观察关闭前的同端点新 TLS 拨号。仅关闭该连接、等原生 PathList 结束，使用同一个 Endpoint 重拨后必须收到 Relay 真实载荷。它不证明终端授权、写者代次或自动业务重试已经正确。
+
+本目录是独立行为保护。结果按源码和场景单独记录，未通过的反向故障不能被正向恢复或探针成功抵消。
