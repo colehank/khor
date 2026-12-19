@@ -345,23 +345,21 @@ impl DirectEndpoint {
                 generation.isolated.take(); // A live Client keeps its own lease.
             }
             let hint = EndpointAddr::new(peer).with_ip_addr(address);
-            self.hints.set_endpoint_info(hint.clone());
-            let owner = generation.isolated.clone();
-            let connection = match &owner {
-                Some(owner) => owner.endpoint.connect(hint.clone(), alpn).await,
-                None => self.endpoint.connect(hint.clone(), alpn).await,
-            };
-            let (connection, owner) = match connection {
-                Ok(connection) => (connection, owner),
-                Err(_) if generation.changed && owner.is_none() => {
+            let (connection, owner) = match generation.isolated.clone() {
+                Some(owner) => (owner.endpoint.connect(hint, alpn).await?, Some(owner)),
+                None if generation.changed => {
                     // Public iroh 1.7 cannot clear the stale initial route per dial.
-                    // One clean outbound carrier, before any authenticated connection
-                    // or application request, avoids racing a different identity at X.
+                    // Do not spend the entire deadline awaiting that route first.
+                    // The clean carrier owns its own explicit MemoryLookup hint;
+                    // leave the primary's other in-flight/active connections intact.
                     let (connection, owner) = self.isolate_for(hint, alpn).await?;
                     generation.isolated = Some(owner.clone());
                     (connection, Some(owner))
                 }
-                Err(error) => return Err(error.into()),
+                None => {
+                    self.hints.set_endpoint_info(hint.clone());
+                    (self.endpoint.connect(hint, alpn).await?, None)
+                }
             };
             if self.closed.load(Ordering::Acquire) {
                 connection.close(1u32.into(), b"endpoint closed");
@@ -647,6 +645,81 @@ fn unicast(address: SocketAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changed_hint_uses_a_clean_carrier_while_the_primary_dial_is_still_pending()
+    -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let caller_id = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let server_id = PrivateStore::initialize(&directory.path().join("server"))?.identity()?;
+        let caller = DirectEndpoint::bind(&caller_id, "127.0.0.1:0".parse()?).await?;
+        let server = Arc::new(DirectEndpoint::bind(&server_id, "127.0.0.1:0".parse()?).await?);
+        let incoming = server.clone();
+        let serving = tokio::spawn(async move {
+            let connection =
+                DirectEndpoint::handshake(incoming.incoming().await.ok_or("server closed")?)
+                    .await?;
+            let (mut send, mut recv) = connection.accept_bi().await?;
+            let bytes = recv.read_to_end(64).await?;
+            send.write_all(&bytes).await?;
+            send.finish()?;
+            let _ = connection.closed().await;
+            Result::Ok(())
+        });
+        // A real native primary handshake has emitted its Initial at X, whose
+        // socket deliberately never responds. No timing-dependent TLS error is
+        // required before the application's new Y hint can be used.
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        silent.set_nonblocking(true)?;
+        let old_address = silent.local_addr()?;
+        caller.device(server.id())?.lock().await.address = Some(old_address);
+        let primary = caller.endpoint.clone();
+        let stale_hint = EndpointAddr::new(server.id()).with_ip_addr(old_address);
+        let pending = tokio::spawn(async move { primary.connect(stale_hint, ALPN).await });
+        tokio::time::timeout(Duration::from_secs(1), async {
+            let mut bytes = [0; 2048];
+            loop {
+                if silent.recv_from(&mut bytes).is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await?;
+        assert!(
+            !pending.is_finished(),
+            "primary dial unexpectedly completed before the new hint"
+        );
+        let main_addresses = caller.addresses();
+        let result = caller.connect(server.id(), server.addresses()[0]).await;
+        let client = result.expect(
+            "new hint waited for the stale primary dial instead of selecting a clean carrier",
+        );
+        assert!(
+            client.transport().isolated,
+            "changed hint reused the stale primary route"
+        );
+        assert!(
+            !pending.is_finished(),
+            "clean dial required the primary dial to return first"
+        );
+        assert_eq!(client.remote_id(), server.id());
+        let (mut send, mut recv) = client.open_bi().await?;
+        send.write_all(b"one authenticated request").await?;
+        send.finish()?;
+        assert_eq!(recv.read_to_end(64).await?, b"one authenticated request");
+        assert!(
+            !pending.is_finished(),
+            "business response waited for the stale primary dial"
+        );
+        assert_eq!(caller.addresses(), main_addresses);
+        pending.abort();
+        let _ = pending.await;
+        caller.close().await;
+        server.close().await;
+        serving.await??;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn isolation_capacity_evicts_only_idle_real_tls_channels() -> Result<()> {
