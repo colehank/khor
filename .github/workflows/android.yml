@@ -6,6 +6,15 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact published RC to build an Android supplement for
+        type: string
+        default: ''
+      frontend_run:
+        description: Original RC run containing its frontend artifact
+        type: string
+        default: ''
   pull_request:
     paths:
       - apps/gui/**
@@ -23,11 +32,17 @@ on:
       - Cargo.lock
       - .github/workflows/android.yml
 
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}-${{ inputs.release_tag || 'debug' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+  actions: read
 
 jobs:
   debug-apk:
+    if: inputs.release_tag == ''
     name: debug APK (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -175,3 +190,13 @@ jobs:
             apps/gui/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  signed-supplement:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    uses: ./.github/workflows/android-release.yml
+    with:
+      source_sha: ${{ inputs.release_tag }}
+      tools_sha: ${{ github.sha }}
+      release_tag: ${{ inputs.release_tag }}
+      frontend_run: ${{ inputs.frontend_run }}
+    secrets: inherit

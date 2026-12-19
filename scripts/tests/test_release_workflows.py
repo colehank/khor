@@ -49,7 +49,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_final_candidate_still_requires_all_product_and_quality_paths(self):
         release = jobs('release.yml')
         self.assertEqual(needs(release['candidate']),
-                         {'route', 'quality', 'native', 'ios', 'mac-arm64', 'mac-x86_64', 'desktop', 'windows-desktop'})
+                         {'route', 'quality', 'native', 'ios', 'mac-arm64', 'mac-x86_64', 'desktop', 'windows-desktop', 'android'})
         self.assertEqual(needs(release['distribute']), {'route', 'prepare', 'candidate'})
         for name, block in release.items():
             self.assertTrue(needs(block) <= release.keys(), f'{name}: undefined dependency')
@@ -62,6 +62,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn(command, mac)
         self.assertIn('check-desktop-installer.py', release['desktop'])
         self.assertIn('reuse_agent_runtime: true', release['windows-desktop'])
+
+    def test_android_rc_build_reuses_frontend_and_keeps_signing_in_its_environment(self):
+        release = jobs('release.yml')
+        self.assertEqual(needs(release['android']), {'route', 'prepare', 'frontend'})
+        self.assertIn("needs.prepare.outputs.rc == 'true'", release['android'])
+        self.assertIn('uses: ./.github/workflows/android-release.yml', release['android'])
+        android = jobs('android-release.yml')['apk']
+        self.assertIn('environment: android-signing', android)
+        self.assertIn('secrets.KHOR_ANDROID_KEYSTORE_B64', android)
+        self.assertIn('name: frontend', android)
+        self.assertIn('android_release.py package', android)
+        self.assertNotIn('android build --debug', android)
 
     def test_unsigned_preflight_guard_accepts_only_an_unsigned_branch(self):
         prepare = jobs('release.yml')['prepare']

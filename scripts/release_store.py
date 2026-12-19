@@ -64,6 +64,9 @@ def verify_candidate(root):
 
 
 def signed_build(root, record):
+    if record["schema"] == 3:
+        from android_release import validate_build
+        validate_build(record, json.loads((root / "khor-android-arm64-app/android-build.json").read_text()))
     for name in ["khor-macos-arm64-app", "khor-macos-x86_64-app"]:
         if (root / name / "signed.txt").read_text().strip() != "true":
             raise ValueError("Mac candidates must be signed and notarized")
