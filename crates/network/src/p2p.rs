@@ -23,6 +23,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
 pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
@@ -120,6 +121,22 @@ impl DirectEndpoint {
             .endpoint
             .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
         Ok(endpoint)
+    }
+    pub async fn bind_sharing(identity: &Identity, bind: SocketAddr) -> Result<Self> {
+        let endpoint = Self::bind(identity, bind).await?;
+        endpoint.endpoint.set_alpns(vec![
+            ALPN.to_vec(),
+            TERMINAL_ALPN.to_vec(),
+            SHARING_ALPN.to_vec(),
+        ]);
+        Ok(endpoint)
+    }
+    pub async fn connect_sharing(
+        &self,
+        peer: DeviceId,
+        address: SocketAddr,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, SHARING_ALPN).await
     }
     pub fn id(&self) -> DeviceId {
         self.endpoint.id()

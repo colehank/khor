@@ -1,5 +1,6 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{DeviceId, Result};
+pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
 use khor_trust::PairedDevices;
@@ -66,6 +67,7 @@ pub struct PeerHost {
     id: DeviceId,
     io: Arc<Semaphore>,
     terminal: Option<Arc<terminal::Gateway>>,
+    sharing: Option<Arc<sharing::Gateway>>,
 }
 impl PeerHost {
     pub fn initialize(path: &Path) -> Result<Self> {
@@ -81,6 +83,7 @@ impl PeerHost {
             id,
             io: Arc::new(Semaphore::new(4)),
             terminal: None,
+            sharing: None,
         })
     }
     pub fn id(&self) -> DeviceId {
@@ -160,7 +163,9 @@ impl PeerHost {
             if identity.id() != self.id {
                 return error("identity changed");
             }
-            if self.terminal.is_some() {
+            if self.sharing.is_some() {
+                DirectEndpoint::bind_sharing(&identity, bind).await
+            } else if self.terminal.is_some() {
                 DirectEndpoint::bind_terminal(&identity, bind).await
             } else {
                 DirectEndpoint::bind(&identity, bind).await
@@ -197,6 +202,8 @@ impl PeerHost {
             return error("endpoint identity mismatch");
         }
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
+        // Guest views cannot retain all established service slots.
+        let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
         let mut tasks = JoinSet::new();
         tokio::pin!(shutdown);
         loop {
@@ -207,9 +214,14 @@ impl PeerHost {
                     let Some(incoming) = incoming else { break; };
                     let Ok(permit) = slots.clone().try_acquire_owned() else { incoming.refuse(); continue; };
                     let host = self.clone();
+                    let guests = guests.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
                         if let Ok(connection) = DirectEndpoint::handshake(incoming).await {
+                            let _guest = if connection.alpn() == khor_network::p2p::SHARING_ALPN {
+                                let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
+                                Some(permit)
+                            } else { None };
                             let result = tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await;
                             let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
                             connection.close(1u32.into(), reason);
@@ -225,6 +237,9 @@ impl PeerHost {
     }
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
         let peer = VerifiedPeer::of(connection);
+        if connection.alpn() == khor_network::p2p::SHARING_ALPN {
+            return self.serve_sharing_connection(connection, peer.id()).await;
+        }
         if connection.alpn() == khor_network::p2p::TERMINAL_ALPN {
             return self.serve_terminal_connection(connection, peer.id()).await;
         }

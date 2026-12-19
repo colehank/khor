@@ -75,6 +75,36 @@ impl SessionAccess<'_> {
     }
 }
 
+/// One non-transferable, time-bounded operation on an execution resource.
+pub struct TimedAccess<'a> {
+    pub subject: &'a str,
+    pub node: &'a str,
+    pub resource: &'a str,
+    pub generation: &'a str,
+    pub operation: &'a str,
+    pub issued_ms: u64,
+    pub until_ms: u64,
+}
+impl TimedAccess<'_> {
+    pub fn allows(
+        &self,
+        subject: &str,
+        node: &str,
+        resource: &str,
+        generation: &str,
+        operation: &str,
+        now_ms: u64,
+    ) -> bool {
+        self.subject == subject
+            && self.node == node
+            && self.resource == resource
+            && self.generation == generation
+            && self.operation == operation
+            && self.issued_ms <= now_ms
+            && now_ms < self.until_ms
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
