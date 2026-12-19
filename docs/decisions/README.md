@@ -29,3 +29,5 @@
 - **客户端**　核对 Zed 的分发条件和依赖范围。验证 GPUI、移动端 libghostty、内置浏览器与借网的组合。内存收益仍需实测。[客户端](../research/clients.md) · [移动终端](../research/mobile-terminal.md) · [浏览器](../research/zed.md)
 - **扩展**　借鉴 Cordis 的依赖与清理机制。第三方代码隔离、运行时、扩展分发和市场接入仍待验证。[Cordis](../research/cordis-internals.md) · [Zed 扩展](../research/zed-extensions.md)
 - **会话与智能体**　核对上游适配器能否完成发现、只读预览、发送确认、审批与恢复。区分执行机接单、明确拒绝和结果未知。[会话验证](../research/sessions.md) · [Sailry 调查](../research/sailry.md)
+
+- [0005 · 指定主体的临时分享](0005-temporary-sharing.md)

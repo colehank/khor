@@ -45,6 +45,10 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
           python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
+      - name: Test scoped expiring guest access
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/sharing-lab"
+          python3 tests/sharing/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/sharing-lab/check"
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli

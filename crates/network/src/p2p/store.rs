@@ -116,16 +116,25 @@ impl PrivateStore {
     }
 
     fn lock(&self) -> Result<File> {
+        self.record_lock("admin.lock")
+    }
+
+    fn record_lock(&self, name: &str) -> Result<File> {
         let file = Self::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .open(self.path("admin.lock")?)?;
+            .open(self.path(name)?)?;
         Self::checked(&file)?;
         file.try_lock()?;
         Ok(file)
+    }
+
+    /// One sharing gateway per peer data directory, independent of Runtime path.
+    pub fn sharing_gateway_lock(&self) -> Result<File> {
+        self.record_lock("sharing-gateway.lock")
     }
 
     /// A fixed session-lock namespace, never an arbitrary record filename.
@@ -196,6 +205,22 @@ impl PrivateStore {
         self.read_bytes("peers.json")?
             .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
             .transpose()
+    }
+
+    /// Independent fixed namespace. Callers cannot select internal credential names.
+    pub fn read_sharing<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        self.read_bytes("sharing.json")?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+            .transpose()
+    }
+    pub fn update_sharing<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        edit: impl FnOnce(&mut T) -> Result<()>,
+    ) -> Result<()> {
+        let _lock = self.record_lock("sharing.lock")?;
+        let mut record = self.read_sharing()?.unwrap_or_default();
+        edit(&mut record)?;
+        self.write_bytes("sharing.json", &serde_json::to_vec(&record)?)
     }
 
     /// Serializes local administrator updates across processes. Reads see an atomic snapshot.
