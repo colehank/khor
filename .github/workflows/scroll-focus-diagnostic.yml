@@ -48,12 +48,12 @@ jobs:
           QUALITY_ENGINES: webkit
           QUALITY_HEADLESS: '1'
           QUALITY_SCROLL_DIAGNOSTIC: '1'
-          QUALITY_ONLY: chat-khor-blur-restore-compositor,chat-acp-blur-restore-compositor
+          QUALITY_ONLY: chat-khor-blur-restore-focus-transfer,chat-acp-blur-restore-focus-transfer
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
         run: |
           status=0
-          for round in 1 2 3 4 5 6 7 8; do
+          for round in 1 2 3; do
             QUALITY_OUT="$RUNNER_TEMP/focus-$round" timeout --kill-after=10s 8m npm run scroll-lifecycle || status=1
           done
           exit "$status"
@@ -61,6 +61,9 @@ jobs:
         if: always()
         with:
           name: focus-writer-diagnostics
-          path: ${{ runner.temp }}/focus-*
+          path: |
+            ${{ runner.temp }}/focus-*/results.json
+            ${{ runner.temp }}/focus-*/*.png
+            ${{ runner.temp }}/focus-*/preview.log
           if-no-files-found: error
           retention-days: 14

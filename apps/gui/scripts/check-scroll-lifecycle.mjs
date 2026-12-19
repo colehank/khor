@@ -24,6 +24,7 @@ const only = (process.env.QUALITY_ONLY ?? '').split(',').filter(Boolean);
 const names = ['lock-unavailable', 'lock-pin-failure', 'commit-mouse', 'commit-touch', 'commit-keyboard', 'commit-escape', 'lab-acp-blur', 'chat-acp-tail', 'chat-acp-history', 'chat-acp-input-tail', 'chat-acp-input-history', 'chat-acp-blur-restore', 'chat-khor-tail', 'chat-khor-history', 'chat-khor-input-tail', 'chat-khor-input-history', 'chat-khor-blur-restore'];
 names.push('chat-acp-blur-restore-busy', 'chat-khor-blur-restore-busy');
 names.push('chat-acp-blur-restore-compositor', 'chat-khor-blur-restore-compositor');
+names.push('chat-acp-blur-restore-focus-transfer', 'chat-khor-blur-restore-focus-transfer');
 names.push('chat-acp-blur-restore-small-step', 'chat-khor-blur-restore-small-step');
 names.push('chat-acp-blur-restore-delayed', 'chat-khor-blur-restore-delayed');
 names.push('attachment-handoff');
@@ -480,13 +481,29 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       window.visualViewport?.addEventListener('resize', () => record('visual-resize'));
       record('start');
     });
-    await page.getByRole('button', { name: '返回', exact: true }).first().focus();
-    evidence.otherControl = await page.evaluate(() => ({ tag: document.activeElement?.tagName, text: document.activeElement?.getAttribute('aria-label') }));
-    evidence.ordinaryScroll = await page.locator(selector).evaluate(box => {
-      const before = box.scrollTop;
-      box.scrollTop = before - 80;
-      return { before, chosen: box.scrollTop };
-    });
+    if (phase === 'blur-restore-focus-transfer') {
+      // A late viewport notification can queue the old composer's layout
+      // callback just before the reader focuses a different control. Keep
+      // that task ordering explicit instead of depending on a timing delay.
+      evidence.ordinaryScroll = await page.locator(selector).evaluate(box => {
+        window.dispatchEvent(new Event('resize'));
+        const back = document.querySelector('button[aria-label="返回"]');
+        if (!(back instanceof HTMLButtonElement)) throw new Error('The real back control must be present');
+        back.focus();
+        const before = box.scrollTop;
+        box.scrollTop = before - 80;
+        return {before, chosen: box.scrollTop};
+      });
+      evidence.otherControl = await page.evaluate(() => ({tag: document.activeElement?.tagName, text: document.activeElement?.getAttribute('aria-label')}));
+    } else {
+      await page.getByRole('button', { name: '返回', exact: true }).first().focus();
+      evidence.otherControl = await page.evaluate(() => ({ tag: document.activeElement?.tagName, text: document.activeElement?.getAttribute('aria-label') }));
+      evidence.ordinaryScroll = await page.locator(selector).evaluate(box => {
+        const before = box.scrollTop;
+        box.scrollTop = before - 80;
+        return { before, chosen: box.scrollTop };
+      });
+    }
     evidence.afterOtherFocus = await samples(page, selector, null, 650);
     if (process.env.QUALITY_SCROLL_DIAGNOSTIC === '1') evidence.ordinaryScrollTrace = await page.evaluate(() => window.__qualityOrdinaryScrollTrace);
     assert(Math.abs(evidence.afterOtherFocus.at(-1).top - evidence.ordinaryScroll.chosen) <= 2, 'An explicit focus transfer preserves ordinary non-composer scrolling');
