@@ -97,3 +97,19 @@ starts. A second gateway cannot reset an active source service's grants.
 `input_ready` reports Runtime capacity and `writer_attached` reports a known
 attached writer. Both can change after discovery; the terminal write path still
 checks authorization, writer ownership, generation and capacity.
+
+Quota reads reject symbolic links. The regular-file metadata before opening must
+match the opened descriptor and the path metadata after opening (device and inode).
+Normal atomic replacement by a new regular counter is allowed. No replacement
+symbolic link can make discovery publish another file's numeric contents.
+Authorization time uses the process monotonic floor and an in-memory high-water
+mark, so even a clock change within tolerance cannot revive expired grants.
+
+The final Linux validation passed architecture checks, full-feature Clippy with
+warnings denied, workspace tests, network/host full-feature tests, all three
+catalog process suites and the existing terminal process suite. The latter kept
+70 sequential real shell batches (p50 14.220 ms, p95 15.584 ms). Quota acceptance
+includes normal atomic counter replacement and rejection of a link to a separate
+numeric fixture. The generation race suite fails before the fix (the old grant
+incorrectly succeeds) and passes after it, using a real CLI paused on the kernel
+administration lock. A deterministic unit test covers expiry within clock tolerance.

@@ -82,6 +82,7 @@ pub struct PeerHost {
     catalog_root: Option<std::path::PathBuf>,
     catalog_clock: (std::time::SystemTime, std::time::Instant),
     catalog_gateway: Arc<std::sync::Mutex<Option<String>>>,
+    catalog_highwater: Arc<std::sync::Mutex<u64>>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
 }
@@ -102,6 +103,7 @@ impl PeerHost {
             catalog_io: Arc::new(Semaphore::new(1)),
             catalog_root: None,
             catalog_gateway: Arc::new(std::sync::Mutex::new(None)),
+            catalog_highwater: Arc::new(std::sync::Mutex::new(0)),
             catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,

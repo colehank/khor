@@ -114,6 +114,38 @@ fn edit(path: &Path, node: DeviceId, change: impl FnOnce(&mut Record) -> Result<
     }
     khor_protocol::save(&path.join("catalog.json"), &record)
 }
+fn authorization_time(wall: u64, minimum: u64) -> Result<u64> {
+    if wall.saturating_add(250) < minimum {
+        return error("catalog clock moved backward");
+    }
+    Ok(wall.max(minimum))
+}
+fn read_counter(path: &Path) -> Result<u64> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.is_file() {
+        return error("counter source is not a regular file");
+    }
+    let file = std::fs::File::open(path)?;
+    let opened = file.metadata()?;
+    let after = std::fs::symlink_metadata(path)?;
+    if !opened.is_file()
+        || !after.is_file()
+        || before.dev() != opened.dev()
+        || before.ino() != opened.ino()
+        || after.dev() != opened.dev()
+        || after.ino() != opened.ino()
+    {
+        return error("counter source changed while opening");
+    }
+    let mut value = String::new();
+    file.take(129).read_to_string(&mut value)?;
+    if value.len() > 128 {
+        return error("quota counter too large");
+    }
+    Ok(value.trim().parse()?)
+}
 fn require_live_gateway(root: &Path) -> Result<()> {
     match khor_protocol::lock(&root.join("catalog-gateway.lock")) {
         Ok(_) => error("catalog service is not running; start it before granting"),
@@ -360,7 +392,6 @@ pub(super) fn snapshot(
     minimum_ms: u64,
     gateway: Option<&str>,
 ) -> Result<Vec<Entry>> {
-    use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
     let record = load(root, node)?;
     if record.publications.is_empty() {
@@ -370,10 +401,7 @@ pub(super) fn snapshot(
         return error("catalog gateway not active on this service");
     }
     let started = std::time::Instant::now();
-    let observed = now_ms()?;
-    if observed.saturating_add(250) < minimum_ms {
-        return error("catalog clock moved backward");
-    }
+    let observed = authorization_time(now_ms()?, minimum_ms)?;
     let pairing: PairRecord = store.read_record()?.ok_or("not paired")?;
     pairing.validate(node)?;
     let Some(admission) = pairing.admissions.get(&subject.to_string()) else {
@@ -404,7 +432,7 @@ pub(super) fn snapshot(
             continue;
         }
         let mut amount = None;
-        let (availability, evidence) = match std::fs::metadata(&publication.source) {
+        let (availability, evidence) = match std::fs::symlink_metadata(&publication.source) {
             Ok(metadata) if metadata.is_file() => match publication.kind.as_str() {
                 "file" => ("available", "file_present"),
                 "agent" if metadata.permissions().mode() & 0o111 != 0 => {
@@ -412,16 +440,7 @@ pub(super) fn snapshot(
                 }
                 "agent" => ("unavailable", "not_executable"),
                 "quota" => {
-                    let count = (|| -> Result<u64> {
-                        let mut value = String::new();
-                        std::fs::File::open(&publication.source)?
-                            .take(129)
-                            .read_to_string(&mut value)?;
-                        if value.len() > 128 {
-                            return error("quota counter too large");
-                        }
-                        Ok(value.trim().parse()?)
-                    })();
+                    let count = read_counter(&publication.source);
                     match count {
                         Ok(remaining) => {
                             amount = Some(remaining);
@@ -496,7 +515,7 @@ pub(super) fn snapshot(
                     .iter()
                     .any(|e| e.kind == p.kind && e.resource == p.id)
             })
-            .any(|p| !allowed(p, node, subject, admission, now_ms().unwrap_or(u64::MAX)))
+            .any(|p| !allowed(p, node, subject, admission, finished.max(expected)))
     {
         return error("publication authorization changed; retry discovery");
     }
@@ -506,6 +525,22 @@ pub(super) fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clock_tolerance_never_revives_an_expired_grant() {
+        let now = authorization_time(100, 200).unwrap();
+        assert_eq!(now, 200);
+        assert!(authorization_time(100, 400).is_err());
+        let access = khor_trust::TimedAccess {
+            subject: "s",
+            node: "n",
+            resource: "r",
+            generation: "g",
+            operation: "inspect",
+            issued_ms: 1,
+            until_ms: 150,
+        };
+        assert!(!access.allows("s", "n", "r", "g", "inspect", now));
+    }
     #[test]
     fn publication_rejects_unpaired_subject_bad_ttl_duplicate_policy_and_backward_clock() {
         use std::os::unix::fs::PermissionsExt;

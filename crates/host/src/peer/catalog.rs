@@ -46,6 +46,18 @@ impl PeerHost {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis()
             .try_into()?;
+        let minimum_ms = {
+            let wall: u64 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis()
+                .try_into()?;
+            let mut highwater = self
+                .catalog_highwater
+                .lock()
+                .map_err(|_| "catalog clock poisoned")?;
+            *highwater = (*highwater).max(minimum_ms).max(wall);
+            *highwater
+        };
         let permit = self.catalog_io.clone().acquire_owned().await?;
         let (entries, sources_confirmed) =
             tokio::task::spawn_blocking(move || -> Result<(Vec<Entry>, bool)> {

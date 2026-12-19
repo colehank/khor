@@ -8,6 +8,9 @@ import signal
 import subprocess
 import sys
 
+if not __debug__:
+    raise RuntimeError('run without Python -O; assertions are acceptance checks')
+
 old, new, root = sys.argv[1:]
 root = Path(root); root.mkdir(mode=0o700); os.umask(0o077)
 children=[]

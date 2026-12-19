@@ -89,6 +89,13 @@ try:
     assert next(e for e in entries if e['kind']=='quota')['amount']==17
     agent=catalog(c);assert len(agent)==1 and agent[0]['kind']=='agent'
     assert agent[0]['availability']=='unknown' and agent[0]['evidence']=='executable_present'
+    replacement=root/'replacement-counter';replacement.write_text('23');replacement.replace(counter)
+    assert next(e for e in catalog(a) if e['kind']=='quota')['amount']==23
+    unrelated=root/'unrelated-number';unrelated.write_text('999999')
+    counter.unlink();counter.symlink_to(unrelated)
+    protected=next(e for e in catalog(a) if e['kind']=='quota')
+    assert 'amount' not in protected and protected['availability']!='available'
+    counter.unlink();counter.write_text('17')
     counter.write_text('0'); quota=next(e for e in catalog(a) if e['kind']=='quota')
     assert quota['availability']=='unavailable' and quota['amount']==0
     counter.write_text('invalid');quota=next(e for e in catalog(a) if e['kind']=='quota')
