@@ -36,6 +36,7 @@ pub struct NetworkConfig {
     relay: Option<Arc<RelaySettings>>,
 }
 struct RelaySettings {
+    automatic: bool,
     url: iroh::RelayUrl,
     map: iroh::RelayMap,
     ca: Option<Vec<u8>>,
@@ -56,6 +57,11 @@ enum FileConfig {
         token_file: Option<String>,
         ca_file: Option<String>,
     },
+    AutoDirectRelay {
+        relay_url: String,
+        token_file: Option<String>,
+        ca_file: Option<String>,
+    },
 }
 impl NetworkConfig {
     pub fn load(path: &Path) -> Result<Self> {
@@ -69,11 +75,18 @@ impl NetworkConfig {
         let data = read_private(path, 8192)?;
         let config: FileConfig = serde_json::from_slice(&data)
             .map_err(|_| std::io::Error::other("invalid network configuration"))?;
-        let FileConfig::RelayOnly {
-            relay_url,
-            token_file,
-            ca_file,
-        } = config;
+        let (automatic, relay_url, token_file, ca_file) = match config {
+            FileConfig::RelayOnly {
+                relay_url,
+                token_file,
+                ca_file,
+            } => (false, relay_url, token_file, ca_file),
+            FileConfig::AutoDirectRelay {
+                relay_url,
+                token_file,
+                ca_file,
+            } => (true, relay_url, token_file, ca_file),
+        };
         let url: iroh::RelayUrl = relay_url
             .parse()
             .map_err(|_| std::io::Error::other("invalid relay URL"))?;
@@ -117,15 +130,25 @@ impl NetworkConfig {
             .transpose()?;
         let map = iroh::RelayMap::from_iter([relay]);
         Ok(Self {
-            relay: Some(Arc::new(RelaySettings { url, map, ca })),
+            relay: Some(Arc::new(RelaySettings {
+                automatic,
+                url,
+                map,
+                ca,
+            })),
         })
     }
     pub fn mode(&self) -> &'static str {
-        if self.relay.is_some() {
+        if self.automatic() {
+            "auto_direct_relay"
+        } else if self.relay.is_some() {
             "relay_only"
         } else {
             "direct_private"
         }
+    }
+    pub fn automatic(&self) -> bool {
+        self.relay.as_ref().is_some_and(|relay| relay.automatic)
     }
     pub fn relay_url(&self) -> Option<&iroh::RelayUrl> {
         self.relay.as_ref().map(|r| &r.url)
@@ -153,20 +176,23 @@ impl NetworkConfig {
         let paths = connection.paths();
         if paths.is_empty()
             || paths.iter().filter(|p| p.is_selected()).count() != 1
-            || paths.iter().any(
-                |p| !matches!(p.remote_addr(),iroh::TransportAddr::Relay(actual) if actual==url),
-            )
+            || paths.iter().any(|p| match p.remote_addr() {
+                iroh::TransportAddr::Relay(actual) => actual != url,
+                iroh::TransportAddr::Ip(_) => !self.automatic(),
+                _ => true,
+            })
         {
             return error("connection violated configured relay_only route");
         }
         Ok(())
     }
     pub(super) fn check_address(&self, address: Address) -> Result<()> {
-        match (self.relay.is_some(), address) {
-            (false, Address::Ip(_)) => Ok(()),
-            (true, Address::Relay) => Ok(()),
+        match (self.relay.is_some(), self.automatic(), address) {
+            (false, _, Address::Ip(_)) => Ok(()),
+            (true, false, Address::Relay) => Ok(()),
+            (true, true, Address::Ip(_)) => Ok(()),
             _ => error(
-                "use explicit IP for direct_private, or relay placeholder with relay_only; no fallback",
+                "use explicit IP for direct_private/auto_direct_relay, or relay placeholder with relay_only; no fallback",
             ),
         }
     }

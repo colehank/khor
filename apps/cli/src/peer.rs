@@ -11,6 +11,15 @@ fn print_json(value: serde_json::Value) -> Result<()> {
 }
 
 #[cfg(unix)]
+fn display_mode(mode: &str) -> &str {
+    match mode {
+        "relay_only" => "relay-only",
+        "auto_direct_relay" => "auto-direct-relay",
+        _ => "direct-private",
+    }
+}
+
+#[cfg(unix)]
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
     use serde_json::json;
@@ -53,7 +62,7 @@ async fn main() -> Result<()> {
             let endpoint = host.bind_address(args[2].parse()?).await?;
             diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                diagnostic.ready(json!({"id": host.id().to_string(), "mode":if endpoint.mode()=="relay_only"{"relay-only"}else{"direct-private"}, "addresses":endpoint.addresses()})),
+                diagnostic.ready(json!({"id": host.id().to_string(), "mode":display_mode(endpoint.mode()), "addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -94,7 +103,7 @@ async fn main() -> Result<()> {
             let endpoint = host.bind_address(args[2].parse()?).await?;
             diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                diagnostic.ready(json!({"id":host.id().to_string(),"mode":if endpoint.mode()=="relay_only"{"sharing-relay-only"}else{"sharing-direct-private"},"addresses":endpoint.addresses()})),
+                diagnostic.ready(json!({"id":host.id().to_string(),"mode":format!("sharing-{}",display_mode(endpoint.mode())),"addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
@@ -146,7 +155,7 @@ async fn main() -> Result<()> {
             let endpoint = host.bind_address(args[2].parse()?).await?;
             diagnostic.endpoint_ready = ready_started.elapsed();
             print_json(
-                diagnostic.ready(json!({"id":host.id().to_string(),"mode":if endpoint.mode()=="relay_only"{"terminal-relay-only"}else{"terminal-direct-private"},"addresses":endpoint.addresses()})),
+                diagnostic.ready(json!({"id":host.id().to_string(),"mode":format!("terminal-{}",display_mode(endpoint.mode())),"addresses":endpoint.addresses()})),
             )?;
             host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;

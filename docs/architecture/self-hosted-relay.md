@@ -30,3 +30,15 @@ before/after是实际连接路径快照，列出kind、selected、是否配置Re
 自动验收入口为[tests/relay/verify.py](../../tests/relay/verify.py)，已接入CI。隔离回环HTTP/Bearer与HTTPS自定义CA均使用真实原生Relay、QUIC和PTY，证书先独立openssl verify。覆盖已授权status、访客Inspect与撤权、Shell输入/输出、丢失回复后的原ID回执和去重、唯一Relay停止后不执行新输入、恢复后原回执可查，以及V2-only、错误根证书、缺失令牌、重定向不转发凭据等负例。每次恢复先在十秒内确认服务网关重新注册，再开始各自五秒的客户端操作，另记重新注册耗时。未接纳的输入没有回执槽，应返回拒绝并保持实际副作用不变，另查已接纳ID证明恢复通路有效。
 
 这组回归已在Linux开发构建通过。公网跨机结果单独验收，不能把HTTP探针或夹具当成公网中继、切网、假活与多路径均已验收。
+
+## P2.4 的自动模式
+
+```json
+{"mode":"auto_direct_relay","relay_url":"https://relay.example/","token_file":"relay.token","ca_file":"relay-ca.der"}
+```
+
+这是显式选择的自动直连与指定 Relay 策略，不改变默认配置。文件、凭据、证书及 V3 下限沿用上文。两端绑定明确 IP，目标也传 IP hint；原生 iroh 负责 QUIC、打洞与多路径。没有公共发现、环境代理或额外 Relay 兜底。
+
+自动模式的 ready 表示明确 IP 已绑定。可选 Relay 尚未注册、离线、拒绝或不兼容时，健康直连仍可使用；它不承诺 Relay 已可承载业务。严格 relay_only 的 ready 条件及禁止 IP 的语义保持不变。CLI 的 ready 标识为 auto-direct-relay，本地 _network.mode 为 auto_direct_relay，实际选中路径仍以每笔真实回复的路径和 STREAM 计数为准。
+
+本项分批推进。原生自动模式已在隔离真实 PTY 场景中，从保留原生 Pong 但丢业务数据的 Relay 切到直连，原连接与输入回执保持。相反方向的直连黑洞原生实现仍出现五秒超时，当前不能称为双向业务恢复已完成。独立夹具和同主 Endpoint 原生复拨实验见 [tests/recovery](../../tests/recovery/README.md)，后续恢复护栏必须在真实业务与授权负例通过后接入门禁。

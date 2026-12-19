@@ -344,7 +344,15 @@ impl DirectEndpoint {
                 generation.address = Some(address);
                 generation.isolated.take(); // A live Client keeps its own lease.
             }
-            let hint = EndpointAddr::new(peer).with_ip_addr(address);
+            let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
+            if self.config.automatic() {
+                hint = hint.with_relay_url(
+                    self.config
+                        .relay_url()
+                        .ok_or("relay not configured")?
+                        .clone(),
+                );
+            }
             let (connection, owner) = match generation.isolated.clone() {
                 Some(owner) => (owner.endpoint.connect(hint, alpn).await?, Some(owner)),
                 None if generation.changed => {
@@ -544,32 +552,40 @@ async fn build_with_until(
         .clear_ip_transports()
         .relay_mode(RelayMode::Disabled)
         .transport_config(transport);
-    match bind {
-        Address::Ip(bind) => {
-            if !unicast(bind) {
-                return error("bind an explicit unicast IP; wildcard bindings are not supported");
-            }
-            builder = builder.bind_addr(bind)?;
+    if let Some(map) = config.relay_map() {
+        builder = builder
+            .relay_mode(RelayMode::Custom(map))
+            .min_relay_protocol_version(iroh::RelayProtocolVersion::V3);
+        if let Some(ca) = config.ca() {
+            builder = builder.ca_tls_config(ca);
         }
-        Address::Relay => {
-            builder = builder
-                .relay_mode(RelayMode::Custom(
-                    config.relay_map().ok_or("relay not configured")?,
-                ))
-                .min_relay_protocol_version(iroh::RelayProtocolVersion::V3);
-            if let Some(ca) = config.ca() {
-                builder = builder.ca_tls_config(ca);
-            }
+    }
+    if let Address::Ip(bind) = bind {
+        if !unicast(bind) {
+            return error("bind an explicit unicast IP; wildcard bindings are not supported");
         }
+        builder = builder.bind_addr(bind)?;
     }
     let endpoint = tokio::time::timeout_at(deadline, builder.bind())
         .await
         .map_err(|_| std::io::Error::other("network ready deadline at transport_bind"))?
         .map_err(|_| std::io::Error::other("network ready failed at transport_bind"))?;
     if config.relay_url().is_some() {
-        if !endpoint.bound_sockets().is_empty() {
+        let sockets = endpoint.bound_sockets();
+        let bound_correctly = match bind {
+            Address::Relay => sockets.is_empty(),
+            Address::Ip(bind) => {
+                !sockets.is_empty() && sockets.iter().all(|socket| socket.ip() == bind.ip())
+            }
+        };
+        if !bound_correctly {
             close_failed(endpoint);
-            return error("relay_only unexpectedly created IP transport");
+            return error("network ready bound an unexpected IP transport");
+        }
+        // Auto has a usable explicit IP socket already. Optional Relay failure
+        // cannot turn private direct connectivity into a registration dependency.
+        if config.automatic() {
+            return Ok(endpoint);
         }
         use iroh::Watcher;
         let mut watch = endpoint.home_relay_status();
@@ -645,6 +661,76 @@ fn unicast(address: SocketAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_direct_does_not_wait_for_an_unavailable_optional_relay() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir()?;
+        let config_dir = directory.path().join("config");
+        std::fs::create_dir(&config_dir)?;
+        std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))?;
+        let unused = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", unused.local_addr()?);
+        let path = config_dir.join("network.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"mode":"auto_direct_relay","relay_url":url}))?,
+        )?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let config = NetworkConfig::load(&path)?;
+        assert_eq!(config.mode(), "auto_direct_relay");
+        assert!(config.check_address(Address::Relay).is_err());
+        let caller_id = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let server_id = PrivateStore::initialize(&directory.path().join("server"))?.identity()?;
+        let started = tokio::time::Instant::now();
+        let server = Arc::new(
+            DirectEndpoint::bind_with(
+                &server_id,
+                Address::Ip("127.0.0.1:0".parse()?),
+                config.clone(),
+            )
+            .await?,
+        );
+        let caller =
+            DirectEndpoint::bind_with(&caller_id, Address::Ip("127.0.0.1:0".parse()?), config)
+                .await?;
+        let accepting = server.clone();
+        let task = tokio::spawn(async move {
+            let connection =
+                DirectEndpoint::handshake(accepting.incoming().await.ok_or("closed")?).await?;
+            let (mut send, mut recv) = connection.accept_bi().await?;
+            send.write_all(&recv.read_to_end(64).await?).await?;
+            send.finish()?;
+            connection.closed().await;
+            Result::Ok(())
+        });
+        let connection = tokio::time::timeout(
+            Duration::from_secs(1),
+            caller.connect(server.id(), server.addresses()[0]),
+        )
+        .await??;
+        let (mut send, mut recv) = connection.open_bi().await?;
+        send.write_all(b"real direct business").await?;
+        send.finish()?;
+        assert_eq!(recv.read_to_end(64).await?, b"real direct business");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "optional relay consumed direct deadline"
+        );
+        connection.check_policy()?;
+        assert!(
+            connection
+                .diagnostics()
+                .paths
+                .iter()
+                .any(|p| p.selected && p.kind == "ip")
+        );
+        connection.close(0u32.into(), b"finished");
+        task.await??;
+        caller.close().await;
+        server.close().await;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn changed_hint_uses_a_clean_carrier_while_the_primary_dial_is_still_pending()

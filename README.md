@@ -2,7 +2,7 @@
 
 Khor 以用户任务为中心，在授权范围内协调设备、资源、智能体和插件。访问、执行与网络出口可以分别选择。
 
-重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；可选的私有 iroh 连接提供认证状态查询，图形客户端、远程终端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
+重建分支已具备本机 Unix Node、独立 PTY 宿主、稳定设备身份与认证远端终端，限时分享可分别授予查看、收件箱输入、导出与受限出口。显式自建 Relay 已接入。P2.4 正在补自动直连与已配置 Relay 的业务恢复，Peer Relay、SSH、借网与移动端分批验收；图形客户端和持久任务仍在规划中。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
 
 ## 运行首个 Task
 
