@@ -21,14 +21,18 @@ cargo arch
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo build --release --locked -p khor-cli
+# Linux x86_64，使用 GNU time
+bash tools/architecture/check-cli-budget.sh target/release/khor-cli
 cargo deny --locked --workspace --all-features check
 ```
 
-`cargo arch` 可单独检查领域依赖，工作区测试也会执行它。最后一项需安装 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.20.2)，首次运行需获取公告库。
+`cargo arch` 检查声明的本地依赖和完整解析图中的传递依赖，工作区测试也会执行它。最后一项需安装 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.20.2)，首次运行需获取公告库。
 
 ## 从这里开始
 
 - [Khor 愿景](docs/VISION.md) 从一项跨设备任务出发，说明产品目标、架构原则和分阶段验收标准。
+- [架构验收](docs/architecture/principles.md) 对应每条约束、检查入口、性能预算和后续阶段需要补充的证据。
 - [五个领域与 Host](docs/architecture/workspace.md) 说明代码目录、执行路径、依赖约束和扩展方式。
 - [架构总图与会话模型](docs/architecture/rebuild.md) 说明任务在哪里执行、谁能操作，以及断线后怎样接回原会话。
 - [选型记录](docs/decisions/README.md) 区分已确定方向和待验证方案。

@@ -212,6 +212,8 @@ khor/
 
 ## 分阶段交付
 
+每条承诺的当前证据、检查命令和后续验收条件见[架构验收](../docs/architecture/principles.md)与[性能预算](../docs/architecture/budgets.md)。
+
 | 阶段 | 目标 | 标志性验收 |
 |---|---|---|
 | P0 · Foundation | 建立工作区与架构约束 | CLI 在进程内完成一次授权任务，依赖检查能阻止越界引用 |

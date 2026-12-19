@@ -54,7 +54,13 @@ mod tests {
     #[test]
     fn discovery_is_lazy_and_invocations_share_one_instance() {
         static STARTS: AtomicUsize = AtomicUsize::new(0);
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
         struct Probe;
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         impl Default for Probe {
             fn default() -> Self {
                 STARTS.fetch_add(1, Ordering::Relaxed);
@@ -76,5 +82,11 @@ mod tests {
             assert_eq!(registry.invoke(&1, text).as_deref(), Some(text));
         }
         assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+        // Disposing the registry also releases the active plugin, without starting idle ones.
+        assert!(registry.register::<Probe>(2));
+        drop(registry);
+        assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
     }
 }
