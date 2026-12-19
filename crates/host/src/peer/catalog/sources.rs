@@ -255,6 +255,7 @@ impl PeerHost {
         {
             return error("grant capacity");
         }
+        let expected_generation = publication.generation.clone();
         let now = now_ms()?;
         let pairing: PairRecord = self.store.read_record()?.ok_or("not paired")?;
         pairing.validate(self.id)?;
@@ -277,6 +278,7 @@ impl PeerHost {
             })?;
             issued.ok_or("admission unavailable")?
         };
+        let expected_admission = admission.clone();
         edit(root, self.id, |record| {
             if record.gateway != preview.gateway {
                 return error("catalog service changed; retry grant");
@@ -287,6 +289,9 @@ impl PeerHost {
                 .iter_mut()
                 .find(|p| p.kind == kind && p.id == id)
                 .ok_or("resource not published")?;
+            if publication.generation != expected_generation {
+                return error("publication changed; retry grant");
+            }
             publication
                 .grants
                 .retain(|g| g.subject != subject.to_string());
@@ -309,6 +314,11 @@ impl PeerHost {
         let current = load(root, self.id)?;
         if current.gateway != preview.gateway {
             return error("catalog service changed; retry grant");
+        }
+        let pairing: PairRecord = self.store.read_record()?.ok_or("not paired")?;
+        pairing.validate(self.id)?;
+        if pairing.admissions.get(&subject.to_string()) != Some(&expected_admission) {
+            return error("admission changed; retry grant");
         }
         Ok(())
     }

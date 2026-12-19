@@ -141,10 +141,10 @@ impl PeerHost {
             record.version = 2;
             if allow {
                 record.peers.insert(peer.to_string());
-                if !record.admissions.contains_key(&peer.to_string()) {
-                    record
-                        .admissions
-                        .insert(peer.to_string(), khor_protocol::token()?);
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    record.admissions.entry(peer.to_string())
+                {
+                    entry.insert(khor_protocol::token()?);
                 }
             } else {
                 if record
