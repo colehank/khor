@@ -1052,6 +1052,21 @@
     },
     {
       "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 581,
+      "test": "a_written_directory_without_ack_fails_when_its_only_relay_is_silent"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 586,
+      "test": "a_written_directory_without_ack_recovers_on_a_live_direct_path"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
+      "line": 591,
+      "test": "an_acknowledged_directory_does_not_open_a_backup_for_a_slow_reply"
+    },
+    {
+      "path": "crates/node/src/link/dial_budget/relay_no_ack.rs",
       "line": 596,
       "test": "a_relay_with_live_control_and_stalled_peer_data_recovers_the_pending_stream"
     },

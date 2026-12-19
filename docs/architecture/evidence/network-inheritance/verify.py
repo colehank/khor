@@ -102,7 +102,7 @@ def generate():
                     pending = True
                 match = re.search(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\(", line)
                 if match:
-                    if pending and (match[1] in audit_text or match[1].startswith("one_sided_relay_stall_")):
+                    if pending and (match[1] in audit_text or path == "crates/node/src/link/dial_budget/relay_no_ack.rs"):
                         tests.append({"path": path, "line": n, "test": match[1]})
                     pending = False
     return {"schema": 1, "scope": "static-source-only; test existence is not execution",
