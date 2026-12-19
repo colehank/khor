@@ -95,6 +95,9 @@ def keyboard_probe(cache, simulator, identifier, entry, report, *, terminal_docu
             capabilities = {
                 'platformName':'iOS', 'appium:automationName':'XCUITest', 'appium:udid':simulator,
                 'appium:bundleId':identifier, 'appium:noReset':True,
+                # Consent is addressed by its English label, including on
+                # self-hosted Macs whose simulator inherits another language.
+                'appium:language':'en', 'appium:locale':'en_US',
                 'appium:connectHardwareKeyboard':False, 'appium:forceSimulatorSoftwareKeyboardPresence':True,
                 'appium:newCommandTimeout':180, 'appium:webviewConnectTimeout':60000}
             if terminal_documents:
