@@ -18,8 +18,8 @@ Android versionCode is major * 100000000 + minor * 1000000 + patch * 10000
 + RC number * 2, with minor and patch below 100 and RC number below 5000.
 This preserves ordering across RC, patch and minor releases. VersionName
 keeps the numeric workspace version, consistent with other Khor apps.
-Google Play distribution and stable Android version allocation are separate
-from this RC pipeline.
+Stable promotion reuses the verified RC APK, including its version code and
+signature. Google Play distribution is separate from this pipeline.
 
 The immutable v0.2.0-rc.47 release predates schema 3 and cannot accept assets.
 Its same-source Android supplement uses tag android-v0.2.0-rc.47, points at

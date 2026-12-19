@@ -32,6 +32,10 @@ on:
       - Cargo.lock
       - .github/workflows/android.yml
 
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}-${{ inputs.release_tag || 'debug' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   actions: read

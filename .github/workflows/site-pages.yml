@@ -31,7 +31,7 @@ jobs:
       - name: Check out the website source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 1cb23960fdc2e4e5b91d653f0c5da3a631de39b7
+          ref: 21e603add35b88c8108887229a5a858d47ab2122
           path: site-source
           persist-credentials: false
       - name: Reuse the verified interactive demo
