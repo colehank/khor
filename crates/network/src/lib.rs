@@ -1,5 +1,5 @@
 //! Deterministic in-process transport for the first headless slice.
-//! Peer labels are supplied by the local harness. There is no wire or authentication here.
+//! Local labels are supplied by the harness; optional p2p transport uses authenticated device IDs.
 use std::collections::BTreeMap;
 
 pub trait Endpoint {

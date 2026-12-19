@@ -1,4 +1,4 @@
-//! Composition root for trusted, in-process nodes. No listeners or persistent state.
+//! Composition root for trusted in-process nodes and optional authenticated device status.
 use std::time::SystemTime;
 
 use khor_network::{Endpoint, InProcess};
