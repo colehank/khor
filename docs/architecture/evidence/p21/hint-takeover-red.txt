@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running tests/peer.rs (/dev/shm/khor-rebuild-p21-1110-20261220/target/debug/deps/peer-de8c315061a2626d)
+
+running 1 test
+test first_new_hint_succeeds_when_another_identity_occupies_the_old_address ... FAILED
+
+failures:
+
+---- first_new_hint_succeeds_when_another_identity_occupies_the_old_address stdout ----
+
+thread 'first_new_hint_succeeds_when_another_identity_occupies_the_old_address' (2006362) panicked at crates/host/tests/peer.rs:331:10:
+the FIRST new hint must connect to B without retrying or replacing the caller endpoint: the cryptographic handshake failed: error 48: invalid peer certificate: UnknownIssuer
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    first_new_hint_succeeds_when_another_identity_occupies_the_old_address
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.21s
+
+error: test failed, to rerun pass `-p khor-host --test peer`

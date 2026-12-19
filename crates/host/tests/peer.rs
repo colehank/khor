@@ -25,7 +25,10 @@ struct Server {
 }
 impl Server {
     async fn start(host: &PeerHost) -> Self {
-        let endpoint = Arc::new(host.bind(local()).await.unwrap());
+        Self::start_at(host, local()).await
+    }
+    async fn start_at(host: &PeerHost, bind: SocketAddr) -> Self {
+        let endpoint = Arc::new(host.bind(bind).await.unwrap());
         let (stop, receive) = oneshot::channel();
         let serving = endpoint.clone();
         let host = host.clone();
@@ -295,4 +298,41 @@ async fn damaged_pairing_record_fails_closed_on_existing_connection() {
     assert!(bob.set_pair(alice.id(), true).is_err());
     endpoint.close().await;
     server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_new_hint_succeeds_when_another_identity_occupies_the_old_address() {
+    let (_a, alice) = fixture();
+    let (_b, bob) = fixture();
+    let (_c, charlie) = fixture();
+    pair(&alice, &bob);
+    let original = Server::start(&bob).await;
+    let old_address = original.address();
+    let endpoint = alice.bind(local()).await.unwrap();
+    let caller_address = endpoint.addresses();
+    let client = alice
+        .connect(&endpoint, bob.id(), old_address)
+        .await
+        .unwrap();
+    client.status().await.unwrap();
+    client.close();
+    original.shutdown().await;
+    // C now really holds X while the expected device B moves to Y.
+    let occupant = Server::start_at(&charlie, old_address).await;
+    assert!(
+        alice
+            .connect(&endpoint, bob.id(), old_address)
+            .await
+            .is_err()
+    );
+    let moved = Server::start(&bob).await;
+    assert_ne!(moved.address(), old_address);
+    let client = alice.connect(&endpoint, bob.id(), moved.address()).await
+        .expect("the FIRST new hint must connect to B without retrying or replacing the caller endpoint");
+    let reply = client.status().await.unwrap();
+    assert_eq!(reply.node, bob.id().to_string());
+    assert_eq!(endpoint.addresses(), caller_address);
+    endpoint.close().await;
+    occupant.shutdown().await;
+    moved.shutdown().await;
 }

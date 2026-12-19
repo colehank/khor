@@ -1,0 +1,15 @@
+{
+  "baseline_product_commit": "7263a911ebf9122b2bccf92d55c96258f4c79bfd",
+  "test_overlay": "crates/host/tests/peer.rs",
+  "test_sha256": "40cff004298c281b5b585541393cbef81a8560667c350f8fa9573c5eb02717d8",
+  "test_name": "first_new_hint_succeeds_when_another_identity_occupies_the_old_address",
+  "red": {
+    "log": "hint-takeover-red.txt",
+    "sha256": "96e1c85be9d84aeadd27177767eb43a29f02c56a1165363c8725ffdfbca7103f",
+    "executed": 1,
+    "failed": 1,
+    "exit": 101,
+    "observed": "first new hint to expected B fails UnknownIssuer after C occupies old X; caller endpoint unchanged"
+  },
+  "excluded_attempt": "v1 used an abbreviated exact filter and executed zero tests; no acceptance credit"
+}
