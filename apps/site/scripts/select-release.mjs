@@ -72,7 +72,7 @@ async function verifyRelease(item, releases) {
     if (platform.endsWith(' CLI')) requireAsset(file + '.sha256');
     files.push(file);
   }
-  const android = await androidDownload(item, releases, manifest.identity, readAsset);
+  const android = await androidDownload(item, releases, {...manifest.identity, candidate_tag: manifest.built_from}, readAsset);
   const sources = {};
   if (android) {
     files.push(android.file);
