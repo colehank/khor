@@ -28,6 +28,7 @@ cargo deny --locked --workspace --all-features check
 
 ## 从这里开始
 
+- [Khor 愿景](docs/VISION.md) 从一项跨设备任务出发，说明产品目标、架构原则和分阶段验收标准。
 - [五个领域与 Host](docs/architecture/workspace.md) 说明代码目录、执行路径、依赖约束和扩展方式。
 - [架构总图与会话模型](docs/architecture/rebuild.md) 说明任务在哪里执行、谁能操作，以及断线后怎样接回原会话。
 - [选型记录](docs/decisions/README.md) 区分已确定方向和待验证方案。
