@@ -11,14 +11,17 @@ from release_candidate import CURRENT_PLATFORMS, SCHEMA2_PLATFORMS, platforms
 
 class AndroidReleaseTests(unittest.TestCase):
     def test_sdk37_real_tool_output(self):
-        report = (Path(__file__).parent / "fixtures/apksigner-sdk37.txt").read_text()
-        self.assertEqual(verify_signer(report, CERTIFICATE_SHA256), {CERTIFICATE_SHA256})
+        for name in ("apksigner-sdk37.txt", "apksigner-sdk37-v2.txt"):
+            report = (Path(__file__).parent / "fixtures" / name).read_text()
+            with self.subTest(name=name):
+                self.assertEqual(verify_signer(report, CERTIFICATE_SHA256), {CERTIFICATE_SHA256})
 
     def test_actual_apksigner_numbered_and_sdk_range_output(self):
         digest = CERTIFICATE_SHA256
         for report in [f"Signer #1 certificate SHA-256 digest: {digest}\n",
                        f"Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: {digest}\n"
                        f"Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: {digest}\n",
+                       f"V2 Signer: certificate SHA-256 digest: {digest}\n",
                        f"Signer #1 certificate SHA-256 digest: {digest.upper()}\n"]:
             self.assertEqual(verify_signer(report, digest), {digest})
 

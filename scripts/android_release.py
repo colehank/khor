@@ -52,7 +52,7 @@ def command(*args):
 def verify_signer(report, expected):
     # Detailed apksigner output labels signers by scheme or Android SDK
     # range. Every application signer must match, including older ranges.
-    pattern = (r"(?:Signer (?:#\d+|\(minSdkVersion=\d+, maxSdkVersion=\d+\))|V[1-4]\.\d+ Signer:) "
+    pattern = (r"(?:Signer (?:#\d+|\(minSdkVersion=\d+, maxSdkVersion=\d+\))|V[1-4](?:\.\d+)? Signer:) "
                r"certificate SHA-256 digest: ([0-9a-fA-F]{64})")
     observed = set()
     for line in report.splitlines():
