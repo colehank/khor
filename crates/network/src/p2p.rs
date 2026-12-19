@@ -23,6 +23,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -113,6 +114,13 @@ impl DirectEndpoint {
             isolated: Default::default(),
         })
     }
+    pub async fn bind_terminal(identity: &Identity, bind: SocketAddr) -> Result<Self> {
+        let endpoint = Self::bind(identity, bind).await?;
+        endpoint
+            .endpoint
+            .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
+        Ok(endpoint)
+    }
     pub fn id(&self) -> DeviceId {
         self.endpoint.id()
     }
@@ -130,6 +138,21 @@ impl DirectEndpoint {
         Ok(tokio::time::timeout(WITHIN, async { incoming.await }).await??)
     }
     pub async fn connect(&self, peer: DeviceId, address: SocketAddr) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, ALPN).await
+    }
+    pub async fn connect_terminal(
+        &self,
+        peer: DeviceId,
+        address: SocketAddr,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, TERMINAL_ALPN).await
+    }
+    async fn connect_for(
+        &self,
+        peer: DeviceId,
+        address: SocketAddr,
+        alpn: &'static [u8],
+    ) -> Result<OpenedConnection> {
         if address.port() == 0 || !unicast(address) {
             return error("invalid peer IP hint");
         }
@@ -162,8 +185,8 @@ impl DirectEndpoint {
             self.hints.set_endpoint_info(hint.clone());
             let owner = generation.isolated.clone();
             let connection = match &owner {
-                Some(owner) => owner.endpoint.connect(hint.clone(), ALPN).await,
-                None => self.endpoint.connect(hint.clone(), ALPN).await,
+                Some(owner) => owner.endpoint.connect(hint.clone(), alpn).await,
+                None => self.endpoint.connect(hint.clone(), alpn).await,
             };
             let (connection, owner) = match connection {
                 Ok(connection) => (connection, owner),
@@ -171,7 +194,7 @@ impl DirectEndpoint {
                     // Public iroh 1.7 cannot clear the stale initial route per dial.
                     // One clean outbound carrier, before any authenticated connection
                     // or application request, avoids racing a different identity at X.
-                    let (connection, owner) = self.isolate(hint).await?;
+                    let (connection, owner) = self.isolate_for(hint, alpn).await?;
                     generation.isolated = Some(owner.clone());
                     (connection, Some(owner))
                 }
@@ -198,7 +221,15 @@ impl DirectEndpoint {
         })
         .await?
     }
+    #[cfg(test)]
     async fn isolate(&self, hint: EndpointAddr) -> Result<(Connection, Arc<Outbound>)> {
+        self.isolate_for(hint, ALPN).await
+    }
+    async fn isolate_for(
+        &self,
+        hint: EndpointAddr,
+        alpn: &'static [u8],
+    ) -> Result<(Connection, Arc<Outbound>)> {
         let permit = match self.isolation_slots.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
@@ -234,7 +265,7 @@ impl DirectEndpoint {
             }
             tracked.push(Arc::downgrade(&owner));
         }
-        let connection = owner.endpoint.connect(hint, ALPN).await?;
+        let connection = owner.endpoint.connect(hint, alpn).await?;
         Ok((connection, owner))
     }
 

@@ -59,6 +59,22 @@ impl PairedDevices {
     }
 }
 
+/// Exact terminal scope. Device admission alone grants none of these operations.
+pub struct SessionAccess<'a> {
+    pub subject: &'a str,
+    pub session: &'a str,
+    pub generation: &'a str,
+    pub writable: bool,
+}
+impl SessionAccess<'_> {
+    pub fn allows(&self, subject: &str, session: &str, generation: &str, write: bool) -> bool {
+        self.subject == subject
+            && self.session == session
+            && self.generation == generation
+            && (!write || self.writable)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

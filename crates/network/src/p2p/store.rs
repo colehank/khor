@@ -128,6 +128,28 @@ impl PrivateStore {
         Ok(file)
     }
 
+    /// A fixed session-lock namespace, never an arbitrary record filename.
+    pub fn session_lock(&self, session: &str) -> Result<File> {
+        if session.is_empty()
+            || session.len() > 128
+            || !session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return error("invalid session ID");
+        }
+        let file = Self::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.path(&format!("terminal-{session}.lock"))?)?;
+        Self::checked(&file)?;
+        file.try_lock()?;
+        Ok(file)
+    }
+
     fn read_bytes(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         Self::open(&self.root)?;
         let mut file = match Self::options().read(true).open(self.path(name)?) {

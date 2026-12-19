@@ -454,3 +454,58 @@ async fn a_silent_dial_does_not_block_another_device_and_close_stops_new_dials()
     let _ = pending.await;
     healthy.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_final_wire_reply_arrives_before_bounded_connection_close() {
+    use khor_host::peer::terminal::Scope;
+    use khor_protocol as local;
+    let (_a, alice) = fixture();
+    let (directory, bob) = fixture();
+    pair(&alice, &bob);
+    let runtime = directory.path().join("runtime");
+    let session = runtime.join("sessions/session");
+    local::private_dir(&runtime).unwrap();
+    local::private_dir(&runtime.join("sessions")).unwrap();
+    local::private_dir(&session).unwrap();
+    // Only Attach metadata is exercised here; actual PTY/Node I/O is covered by
+    // tests/terminal/verify.py. This fixture has no listening local endpoint.
+    local::save(
+        &session.join("session.json"),
+        &local::Session {
+            id: "session".into(),
+            generation: "generation".into(),
+            host_pid: 1,
+            shell_pid: 2,
+            endpoint: local::Endpoint {
+                version: 1,
+                port: 0,
+                cookie: "unused-test-fixture".into(),
+                generation: "generation".into(),
+                pid: 1,
+            },
+        },
+    )
+    .unwrap();
+    bob.grant_terminal(&runtime, alice.id(), "session", false)
+        .unwrap();
+    let bob = bob.with_terminal(&runtime).unwrap();
+    let server = Server::start(&bob).await;
+    let endpoint = alice.bind(local()).await.unwrap();
+    let mut client = alice
+        .terminal_connect(&endpoint, bob.id(), server.address())
+        .await
+        .unwrap();
+    let scope = Scope {
+        session: "session".into(),
+        generation: "generation".into(),
+        attachment: "reader".into(),
+    };
+    for sequence in 0..256 {
+        let reply = client.attach(scope.clone(), false, false).await.unwrap();
+        assert!(reply.ok, "missing reply {sequence}");
+        assert_eq!(reply.value["session"]["shell_pid"], 2);
+    }
+    assert!(client.attach(scope, false, false).await.is_err());
+    endpoint.close().await;
+    server.shutdown().await;
+}

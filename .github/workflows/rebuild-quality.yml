@@ -41,6 +41,10 @@ jobs:
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/runtime/fsync_gate.c -ldl -o "$RUNNER_TEMP/runtime-lab/fsync-gate.so"
           python3 tests/runtime/receipt_publication.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/fsync-gate.so" "$RUNNER_TEMP/runtime-lab/receipts"
           python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
+      - name: Test remote terminal over authenticated QUIC
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
+          python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
