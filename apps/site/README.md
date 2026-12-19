@@ -19,6 +19,10 @@ frontend artifact 的 gen（Release run 42824017790，产品 GUI 源码与当前
 改官网文案、动效和 CSS 后由 Astro 自动刷新；仅修改演示数据或 App 组件时重跑
 `demo:build`。`demo:check` 检查演示与生产前端类型；`npm run build` 先打包演示再输出静态站。
 
+静态构建后运行 `node scripts/check-platform-downloads.mjs`，将首页实际渲染的
+Android 平台按钮与 `dist/download.json` 对照：有 APK 时必须是可点击的下载链接，
+没有产物时才显示未推出。`npm run build` 的 postbuild 和官网 CI 都执行此检查。
+
 - 导航的 Khor 标记使用 `BrandIcon variant="navigation"`：复用 `mandala-glyph.svg` 已通过的小尺寸几何，保留外圆、菱形、内环与五颗节点。结构使用导航当前文字色，内环与节点使用 `lq2` 和当前文字色混合出的品牌绿；透明底、无滤镜、无渐变，保持 32px。默认 glass 变体仍是完整玻璃图稿，用于文档品牌和下载收尾。
 - `BrandIcon.astro` 默认 glass 变体直接使用完整 App SVG 的实体图标层，保留玻璃、菱形、节点、阴影与渐变定义，只去掉黑色底板和环境背景，透明区域是真 alpha；导航使用前述 navigation 变体。页脚为 Presented by NeuroAI Innovation Team / KapeStack，团队名链接已确认的 GitHub org `https://github.com/AI-innovation-team`，KapeStack 链接公司主页。
 - `SiteNav.astro` 右侧依次为 Docs、Download、GitHub、明暗、语言图标，点击区域均为 44px。功能图标使用 Apple SF Symbols，按实际图形边界校准视觉大小；GitHub 保留官方品牌图稿。明暗点击直接切换，语言使用网页原生 select，没有 Khor 弹窗。Download 始终指向安装选项页；主要平台推荐交给正文共用按钮。来源与许可保存在 `src/assets/navigation`。
