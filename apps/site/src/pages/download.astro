@@ -10,6 +10,7 @@ import L from '../components/Localized.astro';
 import {localizedAttrs} from '../i18n';
 const mac=release.downloads.filter(item=>item.platform==='macOS App');
 const windows=release.downloads.filter(item=>item.platform==='Windows App');
+const android=release.downloads.filter(item=>item.platform==='Android App');
 const cli=release.downloads.filter(item=>item.platform.endsWith(' CLI'));
 ---
 <Base title="Download Khor" titleZh="下载 Khor" description="Download the Khor desktop app or command-line client" descriptionZh="下载 Khor 桌面应用或命令行客户端。">
@@ -32,6 +33,14 @@ const cli=release.downloads.filter(item=>item.platform.endsWith(' CLI'));
         <div class="downloads-table">{windows.map(item=><a href={item.url} data-download-platform="windows" data-download-file={item.file}><span>x64<small data-recommend-label hidden><L en="Recommended" zh="推荐"/></small></span><span><L en="MSI installer" zh="MSI 安装包"/></span><span {...localizedAttrs({'aria-label':['Download','下载']})}>↓</span></a>)}</div>
       </section>
     )}
+    {android.length > 0 && (
+      <section class="downloads-group downloads-android" aria-labelledby="download-android-title">
+        <h2 id="download-android-title"><L en="Android App" zh="Android 应用"/></h2>
+        <p><L en="Download the APK and install it on your Android phone." zh="下载 APK 并在 Android 手机上安装。"/></p>
+        <div class="downloads-table">{android.map(item=><a href={item.url} data-download-platform="android" data-download-file={item.file}><span>{item.arch}</span><span><L en="APK installer" zh="APK 安装包"/></span><span {...localizedAttrs({'aria-label':['Download','下载']})}>↓</span></a>)}</div>
+        <p class="download-note"><L en="Requires Android 7.0 or later on an ARM64 device. Preview release." zh="适用于 Android 7.0 及以上的 ARM64 设备，当前为预览版。"/></p>
+      </section>
+    )}
     <section class="downloads-group downloads-cli" aria-labelledby="download-cli-title">
       <h2 id="download-cli-title"><L en="Command line" zh="命令行"/></h2>
       <p><L en="Connect devices and manage sessions from your terminal, including on headless machines." zh="在终端连接设备、管理会话，也适用于无桌面的主机。"/></p>
@@ -40,7 +49,7 @@ const cli=release.downloads.filter(item=>item.platform.endsWith(' CLI'));
       <p class="download-note"><a {...localizedAttrs({href:[sitePath('/docs/install/#cli'),sitePath('/docs/install/#cli-zh')]})}><L en="CLI installation and updates" zh="命令行安装与更新"/></a></p>
     </section>
     </div>
-    <p class="download-note availability-note"><L en="iOS and Android apps are coming soon." zh="iOS 和 Android 应用即将推出。"/></p>
+    <p class="download-note availability-note"><L en="The iOS app is available through TestFlight." zh="iOS 应用通过 TestFlight 提供测试。"/></p>
     <a class="release-notes" href={release.url}>{release.version} · {release.channel==='preview'?<L en="Preview" zh="预览版"/>:<L en="Stable" zh="正式版"/>} · <L en="Release notes" zh="版本说明"/> ↗</a>
     {preview && <a class="release-notes" href={preview.url}><L en="Latest preview" zh="最新预览版"/> · {preview.version} ↗</a>}
   </main>

@@ -1,3 +1,4 @@
+import {androidDownload, androidFile} from './android-download.mjs';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 
@@ -40,7 +41,7 @@ async function readAsset(asset) {
   return bytes;
 }
 
-async function verifyRelease(item) {
+async function verifyRelease(item, releases) {
   if (!item.immutable) throw new Error(item.tag_name + ' is missing GitHub release immutability');
   const base = repository + '/releases/download/' + item.tag_name + '/';
   const assets = new Map(item.assets.map(asset => [asset.name, asset]));
@@ -61,6 +62,7 @@ async function verifyRelease(item) {
   const products = new Map(manifest.artifacts.map(product => [product.file, product]));
   const files = [];
   for (const {file, platform} of catalog) {
+    if (file === androidFile) continue;
     if (file === windowsMsi && !assets.has(file) && !products.has(file)) continue;
     const asset = requireAsset(file);
     const product = products.get(file);
@@ -70,15 +72,22 @@ async function verifyRelease(item) {
     if (platform.endsWith(' CLI')) requireAsset(file + '.sha256');
     files.push(file);
   }
-  return {version: item.tag_name, channel: item.prerelease ? 'preview' : 'stable', files, installer: requireAsset(installerName)};
+  const android = await androidDownload(item, releases, manifest.identity, readAsset);
+  const sources = {};
+  if (android) {
+    files.push(android.file);
+    sources[android.file] = android.tag;
+  }
+  return {sources, version: item.tag_name, channel: item.prerelease ? 'preview' : 'stable', files, installer: requireAsset(installerName)};
 }
 
 const [releaseListPath, installerPath] = process.argv.slice(2);
 if (!releaseListPath || !installerPath) throw new Error('Usage: node select-release.mjs <GitHub release API pages> <installer output>');
 const pages = JSON.parse(await readFile(releaseListPath, 'utf8'));
-const {primary, preview} = selectReleases(pages.flat());
-const {version, channel, files, installer} = await verifyRelease(primary);
-const previewVersion = preview ? (await verifyRelease(preview)).version : null;
+const releases = pages.flat();
+const {primary, preview} = selectReleases(releases);
+const {version, channel, files, installer, sources} = await verifyRelease(primary, releases);
+const previewVersion = preview ? (await verifyRelease(preview, releases)).version : null;
 await writeFile(installerPath, await readAsset(installer));
-await writeFile(new URL('../src/releases.json', import.meta.url), JSON.stringify({version, channel, files, previewVersion}, null, 2) + '\n');
+await writeFile(new URL('../src/releases.json', import.meta.url), JSON.stringify({version, channel, files, previewVersion, sources}, null, 2) + '\n');
 console.log('Selected ' + version + ' (' + channel + '), with ' + files.length + ' verified download links');

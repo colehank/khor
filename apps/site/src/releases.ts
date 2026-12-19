@@ -4,11 +4,12 @@ import selection from './releases.json';
 const repository = 'https://github.com/colehank/khor';
 const releaseUrl = (version: string) => repository + '/releases/tag/' + version;
 const {version, channel, files} = selection;
+const sources = (selection as {sources?: Record<string, string>}).sources ?? {};
 
 export const release = {
   version, channel, url: releaseUrl(version),
   downloads: assets.filter(({file}) => files.includes(file)).map(item => ({
-    ...item, url: repository + '/releases/download/' + version + '/' + item.file,
+    ...item, url: repository + '/releases/download/' + (sources[item.file] ?? version) + '/' + item.file,
   })),
 };
 
