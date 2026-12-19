@@ -80,6 +80,16 @@ class QualityGateTests(unittest.TestCase):
                     self.assertNotIn('continue-on-error:', retry)
                     self.assertEqual(first.split('with:\n', 1)[1].strip(), retry.split('with:\n', 1)[1].strip())
 
+    def test_keyboard_downloads_the_runtime_bundle_and_review_evidence_is_retained(self):
+        lab = self.workflow.split('  developer-lab:\n', 1)[1].split('\n  scripts:', 1)[0]
+        self.assertIn('name: developer-lab-runtime\n          path: ${{ runner.temp }}/developer-lab\n          if-no-files-found: error', lab)
+        self.assertIn('name: developer-lab-review', lab)
+        self.assertIn('${{ runner.temp }}/lab-report', lab)
+        keyboard = self.workflow.split('  ios-terminal-keyboard:\n', 1)[1].split('\n  agent:', 1)[0]
+        self.assertIn('name: developer-lab-runtime\n          path: ${{ runner.temp }}/terminal-keyboard-lab/developer-lab', keyboard)
+        self.assertIn('"$RUNNER_TEMP/terminal-keyboard-lab/developer-lab"', keyboard)
+        self.assertNotIn('name: developer-lab-review', keyboard)
+
 
 if __name__ == '__main__':
     unittest.main()

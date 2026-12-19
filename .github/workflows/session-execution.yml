@@ -61,6 +61,7 @@ jobs:
       - uses: ./.github/actions/restore-frontend
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
+        if: ${{ runner.environment != 'self-hosted' }}
         with:
           key: session-execution
           cache-targets: false
