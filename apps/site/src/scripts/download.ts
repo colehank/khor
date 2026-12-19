@@ -2,7 +2,7 @@ import {release} from '../releases';
 import {sitePath} from '../paths';
 import {translate} from '../i18n';
 
-type Platform='macos'|'linux'|'windows'|'mobile'|'unknown';
+type Platform='macos'|'linux'|'windows'|'android'|'mobile'|'unknown';
 export type DownloadDevice={platform:Platform;arch?:'arm64'|'x86_64';mobileSystem?:'ios'|'android'};
 type BrowserNavigator=Navigator&{userAgentData?:{platform:string;getHighEntropyValues?:(hints:string[])=>Promise<{architecture?:string;bitness?:string;platform?:string}>}};
 
@@ -10,6 +10,7 @@ const downloadPlatforms={
   macos:{name:'macOS App',label:['Download for macOS','下载 macOS 版'],arm64:'Apple silicon'},
   linux:{name:'Linux CLI',label:['Download the Linux CLI','下载 Linux 命令行'],arm64:'ARM64'},
   windows:{name:'Windows App',label:['Download for Windows','下载 Windows 版'],arm64:'ARM64'},
+  android:{name:'Android App',label:['Download for Android','下载 Android 版'],arm64:'ARM64'},
 } as const;
 
 export function recommendDownload(device:DownloadDevice) {
@@ -26,7 +27,7 @@ export function recommendDownload(device:DownloadDevice) {
 export async function detectDownloadDevice(nav:BrowserNavigator):Promise<DownloadDevice> {
   const ua=nav.userAgent;
   const os=nav.userAgentData?.platform??nav.platform;
-  if(/Android/i.test(ua))return {platform:'mobile',mobileSystem:'android'};
+  if(/Android/i.test(ua))return {platform:'android',mobileSystem:'android',arch:/aarch64|arm64/i.test(ua)?'arm64':undefined};
   if(/iPhone|iPad|iPod/i.test(ua)||(/Mac/i.test(os)&&nav.maxTouchPoints>1))return {platform:'mobile',mobileSystem:'ios'};
   const platform:Platform=/Mac/i.test(os)?'macos':/Win/i.test(os)?'windows':/Linux/i.test(os)?'linux':'unknown';
   let arch:DownloadDevice['arch'];
@@ -46,7 +47,7 @@ export async function detectDownloadDevice(nav:BrowserNavigator):Promise<Downloa
 export async function mountDeviceDownloads() {
   const device=await detectDownloadDevice(navigator);
   const requested=new URLSearchParams(location.search).get('platform');
-  const selected=requested==='macos'||requested==='linux'||requested==='windows'?requested:device.platform;
+  const selected=requested==='macos'||requested==='linux'||requested==='windows'||requested==='android'?requested:device.platform;
   const render=()=>{
     const target=selected===device.platform?device:{platform:selected};
     const choice=recommendDownload(target);

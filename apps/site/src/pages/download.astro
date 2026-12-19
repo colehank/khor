@@ -37,7 +37,7 @@ const cli=release.downloads.filter(item=>item.platform.endsWith(' CLI'));
       <section class="downloads-group downloads-android" aria-labelledby="download-android-title">
         <h2 id="download-android-title"><L en="Android App" zh="Android 应用"/></h2>
         <p><L en="Download the APK and install it on your Android phone." zh="下载 APK 并在 Android 手机上安装。"/></p>
-        <div class="downloads-table">{android.map(item=><a href={item.url} data-download-platform="android" data-download-file={item.file}><span>{item.arch}</span><span><L en="APK installer" zh="APK 安装包"/></span><span {...localizedAttrs({'aria-label':['Download','下载']})}>↓</span></a>)}</div>
+        <div class="downloads-table">{android.map(item=><a href={item.url} data-download-platform="android" data-download-file={item.file}><span>{item.arch}<small data-recommend-label hidden><L en="Recommended" zh="推荐"/></small></span><span><L en="APK installer" zh="APK 安装包"/></span><span {...localizedAttrs({'aria-label':['Download','下载']})}>↓</span></a>)}</div>
         <p class="download-note"><L en="Requires Android 7.0 or later on an ARM64 device. Preview release." zh="适用于 Android 7.0 及以上的 ARM64 设备，当前为预览版。"/></p>
       </section>
     )}
@@ -67,6 +67,7 @@ h1 {font-size:var(--story-heading);font-weight:600;line-height:1.15}
 .downloads-options { display:flex; flex-direction:column; }
 .downloads-options[data-preferred="cli"] .downloads-cli { order:-1; }
 .downloads-options[data-preferred="windows"] .downloads-windows { order:-1; }
+.downloads-options[data-preferred="android"] .downloads-android { order:-1; }
 h2 { font-size:var(--text-title-lg); line-height:1.2; }
 .downloads-group > p:first-of-type { margin-top:var(--gap-in); font-size:var(--text-read); color:var(--secondary); }
 .downloads-table{margin:var(--gap-base) 0}
