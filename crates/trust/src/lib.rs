@@ -40,6 +40,25 @@ impl Grants {
     }
 }
 
+/// Explicit device admission. The caller must obtain the device principal from
+/// authenticated transport, never from a user name or an application frame.
+#[derive(Default)]
+pub struct PairedDevices(std::collections::BTreeSet<String>);
+impl PairedDevices {
+    pub fn from_ids(ids: std::collections::BTreeSet<String>) -> Self {
+        Self(ids)
+    }
+    pub fn pair(&mut self, verified_id: String) {
+        self.0.insert(verified_id);
+    }
+    pub fn revoke(&mut self, verified_id: &str) {
+        self.0.remove(verified_id);
+    }
+    pub fn allows(&self, verified_id: &str) -> bool {
+        self.0.contains(verified_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

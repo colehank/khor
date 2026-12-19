@@ -1,0 +1,43 @@
+{
+  "passed": true,
+  "events": [
+    {
+      "name": "stable_identity_across_cli_restart",
+      "passed": true
+    },
+    {
+      "name": "unpaired_device_has_no_status",
+      "passed": true
+    },
+    {
+      "name": "wrong_expected_identity_fails_tls",
+      "passed": true
+    },
+    {
+      "name": "authenticated_principal_is_transport_identity",
+      "passed": true
+    },
+    {
+      "name": "revocation_denies_old_connection_and_new_connection",
+      "passed": true
+    },
+    {
+      "name": "outbound_target_also_requires_pairing",
+      "passed": true
+    },
+    {
+      "name": "same_endpoint_first_new_hint_succeeds_after_wrong_identity_takes_old_address",
+      "passed": true
+    },
+    {
+      "name": "failed_old_hint_can_be_followed_by_new_hint_with_failure_exit_retained",
+      "passed": true
+    },
+    {
+      "name": "fifo_and_missing_private_key_fail_closed_without_rotation",
+      "passed": true
+    }
+  ],
+  "elapsed_seconds": 14.356,
+  "scope": "fresh isolated loopback processes; not two physical devices or WAN"
+}

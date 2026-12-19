@@ -1,0 +1,113 @@
+{
+  "date": "2026-12-20",
+  "product_commit": "100f34dc73fda9304e4247d5bad471d4aaea1db6",
+  "corrected_test_commit": "7f0fe70dea50584367d58dfd693937c361ee02b7",
+  "source_match": {
+    "tracked_files": 89,
+    "manifest_sha256": "722740aff72fad3bd4371140491dc66b701cc31ec11bf4417c9641882610accc",
+    "all_match": true
+  },
+  "artifact": {
+    "profile": "dev; strip-debug only",
+    "sha256": "b821e4518c39509b4c265b8f83986b6b9978c82e1c656c2ae7fa73ef8906ba09",
+    "bytes": 44527656
+  },
+  "checks": {
+    "final-observer-v2.log": {
+      "passed": true,
+      "sha256": "9d50dc8dd2c4823def1b1c869571bf3fe46c1f1fb30f08690e1928d08a435ab9"
+    },
+    "final-network-v2.log": {
+      "passed": true,
+      "sha256": "b3766eaf60d30d4648d16bfced989e1e84498f409334ea22ec1daf3dfa2f2a8d",
+      "passed_tests": 12,
+      "saved_artifact": "final-network.txt",
+      "saved_sha256": "d18b2ace2f6babd3c73b8db14e1ace303e93b82e313b5d653582fa737c1f2c31"
+    },
+    "final-workspace-v2.log": {
+      "passed": true,
+      "sha256": "e079140af5bddb88dea68c8b77e42eb1676ff69a03d483ab8009282e9c895048",
+      "passed_tests": 11
+    },
+    "final-clippy-v2.log": {
+      "passed": true,
+      "sha256": "0ede01936ded14670911a37fbdbd5787a8a3936bf1797af1d7a6e8d78f739279"
+    },
+    "final-policy-v2.log": {
+      "passed": true,
+      "sha256": "d181b1f503b0c8664fb7f190249bf3a0e7dbb4c0013c235105ac5de4879f42f2",
+      "saved_artifact": "final-policy.txt",
+      "saved_sha256": "d181b1f503b0c8664fb7f190249bf3a0e7dbb4c0013c235105ac5de4879f42f2"
+    },
+    "final-budget-v2.log": {
+      "passed": true,
+      "sha256": "2f2c965f62d74755aae013edd613e632a368a193975398fb4b4af7747f6ccaaa",
+      "saved_artifact": "final-budget.txt",
+      "saved_sha256": "2f2c965f62d74755aae013edd613e632a368a193975398fb4b4af7747f6ccaaa"
+    },
+    "cli-verify-isolation.log": {
+      "passed": true,
+      "sha256": "9993125628a2bdb0c79aab9bbc6c40c091d4a42aa176d61da53ef93b535f1ee2"
+    }
+  },
+  "takeover_repeat": {
+    "attempted": 20,
+    "passed": 20,
+    "failed": 0,
+    "test_function_unchanged": true,
+    "records": "hint-takeover-repeated.json"
+  },
+  "independent_physical_acceptance": {
+    "machines": 2,
+    "platform": "Linux x86_64",
+    "network": "same-subnet IPv6",
+    "reviewer": "coordinator",
+    "swapped_ipv6_takeover_samples_ms": [
+      158,
+      168
+    ],
+    "samples_include": "new hint to business reply, including control path; excludes prior old-hint failure wait",
+    "isolated": true,
+    "same_local_ip": true,
+    "new_local_udp_port": true,
+    "next_four_connections_reuse_generation": true,
+    "offline_old_address_move_sample_ms": 91,
+    "authenticated_both_directions": true,
+    "unpaired_and_wrong_identity_denied": true,
+    "same_connection_and_new_connection_revocation": true,
+    "grant_after_revocation_recovers": true,
+    "same_connection_128_status": true,
+    "private_storage_negatives": true,
+    "occupied_server_new_port": "OS-assigned; only the offline-unoccupied case retained the original server port"
+  },
+  "known_failed_attempts": {
+    "initial_network_filesystem": "manifest incompletely transferred, then NFS waiting; no runtime acceptance",
+    "empty_test_filter": "zero tests, excluded from results",
+    "lookup_and_explicit_hint_only": "regression failed; not adopted",
+    "immediate_handshake_retry": "failed repeated round 3; not adopted",
+    "50ms_handshake_delay": "failed repeated round 2; not adopted",
+    "capacity_fixture": "public path did not necessarily need isolation; replaced by controlled real TLS carrier-helper test",
+    "observer_assumption": "initial primary may succeed before later isolated generation; failed port comparison preserved; corrected to check primary until isolation and never revert after isolation"
+  },
+  "advisory_policy_ci": {
+    "run": 50511842809,
+    "source": "9feeb1398",
+    "passed": true,
+    "local_database_fetch": "failed GitHub transport; no local acceptance credit; real CI authoritative"
+  },
+  "excluded_scope": [
+    "public infrastructure",
+    "cross-NAT/WAN",
+    "remote terminal",
+    "temporary sharing",
+    "borrowed network",
+    "energy"
+  ],
+  "runtime_cleanup": {
+    "authorized_after_independent_acceptance": true,
+    "active_owned_directory_processes": 0,
+    "tmpfs_removed": true,
+    "home_directory_removed": true,
+    "other_tasks_and_shared_caches_touched": false
+  }
+}
