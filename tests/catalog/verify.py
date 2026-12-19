@@ -81,6 +81,13 @@ try:
     address=receive(service)['addresses'][0]
     def catalog(data):
         return run(peer,'catalog',data,'127.0.0.1:0',bid,address)[0]['reply']['entries']
+    # Legacy pairing records remain readable without discovery writes.
+    pairing=json.loads((b/'peers.json').read_text())
+    pairing.pop('admissions',None);pairing['version']=1
+    (b/'peers.json').write_text(json.dumps(pairing))
+    run(peer,'grant-terminal',b,runtime,aid,session['id'],'read')
+    legacy=json.loads((b/'peers.json').read_text())
+    assert legacy['version']==1 and 'admissions' not in legacy
     entries=catalog(a)
     assert len(entries)==1 and entries[0]['resource']==session['id']
     assert entries[0]['kind']=='session' and entries[0]['capability']=='view'
@@ -104,6 +111,9 @@ try:
     passed.append('unrelated_policy_updates_preserve_reader')
     run(peer,'grant-terminal',b,runtime,aid,session['id'],'write')
     assert {entry['capability'] for entry in catalog(a)}=={'view','input'}
+    assert 'admissions' not in json.loads((b/'peers.json').read_text())
+    input_entry=next(entry for entry in catalog(a) if entry['capability']=='input')
+    assert input_entry.get('writer_attached') is False
     run(peer,'revoke-terminal',b,aid,session['id'])
     assert catalog(a)==[]
     run(peer,'grant-terminal',b,runtime,cid,session['id'],'read')

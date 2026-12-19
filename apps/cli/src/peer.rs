@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
         None
     };
     let mut diagnostic = NetworkDiagnostic::new(process_started, network.as_ref());
-    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
+    let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-resource DATA file|agent|quota ID SOURCE; grant-resource DATA KIND ID SUBJECT TTL_MS (0 revokes); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
     }
@@ -38,7 +38,16 @@ async fn main() -> Result<()> {
     } else {
         PeerHost::open(data)?
     }
-    .with_network(network.unwrap_or_default());
+    .with_network(network.unwrap_or_default())
+    .with_catalog(data)?;
+    let _catalog_owner = if matches!(
+        args[0].as_str(),
+        "serve" | "serve-terminal" | "serve-sharing"
+    ) {
+        host.prepare_catalog_service()?
+    } else {
+        None
+    };
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
         "pair" | "revoke" if args.len() == 3 => {
@@ -59,6 +68,18 @@ async fn main() -> Result<()> {
                 let _ = tokio::signal::ctrl_c().await;
             })
             .await
+        }
+        "rollback-pairing" if args.len() == 2 => {
+            host.rollback_pairing_record()?;
+            print_json(json!({"pairing_version":1}))
+        }
+        "publish-resource" if args.len() == 5 => {
+            host.publish_resource(&args[2], &args[3], Path::new(&args[4]))?;
+            print_json(json!({"published":true}))
+        }
+        "grant-resource" if args.len() == 6 => {
+            host.grant_resource(&args[2], &args[3], args[4].parse()?, args[5].parse()?)?;
+            print_json(json!({"granted":true}))
         }
         "publish-inbox" if args.len() == 3 => print_json(host.publish_inbox(&args[2])?),
         "publish-exit" if args.len() == 4 => {

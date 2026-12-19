@@ -24,6 +24,8 @@ struct PairRecord {
     version: u32,
     node: String,
     peers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    admissions: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     terminals: Vec<terminal::Grant>,
 }
@@ -33,13 +35,16 @@ impl Default for PairRecord {
             version: VERSION,
             node: String::new(),
             peers: BTreeSet::new(),
+            admissions: Default::default(),
             terminals: Vec::new(),
         }
     }
 }
 impl PairRecord {
     fn validate(&self, node: DeviceId) -> Result<()> {
-        if self.version != VERSION || self.node != node.to_string() || self.peers.len() > MAX_PEERS
+        if !matches!(self.version, 1 | 2)
+            || self.node != node.to_string()
+            || self.peers.len() > MAX_PEERS
         {
             return error("invalid pairing record");
         }
@@ -48,6 +53,11 @@ impl PairRecord {
             if parsed.to_string() != *id || parsed == node {
                 return error("invalid paired identity");
             }
+        }
+        if self.admissions.iter().any(|(subject, generation)| {
+            !self.peers.contains(subject) || !khor_protocol::valid_id(generation)
+        }) {
+            return error("invalid admission generation");
         }
         if self.terminals.len() > 24 {
             return error("too many terminal grants");
@@ -69,6 +79,9 @@ pub struct PeerHost {
     network: NetworkConfig,
     io: Arc<Semaphore>,
     catalog_io: Arc<Semaphore>,
+    catalog_root: Option<std::path::PathBuf>,
+    catalog_clock: (std::time::SystemTime, std::time::Instant),
+    catalog_gateway: Arc<std::sync::Mutex<Option<String>>>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
 }
@@ -87,6 +100,9 @@ impl PeerHost {
             network: NetworkConfig::default(),
             io: Arc::new(Semaphore::new(4)),
             catalog_io: Arc::new(Semaphore::new(1)),
+            catalog_root: None,
+            catalog_gateway: Arc::new(std::sync::Mutex::new(None)),
+            catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,
         })
@@ -122,8 +138,14 @@ impl PeerHost {
                 record.node = self.id.to_string();
             }
             record.validate(self.id)?;
+            record.version = 2;
             if allow {
                 record.peers.insert(peer.to_string());
+                if !record.admissions.contains_key(&peer.to_string()) {
+                    record
+                        .admissions
+                        .insert(peer.to_string(), khor_protocol::token()?);
+                }
             } else {
                 if record
                     .terminals
@@ -134,6 +156,7 @@ impl PeerHost {
                 }
                 record.terminals.retain(|g| g.subject != peer.to_string());
                 record.peers.remove(&peer.to_string());
+                record.admissions.remove(&peer.to_string());
             }
             record.validate(self.id)
         })
@@ -225,6 +248,16 @@ impl PeerHost {
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("endpoint identity or network policy mismatch");
         }
+        let catalog_prepared = self
+            .catalog_gateway
+            .lock()
+            .map_err(|_| "catalog gateway poisoned")?
+            .is_some();
+        let _catalog_owner = if catalog_prepared {
+            None
+        } else {
+            self.prepare_catalog_service()?
+        };
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
         // Guest views cannot retain all established service slots.
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));

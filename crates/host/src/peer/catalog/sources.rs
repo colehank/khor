@@ -1,0 +1,510 @@
+//! Explicit local publication metadata; paths and policy stay on the provider.
+use super::*;
+use std::path::PathBuf;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Publication {
+    kind: String,
+    id: String,
+    generation: String,
+    source: PathBuf,
+    grants: Vec<Access>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Access {
+    subject: String,
+    admission: String,
+    gateway: String,
+    issued_ms: u64,
+    until_ms: u64,
+    id: String,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    node: String,
+    #[serde(default)]
+    gateway: String,
+    publications: Vec<Publication>,
+}
+fn now_ms() -> Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+fn capability(kind: &str) -> Result<&'static str> {
+    match kind {
+        "file" => Ok("read"),
+        "agent" => Ok("invoke"),
+        "quota" => Ok("inspect"),
+        _ => error("unsupported resource kind"),
+    }
+}
+fn load(path: &Path, node: DeviceId) -> Result<Record> {
+    PrivateStore::open(path)?;
+    let record: Record = match std::fs::symlink_metadata(path.join("catalog.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Record {
+                node: node.to_string(),
+                gateway: String::new(),
+                publications: Vec::new(),
+            });
+        }
+        Err(e) => return Err(e.into()),
+        Ok(metadata) if metadata.len() > 1024 * 1024 => {
+            return error("catalog publication budget exceeded");
+        }
+        Ok(_) => khor_protocol::load(&path.join("catalog.json"))?,
+    };
+    if (!record.gateway.is_empty() && !khor_protocol::valid_id(&record.gateway))
+        || record.node != node.to_string()
+        || record.publications.len() > 512
+    {
+        return error("invalid catalog publication record");
+    }
+    let mut seen = BTreeSet::new();
+    for publication in &record.publications {
+        capability(&publication.kind)?;
+        if !khor_protocol::valid_id(&publication.id)
+            || !khor_protocol::valid_id(&publication.generation)
+            || !publication.source.is_absolute()
+            || publication.grants.len() > 128
+            || !seen.insert((&publication.kind, &publication.id))
+        {
+            return error("invalid publication");
+        }
+        let mut subjects = BTreeSet::new();
+        for grant in &publication.grants {
+            let subject: DeviceId = grant.subject.parse()?;
+            if !subjects.insert(&grant.subject)
+                || grant.until_ms.saturating_sub(grant.issued_ms) > 86_400_000
+                || grant.gateway != record.gateway
+                || subject.to_string() != grant.subject
+                || !khor_protocol::valid_id(&grant.admission)
+                || !khor_protocol::valid_id(&grant.id)
+                || grant.issued_ms >= grant.until_ms
+            {
+                return error("invalid publication grant");
+            }
+        }
+    }
+    Ok(record)
+}
+fn edit(path: &Path, node: DeviceId, change: impl FnOnce(&mut Record) -> Result<()>) -> Result<()> {
+    let deadline = std::time::Instant::now() + REQUEST;
+    let _lock = loop {
+        match khor_protocol::lock(&path.join("catalog-admin.lock")) {
+            Ok(lock) => break lock,
+            Err(error)
+                if terminal::contended(error.as_ref()) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let mut record = load(path, node)?;
+    change(&mut record)?;
+    let encoded = serde_json::to_vec(&record)?;
+    if encoded.len() > 1024 * 1024 {
+        return error("catalog publication budget exceeded");
+    }
+    khor_protocol::save(&path.join("catalog.json"), &record)
+}
+impl PeerHost {
+    /// Prepare an exclusive service epoch. Retain the returned owner through serve.
+    /// Read-only callers must not invoke this lifecycle operation.
+    pub fn prepare_catalog_service(&self) -> Result<Option<std::fs::File>> {
+        let Some(root) = self.catalog_root.as_ref() else {
+            return Ok(None);
+        };
+        let record = match load(root, self.id) {
+            Ok(record) => record,
+            Err(_) => return Ok(None),
+        };
+        let owner = match khor_protocol::lock(&root.join("catalog-gateway.lock")) {
+            Ok(owner) => owner,
+            Err(error) if record.publications.is_empty() && terminal::contended(error.as_ref()) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let gateway = khor_protocol::token()?;
+        edit(root, self.id, |record| {
+            record.gateway = gateway.clone();
+            for publication in &mut record.publications {
+                publication.grants.clear();
+            }
+            Ok(())
+        })?;
+        *self
+            .catalog_gateway
+            .lock()
+            .map_err(|_| "catalog gateway poisoned")? = Some(gateway);
+        Ok(Some(owner))
+    }
+
+    /// Configure a private metadata source directory, without initializing or writing it.
+    pub fn with_catalog(mut self, path: &Path) -> Result<Self> {
+        PrivateStore::open(path)?;
+        self.catalog_root = Some(path.canonicalize()?);
+        Ok(self)
+    }
+    /// Stop peer gateways first. Existing Node and PTY state are untouched.
+    pub fn rollback_pairing_record(&self) -> Result<()> {
+        let root = self
+            .catalog_root
+            .as_ref()
+            .ok_or("catalog directory not configured")?;
+        let _owner = khor_protocol::lock(&root.join("catalog-gateway.lock"))?;
+        self.store.update_record::<serde_json::Value>(|value| {
+            let record: PairRecord = serde_json::from_value(value.clone())?;
+            record.validate(self.id)?;
+            let map = value.as_object_mut().ok_or("invalid pairing record")?;
+            map.remove("admissions");
+            map.insert("version".into(), serde_json::json!(1));
+            Ok(())
+        })
+    }
+    pub fn publish_resource(&self, kind: &str, id: &str, source: &Path) -> Result<()> {
+        capability(kind)?;
+        if !khor_protocol::valid_id(id) {
+            return error("invalid resource ID");
+        }
+        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        let source = source.canonicalize()?;
+        let generation = khor_protocol::token()?;
+        edit(root, self.id, |record| {
+            if let Some(existing) = record
+                .publications
+                .iter_mut()
+                .find(|p| p.kind == kind && p.id == id)
+            {
+                *existing = Publication {
+                    kind: kind.into(),
+                    id: id.into(),
+                    generation,
+                    source,
+                    grants: Vec::new(),
+                };
+            } else {
+                if record.publications.len() == 512 {
+                    return error("publication capacity");
+                }
+                record.publications.push(Publication {
+                    kind: kind.into(),
+                    id: id.into(),
+                    generation,
+                    source,
+                    grants: Vec::new(),
+                });
+            }
+            Ok(())
+        })
+    }
+    pub fn grant_resource(
+        &self,
+        kind: &str,
+        id: &str,
+        subject: DeviceId,
+        ttl_ms: u64,
+    ) -> Result<()> {
+        capability(kind)?;
+        if ttl_ms > 86_400_000 {
+            return error("grant lifetime limit");
+        }
+        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        let now = now_ms()?;
+        let pairing: PairRecord = self.store.read_record()?.ok_or("not paired")?;
+        pairing.validate(self.id)?;
+        let admission = if let Some(admission) = pairing.admissions.get(&subject.to_string()) {
+            admission.clone()
+        } else {
+            let mut issued = None;
+            self.store.update_record::<PairRecord>(|record| {
+                record.validate(self.id)?;
+                if !record.peers.contains(&subject.to_string()) {
+                    return error("subject not paired");
+                }
+                let admission = record
+                    .admissions
+                    .entry(subject.to_string())
+                    .or_insert(khor_protocol::token()?);
+                issued = Some(admission.clone());
+                record.version = 2;
+                Ok(())
+            })?;
+            issued.ok_or("admission unavailable")?
+        };
+        edit(root, self.id, |record| {
+            if record.gateway.is_empty() {
+                return error("start catalog service before granting");
+            }
+            let gateway = record.gateway.clone();
+            let publication = record
+                .publications
+                .iter_mut()
+                .find(|p| p.kind == kind && p.id == id)
+                .ok_or("resource not published")?;
+            publication
+                .grants
+                .retain(|g| g.subject != subject.to_string());
+            if ttl_ms != 0 {
+                if publication.grants.len() >= 128 {
+                    return error("grant capacity");
+                }
+                publication.grants.push(Access {
+                    subject: subject.to_string(),
+                    admission,
+                    gateway,
+                    issued_ms: now,
+                    until_ms: now.checked_add(ttl_ms).ok_or("time overflow")?,
+                    id: khor_protocol::token()?,
+                });
+            }
+            Ok(())
+        })
+    }
+}
+
+fn allowed(
+    publication: &Publication,
+    node: DeviceId,
+    subject: DeviceId,
+    admission: &str,
+    now: u64,
+) -> bool {
+    publication.grants.iter().any(|grant| {
+        grant.admission == admission
+            && khor_trust::TimedAccess {
+                subject: &grant.subject,
+                node: &node.to_string(),
+                resource: &publication.id,
+                generation: &publication.generation,
+                operation: &publication.kind,
+                issued_ms: grant.issued_ms,
+                until_ms: grant.until_ms,
+            }
+            .allows(
+                &subject.to_string(),
+                &node.to_string(),
+                &publication.id,
+                &publication.generation,
+                &publication.kind,
+                now,
+            )
+    })
+}
+pub(super) fn snapshot(
+    root: &Path,
+    store: &PrivateStore,
+    node: DeviceId,
+    subject: DeviceId,
+    minimum_ms: u64,
+    gateway: Option<&str>,
+) -> Result<Vec<Entry>> {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let record = load(root, node)?;
+    if record.publications.is_empty() {
+        return Ok(Vec::new());
+    }
+    if gateway != Some(record.gateway.as_str()) {
+        return error("catalog gateway not active on this service");
+    }
+    let started = std::time::Instant::now();
+    let observed = now_ms()?;
+    if observed.saturating_add(250) < minimum_ms {
+        return error("catalog clock moved backward");
+    }
+    let pairing: PairRecord = store.read_record()?.ok_or("not paired")?;
+    pairing.validate(node)?;
+    let Some(admission) = pairing.admissions.get(&subject.to_string()) else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for publication in &record.publications {
+        use khor_resource_graph::{Availability, Resource, ResourceKind, Scope};
+        let resource = Resource {
+            scope: Scope {
+                node: node.to_string(),
+                resource: publication.id.clone(),
+                capability: capability(&publication.kind)?.into(),
+            },
+            kind: match publication.kind.as_str() {
+                "file" => ResourceKind::File,
+                "agent" => ResourceKind::Agent,
+                _ => ResourceKind::Quota,
+            },
+            availability: Availability::Unknown,
+            updated_at: std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(observed),
+        };
+        if khor_resource_graph::catalog_by([&resource], |_| {
+            allowed(publication, node, subject, admission, observed)
+        })
+        .is_empty()
+        {
+            continue;
+        }
+        let mut amount = None;
+        let (availability, evidence) = match std::fs::metadata(&publication.source) {
+            Ok(metadata) if metadata.is_file() => match publication.kind.as_str() {
+                "file" => ("available", "file_present"),
+                "agent" if metadata.permissions().mode() & 0o111 != 0 => {
+                    ("unknown", "executable_present")
+                }
+                "agent" => ("unavailable", "not_executable"),
+                "quota" => {
+                    let count = (|| -> Result<u64> {
+                        let mut value = String::new();
+                        std::fs::File::open(&publication.source)?
+                            .take(129)
+                            .read_to_string(&mut value)?;
+                        if value.len() > 128 {
+                            return error("quota counter too large");
+                        }
+                        Ok(value.trim().parse()?)
+                    })();
+                    match count {
+                        Ok(remaining) => {
+                            amount = Some(remaining);
+                            if remaining == 0 {
+                                ("unavailable", "exhausted")
+                            } else {
+                                ("available", "remaining")
+                            }
+                        }
+                        Err(_) => ("unknown", "counter_unreadable"),
+                    }
+                }
+                _ => ("unknown", "unsupported"),
+            },
+            Ok(_) => ("unavailable", "not_a_file"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("unavailable", "source_missing"),
+            Err(_) => ("unknown", "source_unreadable"),
+        };
+        entries.push(Entry {
+            node: node.to_string(),
+            resource: publication.id.clone(),
+            generation: publication.generation.clone(),
+            kind: publication.kind.clone(),
+            capability: capability(&publication.kind)?.into(),
+            availability: availability.into(),
+            updated_ms: observed,
+            input_ready: None,
+            writer_attached: None,
+            amount,
+            evidence: Some(evidence.into()),
+        });
+    }
+    let finished = now_ms()?;
+    let expected =
+        observed.saturating_add(started.elapsed().as_millis().try_into().unwrap_or(u64::MAX));
+    if finished.saturating_add(250) < expected {
+        return error("catalog clock moved backward");
+    }
+    let current = load(root, node)?;
+    let pairing_now: PairRecord = store.read_record()?.ok_or("not paired")?;
+    pairing_now.validate(node)?;
+    if pairing_now.admissions.get(&subject.to_string()) != Some(admission) {
+        return error("admission changed");
+    }
+    let policy = |record: &Record| -> Result<Vec<u8>> {
+        let visible: Vec<_> = record
+            .publications
+            .iter()
+            .filter(|p| p.grants.iter().any(|g| g.subject == subject.to_string()))
+            .map(|p| {
+                (
+                    p.kind.clone(),
+                    p.id.clone(),
+                    p.generation.clone(),
+                    p.source.clone(),
+                    p.grants
+                        .iter()
+                        .filter(|g| g.subject == subject.to_string())
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        Ok(serde_json::to_vec(&visible)?)
+    };
+    if policy(&record)? != policy(&current)?
+        || current
+            .publications
+            .iter()
+            .filter(|p| {
+                entries
+                    .iter()
+                    .any(|e| e.kind == p.kind && e.resource == p.id)
+            })
+            .any(|p| !allowed(p, node, subject, admission, now_ms().unwrap_or(u64::MAX)))
+    {
+        return error("publication authorization changed; retry discovery");
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn publication_rejects_unpaired_subject_bad_ttl_duplicate_policy_and_backward_clock() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let owner = PeerHost::initialize(directory.path())
+            .unwrap()
+            .with_catalog(directory.path())
+            .unwrap();
+        let visitor_directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            visitor_directory.path(),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        let visitor = PeerHost::initialize(visitor_directory.path()).unwrap();
+        let source = directory.path().join("source");
+        std::fs::write(&source, "resource").unwrap();
+        owner.publish_resource("file", "file", &source).unwrap();
+        let _gateway = owner.prepare_catalog_service().unwrap();
+        assert!(
+            owner
+                .grant_resource("file", "file", visitor.id(), 10_000)
+                .is_err()
+        );
+        owner.set_pair(visitor.id(), true).unwrap();
+        assert!(
+            owner
+                .grant_resource("file", "file", visitor.id(), 86_400_001)
+                .is_err()
+        );
+        owner
+            .grant_resource("file", "file", visitor.id(), 10_000)
+            .unwrap();
+        assert!(
+            snapshot(
+                directory.path(),
+                &owner.store,
+                owner.id(),
+                visitor.id(),
+                now_ms().unwrap() + 10_000,
+                owner.catalog_gateway.lock().unwrap().as_deref()
+            )
+            .is_err()
+        );
+        let mut record = load(directory.path(), owner.id()).unwrap();
+        let duplicate = record.publications[0].grants[0].clone();
+        record.publications[0].grants.push(duplicate);
+        khor_protocol::save(&directory.path().join("catalog.json"), &record).unwrap();
+        assert!(load(directory.path(), owner.id()).is_err());
+        for name in ["identity.key", "identity.id", "peers.json"] {
+            std::fs::remove_file(directory.path().join(name)).unwrap();
+        }
+        assert!(PeerHost::initialize(directory.path()).is_err());
+    }
+}
