@@ -46,6 +46,14 @@ on:
       runtime_macos_runner:
         type: string
         default: ''
+      native_macos_runner:
+        description: macOS native checks with verified WebKit capability
+        type: string
+        default: ''
+      ui_macos_runner:
+        description: iOS simulator checks with verified UI capability
+        type: string
+        default: ''
       runtime_windows_runner:
         type: string
         default: ''
@@ -102,6 +110,7 @@ jobs:
       frontend_runner: ${{ inputs.frontend_runner }}
       runtime_linux_runner: ${{ inputs.runtime_linux_runner }}
       runtime_macos_runner: ${{ inputs.runtime_macos_runner }}
+      native_macos_runner: ${{ inputs.native_macos_runner }}
       runtime_windows_runner: ${{ inputs.runtime_windows_runner }}
   dsh-integration:
     needs: [route]
@@ -231,6 +240,13 @@ jobs:
           LAB_CHECKS=session-attention LAB_REPORT="$LAB_REPORT/session-attention" node dev/lab/check-app.mjs
           LAB_CHECKS=office-preview LAB_REPORT="$LAB_REPORT/office-preview" node dev/lab/check-app.mjs
           node dev/lab/check-hot.mjs
+      - name: Publish the verified runtime bundle for native keyboard checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: developer-lab-runtime
+          path: ${{ runner.temp }}/developer-lab
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -276,20 +292,44 @@ jobs:
   mac-icon:
     needs: [route]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'updates' && inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime') }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.native_macos_runner || 'macos-26' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: colehank/khor
           ref: ${{ inputs.source_sha || github.sha }}
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Compile the actual macOS layered icon
         run: python3 scripts/mac_icon.py compile --output "${{ runner.temp }}/khor-icon"
       - name: Verify the unsigned Mac installer and CLI ownership in a scratch volume
         run: python3 scripts/check-mac-installer.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload_evidence
+        continue-on-error: true
         with:
+          overwrite: true
+          name: mac-icon
+          path: ${{ runner.temp }}/khor-icon
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retry evidence upload once
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.upload_evidence.outcome == 'failure' }}
+        with:
+          overwrite: true
           name: mac-icon
           path: ${{ runner.temp }}/khor-icon
           if-no-files-found: error
@@ -298,7 +338,7 @@ jobs:
   mac-updates:
     needs: [route, frontend]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.native_macos_runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,12 +347,25 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
+        if: ${{ runner.environment != 'self-hosted' }}
         with:
           key: quality-mac-updates
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/restore-frontend
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Verify native App update admission, rollback and component recovery
         shell: bash
         run: |
@@ -340,8 +393,24 @@ jobs:
           KHOR_WEBKIT_PROBE="$RUNNER_TEMP/webkit-loopback" cargo test --locked -p khor-gui-core --lib web::loopback_tests::native_webkit_reaches_the_borrowed_loopback_origin -- --ignored --test-threads=1 2>&1 | tee "$RUNNER_TEMP/app-loopback.log"
           grep -Eq '^test result: ok\. 1 passed;' "$RUNNER_TEMP/app-loopback.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload_evidence
         if: always()
+        continue-on-error: true
         with:
+          overwrite: true
+          name: mac-update-contracts
+          path: |
+            ${{ runner.temp }}/app-*.log
+            ${{ runner.temp }}/native-notification-protocol.log
+            ${{ runner.temp }}/page-retirement/report.json
+            ${{ runner.temp }}/page-retirement/native.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retry evidence upload once
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.upload_evidence.outcome == 'failure' }}
+        with:
+          overwrite: true
           name: mac-update-contracts
           path: |
             ${{ runner.temp }}/app-*.log
@@ -354,7 +423,7 @@ jobs:
   ios-native-ui:
     needs: [route, frontend]
     if: ${{ needs.route.outputs.remote != 'true' && (inputs.suite != 'node' && inputs.suite != 'gui' && inputs.suite != 'agent' && inputs.suite != 'runtime' && !cancelled() && (needs.frontend.result == 'success' || inputs.reuse_frontend)) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.ui_macos_runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -363,6 +432,7 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
+        if: ${{ runner.environment != 'self-hosted' }}
         with:
           key: quality-ios-native-ui
           cache-targets: false
@@ -373,7 +443,19 @@ jobs:
           node-version: 22.19.0
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Require the actual Apple Silicon simulator target
         run: test "$(uname -m)" = arm64
       - name: Verify shared notification DOM and actual iOS native presenter
@@ -395,8 +477,23 @@ jobs:
           SIMULATOR_ID=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if "iPhone" in x["name"]))')
           PLAYWRIGHT_CHROMIUM_CHANNEL='' python3 apps/gui/scripts/native-menu-probe/run.py --fetch --out "$RUNNER_TEMP/native-notice-ios" --simulator "$SIMULATOR_ID" --notification-snapshot "$RUNNER_TEMP/native-notice.html"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload_evidence
         if: always()
+        continue-on-error: true
         with:
+          overwrite: true
+          name: ios-native-ui
+          path: |
+            ${{ runner.temp }}/native-notice-ui/*results.json
+            ${{ runner.temp }}/native-notice-ios/probe-*.json
+            ${{ runner.temp }}/native-notice-ios/native-menu.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retry evidence upload once
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.upload_evidence.outcome == 'failure' }}
+        with:
+          overwrite: true
           name: ios-native-ui
           path: |
             ${{ runner.temp }}/native-notice-ui/*results.json
@@ -408,7 +505,7 @@ jobs:
   ios-terminal-keyboard:
     needs: [route, developer-lab]
     if: ${{ needs.route.outputs.remote != 'true' && (!cancelled() && needs.developer-lab.result == 'success') }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.ui_macos_runner || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -417,12 +514,24 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: developer-lab-review
-          path: ${{ runner.temp }}/terminal-keyboard-lab
+          name: developer-lab-runtime
+          path: ${{ runner.temp }}/terminal-keyboard-lab/developer-lab
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22.19.0
-      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Select Apple tools without administrator privileges
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            developer_dir="${DEVELOPER_DIR:?The supervisor must select the self-hosted Xcode}"
+          else
+            developer_dir=/Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          test -d "$developer_dir"
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          xcrun --find actool
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-apple-ios-sim
@@ -441,8 +550,23 @@ jobs:
           PYTHONPATH=scripts python3 -m khor_lab.terminal_keyboard_probe --simulator "$SIMULATOR_ID" \
             "$RUNNER_TEMP/terminal-keyboard-lab/developer-lab" --out "$RUNNER_TEMP/terminal-keyboard"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload_evidence
         if: always()
+        continue-on-error: true
         with:
+          overwrite: true
+          name: ios-terminal-keyboard
+          path: |
+            ${{ runner.temp }}/terminal-keyboard/*keyboard*.json
+            ${{ runner.temp }}/terminal-keyboard/terminal-keyboard.png
+            ${{ runner.temp }}/terminal-keyboard/appium.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retry evidence upload once
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.upload_evidence.outcome == 'failure' }}
+        with:
+          overwrite: true
           name: ios-terminal-keyboard
           path: |
             ${{ runner.temp }}/terminal-keyboard/*keyboard*.json
@@ -761,6 +885,7 @@ jobs:
       - uses: ./.github/actions/ubuntu-apt
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
+        if: ${{ runner.environment != 'self-hosted' }}
         with:
           key: quality-gen
           cache-targets: false
