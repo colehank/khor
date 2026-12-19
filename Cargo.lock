@@ -1786,6 +1786,7 @@ version = "0.1.0"
 dependencies = [
  "khor-protocol",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
