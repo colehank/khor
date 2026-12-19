@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1500" height="1496" viewBox="0 0 1500 1496" role="img" aria-labelledby="title desc" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" stroke-linejoin="round" stroke-linecap="round">
+<title id="title">Khor rebuild · 跨设备工作架构</title>
+<desc id="desc">手机从个人设备网访问 Turing 上的会话，Turing 可另选 MacLab 作为网络出口。各端经 Rust 核心访问资源，由资源所在设备授权。会话、工作区、智能体与借网独立于社区插件的发布渠道。圆点表示现有能力，菱形表示已定方向，空心圆表示提案。</desc>
+<defs>
+  <marker id="tip" markerWidth="13" markerHeight="13" orient="auto" refX="10" refY="6" markerUnits="userSpaceOnUse"><path d="M1 1L10 6 1 11" stroke="#4c6715" stroke-width="2" fill="none"/></marker>
+  <g id="phone" stroke="#263421" stroke-width="2.6" fill="#f8f9f3">
+    <rect x="-39" y="-60" width="78" height="124" rx="14" fill="#d8e1c4"/>
+    <rect x="-42" y="-64" width="78" height="124" rx="14"/>
+    <path d="M-12-54H6M-12 51H6" stroke-width="4"/>
+    <rect x="-32" y="-36" width="57" height="39" rx="5" fill="#c8f66a" stroke-width="1.7"/>
+    <path d="M-22-24l7 6-7 6m14 0H3" fill="none"/>
+    <path d="M-29 16H19M-29 26H1" stroke-width="2.4"/>
+    <circle cx="20" cy="26" r="4" fill="#4c6715" stroke="none"/>
+  </g>
+  <g id="host" stroke="#263421" stroke-width="2.2">
+    <path d="M-71-35L-22-61H71V34L22 60H-71Z" fill="#d8e1c4"/>
+    <path d="M-71-35L-22-61H71L22-35Z" fill="#f8f9f3"/>
+    <path d="M-55-43H35M-42-50H48" stroke="#a8b494" stroke-width="1.5"/>
+    <path d="M-71-35H22V60H-71Z" fill="#fff"/>
+    <path d="M-71-4H22L71-30M-71 28H22L71 2" fill="none"/>
+    <path d="M-57-19H-24M-57 12H-24M-57 44H-24"/>
+    <circle cx="6" cy="-19" r="5" fill="#c8f66a"/><circle cx="6" cy="12" r="5" fill="#c8f66a"/><circle cx="6" cy="44" r="5" fill="#c8f66a"/>
+    <path d="M32 21L60 6M32 29L60 14M32 37L60 22" stroke="#738761" stroke-width="1.6"/>
+  </g>
+  <g id="exit" stroke="#263421" stroke-width="2.25">
+    <path d="M-77 17L-32-7H76V26L32 50H-77Z" fill="#d8e1c4"/>
+    <path d="M-77 17L-32-7H76L32 17Z" fill="#fff"/>
+    <path d="M-77 17H32V50H-77Z" fill="#f8f9f3"/>
+    <path d="M-61 34H-49M-39 34H-27" stroke-width="4"/>
+    <circle cx="15" cy="34" r="5" fill="#c8f66a"/>
+    <g transform="translate(0 -30)" fill="none">
+      <circle r="35" fill="#d6ed8f"/><ellipse rx="15" ry="35"/>
+      <path d="M-35 0H35M-29-19Q0-11 29-19M-29 19Q0 11 29 19"/>
+    </g>
+  </g>
+  <g id="session" fill="none" stroke="#4c6715" stroke-width="2.3"><rect x="0" y="1" width="33" height="27" rx="5"/><path d="M7 9l6 6-6 6m11 0h7"/></g>
+  <g id="folder" fill="none" stroke="#4c6715" stroke-width="2.3"><path d="M1 24V2h12l5 5h14v17M0 12h35l-4 16H3Z"/></g>
+  <g id="agent" fill="none" stroke="#4c6715" stroke-width="2.3"><path d="M17 7V2m-8 19H1l4 6m20-6h8l-4 6"/><rect x="5" y="7" width="24" height="16" rx="6" fill="#fff"/><path d="M13 14v2m8-2v2"/></g>
+  <g id="globe" fill="none" stroke="#4c6715" stroke-width="2.2"><circle r="15" cx="17" cy="15"/><ellipse rx="6.5" ry="15" cx="17" cy="15"/><path d="M2 15h30M5 6Q17 10 29 6M5 24Q17 20 29 24"/></g>
+</defs>
+<rect x="0" y="0" width="1500" height="1496" rx="0" fill="#f8f9f3" stroke="none" stroke-width="1.3"/>
+<g id="header">
+<g transform="translate(42 30) scale(.066)" stroke="#263421" fill="none">
+  <circle cx="512" cy="512" r="368" stroke-width="40"/><path d="M512 144L880 512 512 880 144 512Z" stroke-width="40"/>
+  <circle cx="512" cy="512" r="170" stroke-width="45"/>
+  <g fill="#263421"><circle cx="512" cy="144" r="55"/><circle cx="880" cy="512" r="55"/><circle cx="512" cy="880" r="55"/><circle cx="144" cy="512" r="55"/><circle cx="512" cy="512" r="69"/></g>
+</g>
+<text x="124" y="79" fill="#20281e" font-size="45" font-weight="650" text-anchor="start">Khor</text>
+<text x="255" y="75" fill="#4c6715" font-size="20" font-weight="600" text-anchor="start" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">REBUILD</text>
+<path d="M386 43V84" fill="none" stroke="#c6ceb9" stroke-width="1.8"/>
+<text x="414" y="79" fill="#20281e" font-size="36" font-weight="600" text-anchor="start">跨设备工作架构</text>
+<circle cx="997" cy="66" r="5.2" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<text x="1013" y="72" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">现有能力</text>
+<path d="M1152 59l7 7-7 7-7-7Z" fill="#4c6715"/>
+<text x="1168" y="72" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">已定方向</text>
+<circle cx="1307" cy="66" r="5.3" fill="none" stroke="#4c6715" stroke-width="2"/>
+<text x="1323" y="72" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">待验证方案</text>
+<path d="M52 111H1448" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+</g>
+<g id="roles">
+<text x="52" y="150" fill="#4c6715" font-size="15" font-weight="600" text-anchor="start" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">01</text>
+<text x="95" y="151" fill="#20281e" font-size="23" font-weight="600" text-anchor="start">同一次操作，三种设备角色</text>
+<text x="1448" y="151" fill="#4d5949" font-size="18" font-weight="400" text-anchor="end">示例 · 在手机上使用远程会话，选择另一台设备借网</text>
+<use xlink:href="#phone" x="212" y="252"/>
+<use xlink:href="#host" x="750" y="252"/>
+<use xlink:href="#exit" x="1286" y="252"/>
+<path d="M283 235H638" fill="none" stroke="#4c6715" stroke-width="2.3" marker-end="url(#tip)"/>
+<path d="M638 272H283" fill="none" stroke="#4c6715" stroke-width="2.3" marker-end="url(#tip)"/>
+<text x="461" y="220" fill="#4c6715" font-size="19" font-weight="520" text-anchor="middle">打开会话  /  发出请求</text>
+<text x="461" y="303" fill="#4d5949" font-size="18" font-weight="400" text-anchor="middle">状态与实时输出</text>
+<path d="M862 235H1178" fill="none" stroke="#4c6715" stroke-width="2.3" marker-end="url(#tip)" stroke-dasharray="7 7"/>
+<path d="M1178 272H862" fill="none" stroke="#4c6715" stroke-width="2" marker-end="url(#tip)" stroke-dasharray="7 7"/>
+<text x="1020" y="220" fill="#4c6715" font-size="19" font-weight="520" text-anchor="middle">可选 · 单独授权借网</text>
+<text x="1020" y="303" fill="#4d5949" font-size="18" font-weight="400" text-anchor="middle">经授权出口返回数据</text>
+<text x="212" y="354" fill="#20281e" font-size="24" font-weight="600" text-anchor="middle">iPhone  ·  访问端</text>
+<text x="212" y="383" fill="#4d5949" font-size="18" font-weight="400" text-anchor="middle">查看、输入与审批</text>
+<text x="750" y="354" fill="#20281e" font-size="24" font-weight="600" text-anchor="middle">Turing  ·  执行端</text>
+<text x="750" y="383" fill="#4d5949" font-size="18" font-weight="400" text-anchor="middle">持有项目文件与会话进程</text>
+<text x="1286" y="354" fill="#20281e" font-size="24" font-weight="600" text-anchor="middle">MacLab  ·  出口</text>
+<text x="1286" y="383" fill="#4d5949" font-size="18" font-weight="400" text-anchor="middle">代为访问目标网站或服务</text>
+<rect x="52" y="410" width="1396" height="64" rx="14" fill="#edf4d8" stroke="none" stroke-width="1.3"/>
+<text x="78" y="450" fill="#4c6715" font-size="20" font-weight="600" text-anchor="start">设备间连接</text>
+<path d="M210 426V458" fill="none" stroke="#bfcd9e" stroke-width="1.4"/>
+<text x="235" y="450" fill="#20281e" font-size="20" font-weight="550" text-anchor="start">iroh  /  QUIC</text>
+<text x="416" y="450" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">直连</text>
+<circle cx="397" cy="443" r="4.5" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<text x="522" y="450" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">Relay</text>
+<circle cx="503" cy="443" r="4.5" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<text x="635" y="450" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">Peer Relay</text>
+<circle cx="616" cy="443" r="4.5" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<path d="M789 426V458" fill="none" stroke="#bfcd9e" stroke-width="1.4"/>
+<text x="815" y="450" fill="#20281e" font-size="19" font-weight="400" text-anchor="start">按实测质量与可用性选路 · 换路不改变会话归属与借网出口</text>
+</g>
+<g id="interfaces">
+<text x="52" y="523" fill="#4c6715" font-size="15" font-weight="600" text-anchor="start" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">02</text>
+<text x="95" y="524" fill="#20281e" font-size="23" font-weight="600" text-anchor="start">多端入口与共享核心</text>
+<text x="1448" y="524" fill="#4d5949" font-size="18" font-weight="400" text-anchor="end">同一台设备可兼任多个角色 · 界面可按偏好切换深浅色与玻璃效果（提案）</text>
+<rect x="52" y="550" width="1396" height="102" rx="16" fill="#fff" stroke="#c6ceb9" stroke-width="1.3"/>
+<path d="M86 577l7 7-7 7-7-7Z" fill="#4c6715"/>
+<text x="102" y="590" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">桌面编辑器 · Zed</text>
+<text x="102" y="624" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">在 Khor 内直接编辑项目文件</text>
+<path d="M391 570V632" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<circle cx="419" cy="584" r="5.2" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<text x="435" y="590" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">移动端 · iOS / Android</text>
+<text x="435" y="624" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">会话、文件、终端、设备状态</text>
+<path d="M738 570V632" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<circle cx="766" cy="584" r="5.2" fill="#4c6715" stroke="none" stroke-width="1.5"/>
+<text x="782" y="590" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">Web 与 CLI</text>
+<text x="782" y="624" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">浏览器接入 · 命令与自动化</text>
+<path d="M1072 570V632" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<circle cx="1100" cy="584" r="5.3" fill="none" stroke="#4c6715" stroke-width="2"/>
+<text x="1116" y="590" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">客户端技术选型</text>
+<text x="1116" y="624" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">GPUI · libghostty · Wry</text>
+<path d="M500 658V690" fill="none" stroke="#4c6715" stroke-width="2" marker-end="url(#tip)"/>
+<text x="518" y="681" fill="#4d5949" font-size="16" font-weight="400" text-anchor="start">本地调用或远程请求</text>
+</g>
+<g id="core">
+<rect x="52" y="698" width="910" height="263" rx="18" fill="#233422" stroke="none" stroke-width="1.3"/>
+<text x="82" y="745" fill="#fff" font-size="29" font-weight="650" text-anchor="start">Khor Core</text>
+<text x="274" y="743" fill="#c8f66a" font-size="16" font-weight="600" text-anchor="start" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">RUST</text>
+<text x="932" y="742" fill="#e3efce" font-size="19" font-weight="500" text-anchor="end">资源所在设备作最终决定</text>
+<path d="M82 768H932M481 788V935" fill="none" stroke="#56664c" stroke-width="1.4"/>
+<circle cx="88" cy="804" r="5.2" fill="#c8f66a" stroke="none" stroke-width="1.5"/>
+<text x="104" y="810" fill="#f8fdf2" font-size="21" font-weight="500" text-anchor="start">身份与信任</text>
+<text x="104" y="842" fill="#e3eddb" font-size="18" font-weight="400" text-anchor="start">设备密钥 · 用户根信任 · 配对与撤销</text>
+<path d="M88 878l7 7-7 7-7-7Z" fill="#c8f66a"/>
+<text x="104" y="891" fill="#f8fdf2" font-size="21" font-weight="500" text-anchor="start">临时分享</text>
+<text x="104" y="923" fill="#e3eddb" font-size="18" font-weight="400" text-anchor="start">单会话或单机 · 到期收回 · 访客隔离</text>
+<circle cx="513" cy="804" r="5.2" fill="#c8f66a" stroke="none" stroke-width="1.5"/>
+<text x="529" y="810" fill="#f8fdf2" font-size="21" font-weight="500" text-anchor="start">连接与同步</text>
+<text x="529" y="842" fill="#e3eddb" font-size="18" font-weight="400" text-anchor="start">寻址 · 打洞 · 中继池 · 换网恢复 · Loro</text>
+<circle cx="513" cy="885" r="5.3" fill="none" stroke="#c8f66a" stroke-width="2"/>
+<text x="529" y="891" fill="#f8fdf2" font-size="21" font-weight="500" text-anchor="start">执行与恢复</text>
+<text x="529" y="923" fill="#e3eddb" font-size="18" font-weight="400" text-anchor="start">发送前核验 · 请求去重 · 回执与续接</text>
+<path d="M500 968V1000" fill="none" stroke="#4c6715" stroke-width="2" marker-end="url(#tip)"/>
+<text x="518" y="992" fill="#4d5949" font-size="16" font-weight="400" text-anchor="start">仅执行授权范围内的操作</text>
+</g>
+<g id="resources">
+<rect x="52" y="1008" width="910" height="362" rx="18" fill="#fff" stroke="#c6ceb9" stroke-width="1.3"/>
+<text x="82" y="1050" fill="#20281e" font-size="24" font-weight="600" text-anchor="start">设备上的资源与服务</text>
+<text x="932" y="1049" fill="#4d5949" font-size="17" font-weight="400" text-anchor="end">会话可独立存在，也可关联工作区</text>
+<path d="M82 1069H932" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<use xlink:href="#session" x="82" y="1090"/>
+<text x="136" y="1113" fill="#20281e" font-size="21" font-weight="550" text-anchor="start">会话 Session</text>
+<text x="324" y="1100" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">对话 · 智能体 · Shell / PTY · 文件传输</text>
+<text x="324" y="1126" fill="#4d5949" font-size="17.5" font-weight="400" text-anchor="start">稳定 ID 与归属设备 · 事件、状态和已读进度</text>
+<path d="M82 1143H932" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<use xlink:href="#folder" x="82" y="1164"/>
+<text x="136" y="1187" fill="#20281e" font-size="21" font-weight="550" text-anchor="start">工作区</text>
+<text x="324" y="1174" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">由用户指定的设备和目录 · 文件、Git、编辑与保存</text>
+<text x="324" y="1200" fill="#4d5949" font-size="17.5" font-weight="400" text-anchor="start">一份项目在两台机器上的副本对应两个工作区</text>
+<path d="M82 1217H932" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<use xlink:href="#agent" x="82" y="1238"/>
+<text x="136" y="1261" fill="#20281e" font-size="21" font-weight="550" text-anchor="start">智能体</text>
+<text x="324" y="1248" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">Khor Agent · 模型账户与额度 · 审批 · 任务委派</text>
+<text x="324" y="1274" fill="#4d5949" font-size="17.5" font-weight="400" text-anchor="start">ACP 接入智能体，MCP 接工具，A2A 分派任务</text>
+<path d="M82 1291H932" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<use xlink:href="#globe" x="82" y="1312"/>
+<text x="136" y="1335" fill="#20281e" font-size="21" font-weight="550" text-anchor="start">网络与设备</text>
+<text x="324" y="1322" fill="#20281e" font-size="19" font-weight="500" text-anchor="start">浏览器与会话可指定网络出口 · 机器监控</text>
+<text x="324" y="1348" fill="#4d5949" font-size="17.5" font-weight="400" text-anchor="start">已配对设备还可通过 SSH 代管未安装 Khor 的主机</text>
+</g>
+<g id="extensions">
+<path d="M1042 817H973" fill="none" stroke="#4c6715" stroke-width="2.1" marker-end="url(#tip)" stroke-dasharray="5 5"/>
+<text x="1007" y="798" fill="#4c6715" font-size="16" font-weight="500" text-anchor="middle">调用</text>
+<path d="M973 857H1042" fill="none" stroke="#4c6715" stroke-width="2.1" marker-end="url(#tip)" stroke-dasharray="5 5"/>
+<text x="1007" y="886" fill="#4c6715" font-size="16" font-weight="500" text-anchor="middle">结果</text>
+<rect x="1051" y="698" width="397" height="672" rx="18" fill="#f2f5e9" stroke="#bdc9aa" stroke-width="1.3"/>
+<text x="1081" y="739" fill="#4c6715" font-size="15" font-weight="600" text-anchor="start" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">03</text>
+<text x="1122" y="741" fill="#20281e" font-size="23" font-weight="600" text-anchor="start">开放插件生态</text>
+<path d="M1086 776l7 7-7 7-7-7Z" fill="#4c6715"/>
+<text x="1102" y="789" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">Khor 插件接口</text>
+<text x="1102" y="821" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">官方与社区可独立开发、发布</text>
+<text x="1102" y="850" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">菜单、命令、会话与设备操作</text>
+<path d="M1082 874H1417" fill="none" stroke="#c5ceb8" stroke-width="1.4"/>
+<circle cx="1086" cy="908" r="5.3" fill="none" stroke="#4c6715" stroke-width="2"/>
+<text x="1102" y="914" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">插件如何运行</text>
+<text x="1102" y="947" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">清单与权限声明</text>
+<path d="M1110 960V981" fill="none" stroke="#4c6715" stroke-width="1.8" marker-end="url(#tip)"/>
+<text x="1102" y="1008" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">用户触发，宿主验证授权</text>
+<path d="M1110 1021V1042" fill="none" stroke="#4c6715" stroke-width="1.8" marker-end="url(#tip)"/>
+<text x="1102" y="1069" fill="#20281e" font-size="18" font-weight="500" text-anchor="start">受限执行，用完回收资源</text>
+<text x="1102" y="1104" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">借鉴 Cordis 管理依赖与启停</text>
+<path d="M1082 1132H1417" fill="none" stroke="#c5ceb8" stroke-width="1.4"/>
+<circle cx="1086" cy="1165" r="5.3" fill="none" stroke="#4c6715" stroke-width="2"/>
+<text x="1102" y="1171" fill="#20281e" font-size="21" font-weight="500" text-anchor="start">编辑器扩展</text>
+<text x="1102" y="1204" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">复用 Zed 扩展格式与宿主</text>
+<text x="1102" y="1233" fill="#4d5949" font-size="18" font-weight="400" text-anchor="start">市场接入与分发条件待核实</text>
+<path d="M1082 1257H1417" fill="none" stroke="#c5ceb8" stroke-width="1.4"/>
+<text x="1082" y="1297" fill="#4c6715" font-size="20" font-weight="600" text-anchor="start">权限边界</text>
+<text x="1082" y="1329" fill="#20281e" font-size="18" font-weight="400" text-anchor="start">安装不授予文件、凭据或借网权限</text>
+</g>
+<g id="storage">
+<path d="M52 1404H1448" fill="none" stroke="#c6ceb9" stroke-width="1.4"/>
+<text x="52" y="1446" fill="#4c6715" font-size="20" font-weight="600" text-anchor="start">数据归属</text>
+<text x="161" y="1446" fill="#4d5949" font-size="19" font-weight="400" text-anchor="start">个人网同步工作区记录、置顶与已读等信息。文件和进程留在所属设备，模型凭据留在账户设备。</text>
+<text x="1448" y="1446" fill="#717d66" font-size="15" font-weight="600" text-anchor="end" font-family="Menlo, Consolas, monospace" letter-spacing="1.2">2026.12.19</text>
+</g>
+</svg>
