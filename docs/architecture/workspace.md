@@ -30,7 +30,7 @@
 ## 如何扩展
 
 - 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
-- 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前只有 CLI，其他入口等有实际功能时再加入工作区。
+- 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
 - 接入真实传输时，在 Network 与 Host 对接 iroh。连接对端身份和操作主体要有可验证的绑定。现在的 `Host::client` 接受本地示例提供的标签，绝不能把远端传来的用户名直接传给它。
 - 持久任务、会话关联和结果对账由 Workbench 推进。执行机保存接单与结果回执。当前 Task 只执行一次同步操作，进程退出即丢失状态，不能用来保证外部写操作只执行一次。
 
@@ -43,3 +43,11 @@
 新增成员还要在[传递依赖检查](../../tools/architecture/tests/footprint.rs)中指定角色。检查按真实包名遍历全特性解析图，报告通过其他库引入的受限依赖。`cargo-deny` 负责来源、许可证和公告等规则。动态加载、跨进程调用、真实设备身份和第三方插件隔离需要独立的运行时验证。将来若为原生库冲突拆出独立工作区，须先明确跨工作区通信方式及检查范围。
 
 [集成测试](../../apps/cli/tests/task.rs)覆盖撤权、越权、节点离线、候选冲突和重复绑定。[质量检查](../../.github/workflows/rebuild-quality.yml)只针对推送到 `rebuild` 和以它为目标的拉取请求，使用 Linux，未配置签名、部署或发布。
+
+## 本机进程入口
+
+[Protocol](../../crates/protocol/src/lib.rs) 定义版本、身份凭证、Session／代次、输出游标和输入回执，并提供有界本机帧与原子记录。角色是 Core。
+
+[Node](../../apps/node/src/main.rs) 是 Headless 入口，以数据目录内核锁互斥，维护会话索引和创建回执，通过私有端点接回已有宿主。节点退出保留会话。当前不组装 P2P 领域，也不自动接管旧安装版目录。
+
+[Session Host](../../apps/session-host/src/main.rs) 只依赖 Protocol，复用 portable-pty 持有真实 PTY 和工作进程。输出、输入事务、控制通道分别有界。历史读取不启动宿主；子进程结束后保存最终窗口、回收宿主与镜像引用。[验证方法](runtime-validation.md)。

@@ -26,7 +26,7 @@
 | Headless | 禁用图形栈。应用于 Network、Host、CLI 和未来的 Node |
 | SessionHost | 禁用图形栈、传输栈及除 `khor-protocol` 外的 `khor-*` 依赖 |
 
-图形栈检查匹配 `gpui`、`zed`、`wry`、`tauri`，传输栈匹配 `iroh`、`noq`，包括以短横线或下划线分隔的同族包。架构工具本身显式豁免这组限制。检查覆盖 Cargo 能解析的包，无法衡量任意新库的大小，也看不到运行时动态加载的原生库。Session Host 目前只有测试夹具，没有实际宿主程序。
+图形栈检查匹配 `gpui`、`zed`、`wry`、`tauri`，传输栈匹配 `iroh`、`noq`，包括以短横线或下划线分隔的同族包。架构工具本身显式豁免这组限制。检查覆盖 Cargo 能解析的包，无法衡量任意新库的大小，也看不到运行时动态加载的原生库。Session Host 已有 [独立 PTY 宿主](../../apps/session-host/src/main.rs)，依赖边界与真实进程测试同时检查。
 
 ## 随功能一起交付的验收
 
