@@ -453,6 +453,33 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       'Physical wheel cases stay trusted; only the delayed protocol probe is synthetic');
     assert(evidence.blurReader.at(-1).top < beforeReader.top - 200, 'Composer ownership cannot undo a reader moving to history');
 
+    if (process.env.QUALITY_SCROLL_DIAGNOSTIC === '1') await page.locator(selector).evaluate(box => {
+      const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      const trace = window.__qualityOrdinaryScrollTrace = [];
+      const record = (kind, values = {}) => {
+        if (trace.length < 60) trace.push({kind, at: performance.now(), top: descriptor.get.call(box), ...values});
+      };
+      Object.defineProperty(box, 'scrollTop', {
+        configurable: true,
+        get() { return descriptor.get.call(this); },
+        set(value) {
+          record('write', {value, stack: new Error().stack});
+          descriptor.set.call(this, value);
+        },
+      });
+      for (const method of ['scrollTo', 'scrollBy', 'scroll']) {
+        const native = box[method];
+        Object.defineProperty(box, method, {configurable: true, value(...args) {
+          record(method, {args, stack: new Error().stack});
+          return native.apply(this, args);
+        }});
+      }
+      box.addEventListener('scroll', () => record('event'), {capture: true, passive: true});
+      document.addEventListener('focusin', () => record('focus', {tag: document.activeElement?.tagName}), {capture: true});
+      window.addEventListener('resize', () => record('resize'));
+      window.visualViewport?.addEventListener('resize', () => record('visual-resize'));
+      record('start');
+    });
     await page.getByRole('button', { name: '返回', exact: true }).first().focus();
     evidence.otherControl = await page.evaluate(() => ({ tag: document.activeElement?.tagName, text: document.activeElement?.getAttribute('aria-label') }));
     evidence.ordinaryScroll = await page.locator(selector).evaluate(box => {
@@ -461,6 +488,7 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
       return { before, chosen: box.scrollTop };
     });
     evidence.afterOtherFocus = await samples(page, selector, null, 650);
+    if (process.env.QUALITY_SCROLL_DIAGNOSTIC === '1') evidence.ordinaryScrollTrace = await page.evaluate(() => window.__qualityOrdinaryScrollTrace);
     assert(Math.abs(evidence.afterOtherFocus.at(-1).top - evidence.ordinaryScroll.chosen) <= 2, 'An explicit focus transfer preserves ordinary non-composer scrolling');
     return;
   }

@@ -1,0 +1,66 @@
+name: Scroll focus diagnostic
+on:
+  push:
+    branches: ['diagnostics/scroll-focus-20261220']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  focused-webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/ubuntu-apt
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50541142972
+          name: frontend
+          path: frontend
+      - name: Verify the original RC48 frontend and reuse generated inputs
+        run: |
+          python3 - <<'PY'
+          import pathlib,sys
+          sys.path.insert(0,'scripts')
+          from release_manifest import verify
+          record=verify(pathlib.Path('frontend'),'301cf85ef8d13ad2a0e6d2a19c7b8a7c581be58f')
+          assert str(record['run_id'])=='50541142972'
+          print(record['ui_revision'])
+          PY
+          cp -R frontend/dist apps/gui/dist
+          cp -R frontend/gen apps/gui/src/gen
+          if test -f frontend/lab-world.generated.json; then
+            mkdir -p apps/gui/dev/lab/data
+            cp frontend/lab-world.generated.json apps/gui/dev/lab/data/world.generated.json
+          fi
+      - run: npm ci --prefix apps/gui
+      - run: bash ../../scripts/install-ci-playwright.sh webkit
+        working-directory: apps/gui
+      - name: Repeat the unchanged focus assertions with writer diagnostics
+        working-directory: apps/gui
+        env:
+          QUALITY_ENGINES: webkit
+          QUALITY_HEADLESS: '1'
+          QUALITY_SCROLL_DIAGNOSTIC: '1'
+          QUALITY_ONLY: chat-khor-blur-restore-compositor,chat-acp-blur-restore-compositor
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          status=0
+          for round in 1 2 3 4 5 6 7 8; do
+            QUALITY_OUT="$RUNNER_TEMP/focus-$round" timeout --kill-after=10s 8m npm run scroll-lifecycle || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: focus-writer-diagnostics
+          path: ${{ runner.temp }}/focus-*
+          if-no-files-found: error
+          retention-days: 14
