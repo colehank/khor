@@ -4989,7 +4989,8 @@ impl Node {
             return Err(msg::no_such_session(&id.0));
         }
         if let Some((name, _, row)) = reported.into_iter().find(|(_, _, row)| row.id == *id) {
-            if row.home == self.device() {
+            let roster = self.roster_loaded()?;
+            if !listed(&roster.doc, &row) || row.home == self.device() {
                 return Err(msg::no_such_session(&id.0));
             }
             return Ok((Some(name), row.state.map(|stamp| stamp.state)));

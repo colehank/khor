@@ -3847,3 +3847,150 @@ fn duplicate_status_reports_do_not_refresh_attention_or_revive_unread() {
         0
     );
 }
+
+fn routing_fixture(tag: &str) -> (Scratch, Node, SessionId, Session, String) {
+    let root = root(tag);
+    let node = Node::open_hosting(root.to_path_buf(), "route-fixture", false).unwrap();
+    let local = node
+        .open_ephemeral(khor_core::kind::SHELL, "local route")
+        .unwrap();
+    let row = node
+        .sessions()
+        .unwrap()
+        .into_iter()
+        .find(|view| view.session.id == local)
+        .unwrap()
+        .session;
+    let peer = "ab".repeat(32);
+    let loaded = node.devices_loaded().unwrap();
+    loaded.doc.upsert(&peer, "remote", &[]).unwrap();
+    let mut store = loaded.store;
+    store.flush(&loaded.doc).unwrap();
+    (root, node, local, row, peer)
+}
+
+#[test]
+fn interactive_route_keeps_local_registry_ownership_over_a_conflicting_remote_report() {
+    let (_root, node, local, mut reported, peer) = routing_fixture("route-local-conflict");
+    reported.home = DeviceId([0xab; 32]);
+    reported.kind = Kind(khor_core::kind::GUI.into());
+    reported.can_control = true;
+    node.cache_peer_rows(&peer, "remote", &[reported]).unwrap();
+    let shown = node
+        .sessions()
+        .unwrap()
+        .into_iter()
+        .find(|view| view.session.id == local)
+        .unwrap();
+    assert!(shown.source.is_none());
+    assert_eq!(node.interactive_route(&local).unwrap().0, None);
+    // A registry entry is a route, never input authority. This stale fixture
+    // has no host and may not fall back to the peer that reused its id.
+    assert!(node.require_interactive_owner(&local).is_err());
+}
+
+#[test]
+fn interactive_route_matches_remote_listing_and_forgetting_without_a_local_fallback() {
+    let (_root, node, _local, mut row, peer) = routing_fixture("route-remote-listed");
+    row.id = SessionId("tui/remote-route".into());
+    row.home = DeviceId([0xab; 32]);
+    row.kind = Kind(khor_core::kind::GUI.into());
+    row.state.as_mut().unwrap().state = State::Failed;
+    node.cache_peer_rows(&peer, "remote", &[row.clone()])
+        .unwrap();
+    let shown = node
+        .sessions()
+        .unwrap()
+        .into_iter()
+        .find(|view| view.session.id == row.id)
+        .unwrap();
+    assert_eq!(shown.source.unwrap().0, "remote");
+    assert_eq!(
+        node.interactive_route(&row.id).unwrap(),
+        (Some("remote".into()), Some(State::Failed))
+    );
+    row.kind = Kind(khor_core::kind::TUI.into());
+    node.cache_peer_rows(&peer, "remote", &[row.clone()])
+        .unwrap();
+    assert!(
+        !node
+            .sessions()
+            .unwrap()
+            .iter()
+            .any(|view| view.session.id == row.id)
+    );
+    assert!(
+        node.interactive_route(&row.id).is_err(),
+        "an unimported remote row is not an interactive route"
+    );
+    row.kind = Kind(khor_core::kind::GUI.into());
+    node.cache_peer_rows(&peer, "remote", &[row.clone()])
+        .unwrap();
+    node.forget_device("remote").unwrap();
+    assert!(node.interactive_route(&row.id).is_err());
+    assert!(
+        node.interactive_route(&SessionId("tui/unknown-route".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn interactive_route_replaces_retained_observation_only_with_its_exact_remote_gui_source() {
+    let (root, node, _local, mut row, peer) = routing_fixture("route-observation-replacement");
+    let observation = session_content::Observation::new(
+        node.device(),
+        DeviceId([0xab; 32]),
+        khor_core::ObservationNamespace::Acp,
+        "fixture-agent".into(),
+        "native-route".into(),
+        "observed".into(),
+        None,
+        None,
+    );
+    let id = node.register_observation(observation).unwrap();
+    row.id = id.clone();
+    row.home = DeviceId([0xab; 32]);
+    row.kind = Kind(khor_core::kind::GUI.into());
+    row.category = Some("fixture-agent".into());
+    node.cache_peer_rows(&peer, "remote", &[row.clone()])
+        .unwrap();
+    let shown = node
+        .sessions()
+        .unwrap()
+        .into_iter()
+        .find(|view| view.session.id == id)
+        .unwrap();
+    assert_eq!(shown.source.unwrap().0, "remote");
+    assert_eq!(
+        node.interactive_route(&id).unwrap().0,
+        Some("remote".into())
+    );
+    for conflict in ["category", "home", "kind"] {
+        let mut wrong = row.clone();
+        match conflict {
+            "category" => wrong.category = Some("other-agent".into()),
+            "home" => wrong.home = DeviceId([0xcd; 32]),
+            _ => wrong.kind = Kind(khor_core::kind::TUI.into()),
+        }
+        node.cache_peer_rows(&peer, "remote", &[wrong]).unwrap();
+        let shown = node
+            .sessions()
+            .unwrap()
+            .into_iter()
+            .find(|view| view.session.id == id)
+            .unwrap();
+        assert!(
+            shown.source.is_none(),
+            "{conflict} must not replace the retained projection"
+        );
+        assert!(
+            node.interactive_route(&id).is_err(),
+            "{conflict} must not become a foreign control route"
+        );
+    }
+    assert!(
+        session_content::Observation::read(&root, &id)
+            .unwrap()
+            .is_some()
+    );
+}
