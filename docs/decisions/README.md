@@ -33,3 +33,5 @@
 - [0005 · 指定主体的临时分享](0005-temporary-sharing.md)
 
 - [0006 · 显式自建Relay与实际路径证据](0006-explicit-relay.md)
+
+- [0007 · 有界业务流进度与同端点恢复](0007-business-recovery.md)

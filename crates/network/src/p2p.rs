@@ -1,5 +1,7 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 mod policy;
+mod recovery;
+pub use recovery::Exchange;
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -53,6 +55,10 @@ pub struct TransportInfo {
     pub local_addresses: Vec<SocketAddr>,
     pub mode: &'static str,
     pub paths: Vec<PathInfo>,
+    #[serde(skip_serializing_if = "zero_recoveries")]
+    pub recoveries: u32,
+    #[serde(skip_serializing_if = "zero_probes")]
+    pub probe_attempts: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -69,6 +75,12 @@ pub struct PathInfo {
     pub stream_frames_rx: u64,
     pub rtt_ms: f64,
 }
+fn zero_probes(value: &u64) -> bool {
+    *value == 0
+}
+fn zero_recoveries(value: &u32) -> bool {
+    *value == 0
+}
 fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
     connection.paths().iter().map(|path| {
         let stats=path.stats();
@@ -82,6 +94,7 @@ pub struct OpenedConnection {
     _owner: Option<Arc<Outbound>>,
     transport: TransportInfo,
     config: NetworkConfig,
+    recovery: Option<recovery::Recovery>,
 }
 impl Deref for OpenedConnection {
     type Target = Connection;
@@ -90,6 +103,9 @@ impl Deref for OpenedConnection {
     }
 }
 impl OpenedConnection {
+    pub fn automatic_recovery(&self) -> bool {
+        self.recovery.is_some()
+    }
     pub fn check_policy(&self) -> Result<()> {
         self.config.check_connection(&self.connection)
     }
@@ -99,6 +115,10 @@ impl OpenedConnection {
     pub fn diagnostics(&self) -> TransportInfo {
         let mut result = self.transport.clone();
         result.paths = paths(&self.connection, &self.config);
+        result.probe_attempts = self
+            .recovery
+            .as_ref()
+            .map_or(0, |recovery| recovery.attempts.load(Ordering::Relaxed));
         result
     }
 }
@@ -133,7 +153,8 @@ pub struct DirectEndpoint {
     endpoint: Endpoint,
     hints: MemoryLookup,
     devices: std::sync::Mutex<BTreeMap<DeviceId, DeviceGate>>,
-    closed: AtomicBool,
+    closed: Arc<AtomicBool>,
+    probes: Arc<Semaphore>,
     isolation_slots: Arc<Semaphore>,
     isolated: std::sync::Mutex<Vec<Weak<Outbound>>>,
 }
@@ -162,7 +183,8 @@ impl DirectEndpoint {
             endpoint,
             hints,
             devices: Default::default(),
-            closed: AtomicBool::new(false),
+            closed: Arc::new(AtomicBool::new(false)),
+            probes: Arc::new(Semaphore::new(2)),
             isolation_slots: Arc::new(Semaphore::new(4)),
             isolated: Default::default(),
         })
@@ -312,7 +334,10 @@ impl DirectEndpoint {
                     local_addresses: self.addresses(),
                     mode: self.mode(),
                     paths: vec![],
+                    recoveries: 0,
+                    probe_attempts: 0,
                 },
+                recovery: None,
                 config: self.config.clone(),
             })
         })
@@ -353,7 +378,34 @@ impl DirectEndpoint {
                         .clone(),
                 );
             }
-            let (connection, owner) = match generation.isolated.clone() {
+            let (connection, owner) = if self.config.automatic() && (generation.changed || generation.isolated.is_some()) {
+                // An isolated direct hint must never discard the configured Relay.
+                // Race it against the primary Endpoint; never register a second
+                // Endpoint with this same identity at that Relay.
+                let cached = generation.isolated.clone();
+                let direct_hint = EndpointAddr::new(peer).with_ip_addr(address);
+                let direct = async {
+                    let (connection, owner) = match cached {
+                        Some(owner) => (owner.endpoint.connect(direct_hint, alpn).await?, owner),
+                        None => self.isolate_for(direct_hint, alpn).await?,
+                    };
+                    Result::Ok((connection, Some(owner)))
+                };
+                let primary = async {
+                    self.hints.set_endpoint_info(hint.clone());
+                    let connection = self.endpoint.connect(hint, alpn).await?;
+                    Result::Ok((connection, None))
+                };
+                tokio::pin!(direct);tokio::pin!(primary);
+                let result = tokio::select! {
+                    direct_result = &mut direct => match direct_result { Ok(value)=>Ok(value), Err(_)=>primary.await },
+                    primary_result = &mut primary => match primary_result { Ok(value)=>Ok(value), Err(_)=>direct.await },
+                }?;
+                generation.isolated = result.1.clone();
+                if result.1.is_none() { generation.changed = false; }
+                result
+            } else {
+                match generation.isolated.clone() {
                 Some(owner) => (owner.endpoint.connect(hint, alpn).await?, Some(owner)),
                 None if generation.changed => {
                     // Public iroh 1.7 cannot clear the stale initial route per dial.
@@ -368,6 +420,7 @@ impl DirectEndpoint {
                     self.hints.set_endpoint_info(hint.clone());
                     (self.endpoint.connect(hint, alpn).await?, None)
                 }
+                }
             };
             if self.closed.load(Ordering::Acquire) {
                 connection.close(1u32.into(), b"endpoint closed");
@@ -377,6 +430,7 @@ impl DirectEndpoint {
                 return error("unexpected authenticated peer");
             }
             let transport = TransportInfo {
+                recoveries: 0, probe_attempts: 0,
                 mode: self.mode(),
                 paths: vec![],
                 isolated: owner.is_some(),
@@ -388,6 +442,11 @@ impl DirectEndpoint {
                 connection,
                 _owner: owner,
                 transport,
+                recovery: self.config.automatic().then(|| recovery::Recovery {
+                    endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
+                    probes: self.probes.clone(), closed: self.closed.clone(), alpn,
+                    attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
+                }),
                 config: self.config.clone(),
             })
         })
@@ -540,7 +599,7 @@ async fn build_with_until(
     let transport = QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
-        .stream_receive_window(4096u32.into())
+        .stream_receive_window(if config.automatic() { 8192u32 } else { 4096u32 }.into())
         .receive_window(32768u32.into())
         .build();
     let mut builder = Endpoint::builder(presets::Minimal)
@@ -852,12 +911,15 @@ mod tests {
                 connection,
                 _owner: Some(owner),
                 transport: TransportInfo {
+                    recoveries: 0,
+                    probe_attempts: 0,
                     isolated: true,
                     local_addresses: Vec::new(),
                     mode: "direct_private",
                     paths: vec![],
                 },
                 config: NetworkConfig::default(),
+                recovery: None,
             }));
         }
         assert_eq!(main.isolated_channels(), 4);

@@ -175,14 +175,22 @@ impl NetworkConfig {
         };
         let paths = connection.paths();
         if paths.is_empty()
-            || paths.iter().filter(|p| p.is_selected()).count() != 1
+            || if self.automatic() {
+                paths.iter().filter(|p| p.is_selected()).count() > 1
+            } else {
+                paths.iter().filter(|p| p.is_selected()).count() != 1
+            }
             || paths.iter().any(|p| match p.remote_addr() {
                 iroh::TransportAddr::Relay(actual) => actual != url,
                 iroh::TransportAddr::Ip(_) => !self.automatic(),
                 _ => true,
             })
         {
-            return error("connection violated configured relay_only route");
+            return error(if self.automatic() {
+                "connection violated auto_direct_relay allowed routes"
+            } else {
+                "connection violated configured relay_only route"
+            });
         }
         Ok(())
     }

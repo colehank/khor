@@ -41,4 +41,4 @@ before/after是实际连接路径快照，列出kind、selected、是否配置Re
 
 自动模式的 ready 表示明确 IP 已绑定。可选 Relay 尚未注册、离线、拒绝或不兼容时，健康直连仍可使用；它不承诺 Relay 已可承载业务。严格 relay_only 的 ready 条件及禁止 IP 的语义保持不变。CLI 的 ready 标识为 auto-direct-relay，本地 _network.mode 为 auto_direct_relay，实际选中路径仍以每笔真实回复的路径和 STREAM 计数为准。
 
-本项分批推进。原生自动模式已在隔离真实 PTY 场景中，从保留原生 Pong 但丢业务数据的 Relay 切到直连，原连接与输入回执保持。相反方向的直连黑洞原生实现仍出现五秒超时，当前不能称为双向业务恢复已完成。独立夹具和同主 Endpoint 原生复拨实验见 [tests/recovery](../../tests/recovery/README.md)，后续恢复护栏必须在真实业务与授权负例通过后接入门禁。
+本项分批推进。仅原生自动选路在重复故障下双向均有失败，不能以新拨号成功代替原业务恢复。当前恢复机制、原请求期限和输入不重放约束见[业务恢复](business-recovery.md)。独立故障夹具和同主 Endpoint 复拨实验见 [tests/recovery](../../tests/recovery/README.md)。

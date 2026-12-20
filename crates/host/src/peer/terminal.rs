@@ -111,10 +111,16 @@ struct TrackedConnection {
     pending: bool,
     retiring: bool,
 }
+struct WriteEpoch {
+    value: String,
+    at: Instant,
+}
 #[derive(Default)]
 struct Registry {
     writers: BTreeMap<String, Writer>,
     connections: BTreeMap<usize, TrackedConnection>,
+    // Bounded by current grants. Retained after disconnect, cleared on detach.
+    write_epochs: BTreeMap<String, WriteEpoch>,
 }
 impl Registry {
     fn add_view(&mut self, connection: usize, view: View, implicit_read: bool) -> Result<()> {
@@ -246,6 +252,27 @@ struct Request {
     grant: Option<String>,
     action: Action,
     within_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resume_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    progress: bool,
+}
+struct ResponseCheck {
+    scope: Scope,
+    grant: Option<String>,
+    write: bool,
+}
+impl ResponseCheck {
+    fn of(request: &Request) -> Self {
+        Self {
+            scope: request.scope.clone(),
+            grant: request.grant.clone(),
+            write: matches!(
+                request.action,
+                Action::Input { .. } | Action::Receipt { .. } | Action::WriteReady
+            ),
+        }
+    }
 }
 struct Cancellation(Arc<std::sync::atomic::AtomicBool>);
 impl Drop for Cancellation {
@@ -370,6 +397,8 @@ impl PeerHost {
                 grant: None,
                 writable: false,
                 write_view: false,
+                recovery_version: false,
+                write_epoch: None,
             })
         })
         .await
@@ -418,17 +447,48 @@ impl PeerHost {
                 request.scope.validate()?;
                 let detach = matches!(request.action, Action::Detach);
                 let deadline = started + Duration::from_millis(request.within_ms.min(5000));
+                let framed = request.progress;
+                if framed && matches!(request.action, Action::Attach { .. } | Action::Detach) {
+                    return error("progress requires an established view");
+                }
+                let check = framed.then(|| ResponseCheck::of(&request));
                 let value = tokio::time::timeout_at(
                     deadline.into(),
-                    self.terminal_dispatch(
-                        peer,
-                        connection.stable_id(),
-                        request,
-                        deadline,
-                        live.clone(),
-                    ),
+                    progress_while(&mut send, framed, async {
+                        if let Some(check) = &check {
+                            self.terminal_response_allowed(
+                                peer,
+                                connection.stable_id(),
+                                check,
+                                deadline,
+                                &live,
+                            )
+                            .await?;
+                        }
+                        let value = self
+                            .terminal_dispatch(
+                                peer,
+                                connection.stable_id(),
+                                request,
+                                deadline,
+                                live.clone(),
+                            )
+                            .await;
+                        // No late protected data after revocation or writer takeover.
+                        if let Some(check) = &check {
+                            self.terminal_response_allowed(
+                                peer,
+                                connection.stable_id(),
+                                check,
+                                deadline,
+                                &live,
+                            )
+                            .await?;
+                        }
+                        value
+                    }),
                 )
-                .await?;
+                .await??;
                 let reply = match value {
                     Ok(value) => Reply {
                         version: VERSION,
@@ -450,6 +510,9 @@ impl PeerHost {
                 let bytes = serde_json::to_vec(&reply)?;
                 if bytes.len() > REPLY {
                     return error("terminal reply oversized");
+                }
+                if framed {
+                    send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
                 }
                 send.write_all(&bytes).await?;
                 send.finish()?;
@@ -489,6 +552,55 @@ impl PeerHost {
             // the per-session lock and blocking IO permit between bounded polls.
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+    async fn terminal_response_allowed(
+        &self,
+        peer: DeviceId,
+        connection: usize,
+        request: &ResponseCheck,
+        deadline: Instant,
+        live: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let permit = self.io.clone().acquire_owned().await?;
+        let store = self.store.clone();
+        let node = self.id;
+        let gateway = self.terminal.clone().ok_or("terminal disabled")?;
+        let scope = request.scope.clone();
+        let grant = request.grant.clone();
+        let live = live.clone();
+        let write = request.write;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let record: PairRecord = store.read_record()?.ok_or("not paired")?;
+            record.validate(node)?;
+            if Instant::now() >= deadline
+                || !live.load(std::sync::atomic::Ordering::Acquire)
+                || store.identity()?.id() != node
+                || !record.peers.contains(&peer.to_string())
+                || !record
+                    .terminals
+                    .iter()
+                    .any(|g| Some(&g.id) == grant.as_ref() && g.allows(peer, &scope, write))
+                || session(&gateway.runtime, &scope.session)?.generation != scope.generation
+            {
+                return error("terminal authorization changed");
+            }
+            if write {
+                let active = gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?;
+                if !active.writers.get(&scope.session).is_some_and(|w| {
+                    w.connection == connection
+                        && w.view.attachment == scope.attachment
+                        && Some(&w.view.grant) == grant.as_ref()
+                }) {
+                    return error("writer superseded");
+                }
+            }
+            Ok(())
+        })
+        .await?
     }
     async fn terminal_lock(
         &self,
@@ -604,6 +716,7 @@ impl PeerHost {
             if store.identity()?.id() != node {
                 return error("identity changed");
             }
+            let snapshot_started = Instant::now();
             let mut record: PairRecord = store.read_record()?.ok_or("not paired")?;
             record.validate(node)?;
             if !record.peers.contains(&peer.to_string()) {
@@ -620,6 +733,13 @@ impl PeerHost {
                 return error("stale generation");
             }
             if let Action::Attach { write, resume } = request.action {
+                if request.grant.as_deref().is_some_and(|id| id != grant.id) {
+                    return error("stale recovery grant");
+                }
+                if request.resume_epoch.is_some() && (!write || !resume) {
+                    return error("recovery epoch requires the original writer");
+                }
+                let mut write_epoch = None;
                 if write && !grant.writable {
                     return error("read-only grant");
                 }
@@ -636,6 +756,9 @@ impl PeerHost {
                             .active
                             .lock()
                             .map_err(|_| "writer registry poisoned")?;
+                        if request.resume_epoch.as_ref().is_some_and(|epoch| active.write_epochs.get(&grant.id).map(|f|&f.value) != Some(epoch)) {
+                            return error("writer recovery epoch changed");
+                        }
                         if active
                             .writers
                             .get(&request.scope.session)
@@ -650,6 +773,7 @@ impl PeerHost {
                     {
                         return error("attachment cancelled");
                     }
+                    let next_epoch = local::token()?;
                     record.terminals[index].attachment = Some(request.scope.attachment.clone());
                     store.update_record::<PairRecord>(|latest| {
                         latest.validate(node)?;
@@ -670,6 +794,15 @@ impl PeerHost {
                     }
                     let view = View::new(&request.scope, &grant.id, peer, true);
                     active.add_view(connection, view.clone(), false)?;
+                    // The per-session lock protects the check and commit. No
+                    // authorization filesystem IO runs under this memory lock.
+                    let valid: BTreeSet<_> = record.terminals.iter().map(|g|g.id.clone()).collect();
+                    active.write_epochs.retain(|id,epoch|valid.contains(id) || epoch.at >= snapshot_started);
+                    if active.write_epochs.len() == 128 && !active.write_epochs.contains_key(&grant.id) {
+                        return error("writer recovery epoch capacity reached");
+                    }
+                    active.write_epochs.insert(grant.id.clone(),WriteEpoch { value: next_epoch.clone(), at: Instant::now() });
+                    write_epoch = Some(next_epoch);
                     let previous = active.writers.insert(
                         request.scope.session.clone(),
                         Writer {
@@ -693,7 +826,7 @@ impl PeerHost {
                             false,
                         )?;
                 }
-                return Ok(json!({"session":current.public(),"grant":grant.id,"writable":write}));
+                return Ok(json!({"session":current.public(),"grant":grant.id,"writable":write,"recovery_version":1,"write_epoch":write_epoch}));
             }
             if request.grant.as_deref() != Some(&grant.id) {
                 return error("stale grant");
@@ -734,6 +867,7 @@ impl PeerHost {
                     .lock()
                     .map_err(|_| "writer registry poisoned")?;
                 registry.writers.remove(&request.scope.session);
+                registry.write_epochs.remove(&grant.id);
                 if let Some(tracked) = registry.connections.get_mut(&connection) {
                     tracked
                         .views
@@ -827,6 +961,15 @@ impl PeerHost {
     }
 }
 
+#[derive(Debug)]
+struct Unresponsive;
+impl std::fmt::Display for Unresponsive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unresponsive business delivery; input must not be replayed")
+    }
+}
+impl std::error::Error for Unresponsive {}
+
 pub struct TerminalClient {
     host: PeerHost,
     connection: khor_network::p2p::OpenedConnection,
@@ -834,6 +977,8 @@ pub struct TerminalClient {
     grant: Option<String>,
     writable: bool,
     write_view: bool,
+    recovery_version: bool,
+    write_epoch: Option<String>,
 }
 impl TerminalClient {
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
@@ -856,6 +1001,8 @@ impl TerminalClient {
                     grant: None,
                     action: Action::Attach { write, resume },
                     within_ms: 5000,
+                    resume_epoch: None,
+                    progress: false,
                 },
                 Instant::now() + REQUEST,
             )
@@ -869,6 +1016,8 @@ impl TerminalClient {
             self.writable = reply.value["writable"].as_bool().unwrap_or(false) && write;
             self.write_view = self.writable;
             self.scope = Some(scope);
+            self.recovery_version = reply.value["recovery_version"] == 1;
+            self.write_epoch = reply.value["write_epoch"].as_str().map(str::to_owned);
         }
         Ok(reply)
     }
@@ -889,13 +1038,15 @@ impl TerminalClient {
         let scope = self.scope.clone().ok_or("not attached")?;
         if matches!(action, Action::Input { .. }) {
             let ready = self
-                .exchange(
+                .exchange_recovering(
                     Request {
                         version: VERSION,
                         scope: scope.clone(),
                         grant: self.grant.clone(),
                         action: Action::WriteReady,
                         within_ms: 5000,
+                        resume_epoch: None,
+                        progress: false,
                     },
                     deadline,
                 )
@@ -907,13 +1058,15 @@ impl TerminalClient {
         }
         let detach = matches!(action, Action::Detach);
         let reply = self
-            .exchange(
+            .exchange_recovering(
                 Request {
                     version: VERSION,
                     scope,
                     grant: self.grant.clone(),
                     action,
                     within_ms: 5000,
+                    resume_epoch: None,
+                    progress: false,
                 },
                 deadline,
             )
@@ -926,15 +1079,83 @@ impl TerminalClient {
             self.writable = false;
             self.write_view = false;
             self.grant = None;
+            self.write_epoch = None;
         }
         Ok(reply)
     }
+    async fn exchange_recovering(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
+        let retry = match &request.action {
+            Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
+            Action::WriteReady => Some(Action::WriteReady),
+            Action::Receipt { request } | Action::Input { request, .. } => Some(Action::Receipt {
+                request: request.clone(),
+            }),
+            _ => None,
+        };
+        let scope = request.scope.clone();
+        let result = self.exchange(request, deadline).await;
+        let Err(failure) = &result else {
+            return result;
+        };
+        if !self.recovery_version || !failure.is::<Unresponsive>() || retry.is_none() {
+            return result;
+        }
+        let grant = self.grant.clone().ok_or("recovery grant missing")?;
+        if self.write_view && self.write_epoch.is_none() {
+            return error("writer recovery epoch missing");
+        }
+        self.host.authorize(self.connection.remote_id()).await?;
+        let was_writable = self.writable;
+        let next = self.connection.redial_until(deadline.into()).await?;
+        self.host.authorize(next.remote_id()).await?;
+        self.connection = next;
+        self.writable = false;
+        let restored = self
+            .exchange(
+                Request {
+                    version: VERSION,
+                    scope: scope.clone(),
+                    grant: Some(grant.clone()),
+                    action: Action::Attach {
+                        write: self.write_view,
+                        resume: self.write_view,
+                    },
+                    within_ms: 5000,
+                    resume_epoch: self.write_epoch.clone(),
+                    progress: false,
+                },
+                deadline,
+            )
+            .await?;
+        if !restored.ok {
+            return Ok(restored);
+        }
+        if restored.value["grant"] != grant
+            || restored.value["session"]["id"] != scope.session
+            || restored.value["session"]["generation"] != scope.generation
+        {
+            return error("recovery target or grant changed");
+        }
+        self.write_epoch = restored.value["write_epoch"].as_str().map(str::to_owned);
+        self.writable = was_writable && restored.value["writable"] == true;
+        self.exchange(
+            Request {
+                version: VERSION,
+                scope,
+                grant: Some(grant),
+                action: retry.ok_or("unsafe recovery action")?,
+                within_ms: 5000,
+                resume_epoch: None,
+                progress: false,
+            },
+            deadline,
+        )
+        .await
+    }
     async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
-        tokio::time::timeout(REQUEST, async {
-            self.connection.check_policy()?;
+        tokio::time::timeout_at(deadline.into(), async {
             let peer = self.connection.remote_id();
             self.host.authorize(peer).await?;
-            let (mut send, mut recv) = self.connection.open_bi().await?;
             request.within_ms = deadline
                 .saturating_duration_since(Instant::now())
                 .as_millis()
@@ -942,13 +1163,33 @@ impl TerminalClient {
             if request.within_ms == 0 {
                 return error("terminal request expired");
             }
+            request.progress = self.connection.automatic_recovery()
+                && self.recovery_version
+                && !matches!(request.action, Action::Attach { .. } | Action::Detach);
             let bytes = serde_json::to_vec(&request)?;
             if bytes.len() > FRAME {
                 return error("terminal request too large");
             }
-            send.write_all(&bytes).await?;
-            send.finish()?;
-            let reply: Reply = serde_json::from_slice(&recv.read_to_end(REPLY).await?)?;
+            let monitor = self.recovery_version
+                && !matches!(request.action, Action::Attach { .. } | Action::Detach);
+            let bytes = match self
+                .connection
+                .exchange_until(
+                    &bytes,
+                    REPLY,
+                    deadline.into(),
+                    monitor,
+                    request.progress,
+                    || self.host.authorize(peer),
+                )
+                .await?
+            {
+                khor_network::p2p::Exchange::Reply(bytes) => bytes,
+                khor_network::p2p::Exchange::Unresponsive => {
+                    return Err(Box::new(Unresponsive) as _);
+                }
+            };
+            let reply: Reply = serde_json::from_slice(&bytes)?;
             if reply.version != VERSION
                 || reply.node != peer.to_string()
                 || reply.subject != self.host.id.to_string()
@@ -1098,11 +1339,91 @@ mod tests {
                     grant: Some(grant),
                     action,
                     within_ms: 5000,
+                    resume_epoch: None,
+                    progress: false,
                 },
                 Instant::now() + REQUEST,
             )
             .await
             .unwrap()
+    }
+    async fn restore(client: &TerminalClient, grant: &str, epoch: &str) -> Reply {
+        client
+            .exchange(
+                Request {
+                    version: VERSION,
+                    scope: scope("alpha"),
+                    grant: Some(grant.into()),
+                    action: Action::Attach {
+                        write: true,
+                        resume: true,
+                    },
+                    within_ms: 5000,
+                    resume_epoch: Some(epoch.into()),
+                    progress: false,
+                },
+                Instant::now() + REQUEST,
+            )
+            .await
+            .unwrap()
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_resume_requires_current_grant_epoch_and_cannot_take_a_new_writer() {
+        let lab = Lab::new().await;
+        let mut other = lab.client().await;
+        assert!(other.attach(scope("beta"), true, false).await.unwrap().ok);
+        let independent = lab.writer("beta");
+        let mut first = lab.client().await;
+        let reply = first.attach(scope("alpha"), true, false).await.unwrap();
+        assert!(reply.ok);
+        let grant = reply.value["grant"].as_str().unwrap();
+        let epoch = reply.value["write_epoch"].as_str().unwrap();
+        first.close();
+        lab.connections(1).await;
+        let recovered = lab.client().await;
+        let reply = restore(&recovered, grant, epoch).await;
+        assert!(reply.ok);
+        let rotated = reply.value["write_epoch"].as_str().unwrap();
+        assert_ne!(epoch, rotated);
+        let mut explicit = lab.client().await;
+        assert!(
+            explicit
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok
+        );
+        let winner = lab.writer("alpha");
+        let late = lab.client().await;
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "late recovery replaced the explicit writer"
+        );
+        assert_eq!(lab.writer("alpha"), winner);
+        assert_eq!(
+            lab.writer("beta"),
+            independent,
+            "another session was disturbed"
+        );
+        assert!(explicit.act(Action::Detach).await.unwrap().ok);
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "detach resurrected an old writer"
+        );
+        lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        lab.owner
+            .grant_terminal(&lab.runtime, lab.caller.id, "alpha", true)
+            .unwrap();
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "new grant inherited the old epoch"
+        );
+        other.close();
+        late.close();
+        explicit.close();
+        recovered.close();
+        lab.connections(0).await;
+        lab.finish().await;
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn session_lock_contention_waits_only_for_the_lock_and_releases_io_capacity() {

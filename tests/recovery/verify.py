@@ -82,6 +82,9 @@ try:
     call(cli('pair',a,bid));call(cli('pair',b,aid));call(cli('grant-terminal',b,runtime,aid,session['id'],'write'))
     serving=launch(cli('serve-terminal',b,'127.0.0.1:0',runtime,profile=cfg),env=udp_gate('server-udp'))
     address=receive(serving)['addresses'][0]
+    status_process=launch(cli('probe',a,'127.0.0.1:0',bid,address,profile=cfg),env=udp_gate('status-udp'))
+    status=receive(status_process);assert status_process.wait(timeout=7)==0
+    assert status['ok'] and status['reply']['node']==bid and status['reply']['subject']==aid,status
     client=launch(cli('terminal',a,'127.0.0.1:0',bid,address,session['id'],session['generation'],'recovery-view','write',profile=cfg),env=udp_gate('caller-udp'))
     attached=receive(client);assert attached['ok'] and selected(attached,'relay' if direction=='relay-to-direct' else 'ip'),attached
     counter=runtime_root/'counter'
@@ -110,7 +113,7 @@ try:
     assert attached['value']['session']['shell_pid']==session['shell_pid']
     receipt,_=act(client,{'op':'receipt','request':'1'});assert receipt['ok'] and receipt['value']['state']=='delivered'
     assert counter.read_bytes()==b'X'
-    results.append({'case':direction,'passed':True,'recovery_ms':elapsed,'dropped_data_frames':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True})
+    results.append({'case':direction,'passed':True,'recovery_ms':elapsed,'dropped_data_frames':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True,'application_recoveries':read['_network']['after'].get('recoveries',0),'probe_attempts':read['_network']['after'].get('probe_attempts',0)})
     (root/'results.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results))
 except Exception as error:
     failure={'case':direction,'passed':False,'error':type(error).__name__,
