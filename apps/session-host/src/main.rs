@@ -1,7 +1,11 @@
 #[cfg(unix)]
+mod controller;
+#[cfg(unix)]
 mod platform {
+    use crate::controller::Controller;
     use khor_protocol::*;
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::time::Instant;
     use std::{
         collections::{BTreeMap, VecDeque},
         fs,
@@ -14,6 +18,72 @@ mod platform {
         },
     };
 
+    fn sync_control_offer(
+        control: &mut Controller,
+        last: &mut u64,
+        offer: &mut String,
+    ) -> Result<()> {
+        let epoch = control.epoch(Instant::now());
+        if epoch != *last {
+            let replacement = token()?;
+            *offer = replacement;
+            *last = epoch;
+        }
+        Ok(())
+    }
+    fn geometry(master: &dyn portable_pty::MasterPty) -> Result<TerminalGeometry> {
+        let size = master.get_size()?;
+        Ok(TerminalGeometry {
+            columns: size.cols,
+            rows: size.rows,
+        })
+    }
+    fn gateway_active(dir: &std::path::Path) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let runtime = dir
+            .parent()
+            .and_then(std::path::Path::parent)
+            .ok_or("missing runtime scope")?;
+        let path = runtime.join("remote-terminal.lock");
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+            Ok(meta)
+                if !meta.is_file()
+                    || meta.uid() != dir.metadata()?.uid()
+                    || meta.mode() & 0o077 != 0 =>
+            {
+                return fail("unsafe gateway ownership record");
+            }
+            Ok(_) => {}
+        }
+        let file = fs::File::open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
+    }
+    fn control_info(
+        control: &mut Controller,
+        proof: &ControllerProof,
+        session: &Session,
+        master: &dyn portable_pty::MasterPty,
+        state: &Mutex<WriterState>,
+        buffer: &Mutex<Buffer>,
+        highwater: u64,
+    ) -> Result<ControllerLease> {
+        let within_ms = control.remaining(proof, Instant::now())?;
+        let ready = !state.lock().expect("writer state mutex").busy;
+        Ok(ControllerLease {
+            generation: session.generation.clone(),
+            epoch: proof.epoch,
+            within_ms,
+            geometry: geometry(master)?,
+            next_sequence: highwater.checked_add(1).filter(|_| ready),
+            cursor: buffer.lock().expect("buffer mutex").end,
+        })
+    }
     struct Buffer {
         bytes: VecDeque<u8>,
         end: u64,
@@ -54,6 +124,8 @@ mod platform {
             pid: std::process::id(),
         };
         let mut current_offer = token()?;
+        let mut controller = Controller::default();
+        let mut offer_control_epoch = 0;
         let pair = native_pty_system().openpty(PtySize {
             rows: 24,
             cols: 80,
@@ -155,23 +227,50 @@ mod platform {
                         if id != session.id || generation != Some(&session.generation) {
                             return fail("session or generation mismatch");
                         }
+                        sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;
                         let offered_input = match &request.op {
                             Op::InputOffered { offer, intent, .. } => Some((offer.clone(), intent.clone())),
+                            Op::InputControlled{intent,..}=>Some((current_offer.clone(),intent.clone())),
                             _ => None,
                         };
+                        let controlled=match &request.op{Op::InputControlled{proof,..}=>Some(proof.clone()),_=>None};
                         match request.op {
                             Op::Read { cursor, .. } => {
                                 let mut output = snapshot(&buffer, cursor, false);
                                 if cursor == u64::MAX {
                                     output.input_ready =
-                                        Some(!state.lock().expect("writer state mutex").busy);
+                                        Some(!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now()));
                                 }
                                 Ok(Reply::yes(output))
                             }
                             Op::WriteOffer { .. } => {
-                                let ready = !state.lock().expect("writer state mutex").busy;
+                                let ready = !state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now());
                                 let offer = highwater.checked_add(1).filter(|_| ready).map(|sequence| InputOffer { sequence, nonce: current_offer.clone() });
                                 Ok(Reply::yes(WriteOffer { input_ready: ready && offer.is_some(), offer }))
+                            }
+                            Op::TerminalInfo{..}=>{
+                                let now=Instant::now();let held=controller.held(now);let busy=state.lock().expect("writer state mutex").busy;
+                                Ok(Reply::yes(TerminalInfo{generation:session.generation.clone(),geometry:geometry(pair.master.as_ref())?,controller_epoch:controller.epoch(now),held,can_claim:!held&&!busy&&!gateway_active(&dir)?}))
+                            }
+                            Op::AcquireController{epoch,controller:token,..}=>{
+                                let now=Instant::now();
+                                if state.lock().expect("writer state mutex").busy{return fail("input pending; controller unchanged");}
+                                if !controller.held(now)&&gateway_active(&dir)?{return fail("gateway controls terminal admission; local controller unavailable");}
+                                let proof=controller.claim(epoch,token,now)?;
+                                sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;
+                                Ok(Reply::yes(control_info(&mut controller,&proof,&session,pair.master.as_ref(),&state,&buffer,highwater)?))
+                            }
+                            Op::ControllerStatus{proof,..}=>Ok(Reply::yes(control_info(&mut controller,&proof,&session,pair.master.as_ref(),&state,&buffer,highwater)?)),
+                            Op::RenewController{proof,..}=>{
+                                controller.renew(&proof,Instant::now())?;
+                                Ok(Reply::yes(control_info(&mut controller,&proof,&session,pair.master.as_ref(),&state,&buffer,highwater)?))
+                            }
+                            Op::ReleaseController{proof,..}=>{controller.release(&proof,Instant::now())?;sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;Ok(Reply::yes("controller released"))}
+                            Op::ResizeTerminal{proof,columns,rows,..}=>{
+                                if !controller.owns(&proof,Instant::now()){return fail("current controller required for resize");}
+                                if columns==0||columns>512||rows==0||rows>256{return fail("terminal geometry out of bounds");}
+                                pair.master.resize(PtySize{cols:columns,rows,pixel_width:0,pixel_height:0})?;
+                                Ok(Reply::yes(geometry(pair.master.as_ref())?))
                             }
                             Op::ReceiptOffered { request, intent, .. } => {
                                 if !valid_id(&intent) || request.parse::<u64>().ok().map(|number|number.to_string()).as_deref()!=Some(request.as_str()) {
@@ -190,7 +289,7 @@ mod platform {
                                 let receipt = state.receipts.get(&request).ok_or("receipt expired or unknown")?;
                                 Ok(Reply::yes(receipt.legacy_receipt()?))
                             }
-                            Op::Input { request, bytes, .. } | Op::InputOffered { request, bytes, .. } => {
+                            Op::Input { request, bytes, .. } | Op::InputOffered { request, bytes, .. } | Op::InputControlled{request,bytes,..}=> {
                                 if !valid_id(&request)
                                     || request.parse::<u64>().is_err()
                                     || bytes.len() > CHUNK
@@ -218,6 +317,11 @@ mod platform {
                                         Some((_, intent)) => Ok(Reply::yes(old.offered_receipt(&request, intent)?)),
                                         None => Ok(Reply::yes(old.legacy_receipt()?)),
                                     };
+                                }
+                                let permitted=match &controlled{Some(proof)=>controller.owns(proof,Instant::now()),None=>!controller.held(Instant::now())};
+                                if !permitted {
+                                    if let Some((_,intent))=&offered_input && request.parse::<u64>().is_ok_and(|sequence|sequence>highwater){return Ok(input_refused(&session.generation,&request,intent));}
+                                    return fail("controller changed; input outcome must be queried by original identity");
                                 }
                                 if state.lock().expect("writer state mutex").busy {
                                     if let Some((_,intent))=&offered_input

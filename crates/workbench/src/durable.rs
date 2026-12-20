@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 mod coordination;
 pub use coordination::*;
+mod delegation;
+pub use delegation::*;
 
 pub const MAX_INPUT: usize = 16 * 1024;
 pub const MAX_BODY: usize = 32 * 1024;

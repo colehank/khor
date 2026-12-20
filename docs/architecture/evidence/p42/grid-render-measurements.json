@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-20",
+  "platform": "Apple Silicon macOS",
+  "build": "dev, debug info off, explicit QA feature",
+  "window": [
+    400,
+    500
+  ],
+  "method": "libproc RUSAGE_INFO_V4, 100ms physical/resident samples; own-window ScrollEvent; PNG decoded after process cleanup",
+  "limits": "Short fixture: 20 pointer events per geometry, not release/long-run acceptance. 256MiB was a measurement safety stop, not a relaxed product budget.",
+  "before": {
+    "candidate": "124c26d7bb03a1b568266d2b5e9b7fa1570ca307",
+    "default_80x24": {
+      "physical_peak_bytes": 103252904,
+      "scroll_p50_ms": 64.31,
+      "scroll_max_ms": 108.13
+    },
+    "maximum_512x256": {
+      "physical_peak_bytes": 432374960,
+      "safety_stopped": true,
+      "interaction_completed": false
+    }
+  },
+  "after": {
+    "implementation": "one GPUI canvas, visible cells shaped/painted under ancestor clip; complete mature parser state retained",
+    "default_80x24": {
+      "physical_peak_bytes": 90096528,
+      "resident_peak_bytes": 120668160,
+      "scroll_p50_ms": 66.12,
+      "scroll_max_ms": 73.12
+    },
+    "maximum_512x256": {
+      "physical_peak_bytes": 108135312,
+      "resident_peak_bytes": 138723328,
+      "resize_observation_seconds": 0.305,
+      "scroll_p50_ms": 68.19,
+      "scroll_max_ms": 73.08,
+      "interaction_completed": true
+    }
+  }
+}

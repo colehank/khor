@@ -90,6 +90,8 @@ struct Desktop {
     image: Option<crate::qa::Image>,
     #[cfg(feature = "qa")]
     glyph_pixels: Option<usize>,
+    #[cfg(feature = "qa")]
+    image_generation: u64,
     _appearance: Subscription,
 }
 impl Desktop {
@@ -136,6 +138,8 @@ impl Desktop {
             image: options.image,
             #[cfg(feature = "qa")]
             glyph_pixels: None,
+            #[cfg(feature = "qa")]
+            image_generation: 0,
             _appearance: appearance,
         };
         #[cfg(feature = "qa")]
@@ -156,7 +160,21 @@ impl Desktop {
                                         command.get("serial").and_then(|value| value.as_u64())
                                     && serial > this.command_serial
                                 {
-                                    if command
+                                    if let Some(path) = command
+                                        .get("capture_image")
+                                        .and_then(|value| value.as_str())
+                                    {
+                                        if let Ok(image) =
+                                            crate::qa::Image::create(std::path::Path::new(path))
+                                        {
+                                            this.image_generation =
+                                                this.image_generation.saturating_add(1);
+                                            this.image = Some(image);
+                                            this.glyph_pixels = None;
+                                        }
+                                        this.command_serial = serial;
+                                        cx.notify();
+                                    } else if command
                                         .get("refresh_catalog")
                                         .and_then(|value| value.as_bool())
                                         == Some(true)
@@ -765,6 +783,7 @@ impl Render for Desktop {
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
             );
+            let image_generation = self.image_generation;
             cx.on_next_frame(window, move |_this, window, cx| {
                 if let Ok(image) = window.render_to_image() {
                     let write = cx.background_executor().spawn(async move {
@@ -774,8 +793,10 @@ impl Render for Desktop {
                     cx.spawn(async move |weak, cx| {
                         if let Ok(pixels) = write.await {
                             let _ = weak.update(cx, |this, cx| {
-                                this.glyph_pixels = Some(pixels);
-                                cx.notify();
+                                if image_generation == this.image_generation {
+                                    this.glyph_pixels = Some(pixels);
+                                    cx.notify();
+                                }
                             });
                         }
                     })

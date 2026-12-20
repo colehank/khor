@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import terminal_policy
+import vendor_policy
 try:
     import tomllib
 except ImportError:  # Python 3.8-3.10 development hosts; CI uses stdlib tomllib.
@@ -168,4 +170,9 @@ if __name__ == "__main__":
     graph = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"], cwd=ROOT))
     check_graph(graph)
     negative_controls(graph)
-    print("Dependency policy: exact archives, Windows-only chrono and Desktop-only font parser verified; 14 negative controls rejected")
+    terminal_policy.check_graph(graph)
+    vendor_policy.check_graph(graph)
+    vendor_policy.check_configuration()
+    vendor_policy.negative_controls(graph)
+    terminal_policy.negative_controls(graph)
+    print("Dependency policy: exact archives, Windows-only chrono and Desktop-only font parser verified; original, terminal and upstream vendor negative controls rejected")

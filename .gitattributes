@@ -1,1 +1,4 @@
+# Reviewed vendored files retain their original bytes on every checkout.
 /vendor/iroh/** -text
+third_party/** -text
+docs/architecture/evidence/**/*.patch -text

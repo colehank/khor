@@ -18,7 +18,8 @@
     "input_batches_per_controller": 500,
     "partial_stdin_idle_seconds": 35,
     "lifetime_seconds": 310,
-    "input_replays": 0
+    "input_replays": 0,
+    "shared_vendor_source_and_dependency_negative_controls": true
   },
   "independent_reported": {
     "v13_single_fault_passed": 23,
@@ -33,10 +34,10 @@
     "long_read_ms": 4650.8
   },
   "remaining": [
+    "execute the common full-product and upstream-registry advisory checks",
     "resolve independently observed non-deadline restoration failure",
-    "register and execute the common vendor registry advisory mirror",
-    "synchronize current origin/rebuild and revalidate protocol integrations",
     "measure complete endpoint/path-probe cost and strict Relay idle retries",
     "Peer Relay, SSH, borrowed exit and mobile verification remain separate"
-  ]
+  ],
+  "mainline_merged": "07c7bd4821d8a3ab6a502f2af6145d55288782c9"
 }

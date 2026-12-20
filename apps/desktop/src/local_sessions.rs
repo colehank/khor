@@ -293,6 +293,28 @@ impl SessionHandle {
     pub fn is_retired(&self) -> bool {
         self.retired.load(Ordering::Acquire) || self.source.0.retired.load(Ordering::Acquire)
     }
+    /// Observe geometry from the same authenticated Host without claiming control.
+    pub fn terminal_info(&self) -> Result<khor_protocol::TerminalInfo> {
+        self.confirm()?;
+        let reply = call(
+            &self.authority.endpoint,
+            Op::TerminalInfo {
+                session: self.authority.id.clone(),
+                generation: self.authority.generation.clone(),
+            },
+        );
+        self.confirm()?;
+        let reply = reply.map_err(|_| ReadFailure::Unconfirmed)?;
+        if !reply.ok {
+            return Err(ReadFailure::Unconfirmed);
+        }
+        let info: khor_protocol::TerminalInfo =
+            serde_json::from_value(reply.value).map_err(|_| ReadFailure::Unconfirmed)?;
+        if info.generation != self.authority.generation {
+            return Err(ReadFailure::Unconfirmed);
+        }
+        Ok(info)
+    }
     pub fn write_offer(&self) -> Result<WriteOffer> {
         self.confirm()?;
         let reply = call(
@@ -546,6 +568,9 @@ impl Transcript {
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
     pub fn text(&self) -> String {
         match std::str::from_utf8(&self.bytes) {
             Ok(text) => text.to_owned(),
@@ -586,6 +611,69 @@ mod tests {
         .unwrap();
         let source = LocalSessions::open(directory.path()).unwrap();
         (directory, source, session)
+    }
+    #[test]
+    fn late_geometry_reply_cannot_restore_withdrawn_authority() {
+        let (directory, source, mut session) = fixture();
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        session.endpoint.port = listener.local_addr().unwrap().port();
+        khor_protocol::save(
+            &directory.path().join("sessions/session-one/session.json"),
+            &session,
+        )
+        .unwrap();
+        let handle = source.attach(&session.id).unwrap();
+        let worker_listener = listener.try_clone().unwrap();
+        let root = directory.path().to_owned();
+        let worker = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let mut stream = loop {
+                match worker_listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(1))
+                    }
+                    Err(error) => panic!("bounded geometry test accept: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_write_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let request: khor_protocol::Request = khor_protocol::receive(&mut stream).unwrap();
+            assert!(matches!(request.op, Op::TerminalInfo { .. }));
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
+            khor_protocol::send(
+                &mut stream,
+                &Reply::yes(khor_protocol::TerminalInfo {
+                    generation: session.generation,
+                    geometry: khor_protocol::TerminalGeometry {
+                        columns: 80,
+                        rows: 24,
+                    },
+                    controller_epoch: 0,
+                    held: false,
+                    can_claim: true,
+                }),
+            )
+            .unwrap();
+        });
+        let result = handle.terminal_info();
+        worker.join().unwrap();
+        assert!(matches!(result, Err(ReadFailure::Revoked)));
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(handle.terminal_info(), Err(ReadFailure::Revoked)));
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
     #[test]
     fn final_window_retains_the_large_tail_in_one_read_and_still_rechecks_authority() {

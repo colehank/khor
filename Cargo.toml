@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
-exclude = ["vendor/iroh"]
+exclude = ["vendor/iroh", "third_party/vte"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,5 +27,7 @@ unsafe_code = "forbid"
 dbg_macro = "deny"
 todo = "deny"
 
+# Exact published baselines plus reviewed minimal extensions; see vendor policy records.
 [patch.crates-io]
 iroh = { path = "vendor/iroh" }
+vte = { path = "third_party/vte" }

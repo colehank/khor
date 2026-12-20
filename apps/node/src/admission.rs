@@ -92,7 +92,8 @@ impl Admission {
             Op::Read {
                 cursor: u64::MAX, ..
             }
-            | Op::WriteOffer { .. } => (&self.metadata, false),
+            | Op::WriteOffer { .. }
+            | Op::TerminalInfo { .. } => (&self.metadata, false),
             Op::Read { .. } | Op::History { .. } => (&self.reads, true),
             Op::Receipt { .. } | Op::ReceiptOffered { .. } | Op::CreateReceipt { .. } => {
                 (&self.metadata, false)
