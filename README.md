@@ -2,7 +2,7 @@
 
 Khor 以用户任务为中心，在授权范围内协调设备、资源、智能体和插件。访问、执行与网络出口可以分别选择。
 
-重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；可选的私有 iroh 连接提供认证状态查询、同一PTY接续和限时授权。终端CLI在控制视图仍获授权时续期，不再因原30秒闲置或127条命令额度自行退出。图形客户端与持久任务仍在分批接入。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
+重建分支已经有可运行的 Rust 骨架。示例在单个进程里执行，使用本地身份标签和内存中的授权。本机 Unix Node 与独立 PTY 宿主已有实现；可选的私有 iroh 连接提供认证状态查询、同一PTY接续和限时授权。终端CLI在控制视图仍获授权时续期，不再因原30秒闲置或127条命令额度自行退出。可选持久任务保存输入版本、原Run和成果，并按原请求只读核实。图形客户端继续分批接入。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
 
 ## 运行首个 Task
 
@@ -54,6 +54,7 @@ python3 tests/runtime/resources.py target/release/khor-node target/release/khor-
 - [私有设备连接](docs/architecture/device-network.md) 提供 P2.1 的稳定身份、配对与两机认证命令。
 - [远端终端](docs/architecture/remote-terminal.md) 提供 P2.2 的显式会话授权、CLI 接续与输入回执。
 - [临时分享](docs/architecture/temporary-sharing.md) 提供 P2.3 的指定主体、限时资源与分权服务入口。
+- [持久任务](docs/architecture/durable-tasks.md) 提供 P5.1 的权威存储、显式受权执行、版本溯源与原号核实。
 - [网络继承审计](docs/architecture/network-inheritance.md) 对照旧网络能力、补丁退出条件和 P2 分阶段验收。
 - [技术尽调](docs/research/README.md) 汇集上游源码调查、替换条件与验收用例。
 

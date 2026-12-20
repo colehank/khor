@@ -15,6 +15,8 @@ pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod journal;
 mod selected_terminal;
+#[cfg(feature = "tasks")]
+pub mod tasks;
 mod tunnel;
 pub use journal::{Fetch, HttpResult, Outcome};
 pub use selected_terminal::SelectedTerminal;
@@ -131,6 +133,10 @@ impl PeerHost {
         request: Request<Incoming>,
         upgrade: tunnel::Upgrade,
     ) -> Result<Response<Body>> {
+        #[cfg(feature = "tasks")]
+        if request.uri().path() == "/tasks" {
+            return self.task_http(peer, request).await;
+        }
         self.authorize(peer).await?;
         if request.method() == hyper::Method::CONNECT {
             return self.connect_http(peer, request, upgrade).await;
