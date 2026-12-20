@@ -1407,7 +1407,9 @@ impl<D: Doc + 'static> SnapshotReader<D> {
                 object,
                 peer,
                 version: doc.version(),
-                doc: None,
+                // Device inventory and authority checks share one materialized
+                // table even when inventory happened to ask for only the VV.
+                doc: D::batches_imports().then(|| doc.clone()),
             };
             let value = match project(&snapshot) {
                 Some(value) => value,
@@ -1514,6 +1516,22 @@ mod snapshot_boundaries {
         assert!(old.get("later").is_none());
         assert!(new.get("later").is_some());
         assert_eq!(new.version(), writer.doc.version());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn device_inventory_retains_the_snapshot_for_authority_and_additive_refresh() {
+        let (dir, mut writer) = fixture("snapshot-inventory-retention");
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        reader.pile_version(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        assert!(reader.read(&dir, 0x777).unwrap().get("first").is_some());
+        assert_eq!(reads_of(&dir), before);
+        writer.doc.upsert("later", "later", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        assert!(reader.read(&dir, 0x777).unwrap().get("later").is_some());
+        assert_eq!(reads_of(&dir).1 - before.1, 1);
+        drop(writer);
         fs::remove_dir_all(dir).unwrap();
     }
 
