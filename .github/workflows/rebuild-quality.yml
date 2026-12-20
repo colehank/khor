@@ -50,6 +50,9 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
           python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
+          python3 tests/catalog/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/catalog"
+          python3 tests/catalog/sources.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/catalog-sources"
+          python3 tests/catalog/generation.py target/debug/khor-peer "$RUNNER_TEMP/terminal-lab/catalog-generation"
           python3 tests/terminal/admission.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/fsync-gate.so" "$RUNNER_TEMP/terminal-lab/admission"
       - name: Test terminal resume resource reclamation
         run: |

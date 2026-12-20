@@ -39,6 +39,7 @@ impl PrivateStore {
             if store.read_bytes("identity.id")?.is_some()
                 || store.read_bytes("peers.json")?.is_some()
                 || store.read_bytes("sharing.json")?.is_some()
+                || store.read_bytes("catalog.json")?.is_some()
             {
                 return error(
                     "identity key missing from initialized data; restore it instead of rotating",
