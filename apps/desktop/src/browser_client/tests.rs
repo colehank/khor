@@ -36,12 +36,14 @@ async fn helper_exit_keeps_choice_until_explicit_retry_and_drop_reaps_all_helper
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let helper = root.path().join("renderer.py");
     std::fs::write(&helper, r#"#!/usr/bin/env python3
-import json, os, sys
+import fcntl, json, os, sys, tempfile
+lifetime = tempfile.NamedTemporaryFile(prefix='lifetime-', dir=os.path.dirname(__file__), delete=False)
+fcntl.flock(lifetime, fcntl.LOCK_EX)
 for line in sys.stdin:
     c = json.loads(line)
     if c['action'] == 'transport_lost': continue
     if c['action'] == 'mount':
-        with open(os.path.join(os.path.dirname(__file__), 'starts'), 'a') as f: f.write(str(os.getpid())+'\n')
+        with open(os.path.join(os.path.dirname(__file__), 'starts'), 'a') as f: f.write(os.path.basename(lifetime.name)+'\n')
     if 'crash' in c.get('url', ''): sys.exit(2)
     print(json.dumps(dict(event='location', ticket=c['ticket'], url=c['url'])), flush=True)
     print(json.dumps(dict(event='loaded', ticket=c['ticket'])), flush=True)
@@ -86,6 +88,15 @@ for line in sys.stdin:
     wait(&mut state, |s| s.content == Content::Ready).await;
     assert_eq!(state.borrow().url, "http://fixture.test/ready");
     assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2);
+    // Loaded is emitted only after this process acquired its private lifetime
+    // lock. Check that the oracle is actually held before asking it to exit.
+    let running = std::fs::read_to_string(&starts)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap()
+        .to_owned();
+    crate::test_process::assert_held(&root.path().join(running));
     let extra: Vec<_> = (0..3)
         .map(|_| BrowserClient::start(config()).unwrap())
         .collect();
@@ -99,12 +110,11 @@ for line in sys.stdin:
     })
     .await
     .unwrap();
-    for pid in std::fs::read_to_string(&starts).unwrap().lines() {
-        #[cfg(target_os = "linux")]
-        assert!(
-            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
-            "helper must be reaped before view capacity is released"
-        );
+    for file in std::fs::read_dir(root.path()).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("lifetime-") {
+            crate::test_process::assert_released(&file.path());
+        }
     }
     assert!(
         !root.path().join("unused").exists(),

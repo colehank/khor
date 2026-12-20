@@ -7,6 +7,8 @@ pub mod browser_client;
 #[cfg(unix)]
 pub mod local_sessions;
 pub mod terminal_grid;
+#[cfg(all(test, unix))]
+mod test_process;
 pub mod text_output;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

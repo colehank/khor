@@ -247,6 +247,7 @@ jobs:
       - name: Build ordinary desktop without QA writers
         run: |
           cargo build --locked -p khor-desktop
+          cargo test --locked -p khor-desktop
           qa_exit_code=0
           target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-report "$RUNNER_TEMP/forbidden-report" || qa_exit_code=$?
           test "$qa_exit_code" -eq 2
