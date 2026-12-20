@@ -1,6 +1,10 @@
 //! Narrow authenticated gateway to an existing P1 PTY. No remote control-plane forwarding.
 use super::*;
+#[cfg(feature = "peer-relay")]
+mod fallback;
 mod lease;
+#[cfg(feature = "peer-relay")]
+pub use fallback::{FallbackTerminal, SinglePeerFallback};
 use khor_protocol as local;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs::File, path::PathBuf, sync::Mutex, time::Instant};
@@ -1323,6 +1327,43 @@ impl std::fmt::Display for Unresponsive {
 }
 impl std::error::Error for Unresponsive {}
 
+// A local, non-serializable recovery capability. Only an already attached
+// authenticated view can create it; transport selection cannot enlarge it.
+#[derive(Clone)]
+struct RecoveryBinding {
+    subject: DeviceId,
+    target: DeviceId,
+    scope: Scope,
+    grant: String,
+    write_view: bool,
+    writable: bool,
+    write_epoch: Option<String>,
+}
+impl RecoveryBinding {
+    fn check_reply(&self, reply: &Reply) -> Result<Option<String>> {
+        if reply.value["grant"] != self.grant
+            || reply.value["session"]["id"] != self.scope.session
+            || reply.value["session"]["generation"] != self.scope.generation
+            || reply.value["writable"].as_bool() != Some(self.write_view)
+            || reply.value["recovery_version"] != 1
+        {
+            return error("recovery target, grant or capability changed");
+        }
+        let epoch = reply.value["write_epoch"].as_str().map(str::to_owned);
+        if self.write_view && !epoch.as_deref().is_some_and(local::valid_id) {
+            return error("writer recovery epoch missing");
+        }
+        Ok(epoch)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientStep {
+    Normal,
+    PrepareInput,
+    InputAfterReady,
+}
+
 pub struct TerminalClient {
     host: PeerHost,
     connection: khor_network::p2p::OpenedConnection,
@@ -1446,6 +1487,17 @@ impl TerminalClient {
         deadline: Instant,
         foreground: bool,
     ) -> Result<Reply> {
+        self.act_observed(action, deadline, foreground, None, ClientStep::Normal)
+            .await
+    }
+    async fn act_observed(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+    ) -> Result<Reply> {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
@@ -1458,10 +1510,10 @@ impl TerminalClient {
             return error("view is read-only");
         }
         let scope = self.scope.clone().ok_or("not attached")?;
-        if matches!(action, Action::Input { .. }) {
+        if matches!(action, Action::Input { .. }) && step != ClientStep::InputAfterReady {
             self.phase = "preflight";
             let ready = self
-                .exchange_recovering(
+                .exchange_recovering_observed(
                     Request {
                         version: VERSION,
                         scope: scope.clone(),
@@ -1473,6 +1525,7 @@ impl TerminalClient {
                         renew: self.renewal_request(2),
                     },
                     deadline,
+                    observer,
                 )
                 .await?;
             self.writable = ready.ok && self.write_view && ready.value["writable"] == true;
@@ -1483,16 +1536,22 @@ impl TerminalClient {
                 return error("write readiness did not confirm ownership");
             }
         }
-        let renewal = if matches!(action, Action::Input { .. } | Action::Detach) {
+        let renewal = if step == ClientStep::PrepareInput {
+            self.renewal_request(2)
+        } else if matches!(action, Action::Input { .. } | Action::Detach) {
             None
         } else {
             self.renewal_request(1)
         };
         let readiness = matches!(action, Action::WriteReady);
         let detach = matches!(action, Action::Detach);
-        self.phase = "request";
+        self.phase = if step == ClientStep::PrepareInput {
+            "preflight"
+        } else {
+            "request"
+        };
         let reply = self
-            .exchange_recovering(
+            .exchange_recovering_observed(
                 Request {
                     version: VERSION,
                     scope,
@@ -1504,6 +1563,7 @@ impl TerminalClient {
                     renew: renewal,
                 },
                 deadline,
+                observer,
             )
             .await?;
         if !reply.ok {
@@ -1525,7 +1585,12 @@ impl TerminalClient {
         }
         Ok(reply)
     }
-    async fn exchange_recovering(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
+    async fn exchange_recovering_observed(
+        &mut self,
+        request: Request,
+        deadline: Instant,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+    ) -> Result<Reply> {
         let retry = match &request.action {
             Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
             Action::WriteReady => Some(Action::WriteReady),
@@ -1535,55 +1600,27 @@ impl TerminalClient {
             _ => None,
         };
         let scope = request.scope.clone();
-        let result = self.exchange(request, deadline).await;
+        let result = self.exchange_observed(request, deadline, observer).await;
         let Err(failure) = &result else {
             return result;
         };
-        if !self.recovery_version || !failure.is::<Unresponsive>() || retry.is_none() {
+        if observer.is_some()
+            || !self.recovery_version
+            || !failure.is::<Unresponsive>()
+            || retry.is_none()
+        {
             return result;
         }
-        let grant = self.grant.clone().ok_or("recovery grant missing")?;
-        if self.write_view && self.write_epoch.is_none() {
-            return error("writer recovery epoch missing");
-        }
-        self.host.authorize(self.connection.remote_id()).await?;
-        let was_writable = self.writable;
+        let binding = self.recovery_binding()?;
+        self.host.authorize(binding.target).await?;
         self.phase = "redial";
         let next = self.connection.redial_until(deadline.into()).await?;
         self.host.authorize(next.remote_id()).await?;
         self.connection = next;
-        self.writable = false;
-        self.phase = "restore";
-        let restored = self
-            .exchange(
-                Request {
-                    renew: None,
-
-                    version: VERSION,
-                    scope: scope.clone(),
-                    grant: Some(grant.clone()),
-                    action: Action::Attach {
-                        write: self.write_view,
-                        resume: self.write_view,
-                    },
-                    within_ms: 5000,
-                    resume_epoch: self.write_epoch.clone(),
-                    progress: false,
-                },
-                deadline,
-            )
-            .await?;
+        let restored = self.restore_bound_view(&binding, deadline).await?;
         if !restored.ok {
             return Ok(restored);
         }
-        if restored.value["grant"] != grant
-            || restored.value["session"]["id"] != scope.session
-            || restored.value["session"]["generation"] != scope.generation
-        {
-            return error("recovery target or grant changed");
-        }
-        self.write_epoch = restored.value["write_epoch"].as_str().map(str::to_owned);
-        self.writable = was_writable && restored.value["writable"] == true;
         self.phase = "safe_reconciliation";
         self.exchange(
             Request {
@@ -1591,7 +1628,7 @@ impl TerminalClient {
 
                 version: VERSION,
                 scope,
-                grant: Some(grant),
+                grant: Some(binding.grant),
                 action: retry.ok_or("unsafe recovery action")?,
                 within_ms: 5000,
                 resume_epoch: None,
@@ -1601,7 +1638,81 @@ impl TerminalClient {
         )
         .await
     }
-    async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
+    fn recovery_binding(&self) -> Result<RecoveryBinding> {
+        if !self.recovery_version {
+            return error("terminal recovery was not negotiated");
+        }
+        let scope = self.scope.clone().ok_or("recovery view missing")?;
+        scope.validate()?;
+        let grant = self.grant.clone().ok_or("recovery grant missing")?;
+        if !local::valid_id(&grant)
+            || (self.write_view && !self.write_epoch.as_deref().is_some_and(local::valid_id))
+        {
+            return error("invalid recovery grant or writer epoch");
+        }
+        Ok(RecoveryBinding {
+            subject: self.host.id,
+            target: self.connection.remote_id(),
+            scope,
+            grant,
+            write_view: self.write_view,
+            writable: self.writable,
+            write_epoch: self.write_epoch.clone(),
+        })
+    }
+
+    // Uses the original writer epoch, never the manual resume entry point.
+    // The candidate retains its own Host and carrier admission, so each
+    // exchange still rechecks all current pairing and forwarding permissions.
+    async fn restore_bound_view(
+        &mut self,
+        binding: &RecoveryBinding,
+        deadline: Instant,
+    ) -> Result<Reply> {
+        if self.host.id != binding.subject || self.connection.remote_id() != binding.target {
+            return error("recovery authenticated subject or target changed");
+        }
+        self.writable = false;
+        self.phase = "restore";
+        let reply = self
+            .exchange(
+                Request {
+                    version: VERSION,
+                    scope: binding.scope.clone(),
+                    grant: Some(binding.grant.clone()),
+                    action: Action::Attach {
+                        write: binding.write_view,
+                        resume: binding.write_view,
+                    },
+                    within_ms: 5000,
+                    resume_epoch: binding.write_epoch.clone(),
+                    progress: false,
+                    renew: None,
+                },
+                deadline,
+            )
+            .await?;
+        if reply.ok {
+            let epoch = binding.check_reply(&reply)?;
+            self.scope = Some(binding.scope.clone());
+            self.grant = Some(binding.grant.clone());
+            self.write_view = binding.write_view;
+            self.writable = binding.writable && binding.write_view;
+            self.recovery_version = true;
+            self.write_epoch = epoch;
+        }
+        Ok(reply)
+    }
+
+    async fn exchange(&self, request: Request, deadline: Instant) -> Result<Reply> {
+        self.exchange_observed(request, deadline, None).await
+    }
+    async fn exchange_observed(
+        &self,
+        mut request: Request,
+        deadline: Instant,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+    ) -> Result<Reply> {
         let started = Instant::now();
         tokio::time::timeout_at(deadline.into(), async {
             self.connection.check_policy()?;
@@ -1630,13 +1741,14 @@ impl TerminalClient {
                 && !matches!(request.action, Action::Attach { .. } | Action::Detach);
             let bytes = match self
                 .connection
-                .exchange_until(
+                .exchange_until_observed(
                     &bytes,
                     REPLY,
                     deadline.into(),
                     monitor,
                     request.progress,
                     || self.host.authorize(peer),
+                    observer,
                 )
                 .await?
             {
@@ -2352,6 +2464,188 @@ mod tests {
             "revocation was restored by resume"
         );
         winner.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bound_restore_keeps_scope_and_cannot_revive_a_superseded_writer() {
+        let lab = Lab::new().await;
+        let mut first = lab.client().await;
+        assert!(
+            first.recovery_binding().is_err(),
+            "unattached view acquired recovery"
+        );
+        assert!(first.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let binding = first.recovery_binding().unwrap();
+        let mut candidate = lab.client().await;
+        assert!(
+            candidate
+                .restore_bound_view(&binding, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert!(candidate.write_view && candidate.writable);
+        assert_eq!(candidate.grant.as_ref(), Some(&binding.grant));
+        assert_ne!(candidate.write_epoch, binding.write_epoch);
+        let writer = lab.writer("alpha");
+        let mut late = lab.client().await;
+        assert!(
+            !late
+                .restore_bound_view(&binding, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert_eq!(lab.writer("alpha"), writer);
+        let next_binding = candidate.recovery_binding().unwrap();
+        let mut explicit = lab.client().await;
+        assert!(
+            explicit
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok
+        );
+        let writer = lab.writer("alpha");
+        assert!(
+            !late
+                .restore_bound_view(&next_binding, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert_eq!(lab.writer("alpha"), writer);
+        lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        lab.owner
+            .grant_terminal(&lab.runtime, lab.caller.id, "alpha", true)
+            .unwrap();
+        assert!(
+            !late
+                .restore_bound_view(&next_binding, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        first.close();
+        candidate.close();
+        late.close();
+        explicit.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bound_restore_rejects_other_subject_target_generation_and_expired_budget() {
+        let lab = Lab::new().await;
+        let mut first = lab.client().await;
+        assert!(first.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let binding = first.recovery_binding().unwrap();
+        let writer = lab.writer("alpha");
+        let mut candidate = lab.client().await;
+        let mut wrong = binding.clone();
+        wrong.subject = lab.owner.id;
+        assert!(
+            candidate
+                .restore_bound_view(&wrong, Instant::now() + REQUEST)
+                .await
+                .is_err()
+        );
+        wrong = binding.clone();
+        wrong.target = lab.caller.id;
+        assert!(
+            candidate
+                .restore_bound_view(&wrong, Instant::now() + REQUEST)
+                .await
+                .is_err()
+        );
+        wrong = binding.clone();
+        wrong.scope.generation = "another-generation".into();
+        assert!(
+            !candidate
+                .restore_bound_view(&wrong, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        wrong = binding.clone();
+        wrong.scope.session = "beta".into();
+        assert!(
+            !candidate
+                .restore_bound_view(&wrong, Instant::now() + REQUEST)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert!(
+            candidate
+                .restore_bound_view(&binding, Instant::now())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            lab.writer("alpha"),
+            writer,
+            "denied preparation stole ownership"
+        );
+        assert!(first.connection.close_reason().is_none());
+        first.close();
+        candidate.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bound_restore_preserves_reader_ceiling_and_rejects_unnegotiated_recovery() {
+        let lab = Lab::new().await;
+        let mut original = lab.client().await;
+        assert!(
+            original
+                .attach(scope("beta"), false, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        original.recovery_version = false;
+        assert!(original.recovery_binding().is_err());
+        original.recovery_version = true;
+        let binding = original.recovery_binding().unwrap();
+        let mut candidate = lab.client().await;
+        let reply = candidate
+            .restore_bound_view(&binding, Instant::now() + REQUEST)
+            .await
+            .unwrap();
+        assert!(reply.ok);
+        assert!(!candidate.write_view && !candidate.writable);
+        assert!(
+            candidate
+                .act(Action::Input {
+                    request: "1".into(),
+                    bytes: b"no".to_vec()
+                })
+                .await
+                .is_err()
+        );
+        assert!(
+            candidate
+                .act(Action::Receipt {
+                    request: "1".into()
+                })
+                .await
+                .is_err()
+        );
+        let mut escalation = Reply {
+            value: reply.value.clone(),
+            ..reply
+        };
+        escalation.value["writable"] = json!(true);
+        assert!(binding.check_reply(&escalation).is_err());
+        escalation.value["writable"] = json!(false);
+        escalation.value["session"]["generation"] = json!("stale-generation");
+        assert!(binding.check_reply(&escalation).is_err());
+        original.close();
+        candidate.close();
         lab.connections(0).await;
         lab.finish().await;
     }

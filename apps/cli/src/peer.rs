@@ -2,6 +2,8 @@
 #[cfg(all(unix, feature = "peer-relay"))]
 mod peer_forward;
 #[cfg(unix)]
+mod peer_terminal;
+#[cfg(unix)]
 mod terminal_input;
 #[cfg(unix)]
 use khor_host::peer::{DeviceId, PeerHost, Result};
@@ -34,8 +36,18 @@ async fn main() -> Result<()> {
     let mut observe = false;
     let mut prefetch_peer_initial = false;
     let mut active_reprobe = false;
+    let mut fallback_path = None;
     loop {
         match args.first().map(String::as_str) {
+            Some("--peer-relay-fallback") => {
+                if fallback_path.is_some() || args.len() < 3 {
+                    return Err(
+                        "--peer-relay-fallback requires one explicit configuration file".into(),
+                    );
+                }
+                fallback_path = Some(args[1].clone());
+                args.drain(..2);
+            }
             Some("--prefetch-peer-initial") => {
                 prefetch_peer_initial = true;
                 args.remove(0);
@@ -75,6 +87,28 @@ async fn main() -> Result<()> {
             "--active-direct-reprobe requires an explicit auto_direct_relay terminal".into(),
         );
     }
+    if fallback_path.is_some()
+        && (!cfg!(feature = "peer-relay")
+            || args[0] != "terminal"
+            || !network.as_ref().is_some_and(|n| n.automatic())
+            || active_reprobe
+            || prefetch_peer_initial)
+    {
+        return Err("--peer-relay-fallback requires an explicit auto_direct_relay terminal without other experimental selection flags".into());
+    }
+    let fallback_plan: Option<serde_json::Value> = {
+        #[cfg(feature = "peer-relay")]
+        {
+            fallback_path
+                .as_deref()
+                .map(peer_forward::fallback_config)
+                .transpose()?
+        }
+        #[cfg(not(feature = "peer-relay"))]
+        {
+            None
+        }
+    };
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
         PeerHost::initialize(data)?
@@ -251,9 +285,10 @@ async fn main() -> Result<()> {
                 _ => return Err("view mode read|write|resume".into()),
             };
             let ready_started = std::time::Instant::now();
-            let endpoint = host.bind_address(args[2].parse()?).await?;
+            let endpoint = std::sync::Arc::new(host.bind_address(args[2].parse()?).await?);
             diagnostic.endpoint_ready = ready_started.elapsed();
-            let result = async {
+            let fallback_enabled = fallback_plan.is_some();
+            let terminal_run = async {
                 let dial_started = std::time::Instant::now();
                 let mut client = host
                     .terminal_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
@@ -282,6 +317,8 @@ async fn main() -> Result<()> {
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
                 }
+                let mut client =
+                    peer_terminal::Client::new(client, endpoint.clone(), fallback_plan)?;
                 let mut input = terminal_input::Input::new(8192, false);
                 loop {
                     let line = match input
@@ -301,11 +338,7 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let outcome = if active_reprobe {
-                        client.act_foreground(action).await
-                    } else {
-                        client.act(action).await
-                    };
+                    let outcome = client.act(action, active_reprobe).await;
                     let reply = match outcome {
                         Ok(reply) => reply,
                         Err(error) => {
@@ -323,10 +356,17 @@ async fn main() -> Result<()> {
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
                     ))?;
                 }
-                client.close();
-                Result::Ok(())
-            }
-            .await;
+                client.close().await
+            };
+            let result = if fallback_enabled {
+                tokio::select! {
+                    biased;
+                    result=terminal_run => result,
+                    stopped=tokio::signal::ctrl_c() => { stopped?; Ok(()) },
+                }
+            } else {
+                terminal_run.await
+            };
             endpoint.close().await;
             result
         }
