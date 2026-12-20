@@ -99,7 +99,7 @@ fn valid_access(access: &Access, epoch: &str) -> bool {
 fn valid_target(target: SocketAddr) -> bool {
     target.port() != 0 && !target.ip().is_unspecified() && !target.ip().is_multicast()
 }
-fn valid_exit(info: &ExitInfo) -> bool {
+pub(super) fn valid_exit(info: &ExitInfo) -> bool {
     canonical_id(&info.node)
         && khor_protocol::valid_id(&info.resource)
         && khor_protocol::valid_id(&info.generation)

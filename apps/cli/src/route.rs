@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
             host.set_pair(args[2].parse()?, args[0] == "pair")?;
             json!({"paired":args[0]=="pair"})
         }
-        "serve" if (3..=4).contains(&args.len()) => {
+        "serve" | "serve-browser" if (3..=4).contains(&args.len()) => {
             let host = if args.len() == 4 {
                 host.with_terminal(Path::new(&args[3]))?
             } else {
@@ -46,16 +46,28 @@ async fn main() -> Result<()> {
             let _owner = host.prepare_catalog_service()?;
             let endpoint = Arc::new(host.bind_address(args[2].parse()?).await?.enable_routing());
             let host = host.with_routing(endpoint.clone())?;
+            let admin = if args[0] == "serve-browser" {
+                Some(khor_host::peer::routing::BrowserAdmin::bind(
+                    host.clone(),
+                    data,
+                )?)
+            } else {
+                None
+            };
             println!(
                 "{}",
                 json!({"id":host.id().to_string(),"addresses":endpoint.addresses()})
             );
             use std::io::Write;
             std::io::stdout().flush()?;
-            host.serve(&endpoint, async {
+            let serving = host.serve(&endpoint, async {
                 let _ = tokio::signal::ctrl_c().await;
-            })
-            .await?;
+            });
+            if let Some(admin) = admin {
+                tokio::select! { result=serving=>result?, result=admin.serve()=>result?, }
+            } else {
+                serving.await?;
+            }
             return Ok(());
         }
         "catalog" if args.len() == 5 => {
