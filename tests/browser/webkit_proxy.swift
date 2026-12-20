@@ -20,6 +20,15 @@ final class Probe: NSObject, WKNavigationDelegate {
     init(_ input: Input) { self.input = input }
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.isProxy() {
+            if challenge.protectionSpace.host == "127.0.0.1",
+               challenge.protectionSpace.port == Int(input.proxyPort ?? 0),
+               challenge.previousFailureCount == 0,
+               let username = input.username, let password = input.password {
+                completionHandler(.useCredential, URLCredential(user: username, password: password, persistence: .forSession))
+            } else { completionHandler(.cancelAuthenticationChallenge, nil) }
+            return
+        }
         if input.scheme == "https", challenge.protectionSpace.host == input.targetHost,
            challenge.protectionSpace.port == Int(input.targetPort),
            challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
@@ -35,10 +44,12 @@ final class Probe: NSObject, WKNavigationDelegate {
     var done = false
     func finish(_ result: [String: Any]) {
         guard !done else { return }; done = true
-        if let bytes = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
+        var output = result
+        output["proxy_configurations"] = view?.configuration.websiteDataStore.proxyConfigurations.count ?? -1
+        if let bytes = try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys]) {
             FileHandle.standardOutput.write(bytes); FileHandle.standardOutput.write(Data([10]))
         }
-        NSApplication.shared.stop(nil)
+        NSApplication.shared.terminate(nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.evaluateJavaScript("document.body.innerText") { value, error in

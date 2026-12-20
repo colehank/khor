@@ -3,6 +3,7 @@
 import argparse
 import base64
 import http.server
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,7 @@ class Handler(socketserver.BaseRequestHandler):
         if not self.server.slots.acquire(blocking=False):
             return
         try:
+            self.server.accepted += 1
             self.request.settimeout(4)
             if self.server.kind == 'socks5':
                 if not self.socks(): return
@@ -72,6 +74,8 @@ class Handler(socketserver.BaseRequestHandler):
                         return
                     header += part
                 lines = header.split(b'\r\n')
+                first = lines[0].split()
+                self.server.methods.append(first[0].decode('ascii', errors='replace')[:16] if first else 'empty')
                 wanted = f'CONNECT {self.server.target_host}:{self.server.target} HTTP/1.1'.encode()
                 if lines[0] != wanted:
                     self.request.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
@@ -82,7 +86,7 @@ class Handler(socketserver.BaseRequestHandler):
                     self.request.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="isolated-khor-probe"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                     return
             self.server.authorized += 1
-            with socket.create_connection((self.server.target_host, self.server.target), timeout=4) as remote:
+            with socket.create_connection((self.server.dial_host, self.server.target), timeout=4) as remote:
                 if self.server.kind == 'http':
                     self.request.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
                 readers = [self.request, remote]
@@ -112,15 +116,19 @@ class Proxy(socketserver.ThreadingTCPServer):
     request_queue_size = 8
 
 
-def verify(binary, root, scheme, target_host, proxy_kind):
+def verify(binary, root, scheme, target_host, proxy_kind, listen_host):
     assert sys.platform == 'darwin', 'requires actual macOS WebKit'
     lab = Path(tempfile.mkdtemp(prefix='probe-', dir=root))
     os.chmod(lab, 0o700)
-    target = http.server.ThreadingHTTPServer((target_host, 0), Target)
+    target = http.server.ThreadingHTTPServer((listen_host, 0), Target)
     certificate = None
     if scheme == 'https':
         config = lab / 'certificate.cnf'
-        config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=extensions\nprompt=no\n[dn]\nCN=127.0.0.1\n[extensions]\nsubjectAltName=IP:' + target_host + '\n')
+        try:
+            ipaddress.ip_address(target_host); target_san = 'IP:' + target_host
+        except ValueError:
+            target_san = 'DNS:' + target_host
+        config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=extensions\nprompt=no\n[dn]\nCN=127.0.0.1\n[extensions]\nsubjectAltName=IP:' + listen_host + ',' + target_san + '\n')
         cert, key = lab / 'fixture.crt', lab / 'fixture.key'
         subprocess.run(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-config', str(config), '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
         os.chmod(key, 0o600)
@@ -133,11 +141,13 @@ def verify(binary, root, scheme, target_host, proxy_kind):
     proxy = Proxy(('127.0.0.1', 0), Handler)
     proxy.target = target.server_port
     proxy.target_host = target_host
+    proxy.dial_host = listen_host
     proxy.kind = proxy_kind
     username, password = secrets.token_hex(16), secrets.token_hex(32)
     proxy.username, proxy.password = username.encode(), password.encode()
     proxy.authorization = b'Basic ' + base64.b64encode((username + ':' + password).encode())
-    proxy.requests = proxy.authorized = proxy.errors = 0
+    proxy.requests = proxy.authorized = proxy.errors = proxy.accepted = 0
+    proxy.methods = []
     proxy.slots = threading.BoundedSemaphore(8)
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     results = []
@@ -145,6 +155,8 @@ def verify(binary, root, scheme, target_host, proxy_kind):
         for name in ('local', 'authorized', 'wrong_credential', 'missing_credential', 'proxy_stopped'):
             before_gets, before_auth = target.gets, proxy.authorized
             config = {'proxyKind': proxy_kind, 'targetHost': target_host, 'targetPort': target.server_port, 'scheme': scheme, 'proxy_kind': proxy_kind, 'certificateDERBase64': certificate}
+            if name == 'local':
+                config['targetHost'] = listen_host
             if name != 'local':
                 config['proxyPort'] = proxy.server_address[1]
             if name in ('authorized', 'wrong_credential', 'proxy_stopped'):
@@ -157,6 +169,11 @@ def verify(binary, root, scheme, target_host, proxy_kind):
             assert result.returncode == 0, (name, result.returncode)
             value = json.loads(result.stdout)
             gets, authorized = target.gets - before_gets, proxy.authorized - before_auth
+            observation = {'case': name, 'native': value, 'target_gets': gets, 'authorized_connects': authorized, 'proxy_accepted': proxy.accepted, 'proxy_requests': proxy.requests, 'proxy_errors': proxy.errors, 'methods': proxy.methods[:16]}
+            record = lab / 'observed.jsonl'
+            with record.open('a') as output: output.write(json.dumps(observation) + '\n')
+            os.chmod(record, 0o600)
+            print(json.dumps(observation), flush=True)
             positive = name in ('local', 'authorized')
             assert value['loaded'] == positive, (name, value)
             assert gets == (1 if positive else 0), (name, gets)
@@ -178,5 +195,6 @@ if __name__ == '__main__':
     parser.add_argument('--scheme', choices=('http', 'https'), default='http')
     parser.add_argument('--target-host', default='127.0.0.1', help='must be an address assigned to this test machine')
     parser.add_argument('--proxy-kind', choices=('http', 'socks5'), default='http')
+    parser.add_argument('--listen-host', default='127.0.0.1')
     args = parser.parse_args()
-    verify(args.probe.resolve(), args.root.resolve(), args.scheme, args.target_host, args.proxy_kind)
+    verify(args.probe.resolve(), args.root.resolve(), args.scheme, args.target_host, args.proxy_kind, args.listen_host)
