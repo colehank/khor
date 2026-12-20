@@ -23,3 +23,22 @@
 已知暂态中，auto 的全部路径仍须属于 IP 或唯一配置 Relay，允许 iroh 原生换路时短暂无 selected。空路径、未知设施和多个 selected 仍拒绝，严格 `relay_only` 保持恰一个 selected。
 
 冷 CLI 仍须建立 Endpoint 和注册 Relay。一次跨机观察中，严格 Relay 冷启动绑定约 2.23–2.29 秒，业务往返约 390–491ms。未来 Workbench 应复用常驻 Endpoint，本批不扩大生命周期或取消预算。
+
+## 单向故障的阻断与接口评估
+
+`d831e94a4` 的独立重复样本在双向屏蔽或只屏蔽控制端UDP时能够切换，但只屏蔽执行端UDP的IPv4、IPv6样本均未恢复。原Shell和一次输入仍保留，控制Pong和备用Relay收到包都不能抵消原Read没有业务回复。这是尚未解决的阻断，前面的双向通过不代表此项通过。
+
+固定iroh 1.7.0的 `src/socket/remote_map/remote_state.rs::State::handle_msg_send_datagram` 在已有selected_path时把新握手发往该路径。仅清理调用方旧连接，不能保证执行方仍活着的旧连接和按设备共享的选路状态已经清除。即便新TLS偶尔成功，也必须继续验证原业务及后续流控。
+
+已核对的公开入口有以下限制。
+
+- `Connection::paths`、`PathList`和`Path`提供状态观察，`src/socket/remote_map/remote_state/path_watcher.rs::Path`没有关闭或改变路径的公开方法。
+- noq 1.7.0 `SendStream::set_affinity(Sticky)`只约束STREAM。隔离原生实验已经看到备用Relay承载真实载荷，但后续流在MAX_STREAMS等控制帧仍走失效路径时停住。不能增加并发流额度掩盖它，也不能把一次载荷通过记作可靠修复。
+- `PathSelector`受unstable-custom-transports控制，调用点是连接登记与路径Established/Abandoned。它没有公开的按设备重新选择触发器，不能用它假定原握手已经成功。尚未为此新增feature或复制默认选路器。
+- `Endpoint::network_change`请求网卡重新检查，不能当作指定设备的路径失效通知。第二个同身份Relay注册会影响原注册，不能以此修复一条业务流。
+
+最小上游方向是由拥有RemoteState的actor接收指定设备、当前连接和路径的失效报告，核对仍属同一个网络路径，并通过原生noq路径关闭和选择逻辑处理该设备各连接上的失效路径。这样可保留QUIC连接、其他会话和传输偏移，控制帧与业务帧一起交给原生备用路。初步预计涉及Endpoint入口、actor消息、RemoteState和测试约四处，约80～120行实现，另计正反测试。尚未引入fork、vendor或上游源码补丁。真正接入前仍须验证并发、备用路同时失效、旧主路恢复、其他会话、授权及总期限，不把接口设计当作通过。
+
+## Relay冷注册另行观察
+
+严格Relay的新进程可能在尚未接入PTY前返回 `network ready deadline at relay_registration: no_connected_relay_observed`。独立真机样本中新新与混合版本首轮成功后均出现过此类结果。它属于冷启动注册状态，不能归因为单向UDP丢失，也不能由控制器续期掩盖。必须分别记录注册阶段、当时原生Relay状态与原总截止，不把普通HTTPS探针或一次成功注册当作持续可用。真实基础设施复验由独立验收记录补充，本分支不改变公共设施或默认策略。
