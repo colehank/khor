@@ -397,6 +397,41 @@ impl PeerHost {
         middle_grant: &str,
         scope: Scope,
     ) -> Result<RelayedTerminal> {
+        self.terminal_via_observed(endpoint, middle, hint, middle_grant, scope, None)
+            .await
+    }
+    pub async fn terminal_via_observed(
+        &self,
+        endpoint: &DirectEndpoint,
+        middle: DeviceId,
+        hint: Address,
+        middle_grant: &str,
+        scope: Scope,
+        report: Option<SetupDiagnostics>,
+    ) -> Result<RelayedTerminal> {
+        self.terminal_via_with_options(
+            endpoint,
+            middle,
+            hint,
+            middle_grant,
+            scope,
+            ConnectOptions {
+                diagnostics: report,
+                prefetch_initial: false,
+            },
+        )
+        .await
+    }
+    pub async fn terminal_via_with_options(
+        &self,
+        endpoint: &DirectEndpoint,
+        middle: DeviceId,
+        hint: Address,
+        middle_grant: &str,
+        scope: Scope,
+        options: ConnectOptions,
+    ) -> Result<RelayedTerminal> {
+        let report = options.diagnostics;
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("endpoint identity or policy mismatch");
         }
@@ -407,60 +442,155 @@ impl PeerHost {
         let target = canonical(&scope.target)?;
         let until = tokio::time::Instant::now() + REQUEST;
         tokio::time::timeout_at(until, async {
-            self.authorize(middle).await?;
-            self.authorize(target).await?;
-            let permit = self.io.clone().acquire_owned().await?;
-            let store = self.store.clone();
-            let node = self.id;
-            let scope_copy = scope.clone();
-            let admission = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let record: PairRecord = store.read_record()?.ok_or("pairing missing")?;
-                record.validate(node)?;
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(ClientAdmission(admissions(
-                    &record,
-                    node,
-                    &scope_copy,
-                    &middle.to_string(),
-                )?))
-            })
-            .await??;
-            let slot = self.forwarding_slot().await?;
-            let identity = self.identity().await?;
-            let carrier = Arc::new(CarrierEndpoint::bind(&identity).await?);
-            let mut owned = OwnedCarrier {
-                endpoint: carrier.clone(),
-                attachment: None,
-                slot: Some(slot),
-            };
-            let outer = endpoint.connect_peer_relay_address(middle, hint).await?;
+            let admission =
+                SetupDiagnostics::measure(report.as_ref(), SetupPhase::LocalAdmission, async {
+                    self.authorize(middle).await?;
+                    self.authorize(target).await?;
+                    let permit = self.io.clone().acquire_owned().await?;
+                    let store = self.store.clone();
+                    let node = self.id;
+                    let scope_copy = scope.clone();
+                    let admission = tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        let record: PairRecord = store.read_record()?.ok_or("pairing missing")?;
+                        record.validate(node)?;
+                        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(ClientAdmission(
+                            admissions(&record, node, &scope_copy, &middle.to_string())?,
+                        ))
+                    })
+                    .await??;
+                    Ok(admission)
+                })
+                .await?;
+            let (carrier, mut owned) =
+                SetupDiagnostics::measure(report.as_ref(), SetupPhase::CarrierPrepare, async {
+                    let slot = self.forwarding_slot().await?;
+                    let identity = self.identity().await?;
+                    let carrier = Arc::new(CarrierEndpoint::bind(&identity).await?);
+                    let owned = OwnedCarrier {
+                        endpoint: carrier.clone(),
+                        attachment: None,
+                        slot: Some(slot),
+                    };
+                    Ok((carrier, owned))
+                })
+                .await?;
+            let outer = SetupDiagnostics::measure(
+                report.as_ref(),
+                SetupPhase::OuterConnect,
+                endpoint.connect_peer_relay_address(middle, hint),
+            )
+            .await?;
             let connection = (*outer).clone();
             let mut closing = Closing(Some(connection.clone()));
             let result = async {
-                let (mut send, mut recv) = connection.open_bi().await?;
-                write_header(
-                    &mut send,
-                    &Hello {
-                        version: 1,
-                        grant: middle_grant.into(),
-                        scope: scope.clone(),
-                    },
-                )
-                .await?;
-                let ready: Ready = read_header(&mut recv).await?;
-                ready.check(middle_grant, &scope)?;
+                if options.prefetch_initial {
+                    let (mut send, mut recv) = connection.open_bi().await?;
+                    write_header(
+                        &mut send,
+                        &Hello {
+                            version: 1,
+                            grant: middle_grant.into(),
+                            scope: scope.clone(),
+                        },
+                    )
+                    .await?;
+                    let mut host = self.clone();
+                    host.carrier_admission = Some(Arc::new(admission));
+                    let admitted_host = host.clone();
+                    let report_copy = report.clone();
+                    let middle_grant = middle_grant.to_owned();
+                    let pending = async move {
+                        let ready = SetupDiagnostics::measure(
+                            report_copy.as_ref(),
+                            SetupPhase::UpstreamReady,
+                            async {
+                                let ready: Ready = read_header(&mut recv).await?;
+                                ready.check(&middle_grant, &scope)?;
+                                Ok(ready)
+                            },
+                        )
+                        .await?;
+                        let until =
+                            tokio::time::Instant::now() + Duration::from_millis(ready.remaining_ms);
+                        SetupDiagnostics::measure(
+                            report_copy.as_ref(),
+                            SetupPhase::LocalAdmission,
+                            async {
+                                admitted_host.authorize(middle).await?;
+                                admitted_host.authorize(target).await?;
+                                Ok(())
+                            },
+                        )
+                        .await?;
+                        Ok((recv, until))
+                    };
+                    let (reader, writer, mut admitted) = setup_io::prepare(pending, send);
+                    // Pending IO is TLS-only and capped at two frames / 4 KiB.
+                    // ReadyRead/InitialWrite impose the original grant deadline
+                    // before every subsequent read/write/flush, including sleeps.
+                    owned.attachment = Some(carrier.links().attach(
+                        target,
+                        None,
+                        reader,
+                        writer,
+                        Duration::from_millis(MAX_TTL),
+                    )?);
+                    let connecting = SetupDiagnostics::measure(
+                        report.as_ref(),
+                        SetupPhase::InnerConnect,
+                        host.terminal_connect_carrier(&carrier, target),
+                    );
+                    tokio::pin!(connecting);
+                    let client = tokio::select! {
+                        biased;
+                        ready=&mut admitted => {ready??;connecting.await?},
+                        client=&mut connecting => {let client=client?;admitted.await??;client},
+                    };
+                    return Ok(RelayedTerminal {
+                        client,
+                        owned: Some(owned),
+                        outer: connection.clone(),
+                    });
+                }
+                let (recv, send, remaining) =
+                    SetupDiagnostics::measure(report.as_ref(), SetupPhase::UpstreamReady, async {
+                        let (mut send, mut recv) = connection.open_bi().await?;
+                        write_header(
+                            &mut send,
+                            &Hello {
+                                version: 1,
+                                grant: middle_grant.into(),
+                                scope: scope.clone(),
+                            },
+                        )
+                        .await?;
+                        let ready: Ready = read_header(&mut recv).await?;
+                        ready.check(middle_grant, &scope)?;
+                        Ok((recv, send, ready.remaining_ms))
+                    })
+                    .await?;
                 let mut host = self.clone();
                 host.carrier_admission = Some(Arc::new(admission));
-                host.authorize(middle).await?;
-                host.authorize(target).await?;
+                SetupDiagnostics::measure(report.as_ref(), SetupPhase::LocalAdmission, async {
+                    host.authorize(middle).await?;
+                    host.authorize(target).await?;
+                    Ok(())
+                })
+                .await?;
                 owned.attachment = Some(carrier.links().attach(
                     target,
                     None,
                     recv,
                     send,
-                    Duration::from_millis(ready.remaining_ms),
+                    Duration::from_millis(remaining),
                 )?);
-                let client = host.terminal_connect_carrier(&carrier, target).await?;
+                let client = SetupDiagnostics::measure(
+                    report.as_ref(),
+                    SetupPhase::InnerConnect,
+                    host.terminal_connect_carrier(&carrier, target),
+                )
+                .await?;
                 Ok(RelayedTerminal {
                     client,
                     owned: Some(owned),

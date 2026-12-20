@@ -200,3 +200,16 @@ mod service;
 pub(super) use service::{ClientAdmission, Gateway, Proof};
 #[cfg(feature = "peer-relay")]
 pub use service::{GrantInfo, RelayedTerminal};
+
+#[cfg(feature = "peer-relay")]
+mod diagnostics;
+#[cfg(feature = "peer-relay")]
+pub use diagnostics::{SetupDiagnostics, SetupPhase};
+#[cfg(feature = "peer-relay")]
+mod setup_io;
+#[cfg(feature = "peer-relay")]
+#[derive(Default)]
+pub struct ConnectOptions {
+    pub diagnostics: Option<SetupDiagnostics>,
+    pub prefetch_initial: bool,
+}

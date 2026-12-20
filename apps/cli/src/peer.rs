@@ -32,8 +32,13 @@ async fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let mut network = None;
     let mut observe = false;
+    let mut prefetch_peer_initial = false;
     loop {
         match args.first().map(String::as_str) {
+            Some("--prefetch-peer-initial") => {
+                prefetch_peer_initial = true;
+                args.remove(0);
+            }
             Some("--observe-network") => {
                 observe = true;
                 args.remove(0);
@@ -55,6 +60,9 @@ async fn main() -> Result<()> {
     let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-resource DATA file|agent|quota ID SOURCE; grant-resource DATA KIND ID SUBJECT TTL_MS (0 revokes); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
+    }
+    if prefetch_peer_initial && (!cfg!(feature = "peer-relay") || args[0] != "terminal-via") {
+        return Err("--prefetch-peer-initial requires peer-relay terminal-via".into());
     }
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
@@ -78,7 +86,8 @@ async fn main() -> Result<()> {
     };
     #[cfg(feature = "peer-relay")]
     if peer_forward::handles(&args[0]) {
-        return peer_forward::run(host, &args).await;
+        return peer_forward::run(host, &args, observe, process_started, prefetch_peer_initial)
+            .await;
     }
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),

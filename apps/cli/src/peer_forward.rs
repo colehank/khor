@@ -30,7 +30,29 @@ fn config(path: &str) -> Result<serde_json::Value> {
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
-pub async fn run(host: PeerHost, args: &[String]) -> Result<()> {
+fn setup_failure(
+    report: Option<&peer_relay::SetupDiagnostics>,
+    error: &(dyn std::error::Error + Send + Sync + 'static),
+) {
+    if let Some(report) = report {
+        let class = if error.is::<tokio::time::error::Elapsed>() {
+            "deadline"
+        } else {
+            "operation_failed"
+        };
+        eprintln!(
+            "{}",
+            json!({"peer_relay_setup_failure":{"error_class":class,"outcome":"unconfirmed","setup":report.snapshot()}})
+        );
+    }
+}
+pub async fn run(
+    host: PeerHost,
+    args: &[String],
+    observe: bool,
+    process_started: std::time::Instant,
+    prefetch_initial: bool,
+) -> Result<()> {
     let usage = "forward-allow DATA target|middle CONFIG_FILE TTL_MS; forward-revoke DATA GRANT; forward-reset DATA; serve-peer-relay DATA BIND; serve-terminal-relay DATA BIND RUNTIME; terminal-via DATA BIND MIDDLE_ID HINT MIDDLE_GRANT TARGET_ID SESSION GENERATION ATTACHMENT read|write|resume";
     match args[0].as_str() {
         "forward-allow" if args.len() == 5 => {
@@ -74,10 +96,24 @@ pub async fn run(host: PeerHost, args: &[String]) -> Result<()> {
                 "resume" => (true, true),
                 _ => return Err(usage.into()),
             };
-            let endpoint = host.bind_address(args[2].parse()?).await?;
+            let report =
+                observe.then(|| peer_relay::SetupDiagnostics::starting_at(process_started));
+            let endpoint = match peer_relay::SetupDiagnostics::measure(
+                report.as_ref(),
+                peer_relay::SetupPhase::EndpointBind,
+                host.bind_address(args[2].parse()?),
+            )
+            .await
+            {
+                Ok(endpoint) => endpoint,
+                Err(error) => {
+                    setup_failure(report.as_ref(), error.as_ref());
+                    return Err(error);
+                }
+            };
             let started = std::time::Instant::now();
-            let mut flow = host
-                .terminal_via(
+            let mut flow = match host
+                .terminal_via_with_options(
                     &endpoint,
                     args[3].parse()?,
                     args[4].parse()?,
@@ -88,13 +124,29 @@ pub async fn run(host: PeerHost, args: &[String]) -> Result<()> {
                         session: args[7].clone(),
                         generation: args[8].clone(),
                     },
+                    peer_relay::ConnectOptions {
+                        diagnostics: report.clone(),
+                        prefetch_initial,
+                    },
                 )
-                .await?;
+                .await
+            {
+                Ok(flow) => flow,
+                Err(error) => {
+                    setup_failure(report.as_ref(), error.as_ref());
+                    return Err(error);
+                }
+            };
             let result=async {
                 let client=flow.client();
-                let reply=client.attach(terminal::Scope {session:args[7].clone(),generation:args[8].clone(),attachment:args[9].clone()},write,resume).await?;
+                let reply=match peer_relay::SetupDiagnostics::measure(report.as_ref(),peer_relay::SetupPhase::TerminalAttach,
+                    client.attach(terminal::Scope {session:args[7].clone(),generation:args[8].clone(),attachment:args[9].clone()},write,resume)).await {
+                    Ok(reply)=>reply,
+                    Err(error)=>{setup_failure(report.as_ref(),error.as_ref());return Err(error);}
+                };
                 let mut value=serde_json::to_value(&reply)?;
                 value["_network"]=json!({"carrier":"peer_relay","inner":client.diagnostics(),"connect_and_attach_ms":started.elapsed().as_secs_f64()*1000.});
+                if let Some(report)=&report {value["_network"]["setup"]=report.snapshot();}
                 print_json(value)?;
                 if !reply.ok { return Err("terminal attachment denied or busy".into()); }
                 let mut input=terminal_input::Input::new(8192,false);
