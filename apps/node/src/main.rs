@@ -307,9 +307,20 @@ mod platform {
         if generation != Some(session.generation.as_str()) {
             return fail("wrong generation; original process retained");
         }
-        if let Op::Receipt { request, .. } = &op {
+        if let Op::Receipt { request, .. } | Op::ReceiptOffered { request, .. } = &op {
             if !valid_id(request) {
                 return fail("invalid request id");
+            }
+            if let Op::ReceiptOffered { intent, .. } = &op
+                && (!valid_id(intent)
+                    || request
+                        .parse::<u64>()
+                        .ok()
+                        .map(|number| number.to_string())
+                        .as_deref()
+                        != Some(request.as_str()))
+            {
+                return fail("invalid offered receipt identity");
             }
             // A renamed record is visible before its directory sync and write permit release.
             // The live Host owns publication; do not bypass it by reading that file.
@@ -325,7 +336,10 @@ mod platform {
                 owner = lock(&dir.join("host.lock")).ok();
             }
             let path = dir.join("receipts").join(request);
-            let mut receipt: InputReceipt = load(&path)?;
+            let mut receipt: InputRecord = load(&path)?;
+            if receipt.legacy.generation != session.generation {
+                return fail("receipt generation mismatch");
+            }
             if owner.is_some() {
                 // The Host may have crashed between rename and fsync. Explicitly reconcile
                 // the surviving record before reporting a durable outcome.
@@ -334,9 +348,15 @@ mod platform {
             } else {
                 // During shutdown the listener can close before the owner lock is released.
                 // Preserve queryability without treating an unpublished record as committed.
-                receipt.state = "unknown".into();
+                receipt.unknown();
             }
-            return Ok(Reply::yes(receipt));
+            return match &op {
+                Op::ReceiptOffered { intent, .. } if valid_id(intent) => {
+                    Ok(Reply::yes(receipt.offered_receipt(request, intent)?))
+                }
+                Op::Receipt { .. } => Ok(Reply::yes(receipt.legacy_receipt()?)),
+                _ => fail("invalid input intent"),
+            };
         }
         if let Op::Read { cursor, .. } = &op
             && let Ok(mut output) = load::<Output>(&dir.join("final.json"))

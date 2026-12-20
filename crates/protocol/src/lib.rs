@@ -65,6 +65,25 @@ pub enum Op {
         request: String,
         bytes: Vec<u8>,
     },
+    /// Explicitly negotiated local writer offer. Never increments the fence.
+    WriteOffer {
+        session: String,
+        generation: String,
+    },
+    InputOffered {
+        session: String,
+        generation: String,
+        request: String,
+        offer: String,
+        intent: String,
+        bytes: Vec<u8>,
+    },
+    ReceiptOffered {
+        session: String,
+        generation: String,
+        request: String,
+        intent: String,
+    },
     Receipt {
         session: String,
         generation: String,
@@ -85,6 +104,20 @@ impl Op {
                 ..
             }
             | Self::Input {
+                session,
+                generation,
+                ..
+            }
+            | Self::InputOffered {
+                session,
+                generation,
+                ..
+            }
+            | Self::WriteOffer {
+                session,
+                generation,
+            }
+            | Self::ReceiptOffered {
                 session,
                 generation,
                 ..
@@ -132,6 +165,100 @@ pub struct InputReceipt {
     pub generation: String,
     pub digest: String,
     pub state: String,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct InputOffer {
+    pub sequence: u64,
+    pub nonce: String,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct WriteOffer {
+    pub input_ready: bool,
+    pub offer: Option<InputOffer>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedReceipt {
+    pub request: String,
+    pub intent: String,
+    pub receipt: InputReceipt,
+}
+/// Disk metadata for the existing bounded receipt, not a second transaction log.
+/// Old readers see `intent_bound`, never a delivered receipt they can claim.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct InputRecord {
+    #[serde(flatten)]
+    pub legacy: InputReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<IntentBinding>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+pub struct IntentBinding {
+    pub intent: String,
+    pub state: String,
+}
+impl InputRecord {
+    pub fn new(mut receipt: InputReceipt, intent: Option<String>) -> Self {
+        let offered = intent.map(|intent| IntentBinding {
+            intent,
+            state: receipt.state.clone(),
+        });
+        if offered.is_some() {
+            receipt.state = "intent_bound".into();
+        }
+        Self {
+            legacy: receipt,
+            offered,
+        }
+    }
+    pub fn delivered(&mut self) {
+        if let Some(binding) = self.offered.as_mut() {
+            binding.state = "delivered".into();
+        } else {
+            self.legacy.state = "delivered".into();
+        }
+    }
+    pub fn unknown(&mut self) {
+        if let Some(binding) = self.offered.as_mut() {
+            binding.state = "unknown".into();
+        } else {
+            self.legacy.state = "unknown".into();
+        }
+    }
+    pub fn legacy_receipt(&self) -> Result<InputReceipt> {
+        if self.offered.is_some() {
+            return fail("intent-bound receipt requires the original intent");
+        }
+        Ok(self.legacy.clone())
+    }
+    pub fn offered_receipt(&self, request: &str, intent: &str) -> Result<OfferedReceipt> {
+        let binding = self
+            .offered
+            .as_ref()
+            .ok_or("not an offered input receipt")?;
+        if self.legacy.state != "intent_bound"
+            || binding.intent != intent
+            || !matches!(binding.state.as_str(), "unknown" | "delivered")
+        {
+            return fail("input intent mismatch or unconfirmed record");
+        }
+        let mut receipt = self.legacy.clone();
+        receipt.state = binding.state.clone();
+        Ok(OfferedReceipt {
+            request: request.into(),
+            intent: intent.into(),
+            receipt,
+        })
+    }
+    pub fn reply(&self, request: &str) -> Result<Reply> {
+        if let Some(binding) = &self.offered {
+            Ok(Reply::yes(self.offered_receipt(request, &binding.intent)?))
+        } else {
+            Ok(Reply::yes(self.legacy_receipt()?))
+        }
+    }
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Output {
@@ -320,6 +447,24 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
             valid(&start.request).map(|request| Op::CreateReceipt { request }),
             true,
         ),
+        Op::InputOffered {
+            session,
+            generation,
+            request,
+            intent,
+            ..
+        } => (
+            "input_offered",
+            valid(request),
+            (valid_id(session) && valid_id(generation) && valid_id(request) && valid_id(intent))
+                .then(|| Op::ReceiptOffered {
+                    session: session.clone(),
+                    generation: generation.clone(),
+                    request: request.clone(),
+                    intent: intent.clone(),
+                }),
+            true,
+        ),
         Op::Input {
             session,
             generation,
@@ -356,6 +501,8 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
             false,
         ),
         Op::Receipt { request, .. } => ("receipt", valid(request), None, false),
+        Op::ReceiptOffered { request, .. } => ("receipt_offered", valid(request), None, false),
+        Op::WriteOffer { .. } => ("write_offer", None, None, false),
         Op::Read { .. } => ("read", None, None, false),
         Op::History { .. } => ("history", None, None, false),
         Op::Ping => ("ping", None, None, false),
