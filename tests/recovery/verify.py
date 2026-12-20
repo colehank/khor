@@ -37,6 +37,7 @@ ip_bind="[::1]:0" if "ipv6" in sys.argv[9:] else "127.0.0.1:0"
 start_relay=direction not in ['direct-to-relay','server-only','client-only','backup-dead'];runtime_gate=None
 os.umask(0o077)
 children=[];buffers={};sessions=[];gate=RelayGate();gates=[];named_gates={};token=os.urandom(24).hex();results=[]
+phase="setup"
 early="early" in sys.argv[9:]
 if unprepared or boundary:gate.wedged=True
 
@@ -96,7 +97,7 @@ try:
     runtime=runtime_root/'runtime';runtime.mkdir(mode=0o700)
     node_process=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
     session=call([node,'request',runtime,json.dumps({'Create':{'request':'recovery-session','cwd':str(runtime_root),'program':'/bin/sh','args':['-i']}})])[0]
-    assert session['ok'];session=session['value'];sessions.append(session)
+    assert session['ok'];session=session['value'];sessions.append(session);phase='session_created'
     a,b=[runtime_root/x for x in ['caller','server']]
     aid,bid=[call(cli('init',data))[0]['id'] for data in [a,b]]
     call(cli('pair',a,bid));call(cli('pair',b,aid))
@@ -107,14 +108,16 @@ try:
     serving=launch(cli('serve-terminal',b,ip_bind,gateway_runtime,profile=cfg),env=udp_gate('server-udp'))
     address=receive(serving)['addresses'][0]
     status_process=launch(cli('probe',a,ip_bind,bid,address,profile=cfg),env=udp_gate('status-udp'))
+    phase='status'
     status=receive(status_process);assert status_process.wait(timeout=7)==0
     assert status['ok'] and status['reply']['node']==bid and status['reply']['subject']==aid,status
     client=launch(cli('terminal',a,ip_bind,bid,address,session['id'],session['generation'],'recovery-view','write',profile=cfg),env=udp_gate('caller-udp'))
+    phase='attached'
     attached=receive(client);assert attached['ok'] and selected(attached,'relay' if start_relay else 'ip'),attached
     counter=runtime_root/'counter'
     command=f"printf X >> '{counter}'; printf 'RECOVERY_%s\\n' \"$((20+22))\"\n".encode()
     before,_=act(client,{'op':'input','request':'1','bytes':list(command)});assert before['ok'] and before['value']['state']=='delivered'
-    wait(lambda:counter.exists());assert counter.read_bytes()==b'X';effect_observed=time.monotonic()
+    wait(lambda:counter.exists());assert counter.read_bytes()==b'X';effect_observed=time.monotonic();phase='input_delivered'
     if boundary:
         # Match a cold physical sequence: read immediately after the one input,
         # start one-way loss at effect+55ms, then read every 920ms across restore.
@@ -275,19 +278,23 @@ try:
         results.append({'case':direction,'passed':True,'response_ms':elapsed,'input_once':True,'actual_input_dispatches':runtime_gate.calls.count(('Input','2')),'final_reply_data_dropped':gate.data_dropped,'control_pongs':gate.control_pongs})
         (root/'results.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results));sys.exit(0)
     if direction=='backup-dead':
+        phase='backup_prepare'
         until=time.monotonic()+5
         while True:
             warm,_=act(client,{'op':'read','cursor':0})
             if any(path['kind']=='relay' and path['rx_datagrams']>0 for path in warm['_network']['after']['paths']):break
             if time.monotonic()>until:raise AssertionError('native Relay backup was never verified')
             time.sleep(.05)
+        phase='backup_fault'
         gate.probing=True;gate.wedged=True
         block_udp(True,only='server-udp')
         started=time.monotonic();client.stdin.write(b'{"op":"read","cursor":0}\n');client.stdin.flush()
         caller_log=root/f"process-{children.index(client)}.stderr"
+        phase='backup_wait_report'
         wait(lambda:caller_log.exists() and '"path_report":"accepted"' in caller_log.read_text(),within=3)
         native_report_observed=True
         assert gate.data_dropped>0 and gate.control_pongs>=2
+        phase='backup_restore'
         block_udp(False,only='server-udp');main_restored_ms=(time.monotonic()-started)*1000
         # A distinct paired status-only device proves the original direct service
         # is responsive without stealing the caller's Relay identity/registration.
@@ -295,11 +302,14 @@ try:
         did=call(cli('init',diagnostic))[0]['id']
         call(cli('pair',diagnostic,bid));call(cli('pair',b,did))
         check_started=time.monotonic()
+        phase='backup_status'
         fresh_direct_status=call(cli('probe',diagnostic,ip_bind,bid,address))[0]['ok']
         fresh_direct_ms=(time.monotonic()-check_started)*1000
         assert fresh_direct_status
+        phase='backup_read'
         read=receive(client);elapsed=(time.monotonic()-started)*1000
         assert read['ok'] and selected(read,'ip') and elapsed<5000,read
+        phase='backup_receipt'
         receipt,_=act(client,{'op':'receipt','request':'1'})
         assert receipt['ok'] and receipt['value']['state']=='delivered' and counter.read_bytes()==b'X'
         results.append({'case':direction,'passed':True,'response_ms':elapsed,'main_restored_ms':main_restored_ms,'fresh_direct_status':fresh_direct_status,'fresh_direct_ms':fresh_direct_ms,'relay_data_dropped':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True})
@@ -348,7 +358,7 @@ try:
     results.append({'case':direction,'passed':True,'recovery_ms':elapsed,'dropped_data_frames':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True,'application_recoveries':read['_network']['after'].get('recoveries',0),'probe_attempts':read['_network']['after'].get('probe_attempts',0)})
     (root/'results.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results))
 except Exception as error:
-    failure={'case':direction,'passed':False,'error':type(error).__name__,
+    failure={'case':direction,'passed':False,'error':type(error).__name__,'phase':phase,
              'control_pongs':gate.control_pongs,'dropped_relay_data_frames':gate.data_dropped,
              'udp_drops':[struct.unpack('Q',mapping[8:16])[0] for _,mapping in gates],
              'native_report_observed':locals().get('native_report_observed',False),'main_restored_ms':locals().get('main_restored_ms'),'fresh_direct_status':locals().get('fresh_direct_status',False),'fresh_direct_ms':locals().get('fresh_direct_ms'),'known_paths':locals().get('warm',locals().get('attached',{})).get('_network',{}).get('after',{}).get('paths',[])}

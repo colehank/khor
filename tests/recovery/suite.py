@@ -11,6 +11,40 @@ import sys
 import time
 
 
+def failure_context(directory):
+    """Fixed scalar fields only; never publish stderr, IDs, addresses or bytes."""
+    try:
+        value = json.loads((directory / 'failure.json').read_text())
+    except (OSError, ValueError):
+        return {'record_available': False}
+    if not isinstance(value, dict):
+        return {'record_available': False}
+    result = {'record_available': True}
+    for key in ['control_pongs', 'dropped_relay_data_frames', 'main_restored_ms', 'fresh_direct_ms']:
+        item = value.get(key)
+        if type(item) in (int, float) and 0 <= item < 2**64:
+            result[key] = item
+    for key in ['native_report_observed', 'fresh_direct_status']:
+        if type(value.get(key)) is bool:
+            result[key] = value[key]
+    allowed = {
+        'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError'},
+        'phase': {'setup', 'session_created', 'paired', 'status', 'attached', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+    }
+    for key, choices in allowed.items():
+        if isinstance(value.get(key), str) and value[key] in choices:
+            result[key] = value[key]
+    drops = value.get('udp_drops')
+    if isinstance(drops, list) and len(drops) <= 2 and all(type(x) is int and 0 <= x < 2**64 for x in drops):
+        result['udp_drops'] = drops
+    paths = value.get('known_paths')
+    if isinstance(paths, list):
+        result['paths'] = [{'kind': p['kind'], 'selected': p['selected'], 'rx_datagrams': p['rx_datagrams']}
+            for p in paths[:16] if isinstance(p, dict) and isinstance(p.get('kind'), str) and p['kind'] in {'ip', 'relay', 'peer_relay', 'other'}
+            and type(p.get('selected')) is bool and type(p.get('rx_datagrams')) is int and 0 <= p['rx_datagrams'] < 2**64]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['peer', 'node', 'host', 'relay', 'gate', 'logs', 'runtimes']:
@@ -58,6 +92,8 @@ def main():
                     process.wait(timeout=5)
                 result = -1
         record = {'case': name, 'exit': result, 'seconds': round(time.monotonic() - started, 3)}
+        if result:
+            record['failure'] = failure_context(args.logs / name)
         print(json.dumps(record), flush=True)
         return record
 
