@@ -9,6 +9,7 @@ use tokio::{
 #[derive(Serialize)]
 pub struct ProxyCredentials {
     pub address: SocketAddr,
+    pub authority: String,
     pub username: String,
     pub password: String,
 }
@@ -59,6 +60,19 @@ impl BrowserProxy {
 }
 impl BrowserBinding {
     pub async fn proxy(&self) -> Result<BrowserProxy> {
+        self.proxy_for_authority(self.exit.target.to_string()).await
+    }
+    /// An explicit view origin mapped to the already granted IP:port. Never resolves DNS.
+    pub async fn proxy_for_authority(&self, authority: String) -> Result<BrowserProxy> {
+        let parsed = authority.parse::<hyper::http::uri::Authority>()?;
+        if authority.len() > 512
+            || !authority.is_ascii()
+            || authority.contains('@')
+            || parsed.host().is_empty()
+            || parsed.port_u16() != Some(self.exit.target.port())
+        {
+            return error("invalid browser origin authority");
+        }
         self.current().await?;
         let quota = self
             .host
@@ -69,6 +83,7 @@ impl BrowserBinding {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let credentials = ProxyCredentials {
             address: listener.local_addr()?,
+            authority: authority.clone(),
             username: "khor-browser".into(),
             password: khor_protocol::token()?,
         };
@@ -92,8 +107,8 @@ impl BrowserBinding {
                     accepted=listener.accept()=>{
                         let Ok((stream,_))=accepted else {break;};
                         let Ok(permit)=slots.clone().try_acquire_owned() else {continue;};
-                        let binding=binding.clone();let secret=secret.clone();let state=state.clone();let alive=live.clone();
-                        jobs.spawn(async move {let _permit=permit;serve(stream,binding,secret,state,alive).await;});
+                        let binding=binding.clone();let authority=authority.clone();let secret=secret.clone();let state=state.clone();let alive=live.clone();
+                        jobs.spawn(async move {let _permit=permit;serve(stream,binding,authority,secret,state,alive).await;});
                     },
                 }
             }
@@ -137,6 +152,7 @@ fn denied() -> Response<Body> {
 async fn serve(
     stream: TcpStream,
     binding: BrowserBinding,
+    authority: String,
     secret: String,
     state: watch::Sender<ProxyState>,
     alive: Arc<AtomicBool>,
@@ -147,6 +163,7 @@ async fn serve(
     let service = service_fn(move |mut request: Request<Incoming>| {
         let binding = binding.clone();
         let secret = secret.clone();
+        let authority = authority.clone();
         let state = state.clone();
         let alive = alive.clone();
         let forward = forward.clone();
@@ -166,8 +183,7 @@ async fn serve(
                     || request
                         .uri()
                         .authority()
-                        .and_then(|value| value.as_str().parse::<SocketAddr>().ok())
-                        != Some(binding.exit.target)
+                        .is_none_or(|value| !value.as_str().eq_ignore_ascii_case(&authority))
                 {
                     return Ok(response(StatusCode::FORBIDDEN, vec![]));
                 }

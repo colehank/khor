@@ -246,7 +246,7 @@ async fn expiration_closes_the_original_flow_and_does_not_send_again() {
 
 async fn proxy_connect(
     credentials: &khor_host::peer::routing::ProxyCredentials,
-    target: std::net::SocketAddr,
+    target: impl std::fmt::Display,
     password: Option<&str>,
 ) -> (TcpStream, Vec<u8>) {
     use base64::Engine;
@@ -373,6 +373,10 @@ async fn view_quota_and_cancel_release_listeners_and_active_streams_without_repl
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn standard_curl_uses_the_authenticated_fixed_exit_without_argv_credentials() {
+    curl_origin(false).await;
+    curl_origin(true).await;
+}
+async fn curl_origin(named: bool) {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -380,11 +384,27 @@ async fn standard_curl_uses_the_authenticated_fixed_exit_without_argv_credential
     let lab = Lab::new().await;
     lab.grant(60_000);
     let binding = lab.prepare().await;
-    let proxy = binding.proxy().await.unwrap();
+    let authority = if named {
+        format!("borrowed.test:{}", lab.exit.target.port())
+    } else {
+        lab.exit.target.to_string()
+    };
+    for invalid in ["user@borrowed.test:80", "borrowed.test", "borrowed.test:0"] {
+        assert!(binding.proxy_for_authority(invalid.into()).await.is_err());
+    }
+    let proxy = binding
+        .proxy_for_authority(authority.clone())
+        .await
+        .unwrap();
     let credential = proxy.credentials();
+    let wrong = format!("other.test:{}", lab.exit.target.port());
+    let (client, reply) = proxy_connect(credential, wrong, Some(&credential.password)).await;
+    assert!(reply.starts_with(b"HTTP/1.1 403"));
+    drop(client);
+    lab.no_target_connection().await;
     let config = format!(
         "url = \"http://{}/marker\"\nproxy = \"http://{}\"\nproxy-user = \"{}:{}\"\nproxytunnel\nnoproxy = \"\"\nmax-time = 5\nsilent\nshow-error\n",
-        lab.exit.target, credential.address, credential.username, credential.password
+        authority, credential.address, credential.username, credential.password
     );
     let curl = tokio::task::spawn_blocking(move || {
         let mut child = Command::new("curl")

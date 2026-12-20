@@ -52,3 +52,5 @@ python3 tests/browser/proxy_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS
 新增两项真实 TCP/Noq 用例检查凭据、错误目标、半关闭、四视图上限、关闭活动流及八个慢握手的回收；另以实际 libcurl 的标准 CONNECT 完成一次请求。curl 的配置和密码只经 stdin，目标未收到 Proxy-Authorization。原三项授权用例继续通过，Rust 1.95 六项测试及 Clippy 已通过。基础层仍没有原生管理入口或可加载借网页，不能绕过下述平台否决条件。
 
 原生保留域名 `borrowed.test` 的 HTTPS 对照（仅在测试代理内映射到受控目标，不改 DNS/hosts）已通过五项：正确凭据一笔认证 CONNECT/一笔 GET，错误/缺失凭据与代理停止均加载失败、零目标 GET；代理认证 challenge 仅对明确的代理 host/port 提供一次凭据，失败取消。字面本机地址的绕过红例继续保留，页面二次请求、其他协议及真实渲染尚未通过；单域正例不能证明任意网页隔离。
+
+`proxy_for_authority(authority)` 可将一个显式选择的页面 authority 映射到原获准 IP:port。它要求端口与原目标相同，不允许 userinfo，不解析域名；代理仍只接受这个精确 authority，其他 origin 在拨号前拒绝。此映射不改变 C 的目标授权，不提供通配或多源访问。实际 curl 已分别验证 IP authority 和保留测试域名，目标仍是同一个受控 TCP 服务。
