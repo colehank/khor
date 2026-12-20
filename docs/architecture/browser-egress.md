@@ -1,0 +1,44 @@
+# 浏览器与独立出口：开发切片
+
+[ADR 0015](../decisions/0015-browser-egress.md) · [执行设备与出口](execution-routing.md)
+
+P4.4 正在实现。页面/出口意图及真实固定 CONNECT 已有验证；本机私有管理、认证代理、原生浏览器窗口和物理换网尚未交付，不能把此片当成完整借网浏览器。P3.2/P2.4 交叉恢复条件继续单列。
+
+## 已有接口
+
+Workbench `browser::Page` 保留 URL、明确出口、导航与挂载代次。网络状态更新不导航、不更换活动页、不将旧页面事件应用到新选择；已出错页面不会因旧完成事件自动变回成功。同名视图关闭重开也必须拒绝上一次挂载的结果。这些类型只做关联，不是授权票据。
+
+Host `PeerHost::prepare_browser_exit(exit, hint)` 复用已附着的路由 Endpoint，不自建第二个身份端点。访问者 A 直接借 C 时，C owner 用既有 `grant_route_exit(resource, A, A, ttl_ms)` 明确授予固定目标 CONNECT；GET grant 不会替代它。准备请求只读取当前授权，不拨目标 TCP；无权不能借此探查服务。
+
+准备结果 `BrowserBinding` 固定 C 身份、resource/generation/IP:port、A 本机配对代次及 C 原 grant 的域分离摘要；不暴露原 grant、凭据或身份私钥，也不持久化它。`page_exit()` 只向视图模型提供关联选择。`connect()` 通过标准 HTTP CONNECT 新建一条流，C 在 TCP 拨号前复核原 scope，在连接后及传输中继续核对当前授权。撤销再重授或重新配对不复活旧绑定，需要用户明确建立新的选择。
+
+连接调用只建立通道，不缓存或重放应用请求。Drop 关闭这一条 Noq 连接、driver 与活跃权限监测并释放流额度，不关闭共享 Endpoint 或无关会话。A 侧权限无法继续核实也会关闭流；`access_blocked()` 不是 C 撤权的最终证明，更不证明请求没有执行。C 撤权或到期可能表现为通道关闭，调用方保留不确定结果，不能重发原输入。
+
+控制建立仍限五秒，C 原四流、双向各 1 MiB、三十秒与约 100ms 复核保持不变；A 同样占既有四流额度。仅活跃流有监测，准备对象不轮询。首片不提供任意域名解析或转授权，不改变旧 GET/CONNECT 的 wire 或持久格式。新浏览器先用有权的准备动作确认支持，旧端不支持时拒绝，不先向目标拨号，也不静默改走本机。
+
+## 复现
+
+使用独占 0700 工作目录与 TMPDIR；本机只编辑源码，实际检查在构建机运行：
+
+```sh
+cargo +1.95.0 test --locked -p khor-workbench
+cargo +1.95.0 test --locked -p khor-host --features p2p --test browser
+cargo +1.95.0 clippy --locked -p khor-host --features p2p --all-targets -- -D warnings
+cargo +1.95.0 build --locked -p khor-cli --features p2p --bin khor-route
+python3 tests/routing/egress.py --route "$CARGO_TARGET_DIR/debug/khor-route" --root "$LAB"
+```
+
+Host 三项用例使用真实认证 Noq/HTTP CONNECT、两个独立设备身份和实际 loopback TCP：未授权/错误目标/准备均无目标 TCP 连接；唯一输入按字节到达，半关闭后仍可读取反向应答；C 撤权关闭原流，撤销重授及双侧重配拒绝旧绑定；真实五秒 grant 到期后无应用重发。它们仍在一个 Rust 测试进程内，不冒称独立多机或原生 WebView。既有 egress 脚本另以三个真实 Host 进程验证原 P3.2 路径不回归。
+
+## 原生 API 探针
+
+`tests/browser/{build_probe.py,proxy_probe.py,webkit_proxy.swift}` 只构建和运行独立 AppKit/WKWebView 探针，使用非持久数据存储、随机代理凭据和自有受控目标（默认 loopback）；不打开真实网页或用户 profile，不改系统代理。不验证实际像素渲染，也不代替产品 UI。
+
+在自己的 Mac 0700 目录运行：
+
+```sh
+python3 tests/browser/build_probe.py --root "$LAB"
+python3 tests/browser/proxy_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$LAB"
+```
+
+默认 ProxyConfiguration 的真实初测出现 loopback 页面成功、代理授权连接为零，严格断言将其判红；该样本不能用于开放借网页。进一步验证显式匹配本地地址、凭据、错误/缺失凭据和代理停止后的零目标请求。未通过前，平台借网能力保持未就绪。后续原生适配还须分别检查 HTTP/HTTPS、导航/重定向、子资源、Cookie/缓存隔离、DNS、WebTransport/WebRTC、取消与未知写入；代理 API 存在并不证明全部流量受限。

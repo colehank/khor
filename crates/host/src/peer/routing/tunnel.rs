@@ -52,6 +52,14 @@ impl PeerHost {
         let ticket = self
             .routing_blocking(move || host.exit_ticket(executor, actor, &check))
             .await?;
+        if (request.headers().contains_key("x-khor-browser")
+            || request.headers().contains_key("x-khor-browser-scope"))
+            && (header(&request, "x-khor-browser")? != "1"
+                || actor != executor
+                || header(&request, "x-khor-browser-scope")? != browser::fingerprint(&ticket)?)
+        {
+            return error("original browser exit authority changed");
+        }
         let permit = self
             .routing_flows
             .clone()

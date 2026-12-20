@@ -1,0 +1,245 @@
+#![cfg(all(feature = "p2p", unix))]
+//! Real authenticated CONNECT and TCP. No WebView or rendered-page claims.
+use khor_host::peer::{
+    PeerHost,
+    routing::{BrowserBinding, ExitInfo},
+};
+use khor_network::p2p::DirectEndpoint;
+use std::{sync::Arc, time::Duration};
+use tempfile::TempDir;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    task::JoinHandle,
+};
+
+struct Lab {
+    _root: TempDir,
+    a: PeerHost,
+    c: PeerHost,
+    ae: Arc<DirectEndpoint>,
+    ce: Arc<DirectEndpoint>,
+    exit: ExitInfo,
+    target: TcpListener,
+    stop: oneshot::Sender<()>,
+    server: JoinHandle<()>,
+}
+impl Lab {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let aroot = root.path().join("a");
+        let croot = root.path().join("c");
+        let a = PeerHost::initialize(&aroot)
+            .unwrap()
+            .with_catalog(&aroot)
+            .unwrap();
+        let c = PeerHost::initialize(&croot)
+            .unwrap()
+            .with_catalog(&croot)
+            .unwrap();
+        a.set_pair(c.id(), true).unwrap();
+        c.set_pair(a.id(), true).unwrap();
+        let ae = Arc::new(
+            a.bind("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap()
+                .enable_routing(),
+        );
+        let ce = Arc::new(
+            c.bind("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap()
+                .enable_routing(),
+        );
+        let a = a.with_routing(ae.clone()).unwrap();
+        let c = c.with_routing(ce.clone()).unwrap();
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let exit = c
+            .publish_route_exit("fixed-browser", target.local_addr().unwrap())
+            .unwrap();
+        let (stop, done) = oneshot::channel();
+        let host = c.clone();
+        let endpoint = ce.clone();
+        let server = tokio::spawn(async move {
+            host.serve(&endpoint, async {
+                let _ = done.await;
+            })
+            .await
+            .unwrap();
+        });
+        Self {
+            _root: root,
+            a,
+            c,
+            ae,
+            ce,
+            exit,
+            target,
+            stop,
+            server,
+        }
+    }
+    fn grant(&self, ttl: u64) {
+        self.c
+            .grant_route_exit(&self.exit.resource, self.a.id(), self.a.id(), ttl)
+            .unwrap();
+    }
+    async fn prepare(&self) -> BrowserBinding {
+        self.a
+            .prepare_browser_exit(
+                self.exit.clone(),
+                self.ce.addresses()[0].to_string().parse().unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+    async fn no_target_connection(&self) {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), self.target.accept())
+                .await
+                .is_err()
+        );
+    }
+    async fn target_connection(&self) -> TcpStream {
+        tokio::time::timeout(Duration::from_secs(5), self.target.accept())
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    }
+    async fn close(self) {
+        self.stop.send(()).unwrap();
+        self.server.await.unwrap();
+        self.ae.close().await;
+    }
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prepare_is_read_only_and_fixed_connect_preserves_half_close() {
+    let lab = Lab::new().await;
+    assert!(
+        lab.a
+            .prepare_browser_exit(
+                lab.exit.clone(),
+                lab.ce.addresses()[0].to_string().parse().unwrap()
+            )
+            .await
+            .is_err()
+    );
+    lab.no_target_connection().await;
+    lab.grant(60_000);
+    let binding = lab.prepare().await;
+    lab.no_target_connection().await;
+    let mut wrong = lab.exit.clone();
+    wrong
+        .target
+        .set_port(if wrong.target.port() == 1 { 2 } else { 1 });
+    assert!(
+        lab.a
+            .prepare_browser_exit(wrong, lab.ce.addresses()[0].to_string().parse().unwrap())
+            .await
+            .is_err()
+    );
+    lab.no_target_connection().await;
+    let mut stream = binding.connect().await.unwrap();
+    let mut tcp = lab.target_connection().await;
+    stream.write_all(b"once").await.unwrap();
+    stream.shutdown().await.unwrap();
+    let mut bytes = Vec::new();
+    tcp.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, b"once");
+    tcp.write_all(b"answer").await.unwrap();
+    tcp.shutdown().await.unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await.unwrap();
+    assert_eq!(reply, b"answer");
+    drop(stream);
+    drop(tcp);
+    drop(binding);
+    lab.no_target_connection().await;
+    lab.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawn_or_repaired_authority_cannot_revive_an_old_browser_binding() {
+    let lab = Lab::new().await;
+    lab.grant(60_000);
+    let original = lab.prepare().await;
+    let mut stream = original.connect().await.unwrap();
+    let mut tcp = lab.target_connection().await;
+    stream.write_all(b"x").await.unwrap();
+    let mut one = [0];
+    tcp.read_exact(&mut one).await.unwrap();
+    assert_eq!(&one, b"x");
+    lab.grant(0);
+    let mut byte = [0];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)));
+    drop(stream);
+    drop(tcp);
+    assert!(original.connect().await.is_err());
+    lab.no_target_connection().await;
+    lab.grant(60_000);
+    assert!(original.connect().await.is_err());
+    lab.no_target_connection().await;
+    let fresh = lab.prepare().await;
+    assert!(fresh.page_exit() != original.page_exit());
+    let mut fresh_stream = fresh.connect().await.unwrap();
+    let target = lab.target_connection().await;
+    // The accessor's own pairing admission is also fixed, even if the provider
+    // has not yet observed a pairing change at the accessor.
+    lab.a.set_pair(lab.c.id(), false).unwrap();
+    lab.a.set_pair(lab.c.id(), true).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), fresh_stream.read(&mut byte))
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(fresh_stream.access_blocked());
+    drop(fresh_stream);
+    drop(target);
+    assert!(fresh.connect().await.is_err());
+    lab.no_target_connection().await;
+    let current_local = lab.prepare().await;
+    lab.c.set_pair(lab.a.id(), false).unwrap();
+    lab.c.set_pair(lab.a.id(), true).unwrap();
+    lab.grant(60_000);
+    assert!(current_local.connect().await.is_err());
+    lab.no_target_connection().await;
+    let rebound = lab.prepare().await;
+    let connection = rebound.connect().await.unwrap();
+    let target = lab.target_connection().await;
+    drop(connection);
+    drop(target);
+    drop(rebound);
+    drop(current_local);
+    drop(fresh);
+    drop(original);
+    lab.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expiration_closes_the_original_flow_and_does_not_send_again() {
+    let lab = Lab::new().await;
+    lab.grant(5_000);
+    let binding = lab.prepare().await;
+    let mut stream = binding.connect().await.unwrap();
+    let mut tcp = lab.target_connection().await;
+    stream.write_all(b"original").await.unwrap();
+    let mut bytes = [0; 8];
+    tcp.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"original");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mut byte = [0];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)));
+    assert!(binding.connect().await.is_err());
+    lab.no_target_connection().await;
+    drop(stream);
+    drop(tcp);
+    drop(binding);
+    lab.close().await;
+}

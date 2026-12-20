@@ -1,5 +1,7 @@
 //! Browser intent and late-event guards. These values never grant network access.
 use crate::routing::Target;
+use std::sync::atomic::{AtomicU64, Ordering};
+static NEXT_MOUNT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exit {
@@ -27,12 +29,14 @@ pub enum Content {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Navigation {
     view: String,
+    mount: u64,
     revision: u64,
     url: String,
     exit: Exit,
 }
 pub struct Page {
     view: String,
+    mount: u64,
     revision: u64,
     url: String,
     exit: Exit,
@@ -48,8 +52,14 @@ impl Page {
         if !text(&view, 128) || !text(&url, 8192) {
             return None;
         }
+        let mount = NEXT_MOUNT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .ok()?;
         Some(Self {
             view,
+            mount,
             revision: 1,
             url,
             exit,
@@ -72,6 +82,7 @@ impl Page {
     pub fn navigation(&self) -> Option<Navigation> {
         (self.content != Content::Closed).then(|| Navigation {
             view: self.view.clone(),
+            mount: self.mount,
             revision: self.revision,
             url: self.url.clone(),
             exit: self.exit.clone(),
@@ -184,5 +195,14 @@ mod tests {
             page.navigate("http://fixture/".into(), Exit::Local)
                 .is_none()
         );
+    }
+    #[test]
+    fn reopening_the_same_named_view_cannot_accept_its_previous_mount() {
+        let mut old = Page::new("same-view".into(), "http://fixture/".into(), Exit::Local).unwrap();
+        let stale = old.navigation().unwrap();
+        old.close();
+        let mut reopened =
+            Page::new("same-view".into(), "http://fixture/".into(), Exit::Local).unwrap();
+        assert!(!reopened.observe_content(&stale, Content::Ready));
     }
 }
