@@ -2677,7 +2677,7 @@ fn version(_rest: &[String]) -> Result<(), String> {
 }
 
 fn devices(rest: &[String]) -> Result<(), String> {
-    let n = node()?;
+    let n = read_node()?;
     // Asked once for the whole list rather than per row: it is one
     // hand-off to the resident, and asking per device would make the
     // readings arrive at different instants — a table where two rows
@@ -2685,7 +2685,7 @@ fn devices(rest: &[String]) -> Result<(), String> {
     // A resident that does not answer keeps its last reading
     // (`Node::links`); with none at all the road column stays empty.
     let links = rt()?.block_on(n.links()).unwrap_or_default();
-    let all = n.devices()?;
+    let all = n.finish(n.devices())?;
     record_data(serde_json::json!(
         all.iter()
             .map(|d| serde_json::json!({"id": d.id, "name": d.name, "shown": d.shown()}))

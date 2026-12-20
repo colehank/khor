@@ -9,6 +9,13 @@ use khor_node::Node;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+async fn reader(root: &Path) -> Result<khor_node::read_service::Reader, String> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || khor_node::read_service::open(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// A directory answer: where it is about (absolute, the far machine's
 /// own spelling — the asker may have said `""` for home), its rows in
 /// the node's order, and whether the cap cut it short.
@@ -46,12 +53,15 @@ pub async fn ls(root: &Path, machine: &str, path: &str) -> Result<DirListing, St
         Some(reply) => reply?,
         None => {
             mark(Stage::OpenStarted);
-            let n = Node::open(root.to_path_buf());
+            let n = reader(root).await;
             mark(Stage::OpenFinished);
             if n.is_err() {
                 mark(Stage::OpenFailed);
             }
-            n?.ls_of(machine, path).await?
+            let n = n?;
+            let result = n.ls_of(machine, path).await;
+            n.check_async().await?;
+            result?
         }
     };
     Ok(DirListing {
@@ -194,8 +204,10 @@ pub struct Found {
 /// across the wire to look for one word, which is the shape this layer
 /// refuses for the git marks and for `touched` as well.
 pub async fn search(root: &Path, machine: &str, dir: &str, query: &str) -> Result<Found, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let found = n.search(machine, dir, query).await?;
+    let n = reader(root).await?;
+    let result = n.search(machine, dir, query).await;
+    n.check_async().await?;
+    let found = result?;
     Ok(Found {
         names: found.names,
         lines: found
@@ -584,10 +596,7 @@ pub struct FileStat {
 }
 
 pub async fn stat_text(root: &Path, machine: &str, path: &str) -> Result<FileStat, String> {
-    let read_root = root.to_path_buf();
-    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
-        .await
-        .map_err(|e| e.to_string())??;
+    let n = reader(root).await?;
     let result = n.stat_of(machine, path).await;
     n.check_async().await?;
     let (total, at_ms, digest) = result?;
@@ -768,10 +777,7 @@ mod directory_watch_tests {
 const TEXT_CAP: u64 = 64 * 1024 * 1024;
 
 pub async fn read_text(root: &Path, machine: &str, path: &str) -> Result<FileText, String> {
-    let read_root = root.to_path_buf();
-    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
-        .await
-        .map_err(|e| e.to_string())??;
+    let n = reader(root).await?;
     let result = async {
         let (total, at_ms, first) = n.read_head(machine, path).await?;
 
@@ -974,42 +980,43 @@ pub async fn preview(
     office_bytes: bool,
 ) -> Result<Preview, String> {
     use base64::Engine as _;
-    let n = Node::open(root.to_path_buf())?;
-    let kind = khor_node::preview::kind(path);
-    let office_bytes = office_bytes
-        && Path::new(path)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                matches!(
-                    extension.to_ascii_lowercase().as_str(),
-                    "docx" | "pptx" | "xlsx"
-                )
-            });
-    let (total, _, bytes, cut) = if office_bytes {
-        n.read_complete(machine, path, 16 * 1024 * 1024).await?
-    } else {
-        n.read_all(machine, path, khor_node::preview::cap(path))
-            .await?
-    };
-    let mut out = Preview {
-        kind: match kind {
-            khor_node::preview::Kind::Image => "image",
-            khor_node::preview::Kind::Svg => "svg",
-            khor_node::preview::Kind::Pdf => "pdf",
-            khor_node::preview::Kind::Doc => "doc",
-            khor_node::preview::Kind::Text => "text",
-            khor_node::preview::Kind::Other => "other",
-        }
-        .to_owned(),
-        total,
-        data: String::new(),
-        media: khor_node::preview::media(path).to_owned(),
-        html: String::new(),
-        cut,
-        empty: false,
-    };
-    match kind {
+    let n = reader(root).await?;
+    let result = async {
+        let kind = khor_node::preview::kind(path);
+        let office_bytes = office_bytes
+            && Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "docx" | "pptx" | "xlsx"
+                    )
+                });
+        let (total, _, bytes, cut) = if office_bytes {
+            n.read_complete(machine, path, 16 * 1024 * 1024).await?
+        } else {
+            n.read_all(machine, path, khor_node::preview::cap(path))
+                .await?
+        };
+        let mut out = Preview {
+            kind: match kind {
+                khor_node::preview::Kind::Image => "image",
+                khor_node::preview::Kind::Svg => "svg",
+                khor_node::preview::Kind::Pdf => "pdf",
+                khor_node::preview::Kind::Doc => "doc",
+                khor_node::preview::Kind::Text => "text",
+                khor_node::preview::Kind::Other => "other",
+            }
+            .to_owned(),
+            total,
+            data: String::new(),
+            media: khor_node::preview::media(path).to_owned(),
+            html: String::new(),
+            cut,
+            empty: false,
+        };
+        match kind {
         khor_node::preview::Kind::Image | khor_node::preview::Kind::Svg
             // Half a picture is a broken picture, so a cut one carries
             // no bytes at all and the face says why.
@@ -1034,7 +1041,11 @@ pub async fn preview(
         }
         _ => {}
     }
-    Ok(out)
+        Ok(out)
+    }
+    .await;
+    n.check_async().await?;
+    result
 }
 
 #[cfg(test)]
