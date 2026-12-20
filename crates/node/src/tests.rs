@@ -3850,7 +3850,7 @@ fn duplicate_status_reports_do_not_refresh_attention_or_revive_unread() {
 
 fn routing_fixture(tag: &str) -> (Scratch, Node, SessionId, Session, String) {
     let root = root(tag);
-    let node = Node::open_hosting(root.to_path_buf(), "route-fixture", false).unwrap();
+    let node = Node::open_hosting(root.to_path_buf(), "route-fixture", true).unwrap();
     let local = node
         .open_ephemeral(khor_core::kind::SHELL, "local route")
         .unwrap();
