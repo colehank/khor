@@ -21,6 +21,11 @@ name = "khor-peer"
 path = "src/peer.rs"
 required-features = ["p2p"]
 
+[[bin]]
+name = "khor-route"
+path = "src/route.rs"
+required-features = ["p2p"]
+
 [dependencies.tokio]
 version = "1"
 features = ["rt-multi-thread", "macros", "signal", "time", "io-std", "io-util"]

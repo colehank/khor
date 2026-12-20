@@ -2,7 +2,7 @@
 use super::*;
 use std::path::PathBuf;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Publication {
     kind: String,
@@ -11,7 +11,7 @@ struct Publication {
     source: PathBuf,
     grants: Vec<Access>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Access {
     subject: String,
@@ -154,6 +154,18 @@ fn require_live_gateway(root: &Path) -> Result<()> {
     }
 }
 impl PeerHost {
+    pub(in crate::peer) fn catalog_minimum(&self) -> Result<u64> {
+        let minimum: u64 = (self.catalog_clock.0 + self.catalog_clock.1.elapsed())
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis()
+            .try_into()?;
+        let mut highwater = self
+            .catalog_highwater
+            .lock()
+            .map_err(|_| "catalog clock poisoned")?;
+        *highwater = (*highwater).max(minimum).max(now_ms()?);
+        Ok(*highwater)
+    }
     /// Prepare an exclusive service epoch. Retain the returned owner through serve.
     /// Read-only callers must not invoke this lifecycle operation.
     pub fn prepare_catalog_service(&self) -> Result<Option<std::fs::File>> {
@@ -353,6 +365,156 @@ impl PeerHost {
             return error("admission changed; retry grant");
         }
         Ok(())
+    }
+}
+
+/// Bounded bytes from the selected provider. No filesystem path crosses the wire.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileChunk {
+    pub node: String,
+    pub resource: String,
+    pub generation: String,
+    pub offset: u64,
+    pub length: u64,
+    pub revision: String,
+    pub bytes: Vec<u8>,
+    pub eof: bool,
+}
+
+impl PeerHost {
+    fn file_ticket(
+        &self,
+        peer: DeviceId,
+        id: &str,
+        generation: &str,
+    ) -> Result<(Publication, String)> {
+        if !khor_protocol::valid_id(id) || !khor_protocol::valid_id(generation) {
+            return error("invalid selected file");
+        }
+        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        if peer != self.id {
+            require_live_gateway(root)?;
+        }
+        let record = load(root, self.id)?;
+        if peer != self.id
+            && self
+                .catalog_gateway
+                .lock()
+                .map_err(|_| "catalog gateway poisoned")?
+                .as_deref()
+                != Some(record.gateway.as_str())
+        {
+            return error("catalog gateway changed");
+        }
+        let publication = record
+            .publications
+            .into_iter()
+            .find(|p| p.kind == "file" && p.id == id && p.generation == generation)
+            .ok_or("selected file unavailable")?;
+        let now = authorization_time(now_ms()?, self.catalog_minimum()?)?;
+        let admission = if peer == self.id {
+            String::new()
+        } else {
+            let pairing: PairRecord = self.store.read_record()?.ok_or("not paired")?;
+            pairing.validate(self.id)?;
+            if !pairing.peers.contains(&peer.to_string()) {
+                return error("file access denied");
+            }
+            let admission = pairing
+                .admissions
+                .get(&peer.to_string())
+                .ok_or("file access denied")?;
+            if !allowed(&publication, self.id, peer, admission, now) {
+                return error("file access denied");
+            }
+            admission.clone()
+        };
+        // Unrelated subjects' policy changes do not interrupt this reader.
+        let mut publication = publication;
+        publication.grants.retain(|g| g.subject == peer.to_string());
+        Ok((publication, admission))
+    }
+
+    /// Execute against live source authority, never a discovery snapshot.
+    /// Call on a bounded blocking worker; revalidate policy and file identity after IO.
+    pub fn read_selected_file(
+        &self,
+        peer: DeviceId,
+        id: &str,
+        generation: &str,
+        offset: u64,
+        revision: Option<&str>,
+    ) -> Result<FileChunk> {
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        if offset != 0 && revision.is_none() {
+            return error("continuing file reads require the original revision");
+        }
+        let ticket = self.file_ticket(peer, id, generation)?;
+        let path = &ticket.0.source;
+        if path.canonicalize()? != *path {
+            return error("published file path changed");
+        }
+        let before = std::fs::symlink_metadata(path)?;
+        if !before.is_file() {
+            return error("selected source is not a regular file");
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let opened = file.metadata()?;
+        let identity = |m: &std::fs::Metadata| {
+            khor_protocol::digest(
+                format!(
+                    "file-revision-v1:{generation}:{}-{}-{}-{}-{}-{}-{}",
+                    m.dev(),
+                    m.ino(),
+                    m.len(),
+                    m.mtime(),
+                    m.mtime_nsec(),
+                    m.ctime(),
+                    m.ctime_nsec()
+                )
+                .as_bytes(),
+            )
+        };
+        let version = identity(&opened);
+        if !opened.is_file()
+            || identity(&before) != version
+            || revision.is_some_and(|r| r != version)
+        {
+            return error("selected file revision changed");
+        }
+        if offset > opened.len() {
+            return error("file cursor outside revision");
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(16 * 1024).read_to_end(&mut bytes)?;
+        let after = std::fs::symlink_metadata(path)?;
+        if !after.is_file()
+            || identity(&after) != version
+            || identity(&file.metadata()?) != version
+            || path.canonicalize()? != *path
+        {
+            return error("selected file changed while reading");
+        }
+        if self.file_ticket(peer, id, generation)? != ticket {
+            return error("file authorization changed");
+        }
+        Ok(FileChunk {
+            node: self.id.to_string(),
+            resource: id.into(),
+            generation: generation.into(),
+            offset,
+            length: opened.len(),
+            eof: offset + bytes.len() as u64 == opened.len(),
+            revision: version,
+            bytes,
+        })
     }
 }
 

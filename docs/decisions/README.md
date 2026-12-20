@@ -34,3 +34,5 @@
 - [0005 · 指定主体的临时分享](0005-temporary-sharing.md)
 
 - [0006 · 显式自建Relay与实际路径证据](0006-explicit-relay.md)
+
+- [0010 · 固定执行设备与显式借网出口](0010-execution-and-exit-selection.md)（P3.2）
