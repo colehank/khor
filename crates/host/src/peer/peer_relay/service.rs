@@ -5,9 +5,12 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod check_io;
+
 pub(in crate::peer) struct Gateway {
-    _owner: File,
-    clock: std::sync::Mutex<Clock>,
+    _owner: Arc<File>,
+    pub(in crate::peer) checks: check_io::CheckIo,
+    clock: Arc<std::sync::Mutex<Clock>>,
     pub(in crate::peer) dialer: std::sync::Mutex<Option<khor_network::p2p::PeerRelayDialer>>,
 }
 #[derive(Clone)]
@@ -17,13 +20,13 @@ struct Clock {
     started: Instant,
 }
 impl Gateway {
-    fn clock(&self, record: &PairRecord, now: u64) -> Result<Clock> {
+    fn clock(clock: &std::sync::Mutex<Clock>, record: &PairRecord, now: u64) -> Result<Clock> {
         let epoch = &record
             .forwarding
             .as_ref()
             .ok_or("forwarding disabled")?
             .epoch;
-        let mut clock = self.clock.lock().map_err(|_| "forwarding clock poisoned")?;
+        let mut clock = clock.lock().map_err(|_| "forwarding clock poisoned")?;
         // Only local administration can replace an epoch. Its transaction clears
         // every old grant; existing proofs keep their original epoch.
         if clock.epoch != *epoch {
@@ -173,7 +176,7 @@ impl PeerHost {
         if self.sharing.is_some() || self.routing_endpoint.is_some() {
             return error("use the explicit terminal or forwarding-only entry");
         }
-        let owner = self.store.peer_relay_gateway_lock()?;
+        let owner = Arc::new(self.store.peer_relay_gateway_lock()?);
         let epoch = khor_protocol::token()?;
         let now = millis()?;
         self.edit_forwarding(|record| {
@@ -185,13 +188,14 @@ impl PeerHost {
             Ok(())
         })?;
         self.forwarding = Some(Arc::new(Gateway {
+            checks: check_io::CheckIo::new(owner.clone())?,
             _owner: owner,
             dialer: std::sync::Mutex::new(None),
-            clock: std::sync::Mutex::new(Clock {
+            clock: Arc::new(std::sync::Mutex::new(Clock {
                 epoch,
                 wall: now,
                 started: Instant::now(),
-            }),
+            })),
         }));
         Ok(self)
     }
@@ -420,11 +424,9 @@ impl PeerHost {
         let Some(enforcement) = self.forward_enforcement()? else {
             return Ok(());
         };
-        let permit = self.io.clone().acquire_owned().await?;
         let store = self.store.clone();
         let node = self.id;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+        self.record_io(move || {
             if Instant::now() >= deadline
                 || !live.load(Ordering::Acquire)
                 || store.identity()?.id() != node
@@ -438,7 +440,7 @@ impl PeerHost {
             }
             enforcement.check(&record, peer, &scope)
         })
-        .await?
+        .await
     }
 }
 
@@ -458,14 +460,14 @@ mod tests {
         let gateway = host.forwarding.as_ref().unwrap();
         let mut record: PairRecord = host.store.read_record().unwrap().unwrap();
         let old = record.forwarding.as_ref().unwrap().epoch.clone();
-        assert!(gateway.clock(&record, millis().unwrap()).is_ok());
+        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_ok());
         gateway.clock.lock().unwrap().wall -= 3001;
-        assert!(gateway.clock(&record, millis().unwrap()).is_err());
+        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_err());
         host.reset_forward_epoch().unwrap();
         record = host.store.read_record().unwrap().unwrap();
         assert!(record.forwarding.as_ref().unwrap().grants.is_empty());
         assert_ne!(record.forwarding.as_ref().unwrap().epoch, old);
-        assert!(gateway.clock(&record, millis().unwrap()).is_ok());
+        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_ok());
         assert!(
             host.store.peer_relay_gateway_lock().is_err(),
             "reset released the unique service owner"

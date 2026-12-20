@@ -38,7 +38,8 @@ pub struct Page {
     view: String,
     mount: u64,
     revision: u64,
-    url: String,
+    intent_url: String,
+    location: String,
     exit: Exit,
     network: Network,
     content: Content,
@@ -63,14 +64,24 @@ impl Page {
             view,
             mount,
             revision: 1,
-            url,
+            location: url.clone(),
+            intent_url: url,
             exit,
             network: Network::Checking,
             content: Content::Loading,
         })
     }
     pub fn url(&self) -> &str {
-        &self.url
+        &self.location
+    }
+    /// A current native navigation may report its committed redirect location;
+    /// this changes no intent ticket, authority or network operation.
+    pub fn observe_location(&mut self, navigation: &Navigation, url: String) -> bool {
+        if !self.current(navigation) || !text(&url, 8192) {
+            return false;
+        }
+        self.location = url;
+        true
     }
     pub fn exit(&self) -> &Exit {
         &self.exit
@@ -86,7 +97,7 @@ impl Page {
             view: self.view.clone(),
             mount: self.mount,
             revision: self.revision,
-            url: self.url.clone(),
+            url: self.intent_url.clone(),
             exit: self.exit.clone(),
         })
     }
@@ -96,7 +107,8 @@ impl Page {
             return None;
         }
         self.revision = self.revision.checked_add(1)?;
-        self.url = url;
+        self.location = url.clone();
+        self.intent_url = url;
         self.exit = exit;
         self.network = Network::Checking;
         self.content = Content::Loading;
@@ -206,5 +218,27 @@ mod tests {
         let mut reopened =
             Page::new("same-view".into(), "http://fixture/".into(), Exit::Local).unwrap();
         assert!(!reopened.observe_content(&stale, Content::Ready));
+    }
+    #[test]
+    fn committed_location_preserves_ticket_and_stale_location_cannot_replace_retry() {
+        let mut page = Page::new(
+            "view".into(),
+            "https://fixture/start".into(),
+            borrowed("scope"),
+        )
+        .unwrap();
+        let first = page.navigation().unwrap();
+        assert!(page.observe_location(&first, "https://fixture/final".into()));
+        assert_eq!(page.navigation(), Some(first.clone()));
+        assert_eq!(page.url(), "https://fixture/final");
+        assert!(page.observe_content(&first, Content::Ready));
+        let retry = page
+            .navigate(page.url().into(), page.exit().clone())
+            .unwrap();
+        assert!(!page.observe_location(&first, "https://fixture/stale".into()));
+        assert_eq!(page.url(), "https://fixture/final");
+        assert!(page.observe_content(&retry, Content::Blank));
+        page.close();
+        assert!(!page.observe_location(&retry, "https://fixture/closed".into()));
     }
 }

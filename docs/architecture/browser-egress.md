@@ -75,3 +75,50 @@ Host API `BrowserLease::open(DATA, BrowserOpen)` 经有界 HTTP upgrade 建立�
 `ProxyState` 分开记录活跃流数量和最近流事件；它不是当前出口在线或仍获授权的承诺。通道双向 EOF 归为 `closed`（可能是对端期限、撤权或站点关闭，不能断言原因），本机三十秒绝对截止为 `timed_out`，本机无法确认原权限为 `access_blocked`。远端关闭、拨号失败或 C 拒绝而无法区分具体原因时为 `unconfirmed`，不伪称撤权或未执行；EOF 也不是业务成功。流关闭后不继续显示为当前已连接。状态不触发导航或业务重发。
 
 真实管理用例覆盖重复 owner、非私有 socket 拒绝、准备零目标访问、控制 EOF 关闭活动流及端口、原选择接回、两侧授权代次变化拒绝、管理重启。分包读取的半行缓冲归租约持有，取消一次状态等待不会丢已收前缀。两个确定性流测试复现旧行为：取消半行丢前缀、客户端仅半关闭写端但不消费状态导致收尾阻塞；修正后均通过。该层尚未接入产品窗口，物理多机/换网、原生内存与像素验收仍未覆盖。
+
+## 原生内容组件（内部切片）
+
+`apps/desktop/native/browser` 是按需 AppKit/WKWebView 内容组件，不被普通 Desktop 构建或启动加载，没有产品浏览器入口。它要求明确的 local／borrowed 选择；borrowed 仅支持固定 ASCII DNS origin、GET、无页面 JavaScript，拒绝字面/旧式数字地址、本机域、跨 origin 导航、表单、下载、弹窗与文件选择。真实网络仍由原代理授权决定；内容规则和界面 ticket 均不授权。新 origin／出口必须新建组件与非持久 profile，不能修改旧组件转用新权利。
+
+新导航采用新 WebView 对象而复用同授权的数据存储，公共 response 回调也能按对象拒绝旧事件。至多保留一份上次内容到新文档提交；网络丢失停止加载并保留内容，不自行导航。close 取消回调并移除内容，管理租约由调用方同时关闭。DOM 空内容、HTTP 站点错误、导航失败、出口状态未知分别报告，DOM 空不等于像素空白。Shell 的地址编辑、出口确认和进程控制桥仍未交付，不能据此把 P4.4 标完成。
+
+真实 Mac 组件已验证同 origin 文档/图片/样式、跨 origin 302 与本机字面地址拒绝，以及 HTTPS 本机/借网/错凭据/缺凭据/代理停止五项；授权只有一笔目标 GET，三项拒绝均零 GET。TLS 自签名证书固定只在私有 fixture delegate 内处理，产品组件保留系统信任校验。显式像素用例曾因测试视口零尺寸判红，修正实际布局后 640×480 快照含 577 个文字像素；不替代完整窗口、主题、输入、无障碍、预算或物理换网验收。静态 DNS 预取、其他协议的全隔离仍未证实，当前不开放任意借网页。
+
+```sh
+python3 tests/browser/build_probe.py --root "$LAB" --entry view
+PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/proxy_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$LAB" --target-host borrowed.test --scheme https --snapshot
+```
+
+探针使用自有服务和非持久 profile，不改系统代理、DNS/hosts 或信任库；真实 Host→原生私有管道的整合另行验证，以上代理 fixture 不是三机借网。
+
+## Host 到原生容器的首片
+
+新增内部按需容器经匿名管道接收已有 `BrowserLease` 的凭据和 scope，仍使用同一个内容 SDK。控制记录上限 16 KiB、待输出状态上限 64 KiB、状态写阻塞截止五秒；AppKit 每次只处理一条输入，空闲没有轮询。父管道或窗口关闭即退出；父调用方必须同时释放租约。旧 scope 不能改模式或 origin，导航 ticket 的迟到状态不能改变新页。容器不创建身份、Endpoint 或 Host。
+
+真实 macOS 同机双 Host 的整合已通过：无 grant 时零目标 TCP/GET；授权后非模拟 Noq 流到受控目标、640×480 快照有 577 个文字像素；原 scope 重接不发 GET；撤销重授后旧 scope 拒绝，明确新选择才产生第二笔 GET。实际容器也已加载页面，并在父管道关闭后正常退出。数据只来自隔离身份与合成标记；同机多进程不能证明物理多机、换网或任意页面隔离。工作台入口、地址编辑与出口确认仍未交付。
+
+```sh
+python3 tests/browser/build_probe.py --root "$VIEW_LAB" --entry view
+python3 tests/browser/build_probe.py --root "$HELPER_LAB" --entry host
+PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
+  --probe "$VIEW_LAB/ProxyProbe.app/Contents/MacOS/probe" \
+  --helper "$HELPER_LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$SHORT_PRIVATE_LAB"
+```
+
+`SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。测试 ATS 和自签证书许可只在私有测试包，产品内容组件使用系统 TLS 信任。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。
+
+## 应用侧租约持有者（内部 API）
+
+Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普通构建不开启。调用方明确给定 local 或 `BrowserOpen`、URL、已有 Host 的私有目录、私有临时缓存及可信原生 helper；它不创建身份、Endpoint 或 Node。每个打开视图按需启动一个线程，最多四个视图；命令队列四条、状态只保留最新快照。Drop 取消租约和 helper，子进程回收后才释放视图容量。
+
+初次取得的 scope 保留到关闭；Host/原生进程失败只更新状态，用户明确操作才重接，仍核验原 scope；出口失效只接受 Retry，规则见下文。授权重授或 origin 改变不能借旧 Retry 得到新选择。管道记录上限 16 KiB、写入截止五秒、取消半条读取保留前缀。新导航 ticket、原生对象与 Workbench 意图共同拒绝迟到的页面事件；提交后的同 origin 重定向仅更新显示地址，不能改变授权或产生新业务请求。
+
+Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私有假 helper 验证分包取消、容量、进程失败后不自动重启及 Drop 回收，不冒充 WebKit 验证。真实原生及真实 Host 证据见上一节；此 Rust API 尚未完成 Mac 产品窗口挂载，不标记 P4.4 交付完成。CI 的既有 Desktop `--all-features` 测试和 Clippy 会覆盖这条可选路径，核心 1.95 门不变。
+
+出口失联或 `access_blocked` 会立即丢弃租约并退休当前原生票。已排队的 loaded、location、site_error、navigation_requested 均不能改状态或重挂；只有当前窗口的 close 仍可结束。失效期间 Navigate 不重接；用户明确 Retry 才核验原 scope、取得新代理并发新票，新授权必须新选择。原租约被确认不可用时也不继续尝试旧凭据。
+
+独立审阅发现旧实现接受了延后事件；真实 BrowserClient 与私有 Unix 管理/渲染夹具先红复现旧事件触发新 mount（约 90 ms），修正后失联／AccessBlocked × 正常 close／明确 Retry 四组合通过。测试还核对原 scope、不保留旧租约及无额外管理请求；这项 Linux 回归不冒充远端授权或 WebKit 测试。
+
+同样退休原生组件自身发出的 `exit_unconfirmed`（例如内容规则未就绪）对应票和租约。该来源也先红复现旧事件触发 navigate，扩展后的三种失效来源 × close／明确 Retry 六组合通过。
+
+必需 Linux quality job 显式运行 `cargo test --locked -p khor-desktop --features browser --lib browser_client`，覆盖 Linux 专用管道竞态，不依赖默认 feature 或 Mac job 间接执行。该命令在开发隔离目录三项通过（测试本体约 0.5 秒）。既有 Mac job 继续全 feature 检查，并用 `build_probe.py` 编译真实内容 SDK、私有控制桥与视图 fixture；编译不冒充像素/网络验收。没有延长任何 CI 截止或删除旧检查。

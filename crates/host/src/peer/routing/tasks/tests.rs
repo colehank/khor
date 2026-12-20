@@ -1,6 +1,92 @@
 use super::*;
 
 #[tokio::test]
+async fn receipt_exchange_preserves_http_errors_and_checks_response_correlation() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = PeerHost::initialize(&root.path().join("caller")).unwrap();
+    let source = PeerHost::initialize(&root.path().join("source")).unwrap();
+    caller.set_pair(source.id, true).unwrap();
+    source.set_pair(caller.id, true).unwrap();
+    let accessor = caller.bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let provider = Arc::new(
+        source
+            .bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap()
+            .enable_routing(),
+    );
+    let address = provider.addresses()[0];
+    let endpoint = provider.clone();
+    let identity = source.id;
+    let (done, finish) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let connection = DirectEndpoint::handshake(endpoint.incoming().await.unwrap())
+            .await
+            .unwrap();
+        source.authorize(connection.remote_id()).await.unwrap();
+        let denied = |request| {
+            serde_json::to_vec(&TaskReply {
+                state: "denied".into(),
+                request,
+                value: None,
+                error: Some(durable::Error::NotVisible),
+            })
+            .unwrap()
+        };
+        for (status, body) in [
+            (StatusCode::FORBIDDEN, vec![]),
+            (StatusCode::FORBIDDEN, vec![]),
+            (StatusCode::OK, denied(Some("wrong-request".into()))),
+            (StatusCode::OK, denied(None)),
+        ] {
+            let (send, recv) = connection.accept_bi().await.unwrap();
+            let service = service_fn(move |request: Request<Incoming>| {
+                let body = body.clone();
+                async move {
+                    assert_eq!(request.uri().path(), "/tasks");
+                    let _ = Limited::new(request.into_body(), 8192)
+                        .collect()
+                        .await
+                        .unwrap();
+                    Ok::<_, Infallible>(response(status, body))
+                }
+            });
+            hyper::server::conn::http1::Builder::new()
+                .keep_alive(false)
+                .serve_connection(TokioIo::new(QuicIo { recv, send }), service)
+                .await
+                .unwrap();
+        }
+        finish.await.unwrap();
+    });
+    let client = caller
+        .routing_connect_address(&accessor, identity, address.to_string().parse().unwrap())
+        .await
+        .unwrap();
+    let error = client.task_reply(&TaskAction::Info).await.unwrap_err();
+    assert!(
+        error.downcast_ref::<Denied>().is_some(),
+        "raw HTTP403 is still an exchange error"
+    );
+    // Preserve the pre-existing public CLI/wire presentation for other callers.
+    let public = client.task(&TaskAction::Info).await;
+    assert_eq!(public.state, "denied");
+    assert_eq!(public.error, Some(durable::Error::NotVisible));
+    assert!(
+        client.task_reply(&TaskAction::Info).await.is_err(),
+        "wrong request cannot become an original receipt refusal"
+    );
+    let application = client.task_reply(&TaskAction::Info).await.unwrap();
+    assert_eq!(application.state, "denied");
+    assert_eq!(application.error, Some(durable::Error::NotVisible));
+    done.send(()).unwrap();
+    server.await.unwrap();
+    drop(client);
+    accessor.close().await;
+    provider.close().await;
+}
+
+#[tokio::test]
 async fn a_claimed_ticket_cannot_be_replaced_by_a_repaired_subjects_new_grant() {
     let root = tempfile::tempdir().unwrap();
     let a = PeerHost::initialize(&root.path().join("a")).unwrap();
