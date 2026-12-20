@@ -140,6 +140,8 @@ struct Reply {
     cursor: Option<String>,
     #[serde(default)]
     discovery_issues: usize,
+    #[serde(default)]
+    empty_pending: bool,
 }
 fn decode_reply(raw: &str) -> Result<Reply, String> {
     if raw.len() > 128 * 1024 {
@@ -727,14 +729,15 @@ pub(crate) fn metadata(root: &Path, operation: Metadata) -> Result<String, Strin
 }
 fn metadata_inner(root: &Path, operation: Metadata) -> Result<String, String> {
     if matches!(operation, Metadata::Discover { .. })
-        && !base(root)
-            .join("pending")
-            .try_exists()
-            .map_err(|_| "ReadFailed")?
+        && names(&base(root).join("pending"), RUN_LIMIT * 2)?.is_empty()
     {
-        // A retained in-memory home must not recreate a removed store merely
-        // to discover that it has no pending cancellation namespace.
-        return serde_json::to_string(&Reply::default()).map_err(|_| "EncodeFailed".into());
+        // Empty discovery needs neither admission nor device registration.
+        // A concurrent publication is picked up by the next scheduled scan.
+        return serde_json::to_string(&Reply {
+            empty_pending: true,
+            ..Default::default()
+        })
+        .map_err(|_| "EncodeFailed".into());
     }
     let node = Node::open(root.to_path_buf()).map_err(|_| "StoreUnavailable")?;
     let mut reply = Reply::default();
@@ -1563,6 +1566,10 @@ impl Scheduler {
                         }
                         Metadata::Discover { .. } => reply.snapshot.is_none(),
                     };
+                    let empty_pending = reply.empty_pending
+                        && reply.runs.is_empty()
+                        && reply.discovery_issues == 0
+                        && reply.cursor.is_none();
                     if valid {
                         for run in reply.runs {
                             self.enqueue(owner.root.clone(), run, Instant::now(), 0);
@@ -1571,6 +1578,9 @@ impl Scheduler {
                     if matches!(owner.operation, Metadata::Discover { .. }) {
                         if let Some(home) = self.homes.get_mut(&owner.root) {
                             home.cursor = reply.cursor;
+                            if empty_pending {
+                                home.next_scan = Instant::now() + Duration::from_secs(5);
+                            }
                         }
                     }
                 }
@@ -2174,5 +2184,68 @@ mod driver_tests {
         let mut owner = state.metadata.take().unwrap();
         assert!(owner.worker.join().is_ok());
         assert_eq!(state.driver_deadline(now), None);
+    }
+}
+
+#[cfg(test)]
+mod idle_discovery_tests {
+    use super::*;
+
+    #[test]
+    fn proven_empty_discovery_defers_only_scans_and_recovery_remains_due() {
+        let root = PathBuf::from("/empty-discovery-policy-only");
+        let mut state = Scheduler::default();
+        state.home_order.push_back(root.clone());
+        state.homes.insert(
+            root.clone(),
+            Home {
+                cursor: Some("old-page".into()),
+                next_scan: Instant::now(),
+                allowed: true,
+            },
+        );
+        let worker = std::thread::spawn(|| {
+            Ok(serde_json::to_string(&Reply {
+                empty_pending: true,
+                ..Default::default()
+            })
+            .unwrap())
+        });
+        while !worker.is_finished() {
+            std::thread::yield_now();
+        }
+        state.metadata = Some(MetadataOwner {
+            root: root.clone(),
+            operation: Metadata::Discover { after: None },
+            worker: OwnedWorker(Some(worker)),
+            completion: Arc::new(Mutex::new(None)),
+        });
+        let before = Instant::now();
+        state.pump(false);
+        assert!(state.metadata.is_none());
+        let home = &state.homes[&root];
+        assert!(home.cursor.is_none());
+        assert!(home.next_scan >= before + Duration::from_secs(5));
+        assert!(state.next_home().is_none());
+        // Explicit committed work is independent of the discovery throttle.
+        state.enqueue(root.clone(), "queued-run".into(), before, 0);
+        assert_eq!(state.driver_deadline(before), Some(before));
+        state.homes.get_mut(&root).unwrap().next_scan = before;
+        assert_eq!(state.next_home(), Some(root));
+    }
+
+    #[test]
+    fn empty_pending_discovery_does_not_open_or_create_a_node() {
+        let root =
+            std::env::temp_dir().join(format!("khor-empty-cancel-{}", protocol::new_task_id()));
+        let pending = base(&root).join("pending");
+        fs::create_dir_all(&pending).unwrap();
+        let raw = metadata_inner(&root, Metadata::Discover { after: None }).unwrap();
+        assert!(decode_reply(&raw).unwrap().runs.is_empty());
+        assert!(!root.join(".khor/identity.key").exists());
+        assert_eq!(fs::read_dir(root.join(".khor")).unwrap().count(), 1);
+        // No Node initialization artifacts besides the pending directory.
+        assert_eq!(fs::read_dir(base(&root)).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 }
