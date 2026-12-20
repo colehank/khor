@@ -35,7 +35,7 @@ def failure_context(directory):
         if isinstance(value.get(key), str) and value[key] in choices:
             result[key] = value[key]
     drops = value.get('udp_drops')
-    if isinstance(drops, list) and len(drops) <= 2 and all(type(x) is int and 0 <= x < 2**64 for x in drops):
+    if isinstance(drops, list) and len(drops) <= 3 and all(type(x) is int and 0 <= x < 2**64 for x in drops):
         result['udp_drops'] = drops
     paths = value.get('known_paths')
     if isinstance(paths, list):
