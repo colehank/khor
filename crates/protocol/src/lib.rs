@@ -43,6 +43,37 @@ pub struct Start {
     pub args: Vec<String>,
 }
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ControllerProof {
+    pub epoch: u64,
+    pub token: String,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalGeometry {
+    pub columns: u16,
+    pub rows: u16,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalInfo {
+    pub generation: String,
+    pub geometry: TerminalGeometry,
+    pub controller_epoch: u64,
+    pub held: bool,
+    pub can_claim: bool,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ControllerLease {
+    pub generation: String,
+    pub epoch: u64,
+    pub within_ms: u64,
+    pub geometry: TerminalGeometry,
+    pub next_sequence: Option<u64>,
+    pub cursor: u64,
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub enum Op {
     Ping,
     Stop,
@@ -93,6 +124,46 @@ pub enum Op {
         session: String,
         generation: String,
     },
+    TerminalInfo {
+        session: String,
+        generation: String,
+    },
+    AcquireController {
+        session: String,
+        generation: String,
+        epoch: u64,
+        controller: String,
+    },
+    ControllerStatus {
+        session: String,
+        generation: String,
+        proof: ControllerProof,
+    },
+    RenewController {
+        session: String,
+        generation: String,
+        proof: ControllerProof,
+    },
+    ReleaseController {
+        session: String,
+        generation: String,
+        proof: ControllerProof,
+    },
+    ResizeTerminal {
+        session: String,
+        generation: String,
+        proof: ControllerProof,
+        columns: u16,
+        rows: u16,
+    },
+    InputControlled {
+        session: String,
+        generation: String,
+        proof: ControllerProof,
+        request: String,
+        intent: String,
+        bytes: Vec<u8>,
+    },
 }
 impl Op {
     pub fn target(&self) -> Option<(&str, Option<&str>)> {
@@ -123,6 +194,40 @@ impl Op {
                 ..
             }
             | Self::Receipt {
+                session,
+                generation,
+                ..
+            }
+            | Self::TerminalInfo {
+                session,
+                generation,
+            }
+            | Self::AcquireController {
+                session,
+                generation,
+                ..
+            }
+            | Self::ControllerStatus {
+                session,
+                generation,
+                ..
+            }
+            | Self::RenewController {
+                session,
+                generation,
+                ..
+            }
+            | Self::ReleaseController {
+                session,
+                generation,
+                ..
+            }
+            | Self::ResizeTerminal {
+                session,
+                generation,
+                ..
+            }
+            | Self::InputControlled {
                 session,
                 generation,
                 ..
@@ -474,6 +579,13 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
             request,
             intent,
             ..
+        }
+        | Op::InputControlled {
+            session,
+            generation,
+            request,
+            intent,
+            ..
         } => (
             "input_offered",
             valid(request),
@@ -526,6 +638,12 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
         Op::WriteOffer { .. } => ("write_offer", None, None, false),
         Op::Read { .. } => ("read", None, None, false),
         Op::History { .. } => ("history", None, None, false),
+        Op::TerminalInfo { .. } => ("terminal_info", None, None, false),
+        Op::ControllerStatus { .. } => ("controller_status", None, None, false),
+        Op::AcquireController { .. } => ("acquire_controller", None, None, true),
+        Op::RenewController { .. } => ("renew_controller", None, None, true),
+        Op::ReleaseController { .. } => ("release_controller", None, None, true),
+        Op::ResizeTerminal { .. } => ("resize_terminal", None, None, true),
         Op::Ping => ("ping", None, None, false),
     };
     let state = match (delivery, write) {
@@ -694,6 +812,37 @@ mod tests {
         assert_eq!(
             reply.value["reconcile"],
             serde_json::json!({"CreateReceipt":{"request":"create-id"}})
+        );
+    }
+    #[test]
+    fn controlled_unknown_recovers_only_original_receipt_without_secret_or_bytes() {
+        let reply = unresolved(
+            &Op::InputControlled {
+                session: "session".into(),
+                generation: "generation".into(),
+                proof: ControllerProof {
+                    epoch: 7,
+                    token: "private-controller-proof".into(),
+                },
+                request: "12".into(),
+                intent: "original-intent".into(),
+                bytes: b"private-input".to_vec(),
+            },
+            Delivery::Unknown,
+        );
+        let encoded = serde_json::to_string(&reply).unwrap();
+        assert!(!encoded.contains("private-"));
+        assert_eq!(
+            reply.value["reconcile"],
+            serde_json::json!({"ReceiptOffered": {
+                "session":"session", "generation":"generation", "request":"12", "intent":"original-intent"
+            }})
+        );
+        assert!(
+            serde_json::from_value::<ControllerProof>(serde_json::json!({
+                "epoch": 7, "token": "proof", "unrecognized": true
+            }))
+            .is_err()
         );
     }
 }
