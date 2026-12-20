@@ -1,6 +1,6 @@
 # 0014 · 委派、版本审批与原操作核实
 
-状态：P5.2设计与实现中，2026-12-20。创建基线 `9c0093ae5`；P5.1已由[#78](https://github.com/colehank/khor/pull/78)合入，事务切片已纳入`42ea507c7`，后续按受控节点同步。P3.2/P2.4最终交叉恢复条件仍单独保留。
+状态：P5.2设计与实现中，2026-12-20。创建基线 `9c0093ae5`；P5.1已由[#78](https://github.com/colehank/khor/pull/78)合入，事务切片已纳入`025051933`，后续按受控节点同步。P3.2/P2.4最终交叉恢复条件仍单独保留。
 
 ## 目标与边界
 
@@ -71,3 +71,25 @@ Rust1.100.1与非桌面MSRV1.95在Linux x86_64私有tmpfs上各通过28项存储
 复现入口是`crates/task-store/tests/coordination.rs`；普通存储测试不需参考程序，旧库用例需将`tests/tasks/old_store.rs`作为历史源码的`p51_old_driver`示例单独构建，再以`KHOR_OLD_TASK_STORE_DRIVER`指定实际旧程序，运行对应ignored测试。完整命令在质量工作流中。旧源码只用于独立兼容验收，不进入当前工作区或分发。
 
 当前证据只覆盖事务、权限和真实进程旧库保留，不代表Host委派、实际外部fixture效果、物理跨机、断电或Windows远程Host已经通过。下一切片接认证B/C与模拟发布端。
+
+
+## Host审批端点切片
+
+可选`tasks` Host增加`TaskAction::Coordination`，内部`op`为`initialize`、`prepare`、`manifest_lookup`、`manifest`、`revoke_manifest`、`grant_approver`、`approve`、`approval_lookup`、`approval`、`revoke_approval`。复用`khor-task admin/call`的私有动作文件与既有认证传输；本机管理经原私有IPC，不自拨相同公钥，不增加公网端点。初始化与审批grant仅本机owner可做；任意网络JSON中的owner或approver字段拒绝解析。`prepare.request`与`approve.request`使用领域DTO；查询用原始请求号，按ID查询也复核双向索引。`approve.request.until`是调用者明确确认的绝对Unix秒截止，重试同号不能改变；`grant_approver.ttl_seconds`由Host可信时钟转为绝对截止，0撤回，最长1小时。
+
+Host从保存的清单和当前认证配对派生发起人与审批人，复用P5.1原成果授权检查及单调时钟。配对代次改变使旧主体不能执行或取得旧Task；本机管理可观察历史批准已不适用。读取审批元数据与批准权分开：仍可查看Task的发起人能看到自己的决定不适用，审批grant撤销会阻止再次批准。批准动作不释放成果正文，也不派发到C。
+
+`tests/tasks/approval.py`运行真实独立A/B/C设备目录和服务进程：仅一次受控GET产生原Artifact；验证原号去重、无grant拒绝、首答丢弃后只读核实、撤权重授、真实截止、配对变化及重开。该脚本加入required Linux质量任务。当前该片的`publish_requests=0`，只验证认证端点；B→C接单与外部fixture在下一片，不将端点验收称为跨机发布完成。
+
+
+## 目标配对代次与旧清单
+
+清单另外固定B当前认可的C认证主体摘要`target_authority`。Host只从当前C的身份与配对admission派生，不接受来访方自报，也不持久化原始配对凭据。批准、按ID/原请求核实及派发许可均要求相同摘要；撤回C立即使原清单/决定不适用，重配同一C形成另一摘要，不恢复旧批准。新的清单须使用新请求号并重新授予审批权。这里验证的是B当前对C的认可，C自己的接单/代执行授权仍须在执行端另外核验；元数据适用性不承诺远端在线。
+
+历史记录缺少`target_authority`时，字段按缺失读取、序列化仍省略，以保持原清单摘要、索引与操作号；它只允许当前授权下的历史查询和安全撤销，不能批准、派发或用原请求创建新意图。新建清单强制要求有效绑定。没有绑定的旧上下文也不能匹配缺失绑定。Task v2、Run、Artifact及coordination根marker格式不变；新字段只写新清单，不改旧记录补猜测值。
+
+冻结`46bc8f499`的未修改旧Core通过独立测试驱动验证：它能创建曾有效的旧清单，新库保留原号读取但拒绝生效与重建；新库创建有绑定清单后，旧Core的`deny_unknown_fields`明确返回`Corrupt`，不把原意图当缺失、不修改扩展记录。旧Core回滚仍可读原Task，新绑定委派不可由该旧版管理；恢复新库后原ID/内容保留，writer epoch使旧执行许可失效。该fail-closed行为与P5.1旧库保留用例分别接入Linux与原生Windows required job；不宣称旧版理解新授权语义。
+
+复现：`tests/tasks/approval.py`含真实C撤回/重配负例；`crates/task-store/tests/target_compatibility.rs`需以`KHOR_OLD_COORDINATION_DRIVER`指定从冻结Core单独构建的`tests/tasks/old_coordination.rs`驱动，运行`--ignored`。正式构建库不含故障注入。
+
+本次目标绑定修复在Linux私有tmpfs上通过1.100.1与1.95各32项存储测试（含实际P5.1及旧Core参考程序），1.95的27项Host测试，以及Host/Store全feature、全target的Clippy。真实进程脚本先在冻结`8f4972f27`上复现撤回C仍适用，再在新候选及冻结旧CLI调用新Host两种组合通过；均只有原始一次GET、发布请求0。Windows兼容由上述required job执行，物理三端及实际派发仍不在本切片完成声明内。

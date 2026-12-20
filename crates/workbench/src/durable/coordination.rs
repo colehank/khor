@@ -45,6 +45,9 @@ pub struct ManifestBinding {
     pub initiator: Principal,
     pub source_authority: String,
     pub target: DelegatedTarget,
+    /// Absent only in pre-binding historical manifests, which cannot authorize effects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_authority: Option<String>,
     pub operation: String,
 }
 impl ManifestBinding {
@@ -66,6 +69,10 @@ impl ManifestBinding {
             ]
             .iter()
             .any(|s| !valid_digest(s))
+            || self
+                .target_authority
+                .as_ref()
+                .is_some_and(|proof| !valid_digest(proof))
             || self.target.node == self.task.node
         {
             return Err(Error::Invalid);
@@ -82,6 +89,9 @@ pub struct Manifest {
 impl Manifest {
     pub fn new(binding: ManifestBinding) -> Result<Self, Error> {
         binding.validate()?;
+        if binding.target_authority.is_none() {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
             id: fingerprint(&("delegation-manifest-v1", &binding))?,
             binding,
@@ -113,6 +123,7 @@ pub struct ApprovalContext<'a> {
     pub actor: &'a Principal,
     pub approver: Option<&'a Principal>,
     pub body_authority: Option<&'a str>,
+    pub target_authority: Option<&'a str>,
     pub now: u64,
 }
 

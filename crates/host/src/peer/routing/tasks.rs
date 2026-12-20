@@ -5,7 +5,9 @@ pub use khor_task_store::durable;
 use khor_task_store::{Output, Store};
 use serde_json::{Value, json};
 mod admin;
+mod coordination;
 mod execution;
+pub use coordination::CoordinationAction;
 #[cfg(test)]
 mod tests;
 pub use admin::TaskAdmin;
@@ -22,6 +24,9 @@ pub(in crate::peer) struct Service {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskAction {
     Info,
+    Coordination {
+        action: CoordinationAction,
+    },
     Submit {
         store: String,
         request: String,
@@ -81,6 +86,7 @@ pub enum TaskAction {
 impl TaskAction {
     fn request(&self) -> Option<String> {
         let request = match self {
+            Self::Coordination { action } => return action.request(),
             Self::Submit { request, .. }
             | Self::Lookup { request }
             | Self::Revise { request, .. }
@@ -258,6 +264,9 @@ impl PeerHost {
             let principal = host.task_principal(peer)?;
             let result = match action {
                 TaskAction::Info => json!({"identity":store.identity()}),
+                TaskAction::Coordination { action } => {
+                    host.coordination_action(&store, &principal, action)?
+                }
                 TaskAction::Submit {
                     store: generation,
                     request,
