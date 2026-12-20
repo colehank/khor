@@ -14,6 +14,7 @@ khor-workbench.workspace = true
 khor-text-stats.workspace = true
 
 [features]
+task-fixture = ["tasks", "khor-host/task-fixture"]
 p2p = ["khor-host/p2p", "dep:tokio", "dep:serde_json"]
 tasks = ["p2p", "khor-host/tasks", "dep:libc"]
 
