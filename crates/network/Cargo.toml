@@ -38,3 +38,8 @@ features = ["server", "tls-ring-ml-kem"]
 version = "0.23"
 default-features = false
 features = ["std", "ring", "tls12"]
+
+[[example]]
+name = "recovery-probe"
+path = "examples/recovery-probe.rs"
+required-features = ["p2p"]

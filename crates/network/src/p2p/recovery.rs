@@ -1,0 +1,680 @@
+//! On-demand recovery uses the primary Endpoint and the original deadline.
+use super::*;
+use std::{
+    future::Future,
+    sync::atomic::{AtomicU8, AtomicU64},
+};
+
+#[derive(Clone)]
+pub(super) struct Recovery {
+    pub endpoint: Endpoint,
+    pub hints: MemoryLookup,
+    pub device: DeviceGate,
+    pub probes: Arc<Semaphore>,
+    pub closed: Arc<AtomicBool>,
+    pub alpn: &'static [u8],
+    pub attempts: Arc<AtomicU64>,
+    pub stage: Arc<AtomicU8>,
+    pub recent: Arc<std::sync::Mutex<Option<Recent>>>,
+}
+pub(super) struct Recent {
+    connection: usize,
+    path: iroh::endpoint::PathId,
+    elapsed: Duration,
+    at: tokio::time::Instant,
+}
+#[derive(serde::Serialize)]
+pub struct RecoverySnapshot {
+    pub transport_stage: &'static str,
+    pub probe_attempts_total: u64,
+    pub authenticated_reconnections: u32,
+}
+pub enum Exchange {
+    Reply(Vec<u8>),
+    Unresponsive,
+}
+enum Probe {
+    Fresh,
+    Silent,
+    Unavailable,
+}
+struct Streams {
+    send: SendStream,
+    recv: RecvStream,
+    complete: bool,
+}
+impl Drop for Streams {
+    fn drop(&mut self) {
+        if !self.complete {
+            let _ = self.send.reset(1u32.into());
+            let _ = self.recv.stop(1u32.into());
+        }
+    }
+}
+impl OpenedConnection {
+    pub fn recovery_snapshot(&self) -> Option<RecoverySnapshot> {
+        self.recovery.as_ref().map(|r| RecoverySnapshot {
+            transport_stage: match r.stage.load(Ordering::Acquire) {
+                1 => "open",
+                2 => "write",
+                3 => "read",
+                4 => "probe",
+                5 => "redial",
+                6 => "authenticated",
+                7 => "response_bytes_received",
+                _ => "idle",
+            },
+            probe_attempts_total: r.attempts.load(Ordering::Relaxed),
+            authenticated_reconnections: self.transport.recoveries,
+        })
+    }
+    fn observe(&self, stage: u8) {
+        if let Some(r) = &self.recovery {
+            r.stage.store(stage, Ordering::Release);
+        }
+    }
+    pub async fn exchange_until<P: Future<Output = Result<()>>>(
+        &self,
+        bytes: &[u8],
+        limit: usize,
+        deadline: tokio::time::Instant,
+        monitor: bool,
+        framed: bool,
+        permission: impl Fn() -> P,
+    ) -> Result<Exchange> {
+        let phase = AtomicU8::new(0);
+        let observed_probe = AtomicU8::new(0);
+        let probe_count = AtomicU8::new(0);
+        let reported = AtomicU8::new(0);
+        let diagnose = monitor && self.recovery.is_some();
+        let result: std::result::Result<Result<Exchange>, _> = tokio::time::timeout_at(deadline, async {
+            let monitor = monitor && self.recovery.is_some();
+            let progress = AtomicU64::new(0);
+            let acknowledged_after=AtomicU64::new(0);
+            let operation = self.wire(bytes, limit, monitor.then_some(&phase), framed, &progress, &acknowledged_after);
+            tokio::pin!(operation);
+            let Some(recovery) = self.recovery.as_ref().filter(|_| monitor) else {
+                return Ok(Exchange::Reply(operation.await?));
+            };
+            let selected = self.connection.paths();
+            let selected = selected.iter().find(|p| p.is_selected());
+            let (path, rtt, before) = selected.as_ref()
+                .map_or((None, Duration::from_millis(100), 0), |p| {
+                    (Some(p.id()), p.rtt(), p.stats().frame_tx.stream)
+                });
+            let native_path=selected.as_ref().map(|p|(p.id(),p.stats().udp_rx.datagrams));
+            let carrier_streams=AtomicU64::new(selected.map_or(0,|p|p.stats().frame_rx.stream));
+            let report_rx=AtomicU64::new(u64::MAX);
+            let report_activity=AtomicU64::new(0);
+            let remember_quiet=|| {
+                if let Some(p)=self.connection.paths().iter().find(|p|Some(p.id())==native_path.map(|(id,_)|id)) {
+                    carrier_streams.store(p.stats().frame_rx.stream,Ordering::Release);
+                }
+            };
+            let rtt = recovery
+                .recent
+                .lock()
+                .ok()
+                .and_then(|recent| {
+                    recent
+                        .as_ref()
+                        .filter(|r| r.connection==self.connection.stable_id() && Some(r.path) == path && r.at.elapsed() <= Duration::from_secs(2))
+                        .map(|r| rtt.min(r.elapsed))
+                })
+                .unwrap_or(rtt);
+            // Launch an observation early even if an old RTT estimate is slow.
+            // A higher observed RTT still protects its original data from being
+            // declared silent too soon. Nothing extends the caller's deadline.
+            let window=rtt.saturating_mul(2).clamp(Duration::from_millis(250),Duration::from_millis(750));
+            let mut probes=0;let mut proof=None;
+            let mut prepared=false;let mut report_attempts=0;let mut preparations=0;
+            let mut previous=progress.load(Ordering::Acquire);
+            let mut last=tokio::time::Instant::now();
+            let mut shared=self.delivery_progress.load(Ordering::Acquire);
+            let mut concurrent_delivery=false;
+            loop {
+                let confirmed={
+            let observation = async {
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let current=progress.load(Ordering::Acquire);
+                    if current!=previous {previous=current;last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
+                    let delivered=self.delivery_progress.load(Ordering::Acquire);
+                    if delivered!=shared {
+                        shared=delivered;last=tokio::time::Instant::now();proof=None;
+                        concurrent_delivery=true;remember_quiet();continue;
+                    }
+                    let stage=phase.load(Ordering::Acquire);
+                    if !framed && stage==3 {return Result::Ok(false);}
+                    // Stream/send capacity can become available later. Keep
+                    // observing; do not redial or replay to escape local limits.
+                    if stage<2 {continue;}
+                    // Normal high-RTT replies get their measured observation
+                    // window before any alternate-path preparation.
+                    if !prepared && last.elapsed()<window {continue;}
+                    if !prepared || proof.is_none() {
+                        if proof.is_none() && (probes==3 || deadline.saturating_duration_since(tokio::time::Instant::now())<window) {return Result::Ok(false);}
+                        permission().await?;
+                        if !prepared {
+                            prepared=true;
+                            if let Some((carrier,_))=native_path {
+                                let endpoint=self._owner.as_ref().map_or(&recovery.endpoint,|owner|&owner.endpoint);
+                                while preparations<5 {
+                                    let budget=deadline.saturating_duration_since(tokio::time::Instant::now()).saturating_sub(Duration::from_millis(500)).min(Duration::from_millis(750));
+                                    if budget.is_zero() {break;}
+                                    if preparations>0 {permission().await?;}
+                                    preparations+=1;
+                                    let began=tokio::time::Instant::now();
+                                    let ready=match recovery.probes.clone().try_acquire_owned() {
+                                        Ok(_slot)=>endpoint.prepare_alternative_path(self.remote_id(),self.connection.weak_handle(),carrier,budget).await,
+                                        Err(_)=>false,
+                                    };
+                                    if ready || progress.load(Ordering::Acquire)!=current {break;}
+                                    // A fast capacity refusal must not spin. An
+                                    // old validation PTO must not monopolize all
+                                    // remaining time either. Only bounded path
+                                    // validations are repeated, never payloads.
+                                    let left=budget.saturating_sub(began.elapsed());
+                                    if !left.is_zero() {tokio::time::sleep(left).await;}
+                                }
+                            }
+                        }
+                        if proof.is_none() {
+                            probes+=1;probe_count.store(probes,Ordering::Release);
+                            proof=Some(recovery.probe(self,window,deadline).await);
+                            observed_probe.store(match proof {Some(Probe::Fresh)=>1,Some(Probe::Silent)=>2,Some(Probe::Unavailable)=>3,None=>0},Ordering::Release);
+                        }
+                        if progress.load(Ordering::Acquire)!=current {previous=progress.load(Ordering::Acquire);last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
+                    }
+                    let delivered=self.delivery_progress.load(Ordering::Acquire);
+                    if delivered!=shared {
+                        shared=delivered;last=tokio::time::Instant::now();proof=None;
+                        concurrent_delivery=true;remember_quiet();continue;
+                    }
+                    if matches!(proof,Some(Probe::Unavailable)) {return Result::Ok(false);}
+                    let observed=rtt.max(Duration::from_millis(acknowledged_after.load(Ordering::Acquire)));
+                    let quiet=observed.saturating_add((observed/2).max(Duration::from_millis(200)))
+                        .max(if matches!(proof,Some(Probe::Silent)){Duration::from_millis(750)}else{Duration::from_millis(400)});
+                    let quiet=if concurrent_delivery {quiet.max(Duration::from_secs(1))} else {quiet};
+                    if last.elapsed()<quiet {continue;}
+                    let transmitted=self.connection.paths().iter().any(|p|Some(p.id())==path&&p.stats().frame_tx.stream>before);
+                    let Some(stats)=self.connection.paths().iter().find(|p|Some(p.id())==native_path.map(|(id,_)|id)).map(|p|p.stats()) else {return Result::Ok(false);};
+                    // Actual carrier STREAM reception also protects concurrent
+                    // readers not yet polled by their application futures.
+                    if stats.frame_rx.stream!=carrier_streams.load(Ordering::Acquire)
+                        || self.delivery_progress.load(Ordering::Acquire)!=shared {
+                        shared=self.delivery_progress.load(Ordering::Acquire);
+                        last=tokio::time::Instant::now();proof=None;concurrent_delivery=true;
+                        remember_quiet();continue;
+                    }
+                    report_rx.store(stats.udp_rx.datagrams,Ordering::Release);
+                    report_activity.store(shared,Ordering::Release);
+                    return Result::Ok(transmitted && matches!(proof,Some(Probe::Fresh|Probe::Silent)));
+                }
+                Result::Ok(false)
+            };
+                    tokio::pin!(observation);
+                    tokio::select! {
+                        biased;
+                        reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
+                        proof=&mut observation=>proof?,
+                    }
+                };
+                if confirmed {
+                    tokio::select! {
+                        biased;
+                        reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
+                        allowed=permission()=>allowed?,
+                    }
+                        let applied=if self.delivery_progress.load(Ordering::Acquire)!=report_activity.load(Ordering::Acquire) {false} else if let Some((path,_))=native_path {
+                            let endpoint=self._owner.as_ref().map_or(&recovery.endpoint,|owner|&owner.endpoint);
+                            reported.store(3,Ordering::Release);
+                            let feedback=endpoint.report_unresponsive_path(self.remote_id(),self.connection.weak_handle(),path,before,report_rx.load(Ordering::Acquire),deadline.saturating_duration_since(tokio::time::Instant::now()).min(Duration::from_millis(500)));
+                            tokio::pin!(feedback);
+                            tokio::select! {
+                                biased;
+                                reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
+                                applied=&mut feedback=>applied,
+                            }
+                        } else {false};
+                        report_attempts+=1;
+                        reported.store(if applied {2}else{1},Ordering::Release);
+                        eprintln!("{{\"business_recovery\":{{\"path_report\":\"{}\",\"connection_preserved\":true}}}}",if applied {"accepted"}else{"rejected"});
+                        if !applied && report_attempts<2
+                            && deadline.saturating_duration_since(tokio::time::Instant::now())>Duration::from_millis(500)
+                        {
+                            // A rejected stale snapshot or cold alternate is not
+                            // a permanent liveness conclusion. Re-observe and
+                            // prepare once more, retaining the completed TLS
+                            // observation and all original deadline/permission
+                            // guards. Never replay the business operation.
+                            if let Some((carrier,_))=native_path
+                                && self.connection.paths().iter().find(|p|p.id()==carrier)
+                                    .is_some_and(|p|p.stats().udp_rx.datagrams!=report_rx.load(Ordering::Acquire))
+                            {last=tokio::time::Instant::now();}
+                            prepared=false;
+                            continue;
+                        }
+
+                }
+                break Ok(Exchange::Reply(operation.await?));
+            }
+        }).await;
+        let reply = match result {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(error)) => {
+                if diagnose {
+                    failure_event(
+                        "request_failed",
+                        phase.load(Ordering::Acquire),
+                        observed_probe.load(Ordering::Acquire),
+                        probe_count.load(Ordering::Acquire),
+                        reported.load(Ordering::Acquire),
+                        classify_error(error.as_ref()),
+                    );
+                }
+                return Err(error);
+            }
+            Err(error) => {
+                if diagnose {
+                    failure_event(
+                        "deadline",
+                        phase.load(Ordering::Acquire),
+                        observed_probe.load(Ordering::Acquire),
+                        probe_count.load(Ordering::Acquire),
+                        reported.load(Ordering::Acquire),
+                        "deadline_or_permission",
+                    );
+                }
+                return Err(error.into());
+            }
+        };
+        // Every Reply, including both biased-select fast exits, crosses the
+        // same current-permission barrier before any bytes reach the caller.
+        if matches!(reply, Exchange::Reply(_)) {
+            if tokio::time::Instant::now() >= deadline {
+                return error("business response expired before permission check");
+            }
+            match tokio::time::timeout_at(deadline, permission()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    if diagnose {
+                        failure_event(
+                            "permission_after_reply",
+                            phase.load(Ordering::Acquire),
+                            observed_probe.load(Ordering::Acquire),
+                            probe_count.load(Ordering::Acquire),
+                            reported.load(Ordering::Acquire),
+                            "permission",
+                        );
+                    }
+                    return Err(error);
+                }
+                Err(error) => {
+                    if diagnose {
+                        failure_event(
+                            "permission_deadline",
+                            phase.load(Ordering::Acquire),
+                            observed_probe.load(Ordering::Acquire),
+                            probe_count.load(Ordering::Acquire),
+                            reported.load(Ordering::Acquire),
+                            "permission",
+                        );
+                    }
+                    return Err(error.into());
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return error("business response expired after permission check");
+            }
+        }
+        Ok(reply)
+    }
+    async fn wire(
+        &self,
+        bytes: &[u8],
+        limit: usize,
+        phase: Option<&AtomicU8>,
+        framed: bool,
+        progress: &AtomicU64,
+        acknowledged_after: &AtomicU64,
+    ) -> Result<Vec<u8>> {
+        self.check_policy()?;
+        let started = tokio::time::Instant::now();
+
+        self.observe(1);
+        let (send, recv) = self.connection.open_bi().await?;
+        self.observe(2);
+
+        let mut streams = Streams {
+            send,
+            recv,
+            complete: false,
+        };
+        if let Some(phase) = phase {
+            phase.store(1, Ordering::Release);
+        }
+        streams.send.write_all(bytes).await?;
+        streams.send.finish()?;
+        self.observe(3);
+
+        if let Some(phase) = phase {
+            phase.store(2, Ordering::Release);
+        }
+        let bytes = {
+            let response = read_response(
+                &mut streams.recv,
+                limit,
+                framed,
+                progress,
+                &self.delivery_progress,
+            );
+            tokio::pin!(response);
+            match phase {
+                None => response.await?,
+                Some(phase) => {
+                    let acknowledged = streams.send.stopped();
+                    tokio::pin!(acknowledged);
+                    tokio::select! {
+                        biased;
+                        reply=&mut response=>reply?,
+                        stopped=&mut acknowledged=>{
+                            if stopped?.is_some() {return error("peer stopped the request");}
+                            acknowledged_after.store(started.elapsed().as_millis().min(u64::MAX as u128) as u64,Ordering::Release);
+                            progress.fetch_add(1,Ordering::Release);
+                            self.delivery_progress.fetch_add(1,Ordering::Release);
+                            phase.store(3,Ordering::Release);response.await?
+                        }
+                    }
+                }
+            }
+        };
+        self.check_policy()?;
+        streams.complete = true;
+        self.observe(7);
+
+        if let Some(recovery) = &self.recovery {
+            let path = self
+                .connection
+                .paths()
+                .iter()
+                .find(|p| p.is_selected())
+                .map(|p| p.id());
+            if let Some(path) = path
+                && let Ok(mut recent) = recovery.recent.lock()
+            {
+                *recent = Some(Recent {
+                    connection: self.connection.stable_id(),
+                    path,
+                    elapsed: started.elapsed(),
+                    at: tokio::time::Instant::now(),
+                });
+            }
+        }
+        Ok(bytes)
+    }
+    /// Host may retry safe reads, or query a receipt. No payload is stored here.
+    pub async fn redial_until(&self, deadline: tokio::time::Instant) -> Result<Self> {
+        let recovery = self
+            .recovery
+            .as_ref()
+            .ok_or("automatic recovery is disabled")?;
+        tokio::time::timeout_at(deadline, async {
+            let mut state = recovery.device.lock().await;
+            if recovery.closed.load(Ordering::Acquire) {
+                return error("endpoint closed");
+            }
+            self.connection
+                .close(1u32.into(), b"unresponsive business transport");
+            let mut paths = self.connection.paths_stream();
+            if paths.wait_any(|_| false).await.is_some() {
+                return error("connection did not close");
+            }
+            let address = state.address.ok_or("peer IP hint missing")?;
+            let hint = EndpointAddr::new(self.remote_id())
+                .with_ip_addr(address)
+                .with_relay_url(
+                    self.config
+                        .relay_url()
+                        .ok_or("relay not configured")?
+                        .clone(),
+                );
+            recovery.hints.set_endpoint_info(hint.clone());
+            let connection = recovery.endpoint.connect(hint, recovery.alpn).await?;
+            if recovery.closed.load(Ordering::Acquire) || connection.remote_id() != self.remote_id()
+            {
+                connection.close(1u32.into(), b"closed or identity changed");
+                return error("recovery closed or identity mismatch");
+            }
+            self.config.check_connection(&connection)?;
+            state.isolated.take();
+            state.changed = false;
+            Ok(Self {
+                delivery_progress: AtomicU64::new(0),
+                connection,
+                _owner: None,
+                transport: TransportInfo {
+                    isolated: false,
+                    local_addresses: recovery.endpoint.bound_sockets(),
+                    mode: self.config.mode(),
+                    paths: vec![],
+                    recoveries: self.transport.recoveries.saturating_add(1),
+                    probe_attempts: 0,
+                },
+                config: self.config.clone(),
+                recovery: Some(recovery.clone()),
+            })
+        })
+        .await?
+    }
+}
+impl Recovery {
+    async fn probe(
+        &self,
+        original: &OpenedConnection,
+        window: Duration,
+        deadline: tokio::time::Instant,
+    ) -> Probe {
+        let Ok(_slot) = self.probes.clone().try_acquire_owned() else {
+            return Probe::Unavailable;
+        };
+        let Ok(state) = self.device.try_lock() else {
+            return Probe::Unavailable;
+        };
+        if self.closed.load(Ordering::Acquire) {
+            return Probe::Unavailable;
+        }
+        let endpoint = original
+            ._owner
+            .as_ref()
+            .map_or(&self.endpoint, |owner| &owner.endpoint);
+        let Some(address) = state.address else {
+            return Probe::Unavailable;
+        };
+        let mut hint = EndpointAddr::new(original.remote_id()).with_ip_addr(address);
+        if original._owner.is_none() {
+            let Some(url) = original.config.relay_url() else {
+                return Probe::Unavailable;
+            };
+            hint = hint.with_relay_url(url.clone());
+        }
+        self.stage.store(4, Ordering::Release);
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+        match tokio::time::timeout_at(
+            deadline.min(tokio::time::Instant::now() + window),
+            endpoint.connect(hint, ALPN),
+        )
+        .await
+        {
+            Ok(Ok(connection)) => {
+                connection.close(0u32.into(), b"fresh transport observation complete");
+                Probe::Fresh
+            }
+            Ok(Err(_)) => Probe::Unavailable,
+            Err(_) => Probe::Silent,
+        }
+    }
+}
+
+// Negotiated transport envelopes: at most 25 empty progress frames followed
+// by one bounded response. A progress frame is never a successful operation.
+async fn read_response(
+    recv: &mut RecvStream,
+    limit: usize,
+    framed: bool,
+    progress: &AtomicU64,
+    shared: &AtomicU64,
+) -> Result<Vec<u8>> {
+    if !framed {
+        let bytes = recv.read_to_end(limit).await?;
+        shared.fetch_add(1, Ordering::Release);
+        return Ok(bytes);
+    }
+    let bound = limit.checked_add(104).ok_or("response limit overflow")?;
+    let mut wire = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Some(count) = recv.read(&mut chunk).await? {
+        if wire.len() + count > bound {
+            return error("progress response oversized");
+        }
+        wire.extend_from_slice(&chunk[..count]);
+        progress.fetch_add(count as u64, Ordering::Release);
+        shared.fetch_add(1, Ordering::Release);
+    }
+    let mut offset = 0;
+    let mut empty = 0;
+    while offset + 4 <= wire.len() {
+        let size = u32::from_be_bytes(wire[offset..offset + 4].try_into()?) as usize;
+        offset += 4;
+        if size == 0 {
+            empty += 1;
+            if empty > 25 {
+                return error("too many progress frames");
+            }
+            continue;
+        }
+        if size > limit || offset + size != wire.len() {
+            return error("invalid final response frame");
+        }
+        return Ok(wire[offset..].to_vec());
+    }
+    error("final response missing")
+}
+
+fn failure_event(kind: &str, phase: u8, probe: u8, count: u8, reported: u8, category: &str) {
+    let stage = match phase {
+        0 => "open_stream",
+        1 => "write_request",
+        2 => "read_unacknowledged",
+        _ => "read_response",
+    };
+    let probe = match probe {
+        1 => "fresh_handshake",
+        2 => "silent",
+        3 => "unavailable",
+        _ => "none_or_pending",
+    };
+    let report = match reported {
+        1 => "rejected",
+        2 => "accepted",
+        3 => "pending_or_cancelled",
+        _ => "not_attempted",
+    };
+    eprintln!(
+        "{{\"business_recovery_failure\":{{\"kind\":\"{}\",\"stage\":\"{}\",\"probe\":\"{}\",\"probe_observations\":{},\"path_report\":\"{}\",\"redialed\":false,\"error_class\":\"{}\"}}}}",
+        kind, stage, probe, count, report, category
+    );
+}
+
+// Never format a peer-supplied reason. Only native error variants cross this boundary.
+fn classify_error(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    use iroh::endpoint::{ConnectionError, ReadError, ReadToEndError, StoppedError, WriteError};
+    let mut current = Some(error);
+    for _ in 0..8 {
+        let Some(error) = current else {
+            break;
+        };
+        if let Some(error) = error.downcast_ref::<ConnectionError>() {
+            return match error {
+                ConnectionError::VersionMismatch => "quic_version_mismatch",
+                ConnectionError::TransportError(error) => match u64::from(error.code) {
+                    0x9 => "quic_connection_id_limit",
+                    0xa => "quic_protocol_violation",
+                    0x10 => "quic_no_viable_path",
+                    _ => "quic_transport_error",
+                },
+                ConnectionError::ConnectionClosed(error) => match u64::from(error.error_code) {
+                    0x9 => "peer_quic_connection_id_limit",
+                    0xa => "peer_quic_protocol_violation",
+                    0x10 => "peer_quic_no_viable_path",
+                    _ => "quic_peer_transport_closed",
+                },
+                ConnectionError::ApplicationClosed(_) => "quic_peer_application_closed",
+                ConnectionError::Reset => "quic_stateless_reset",
+                ConnectionError::TimedOut => "quic_idle_timeout",
+                ConnectionError::LocallyClosed => "quic_local_closed",
+                ConnectionError::CidsExhausted => "quic_connection_ids_exhausted",
+            };
+        }
+        if matches!(error.downcast_ref::<ReadError>(), Some(ReadError::Reset(_))) {
+            return "stream_reset_by_peer";
+        }
+        if matches!(
+            error.downcast_ref::<ReadError>(),
+            Some(ReadError::ClosedStream)
+        ) {
+            return "read_stream_closed";
+        }
+        if matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::Stopped(_))
+        ) {
+            return "stream_stopped_by_peer";
+        }
+        if matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::ClosedStream)
+        ) {
+            return "write_stream_closed";
+        }
+        if matches!(
+            error.downcast_ref::<ReadToEndError>(),
+            Some(ReadToEndError::TooLong)
+        ) {
+            return "response_too_long";
+        }
+        if matches!(
+            error.downcast_ref::<ReadError>(),
+            Some(ReadError::ZeroRttRejected)
+        ) || matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::ZeroRttRejected)
+        ) || matches!(
+            error.downcast_ref::<StoppedError>(),
+            Some(StoppedError::ZeroRttRejected)
+        ) {
+            return "zero_rtt_rejected";
+        }
+        if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            // Exact local literals only; never emit the source string.
+            match error.to_string().as_str() {
+                "connection violated auto_direct_relay allowed routes" => {
+                    return "route_policy_violation";
+                }
+                "peer stopped the request" => return "peer_stopped_request",
+                "too many progress frames" => return "progress_frame_limit",
+                "progress response oversized" => return "progress_response_limit",
+                "final response missing" => return "final_response_missing",
+                "invalid final response frame" => return "final_response_frame_invalid",
+                _ => {}
+            }
+        }
+        current = error.source();
+    }
+    "local_policy_or_protocol_error"
+}
+
+#[cfg(test)]
+pub(super) fn classify_error_for_test(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    classify_error(error)
+}

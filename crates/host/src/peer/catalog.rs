@@ -248,17 +248,9 @@ impl PeerHost {
 impl PeerClient {
     pub async fn catalog(&self) -> Result<CatalogReply> {
         tokio::time::timeout(REQUEST, async {
-            self.connection.check_policy()?;
-            let peer = VerifiedPeer::of(&self.connection).id();
-            self.host.authorize(peer).await?;
-            let (mut send, mut recv) = self.connection.open_bi().await?;
-            send.write_all(&serde_json::to_vec(&StatusRequest {
-                version: VERSION,
-                operation: "catalog".into(),
-            })?)
-            .await?;
-            send.finish()?;
-            let reply: CatalogReply = serde_json::from_slice(&recv.read_to_end(512 * 1024).await?)?;
+            let peer = self.current().remote_id();
+            let bytes = self.read_operation("catalog", 512 * 1024).await?;
+            let reply: CatalogReply = serde_json::from_slice(&bytes)?;
             if reply.version != VERSION
                 || reply.node != peer.to_string()
                 || reply.subject != self.host.id.to_string()
