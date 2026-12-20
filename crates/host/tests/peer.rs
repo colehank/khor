@@ -346,7 +346,8 @@ async fn first_new_hint_succeeds_when_another_identity_occupies_the_old_address(
             .await
             .is_err()
     );
-    let moved = Server::start_at(&bob, SocketAddr::new(old_address.ip(), 0)).await;
+    let (moved_bind, _moved_reservation) = replaceable_address();
+    let moved = Server::start_at(&bob, moved_bind).await;
     assert_ne!(moved.address(), old_address);
     let client = alice.connect(&endpoint, bob.id(), moved.address()).await
         .expect("the FIRST new hint must connect to B without retrying or replacing the caller endpoint");
@@ -390,7 +391,8 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
             .await
             .is_err()
     );
-    let moved = Server::start_at(&bob, SocketAddr::new(old_address.ip(), 0)).await;
+    let (moved_bind, _moved_reservation) = replaceable_address();
+    let moved = Server::start_at(&bob, moved_bind).await;
     let mut selected = None;
     for _ in 0..5 {
         let client = alice
@@ -435,9 +437,12 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
 fn replacement_ports_stay_reserved_without_colliding_with_parallel_fixtures() {
     let (first, _first_reservation) = replaceable_address();
     let (second, _second_reservation) = replaceable_address();
+    let (moved, _moved_reservation) = replaceable_address();
     assert_ne!(first.port(), second.port());
+    assert!(![first.port(), second.port()].contains(&moved.port()));
     let original = std::net::UdpSocket::bind(first).unwrap();
     let parallel = std::net::UdpSocket::bind(second).unwrap();
+    let moved_socket = std::net::UdpSocket::bind(moved).unwrap();
     drop(original);
     for ip in [
         std::net::Ipv4Addr::LOCALHOST,
@@ -449,6 +454,7 @@ fn replacement_ports_stay_reserved_without_colliding_with_parallel_fixtures() {
     let occupant = std::net::UdpSocket::bind(first).unwrap();
     assert_eq!(occupant.local_addr().unwrap(), first);
     assert_eq!(parallel.local_addr().unwrap(), second);
+    assert_eq!(moved_socket.local_addr().unwrap(), moved);
 }
 
 #[tokio::test]
