@@ -1,0 +1,114 @@
+{
+  "product_source": "5f64444e0bd110442481abae7c3deec89b45f6d8",
+  "observer_source": "0116928b827131bdafe2cca01ea45525f615ad23",
+  "iroh_version": "1.7.0",
+  "iroh_relay_checksum": "36c6094088fb626a7019c419a4fff6ee53d99aeab06146d3df173ec2c5e962aa",
+  "upstream_commit": "21eba9a79aacee3542db5ca2e820c8414e36f26f",
+  "native_single_probe_seconds": 3,
+  "native_overall_report_seconds": 5,
+  "local_cases": [
+    {
+      "case": "ipv4-disabled",
+      "passed": true,
+      "qad_server_udp_attempts": 0,
+      "qad_client_udp_attempts": 0,
+      "qad_server_udp_replies": 0,
+      "qad_client_udp_replies": 0,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv4-enabled",
+      "passed": true,
+      "qad_server_udp_attempts": 12,
+      "qad_client_udp_attempts": 13,
+      "qad_server_udp_replies": 10,
+      "qad_client_udp_replies": 12,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv4-strict",
+      "passed": true,
+      "qad_server_udp_attempts": 0,
+      "qad_client_udp_attempts": 0,
+      "qad_server_udp_replies": 0,
+      "qad_client_udp_replies": 0,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv4-direct",
+      "passed": true,
+      "qad_server_udp_attempts": 0,
+      "qad_client_udp_attempts": 0,
+      "qad_server_udp_replies": 0,
+      "qad_client_udp_replies": 0,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv6-disabled",
+      "passed": true,
+      "qad_server_udp_attempts": 0,
+      "qad_client_udp_attempts": 0,
+      "qad_server_udp_replies": 0,
+      "qad_client_udp_replies": 0,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv6-enabled",
+      "passed": true,
+      "qad_server_udp_attempts": 12,
+      "qad_client_udp_attempts": 12,
+      "qad_server_udp_replies": 10,
+      "qad_client_udp_replies": 11,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    },
+    {
+      "case": "ipv6-direct",
+      "passed": true,
+      "qad_server_udp_attempts": 0,
+      "qad_client_udp_attempts": 0,
+      "qad_server_udp_replies": 0,
+      "qad_client_udp_replies": 0,
+      "single_bound_ip": true,
+      "mapping_values_redacted": true
+    }
+  ],
+  "scope": "real loopback TLS QAD and authenticated status; not cross-NAT acceptance",
+  "ipv6_https_literal_strict": {
+    "baseline": "999e06af4dfea1d5700b57f8b0642b149828e581",
+    "baseline_ready": false,
+    "candidate_ready": false,
+    "baseline_ms": 5014.5,
+    "candidate_ms": 5019.3,
+    "relay_access_accepted": 0,
+    "relay_access_denied": 0,
+    "certificate_ipv6_san_verified": true,
+    "host_str_has_brackets": true,
+    "bracketed_host_rejected_by_server_name_parser": true,
+    "bare_ipv6_accepted_by_server_name_parser": true,
+    "source": "iroh-relay/src/client/tls.rs:108-112"
+  },
+  "independent_reported": {
+    "wsl_and_macos_qad_round_trip": false,
+    "mapping_observed": false,
+    "native_qad_probe_timeout_ms": 3003,
+    "first_three_seconds_reply_observed": false,
+    "inference": "later UDP replies do not prove TLS or OBSERVED_ADDRESS completed inside the native probe deadline"
+  },
+  "local_checks": {
+    "rust_toolchain": "1.100.1",
+    "host_and_network_all_features_tests": 38,
+    "fmt": "passed",
+    "clippy_warnings_denied": "passed",
+    "shared_network_policy": "passed",
+    "observer_24_and_40_byte_controls": "passed",
+    "real_tls_qad_cases": 7,
+    "cargo_deny_all_features": "passed",
+    "registry_mirror_advisories_and_negative_controls": "passed"
+  }
+}

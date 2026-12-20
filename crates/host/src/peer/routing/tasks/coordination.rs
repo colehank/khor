@@ -47,7 +47,7 @@ impl CoordinationAction {
         durable::valid_id(request).then(|| request.clone())
     }
 }
-struct Binding {
+pub(super) struct Binding {
     actor: Principal,
     approver: Option<Principal>,
     proof: Option<String>,
@@ -55,7 +55,7 @@ struct Binding {
     now: u64,
 }
 impl Binding {
-    fn context(&self) -> ApprovalContext<'_> {
+    pub(super) fn context(&self) -> ApprovalContext<'_> {
         ApprovalContext {
             actor: &self.actor,
             approver: self.approver.as_ref(),
@@ -66,7 +66,7 @@ impl Binding {
     }
 }
 impl PeerHost {
-    fn current_task_subject(&self, device: &str) -> Result<Principal> {
+    pub(super) fn current_task_subject(&self, device: &str) -> Result<Principal> {
         let device = device.parse()?;
         self.task_principal((device != self.id).then_some(device))
     }
@@ -75,7 +75,7 @@ impl PeerHost {
         let principal = self.task_principal(Some(peer)).ok()?;
         durable::fingerprint(&("delegation-target-authority-v1", principal)).ok()
     }
-    fn approval_binding(
+    pub(super) fn approval_binding(
         &self,
         store: &Store,
         manifest: &Manifest,

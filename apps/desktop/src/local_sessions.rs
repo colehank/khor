@@ -1,4 +1,5 @@
 //! A local owner's existing Runtime sessions. Reading never starts a process.
+pub mod control;
 use khor_protocol::{
     Endpoint, InputOffer, InputRefusal, OfferedReceipt, Op, Output, Reply, Session, WriteOffer,
     call, check_private_dir, load, valid_id,
@@ -586,7 +587,7 @@ impl Transcript {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    fn fixture() -> (tempfile::TempDir, LocalSessions, Session) {
+    pub(super) fn fixture() -> (tempfile::TempDir, LocalSessions, Session) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         khor_protocol::private_dir(&directory.path().join("sessions")).unwrap();
@@ -731,6 +732,9 @@ mod tests {
                     }
                     Err(error) => panic!("{error}"),
                 };
+                // Darwin can inherit O_NONBLOCK from the listener; this peer
+                // uses the blocking framed transport with bounded I/O timeouts.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                     .unwrap();

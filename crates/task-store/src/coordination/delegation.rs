@@ -557,3 +557,7 @@ fn dispatch_permission(
     }
     Ok(grant)
 }
+
+fn admission_fingerprint(grant: &Grant, publisher: &Publisher) -> Result<String, Error> {
+    fingerprint(&("executor-upload-admission-v1", grant, &publisher.selection))
+}

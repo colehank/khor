@@ -1,0 +1,10 @@
+{
+  "LICENSE-MIT": {
+    "url": "https://raw.githubusercontent.com/n0-computer/iroh/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-MIT",
+    "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050"
+  },
+  "LICENSE-APACHE": {
+    "url": "https://raw.githubusercontent.com/n0-computer/iroh/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-APACHE",
+    "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab"
+  }
+}

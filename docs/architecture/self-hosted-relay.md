@@ -30,3 +30,33 @@ before/after是实际连接路径快照，列出kind、selected、是否配置Re
 自动验收入口为[tests/relay/verify.py](../../tests/relay/verify.py)，已接入CI。隔离回环HTTP/Bearer与HTTPS自定义CA均使用真实原生Relay、QUIC和PTY，证书先独立openssl verify。覆盖已授权status、访客Inspect与撤权、Shell输入/输出、丢失回复后的原ID回执和去重、唯一Relay停止后不执行新输入、恢复后原回执可查，以及V2-only、错误根证书、缺失令牌、重定向不转发凭据等负例。每次恢复先在十秒内确认服务网关重新注册，再开始各自五秒的客户端操作，另记重新注册耗时。未接纳的输入没有回执槽，应返回拒绝并保持实际副作用不变，另查已接纳ID证明恢复通路有效。
 
 这组回归已在Linux开发构建通过。公网跨机结果单独验收，不能把HTTP探针或夹具当成公网中继、切网、假活与多路径均已验收。
+
+## P2.4 的自动模式
+
+```json
+{"mode":"auto_direct_relay","relay_url":"https://relay.example/","token_file":"relay.token","ca_file":"relay-ca.der"}
+```
+
+这是显式选择的自动直连与指定 Relay 策略，不改变默认配置。文件、凭据、证书及 V3 下限沿用上文。两端绑定明确 IP，目标也传 IP hint；原生 iroh 负责 QUIC、打洞与多路径。没有公共发现、环境代理或额外 Relay 兜底。
+
+自动模式的 ready 表示明确 IP 已绑定。可选 Relay 尚未注册、离线、拒绝或不兼容时，健康直连仍可使用；它不承诺 Relay 已可承载业务。严格 relay_only 的 ready 条件及禁止 IP 的语义保持不变。CLI 的 ready 标识为 auto-direct-relay，本地 _network.mode 为 auto_direct_relay，实际选中路径仍以每笔真实回复的路径和 STREAM 计数为准。
+
+本项分批推进。仅原生自动选路在重复故障下双向均有失败，不能以新拨号成功代替原业务恢复。当前恢复机制、原请求期限和输入不重放约束见[业务恢复](business-recovery.md)。独立故障夹具和同主 Endpoint 复拨实验见 [tests/recovery](../../tests/recovery/README.md)。
+
+## 可选 QAD 地址发现
+
+自建 Relay 的旧 JSON 仍不启用 QAD。只有自动模式可显式增加一个非零 UDP 端口，目标主机固定为同一 `relay_url` 的主机，不尝试其他主机或端口。
+
+```json
+{"mode":"auto_direct_relay","relay_url":"https://relay.example/","qad_port":7842,"token_file":"relay.token"}
+```
+
+端口须由对应基础设施提供原生 QAD 服务，不是把 HTTPS 端口自动当成 UDP 服务。标准证书和可选 `ca_file` 校验保持，HTTP bearer 不发送到 QAD。`relay_only` 拒绝 `qad_port`，默认私有直连没有 RelayMap，两者均不启用该探测。没有公共发现或其他设施兜底，自动模式 ready 仍不等待 QAD。
+
+QAD 成功只表示观测到自己的映射，不保证两端 NAT 可以打通。固定 iroh 1.7 在原 Noq Endpoint 上进行 QAD，单探测三秒包含解析、TLS 握手和首条 OBSERVED_ADDRESS，整份报告五秒。HTTPS 结果可以令报告 ready，不能把 ready 或收到 UDP 当作 QAD 成功。原业务是否转直连仍看匹配回复、实际选中路径和新 STREAM 计数。没有更改这些原生期限。
+
+只有 `--observe-network` 增加本地 `_network.after.address_discovery`。`qad_ipv4_round_trip` / `qad_ipv6_round_trip` 与 `mapped_ipv4_observed` / `mapped_ipv6_observed` 是成功和映射存在的布尔值，不输出映射 IP 或端口，也不据此声称可从公网访问。`connection_reach_out_tx`、`connection_path_challenge_tx` 和 `connection_path_response_rx` 是原业务连接的原生计数，不是 QAD 连接计数。若 `primary_endpoint_matches_connection` 为 false，报告属于主 Endpoint，不能当作隔离拨号 socket 的映射。普通命令和远端业务载荷不增加此信息。
+
+[真实 TLS-QAD 夹具](../../tests/network/qad.py)覆盖单 IPv4 / IPv6 绑定、旧自动配置、默认私有和 IPv4 strict 负控。另有可选的 UDP 消息观察器，详见[观察器说明](../../tests/network/QAD.md)。合成结果与边界在[固定开发记录](evidence/p24/qad-development.json)，不把回环成功当成跨 NAT 成功。
+
+固定 iroh-relay 1.7 的 HTTPS IPv6 字面量存在独立问题。`client/tls.rs::tls_servername` 把带方括号的 `URL.host_str()` 直接交给 `ServerName::try_from`，解析失败。有效 IPv6 SAN 证书下，999 基线和 QAD 候选均在五秒内未完成严格 Relay 注册，鉴权计数均零。QAD 自身通过 URL host 枚举处理 IPv6，因此其成功不能证明 HTTPS literal Relay 可用。该基线缺口单独保留，未修改另一上游包或证书验证。

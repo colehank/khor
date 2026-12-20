@@ -35,13 +35,21 @@ fn outputs(response: HttpResult) -> Vec<Output> {
         },
     ]
 }
-struct Worker {
-    host: PeerHost,
+pub(super) struct Worker {
+    pub(super) host: PeerHost,
     store: Arc<Store>,
     blocking: Arc<Semaphore>,
 }
 impl Worker {
-    async fn blocking<T: Send + 'static>(
+    pub(super) fn new(mut host: PeerHost, store: Arc<Store>, blocking: Arc<Semaphore>) -> Self {
+        host.tasks = None;
+        Self {
+            host,
+            store,
+            blocking,
+        }
+    }
+    pub(super) async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(Arc<Store>, PeerHost) -> Result<T> + Send + 'static,
     ) -> Result<T> {

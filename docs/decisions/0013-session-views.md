@@ -198,3 +198,24 @@ python3 tests/desktop/grid_performance.py target/debug NEW_PRIVATE_FIXTURE OWN_P
 Only the fixture's verified PID is sampled. The safety threshold is a stop for
 this bounded experiment, not a product-memory allowance or a replacement for
 long-run/release measurements. Existing CLI and architecture budgets stay fixed.
+
+The native controller slice reuses the Host's proof instead of issuing an offer
+for every key. A committed GPUI IME event or focused key action enters a bounded
+64KiB queue. Only unsent packets from the same origin may coalesce. Each in-flight
+packet freezes its payload and intent; late renewal cannot regress an acknowledged
+sequence, and every completion must match that exact pending receipt. Early
+release preserves the receipt and queued draft. No unresolved input is resent.
+A sustained unknown outcome pauses subsequent packets; receipt recovery alone
+does not replay them. Controller calls retain the same scoped metadata checks
+before and after IPC. Ordinary uncertainty preserves the view; confirmed
+resource withdrawal clears its drafts and permanently retires the old attachment.
+
+Device replies are distinct from user input and carry their source controller
+epoch. Historical bytes before the acquisition cursor remain replay-only, partial
+queries are fenced by the mature parser boundary, and a queued answer from a
+retired epoch cannot be sent under a new proof. Only the proof holder resizes the
+existing PTY from actual painted bounds. Confirmed resize invalidates older
+geometry observations; observers never resize, acquire or forward device answers.
+The GUI does not start another Host or infer an agent identity. Basic keyboard and
+native text input are covered; mouse reporting, remaining TUI keys, ACP/parsed
+conversations and the remote gateway/controller bridge remain separate work.

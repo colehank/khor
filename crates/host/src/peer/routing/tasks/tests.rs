@@ -136,3 +136,40 @@ async fn body_expiry_does_not_revive_when_the_hosts_wall_clock_origin_moves_back
         .unwrap();
     assert!(host.task_body(&store, &principal, reference).is_err());
 }
+
+#[test]
+fn fixture_configuration_requires_a_native_owner_and_an_explicit_build_feature() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("fixture-host");
+    let host = PeerHost::initialize(&data)
+        .unwrap()
+        .with_catalog(&data)
+        .unwrap();
+    let store = Store::initialize(&data.join("tasks"), &host.id.to_string()).unwrap();
+    let owner = host.task_owner();
+    store.initialize_coordination(&owner).unwrap();
+    let request = || delegation::DelegationAction::Configure {
+        resource: "publisher".into(),
+        address: "127.0.0.1:9".parse().unwrap(),
+        publisher: durable::digest(b"test fixture identity"),
+    };
+    let untrusted = Principal {
+        device: "untrusted".into(),
+        admission: "not-an-owner".into(),
+    };
+    assert!(matches!(
+        host.delegation_control(&store, &untrusted, request())
+            .unwrap_err()
+            .downcast_ref::<durable::Error>(),
+        Some(durable::Error::NotVisible)
+    ));
+    let configured = host.delegation_control(&store, &owner, request());
+    if cfg!(feature = "task-fixture") {
+        assert!(configured.is_ok());
+    } else {
+        assert!(matches!(
+            configured.unwrap_err().downcast_ref::<durable::Error>(),
+            Some(durable::Error::Unsupported)
+        ));
+    }
+}
