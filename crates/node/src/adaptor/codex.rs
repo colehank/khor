@@ -1499,29 +1499,36 @@ fn state_in_range(
     end: u64,
 ) -> Option<Option<(State, Option<i64>)>> {
     use std::io::{Read, Seek, SeekFrom};
-    struct EventKind;
-    impl<'de> serde::de::Visitor<'de> for EventKind {
-        type Value = bool;
+    struct EventKind<'a>(&'a mut Option<bool>);
+    impl<'de> serde::de::Visitor<'de> for EventKind<'_> {
+        type Value = ();
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
             f.write_str("record object")
         }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
             while let Some(key) = map.next_key::<String>()? {
                 if key == "type" {
-                    return Ok(map.next_value::<String>()? == "event_msg");
+                    *self.0 = Some(map.next_value::<String>()? == "event_msg");
+                    // A successful map visitor must consume its closing brace.
+                    // Abort explicitly after capturing the discriminator so a
+                    // large irrelevant payload is never traversed here.
+                    return Err(serde::de::Error::custom("state discriminator captured"));
                 }
                 map.next_value::<serde::de::IgnoredAny>()?;
             }
-            Ok(false)
+            Ok(())
         }
     }
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut reader = std::io::BufReader::new((&mut *file).take(end - start));
     let mut decoder = serde_json::Deserializer::from_reader(&mut reader);
-    match serde::de::Deserializer::deserialize_map(&mut decoder, EventKind) {
-        Ok(true) => {}
-        Err(error) if error.is_io() => return None,
-        _ => return Some(None),
+    let mut captured = None;
+    let result = serde::de::Deserializer::deserialize_map(&mut decoder, EventKind(&mut captured));
+    if result.as_ref().is_err_and(serde_json::Error::is_io) {
+        return None;
+    }
+    if captured != Some(true) {
+        return Some(None);
     }
     file.seek(SeekFrom::Start(start)).ok()?;
     let reader = std::io::BufReader::new((&mut *file).take(end - start));
