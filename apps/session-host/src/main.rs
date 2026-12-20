@@ -2,6 +2,8 @@
 mod controller;
 #[cfg(all(unix, feature = "native-acp"))]
 mod native;
+#[cfg(all(unix, feature = "native-acp"))]
+mod observation;
 #[cfg(unix)]
 mod platform {
     use crate::controller::Controller;
@@ -206,6 +208,8 @@ mod platform {
             let _ = drained_tx.send(());
         });
         save(&dir.join("session.json"), &session)?;
+        #[cfg(feature = "native-acp")]
+        let observation = std::sync::OnceLock::<crate::observation::Service>::new();
         let done = Arc::new(AtomicBool::new(false));
         let finished = done.clone();
         let port = endpoint.port;
@@ -234,6 +238,12 @@ mod platform {
                         };
                         if id != session.id || generation != Some(&session.generation) {
                             return fail("session or generation mismatch");
+                        }
+                        if request.op.is_cli_observation() {
+                            #[cfg(feature = "native-acp")]
+                            return observation.get_or_init(|| crate::observation::Service::new(dir.clone(), session.clone(), start.clone())).handle(request.op);
+                            #[cfg(not(feature = "native-acp"))]
+                            return fail("CLI read observation is not enabled in this Host");
                         }
                         sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;
                         let offered_input = match &request.op {

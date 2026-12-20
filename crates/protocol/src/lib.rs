@@ -2,6 +2,8 @@
 #![cfg(unix)]
 pub mod native;
 pub use native::*;
+pub mod observation;
+pub use observation::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
@@ -125,6 +127,39 @@ pub enum Op {
         request: String,
         intent: String,
     },
+    CliObservationConfigure {
+        session: String,
+        generation: String,
+        request: String,
+        expected: Option<String>,
+        spec: CliObservationSpec,
+    },
+    CliObservationReceipt {
+        session: String,
+        generation: String,
+        request: String,
+    },
+    CliObservationInfo {
+        session: String,
+        generation: String,
+    },
+    CliObservationOpen {
+        target: CliObservationTarget,
+        reader: String,
+    },
+    CliObservationRead {
+        target: CliObservationTarget,
+        lease: CliReaderLease,
+        revision: Option<u64>,
+        cursor: Option<u64>,
+    },
+    CliObservationClose {
+        target: CliObservationTarget,
+        lease: CliReaderLease,
+    },
+    CliObservationWithdraw {
+        target: CliObservationTarget,
+    },
     Read {
         session: String,
         generation: String,
@@ -206,8 +241,40 @@ pub enum Op {
     },
 }
 impl Op {
+    pub fn is_cli_observation(&self) -> bool {
+        matches!(
+            self,
+            Self::CliObservationConfigure { .. }
+                | Self::CliObservationReceipt { .. }
+                | Self::CliObservationInfo { .. }
+                | Self::CliObservationOpen { .. }
+                | Self::CliObservationRead { .. }
+                | Self::CliObservationClose { .. }
+                | Self::CliObservationWithdraw { .. }
+        )
+    }
     pub fn target(&self) -> Option<(&str, Option<&str>)> {
         match self {
+            Self::CliObservationConfigure {
+                session,
+                generation,
+                ..
+            }
+            | Self::CliObservationReceipt {
+                session,
+                generation,
+                ..
+            }
+            | Self::CliObservationInfo {
+                session,
+                generation,
+            } => Some((session, Some(generation))),
+            Self::CliObservationOpen { target, .. }
+            | Self::CliObservationRead { target, .. }
+            | Self::CliObservationClose { target, .. }
+            | Self::CliObservationWithdraw { target } => {
+                Some((&target.session, Some(&target.generation)))
+            }
             Self::History { session } => Some((session, None)),
             Self::NativeWriteOffer {
                 session,
@@ -735,6 +802,29 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
         Op::NativeWriteOffer { .. } => ("native_write_offer", None, None, false),
         Op::NativeRead { .. } => ("native_read", None, None, false),
         Op::NativeReceipt { request, .. } => ("native_receipt", valid(request), None, false),
+        Op::CliObservationConfigure {
+            session,
+            generation,
+            request,
+            ..
+        } => (
+            "cli_observation_configure",
+            valid(request),
+            valid(request).map(|request| Op::CliObservationReceipt {
+                session: session.clone(),
+                generation: generation.clone(),
+                request,
+            }),
+            true,
+        ),
+        Op::CliObservationReceipt { request, .. } => {
+            ("cli_observation_receipt", valid(request), None, false)
+        }
+        Op::CliObservationInfo { .. } => ("cli_observation_info", None, None, false),
+        Op::CliObservationOpen { .. } => ("cli_observation_open", None, None, false),
+        Op::CliObservationRead { .. } => ("cli_observation_read", None, None, false),
+        Op::CliObservationClose { .. } => ("cli_observation_close", None, None, false),
+        Op::CliObservationWithdraw { .. } => ("cli_observation_withdraw", None, None, true),
         Op::CreateReceipt { request } => (
             "create_receipt",
             valid(request),

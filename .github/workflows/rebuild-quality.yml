@@ -214,6 +214,7 @@ jobs:
           cargo build --locked -p khor-node -p khor-session-host
           mkdir -m 700 "$RUNNER_TEMP/native-runtime-lab"
           python3 tests/runtime/native.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/native-runtime-lab/check"
+          python3 tests/runtime/cli_observation.py target/debug/khor-node target/debug/khor-session-host - "$RUNNER_TEMP/native-runtime-lab/cli-read"
       - name: Preserve the ordinary PTY host without native dependencies
         run: |
           cargo build --locked --no-default-features -p khor-session-host --target-dir "$RUNNER_TEMP/native-plain-target"
