@@ -49,4 +49,6 @@ python3 tests/routing/egress.py --route target/debug/khor-route --root "$PRIVATE
 
 脚本使用真实 QUIC 身份、服务进程和受控 loopback 请求目标，所有源与数据均在给定目录。它们是单机多端实测，不代表跨物理设备或公网质量。不得使用现有用户数据目录或修改系统代理运行这些测试。
 
+[Linux debug 脱敏样本](evidence/routing/linux-debug.json) 给出具体范围。required Rebuild quality gate 还执行 limits、release、terminal 与 pressure：实际存量撤权/到期、首答复遗失、原号只读核实、同 PID 接回，以及4条借网流期间的终端输入。pressure 用 /proc 的实际子进程、5 ms RSS/线程采样和 VmHWM，不把收尾 RSS 当峰值。release_gate.c 只注入一个私有测试 Host，并在构造时清掉注入环境；产品没有故障注入入口。compatibility.py 另需两份不同来源的旧/新构建，验证 wire 双方向、旧 highwater、旧启动拒绝和证据遗失；它不把同一二进制复制当升级。
+
 Journal v2 保留 v1 全部 highwater 和原请求证据；缺少原授权证明的 v1 条目不给正文。第一次写 v2 前先在 routing-policy 写 journal_version=2，旧版 routing 启动会因不识别该字段而拒绝，不重写 policy 或 journal。缺失 v2 journal 也拒绝新执行，不能当初次使用。回退可用原 khor-peer 的终端/目录入口接回相同 PTY，借网须恢复支持 v2 的构建；不删除旧证据来换取回退可写。

@@ -62,6 +62,12 @@ def verify(binary, old, parent):
         assert call(binary,3,"/max")["state"] == "unknown"
         assert counts == ["/legacy","/old-client","/max"]
         assert call(binary,4,"/new-authorization")["state"] == "complete"
+        saved = root/"preserved-journal.json"
+        (b/"routing-journal.json").replace(saved)
+        assert call(binary,5,"/missing-evidence")["state"] == "unknown"
+        assert not (b/"routing-journal.json").exists() and "/missing-evidence" not in counts
+        saved.replace(b/"routing-journal.json")
+        assert call(binary,4,"/new-authorization","receipt")["state"] == "complete"
         print(json.dumps({"wire_directions":2,"old_cli_stdout":"unchanged byte array","legacy_body":"denied","legacy_highwater":"preserved","old_startup":"refused_without_policy_or_journal_rewrite","new_grant_old_body":"denied","target_gets":4}))
     finally:
         for process in processes:
