@@ -5,7 +5,7 @@ core minimum Rust 1.95.0. All builds ran in task-owned remote caches, with separ
 HOME/CARGO_HOME/target/TMPDIR. The local checkout remained source-only.
 
 - Apple Silicon: desktop all-target/all-feature Clippy with warnings denied;
-  4 unit tests; ordinary build rejects QA flags with exactly exit 2 and creates
+  5 unit tests; ordinary build rejects QA flags with exactly exit 2 and creates
   neither Node data nor report. Native GPUI runtime shaders and actual system
   font glyphs were verified, without the standalone Metal compiler.
 - `tests/desktop/macos.py`: six groups passed for owned light/dark windows,
@@ -13,7 +13,10 @@ HOME/CARGO_HOME/target/TMPDIR. The local checkout remained source-only.
   preserving the active page, long Chinese filename/narrow window, and 30 real
   file tasks. A scroll event dispatched only to the owned GPUI Window reached
   list item 30 while the active task/result stayed intact. PNGs came from that
-  window's own scene; no user application or desktop was captured.
+  window's own scene; no user application or desktop was captured. Completion
+  now follows atomic no-clobber publication and a full PNG decode after cleanup;
+  three successive native runs passed. The same-path writer and 33-byte truncated
+  PNG negative cases reject safely.
 - Linux: full workspace/all-target/all-feature Clippy, workspace tests and
   architecture tests passed. Rust 1.95.0 workspace tests with only desktop
   excluded also passed, including architecture metadata resolution of the

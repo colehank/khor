@@ -16,7 +16,7 @@ pub struct Options {
     #[cfg(feature = "qa")]
     pub report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
-    pub image: Option<std::fs::File>,
+    pub image: Option<crate::qa::Image>,
     #[cfg(feature = "qa")]
     pub appearance: Option<gpui::WindowAppearance>,
     #[cfg(feature = "qa")]
@@ -33,7 +33,7 @@ struct Desktop {
     #[cfg(feature = "qa")]
     report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
-    image: Option<std::fs::File>,
+    image: Option<crate::qa::Image>,
     #[cfg(feature = "qa")]
     glyph_pixels: Option<usize>,
     _appearance: Subscription,
@@ -151,7 +151,7 @@ impl Render for Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item()});
+            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item()});
             report.publish(snapshot);
         }
         #[cfg(feature = "qa")]
@@ -161,21 +161,27 @@ impl Render for Desktop {
                 Some(task.id) == self.state.active_task
                     && matches!(task.state, TaskState::Finished(_))
             })
-            && let Some(mut image_file) = self.image.take()
+            && let Some(image_file) = self.image.take()
         {
             let dark = matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
             );
-            cx.on_next_frame(window, move |this, window, cx| {
+            cx.on_next_frame(window, move |_this, window, cx| {
                 if let Ok(image) = window.render_to_image() {
-                    this.glyph_pixels = Some(crate::qa::ink_pixels(&image, dark));
-                    cx.notify();
-                    cx.background_executor()
-                        .spawn(async move {
-                            let _ = image.write_to(&mut image_file, image::ImageFormat::Png);
-                        })
-                        .detach();
+                    let write = cx.background_executor().spawn(async move {
+                        let pixels = crate::qa::ink_pixels(&image, dark);
+                        image_file.write(&image).map(|_| pixels)
+                    });
+                    cx.spawn(async move |weak, cx| {
+                        if let Ok(pixels) = write.await {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.glyph_pixels = Some(pixels);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
                 }
             });
         }

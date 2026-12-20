@@ -52,7 +52,11 @@ launches only its own unique bundle and Node. WindowServer metadata is filtered
 to its PID. Images come from that window's GPUI scene, not desktop/screen capture.
 A foreground-pixel check catches missing glyphs. Reports use newly created owned
 file descriptors, bounded asynchronous delivery and state deduplication; existing
-files and adjacent `.new` paths are never replaced.
+files and adjacent `.new` paths are never replaced. QA images are encoded and
+synced in unique temporary files, then atomically published with no-clobber
+hard links. `image_ready` is reported only after publication completes. After
+all owned processes exit, the harness fully decodes both PNGs with the QA-only
+`--verify-image FILE` entry before publishing its success result.
 
 Apple Silicon validation covered real light/dark windows, a 78-character Chinese
 filename, 640/400-wide windows, a real Node and Artifact, temporary corrupt Node

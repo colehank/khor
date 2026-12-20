@@ -67,15 +67,9 @@ def launch(appearance):
     assert state['node_pid']==node.pid
     scrolled=wait_report(report,lambda data:data.get('task_count')==30 and data.get('scroll_y',0)<0 and data.get('scroll_max_y',0)>0 and data.get('bottom_task_index')==29)
     assert scrolled['active_task']==30
-    deadline=time.monotonic()+20
-    while time.monotonic()<deadline:
-        if image.exists() and image.stat().st_size>8:break
-        time.sleep(.1)
-    captured=image.exists() and image.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
-    assert captured, 'own GPUI scene did not produce an image'
-    painted=wait_report(report,lambda data:(data.get('glyph_pixels') or 0)>200)
+    painted=wait_report(report,lambda data:data.get('image_ready') is True and (data.get('glyph_pixels') or 0)>200)
     assert painted['result']==state['result']
-    outcomes.append({'appearance':appearance,'native_window':owned,'capture':captured,'task_result':state['result']})
+    outcomes.append({'appearance':appearance,'native_window':owned,'task_result':state['result']})
     return report,state
 try:
     node=start_node()
@@ -118,5 +112,11 @@ finally:
         except Exception as error:cleanup_errors.append(f'owned Node: {type(error).__name__}: {error}')
     if cleanup_errors:raise RuntimeError('test cleanup failed: '+'; '.join(cleanup_errors))
 # Publish success only after every owned process has been reaped or confirmed exited.
+for outcome in outcomes:
+    decoded=subprocess.run([binaries/'khor-desktop','--verify-image',root/f"{outcome['appearance']}.png"],check=True,capture_output=True,text=True,timeout=15)
+    dimensions=json.loads(decoded.stdout)
+    assert dimensions['width']>0 and dimensions['height']>0
+    outcome['capture']=True
+    outcome['image_dimensions']=dimensions
 result['passed']=True
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

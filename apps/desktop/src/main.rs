@@ -6,7 +6,25 @@ mod macos;
 mod qa;
 #[cfg(target_os = "macos")]
 fn main() {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(feature = "qa")]
+    if args.peek().and_then(|value| value.to_str()) == Some("--verify-image") {
+        args.next();
+        let path = args.next();
+        if path.is_none() || args.next().is_some() {
+            std::process::exit(2);
+        }
+        match qa::verify_image(std::path::Path::new(&path.unwrap())) {
+            Ok((width, height)) => {
+                println!("{}", serde_json::json!({"width":width,"height":height}))
+            }
+            Err(_) => {
+                eprintln!("QA PNG did not decode completely");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let mut root = None;
     let mut open_text = Vec::new();
     #[cfg(feature = "qa")]
@@ -75,7 +93,7 @@ fn main() {
         });
     #[cfg(feature = "qa")]
     let image = image_path
-        .map(|path| qa::create_file(&path))
+        .map(|path| qa::Image::create(&path))
         .transpose()
         .unwrap_or_else(|_| {
             eprintln!("QA image must be a new writable file");
