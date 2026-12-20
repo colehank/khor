@@ -86,6 +86,19 @@ jobs:
           python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
           python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
+      # The legacy fixture uses a separate checkout/target and the unmodified library.
+      - name: Read frozen P5.1 source for compatibility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
+          path: .p51-reference
+          persist-credentials: false
+      - name: Check old library preserves new coordination records
+        run: |
+          mkdir -p .p51-reference/crates/task-store/examples
+          cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
+          cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
+          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
@@ -113,6 +126,19 @@ jobs:
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Test portable storage and actual process reopening
         run: cargo +1.95.0 test -p khor-task-store --locked
+      - name: Read frozen P5.1 source for compatibility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
+          path: .p51-reference
+          persist-credentials: false
+      - name: Check native old and new storage compatibility
+        run: |
+          New-Item -ItemType Directory -Force .p51-reference/crates/task-store/examples | Out-Null
+          Copy-Item tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
+          cargo +1.95.0 build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
+          $env:KHOR_OLD_TASK_STORE_DRIVER = "$env:RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver.exe"
+          cargo +1.95.0 test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
 
   core-msrv:
     name: Core Rust 1.95 minimum

@@ -169,12 +169,24 @@ impl Store {
         self.check_ref(&reference.task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let evidence = self.evidence(&records, reference)?;
+        Ok(self
+            .body_in(&records, principal, reference, current_authority, now)?
+            .0)
+    }
+    pub(super) fn body_in(
+        &self,
+        records: &impl ReadableTable<&'static str, &'static [u8]>,
+        principal: &Principal,
+        reference: &ArtifactRef,
+        current_authority: Option<&str>,
+        now: u64,
+    ) -> Result<(Vec<u8>, String), Error> {
+        let evidence = self.evidence(records, reference)?;
         let original = evidence.original_access == 1
             && evidence.creator == *principal
             && current_authority == Some(evidence.authority.as_str());
-        let grant: Option<Grant> = get(&records, &grant_key(principal, reference)?)?;
-        let explicit = grant.is_some_and(|g| {
+        let grant: Option<Grant> = get(records, &grant_key(principal, reference)?)?;
+        let explicit = grant.as_ref().is_some_and(|g| {
             g.reference == *reference
                 && g.principal == *principal
                 && g.policy == evidence.policy
@@ -184,6 +196,22 @@ impl Store {
         if !self.is_owner(principal) && !original && !explicit {
             return Err(Error::NotVisible);
         }
+        let proof = if self.is_owner(principal) {
+            fingerprint(&("artifact-owner-v1", principal, reference, self.epoch))?
+        } else if original {
+            fingerprint(&(
+                "artifact-original-v1",
+                principal,
+                reference,
+                &evidence.policy,
+                &evidence.authority,
+            ))?
+        } else {
+            fingerprint(&(
+                "artifact-grant-v1",
+                grant.as_ref().ok_or(Error::NotVisible)?,
+            ))?
+        };
         let key = format!("body:{}", reference.artifact);
         let bytes = records
             .get(key.as_str())
@@ -208,7 +236,7 @@ impl Store {
         if version != reference.version {
             return Err(Error::Corrupt);
         }
-        Ok(bytes.value().to_vec())
+        Ok((bytes.value().to_vec(), proof))
     }
 
     /// A fixed-size policy change invalidates every prior explicit body grant without scanning.
@@ -236,6 +264,7 @@ impl Store {
             &format!("artifact:{}", reference.artifact),
             &evidence,
         )?;
+        coordination::invalidate_source(&tx, &meta, &mut budget, reference, &evidence.creator)?;
         save_budget(&mut meta, &budget)?;
         drop(meta);
         drop(records);
@@ -284,6 +313,9 @@ impl Store {
                 .bytes
                 .checked_sub((old.value().len() + key.len()) as u64)
                 .ok_or(Error::Corrupt)?;
+        }
+        if evidence.creator == *principal {
+            coordination::invalidate_source(&tx, &meta, &mut budget, reference, principal)?;
         }
         save_budget(&mut meta, &budget)?;
         drop(meta);
