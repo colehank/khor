@@ -117,9 +117,16 @@ def verify(binary, parent):
         denied = call(23,"/fast/23")
         assert denied["state"] == "denied" and "/fast/23" not in counts
         grants()
-        assert call(22,"/fast/22","receipt") == restored
-        assert call(22,"/fast/22") == restored and counts.count("/fast/22") == 1
-        print(json.dumps({"active":samples,"lost_reply_target_gets":counts.count("/lost/20"),"same_identity_restart":True,"no_fallback":True,"old_result":True}))
+        assert call(22,"/fast/22","receipt")["state"] == "denied"
+        assert call(22,"/fast/22")["state"] == "unknown" and counts.count("/fast/22") == 1
+        assert call(24,"/fast/24")["state"] == "complete"
+        for sequence in range(30,48):
+            assert call(sequence,"/fast/"+str(sequence))["state"] == "complete"
+        before = len(counts)
+        assert call(24,"/fast/24","receipt")["state"] == "retired"
+        assert call(24,"/fast/24")["state"] == "retired" and len(counts) == before
+        assert call(48,"/fast/48")["state"] == "complete"
+        print(json.dumps({"active":samples,"lost_reply_target_gets":counts.count("/lost/20"),"same_identity_restart":True,"no_fallback":True,"regranted_old_body":False,"retention":16,"new_request_after_retirement":True}))
     finally:
         for event in events.values():
             event[2].set()

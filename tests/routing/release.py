@@ -67,9 +67,10 @@ def verify(binary, interposer, parent):
                 assert run(binary,"receipt",a,"127.0.0.1:0",bid,baddr,request)["state"] == "denied"
                 run(binary,"grant-route",b,"route",aid,60000)
                 restored = run(binary,"receipt",a,"127.0.0.1:0",bid,baddr,request)
-                assert restored["state"] == "complete" and restored["response"]["bytes"] == [120],restored
+                assert restored["state"] == "denied" and restored["response"] is None,restored
+                assert run(binary,"fetch",a,"127.0.0.1:0",bid,baddr,request)["state"] == "unknown"
                 assert counts.count("/"+mode) == 1
-                results.append({"boundary":mode,"revoked_body":False,"target_gets":1})
+                results.append({"boundary":mode,"revoked_body":False,"regranted_old_body":False,"target_gets":1})
             finally:
                 Path(str(gate)+".release").touch(mode=0o600)
                 for process in (client,bp,cp):

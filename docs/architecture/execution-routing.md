@@ -26,9 +26,9 @@ P3.2 的无界面入口是 `khor-route`（`cargo build -p khor-cli --features p2
 
 原 request 是访问者范围内严格递增的 u64，0 无效。保留最多 16 份原结果和最多 128 个访问者的 highwater；超出结果窗口的同号返回 retired，不重新执行。并发乱序的较小 request 可能已被 highwater 拒绝，调用者应先分配有序号并处理结果。highwater 不因清理旧正文或服务重启消失；本阶段不提供破坏防重放记录的清理命令。
 
-完整结果为 complete；传输、超时、解析或已接单后的失败为 unknown，保留原请求号和选择，不含正文。denied 是本次调用明确被拒绝，不能用它断言此前同号从未执行。not_observed 是查询此刻尚未看到记录，不能证明正在并发投递的原请求不会执行。retired 仅表示结果已不在保留窗口。核实只读，不启动 CONNECT 或 GET。原结果在 B 当前授权及 admission 下释放，读取 journal 与保存完成后均重新复核。撤权期间不给正文；私有完成记录可保留，重新明确授权后可按原号核实。
+完整结果为 complete；传输、超时、解析或已接单后的失败为 unknown，保留原请求号和选择，不含正文。denied 是本次调用明确被拒绝，不能用它断言此前同号从未执行。not_observed 是查询此刻尚未看到记录，不能证明正在并发投递的原请求不会执行。retired 仅表示结果已不在保留窗口。核实只读，不启动 CONNECT 或 GET。原结果只在 B 原 grant id、admission、gateway epoch 与有效期仍一致时释放，读取 journal 与保存完成后均重新复核。撤权、重新授权或换服务 epoch 后不给旧正文，也不能把旧号变成新 GET。持久记录只保存原授权的散列标识，不能当凭据使用。
 
-服务重启清掉服务 epoch 对应的 grants，必须重新授权，原 publication generation 和 journal 保留。新授权不能把旧 request 变成新的执行。C 的授权约束存量 CONNECT 流；已合法取得并保存在 B 的结果由 B 当前的结果访问权控制，C 不能撤回已经交付的字节。
+服务重启清掉服务 epoch 对应的 grants，必须重新授权，原 publication generation 和 journal 保留。新授权既不能读取旧授权正文，也不能把旧 request 变成新的执行。新工作需新请求号。C 的授权约束存量 CONNECT 流；已合法取得并保存在 B 的结果由 B 当前的结果访问权控制，C 不能撤回已经交付的字节。
 
 `TTL_MS=0` 撤销对应授权。两个授权段在存量执行期间每 100 ms 复核一次，文件系统检查耗时也计入实际撤权延迟。流最多 30 秒，每方向 1 MiB，GET 正文最多 32 KiB；超限为 unknown，不重发。每节点最多 4 条转发/执行、8 条 HTTP 工作、4 条阻塞 policy 工作和4条文件读取；实际阻塞任务退出前不归还其槽。连接与握手仍受原 Host 总量约束，routing 与 guest 合计最多12条常驻连接，为原 terminal/status 留4条。网络过载可拒绝新请求，不能换目的地。HTTP driver 在完成、取消或超时后中止，未引入每请求无界线程。
 
@@ -48,3 +48,5 @@ python3 tests/routing/egress.py --route target/debug/khor-route --root "$PRIVATE
 ```
 
 脚本使用真实 QUIC 身份、服务进程和受控 loopback 请求目标，所有源与数据均在给定目录。它们是单机多端实测，不代表跨物理设备或公网质量。不得使用现有用户数据目录或修改系统代理运行这些测试。
+
+Journal v2 保留 v1 全部 highwater 和原请求证据；缺少原授权证明的 v1 条目不给正文。第一次写 v2 前先在 routing-policy 写 journal_version=2，旧版 routing 启动会因不识别该字段而拒绝，不重写 policy 或 journal。缺失 v2 journal 也拒绝新执行，不能当初次使用。回退可用原 khor-peer 的终端/目录入口接回相同 PTY，借网须恢复支持 v2 的构建；不删除旧证据来换取回退可写。

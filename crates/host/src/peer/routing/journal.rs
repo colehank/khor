@@ -29,13 +29,30 @@ struct Entry {
     outcome: Outcome,
     path: String,
     admission: String,
+    #[serde(default)]
+    authority: Option<String>,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
+    #[serde(default = "legacy_version")]
+    version: u32,
     node: String,
     highwater: std::collections::BTreeMap<String, u64>,
     entries: Vec<Entry>,
+}
+fn legacy_version() -> u32 {
+    1
+}
+impl Default for Journal {
+    fn default() -> Self {
+        Self {
+            version: 2,
+            node: String::new(),
+            highwater: Default::default(),
+            entries: Vec::new(),
+        }
+    }
 }
 
 impl Fetch {
@@ -75,6 +92,9 @@ impl PeerHost {
         let path = root.join("routing-journal.json");
         let journal: Journal = match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if self.journal_version()? != 1 {
+                    return error("routing journal missing; restore original evidence");
+                }
                 return Ok(Journal {
                     node: self.id.to_string(),
                     ..Default::default()
@@ -86,7 +106,8 @@ impl PeerHost {
             }
             Ok(_) => khor_protocol::load(&path)?,
         };
-        if journal.node != self.id.to_string()
+        if !matches!(journal.version, 1 | 2)
+            || journal.node != self.id.to_string()
             || journal.entries.len() > 16
             || journal.highwater.len() > 128
         {
@@ -107,6 +128,11 @@ impl PeerHost {
                     .get(&o.actor)
                     .is_none_or(|high| o.request == 0 || o.request > *high)
                 || !khor_protocol::valid_id(&entry.admission)
+                || (journal.version == 1 && entry.authority.is_some())
+                || entry
+                    .authority
+                    .as_ref()
+                    .is_some_and(|a| a.len() != 64 || !a.bytes().all(|b| b.is_ascii_hexdigit()))
             {
                 return error("invalid routing journal entry");
             }
@@ -128,6 +154,10 @@ impl PeerHost {
         let _lock = policy::routing_lock(root.join("routing-journal.lock"))?;
         let mut journal = self.journal_load()?;
         let result = change(&mut journal)?;
+        journal.version = 2;
+        // Old startup rejects this unknown policy field before rewriting its epoch.
+        // The marker also prevents a missing accepted journal becoming a fresh store.
+        self.mark_journal_v2()?;
         if serde_json::to_vec(&journal)?.len() > 4 * 1024 * 1024 {
             return error("routing journal budget exceeded");
         }
@@ -147,6 +177,7 @@ impl PeerHost {
             return error("selected execution or exit changed");
         }
         let admission = self.admission(actor)?;
+        let authority = ticket.1.fingerprint()?;
         self.journal_edit(|journal| {
             if let Some(entry) = journal.entries.iter().find(|e| {
                 e.outcome.actor == actor.to_string() && e.outcome.request == request.request
@@ -154,6 +185,7 @@ impl PeerHost {
                 if entry.outcome.route != request.route
                     || entry.path != request.path
                     || entry.admission != admission
+                    || entry.authority.as_ref() != Some(&authority)
                 {
                     return error("original request binding mismatch");
                 }
@@ -178,6 +210,7 @@ impl PeerHost {
                 outcome: outcome.clone(),
                 path: request.path.clone(),
                 admission,
+                authority: Some(authority),
             });
             Ok((outcome, true))
         })
@@ -191,6 +224,7 @@ impl PeerHost {
             return error("selected execution or exit changed");
         }
         let admission = self.admission(actor)?;
+        let authority = ticket.1.fingerprint()?;
         let journal = self.journal_load()?;
         let outcome =
             if let Some(entry) = journal.entries.into_iter().find(|e| {
@@ -199,6 +233,7 @@ impl PeerHost {
                 if entry.outcome.route != request.route
                     || entry.path != request.path
                     || entry.admission != admission
+                    || entry.authority.as_ref() != Some(&authority)
                 {
                     return error("original request binding mismatch");
                 }
@@ -236,6 +271,7 @@ impl PeerHost {
             return error("execution authority changed before completion");
         }
         let admission = self.admission(actor)?;
+        let authority = expected.1.fingerprint()?;
         self.journal_edit(|journal| {
             let entry = journal
                 .entries
@@ -248,6 +284,7 @@ impl PeerHost {
                 || entry.path != request.path
                 || entry.outcome.state != "unknown"
                 || entry.admission != admission
+                || entry.authority.as_ref() != Some(&authority)
             {
                 return error("original request changed");
             }

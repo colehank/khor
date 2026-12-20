@@ -17,3 +17,5 @@ B 必须显式授权 A 使用指定路由。C 必须另行明确授权认证 B �
 撤销条件：越过原身份/代次、静默改投、凭据或路径进入目录、丢回复后业务重发、撤权后存量连接持续使用、无界线程/队列，均阻止合入。撤回 feature 不更改原 PTY 或其它工作区的数据。
 
 跨机仅中继的实测发现 32 KiB 全255正文转成 JSON 十进制数组后超过128 KiB，原5秒请求截止内无法传回，虽然 B 已保存 complete。仅 wire 改为已锁定 base64 0.22 的标准带填充编码，把最大正文降到约44 KiB；不放宽截止、原始大小或重发规则。请求 `x-khor-binary-encoding: base64` 显式协商，响应 `binary_encoding: base64` 自描述。没有请求头的旧CLI仍收原数组，新CLI也接受旧wire；未知编码拒绝。CLI stdout、Rust DTO和journal持久格式继续使用原数组，升级与回滚无需迁移或清空接受记录。
+
+正文授权进一步绑定原 grant id、admission、gateway epoch 与有效期，只持久保存其散列；重新授权不能继承旧正文。journal v2 显式保留旧 highwater，缺原授权证明的 v1 结果拒绝正文。policy 中先保存 journal_version=2，使旧 routing 启动在改 epoch 前拒绝；v2 journal 遗失时同样拒绝，不能重建空记录。回退仍可通过原终端入口接原 PID，借网恢复需支持 v2 的构建。该约束不修改 Node/PTy 协议与数据。

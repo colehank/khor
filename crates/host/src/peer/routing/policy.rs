@@ -28,6 +28,14 @@ pub(super) struct Access {
     until: u64,
     id: String,
 }
+impl Access {
+    pub(super) fn fingerprint(&self) -> Result<String> {
+        Ok(khor_protocol::digest(&serde_json::to_vec(&(
+            "routing-body-authority-v2",
+            self,
+        ))?))
+    }
+}
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delegation {
@@ -48,13 +56,32 @@ pub(super) struct Route {
     pub address: String,
     grants: Vec<Access>,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
+    #[serde(default = "legacy_version", skip_serializing_if = "is_legacy")]
+    journal_version: u32,
     node: String,
     epoch: String,
     exits: Vec<Exit>,
     routes: Vec<Route>,
+}
+fn legacy_version() -> u32 {
+    1
+}
+fn is_legacy(version: &u32) -> bool {
+    *version == 1
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            journal_version: 1,
+            node: String::new(),
+            epoch: String::new(),
+            exits: vec![],
+            routes: vec![],
+        }
+    }
 }
 
 fn canonical_id(text: &str) -> bool {
@@ -87,6 +114,18 @@ pub(super) fn valid_route(info: &RouteInfo) -> bool {
 }
 
 impl PeerHost {
+    pub(super) fn journal_version(&self) -> Result<u32> {
+        Ok(self.routing_load()?.journal_version)
+    }
+    pub(super) fn mark_journal_v2(&self) -> Result<()> {
+        if self.journal_version()? != 2 {
+            self.routing_edit(|p| {
+                p.journal_version = 2;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
     pub(super) fn attach_local_routing(&mut self, endpoint: Arc<DirectEndpoint>) -> Result<()> {
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("local routing endpoint identity or policy mismatch");
@@ -119,7 +158,8 @@ impl PeerHost {
             }
             Ok(_) => khor_protocol::load(&path)?,
         };
-        if policy.node != self.id.to_string()
+        if !matches!(policy.journal_version, 1 | 2)
+            || policy.node != self.id.to_string()
             || (!policy.epoch.is_empty() && !khor_protocol::valid_id(&policy.epoch))
             || policy.exits.len() > 16
             || policy.routes.len() > 16

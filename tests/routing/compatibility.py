@@ -44,19 +44,25 @@ def verify(binary, old, parent):
         bp.terminate(); bp.wait(timeout=5)
         bp,address = serve(binary,b,root,baddr); processes.append(bp); assert address == baddr
         run(binary,"grant-route",b,"route",aid,60000)
-        assert call(binary,1,"/legacy","receipt") == legacy
-        assert call(binary,1,"/legacy") == legacy and counts == ["/legacy"]
+        assert call(binary,1,"/legacy","receipt")["state"] == "denied"
+        assert call(binary,1,"/legacy")["state"] == "unknown" and counts == ["/legacy"]
         assert call(old,2,"/old-client")["state"] == "complete"
         maximum = call(binary,3,"/max")
         assert maximum["state"] == "complete" and maximum["response"]["bytes"] == [255]*32768
         assert call(old,3,"/max","receipt") == maximum
         bp.terminate(); bp.wait(timeout=5)
-        bp,address = serve(old,b,root,baddr); processes.append(bp); assert address == baddr
-        run(old,"grant-route",b,"route",aid,60000)
-        assert call(old,3,"/max","receipt") == maximum
-        assert call(binary,3,"/max","receipt") == maximum
+        journal = (b/"routing-journal.json").read_bytes()
+        policy = (b/"routing-policy.json").read_bytes()
+        run(old,"serve",b,baddr,ok=False)
+        assert (b/"routing-journal.json").read_bytes() == journal
+        assert (b/"routing-policy.json").read_bytes() == policy
+        bp,address = serve(binary,b,root,baddr); processes.append(bp); assert address == baddr
+        run(binary,"grant-route",b,"route",aid,60000)
+        assert call(binary,3,"/max","receipt")["state"] == "denied"
+        assert call(binary,3,"/max")["state"] == "unknown"
         assert counts == ["/legacy","/old-client","/max"]
-        print(json.dumps({"wire_directions":2,"old_cli_stdout":"unchanged byte array","legacy_journal":True,"rollback":True,"target_gets":3}))
+        assert call(binary,4,"/new-authorization")["state"] == "complete"
+        print(json.dumps({"wire_directions":2,"old_cli_stdout":"unchanged byte array","legacy_body":"denied","legacy_highwater":"preserved","old_startup":"refused_without_policy_or_journal_rewrite","new_grant_old_body":"denied","target_gets":4}))
     finally:
         for process in processes:
             if process.poll() is None: process.terminate()
