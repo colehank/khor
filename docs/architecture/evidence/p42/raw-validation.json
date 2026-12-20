@@ -1,0 +1,21 @@
+{
+  "platform": "Apple Silicon macOS",
+  "build": "dev with explicit QA feature",
+  "fixture": "native-raw-7",
+  "method": "201 committed input events; wait for new Host sequence and empty event/packet queues; actual Vim file content and Shell effects; PNG decode after cleanup",
+  "limits": "Basic keyboard TUI slice, not all keys/mouse or human-perceived rendering latency",
+  "passed": true,
+  "real_raw_input": true,
+  "unicode_vim_burst_events": 201,
+  "burst_seconds": 0.133,
+  "actual_effects": "RAWHOLDUNKNOWNDRAFTNEXTAFTER",
+  "inactive_claim_expires_and_cannot_write": true,
+  "early_release_preserves_original_receipt": true,
+  "resource_withdrawal_clears_protected_input": true,
+  "dropped_business_replies": 2,
+  "capacity_recovers_without_replay": true,
+  "single_existing_host": true,
+  "observer_cannot_write_or_claim": true,
+  "multiline_text_rejected": true,
+  "decoded_images": 3
+}

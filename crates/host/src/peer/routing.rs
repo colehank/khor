@@ -137,10 +137,11 @@ impl PeerHost {
         peer: DeviceId,
         request: Request<Incoming>,
         upgrade: tunnel::Upgrade,
+        _bulk: Arc<tokio::sync::Notify>,
     ) -> Result<Response<Body>> {
         #[cfg(feature = "tasks")]
-        if request.uri().path() == "/tasks" {
-            return self.task_http(peer, request).await;
+        if matches!(request.uri().path(), "/tasks" | "/tasks/effect") {
+            return self.task_http(peer, request, _bulk).await;
         }
         self.authorize(peer).await?;
         if request.method() == hyper::Method::CONNECT {
@@ -243,6 +244,60 @@ impl PeerHost {
         ))
     }
 
+    /// Same bounded HTTP adapter for each native QUIC stream.
+    pub(super) async fn routing_http_io<I>(&self, peer: DeviceId, io: I)
+    where
+        I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let host = self.clone();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let upgrade = Arc::new(std::sync::Mutex::new(Some(sender)));
+        let bulk = Arc::new(tokio::sync::Notify::new());
+        let upload = bulk.clone();
+        let start = tokio::time::Instant::now();
+        let service = service_fn(move |request| {
+            let host = host.clone();
+            let upgrade = upgrade.clone();
+            let upload = upload.clone();
+            async move {
+                // Erase the business future as well as fixing its allocation:
+                // Hyper's Send proof must not recursively expand the concrete
+                // route/CONNECT stack for each feature combination.
+                let business: Pin<
+                    Box<dyn std::future::Future<Output = Result<Response<Body>>> + Send + '_>,
+                > = Box::pin(host.route_http(peer, request, upgrade, upload));
+                let reply = match business.await {
+                    Ok(reply) => reply,
+                    Err(_) => response(StatusCode::FORBIDDEN, br#"{"state":"denied"}"#.to_vec()),
+                };
+                Ok::<_, Infallible>(reply)
+            }
+        });
+        let complete = {
+            let http = hyper::server::conn::http1::Builder::new()
+                .keep_alive(false)
+                .half_close(true)
+                .max_buf_size(8192)
+                .max_headers(16)
+                .serve_connection(TokioIo::new(io), service)
+                .with_upgrades();
+            tokio::pin!(http);
+            // Only the exact authorized effect receiver can send this signal.
+            // All other requests retain the original total five-second cutoff.
+            let control = tokio::time::sleep_until(start + REQUEST);
+            tokio::pin!(control);
+            tokio::select! {
+                biased;
+                result=&mut http=>result.is_ok(),
+                _=bulk.notified()=>matches!(tokio::time::timeout_at(start+Duration::from_secs(25),&mut http).await,Ok(Ok(()))),
+                _=&mut control=>false,
+            }
+        };
+        if complete && let Ok(forward) = receiver.await {
+            let _ = tokio::time::timeout(Duration::from_secs(30), forward).await;
+        }
+    }
+
     pub(super) async fn serve_routing_connection(
         &self,
         connection: &khor_network::p2p::Connection,
@@ -262,33 +317,7 @@ impl PeerHost {
             let host = self.clone();
             jobs.spawn(async move {
                 let _permit = permit;
-                let (sender, receiver) = tokio::sync::oneshot::channel();
-                let upgrade = Arc::new(std::sync::Mutex::new(Some(sender)));
-                let service = service_fn(move |request| {
-                    let host = host.clone();
-                    let upgrade = upgrade.clone();
-                    async move {
-                        let reply = match host.route_http(peer, request, upgrade).await {
-                            Ok(reply) => reply,
-                            Err(_) => {
-                                response(StatusCode::FORBIDDEN, br#"{"state":"denied"}"#.to_vec())
-                            }
-                        };
-                        Ok::<_, Infallible>(reply)
-                    }
-                });
-                let http = hyper::server::conn::http1::Builder::new()
-                    .keep_alive(false)
-                    .half_close(true)
-                    .max_buf_size(8192)
-                    .max_headers(16)
-                    .serve_connection(TokioIo::new(QuicIo { recv, send }), service)
-                    .with_upgrades();
-                if matches!(tokio::time::timeout(REQUEST, http).await, Ok(Ok(())))
-                    && let Ok(forward) = receiver.await
-                {
-                    let _ = tokio::time::timeout(Duration::from_secs(30), forward).await;
-                }
+                host.routing_http_io(peer, QuicIo { recv, send }).await;
             });
             while jobs.try_join_next().is_some() {}
         }

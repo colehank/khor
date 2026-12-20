@@ -222,7 +222,12 @@ async fn serve(
                 {
                     return Ok(response(StatusCode::FORBIDDEN, vec![]));
                 }
-                let mut remote = match binding.connect().await {
+                // Keep Hyper's Send proof from expanding the concrete native
+                // dial stack again through every server/upgrade wrapper (MSRV 1.95).
+                let connecting: Pin<
+                    Box<dyn std::future::Future<Output = Result<BrowserStream>> + Send + '_>,
+                > = Box::pin(binding.connect());
+                let mut remote = match connecting.await {
                     Ok(remote) => remote,
                     Err(_) => {
                         state.send_modify(|s| s.last = ProxyEvent::Unconfirmed);

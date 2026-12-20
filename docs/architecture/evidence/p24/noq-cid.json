@@ -1,0 +1,10 @@
+{
+  "crate": "noq-proto",
+  "version": "1.7.0",
+  "checksum": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+  "test": "tests::multipath::regression_delayed_path_cids_blocked",
+  "exact_error": "RemoteCidsExhausted",
+  "implementation_changed": false,
+  "tests_passed": 1,
+  "scope": "real Noq protocol handshake/datagram-loss fixture; not a PTY test"
+}

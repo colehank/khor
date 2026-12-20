@@ -189,6 +189,39 @@ impl Store {
             Err(error) => Err(error),
         }
     }
+    /// A private, non-bearer witness for the exact native grant during an upload.
+    /// It does not authorize the source to release Artifact bytes.
+    pub fn delegated_executor_admission(
+        &self,
+        authority: &Principal,
+        manifest: &Manifest,
+        now: u64,
+    ) -> Result<String, Error> {
+        foreign_manifest(self, manifest, authority)?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        self.coordination_header(&meta)?;
+        let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
+        let grant = read_scope(&coord, EXECUTOR, &manifest.id)?.ok_or(Error::NotVisible)?;
+        if !scope_matches(&grant, manifest, authority) || !active_scope(self, &grant, now)? {
+            return Err(Error::NotVisible);
+        }
+        let publisher = selected_publisher(&coord, &self.identity.node, manifest)?;
+        let receipt = read_scope(&coord, RECEIPT, &manifest.id)?.ok_or(Error::Corrupt)?;
+        if !scope_matches(&receipt, manifest, authority) {
+            return Err(Error::Corrupt);
+        }
+        match load_effect(self, &coord, authority, manifest) {
+            Ok(operation) if operation.scope != grant.nonce || operation.epoch != self.epoch => {
+                return Err(Error::NotVisible);
+            }
+            Ok(_) => {}
+            Err(Error::NotReady) if receipt.active == 0 => {}
+            Err(Error::NotReady) => return Err(Error::Corrupt),
+            Err(error) => return Err(error),
+        }
+        admission_fingerprint(&grant, &publisher)
+    }
     pub fn grant_executor(
         &self,
         administrator: &Principal,

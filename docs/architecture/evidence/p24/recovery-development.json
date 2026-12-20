@@ -1,0 +1,44 @@
+{
+  "scope": "development fixtures, not complete P2.4 acceptance",
+  "base": "606d6027d2b79256f5c7e137178af3d0c4a819e1",
+  "toolchain": "1.100.1",
+  "profile": "dev debug=0",
+  "native_crate": "iroh 1.7.0",
+  "native_archive_sha256": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+  "native_patch_sha256": "f3d5be7ed55da82aa806c8e9deb7321779abf69e2b19c125f45e5ca1cc0004ed",
+  "local": {
+    "host_network_tests_passed": 37,
+    "real_pty_matrix_passed": 30,
+    "cold_dual_stack_side_repeats_passed": 8,
+    "restore_boundary_repeats_passed": 16,
+    "auto_controllers": [
+      "peer",
+      "route"
+    ],
+    "input_batches_per_controller": 500,
+    "partial_stdin_idle_seconds": 35,
+    "lifetime_seconds": 310,
+    "input_replays": 0,
+    "shared_vendor_source_and_dependency_negative_controls": true,
+    "full_product_cargo_deny": "0.20.2: advisories, bans, licenses, sources passed",
+    "upstream_registry_advisory_mirror": "passed; exact vte and iroh sentinel advisories both rejected by actual cargo-deny"
+  },
+  "independent_reported": {
+    "v13_single_fault_passed": 23,
+    "v13_single_fault_total": 24,
+    "five_fault_connections_passed": 4,
+    "five_fault_cycles_passed": 20,
+    "original_pty": true,
+    "one_input_effect": true,
+    "business_redials": 0,
+    "peak_active_paths": 2,
+    "known_failure": "one IPv6 execution-side loss case recovered via Relay, then failed without a deadline near UDP restoration after a second accepted report; original PTY and one input effect preserved",
+    "long_read_ms": 4650.8
+  },
+  "remaining": [
+    "resolve independently observed non-deadline restoration failure",
+    "measure complete endpoint/path-probe cost and strict Relay idle retries",
+    "Peer Relay, SSH, borrowed exit and mobile verification remain separate"
+  ],
+  "mainline_merged": "07c7bd4821d8a3ab6a502f2af6145d55288782c9"
+}
