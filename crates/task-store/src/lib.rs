@@ -8,11 +8,15 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
+mod artifacts;
 mod files;
+mod runs;
+pub use artifacts::Output;
+pub use runs::{Claim, RunSubmission};
 
 const ROWS: TableDefinition<&str, &[u8]> = TableDefinition::new("task_records_v1");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("task_meta_v1");
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const CAPACITY: u64 = 64 * 1024 * 1024;
 const TASKS: u64 = 10000;
 // An existing Head can grow by one byte when JSON true becomes false.
@@ -43,6 +47,8 @@ impl Identity {
 struct Budget {
     tasks: u64,
     bytes: u64,
+    reserved: u64,
+    control_bytes: u64,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +60,8 @@ struct Head {
     view: bool,
     creation: String,
     creation_fingerprint: String,
+    runs: u64,
+    latest_run: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +81,7 @@ pub struct Usage {
     pub logical_bytes: u64,
     pub capacity: u64,
     pub control_reserve: u64,
+    pub reserved_bytes: u64,
 }
 
 pub struct Store {
@@ -95,6 +104,7 @@ impl Store {
             logical_bytes: budget.bytes,
             capacity: CAPACITY,
             control_reserve: CONTROL_RESERVE,
+            reserved_bytes: budget.reserved,
         })
     }
     /// Only an explicitly new directory may be initialized. Partial initialization is preserved.
@@ -164,7 +174,15 @@ impl Store {
             let previous: u64 = get(&meta, "epoch")?.ok_or(Error::Corrupt)?;
             epoch = previous.checked_add(1).ok_or(Error::Capacity)?;
             let budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-            if budget.tasks > TASKS || budget.bytes > CAPACITY + CONTROL_RESERVE {
+            if budget.tasks > TASKS
+                || budget.control_bytes > budget.tasks
+                || budget.bytes < budget.control_bytes
+                || budget
+                    .bytes
+                    .checked_sub(budget.control_bytes)
+                    .and_then(|n| n.checked_add(budget.reserved))
+                    .is_none_or(|n| n > CAPACITY)
+            {
                 return Err(Error::Corrupt);
             }
             insert_meta(&mut meta, "epoch", &epoch)?;
@@ -224,7 +242,7 @@ impl Store {
                 return Err(Error::Corrupt);
             }
             let current = self.definition(&records, &head.task, head.revision)?;
-            let progress = progress(&head, &current)?;
+            let progress = self.progress_with_runs(&records, &head, &current)?;
             return Ok(Submission {
                 applied: false,
                 progress,
@@ -248,6 +266,8 @@ impl Store {
             view: true,
             creation: key.clone(),
             creation_fingerprint: expected.clone(),
+            runs: 0,
+            latest_run: None,
         };
         put(
             &mut records,
@@ -274,7 +294,7 @@ impl Store {
         save_budget(&mut meta, &budget)?;
         let result = Submission {
             applied: true,
-            progress: progress(&head, definition)?,
+            progress: self.progress_with_runs(&records, &head, definition)?,
         };
         drop(records);
         drop(meta);
@@ -298,7 +318,11 @@ impl Store {
             return Err(Error::Corrupt);
         }
         let definition = self.definition(&records, &head.task, head.revision)?;
-        Ok(Some(progress(&head, &definition)?))
+        Ok(Some(self.progress_with_runs(
+            &records,
+            &head,
+            &definition,
+        )?))
     }
     pub fn inspect(&self, principal: &Principal, task: &TaskRef) -> Result<Progress, Error> {
         principal.validate()?;
@@ -307,7 +331,7 @@ impl Store {
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let head = self.head(&records, principal, task)?;
         let definition = self.definition(&records, task, head.revision)?;
-        progress(&head, &definition)
+        self.progress_with_runs(&records, &head, &definition)
     }
     pub fn revise(
         &self,
@@ -335,7 +359,7 @@ impl Store {
             let definition = self.definition(&records, task, head.revision)?;
             return Ok(Submission {
                 applied: false,
-                progress: progress(&head, &definition)?,
+                progress: self.progress_with_runs(&records, &head, &definition)?,
             });
         }
         if head.revision != expected_revision {
@@ -372,7 +396,7 @@ impl Store {
         save_budget(&mut meta, &budget)?;
         let result = Submission {
             applied: true,
-            progress: progress(&head, definition)?,
+            progress: self.progress_with_runs(&records, &head, definition)?,
         };
         drop(records);
         drop(meta);
@@ -414,16 +438,23 @@ impl Store {
         if head.task != *task {
             return Err(Error::Corrupt);
         }
+        let previous = head.view;
         head.view = allowed;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-        put_with_limit(
-            &mut records,
-            &mut budget,
-            &key,
-            &head,
-            CAPACITY + CONTROL_RESERVE,
-        )?;
+        if previous != allowed {
+            budget.control_bytes = if allowed {
+                budget.control_bytes.checked_sub(1)
+            } else {
+                budget.control_bytes.checked_add(1)
+            }
+            .ok_or(Error::Corrupt)?;
+        }
+        if budget.control_bytes > budget.tasks {
+            return Err(Error::Corrupt);
+        }
+        let limit = data_limit(&budget)?;
+        put_with_limit(&mut records, &mut budget, &key, &head, limit)?;
         save_budget(&mut meta, &budget)?;
         drop(meta);
         drop(records);
@@ -441,10 +472,13 @@ impl Store {
         if head.task != *task || head.revision == 0 || head.revision > MAX_REVISIONS {
             return Err(Error::Corrupt);
         }
-        if head.creator != *principal || !head.view {
+        if (head.creator != *principal || !head.view) && !self.is_owner(principal) {
             return Err(Error::NotVisible);
         }
         Ok(head)
+    }
+    fn is_owner(&self, principal: &Principal) -> bool {
+        principal.device == self.identity.node && principal.admission == "owner"
     }
     fn definition(
         &self,
@@ -497,7 +531,13 @@ fn put(
     key: &str,
     value: &impl Serialize,
 ) -> Result<(), Error> {
-    put_with_limit(table, budget, key, value, CAPACITY)
+    put_with_limit(table, budget, key, value, data_limit(budget)?)
+}
+fn data_limit(budget: &Budget) -> Result<u64, Error> {
+    CAPACITY
+        .checked_add(budget.control_bytes)
+        .and_then(|n| n.checked_sub(budget.reserved))
+        .ok_or(Error::Capacity)
 }
 fn put_with_limit(
     table: &mut redb::Table<'_, &'static str, &'static [u8]>,
@@ -507,6 +547,15 @@ fn put_with_limit(
     limit: u64,
 ) -> Result<(), Error> {
     let bytes = serde_json::to_vec(value).map_err(|_| Error::Invalid)?;
+    put_bytes(table, budget, key, &bytes, limit)
+}
+fn put_bytes(
+    table: &mut redb::Table<'_, &'static str, &'static [u8]>,
+    budget: &mut Budget,
+    key: &str,
+    bytes: &[u8],
+    limit: u64,
+) -> Result<(), Error> {
     if bytes.len() > MAX_ROW {
         return Err(Error::Capacity);
     }
@@ -523,9 +572,7 @@ fn put_with_limit(
     if budget.bytes > limit {
         return Err(Error::Capacity);
     }
-    table
-        .insert(key, bytes.as_slice())
-        .map_err(|_| Error::Storage)?;
+    table.insert(key, bytes).map_err(|_| Error::Storage)?;
     Ok(())
 }
 fn save_budget(
