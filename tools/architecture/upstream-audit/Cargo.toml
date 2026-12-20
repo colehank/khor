@@ -10,4 +10,4 @@ publish = false
 
 [dependencies]
 vte = { version = "=0.15.0", default-features = true, features = ["ansi"] }
-iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "fast-apple-datapath", "unstable-net-report"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "fast-apple-datapath", "unstable-net-report", "unstable-custom-transports"] }
