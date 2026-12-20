@@ -1518,16 +1518,17 @@ fn state_in_range(
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut reader = std::io::BufReader::new((&mut *file).take(end - start));
     let mut decoder = serde_json::Deserializer::from_reader(&mut reader);
-    if serde::de::Deserializer::deserialize_map(&mut decoder, EventKind).ok() != Some(true) {
-        return Some(None);
+    match serde::de::Deserializer::deserialize_map(&mut decoder, EventKind) {
+        Ok(true) => {}
+        Err(error) if error.is_io() => return None,
+        _ => return Some(None),
     }
     file.seek(SeekFrom::Start(start)).ok()?;
     let reader = std::io::BufReader::new((&mut *file).take(end - start));
-    let Some(record) = serde_json::from_reader::<_, StateRecord>(reader)
-        .ok()
-        .filter(|record| record.kind == "event_msg")
-    else {
-        return Some(None);
+    let record = match serde_json::from_reader::<_, StateRecord>(reader) {
+        Ok(record) if record.kind == "event_msg" => record,
+        Err(error) if error.is_io() => return None,
+        _ => return Some(None),
     };
     let Some(mut state) = word_of(&record.payload.kind) else {
         return Some(None);
