@@ -3,6 +3,8 @@
 from copy import deepcopy
 from datetime import date
 import json
+import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -18,11 +20,49 @@ ROOT = Path(__file__).resolve().parents[2]
 REVIEW = json.loads((ROOT / "docs/architecture/evidence/p21/dependency-review.json").read_text())
 DESKTOP_REVIEW = json.loads((ROOT / "docs/architecture/evidence/p41/dependency-review.json").read_text())
 LICENSE_REVIEWS = REVIEW["licenses"] + DESKTOP_REVIEW["licenses"]
+DORMANT_PARENTS = REVIEW["dormant_optional_parents"]
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def workspace_roots(graph, package_id):
+    packages = {p["id"]: p for p in graph["packages"]}
+    nodes = {n["id"]: n for n in graph["resolve"]["nodes"]}
+    roots = set()
+    for root in graph["workspace_members"]:
+        pending, seen = [root], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current == package_id:
+                roots.add(packages[root]["name"])
+            pending.extend(d["pkg"] for d in nodes[current]["deps"])
+    return roots
+
+
+def check_dormant_parent(graph, parent, node, dependency, row):
+    # Cargo metadata retains this optional edge via weak feature forwarding.
+    # This is not permission for an active non-Windows chrono dependency.
+    candidates = [p for p in graph["packages"] if p["name"] == row["name"]]
+    require(len(candidates) == 1 and parent["version"] == row["version"] and parent["source"] == row["source"], "dormant chrono parent source/version changed")
+    require(dependency["name"] == row["alias"] and dependency["dep_kinds"] == row["edge_kinds"], "dormant chrono edge changed")
+    declarations = [d for d in parent["dependencies"] if d["name"] == "chrono"]
+    require(len(declarations) == 1, "dormant chrono declaration changed")
+    declaration = declarations[0]
+    require({key: declaration[key] for key in row["declaration"]} == row["declaration"], "chrono optional declaration changed")
+    require(declaration["optional"] and not declaration["uses_default_features"], "chrono optional dependency became mandatory")
+    require(sorted(node["features"]) == sorted(row["active_features"]), "dormant chrono feature set changed or activated")
+    definitions = {name: parent["features"].get(name) for name in node["features"]}
+    require(definitions == row["feature_definitions"], "dormant chrono feature definitions changed")
+    alias = row["alias"]
+    for values in definitions.values():
+        require(not any(value in (alias, "dep:" + alias) or value.startswith(alias + "/") for value in values), "chrono optional feature activated")
+    require(workspace_roots(graph, parent["id"]) == set(row["allowed_workspace_roots"]), "dormant chrono parent escaped reviewed roles")
 
 
 def check_graph(graph):
@@ -32,12 +72,18 @@ def check_graph(graph):
     chrono = chrono[0]
     require(chrono["source"] == "registry+https://github.com/rust-lang/crates.io-index", "chrono source changed")
     parents = {}
+    dormant = set()
     for node in graph["resolve"]["nodes"]:
         for dependency in node["deps"]:
             if dependency["pkg"] != chrono["id"]:
                 continue
             parent = packages[node["id"]]
             require(parent["source"] == chrono["source"], "chrono parent source changed")
+            row = next((row for row in DORMANT_PARENTS if row["name"] == parent["name"]), None)
+            if row is not None:
+                check_dormant_parent(graph, parent, node, dependency, row)
+                dormant.add(parent["name"])
+                continue
             require(REVIEW["windows_parents"].get(parent["name"]) == parent["version"], "chrono parent version changed")
             parents[parent["name"]] = parent["version"]
             require(dependency["dep_kinds"], "missing chrono edge targets")
@@ -45,6 +91,7 @@ def check_graph(graph):
                 target = re.sub(r"\s+", "", kind["target"] or "")
                 require(target == 'cfg(target_os="windows")', "chrono became reachable outside Windows")
     require(parents == REVIEW["windows_parents"], "chrono parent graph changed: reassess exception")
+    require(dormant == {row["name"] for row in DORMANT_PARENTS}, "dormant chrono graph changed: reassess/remove review")
     for row in LICENSE_REVIEWS:
         found = [p for p in packages.values() if (p["name"], p["version"]) == (row["name"], row["version"])]
         require(len(found) == 1 and found[0]["source"] == chrono["source"], "reviewed license source/version changed")
@@ -99,9 +146,13 @@ def check_configuration():
     actual = {(r["name"], r["version"], tuple(r["allow"])) for r in config["licenses"]["exceptions"]}
     require(actual == expected and len(actual) == len(config["licenses"]["exceptions"]), "license exceptions widened")
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
-    for row in LICENSE_REVIEWS + [DESKTOP_REVIEW["notification_adapter"], DESKTOP_REVIEW["unmaintained"]]:
+    for row in LICENSE_REVIEWS + DORMANT_PARENTS + [DESKTOP_REVIEW["notification_adapter"], DESKTOP_REVIEW["unmaintained"]]:
         found = [p for p in lock["package"] if (p["name"], p["version"]) == (row["name"], row["version"])]
         require(len(found) == 1 and found[0]["checksum"] == row["checksum"], "reviewed archive checksum changed")
+    cargo_home = Path(os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")))
+    for row in DORMANT_PARENTS:
+        archives = list((cargo_home / "registry/cache").glob("*/" + row["name"] + "-" + row["version"] + ".crate"))
+        require(any(hashlib.sha256(path.read_bytes()).hexdigest() == row["checksum"] for path in archives), "reviewed dormant parent archive missing or changed")
     if date.today() >= date.fromisoformat(DESKTOP_REVIEW["unmaintained"]["review_reminder"]):
         print("Review reminder: reassess Desktop ttf-parser unmaintained exception before distribution", file=sys.stderr)
     # P2.1 intentionally has no Windows product entry. Removing these boundaries needs review.
@@ -114,10 +165,31 @@ def check_configuration():
 
 def negative_controls(graph):
     # Product graph changes, not a synthetic version of the matching algorithm.
-    for mutation in ("linux", "version", "new-parent", "parent-version", "desktop-source", "desktop-license", "desktop-parent", "ttf-version", "ttf-source", "ttf-parent", "ttf-new-headless", "ttf-new-core", "ttf-new-sessionhost", "ttf-second-version"):
+    for mutation in ("linux", "version", "new-parent", "parent-version", "dormant-active", "dormant-required", "dormant-strong-forward", "dormant-source", "dormant-version", "dormant-second-version", "dormant-role", "desktop-source", "desktop-license", "desktop-parent", "ttf-version", "ttf-source", "ttf-parent", "ttf-new-headless", "ttf-new-core", "ttf-new-sessionhost", "ttf-second-version"):
         bad = deepcopy(graph)
         chrono = next(p for p in bad["packages"] if p["name"] == "chrono")
-        if mutation.startswith("ttf-"):
+        if mutation.startswith("dormant-"):
+            package = next(p for p in bad["packages"] if p["name"] == "serde_with")
+            node = next(n for n in bad["resolve"]["nodes"] if n["id"] == package["id"])
+            if mutation == "dormant-active":
+                node["features"].append("chrono_0_4")
+            elif mutation == "dormant-required":
+                next(d for d in package["dependencies"] if d["name"] == "chrono")["optional"] = False
+            elif mutation == "dormant-strong-forward":
+                package["features"]["std"].append("chrono_0_4/std")
+            elif mutation == "dormant-source":
+                package["source"] = "registry+https://unreviewed.invalid/index"
+            elif mutation == "dormant-version":
+                package["version"] = "99.0.0"
+            elif mutation == "dormant-second-version":
+                duplicate = deepcopy(package)
+                duplicate["id"] += "-duplicate"
+                duplicate["version"] = "0.0.0"
+                bad["packages"].append(duplicate)
+            else:
+                root = next(p for p in bad["packages"] if p["name"] == "khor-runtime")
+                next(n for n in bad["resolve"]["nodes"] if n["id"] == root["id"])["deps"].append({"name": "serde_with", "pkg": package["id"], "dep_kinds": [{"kind": None, "target": None}]})
+        elif mutation.startswith("ttf-"):
             parser = next(p for p in bad["packages"] if p["name"] == "ttf-parser")
             if mutation == "ttf-second-version":
                 duplicate = deepcopy(parser)
@@ -165,11 +237,22 @@ def negative_controls(graph):
         raise ValueError("negative control incorrectly accepted: " + mutation)
 
 
+def check_resolved_reverse():
+    # Check Cargo's actual target/feature interpretation as well as its raw
+    # metadata representation. No compiler or product process is started.
+    for target in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+        output = subprocess.check_output(["cargo", "tree", "--locked", "--offline", "--all-features", "--target", target, "-i", "chrono", "--depth", "1", "--prefix", "none", "--format", "{p}"], cwd=ROOT, text=True)
+        actual = sorted(line.strip() for line in output.splitlines() if line.strip())
+        expected = sorted(["chrono v" + REVIEW["chrono"], *[name + " v" + version for name, version in REVIEW["windows_parents"].items()]]) if target.endswith("windows-msvc") else []
+        require(actual == expected, "actual chrono reverse graph escaped Windows-only parents: " + target)
+
+
 if __name__ == "__main__":
     check_configuration()
     graph = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"], cwd=ROOT))
     check_graph(graph)
     negative_controls(graph)
+    check_resolved_reverse()
     terminal_policy.check_graph(graph)
     vendor_policy.check_graph(graph)
     vendor_policy.check_configuration()
