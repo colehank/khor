@@ -35,6 +35,47 @@ pub enum Exchange {
     Reply(Vec<u8>),
     Unresponsive,
 }
+/// Per-operation, local-only coordination for an explicitly selected fallback.
+/// Progress invalidates every prior handoff request; this never grants authority.
+#[derive(Clone)]
+pub struct RecoveryObserver(tokio::sync::watch::Sender<DeliveryState>);
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeliveryState {
+    pub revision: u64,
+    pub stalled: bool,
+    handoff: bool,
+}
+impl Default for RecoveryObserver {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(DeliveryState::default()).0)
+    }
+}
+impl RecoveryObserver {
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<DeliveryState> {
+        self.0.subscribe()
+    }
+    pub fn state(&self) -> DeliveryState {
+        *self.0.borrow()
+    }
+    pub fn request_handoff(&self, revision: u64) {
+        self.0.send_modify(|state| {
+            if state.stalled && state.revision == revision {
+                state.handoff = true;
+            }
+        });
+    }
+    fn progress(&self) {
+        self.0.send_modify(|state| {
+            state.revision = state.revision.wrapping_add(1);
+            state.stalled = false;
+            state.handoff = false;
+        });
+    }
+    fn stalled(&self) {
+        self.0.send_modify(|state| state.stalled = true);
+    }
+}
+
 enum Probe {
     Fresh,
     Silent,
@@ -84,6 +125,26 @@ impl OpenedConnection {
         framed: bool,
         permission: impl Fn() -> P,
     ) -> Result<Exchange> {
+        self.exchange_until_observed(bytes, limit, deadline, monitor, framed, permission, None)
+            .await
+    }
+    /// Opt-in coordination only. The ordinary exchange has no observer or
+    /// alternate-carrier behavior. The caller retains the original deadline.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn exchange_until_observed<P: Future<Output = Result<()>>>(
+        &self,
+        bytes: &[u8],
+        limit: usize,
+        deadline: tokio::time::Instant,
+        monitor: bool,
+        framed: bool,
+        permission: impl Fn() -> P,
+        observer: Option<&RecoveryObserver>,
+    ) -> Result<Exchange> {
+        let observer = observer.filter(|_| monitor && framed && self.recovery.is_some());
+        if let Some(observer) = observer {
+            observer.progress();
+        }
         let phase = AtomicU8::new(0);
         let observed_probe = AtomicU8::new(0);
         let probe_count = AtomicU8::new(0);
@@ -93,7 +154,7 @@ impl OpenedConnection {
             let monitor = monitor && self.recovery.is_some();
             let progress = AtomicU64::new(0);
             let acknowledged_after=AtomicU64::new(0);
-            let operation = self.wire(bytes, limit, monitor.then_some(&phase), framed, &progress, &acknowledged_after);
+            let operation = self.wire(bytes, limit, monitor.then_some(&phase), framed, &progress, &acknowledged_after, observer);
             tokio::pin!(operation);
             let Some(recovery) = self.recovery.as_ref().filter(|_| monitor) else {
                 return Ok(Exchange::Reply(operation.await?));
@@ -109,6 +170,7 @@ impl OpenedConnection {
             let report_rx=AtomicU64::new(u64::MAX);
             let report_activity=AtomicU64::new(0);
             let remember_quiet=|| {
+                if let Some(observer) = observer { observer.progress(); }
                 if let Some(p)=self.connection.paths().iter().find(|p|Some(p.id())==native_path.map(|(id,_)|id)) {
                     carrier_streams.store(p.stats().frame_rx.stream,Ordering::Release);
                 }
@@ -157,11 +219,28 @@ impl OpenedConnection {
                     if !prepared || proof.is_none() {
                         if proof.is_none() && (probes==3 || deadline.saturating_duration_since(tokio::time::Instant::now())<window) {return Result::Ok(false);}
                         permission().await?;
+                        if !prepared && observer.is_some() && proof.is_none() {
+                            // Opt-in candidate preparation can overlap native
+                            // path validation. It still requires a bounded
+                            // fresh transport observation and submitted bytes;
+                            // only the later full native decision may hand off.
+                            probes+=1;probe_count.store(probes,Ordering::Release);
+                            proof=Some(recovery.probe(self,window,deadline).await);
+                            observed_probe.store(match proof {Some(Probe::Fresh)=>1,Some(Probe::Silent)=>2,Some(Probe::Unavailable)=>3,None=>0},Ordering::Release);
+                            if progress.load(Ordering::Acquire)==current
+                                && matches!(proof,Some(Probe::Fresh|Probe::Silent))
+                                && self.connection.paths().iter().any(|p|Some(p.id())==path && p.stats().frame_tx.stream>before)
+                                && let Some(observer)=observer
+                            { observer.stalled(); }
+                        }
                         if !prepared {
                             prepared=true;
                             if let Some((carrier,_))=native_path {
                                 let endpoint=self._owner.as_ref().map_or(&recovery.endpoint,|owner|&owner.endpoint);
                                 while preparations<5 {
+                                    if preparations>0 && observer.is_some_and(|observer| {
+                                        let state=observer.state(); state.stalled && state.handoff
+                                    }) { break; }
                                     let budget=deadline.saturating_duration_since(tokio::time::Instant::now()).saturating_sub(Duration::from_millis(500)).min(Duration::from_millis(750));
                                     if budget.is_zero() {break;}
                                     if preparations>0 {permission().await?;}
@@ -223,6 +302,7 @@ impl OpenedConnection {
                     }
                 };
                 if confirmed {
+                    if let Some(observer) = observer { observer.stalled(); }
                     tokio::select! {
                         biased;
                         reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
@@ -258,6 +338,32 @@ impl OpenedConnection {
                             continue;
                         }
 
+                }
+                if confirmed && let Some(observer) = observer {
+                    // Native restoration gets its original observation window.
+                    // Any bytes/ACK invalidate the candidate's revision. No
+                    // request is replayed and no connection is closed here.
+                    let mut changes = observer.subscribe();
+                    let handoff = async {
+                        tokio::time::sleep(window).await;
+                        loop {
+                            let state = *changes.borrow_and_update();
+                            if state.stalled && state.handoff {
+                                permission().await?;
+                                let current = observer.state();
+                                if current.stalled && current.handoff && current.revision == state.revision {
+                                    return Result::Ok(Exchange::Unresponsive);
+                                }
+                            }
+                            changes.changed().await.map_err(|_| "recovery observer closed")?;
+                        }
+                    };
+                    tokio::pin!(handoff);
+                    break tokio::select! {
+                        biased;
+                        reply=&mut operation=>Ok(Exchange::Reply(reply?)),
+                        ready=&mut handoff=>ready,
+                    };
                 }
                 break Ok(Exchange::Reply(operation.await?));
             }
@@ -332,6 +438,7 @@ impl OpenedConnection {
         }
         Ok(reply)
     }
+    #[allow(clippy::too_many_arguments)]
     async fn wire(
         &self,
         bytes: &[u8],
@@ -340,6 +447,7 @@ impl OpenedConnection {
         framed: bool,
         progress: &AtomicU64,
         acknowledged_after: &AtomicU64,
+        observer: Option<&RecoveryObserver>,
     ) -> Result<Vec<u8>> {
         self.check_policy()?;
         let started = tokio::time::Instant::now();
@@ -370,6 +478,7 @@ impl OpenedConnection {
                 framed,
                 progress,
                 &self.delivery_progress,
+                observer,
             );
             tokio::pin!(response);
             match phase {
@@ -384,6 +493,7 @@ impl OpenedConnection {
                             if stopped?.is_some() {return error("peer stopped the request");}
                             acknowledged_after.store(started.elapsed().as_millis().min(u64::MAX as u128) as u64,Ordering::Release);
                             progress.fetch_add(1,Ordering::Release);
+                            if let Some(observer) = observer { observer.progress(); }
                             self.delivery_progress.fetch_add(1,Ordering::Release);
                             phase.store(3,Ordering::Release);response.await?
                         }
@@ -527,6 +637,7 @@ async fn read_response(
     framed: bool,
     progress: &AtomicU64,
     shared: &AtomicU64,
+    observer: Option<&RecoveryObserver>,
 ) -> Result<Vec<u8>> {
     if !framed {
         let bytes = recv.read_to_end(limit).await?;
@@ -542,6 +653,9 @@ async fn read_response(
         }
         wire.extend_from_slice(&chunk[..count]);
         progress.fetch_add(count as u64, Ordering::Release);
+        if let Some(observer) = observer {
+            observer.progress();
+        }
         shared.fetch_add(1, Ordering::Release);
     }
     let mut offset = 0;
@@ -680,4 +794,31 @@ fn classify_error(error: &(dyn std::error::Error + 'static)) -> &'static str {
 #[cfg(test)]
 pub(super) fn classify_error_for_test(error: &(dyn std::error::Error + 'static)) -> &'static str {
     classify_error(error)
+}
+
+#[cfg(test)]
+mod observer_tests {
+    use super::*;
+
+    #[test]
+    fn progress_and_new_operations_invalidate_every_old_handoff() {
+        let observer = RecoveryObserver::default();
+        observer.request_handoff(0);
+        assert!(!observer.state().handoff);
+        observer.stalled();
+        let old = observer.state().revision;
+        observer.request_handoff(old);
+        assert!(observer.state().handoff);
+        observer.progress();
+        assert!(!observer.state().stalled);
+        assert!(!observer.state().handoff);
+        observer.stalled();
+        observer.request_handoff(old);
+        assert!(
+            !observer.state().handoff,
+            "late candidate took a new operation"
+        );
+        observer.request_handoff(observer.state().revision);
+        assert!(observer.state().handoff);
+    }
 }

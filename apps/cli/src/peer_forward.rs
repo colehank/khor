@@ -30,6 +30,12 @@ fn config(path: &str) -> Result<serde_json::Value> {
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
+pub fn fallback_config(path: &str) -> Result<serde_json::Value> {
+    let value = config(path)?;
+    let plan: terminal::SinglePeerFallback = serde_json::from_value(value.clone())?;
+    plan.validate()?;
+    Ok(value)
+}
 fn setup_failure(
     report: Option<&peer_relay::SetupDiagnostics>,
     error: &(dyn std::error::Error + Send + Sync + 'static),
