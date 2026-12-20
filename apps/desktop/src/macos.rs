@@ -475,10 +475,11 @@ impl Render for Desktop {
         {
             self.scrolled = true;
             // Exercise this window's ordinary pointer-scroll path only. No global input.
-            window.on_next_frame(|window, cx| {
+            let list = self.list_scroll.clone();
+            window.on_next_frame(move |window, cx| {
                 window.dispatch_event(
                     gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                        position: gpui::point(px(GAP_ROW), px(PANE_HEAD * 2.)),
+                        position: list.bounds().center(),
                         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10000.))),
                         ..Default::default()
                     }),
@@ -508,10 +509,13 @@ impl Render for Desktop {
             });
         for task in &self.state.tasks {
             let id = task.id;
-            let subtitle = match task.state {
-                TaskState::Running => "进行中",
-                TaskState::Finished(_) => "已完成",
-                TaskState::Failed(_) => "未完成",
+            let subtitle = match (&task.state, compact) {
+                (TaskState::Running, true) => "运行",
+                (TaskState::Finished(_), true) => "完成",
+                (TaskState::Failed(_), true) => "失败",
+                (TaskState::Running, false) => "进行中",
+                (TaskState::Finished(_), false) => "已完成",
+                (TaskState::Failed(_), false) => "未完成",
             };
             let selected = self.active_session.is_none() && self.state.active_task == Some(id);
             list = list.child(
@@ -543,7 +547,11 @@ impl Render for Desktop {
                         this.state.active_task = Some(id);
                         cx.notify();
                     }))
-                    .child(div().w_full().truncate().child(task.title.clone()))
+                    .child(div().w_full().truncate().child(if compact {
+                        format!("#{}", id)
+                    } else {
+                        task.title.clone()
+                    }))
                     .child(
                         div()
                             .text_size(px(CAPTION))
@@ -656,27 +664,31 @@ impl Render for Desktop {
                                     .child(if compact { "+" } else { "新建任务" }),
                             ),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(px(GAP_ROW))
-                            .py(px(GAP_IN))
-                            .text_size(px(CAPTION))
-                            .text_color(colors.muted)
-                            .child(if !self.session_notice.is_empty() {
-                                self.session_notice
-                            } else if self.discovering {
-                                "本机会话 · 继续发现中"
-                            } else if self.discovered {
-                                "本机会话"
-                            } else {
-                                "本机会话 · 可重试"
-                            })
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, window, cx| this.discover(window, cx)),
-                            ),
-                    )
+                    .when(!self.order.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .flex_none()
+                                .px(px(GAP_ROW))
+                                .py(px(GAP_IN))
+                                .text_size(px(CAPTION))
+                                .text_color(colors.muted)
+                                .child(if compact {
+                                    "会话"
+                                } else if !self.session_notice.is_empty() {
+                                    self.session_notice
+                                } else if self.discovering {
+                                    "本机会话 · 继续发现中"
+                                } else if self.discovered {
+                                    "本机会话"
+                                } else {
+                                    "本机会话 · 可重试"
+                                })
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| this.discover(window, cx)),
+                                ),
+                        )
+                    })
                     .child(
                         gpui::uniform_list(
                             "session-list",
@@ -744,6 +756,17 @@ impl Render for Desktop {
                         .min_h_0()
                         .when(self.order.is_empty(), |view| view.flex_none().h(px(0.))),
                     )
+                    .when(!self.state.tasks.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .flex_none()
+                                .px(px(GAP_ROW))
+                                .py(px(GAP_IN))
+                                .text_size(px(CAPTION))
+                                .text_color(colors.muted)
+                                .child("任务"),
+                        )
+                    })
                     .child(list)
                     .child(
                         div()
