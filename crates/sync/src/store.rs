@@ -12,7 +12,7 @@
 //! Loro increments merge in any order, so "immutable files + merge them
 //! all" is the entire consistency story.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1023,6 +1023,7 @@ fn read_blocks<D: Doc>(
     doc: &D,
     kept: &std::collections::BTreeSet<String>,
 ) -> Result<ImportedBlocks, String> {
+    let started = std::time::Instant::now();
     let mut result = ImportedBlocks {
         names: Default::default(),
         broken: Vec::new(),
@@ -1062,6 +1063,9 @@ fn read_blocks<D: Doc>(
         }
     }
     import_buffer(doc, &mut result, &mut paths, &mut payloads);
+    if D::batches_imports() && imported > 1 {
+        note_device_read_cost(dir, started.elapsed());
+    }
     let mut reads = READS.lock().unwrap_or_else(|p| p.into_inner());
     let count = reads.entry(dir.to_path_buf()).or_default();
     count.0 += 1;
@@ -1446,6 +1450,35 @@ mod snapshot_boundaries {
         writer.doc.upsert("first", "first", &[]).unwrap();
         writer.store.flush(&writer.doc).unwrap();
         (dir, writer)
+    }
+
+    #[test]
+    fn slow_device_piles_compact_on_resident_maintenance_with_debounce() {
+        let home = crate::testutil::tmpdir("cost-compaction");
+        let dir = home.join("devices");
+        let mut writer = load_pile::<DeviceDoc>(&dir, 0x776).unwrap();
+        writer.doc.upsert("one", "one", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        writer.doc.upsert("two", "two", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        assert!(blocks(&dir).unwrap().len() < PILE);
+        note_device_read_cost(&dir, std::time::Duration::from_millis(100));
+        assert!(!pressure_due(&dir));
+        read_pressure()
+            .lock()
+            .unwrap()
+            .get_mut(&dir)
+            .unwrap()
+            .requested = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3));
+        assert!(pressure_due(&dir));
+        assert_eq!(compact_piles_under(&home, 0x777).len(), 1);
+        note_device_read_cost(&dir, std::time::Duration::from_millis(100));
+        assert!(!pressure_due(&dir));
+        let read = read_snapshot::<DeviceDoc>(&dir, 0x778).unwrap();
+        assert!(read.get("one").is_some());
+        assert!(read.get("two").is_some());
+        drop(writer);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -2238,6 +2271,55 @@ impl Doc for AnyDoc {
 /// writing does not trigger a rewrite.
 pub const PILE: usize = 64;
 
+// Read paths only record pressure in memory. The resident tick alone consumes
+// it, under the existing store gate and cross-process compaction lease.
+struct ReadPressure {
+    requested: Option<std::time::Instant>,
+    attempted: Option<std::time::Instant>,
+}
+fn read_pressure() -> &'static std::sync::Mutex<HashMap<PathBuf, ReadPressure>> {
+    static PRESSURE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ReadPressure>>> =
+        std::sync::OnceLock::new();
+    PRESSURE.get_or_init(Default::default)
+}
+fn note_device_read_cost(dir: &Path, elapsed: std::time::Duration) {
+    if elapsed < std::time::Duration::from_millis(50) {
+        return;
+    }
+    let mut entries = read_pressure().lock().unwrap_or_else(|e| e.into_inner());
+    if entries.len() >= 64 && !entries.contains_key(dir) {
+        return;
+    }
+    let entry = entries.entry(dir.to_path_buf()).or_insert(ReadPressure {
+        requested: None,
+        attempted: None,
+    });
+    if entry
+        .attempted
+        .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60))
+    {
+        entry.requested.get_or_insert_with(std::time::Instant::now);
+    }
+}
+fn pressure_due(dir: &Path) -> bool {
+    read_pressure()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(dir)
+        .and_then(|entry| entry.requested)
+        .is_some_and(|at| at.elapsed() >= std::time::Duration::from_secs(2))
+}
+fn pressure_attempted(dir: &Path) {
+    if let Some(entry) = read_pressure()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(dir)
+    {
+        entry.requested = None;
+        entry.attempted = Some(std::time::Instant::now());
+    }
+}
+
 /// What [`compact_dir`] did.
 pub struct Compacted {
     pub before: usize,
@@ -2262,8 +2344,14 @@ pub struct Compacted {
 /// re-listing underneath.
 pub fn compact_dir(dir: &Path, peer: u64) -> Result<Option<Compacted>, String> {
     let before = blocks(dir)?.len();
-    if before <= PILE {
+    let pressured = pressure_due(dir);
+    if before <= PILE && !(before > 1 && pressured) {
         return Ok(None);
+    }
+    // Debounce failed attempts too: an unreadable pile must not make every
+    // maintenance beat repeat expensive work. Foreground reads never write.
+    if pressured {
+        pressure_attempted(dir);
     }
     let loaded: Loaded<AnyDoc> = load(dir, peer)?;
     let mut store = loaded.store;
@@ -2371,7 +2459,11 @@ fn now_ms() -> u64 {
 /// It exists so the ordinary tick, which finds nothing, costs directory
 /// listings and no writes at all.
 fn anything_piled(home: &Path) -> bool {
-    let piled = |d: &Path| blocks(d).map(|b| b.len() > PILE).unwrap_or(false);
+    let piled = |d: &Path| {
+        blocks(d)
+            .map(|b| b.len() > PILE || (b.len() > 1 && pressure_due(d)))
+            .unwrap_or(false)
+    };
     let Ok(top) = fs::read_dir(home) else {
         return false;
     };
