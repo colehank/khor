@@ -1,6 +1,7 @@
 //! A local owner's existing Runtime sessions. Discovery never starts an execution Host.
 pub mod cli;
 pub mod control;
+pub mod create;
 pub mod native;
 use khor_protocol::{
     Endpoint, InputOffer, InputRefusal, OfferedReceipt, Op, Output, Reply, Session, WriteOffer,
