@@ -20,16 +20,17 @@ def failure_context(directory):
     if not isinstance(value, dict):
         return {'record_available': False}
     result = {'record_available': True}
-    for key in ['control_pongs', 'dropped_relay_data_frames', 'main_restored_ms', 'fresh_direct_ms', 'native_report_ms', 'fault_evidence_ms', 'relay_drop_before', 'control_pongs_before']:
+    for key in ['control_pongs', 'dropped_relay_data_frames', 'main_restored_ms', 'fresh_direct_ms', 'native_report_ms', 'fault_evidence_ms', 'relay_drop_before', 'control_pongs_before', 'initial_receipt_queries', 'initial_confirmation_ms', 'startup_input_submissions']:
         item = value.get(key)
         if type(item) in (int, float) and 0 <= item < 2**64:
             result[key] = item
-    for key in ['native_report_observed', 'fresh_direct_status']:
+    for key in ['native_report_observed', 'fresh_direct_status', 'initial_input_ok']:
         if type(value.get(key)) is bool:
             result[key] = value[key]
     allowed = {
         'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError'},
-        'phase': {'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+        'phase': {'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'input_confirmation', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+        'initial_input_state': {'unknown', 'delivered', 'expired', 'not_accepted', 'intent_bound'},
     }
     for key, choices in allowed.items():
         if isinstance(value.get(key), str) and value[key] in choices:

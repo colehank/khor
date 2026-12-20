@@ -550,12 +550,40 @@ async fn private_management_owns_existing_host_and_cancels_the_view_on_control_e
     selected.original_scope = None;
     let fresh = BrowserLease::open(&directory, &selected).await.unwrap();
     assert_ne!(fresh.scope(), old_scope);
-    drop(fresh);
+    // Leave a real accepted stream and lease active while stopping the manager.
+    // Cancellation must close both ends, even when another owner rebinds first.
+    let credential = fresh.credentials();
+    let old_address = credential.address;
+    let (mut old_client, reply) =
+        proxy_connect(credential, &selected.authority, Some(&credential.password)).await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    let mut old_target = lab.target_connection().await;
+    old_client.write_all(b"last").await.unwrap();
+    old_target.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"last");
     server.abort();
     let _ = server.await;
     assert!(!directory.join("browser.sock").exists());
     // A crashed/stopped listener can be started again under the same ownership lock.
     let replacement = BrowserAdmin::bind(lab.a.clone(), &directory).unwrap();
+    for stream in [&mut old_client, &mut old_target] {
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+                .await
+                .unwrap(),
+            Ok(0) | Err(_)
+        ));
+    }
+    let mut fresh = fresh;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fresh.changed().await.is_ok() {}
+    })
+    .await
+    .unwrap();
+    assert!(TcpStream::connect(old_address).await.is_err());
+    assert!(directory.join("browser.sock").exists());
+    assert!(BrowserAdmin::bind(lab.a.clone(), &directory).is_err());
+    drop(fresh);
     drop(replacement);
     lab.close().await;
 }

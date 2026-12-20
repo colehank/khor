@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native Relay controls stay alive while real QUIC/PTY business datagrams stop."""
 import json
+import hashlib
 import fcntl
 import mmap
 import os
@@ -16,6 +17,7 @@ from urllib.parse import urlparse
 from relay_gate import RelayGate
 from runtime_gate import RuntimeGate
 from effect import wait_for_effect
+from receipt import confirm_delivery
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -40,6 +42,7 @@ os.umask(0o077)
 children=[];buffers={};sessions=[];gate=RelayGate();gates=[];named_gates={};token=os.urandom(24).hex();results=[]
 phase="setup"
 early="early" in sys.argv[9:]
+startup_receipt="startup-receipt" in sys.argv[9:]
 if unprepared or boundary:gate.wedged=True
 
 def launch(argv,env=None):
@@ -64,9 +67,9 @@ def call(argv):
     if token.encode() in p.stdout+p.stderr:raise AssertionError('credential leaked')
     return [json.loads(line) for line in p.stdout.splitlines()]
 
-def act(p,value):
+def act(p,value,within=9):
     start=time.monotonic();p.stdin.write((json.dumps(value)+'\n').encode());p.stdin.flush()
-    value=receive(p);return value,(time.monotonic()-start)*1000
+    value=receive(p,within=max(0,within-(time.monotonic()-start)));return value,(time.monotonic()-start)*1000
 
 def wait(fn,within=8):
     end=time.monotonic()+within
@@ -103,7 +106,7 @@ try:
     aid,bid=[call(cli('init',data))[0]['id'] for data in [a,b]]
     call(cli('pair',a,bid));call(cli('pair',b,aid))
     gateway_runtime=runtime
-    if direction in ['final-reply','both-dead-final']:
+    if direction in ['final-reply','both-dead-final'] or startup_receipt:
         runtime_gate=RuntimeGate(runtime_root/'gateway-runtime',runtime,session);gateway_runtime=runtime_gate.root
     call(cli('grant-terminal',b,gateway_runtime,aid,session['id'],'write'))
     serving=launch(cli('serve-terminal',b,ip_bind,gateway_runtime,profile=cfg),env=udp_gate('server-udp'))
@@ -119,7 +122,23 @@ try:
     counter=runtime_root/'counter'
     command=f"printf X >> '{counter}'; printf 'RECOVERY_%s\\n' \"$((20+22))\"\n".encode()
     phase='input_reply'
-    before,_=act(client,{'op':'input','request':'1','bytes':list(command)});assert before['ok'] and before['value']['state']=='delivered'
+    initial_started=time.monotonic();initial_deadline=initial_started+5
+    startup_input_submissions=1;initial_receipt_queries=0
+    before,_=act(client,{'op':'input','request':'1','bytes':list(command)},within=max(0,initial_deadline-time.monotonic()))
+    initial_input_ok=before.get('ok')
+    initial_input_state=before['value'].get('state') if isinstance(before.get('value'),dict) else None
+    initial_observation={'ok':initial_input_ok,'state':initial_input_state if initial_input_state in ['unknown','delivered'] else 'other'}
+    if startup_receipt:(root/'initial-input-observation.json').write_text(json.dumps(initial_observation)+'\n')
+    def query_initial_receipt(request,within):
+        global initial_receipt_queries
+        initial_receipt_queries+=1
+        return act(client,{'op':'receipt','request':request},within=within)[0]
+    if initial_input_ok and initial_input_state=='unknown':phase='input_confirmation'
+    try:
+        confirm_delivery(before,'1',session['generation'],hashlib.sha256(command).hexdigest(),initial_deadline,query_initial_receipt)
+    finally:
+        initial_confirmation_ms=(time.monotonic()-initial_started)*1000
+        if startup_receipt:(root/'startup-confirmation.json').write_text(json.dumps({'initial_input_ok':initial_input_ok,'initial_input_state':initial_observation['state'],'initial_receipt_queries':initial_receipt_queries,'initial_confirmation_ms':initial_confirmation_ms,'startup_input_submissions':startup_input_submissions})+'\n')
     phase='effect_wait'
     wait_for_effect(counter);assert counter.read_bytes()==b'X';effect_observed=time.monotonic();phase='input_delivered'
     if boundary:
@@ -372,6 +391,7 @@ try:
     (root/'results.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results))
 except Exception as error:
     failure={'case':direction,'passed':False,'error':type(error).__name__,'phase':phase,
+             'initial_input_ok':locals().get('initial_input_ok'),'initial_input_state':locals().get('initial_input_state'),'initial_receipt_queries':locals().get('initial_receipt_queries'),'initial_confirmation_ms':locals().get('initial_confirmation_ms'),'startup_input_submissions':locals().get('startup_input_submissions'),
              'control_pongs':gate.control_pongs,'dropped_relay_data_frames':gate.data_dropped,
              'udp_drops':[struct.unpack('Q',mapping[8:16])[0] for _,mapping in gates],
              'native_report_ms':locals().get('native_report_ms'),'fault_evidence_ms':locals().get('fault_evidence_ms'),'relay_drop_before':locals().get('relay_drop_before'),'control_pongs_before':locals().get('control_pongs_before'),'native_report_observed':locals().get('native_report_observed',False),'main_restored_ms':locals().get('main_restored_ms'),'fresh_direct_status':locals().get('fresh_direct_status',False),'fresh_direct_ms':locals().get('fresh_direct_ms'),'known_paths':locals().get('warm',locals().get('attached',{})).get('_network',{}).get('after',{}).get('paths',[])}
@@ -388,5 +408,7 @@ finally:
             try:child.wait(timeout=8)
             except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
     if runtime_gate:runtime_gate.close()
+    if startup_receipt and runtime_gate:
+        (root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1'))})+'\n')
     gate.close()
     for file,mapping in gates:mapping.close();file.close()

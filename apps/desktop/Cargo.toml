@@ -29,10 +29,24 @@ gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "7272919
 tempfile = "3"
 
 [features]
+browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
 qa = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
 
 [target.'cfg(target_os = "macos")'.dependencies.image]
 version = "0.25.10"
 default-features = false
 features = ["png"]
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt", "macros", "net", "process", "io-util", "sync", "time"]
+optional = true
+
+[dependencies.tempfile]
+version = "3"
+optional = true
+
+[dependencies.url]
+version = "2"
 optional = true
