@@ -1,0 +1,80 @@
+//! Selection survives transport replacement; only the original terminal can reattach.
+use super::*;
+use khor_workbench::routing::Selection;
+
+pub struct SelectedTerminal {
+    selection: Selection,
+    scope: terminal::Scope,
+    client: terminal::TerminalClient,
+}
+impl SelectedTerminal {
+    pub fn supports_renewal(&self) -> bool {
+        self.client.supports_renewal()
+    }
+    pub fn keep_alive_at(&self) -> Option<tokio::time::Instant> {
+        self.client.keep_alive_at()
+    }
+    pub async fn keep_alive(&mut self) -> Result<bool> {
+        self.client.keep_alive().await
+    }
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+    pub async fn act(&mut self, action: terminal::Action) -> Result<terminal::Reply> {
+        if matches!(action, terminal::Action::Attach { .. }) {
+            return error("reattach must retain the original selection");
+        }
+        self.client.act(action).await
+    }
+    pub async fn resume(&mut self, write: bool) -> Result<terminal::Reply> {
+        if write && self.selection.execution.scope.capability != "input" {
+            return error("selected terminal is read-only");
+        }
+        self.client.attach(self.scope.clone(), write, true).await
+    }
+    pub fn close(&self) {
+        self.client.close();
+    }
+}
+
+impl PeerHost {
+    /// Reconnecting callers pass the saved Selection, never a replacement candidate.
+    pub async fn connect_selected_terminal(
+        &self,
+        endpoint: &DirectEndpoint,
+        selection: Selection,
+        address: Address,
+        attachment: String,
+        resume: bool,
+    ) -> Result<(SelectedTerminal, terminal::Reply)> {
+        let target = &selection.execution;
+        if selection.actor != self.id.to_string()
+            || selection.exit.is_some()
+            || !matches!(target.scope.capability.as_str(), "view" | "input")
+        {
+            return error("invalid terminal selection");
+        }
+        let peer: DeviceId = target.scope.node.parse()?;
+        if peer.to_string() != target.scope.node {
+            return error("noncanonical execution identity");
+        }
+        let scope = terminal::Scope {
+            session: target.scope.resource.clone(),
+            generation: target.generation.clone(),
+            attachment,
+        };
+        let write = target.scope.capability == "input";
+        let mut client = self
+            .terminal_connect_address(endpoint, peer, address)
+            .await?;
+        let reply = client.attach(scope.clone(), write, resume).await?;
+        Ok((
+            SelectedTerminal {
+                selection,
+                scope,
+                client,
+            },
+            reply,
+        ))
+    }
+}

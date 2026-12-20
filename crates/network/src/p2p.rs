@@ -1,7 +1,7 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 mod policy;
 mod recovery;
-pub use recovery::{Exchange,RecoverySnapshot};
+pub use recovery::{Exchange, RecoverySnapshot};
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -31,6 +31,7 @@ pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
 pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
 pub const STATUS_PROGRESS_ALPN: &[u8] = b"khor/status-progress/1";
+pub const ROUTING_ALPN: &[u8] = b"khor/routing/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn error<T>(message: &str) -> Result<T> {
@@ -213,8 +214,11 @@ impl DirectEndpoint {
         Ok(endpoint.enable_sharing())
     }
     pub fn enable_terminal(self) -> Self {
-        self.endpoint
-            .set_alpns(vec![STATUS_PROGRESS_ALPN.to_vec(),ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
+        self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
+            ALPN.to_vec(),
+            TERMINAL_ALPN.to_vec(),
+        ]);
         self
     }
     pub fn enable_sharing(self) -> Self {
@@ -225,6 +229,23 @@ impl DirectEndpoint {
             SHARING_ALPN.to_vec(),
         ]);
         self
+    }
+    pub fn enable_routing(self) -> Self {
+        self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
+            ALPN.to_vec(),
+            TERMINAL_ALPN.to_vec(),
+            SHARING_ALPN.to_vec(),
+            ROUTING_ALPN.to_vec(),
+        ]);
+        self
+    }
+    pub async fn connect_routing_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, ROUTING_ALPN).await
     }
     pub async fn connect_sharing(
         &self,
@@ -318,7 +339,7 @@ impl DirectEndpoint {
                 .clone();
             let hint = EndpointAddr::new(peer).with_relay_url(url);
             self.hints.set_endpoint_info(hint.clone());
-            let connection = connect_native(&self.endpoint,hint,alpn,&self.config)
+            let connection = connect_native(&self.endpoint, hint, alpn, &self.config)
                 .await
                 .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
             if self.closed.load(Ordering::Acquire) || connection.remote_id() != peer {
@@ -496,7 +517,7 @@ impl DirectEndpoint {
             }
             tracked.push(Arc::downgrade(&owner));
         }
-        let connection = connect_native(&owner.endpoint,hint,alpn,&self.config).await?;
+        let connection = connect_native(&owner.endpoint, hint, alpn, &self.config).await?;
         Ok((connection, owner))
     }
 
@@ -587,11 +608,22 @@ async fn build_with(
     )
     .await
 }
-async fn connect_native(endpoint:&Endpoint,hint:EndpointAddr,alpn:&[u8],config:&NetworkConfig)->Result<Connection> {
-    if config.automatic() && alpn==ALPN {
-        let options=iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![ALPN.to_vec()]);
-        Ok(endpoint.connect_with_opts(hint,STATUS_PROGRESS_ALPN,options).await?.await?)
-    } else { Ok(endpoint.connect(hint,alpn).await?) }
+async fn connect_native(
+    endpoint: &Endpoint,
+    hint: EndpointAddr,
+    alpn: &[u8],
+    config: &NetworkConfig,
+) -> Result<Connection> {
+    if config.automatic() && alpn == ALPN {
+        let options =
+            iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![ALPN.to_vec()]);
+        Ok(endpoint
+            .connect_with_opts(hint, STATUS_PROGRESS_ALPN, options)
+            .await?
+            .await?)
+    } else {
+        Ok(endpoint.connect(hint, alpn).await?)
+    }
 }
 async fn build_with_until(
     key: SecretKey,
@@ -611,7 +643,11 @@ async fn build_with_until(
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
-        .alpns(if accept { vec![STATUS_PROGRESS_ALPN.to_vec(),ALPN.to_vec()] } else { vec![] })
+        .alpns(if accept {
+            vec![STATUS_PROGRESS_ALPN.to_vec(), ALPN.to_vec()]
+        } else {
+            vec![]
+        })
         .clear_address_lookup()
         .address_lookup(hints)
         .clear_ip_transports()

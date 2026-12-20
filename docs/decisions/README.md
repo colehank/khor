@@ -8,6 +8,8 @@
 - [0002 · 本机节点与持久终端](0002-local-runtime.md)
 - [0003 · 私有设备身份与直连](0003-private-device-network.md)
 - [0004 · 可信设备接回已有终端](0004-remote-terminal.md)
+- [0007 · Runtime 分类接纳与有界等待](0007-runtime-admission.md)
+- [0012 · 控制视图按授权续期](0012-controller-lease.md)
 
 改变领域依赖、进程归属、资源预算或合并条件时，新增一份编号记录，链接替代的旧决定。写清背景、考虑过的选项、取舍、可运行的验收和撤销条件。日常实现沿用现有决策即可。
 
@@ -35,3 +37,9 @@
 - [0006 · 显式自建Relay与实际路径证据](0006-explicit-relay.md)
 
 - [0008 · 有界业务流进度与同端点恢复](0008-business-recovery.md)
+- [0009 · One GPUI source for the native desktop](0009-native-desktop.md)
+- [0010 · 固定执行设备与显式借网出口](0010-execution-and-exit-selection.md)（P3.2）
+
+- [0011 · 持久任务、执行记录与输入版本](0011-durable-task-records.md)（P5.1）
+- [0013 · 会话视图与服务端输入意图](0013-session-views.md)
+- [0014 · 委派、版本审批与原操作核实](0014-delegation-and-approval.md)（P5.2实现中）

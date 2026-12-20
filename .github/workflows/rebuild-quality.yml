@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   rust:
-    name: Rebuild quality gate
+    name: Linux quality checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -31,7 +31,7 @@ jobs:
       - name: Test authenticated private network feature
         run: |
           cargo test --locked --all-features -p khor-network -p khor-host
-          cargo build --locked --features p2p -p khor-cli --bin khor-peer
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           mkdir -m 700 "$RUNNER_TEMP/network-lab"
           python3 tests/network/verify.py target/debug/khor-peer "$RUNNER_TEMP/network-lab/check"
       - name: Test real local Runtime processes
@@ -41,7 +41,12 @@ jobs:
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/runtime/fsync_gate.c -ldl -o "$RUNNER_TEMP/runtime-lab/fsync-gate.so"
           python3 tests/runtime/receipt_publication.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/fsync-gate.so" "$RUNNER_TEMP/runtime-lab/receipts"
           python3 tests/runtime/outcome.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/outcome"
+          python3 tests/runtime/offers.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/offers"
           python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
+      - name: Test bounded Runtime admission under real read pressure
+        run: |
+          cargo build --locked --release -p khor-node -p khor-session-host
+          python3 tests/runtime/isolation.py target/release/khor-node target/release/khor-session-host "$RUNNER_TEMP/runtime-lab/isolation"
       - name: Test remote terminal over authenticated QUIC
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
@@ -59,11 +64,54 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/sharing-lab"
           python3 tests/sharing/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/sharing-lab/check"
+      - name: Test pinned execution and explicitly delegated fixed exits
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/files.py --route target/debug/khor-route --peer target/debug/khor-peer --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/egress.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/limits.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/terminal.py --route target/debug/khor-route --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/pressure.py --route target/debug/khor-route --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --root "$RUNNER_TEMP/routing-lab"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/routing/release_gate.c -ldl -o "$RUNNER_TEMP/routing-lab/release-gate.so"
+          python3 tests/routing/release.py --route target/debug/khor-route --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/routing-lab"
       - name: Test native private Relay and TLS
         run: |
           cargo build --locked -p khor-network --features p2p --example private-relay
           mkdir -m 700 "$RUNNER_TEMP/relay-lab"
           python3 tests/relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay "$RUNNER_TEMP/relay-lab/check"
+      - name: Test durable tasks across real private device processes
+        run: |
+          cargo build --locked --features tasks -p khor-cli --bin khor-task
+          mkdir -m 700 "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
+          python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/approval.py --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
+      # The legacy fixture uses a separate checkout/target and the unmodified library.
+      - name: Read frozen P5.1 source for compatibility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
+          path: .p51-reference
+          persist-credentials: false
+      - name: Check old library preserves new coordination records
+        run: |
+          mkdir -p .p51-reference/crates/task-store/examples
+          cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
+          cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
+          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+      - name: Read frozen Core before target binding
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
+          path: .approval-reference
+          persist-credentials: false
+      - name: Check target binding upgrade and rollback refusal
+        run: |
+          mkdir -p .approval-reference/crates/task-store/examples
+          cp tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
+          cargo build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
+          KHOR_OLD_COORDINATION_DRIVER="$RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination" cargo test --locked -p khor-task-store --test target_compatibility -- --ignored
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
@@ -78,3 +126,113 @@ jobs:
           tar -xzf deny.tar.gz "$archive/cargo-deny"
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check
+
+  storage-windows:
+    name: Durable storage on Windows (Rust 1.95)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the non-desktop minimum toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test portable storage and actual process reopening
+        run: cargo +1.95.0 test -p khor-task-store --locked
+      - name: Read frozen P5.1 source for compatibility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
+          path: .p51-reference
+          persist-credentials: false
+      - name: Check native old and new storage compatibility
+        run: |
+          New-Item -ItemType Directory -Force .p51-reference/crates/task-store/examples | Out-Null
+          Copy-Item tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
+          cargo +1.95.0 build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
+          $env:KHOR_OLD_TASK_STORE_DRIVER = "$env:RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver.exe"
+          cargo +1.95.0 test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+      - name: Read frozen Core before target binding
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
+          path: .approval-reference
+          persist-credentials: false
+      - name: Check native target binding compatibility
+        run: |
+          New-Item -ItemType Directory -Force .approval-reference/crates/task-store/examples | Out-Null
+          Copy-Item tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
+          cargo +1.95.0 build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
+          $env:KHOR_OLD_COORDINATION_DRIVER = "$env:RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination.exe"
+          cargo +1.95.0 test --locked -p khor-task-store --test target_compatibility -- --ignored
+
+  core-msrv:
+    name: Core Rust 1.95 minimum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install fixed core minimum
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test core without the desktop toolchain requirement
+        run: |
+          cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          cargo +1.95.0 test --locked -p khor-host --features tasks
+
+  desktop:
+    name: Native macOS desktop
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load pinned toolchain
+        run: rustup show active-toolchain
+      - name: Lint actual macOS GPUI code
+        run: cargo clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings
+      - name: Test retained sessions, native input, real tasks and QA protection
+        run: cargo test --locked -p khor-desktop --all-features
+      - name: Build ordinary desktop without QA writers
+        run: |
+          cargo build --locked -p khor-desktop
+          qa_exit_code=0
+          target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-report "$RUNNER_TEMP/forbidden-report" || qa_exit_code=$?
+          test "$qa_exit_code" -eq 2
+          test ! -e "$RUNNER_TEMP/forbidden-report"
+          test ! -e "$RUNNER_TEMP/absent-node"
+          qa_exit_code=0
+          target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-commands "$RUNNER_TEMP/forbidden-command" || qa_exit_code=$?
+          test "$qa_exit_code" -eq 2
+          test ! -e "$RUNNER_TEMP/forbidden-command"
+          python3 -m py_compile tests/desktop/sessions.py
+
+  gate:
+    name: Rebuild quality gate
+    if: always()
+    needs: [rust, core-msrv, desktop, storage-windows, terminal_lifetime]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every platform and minimum toolchain
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: test "$RESULTS" = 'success,success,success,success,success'
+
+  terminal_lifetime:
+    name: Persistent terminal controller budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build real controller and private Relay fixtures
+        run: |
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
+          cargo build --locked -p khor-node -p khor-session-host
+          cargo build --locked -p khor-network --features p2p --example private-relay
+      - name: Test direct and strict Relay controller leases
+        run: |
+          python3 tests/terminal/lifetime_suite.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay target/debug/khor-route "$RUNNER_TEMP/controller-logs" "$RUNNER_TEMP/controller-runtime"

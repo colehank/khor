@@ -16,7 +16,12 @@ khor-resource-graph.workspace = true
 khor-workbench.workspace = true
 
 [features]
-p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol"]
+tasks = ["p2p", "dep:khor-task-store"]
+p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
+
+[dependencies.khor-task-store]
+workspace = true
+optional = true
 
 [dependencies.tokio]
 version = "1"
@@ -37,4 +42,30 @@ tempfile = "3"
 
 [dependencies.khor-protocol]
 path = "../protocol"
+optional = true
+
+[dependencies.hyper]
+version = "1"
+features = ["client", "server", "http1"]
+optional = true
+
+[dependencies.hyper-util]
+version = "0.1"
+features = ["tokio"]
+optional = true
+
+[dependencies.http-body-util]
+version = "0.1"
+optional = true
+
+[dependencies.bytes]
+version = "1"
+optional = true
+
+[dependencies.libc]
+version = "0.2"
+optional = true
+
+[dependencies.base64]
+version = "0.22"
 optional = true

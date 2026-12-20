@@ -6,18 +6,21 @@ use cargo_metadata::{CargoOpt, Metadata, MetadataCommand};
 
 enum Profile {
     Core,
+    Desktop,
     Headless,
     SessionHost,
 }
 
 fn profile(package: &str) -> Option<Profile> {
     match package {
+        "khor-desktop" => Some(Profile::Desktop),
         "khor-session-host" => Some(Profile::SessionHost),
         "khor-protocol"
         | "khor-runtime"
         | "khor-trust"
         | "khor-resource-graph"
         | "khor-text-stats"
+        | "khor-task-store"
         | "khor-workbench" => Some(Profile::Core),
         "khor-network" | "khor-host" | "khor-node" | "khor-cli" => Some(Profile::Headless),
         "khor-architecture" => None,
@@ -33,6 +36,10 @@ impl Profile {
         let transport = matches!(family, "iroh" | "noq");
         match self {
             Self::Core => ui || transport,
+            // notify-rust's Windows notification adapter is not the Tauri app stack.
+            Self::Desktop => {
+                matches!(family, "wry" | "tauri") && dependency != "tauri-winrt-notification"
+            }
             Self::Headless => ui,
             Self::SessionHost => {
                 ui || transport
@@ -155,6 +162,13 @@ other = { path = "../ui", package = "gpui_platform" }
 fn each_role_keeps_its_own_boundary() {
     let network = profile("khor-network").unwrap();
     let host = profile("khor-session-host").unwrap();
+    let desktop = profile("khor-desktop").unwrap();
+    assert!(!desktop.forbids("gpui"));
+    assert!(!desktop.forbids("tauri-winrt-notification"));
+    assert!(desktop.forbids("tauri"));
+    assert!(desktop.forbids("tauri-runtime"));
+    assert!(desktop.forbids("wry"));
+    assert!(network.forbids("tauri-winrt-notification"));
     assert!(!network.forbids("iroh"));
     assert!(network.forbids("zed-editor"));
     assert!(host.forbids("khor-runtime"));

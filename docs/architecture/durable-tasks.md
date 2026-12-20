@@ -1,0 +1,55 @@
+# 持久任务与原请求核实
+
+P5.1使用独立的 `khor-task-store` 与 redb 5.0.1。领域模型在 Workbench 的可选 `durable` 功能，执行与身份在 Host 的可选 `tasks` 功能；默认轻CLI和Session Host不引入数据库。存储契约见 [ADR 0011](../decisions/0011-durable-task-records.md)。P3.2与P2.4最终交叉恢复验收仍未完成，本项记录恢复不能替代它。
+
+## 使用与归属
+
+先用既有 `khor-route` 初始化、确认设备身份及配对，配置显式执行路由和独立出口授权。P5.1的可执行能力为 `http-get`，只访问P3.2已授权的固定目标与相对路径；不提供任意Shell、发布、上传、自动规划或P5.2委派。
+
+```sh
+cargo build --locked -p khor-cli --features tasks --bin khor-task
+khor-task init "$DATA"
+khor-task serve "$DATA" 127.0.0.1:0
+khor-task call "$VISITOR_DATA" 127.0.0.1:0 "$HOME_DEVICE" "$HOME_HINT" "$PRIVATE_ACTION"
+khor-task admin "$DATA" "$PRIVATE_ACTION"
+```
+
+`DATA/tasks`必须显式初始化。`serve`只打开原库，不创建、修复为空库或换设备。私有操作JSON文件须由当前用户拥有、无额外硬链接、无组/其他用户权限，最多128KiB；CLI不回显文件内容。`--network PRIVATE_CONFIG`可使用既有显式传输选型，不能更改执行归属。
+
+远程调用复用原认证QUIC上的HTTP `/tasks`。Host从真实对端身份与当前pairing admission派生主体；数据库仅保存admission的领域摘要及授权指纹，不保存私钥、原始令牌或借网凭据。撤配再配不继承原Task。原设备本机管理走同一Host的私有Unix socket、目录/套接字权限和内核peer uid，使用同一存储实例；不启动同身份公网Endpoint，不放宽业务防自连。Unix socket路径受操作系统长度限制。
+
+## 动作与恢复
+
+操作文件的 `op` 为 `info`、`submit`、`lookup`、`inspect`、`revise`、`start`、`run`、`run_lookup`、`reconcile`、`abandon` 或 `body`。本机owner另有 `progress_access`、`body_access`、`body_grant`。Serde拒绝未知字段，目标Task引用必须同时匹配node、store generation与task。
+
+`submit`保存私有goal、criteria、input和execution，返回Task引用及进度。`definition.input.bytes`最多16KiB；可执行输入是以下JSON的UTF-8字节，`route`为原 `routes` 返回的完整固定选择：
+
+```json
+{"route":{"node":"...","resource":"...","generation":"...","exit":{"node":"...","resource":"...","generation":"...","target":"127.0.0.1:8080"}},"path":"/controlled"}
+```
+
+`definition.execution`固定 `node` 与 `capability: "http-get"`。来源revision仅为调用者声明；input version覆盖实际保存的字节、来源描述与执行选择，不冒充执行机核验过的Git版本。`revise`要求预期revision和独立请求号，旧revision不可变。
+
+`start`另需Task引用、revision、请求号和显式非零 `operation` 数字，仍遵守原actor的P3.2高水位，不能用新Task重置操作号。Host在当前授权和执行容量通过后事务保存Run、原操作号和结果预留，再由后台领取一次。接单从持久写入前即归有界Host job所有；请求在数据库提交前后取消或按原5秒截止，均不会丢掉后续领取。相同请求/参数返回原Run；异参拒绝。一个Task只允许一条待执行、执行中或待核实Run。每Task最多128版本、128Run，每Run最多8个32KiB成果。
+
+断客户端后已接单的执行继续持有原目标和授权检查，最长30秒，失败或截止不能触发新GET。Host进程消失后，原Pending/Working显示 `needs_reconciliation`，重开或查询不会重排。`run_lookup`按原Start请求号查Run，`reconcile`只核实原操作的保留journal，绝不派新操作。原回执缺失、退休、损坏或无法证明时继续未知。P3.2只保留最近16条原回执，Task已经提交的成果不受此窗口淘汰。
+
+回复状态为 `confirmed`、`denied`、`rejected` 或 `unknown`。可能丢失答复时保留调用者请求号，不自动重发业务。`lookup`/`run_lookup`返回null只表示当前未观察到，不证明并发投递不会随后接单。接到拒绝也不能抹去同号先前可能存在的执行；核实仍沿用原请求。`abandon`只能结束尚未领取的Pending，原操作号继续保留，不回收给另一业务。
+
+## 成果与权限
+
+成果正文以有界原始字节保存，线上的正文使用base64。HTTP结果包含正文成果和一份独立HTTP状态报告；不保存完整HTTP头。每份成果的摘要绑定原Run、Task revision、input version、类型及实际字节，不能套在新输入上。一次执行完成只使当前版本显示 `results_available`，不宣称整个目标已经验收。
+
+进度不含goal、criteria、输入、命令、路径或敏感参数；它只包含引用、版本、状态与成果摘要。正文权限独立校验：原资源授权撤销、重授或Host换代后，保留私有成果但不将旧正文释放给新授权。恢复可从严格绑定原actor/admission摘要、授权摘要、路由、相对路径和操作号的旧journal归档证据；此私有接口不改变原路由回执权限。
+
+`body_grant`只对一个精确Artifact版本、当前配对主体与当前写者代次授权，最多一天。Host取单调floor与highwater时钟；本次运行的墙钟回拨不能复活已过期授权，重启使旧显式授权失效。`body_access`改变固定宽度的正文策略代次，使旧显式授权整体失效；撤销单个显式授权只删除。进度撤权不暗中撤正文，正文授权也不打开进度。
+
+CLI操作中的`ttl_seconds`是相对请求值；Host取当前整秒并加TTL，存为绝对截止`until`（Unix秒）。向下取整可能使实际剩余时间比填写值少不足一秒，持久写入、排队与RPC还会消耗剩余时间。读取时`now >= until`即拒绝，不因写盘慢或客户端未收到答复而延长。当前桌面尚无成果正文授权界面。
+
+## 约束与检查
+
+数据库单一权威写者、2MiB缓存。64MiB逻辑记录预算包含在途结果预留；另有最多10,000字节进度撤权控制空间。正常请求按索引读取，不遍历全库。接受Run前预留结果和元数据空间，满额仍可核实未知、保存已接单结果与撤权。该预算不等于物理文件大小或可用磁盘。
+
+后台接单及执行合计最多4条，存储阻塞工作最多2条，本机管理连接最多4条。数据库事务不跨外部网络操作。不能停止的阻塞调用保留自己的槽位；超时不会凭空释放为无界后台工作。任务执行不会消耗额外无界线程。领取前后的完整原路由ticket必须相同，重新配对/重授不能使旧Run改用新权限。owner可审计和对账其他主体成果，但不能代其启动Run。Core支持原生Windows持久化检查；网络Host及私有管理当前为Unix，不能把Windows存储检查说成Windows远程Host验收。
+
+自动检查包括存储进程退出/杀进程重开、并发领取、满额撤权及结果预留，以及Linux三身份进程的实际受权GET、journal已完成但Task提交前杀Host、原号只读核实、客户端离开、原答复正文丢弃、未知不重发、正文与进度分别撤权、过期与重新配对。墙钟回拨使用私有Host夹具，不更改系统时钟。tmpfs进程崩溃测试不代表断电或持久盘故障通过；跨物理设备另由独立验收记录。

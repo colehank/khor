@@ -1,0 +1,143 @@
+# Native desktop entry
+
+P4.1 adds a macOS GPUI window. It reads an explicitly selected existing Node data
+directory; it never initializes or starts a Node, searches an installed Khor's
+files, or prints endpoint credentials.
+
+```sh
+cargo run --locked -p khor-desktop -- --node-data /absolute/private/node-data
+# Explicit file input uses the same action as the native file picker.
+cargo run --locked -p khor-desktop -- --node-data /absolute/private/node-data --open-text /absolute/text.txt
+```
+
+The task entry runs the existing `Workbench::Task` / Host / Runtime `text.stats`
+capability against the selected real UTF-8 file (at most 1 MiB). This is local work
+owned by the current application, independent of Node availability. It returns a
+real Artifact; only its presentation is localized. Tasks and results live in the
+window and disappear on close. This does not implement P5 durable or remote tasks.
+
+Node Ping runs off the UI thread, with one in-flight read per view. Unknown,
+disconnected and failed refreshes retain the last successful reading and never
+replace the active task page. Old refresh generations and late task completions
+cannot select another page. Closing the window does not stop the Node.
+
+The window uses GPUI's native titlebar, system font and appearance, native file
+picker and menu bar. The small appearance mapping references Khor's existing
+609cf5c1c design tokens; it is not a new component system. Long filenames truncate,
+and operation controls keep their width in narrow windows. The task list scrolls
+independently of the detail pane; repeated `--open-text` options execute actual
+files using the same action. This initial entry
+has no editor, terminal renderer, agent login or Linux/Windows native window.
+Unsupported targets return a nonzero status.
+
+## Build and validation
+
+The development toolchain is Rust 1.100.1, matching pinned GPUI's 1.100 requirement.
+Core packages retain their 1.95 minimum; desktop declares 1.100. Both `gpui` and
+`gpui_platform` use the single immutable Git revision in [decision 0009](../decisions/0009-native-desktop.md).
+`font-kit` is required for real macOS glyphs; without it upstream intentionally
+uses NoopTextSystem. `runtime_shaders` avoids requiring the standalone Metal compiler.
+
+Normal builds contain no acceptance reporter or image writer. An explicit QA
+build enables them:
+
+```sh
+cargo build --locked -p khor-desktop -p khor-node -p khor-session-host --features khor-desktop/qa
+swiftc tests/desktop/owned-window.swift -o OWNED_CACHE/owned-window
+python3 tests/desktop/macos.py OWNED_TARGET/debug NEW_PRIVATE_FIXTURE OWNED_CACHE/owned-window
+```
+
+Use separate private HOME, CARGO_HOME, target and TMPDIR when testing. The harness
+launches only its own unique bundle and Node. WindowServer metadata is filtered
+to its PID. Images come from that window's GPUI scene, not desktop/screen capture.
+A foreground-pixel check catches missing glyphs. Reports use newly created owned
+file descriptors, bounded asynchronous delivery and state deduplication; existing
+files and adjacent `.new` paths are never replaced. QA images are encoded and
+synced in unique temporary files, then atomically published with no-clobber
+hard links. `image_ready` is reported only after publication completes. After
+all owned processes exit, the harness fully decodes both PNGs with the QA-only
+`--verify-image FILE` entry before publishing its success result.
+
+Apple Silicon validation covered real light/dark windows, a 78-character Chinese
+filename, 640/400-wide windows, a real Node and Artifact, temporary corrupt Node
+metadata, Node stop/restart, retention of the active page, and scrolling through thirty real file tasks. The QA report keeps
+the original `lines=2 chars=7 bytes=11`; the UI displays `2 行 · 7 字符 · 11 B`.
+Dependency policy, full gates and core minimum-toolchain validation are recorded
+with the final candidate; this entry is not a release or distribution package.
+
+
+## Existing local Shell view (P4.2 first slice)
+
+`--session ID --session-generation GENERATION` explicitly attaches an existing
+local Runtime generation. Both arguments are required together. The desktop
+also discovers owned session records in resumable 512-record/250ms pages, with
+virtualized rows. Direct attachment is independent of the history directory size.
+The UI identifies each Shell by its real PID and a short session identifier.
+An incomplete initial or explicit discovery gets only one delayed recheck after
+two seconds; persistent bad records stop there and keep a visible retry action.
+Discovery generations discard delayed rechecks after a newer explicit refresh.
+An explicitly requested exact generation gets at most eight direct retries with
+backoff, independently of directory scans. Manual navigation cancels that
+startup selection and invalidates late selection results. Every three seconds a
+single background audit checks at most the sixteen cached views, including
+inactive views; it never scans the history directory. Ordinary uncertainty keeps
+their drafts, while confirmed generation or authority changes clear and retire
+the old view even if old metadata is later restored. Waiting, incomplete loading,
+retry and confirmed withdrawal remain visible in the sidebar footer at both
+widths, including when there are no session rows.
+No click starts, recovers or replaces a Host or infers an agent identity.
+
+Live reads follow up a full block in the same background batch, with at most
+four blocks or 100ms before yielding. Empty reads retain the 250ms polling
+interval; unchanged output skips parsing, wrapping and UI updates.
+
+Each retained view owns its output, native single-line draft, composition,
+focus and scroll. A target is independently verified before a cached view is
+shown. Ordinary partial metadata or failed Node Ping retains the page; confirmed
+root/session identity or permission changes clear the affected content and
+cannot be undone by restoring old files. Completed views continue checking their
+authority. A full scan removes only independently confirmed withdrawn records,
+never an unseen record from an incomplete scan. At most 16 view entities are
+cached; drafts and unresolved input protect a view from automatic eviction.
+
+Writer readiness is independently refreshed from the Host and expires after
+750ms without a new confirmation, measured conservatively from query start.
+Output and readiness each have at most one in-flight request per view; output
+contention cannot erase fresh independent writer confirmation. Neither cached
+readiness nor a receipt bypasses the write entry point's scoped authority check.
+
+Input uses the intent-bound Host offer and receipt from decision 0013. An offer
+is consumed locally before dispatch; accepted sequence floors and refresh epochs
+prevent old offers from returning. Unknown writes are never resent. The first
+receipt reconciliation queries the same intent at 0/20/50/100ms, then single
+queries back off through 0.5/1/2/4/8 seconds. A live authoritative refusal permits
+a new explicit send. Disk conflict remains unknown. Delivery clears only the
+sent editor revision in the window context, preserving intervening typing.
+CR/LF/TAB paste becomes spaces; oversized/control-character edits are rejected
+whole and block sending the preceding draft. Closing the window does not stop
+its Shell. Window drafts and view preferences are not persisted in this slice.
+
+This is explicitly a **linear text view**, not a full terminal or agent GUI.
+The mature `vte` 0.15 parser handles escape/UTF-8 syntax; Unicode segmentation and
+width preserve graphemes when wrapping virtualized rows. Cursor-motion and
+alternate-screen semantics require the later real TUI view. Native input reuses
+the Apache-2.0 GPUI example at the pinned revision, including IME/UTF-16 handling.
+ACP messages, parsed CLI conversation records, full keyboard TUI, remote session
+navigation, and durable view preferences remain P4.2 follow-up work.
+
+An explicit QA build adds `--acceptance-commands PRIVATE_JSON_FILE`. It reads a
+bounded owned 0600 file in the background; serial-numbered commands act only on
+that application's active view via its native EntityInputHandler and normal
+submit path. It sends no global keyboard or mouse events. Reports contain state,
+counts and IDs, not draft/output contents or credentials. QA collection is
+independent of rendering. Normal builds reject this switch with exit code 2.
+
+```sh
+python3 tests/desktop/sessions.py OWNED_TARGET/debug NEW_PRIVATE_FIXTURE
+```
+
+The owned-window harness exercises two sizes on one real PTY, distinct intents,
+partial Node/scoped records, retained draft/focus, rejected paste, a 90KiB final
+window, and withdrawal of completed views. PNGs come only from the owned GPUI
+scene and are decoded after owned process cleanup. Native interactive testing is
+required in addition to unit/CI checks.

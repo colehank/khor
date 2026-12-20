@@ -22,14 +22,14 @@ mod platform {
     struct WriterState {
         busy: bool,
         // Bounded by receipt_order. Only a fully successful durable save publishes delivered.
-        receipts: BTreeMap<String, InputReceipt>,
+        receipts: BTreeMap<String, InputRecord>,
     }
     struct WriteJob {
         request: String,
         bytes: Vec<u8>,
         path: PathBuf,
-        receipt: InputReceipt,
-        reply: std::sync::mpsc::Sender<Result<InputReceipt>>,
+        receipt: InputRecord,
+        reply: std::sync::mpsc::Sender<Result<InputRecord>>,
     }
     pub fn main() -> Result<()> {
         let dir = PathBuf::from(
@@ -53,6 +53,7 @@ mod platform {
             generation: token()?,
             pid: std::process::id(),
         };
+        let mut current_offer = token()?;
         let pair = native_pty_system().openpty(PtySize {
             rows: 24,
             cols: 80,
@@ -84,10 +85,10 @@ mod platform {
         let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<WriteJob>(1);
         std::thread::spawn(move || {
             while let Ok(mut job) = write_rx.recv() {
-                let result = (|| -> Result<InputReceipt> {
+                let result = (|| -> Result<InputRecord> {
                     writer.write_all(&job.bytes)?;
                     writer.flush()?;
-                    job.receipt.state = "delivered".into();
+                    job.receipt.delivered();
                     save(&job.path, &job.receipt)?;
                     Ok(job.receipt)
                 })();
@@ -154,6 +155,10 @@ mod platform {
                         if id != session.id || generation != Some(&session.generation) {
                             return fail("session or generation mismatch");
                         }
+                        let offered_input = match &request.op {
+                            Op::InputOffered { offer, intent, .. } => Some((offer.clone(), intent.clone())),
+                            _ => None,
+                        };
                         match request.op {
                             Op::Read { cursor, .. } => {
                                 let mut output = snapshot(&buffer, cursor, false);
@@ -163,18 +168,29 @@ mod platform {
                                 }
                                 Ok(Reply::yes(output))
                             }
-                            Op::Receipt { request, .. } => {
-                                if !valid_id(&request) {
-                                    return fail("invalid request id");
+                            Op::WriteOffer { .. } => {
+                                let ready = !state.lock().expect("writer state mutex").busy;
+                                let offer = highwater.checked_add(1).filter(|_| ready).map(|sequence| InputOffer { sequence, nonce: current_offer.clone() });
+                                Ok(Reply::yes(WriteOffer { input_ready: ready && offer.is_some(), offer }))
+                            }
+                            Op::ReceiptOffered { request, intent, .. } => {
+                                if !valid_id(&intent) || request.parse::<u64>().ok().map(|number|number.to_string()).as_deref()!=Some(request.as_str()) {
+                                    return fail("invalid offered receipt identity");
                                 }
                                 let state = state.lock().expect("writer state mutex");
-                                let receipt = state
-                                    .receipts
-                                    .get(&request)
-                                    .ok_or("receipt expired or unknown")?;
-                                Ok(Reply::yes(receipt))
+                                let receipt = state.receipts.get(&request).ok_or("receipt expired or unknown")?;
+                                if receipt.offered.as_ref().is_none_or(|binding|binding.intent!=intent) {
+                                    return Ok(input_refused(&session.generation,&request,&intent));
+                                }
+                                Ok(Reply::yes(receipt.offered_receipt(&request, &intent)?))
                             }
-                            Op::Input { request, bytes, .. } => {
+                            Op::Receipt { request, .. } => {
+                                if !valid_id(&request) { return fail("invalid request id"); }
+                                let state = state.lock().expect("writer state mutex");
+                                let receipt = state.receipts.get(&request).ok_or("receipt expired or unknown")?;
+                                Ok(Reply::yes(receipt.legacy_receipt()?))
+                            }
+                            Op::Input { request, bytes, .. } | Op::InputOffered { request, bytes, .. } => {
                                 if !valid_id(&request)
                                     || request.parse::<u64>().is_err()
                                     || bytes.len() > CHUNK
@@ -189,29 +205,50 @@ mod platform {
                                     .get(&request)
                                     .cloned();
                                 if let Some(old) = old {
-                                    if old.digest != digest(&bytes)
-                                        || old.generation != session.generation
+                                    if let Some((_, intent)) = &offered_input
+                                        && old.offered.as_ref().is_none_or(|binding| &binding.intent != intent) {
+                                        return Ok(input_refused(&session.generation, &request, intent));
+                                    }
+                                    if old.legacy.digest != digest(&bytes)
+                                        || old.legacy.generation != session.generation
                                     {
                                         return fail("input request conflict");
                                     }
-                                    return Ok(Reply::yes(old));
+                                    return match &offered_input {
+                                        Some((_, intent)) => Ok(Reply::yes(old.offered_receipt(&request, intent)?)),
+                                        None => Ok(Reply::yes(old.legacy_receipt()?)),
+                                    };
                                 }
                                 if state.lock().expect("writer state mutex").busy {
+                                    if let Some((_,intent))=&offered_input
+                                        && request.parse::<u64>().is_ok_and(|number|number>highwater) {
+                                        return Ok(input_refused(&session.generation,&request,intent));
+                                    }
                                     return fail("input busy; request not accepted");
                                 }
                                 let sequence = request.parse::<u64>()?;
                                 if sequence <= highwater {
                                     return fail("receipt expired or unknown; input not replayed");
                                 }
+                                if let Some((offer, intent)) = &offered_input {
+                                    if sequence.to_string() != request || !valid_id(intent) || offer != &current_offer || highwater.checked_add(1) != Some(sequence) {
+                                        return Ok(input_refused(&session.generation,&request,intent));
+                                    }
+                                    if state.lock().expect("writer state mutex").receipts.values().any(|record| record.offered.as_ref().is_some_and(|binding| &binding.intent == intent)) {
+                                        return fail("intent already belongs to another sequence; query the original request");
+                                    }
+                                }
+                                let next_offer = token()?;
                                 // The durable fence is written before touching the PTY. Missing receipts
                                 // below it can never cause replay, even after a partial persistence failure.
                                 save(&dir.join("input-highwater.json"), &sequence)?;
                                 highwater = sequence;
-                                let receipt = InputReceipt {
+                                current_offer = next_offer;
+                                let receipt = InputRecord::new(InputReceipt {
                                     generation: session.generation.clone(),
                                     digest: digest(&bytes),
                                     state: "unknown".into(),
-                                };
+                                }, offered_input.map(|(_, intent)| intent));
                                 while receipt_order.len() >= 1024 {
                                     let oldest =
                                         receipt_order.front().expect("receipt window nonempty");
@@ -233,7 +270,7 @@ mod platform {
                                 }
                                 if write_tx
                                     .try_send(WriteJob {
-                                        request,
+                                        request: request.clone(),
                                         bytes,
                                         path,
                                         receipt: receipt.clone(),
@@ -247,8 +284,8 @@ mod platform {
                                     );
                                 }
                                 match reply_rx.recv_timeout(std::time::Duration::from_millis(10)) {
-                                    Ok(result) => Ok(Reply::yes(result?)),
-                                    Err(_) => Ok(Reply::yes(receipt)),
+                                    Ok(result) => result?.reply(&request),
+                                    Err(_) => receipt.reply(&request),
                                 }
                             }
                             Op::End { .. } => {

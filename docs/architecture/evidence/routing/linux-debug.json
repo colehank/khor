@@ -1,0 +1,32 @@
+{
+  "implementation_revision": "7bddb57b37b6947403f41352fff5041cbd4af190",
+  "scope": "Linux, one physical machine, separate real device identities and processes, authenticated native QUIC and controlled loopback targets",
+  "storage": { "source_and_logs": "home directory on NFS", "test_data_and_build_target": "private tmpfs" },
+  "profile": "debug",
+  "files": { "chunks": 3, "bytes": 33024, "local_owner": true, "unauthorized": "denied", "revoked": "denied", "stale_generation": "denied", "changed_revision": "denied", "symlink_replacement": "denied", "empty_and_exact_block_eof": true, "out_of_range": "denied" },
+  "binary_wire": { "maximum_raw_bytes": 32768, "maximum_byte_value": 255, "chunked_segments": 8, "chunked_segment_bytes": 4096, "over_limit_raw_bytes": 32769, "over_limit_result": "unknown without replay", "cli_and_journal_byte_arrays_unchanged": true },
+  "authority": { "self_only_exit_cannot_delegate": true, "new_grant_old_body": "denied", "legacy_body_without_original_authority": "denied", "legacy_highwater": "preserved", "old_startup": "refused without rewriting routing policy or journal", "missing_v2_journal": "refused without creating an empty journal" },
+  "active_streams": [
+    { "mode": "exit_revoke", "observed_close_ms": 152 },
+    { "mode": "execution_revoke", "observed_close_ms": 151 },
+    { "mode": "exit_expire", "observed_close_ms": 1479 },
+    { "mode": "execution_expire", "observed_close_ms": 1388 }
+  ],
+  "unknown_reconciliation": { "fixture": "test-only interposer in one private routing Host", "first_response_exceeded_ms": 5000, "complete_via_same_request_receipt_ms": 5149, "raw_bytes": 32768, "actual_target_gets": 1 },
+  "terminal": { "same_shell_pid_after_view_resume": true, "same_shell_pid_after_node_restart": true, "same_shell_pid_after_gateway_restart": true, "actual_input_effects": 1 },
+  "concurrent_pressure": {
+    "actual_borrowed_flows": 4,
+    "fifth_flow": "denied",
+    "unrelated_terminal_input_ms": 20,
+    "actual_terminal_effects": 1,
+    "node_children_unchanged": true,
+    "cold_host_rss_kib": 28888,
+    "cold_host_threads": 4,
+    "peak_sampled_rss_kib": 36164,
+    "vmhwm_kib": 36164,
+    "peak_observed_threads": 5,
+    "sample_interval_ms": 5
+  },
+  "checks": [ "cargo fmt --all -- --check", "cargo arch", "workspace all-targets all-features clippy -D warnings", "workspace tests", "network and Host all-features tests" ],
+  "not_covered_by_this_sample": [ "multiple physical hosts", "public network quality", "mobile platforms", "general proxying or DNS", "release memory footprint" ]
+}

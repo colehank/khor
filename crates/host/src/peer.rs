@@ -1,6 +1,7 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
 pub mod catalog;
+pub mod routing;
 pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
@@ -85,6 +86,15 @@ pub struct PeerHost {
     catalog_highwater: Arc<std::sync::Mutex<u64>>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
+    routing_io: Arc<Semaphore>,
+    routing_files: Arc<Semaphore>,
+    routing_flows: Arc<Semaphore>,
+    routing_checks: Arc<Semaphore>,
+    routing_endpoint: Option<Arc<DirectEndpoint>>,
+    routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
+    routing_owner: Option<Arc<std::fs::File>>,
+    #[cfg(feature = "tasks")]
+    tasks: Option<Arc<routing::tasks::Service>>,
 }
 impl PeerHost {
     pub fn initialize(path: &Path) -> Result<Self> {
@@ -107,6 +117,15 @@ impl PeerHost {
             catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,
+            routing_io: Arc::new(Semaphore::new(8)),
+            routing_files: Arc::new(Semaphore::new(4)),
+            routing_flows: Arc::new(Semaphore::new(4)),
+            routing_checks: Arc::new(Semaphore::new(4)),
+            routing_endpoint: None,
+            routing_epoch: Arc::new(std::sync::Mutex::new(None)),
+            routing_owner: None,
+            #[cfg(feature = "tasks")]
+            tasks: None,
         })
     }
     pub fn with_network(mut self, network: NetworkConfig) -> Self {
@@ -264,7 +283,10 @@ impl PeerHost {
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
         // Guest views cannot retain all established service slots.
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
+        let routed = guests.clone();
         let mut tasks = JoinSet::new();
+        #[cfg(feature = "tasks")]
+        self.start_task_admin(&mut tasks)?;
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
@@ -275,14 +297,19 @@ impl PeerHost {
                     let Ok(permit) = slots.clone().try_acquire_owned() else { incoming.refuse(); continue; };
                     let host = self.clone();
                     let guests = guests.clone();
+                    let routed = routed.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
                         if let Ok(connection) = DirectEndpoint::handshake(incoming).await {
+                            let _routed = if connection.alpn() == khor_network::p2p::ROUTING_ALPN {
+                                let Ok(permit) = routed.try_acquire_owned() else { connection.close(1u32.into(),b"routing capacity reached"); return; };
+                                Some(permit)
+                            } else { None };
                             let _guest = if connection.alpn() == khor_network::p2p::SHARING_ALPN {
                                 let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
                                 Some(permit)
                             } else { None };
-                            let result = tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await;
+                            let result = if connection.alpn()==khor_network::p2p::TERMINAL_ALPN {Ok(host.serve_connection(&connection).await)}else{tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await};
                             let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
                             connection.close(1u32.into(), reason);
                         }
@@ -293,11 +320,16 @@ impl PeerHost {
         endpoint.close().await;
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
+        #[cfg(feature = "tasks")]
+        self.stop_task_jobs()?;
         Ok(())
     }
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
         self.network.check_connection(connection)?;
         let peer = VerifiedPeer::of(connection);
+        if connection.alpn() == khor_network::p2p::ROUTING_ALPN {
+            return self.serve_routing_connection(connection, peer.id()).await;
+        }
         if connection.alpn() == khor_network::p2p::SHARING_ALPN {
             return self.serve_sharing_connection(connection, peer.id()).await;
         }
@@ -390,7 +422,9 @@ impl PeerClient {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-    pub fn failure_context(&self)->Option<khor_network::p2p::RecoverySnapshot>{self.current().recovery_snapshot()}
+    pub fn failure_context(&self) -> Option<khor_network::p2p::RecoverySnapshot> {
+        self.current().recovery_snapshot()
+    }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.current().diagnostics()
     }
@@ -409,7 +443,8 @@ impl PeerClient {
             let original = self.current();
             let peer = original.remote_id();
             self.allowed(peer).await?;
-            let framed = original.automatic_recovery() && original.alpn()==khor_network::p2p::STATUS_PROGRESS_ALPN;
+            let framed = original.automatic_recovery()
+                && original.alpn() == khor_network::p2p::STATUS_PROGRESS_ALPN;
             let bytes = serde_json::to_vec(&StatusRequest {
                 version: VERSION,
                 operation: if framed {
@@ -419,7 +454,9 @@ impl PeerClient {
                 },
             })?;
             let first = original
-                .exchange_until(&bytes, limit, deadline, framed, framed, || self.allowed(peer))
+                .exchange_until(&bytes, limit, deadline, framed, framed, || {
+                    self.allowed(peer)
+                })
                 .await?;
             let bytes = match first {
                 khor_network::p2p::Exchange::Reply(bytes) => bytes,
@@ -440,8 +477,15 @@ impl PeerClient {
                         }
                         current.clone()
                     };
-                    let framed=current.alpn()==khor_network::p2p::STATUS_PROGRESS_ALPN;
-                    let bytes=serde_json::to_vec(&StatusRequest{version:VERSION,operation:if framed {format!("{operation}/progress/1")}else{operation.into()}})?;
+                    let framed = current.alpn() == khor_network::p2p::STATUS_PROGRESS_ALPN;
+                    let bytes = serde_json::to_vec(&StatusRequest {
+                        version: VERSION,
+                        operation: if framed {
+                            format!("{operation}/progress/1")
+                        } else {
+                            operation.into()
+                        },
+                    })?;
                     match current
                         .exchange_until(&bytes, limit, deadline, false, framed, || {
                             self.allowed(peer)

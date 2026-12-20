@@ -1,0 +1,143 @@
+#[cfg(target_os = "macos")]
+mod appearance;
+#[cfg(target_os = "macos")]
+mod line_input;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(all(target_os = "macos", feature = "qa"))]
+mod qa;
+#[cfg(target_os = "macos")]
+mod session_view;
+#[cfg(target_os = "macos")]
+fn main() {
+    let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(feature = "qa")]
+    if args.peek().and_then(|value| value.to_str()) == Some("--verify-image") {
+        args.next();
+        let path = args.next();
+        if path.is_none() || args.next().is_some() {
+            std::process::exit(2);
+        }
+        match qa::verify_image(std::path::Path::new(&path.unwrap())) {
+            Ok((width, height)) => {
+                println!("{}", serde_json::json!({"width":width,"height":height}))
+            }
+            Err(_) => {
+                eprintln!("QA PNG did not decode completely");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    let mut root = None;
+    let mut open_text = Vec::new();
+    let (mut session, mut session_generation) = (None, None);
+    #[cfg(feature = "qa")]
+    let mut commands = None;
+    #[cfg(feature = "qa")]
+    let (mut report_path, mut image_path, mut appearance, mut window_size) =
+        (None, None, None, None);
+    while let Some(flag) = args.next() {
+        let Some(value) = args.next() else {
+            eprintln!("option requires a value");
+            std::process::exit(2);
+        };
+        match flag.to_str() {
+            Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
+            Some("--session") => session = value.to_str().map(str::to_owned),
+            Some("--session-generation") => session_generation = value.to_str().map(str::to_owned),
+            Some("--open-text") => open_text.push(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-commands") => commands = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-report") => report_path = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-image") => image_path = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--appearance") => {
+                appearance = match value.to_str() {
+                    Some("light") => Some(gpui::WindowAppearance::Light),
+                    Some("dark") => Some(gpui::WindowAppearance::Dark),
+                    _ => {
+                        eprintln!("appearance must be light or dark");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            #[cfg(feature = "qa")]
+            Some("--window-size") => {
+                window_size = value
+                    .to_str()
+                    .and_then(|value| value.split_once('x'))
+                    .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)));
+                if !window_size.is_some_and(|(w, h)| {
+                    w.is_finite()
+                        && h.is_finite()
+                        && w >= appearance::LIST_MIN * 2.
+                        && h >= appearance::PANE_HEAD * 6.
+                }) {
+                    eprintln!("invalid QA window size");
+                    std::process::exit(2);
+                }
+            }
+            _ => {
+                eprintln!("unknown option");
+                std::process::exit(2);
+            }
+        }
+    }
+    let Some(node_root) = root else {
+        eprintln!("usage: khor-desktop --node-data PRIVATE_NODE_DIRECTORY [--open-text FILE]");
+        std::process::exit(2);
+    };
+    if session.is_some() != session_generation.is_some()
+        || session
+            .iter()
+            .chain(session_generation.iter())
+            .any(|value| !khor_protocol::valid_id(value))
+    {
+        eprintln!("session requires a valid id and generation");
+        std::process::exit(2);
+    }
+    let session = session.zip(session_generation);
+    #[cfg(feature = "qa")]
+    let report = report_path
+        .map(|path| {
+            let mut report = qa::Report::create(&path)?;
+            report.publish(serde_json::json!({"pid":std::process::id(),"phase":"starting"}));
+            Ok::<_, std::io::Error>(report)
+        })
+        .transpose()
+        .unwrap_or_else(|_| {
+            eprintln!("QA report must be a new writable file");
+            std::process::exit(2);
+        });
+    #[cfg(feature = "qa")]
+    let image = image_path
+        .map(|path| qa::Image::create(&path))
+        .transpose()
+        .unwrap_or_else(|_| {
+            eprintln!("QA image must be a new writable file");
+            std::process::exit(2);
+        });
+    macos::run(macos::Options {
+        node_root,
+        open_text,
+        session,
+        #[cfg(feature = "qa")]
+        report,
+        #[cfg(feature = "qa")]
+        commands,
+        #[cfg(feature = "qa")]
+        image,
+        #[cfg(feature = "qa")]
+        appearance,
+        #[cfg(feature = "qa")]
+        window_size,
+    });
+}
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("The native desktop entry currently requires macOS.");
+    std::process::exit(1);
+}

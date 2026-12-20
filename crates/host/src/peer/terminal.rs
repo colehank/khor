@@ -1,5 +1,6 @@
 //! Narrow authenticated gateway to an existing P1 PTY. No remote control-plane forwarding.
 use super::*;
+mod lease;
 use khor_protocol as local;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs::File, path::PathBuf, sync::Mutex, time::Instant};
@@ -117,13 +118,14 @@ struct Writer {
 }
 struct TrackedConnection {
     connection: khor_network::p2p::Connection,
-    views: BTreeSet<View>,
+    views: BTreeMap<View, Instant>,
     pending: bool,
     retiring: bool,
 }
 struct WriteEpoch {
     value: String,
     at: Instant,
+    until: Instant,
 }
 #[derive(Default)]
 struct Registry {
@@ -138,14 +140,67 @@ impl Registry {
             .connections
             .get_mut(&connection)
             .ok_or("terminal connection closed")?;
-        if implicit_read && tracked.views.iter().any(|v| v.same_scope(&view)) {
+        if implicit_read && tracked.views.keys().any(|v| v.same_scope(&view)) {
             return Ok(());
         }
-        if tracked.views.len() == 256 && !tracked.views.contains(&view) {
+        if tracked.views.len() == 256 && !tracked.views.contains_key(&view) {
             return error("terminal view capacity reached");
         }
-        tracked.views.insert(view);
+        tracked.views.insert(view, Instant::now() + lease::LIFETIME);
         Ok(())
+    }
+    fn prune_expired(&mut self, now: Instant) {
+        let mut expired = Vec::new();
+        for (id, connection) in &mut self.connections {
+            connection.views.retain(|view, until| {
+                if *until > now {
+                    true
+                } else {
+                    expired.push((*id, view.clone()));
+                    false
+                }
+            });
+        }
+        for (id, view) in expired {
+            if self
+                .writers
+                .get(&view.session)
+                .is_some_and(|w| w.connection == id && w.view == view)
+            {
+                self.writers.remove(&view.session);
+                self.write_epochs.remove(&view.grant);
+            }
+        }
+    }
+    fn scope_due(&self, connection: usize, scope: &Scope, grant: Option<&str>) -> bool {
+        self.connections.get(&connection).is_some_and(|c| {
+            c.views.iter().any(|(view, until)| {
+                view.session == scope.session
+                    && view.generation == scope.generation
+                    && view.attachment == scope.attachment
+                    && Some(view.grant.as_str()) == grant
+                    && until.saturating_duration_since(Instant::now()) <= Duration::from_secs(60)
+            })
+        })
+    }
+    fn write_deadline(
+        &self,
+        connection: usize,
+        scope: &Scope,
+        grant: Option<&str>,
+    ) -> Option<Instant> {
+        self.connections.get(&connection).and_then(|c| {
+            c.views
+                .iter()
+                .find(|(view, _)| {
+                    view.write
+                        && view.session == scope.session
+                        && view.generation == scope.generation
+                        && view.attachment == scope.attachment
+                        && Some(view.grant.as_str()) == grant
+                })
+                .map(|(_, until)| *until)
+        })
     }
     fn retire(&mut self, previous: Writer) -> Option<khor_network::p2p::Connection> {
         let tracked = self.connections.get_mut(&previous.connection)?;
@@ -253,6 +308,7 @@ pub enum Action {
     },
     Detach,
     WriteReady,
+    KeepAlive,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -266,6 +322,8 @@ struct Request {
     resume_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     progress: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renew: Option<bool>,
 }
 struct ResponseCheck {
     scope: Scope,
@@ -283,6 +341,12 @@ impl ResponseCheck {
             ),
         }
     }
+}
+struct RenewalProof {
+    scope: Scope,
+    grant: Option<String>,
+    write: bool,
+    extend: bool,
 }
 struct Cancellation(Arc<std::sync::atomic::AtomicBool>);
 impl Drop for Cancellation {
@@ -410,6 +474,7 @@ impl PeerHost {
                 recovery_version: false,
                 write_epoch: None,
                 phase: "connected",
+                lease: Mutex::new(None),
             })
         })
         .await
@@ -421,13 +486,14 @@ impl PeerHost {
         peer: DeviceId,
     ) -> Result<()> {
         let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
+        let mut budget = lease::Budget::new(Instant::now());
         let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let _cleanup = Cleanup {
             gateway: gateway.clone(),
             connection: connection.stable_id(),
             live: live.clone(),
         };
-        self.authorize(peer).await?;
+        tokio::time::timeout(REQUEST, self.authorize(peer)).await??;
         gateway
             .active
             .lock()
@@ -437,19 +503,25 @@ impl PeerHost {
                 connection.stable_id(),
                 TrackedConnection {
                     connection: connection.clone(),
-                    views: BTreeSet::new(),
+                    views: BTreeMap::new(),
                     pending: false,
                     retiring: false,
                 },
             );
-        for sequence in 0..256 {
+        loop {
             self.network.check_connection(connection)?;
-            let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
+            let (mut send, mut recv) = tokio::time::timeout_at(
+                budget.deadline.into(),
+                tokio::time::timeout(IDLE, connection.accept_bi()),
+            )
+            .await???;
+            let inactive = budget.accept(Instant::now())?;
             let _pending = Pending::start(gateway.clone(), connection.stable_id())?;
             let started = Instant::now();
             let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let _cancel = Cancellation(live.clone());
-            tokio::time::timeout(REQUEST, async {
+            let operation_deadline = budget.deadline.min(started + REQUEST);
+            tokio::time::timeout_at(operation_deadline.into(), async {
                 let bytes = recv.read_to_end(FRAME).await?;
                 let request: Request = serde_json::from_slice(&bytes)?;
                 if request.version != VERSION {
@@ -457,13 +529,59 @@ impl PeerHost {
                 }
                 request.scope.validate()?;
                 let detach = matches!(request.action, Action::Detach);
-                let deadline = started + Duration::from_millis(request.within_ms.min(5000));
+                let attach = matches!(request.action, Action::Attach { .. });
+                let renewing = request.renew;
+                if renewing.is_some()
+                    && matches!(
+                        request.action,
+                        Action::Attach { .. } | Action::Detach | Action::Input { .. }
+                    )
+                {
+                    return error("renewal must use a safe operation");
+                }
+                let scope_due = gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?
+                    .scope_due(
+                        connection.stable_id(),
+                        &request.scope,
+                        request.grant.as_deref(),
+                    );
+                let renewal =
+                    renewing.is_some() && (budget.eligible(Instant::now(), inactive) || scope_due);
+                let proof = renewing.map(|write| RenewalProof {
+                    scope: request.scope.clone(),
+                    grant: request.grant.clone(),
+                    write,
+                    extend: renewal,
+                });
+                let mut deadline = (started + Duration::from_millis(request.within_ms.min(5000)))
+                    .min(operation_deadline);
+                if matches!(
+                    request.action,
+                    Action::Input { .. } | Action::WriteReady | Action::Receipt { .. }
+                ) && let Some(view_deadline) = gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?
+                    .write_deadline(
+                        connection.stable_id(),
+                        &request.scope,
+                        request.grant.as_deref(),
+                    )
+                {
+                    deadline = deadline.min(view_deadline);
+                }
+                if renewal {
+                    tokio::time::sleep_until(budget.not_before().into()).await;
+                }
                 let framed = request.progress;
                 if framed && matches!(request.action, Action::Attach { .. } | Action::Detach) {
                     return error("progress requires an established view");
                 }
                 let check = framed.then(|| ResponseCheck::of(&request));
-                let value = tokio::time::timeout_at(
+                let value = match tokio::time::timeout_at(
                     deadline.into(),
                     progress_while(&mut send, framed, async {
                         if let Some(check) = &check {
@@ -499,15 +617,53 @@ impl PeerHost {
                         value
                     }),
                 )
-                .await??;
+                .await
+                {
+                    Ok(value) => value?,
+                    Err(_) => error("terminal operation expired; input outcome may be unknown"),
+                };
+                let value = match value {
+                    Ok(value) if renewing.is_some() => {
+                        match self
+                            .renewal_allowed(
+                                peer,
+                                connection.stable_id(),
+                                proof.ok_or("renewal proof missing")?,
+                                deadline,
+                                live.clone(),
+                            )
+                            .await
+                        {
+                            Ok(()) => {
+                                if renewal {
+                                    budget.renew(Instant::now())?;
+                                }
+                                Ok(value)
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                    other => other,
+                };
                 let reply = match value {
-                    Ok(value) => Reply {
-                        version: VERSION,
-                        node: self.id.to_string(),
-                        subject: peer.to_string(),
-                        ok: true,
-                        value,
-                    },
+                    Ok(mut value) => {
+                        if attach || renewing.is_some() {
+                            value
+                                .as_object_mut()
+                                .ok_or("invalid lease response")?
+                                .insert(
+                                    "_lease".into(),
+                                    serde_json::to_value(budget.info(Instant::now()))?,
+                                );
+                        }
+                        Reply {
+                            version: VERSION,
+                            node: self.id.to_string(),
+                            subject: peer.to_string(),
+                            ok: true,
+                            value,
+                        }
+                    }
                     Err(_) => Reply {
                         version: VERSION,
                         node: self.id.to_string(),
@@ -530,12 +686,15 @@ impl PeerHost {
                 // Detach can remove the final surviving view of a multiplexed
                 // connection. Keep Pending until that reply is acknowledged,
                 // before it can close the otherwise superseded connection.
-                if (sequence == 255 || detach) && send.stopped().await?.is_some() {
+                if (budget.exhausted() || detach) && send.stopped().await?.is_some() {
                     return error("reply stopped");
                 }
                 Result::Ok(())
             })
             .await??;
+            if budget.exhausted() {
+                break;
+            }
         }
         Ok(())
     }
@@ -613,6 +772,82 @@ impl PeerHost {
         })
         .await?
     }
+
+    async fn renewal_allowed(
+        &self,
+        peer: DeviceId,
+        connection: usize,
+        proof: RenewalProof,
+        deadline: Instant,
+        live: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let RenewalProof {
+            scope,
+            grant,
+            write,
+            extend,
+        } = proof;
+        let permit = self.io.clone().acquire_owned().await?;
+        let store = self.store.clone();
+        let node = self.id;
+        let gateway = self.terminal.clone().ok_or("terminal disabled")?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let record: PairRecord = store.read_record()?.ok_or("not paired")?;
+            record.validate(node)?;
+            if Instant::now() >= deadline
+                || !live.load(std::sync::atomic::Ordering::Acquire)
+                || store.identity()?.id() != node
+                || !record.peers.contains(&peer.to_string())
+                || session(&gateway.runtime, &scope.session)?.generation != scope.generation
+            {
+                return error("lease authority changed");
+            }
+            let current = record
+                .terminals
+                .iter()
+                .find(|g| Some(&g.id) == grant.as_ref() && g.allows(peer, &scope, false))
+                .ok_or("lease grant ended")?;
+            let mut registry = gateway
+                .active
+                .lock()
+                .map_err(|_| "writer registry poisoned")?;
+            registry.prune_expired(Instant::now());
+            let wanted = View::new(
+                &scope,
+                grant.as_deref().ok_or("lease grant missing")?,
+                peer,
+                true,
+            );
+            let owned = write
+                && current.allows(peer, &scope, true)
+                && current.attachment.as_deref() == Some(&scope.attachment)
+                && registry
+                    .writers
+                    .get(&scope.session)
+                    .is_some_and(|w| w.connection == connection && w.view == wanted);
+            // A valid existing read view may keep reading after writer fencing.
+            // It cannot renew the expired or replaced write view.
+            let view = View::new(&scope, &current.id, peer, owned);
+            let until = registry
+                .connections
+                .get_mut(&connection)
+                .and_then(|c| c.views.get_mut(&view))
+                .ok_or("lease view ended or writer replaced")?;
+            if extend {
+                *until = Instant::now() + lease::LIFETIME;
+            }
+            let renewed_until = *until;
+            if extend && owned {
+                if let Some(epoch) = registry.write_epochs.get_mut(&current.id) {
+                    epoch.until = renewed_until;
+                }
+            }
+            Ok(())
+        })
+        .await?
+    }
+
     async fn terminal_lock(
         &self,
         peer: DeviceId,
@@ -743,6 +978,11 @@ impl PeerHost {
             if current.generation != request.scope.generation {
                 return error("stale generation");
             }
+            gateway
+                .active
+                .lock()
+                .map_err(|_| "writer registry poisoned")?
+                .prune_expired(Instant::now());
             if let Action::Attach { write, resume } = request.action {
                 if request.grant.as_deref().is_some_and(|id| id != grant.id) {
                     return error("stale recovery grant");
@@ -751,6 +991,7 @@ impl PeerHost {
                     return error("recovery epoch requires the original writer");
                 }
                 let mut write_epoch = None;
+                let mut inherited_until=None;
                 if write && !grant.writable {
                     return error("read-only grant");
                 }
@@ -767,8 +1008,9 @@ impl PeerHost {
                             .active
                             .lock()
                             .map_err(|_| "writer registry poisoned")?;
-                        if request.resume_epoch.as_ref().is_some_and(|epoch| active.write_epochs.get(&grant.id).map(|f|&f.value) != Some(epoch)) {
-                            return error("writer recovery epoch changed");
+                        if let Some(value)=request.resume_epoch.as_ref() {
+                            let epoch=active.write_epochs.get(&grant.id).filter(|e|&e.value==value&&e.until>Instant::now()).ok_or("writer recovery epoch changed or expired")?;
+                            inherited_until=Some(epoch.until);
                         }
                         if active
                             .writers
@@ -804,7 +1046,12 @@ impl PeerHost {
                         return error("attachment cancelled");
                     }
                     let view = View::new(&request.scope, &grant.id, peer, true);
+                    if inherited_until.is_some_and(|until|Instant::now()>=until) {return error("writer recovery lease expired");}
                     active.add_view(connection, view.clone(), false)?;
+                    if let Some(until)=inherited_until {
+                        *active.connections.get_mut(&connection).and_then(|c|c.views.get_mut(&view)).ok_or("recovery view missing")?=until;
+                    }
+                    let epoch_until=active.write_deadline(connection,&request.scope,Some(&grant.id)).ok_or("writer recovery lease missing")?;
                     // The per-session lock protects the check and commit. No
                     // authorization filesystem IO runs under this memory lock.
                     let valid: BTreeSet<_> = record.terminals.iter().map(|g|g.id.clone()).collect();
@@ -812,7 +1059,7 @@ impl PeerHost {
                     if active.write_epochs.len() == 128 && !active.write_epochs.contains_key(&grant.id) {
                         return error("writer recovery epoch capacity reached");
                     }
-                    active.write_epochs.insert(grant.id.clone(),WriteEpoch { value: next_epoch.clone(), at: Instant::now() });
+                    active.write_epochs.insert(grant.id.clone(),WriteEpoch { value: next_epoch.clone(), at: Instant::now(), until:epoch_until });
                     write_epoch = Some(next_epoch);
                     let previous = active.writers.insert(
                         request.scope.session.clone(),
@@ -841,6 +1088,20 @@ impl PeerHost {
             }
             if request.grant.as_deref() != Some(&grant.id) {
                 return error("stale grant");
+            }
+            if matches!(request.action, Action::KeepAlive) {
+                let active = gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?;
+                if !active.connections.get(&connection).is_some_and(|c| {
+                    c.views
+                        .keys()
+                        .any(|v| v.same_scope(&View::new(&request.scope, &grant.id, peer, false)))
+                }) {
+                    return error("no active terminal view");
+                }
+                return Ok(json!({"alive":true}));
             }
             let write = matches!(
                 request.action,
@@ -991,10 +1252,59 @@ pub struct TerminalClient {
     recovery_version: bool,
     write_epoch: Option<String>,
     phase: &'static str,
+    lease: Mutex<Option<lease::Client>>,
 }
 impl TerminalClient {
-    pub fn failure_context(&self)->Option<Value> {
-        self.connection.recovery_snapshot().map(|snapshot|json!({"operation_stage":self.phase,"transport":snapshot}))
+    pub fn failure_context(&self) -> Option<Value> {
+        self.connection
+            .recovery_snapshot()
+            .map(|snapshot| json!({"operation_stage":self.phase,"transport":snapshot}))
+    }
+
+    pub fn supports_renewal(&self) -> bool {
+        self.lease.lock().is_ok_and(|lease| lease.is_some())
+    }
+    pub fn keep_alive_at(&self) -> Option<tokio::time::Instant> {
+        self.lease.lock().ok().and_then(|lease| {
+            lease
+                .as_ref()
+                .filter(|l| l.heartbeat && self.scope.is_some())
+                .map(|l| (l.last_activity + lease::HEARTBEAT).into())
+        })
+    }
+    fn renewal_request(&self, cost: usize) -> Option<bool> {
+        self.lease.lock().ok().and_then(|lease| {
+            lease
+                .as_ref()
+                .filter(|l| l.needs_renewal(cost))
+                .map(|_| self.write_view)
+        })
+    }
+    pub async fn keep_alive(&mut self) -> Result<bool> {
+        let scope = self.scope.clone().ok_or("not attached")?;
+        let reply = self
+            .exchange(
+                Request {
+                    resume_epoch: None,
+                    progress: false,
+
+                    version: VERSION,
+                    scope,
+                    grant: self.grant.clone(),
+                    action: Action::KeepAlive,
+                    within_ms: 5000,
+                    renew: Some(self.write_view),
+                },
+                Instant::now() + REQUEST,
+            )
+            .await?;
+        if !reply.ok
+            && let Ok(mut lease) = self.lease.lock()
+            && let Some(lease) = lease.as_mut()
+        {
+            lease.heartbeat = false;
+        }
+        Ok(reply.ok)
     }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.connection.diagnostics()
@@ -1008,6 +1318,7 @@ impl TerminalClient {
         self.grant = None;
         self.writable = false;
         self.write_view = false;
+        *self.lease.lock().map_err(|_| "lease state poisoned")? = None;
         let reply = self
             .exchange(
                 Request {
@@ -1018,6 +1329,7 @@ impl TerminalClient {
                     within_ms: 5000,
                     resume_epoch: None,
                     progress: false,
+                    renew: None,
                 },
                 Instant::now() + REQUEST,
             )
@@ -1054,7 +1366,7 @@ impl TerminalClient {
         }
         let scope = self.scope.clone().ok_or("not attached")?;
         if matches!(action, Action::Input { .. }) {
-            self.phase="preflight";
+            self.phase = "preflight";
             let ready = self
                 .exchange_recovering(
                     Request {
@@ -1065,6 +1377,7 @@ impl TerminalClient {
                         within_ms: 5000,
                         resume_epoch: None,
                         progress: false,
+                        renew: self.renewal_request(2),
                     },
                     deadline,
                 )
@@ -1077,9 +1390,14 @@ impl TerminalClient {
                 return error("write readiness did not confirm ownership");
             }
         }
+        let renewal = if matches!(action, Action::Input { .. } | Action::Detach) {
+            None
+        } else {
+            self.renewal_request(1)
+        };
         let readiness = matches!(action, Action::WriteReady);
         let detach = matches!(action, Action::Detach);
-        self.phase="request";
+        self.phase = "request";
         let reply = self
             .exchange_recovering(
                 Request {
@@ -1090,6 +1408,7 @@ impl TerminalClient {
                     within_ms: 5000,
                     resume_epoch: None,
                     progress: false,
+                    renew: renewal,
                 },
                 deadline,
             )
@@ -1105,6 +1424,7 @@ impl TerminalClient {
             self.write_view = false;
             self.grant = None;
             self.write_epoch = None;
+            *self.lease.lock().map_err(|_| "lease state poisoned")? = None;
         }
         Ok(reply)
     }
@@ -1131,15 +1451,17 @@ impl TerminalClient {
         }
         self.host.authorize(self.connection.remote_id()).await?;
         let was_writable = self.writable;
-        self.phase="redial";
+        self.phase = "redial";
         let next = self.connection.redial_until(deadline.into()).await?;
         self.host.authorize(next.remote_id()).await?;
         self.connection = next;
         self.writable = false;
-        self.phase="restore";
+        self.phase = "restore";
         let restored = self
             .exchange(
                 Request {
+                    renew: None,
+
                     version: VERSION,
                     scope: scope.clone(),
                     grant: Some(grant.clone()),
@@ -1165,9 +1487,11 @@ impl TerminalClient {
         }
         self.write_epoch = restored.value["write_epoch"].as_str().map(str::to_owned);
         self.writable = was_writable && restored.value["writable"] == true;
-        self.phase="safe_reconciliation";
+        self.phase = "safe_reconciliation";
         self.exchange(
             Request {
+                renew: None,
+
                 version: VERSION,
                 scope,
                 grant: Some(grant),
@@ -1181,9 +1505,16 @@ impl TerminalClient {
         .await
     }
     async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
+        let started = Instant::now();
         tokio::time::timeout_at(deadline.into(), async {
+            self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             self.host.authorize(peer).await?;
+            if let Ok(mut lease) = self.lease.lock()
+                && let Some(lease) = lease.as_mut()
+            {
+                lease.remaining = lease.remaining.saturating_sub(1);
+            }
             request.within_ms = deadline
                 .saturating_duration_since(Instant::now())
                 .as_millis()
@@ -1217,12 +1548,24 @@ impl TerminalClient {
                     return Err(Box::new(Unresponsive) as _);
                 }
             };
-            let reply: Reply = serde_json::from_slice(&bytes)?;
+            let mut reply: Reply = serde_json::from_slice(&bytes)?;
             if reply.version != VERSION
                 || reply.node != peer.to_string()
                 || reply.subject != self.host.id.to_string()
             {
                 return error("terminal response identity mismatch");
+            }
+            let mut lease = self.lease.lock().map_err(|_| "lease state poisoned")?;
+            if let Some(info) = reply.value.as_object_mut().and_then(|v| v.remove("_lease")) {
+                *lease = Some(lease::Client::from_info(
+                    serde_json::from_value(info)?,
+                    started.elapsed(),
+                )?);
+            } else if let Some(lease) = lease.as_mut() {
+                lease.last_activity = Instant::now();
+                if reply.ok {
+                    lease.heartbeat = true;
+                }
             }
             Ok(reply)
         })
@@ -1362,33 +1705,34 @@ mod tests {
         client
             .exchange(
                 Request {
+                    resume_epoch: None,
+                    progress: false,
+
                     version: VERSION,
                     scope,
                     grant: Some(grant),
                     action,
                     within_ms: 5000,
-                    resume_epoch: None,
-                    progress: false,
+                    renew: None,
                 },
                 Instant::now() + REQUEST,
             )
             .await
             .unwrap()
     }
-    async fn restore(client: &TerminalClient, grant: &str, epoch: &str) -> Reply {
+    async fn renew_as(client: &TerminalClient, target: Scope, grant: String, write: bool) -> Reply {
         client
             .exchange(
                 Request {
-                    version: VERSION,
-                    scope: scope("alpha"),
-                    grant: Some(grant.into()),
-                    action: Action::Attach {
-                        write: true,
-                        resume: true,
-                    },
-                    within_ms: 5000,
-                    resume_epoch: Some(epoch.into()),
+                    resume_epoch: None,
                     progress: false,
+
+                    version: VERSION,
+                    scope: target,
+                    grant: Some(grant),
+                    action: Action::KeepAlive,
+                    within_ms: 5000,
+                    renew: Some(write),
                 },
                 Instant::now() + REQUEST,
             )
@@ -1396,60 +1740,169 @@ mod tests {
             .unwrap()
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn automatic_resume_requires_current_grant_epoch_and_cannot_take_a_new_writer() {
+    async fn renewal_is_bound_to_an_existing_current_view_and_never_steals_a_writer() {
         let lab = Lab::new().await;
-        let mut other = lab.client().await;
-        assert!(other.attach(scope("beta"), true, false).await.unwrap().ok);
-        let independent = lab.writer("beta");
-        let mut first = lab.client().await;
-        let reply = first.attach(scope("alpha"), true, false).await.unwrap();
-        assert!(reply.ok);
-        let grant = reply.value["grant"].as_str().unwrap();
-        let epoch = reply.value["write_epoch"].as_str().unwrap();
-        first.close();
-        lab.connections(1).await;
-        let recovered = lab.client().await;
-        let reply = restore(&recovered, grant, epoch).await;
-        assert!(reply.ok);
-        let rotated = reply.value["write_epoch"].as_str().unwrap();
-        assert_ne!(epoch, rotated);
-        let mut explicit = lab.client().await;
+        let mut writer = lab.client().await;
+        let attached = writer.attach(scope("alpha"), true, false).await.unwrap();
+        assert!(attached.ok);
+        let grant = attached.value["grant"].as_str().unwrap().to_string();
+        let owner = lab.writer("alpha");
+        let unopened = lab.client().await;
         assert!(
-            explicit
-                .attach(scope("alpha"), true, true)
+            !renew_as(&unopened, scope("alpha"), grant.clone(), true)
+                .await
+                .ok
+        );
+        let mut reader = lab.client().await;
+        assert!(
+            reader
+                .attach(scope("alpha"), false, false)
                 .await
                 .unwrap()
                 .ok
         );
-        let winner = lab.writer("alpha");
-        let late = lab.client().await;
+        {
+            let mut registry = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
+            let reader_connection = registry
+                .connections
+                .iter()
+                .find(|(_, c)| {
+                    c.views
+                        .contains_key(&View::new(&scope("alpha"), &grant, lab.caller.id, false))
+                })
+                .map(|(id, _)| *id)
+                .unwrap();
+            *registry
+                .connections
+                .get_mut(&reader_connection)
+                .unwrap()
+                .views
+                .get_mut(&View::new(&scope("alpha"), &grant, lab.caller.id, false))
+                .unwrap() = Instant::now() + Duration::from_secs(10);
+        }
+        let before_writer = lab
+            .owner
+            .terminal
+            .as_ref()
+            .unwrap()
+            .active
+            .lock()
+            .unwrap()
+            .connections[&owner]
+            .views[&View::new(&scope("alpha"), &grant, lab.caller.id, true)];
         assert!(
-            !restore(&late, grant, rotated).await.ok,
-            "late recovery replaced the explicit writer"
+            renew_as(&reader, scope("alpha"), grant.clone(), true)
+                .await
+                .ok
         );
-        assert_eq!(lab.writer("alpha"), winner);
         assert_eq!(
-            lab.writer("beta"),
-            independent,
-            "another session was disturbed"
+            lab.owner
+                .terminal
+                .as_ref()
+                .unwrap()
+                .active
+                .lock()
+                .unwrap()
+                .connections[&owner]
+                .views[&View::new(&scope("alpha"), &grant, lab.caller.id, true)],
+            before_writer,
+            "read renewal extended another connection's writer"
         );
-        assert!(explicit.act(Action::Detach).await.unwrap().ok);
         assert!(
-            !restore(&late, grant, rotated).await.ok,
-            "detach resurrected an old writer"
+            reader
+                .act(Action::Input {
+                    request: "1".into(),
+                    bytes: vec![65]
+                })
+                .await
+                .is_err(),
+            "readonly ceiling was raised by renewal"
         );
+        assert!(reader.keep_alive().await.unwrap());
+        assert_eq!(lab.writer("alpha"), owner);
+        let before = writer.lease.lock().unwrap().as_ref().unwrap().deadline;
         lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        assert!(!writer.keep_alive().await.unwrap());
+        assert_eq!(
+            writer.lease.lock().unwrap().as_ref().unwrap().deadline,
+            before
+        );
+        assert!(
+            writer.keep_alive_at().is_none(),
+            "denied background renewal kept running"
+        );
         lab.owner
             .grant_terminal(&lab.runtime, lab.caller.id, "alpha", true)
             .unwrap();
         assert!(
-            !restore(&late, grant, rotated).await.ok,
-            "new grant inherited the old epoch"
+            !writer.keep_alive().await.unwrap(),
+            "old grant followed a new grant implicitly"
         );
-        other.close();
-        late.close();
-        explicit.close();
-        recovered.close();
+        writer.close();
+        reader.close();
+        unopened.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_view_renewal_does_not_keep_another_expired_writer_or_erase_its_replacement() {
+        let lab = Lab::new().await;
+        let mut connection = lab.client().await;
+        let attached = connection
+            .attach(scope("alpha"), true, false)
+            .await
+            .unwrap();
+        assert!(attached.ok);
+        let grant = attached.value["grant"].as_str().unwrap().to_string();
+        let server_connection = lab.writer("alpha");
+        assert!(
+            connection
+                .attach(scope("beta"), false, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        {
+            let mut registry = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
+            let old = View::new(&scope("alpha"), &grant, lab.caller.id, true);
+            *registry
+                .connections
+                .get_mut(&server_connection)
+                .unwrap()
+                .views
+                .get_mut(&old)
+                .unwrap() = Instant::now() - Duration::from_secs(1);
+        }
+        assert!(connection.keep_alive().await.unwrap());
+        assert!(
+            !lab.owner
+                .terminal
+                .as_ref()
+                .unwrap()
+                .active
+                .lock()
+                .unwrap()
+                .writers
+                .contains_key("alpha")
+        );
+        assert!(
+            !renew_as(&connection, scope("alpha"), grant, true).await.ok,
+            "expired writer was resurrected"
+        );
+        let mut replacement = lab.client().await;
+        assert!(
+            replacement
+                .attach(scope("alpha"), true, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        let current = lab.writer("alpha");
+        assert!(connection.keep_alive().await.unwrap());
+        assert_eq!(lab.writer("alpha"), current);
+        assert!(replacement.keep_alive().await.unwrap());
+        replacement.close();
+        connection.close();
         lab.connections(0).await;
         lab.finish().await;
     }
@@ -1802,6 +2255,142 @@ mod tests {
             "revocation was restored by resume"
         );
         winner.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    async fn restore(client: &TerminalClient, grant: &str, epoch: &str) -> Reply {
+        client
+            .exchange(
+                Request {
+                    renew: None,
+
+                    version: VERSION,
+                    scope: scope("alpha"),
+                    grant: Some(grant.into()),
+                    action: Action::Attach {
+                        write: true,
+                        resume: true,
+                    },
+                    within_ms: 5000,
+                    resume_epoch: Some(epoch.into()),
+                    progress: false,
+                },
+                Instant::now() + REQUEST,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_resume_requires_current_grant_epoch_and_cannot_take_a_new_writer() {
+        let lab = Lab::new().await;
+        let mut other = lab.client().await;
+        assert!(other.attach(scope("beta"), true, false).await.unwrap().ok);
+        let independent = lab.writer("beta");
+        let mut first = lab.client().await;
+        let reply = first.attach(scope("alpha"), true, false).await.unwrap();
+        assert!(reply.ok);
+        let grant = reply.value["grant"].as_str().unwrap();
+        let epoch = reply.value["write_epoch"].as_str().unwrap();
+        first.close();
+        lab.connections(1).await;
+        let recovered = lab.client().await;
+        let reply = restore(&recovered, grant, epoch).await;
+        assert!(reply.ok);
+        let rotated = reply.value["write_epoch"].as_str().unwrap();
+        assert_ne!(epoch, rotated);
+        let mut explicit = lab.client().await;
+        assert!(
+            explicit
+                .attach(scope("alpha"), true, true)
+                .await
+                .unwrap()
+                .ok
+        );
+        let winner = lab.writer("alpha");
+        let late = lab.client().await;
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "late recovery replaced the explicit writer"
+        );
+        assert_eq!(lab.writer("alpha"), winner);
+        assert_eq!(
+            lab.writer("beta"),
+            independent,
+            "another session was disturbed"
+        );
+        assert!(explicit.act(Action::Detach).await.unwrap().ok);
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "detach resurrected an old writer"
+        );
+        lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        lab.owner
+            .grant_terminal(&lab.runtime, lab.caller.id, "alpha", true)
+            .unwrap();
+        assert!(
+            !restore(&late, grant, rotated).await.ok,
+            "new grant inherited the old epoch"
+        );
+        other.close();
+        late.close();
+        explicit.close();
+        recovered.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recovery_keeps_original_lease_deadline_and_rejects_expired_epoch() {
+        let lab = Lab::new().await;
+        let mut first = lab.client().await;
+        let attached = first.attach(scope("alpha"), true, false).await.unwrap();
+        assert!(attached.ok);
+        let grant = attached.value["grant"].as_str().unwrap().to_string();
+        let epoch = attached.value["write_epoch"].as_str().unwrap().to_string();
+        let original_until = Instant::now() + Duration::from_secs(30);
+        {
+            let mut registry = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
+            registry.write_epochs.get_mut(&grant).unwrap().until = original_until;
+        }
+        first.close();
+        lab.connections(0).await;
+        let recovered = lab.client().await;
+        let reply = restore(&recovered, &grant, &epoch).await;
+        assert!(reply.ok);
+        let rotated = reply.value["write_epoch"].as_str().unwrap().to_string();
+        {
+            let mut registry = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
+            assert_eq!(
+                registry.write_epochs[&grant].until, original_until,
+                "automatic recovery extended the view lifetime"
+            );
+            let owner = registry.writers["alpha"].connection;
+            let wanted = View::new(&scope("alpha"), &grant, lab.caller.id, true);
+            assert_eq!(registry.connections[&owner].views[&wanted], original_until);
+            registry.write_epochs.get_mut(&grant).unwrap().until =
+                Instant::now() - Duration::from_secs(1);
+            *registry
+                .connections
+                .get_mut(&owner)
+                .unwrap()
+                .views
+                .get_mut(&wanted)
+                .unwrap() = Instant::now() - Duration::from_secs(1);
+        }
+        let late = lab.client().await;
+        assert!(
+            !restore(&late, &grant, &rotated).await.ok,
+            "expired writer view was resurrected"
+        );
+        let record: PairRecord = lab.owner.store.read_record().unwrap().unwrap();
+        assert!(
+            record.terminals.iter().any(|g| g.id == grant),
+            "test accidentally revoked the underlying grant"
+        );
+        recovered.close();
+        late.close();
         lab.connections(0).await;
         lab.finish().await;
     }

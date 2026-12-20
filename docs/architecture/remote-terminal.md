@@ -11,7 +11,7 @@ khor-peer serve-terminal PEER_DATA BIND_IP:PORT RUNTIME_DATA
 khor-peer terminal CLIENT_DATA LOCAL_IP:0 SERVER_ID SERVER_IP:PORT SESSION GENERATION ATTACHMENT write
 ```
 
-首次stdout是attach结果，value.session包含同一Session／宿主代次及PID，value.grant仅为授权代号，不是本机IPC凭据。后续stdin每行一条JSON，stdout每行一个结果。每次input前有一次只读预检，两步共享五秒期限。每连接最多256笔wire请求，CLI最多127条用户命令，达到上限后正常退出。attach拒绝、格式错误或传输失败退出非零。已收到的业务拒绝以ok=false返回，仍可继续读或查询回执。
+首次stdout是attach结果，value.session包含同一Session／宿主代次及PID，value.grant仅为授权代号，不是本机IPC凭据。后续stdin每行一条JSON，stdout每行一个结果。每次input前有一次只读预检，两步共享五秒期限。未协商续期的连接最多256笔wire请求，旧CLI最多127条用户命令，达到上限后正常退出。新版双方按当前视图授权显式续期，见[控制视图续期](../decisions/0012-controller-lease.md)。attach拒绝、格式错误或传输失败退出非零。已收到的业务拒绝以ok=false返回，仍可继续读或查询回执。
 
 ```json
 {"op":"read","cursor":0}
@@ -85,3 +85,17 @@ Linux候选源码为 `6eb199417340168f81bf196887b6c920468f765b`，冻结khor-pee
 附加真实QUIC测试 `multiplexed_writer_detach_reply_arrives_before_reclamation_and_other_readers_survive` 验A/B同连接写、独立读者和别的会话继续、B detach回执与实际关闭。`an_in_flight_other_session_read_survives_writer_resume_on_the_same_connection` 用有界本机协议夹具固定B在途读取的竞态。`concurrent_resume_and_failed_authorization_only_retire_exact_committed_writers` 多轮并发后核对唯一写者、旧任务回收以及撤权拒绝。实际PTY和输入回执由进程回归单独保护。连接总额16、访客上限、5秒请求/30秒闲置等预算均未增加或缩短。
 
 本次候选的强退、并存两个读者强退、正常EOF三种模式均32/32通过。并存读者的修复前对照完成14轮后第15次失败。三个QUIC竞态测试连续三轮通过，每轮内部重复8次多写会话detach及8次并发接管，核对真实任务退出与唯一写者，不按短暂的客户端close_reason推测获胜连接。
+
+## 控制视图续期
+
+新版 `khor-peer terminal` 在空闲15秒后发送一次无副作用KeepAlive，正常业务会推迟它。接近段额度时由Read、Receipt或WriteReady捎带续期。stdout仍是首次Attach和每行命令的一行业务答复，心跳没有stdout事件。部分JSON输入跨心跳保留，EOF停止续期并关闭连接。真实撤权不自动恢复，仍须显式取得当前授权。授权被拒时停止后台心跳，已知输入回执继续按原请求处理。
+
+`--observe-network` 可单独用于本机诊断，不改变默认私有策略。直连与严格中继的长测命令相同，仅替换最后一个传输参数。`RELAY_BINARY` 指向现有 `private-relay` 夹具，目录必须新建且私有。
+
+```sh
+python3 tests/terminal/lifetime.py PEER NODE HOST RELAY_BINARY LOG_DIR RUNTIME_DIR quota direct observe
+python3 tests/terminal/lifetime.py PEER NODE HOST RELAY_BINARY LOG_DIR RUNTIME_DIR idle relay observe
+python3 tests/terminal/lifetime.py PEER NODE HOST RELAY_BINARY LOG_DIR RUNTIME_DIR lifetime relay observe
+```
+
+开发夹具初测直连和严格中继各完成310秒、78次Read，以及500批真实Shell输入。旧基线在35秒闲置和第127条命令边界退出，红测保留。最终候选、跨机器记录和按相同口径测得的空闲流量在验收完成后追加。

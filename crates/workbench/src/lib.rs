@@ -1,5 +1,8 @@
 //! Headless task execution. A UI, session and network stack are all optional.
 use khor_resource_graph::{ResourceGraph, Scope};
+#[cfg(feature = "durable")]
+pub mod durable;
+pub mod routing;
 
 pub struct Task {
     pub goal: String,

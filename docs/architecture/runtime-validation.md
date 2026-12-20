@@ -83,3 +83,29 @@ python3 tests/runtime/outcome.py target/debug/khor-node target/debug/khor-sessio
 ```
 
 协议库的 `call` 继续通过 Result/Err 返回传输故障，不把故障伪装成成功回执；Runtime CLI／Node 边界才生成上述 JSON。远端终端、分享、接管与撤权继续使用既有授权和回执路径。
+
+## 并发接纳隔离
+
+[决策 0007](../decisions/0007-runtime-admission.md) 将有界等待与执行分开。Node 的同步执行总量从16降为8，按前台3、回执／容量探测1、读取4保留执行位；连接总量32，背景合计24，同会话背景22且最多同时执行3。先取得会话许可再取全局许可，一个会话不会占满所有读取排队／执行位。工作线程按需启动，空闲500ms回收；不会为每条请求创建线程。
+
+`tests/runtime/isolation.py` 在原基线9827b1f25分别复现：16个等候暂停宿主的读、16个真实1MiB PTY历史的刷新，都使另一会话 Input、Ping、History 被 node busy 拒绝。新实现以相同 Linux、Rust 1.95.0、release 及 tmpfs 对照：
+
+| 压力 | 背景读结果 | 前台 Input 最大耗时 | 实际ACK回显读取最大耗时 |
+|---|---:|---:|---:|
+| 暂停会话A，16／20读各3轮 | 108／108成功 | 1.94ms | 1.21ms |
+| 真实约4MiB历史JSON，16／20读各3轮 | 108／108成功 | 1.83ms | 1.03ms |
+| 同一会话短时暂停后恢复，16／20读各3轮 | 108／108成功 | 551.85ms（含宿主暂停） | 1.13ms |
+| A会话40读饱和 | 22成功、18明确临时过载 | B会话1.73ms | B会话1.09ms |
+
+所有普通读都必须成功，不能靠全丢背景读过关。饱和拒绝只允许明确的临时会话／类别／连接过载；B仍须输入、Ping、查询回执、读取History并从真实PTY读到ACK。每笔输入只提交一次，再只读核对回执与一个副作用；未增加业务重试或单次超时。
+
+[原始样本](evidence/runtime-admission/linux-release.json) 包括5ms活动采样、`VmHWM`、`smaps_rollup` RSS/PSS以及空闲前后快照。此轮峰值6线程、历史采样RSS峰值12148KiB，VmHWM为9480KiB；内核VmRSS/VmHWM近似计数可能低于精确页表采样，验收取两者较大值，不能用收尾RSS冒充峰值。脚本保留Linux release的32MiB峰值和10线程上限以拦住退化，P0 CLI预算不变。
+
+空闲仍为原来的2线程；冷空闲PSS约1.2MiB（原P1参照约0.9MiB）。历史压力后线程回到2，热PSS约8.5MiB，包含分配器保留，不宣称立即回到冷内存。会话接纳键最后使用者离开即删除，1000个历史键和取消等待者的测试验证没有保留会话表。当前实测只代表Linux短负载；macOS物理占用与长稳另行测量。
+
+```sh
+cargo build --locked --release -p khor-node -p khor-session-host
+python3 tests/runtime/isolation.py target/release/khor-node target/release/khor-session-host "$PWD/runtime-lab/isolation"
+```
+
+32连接或分类等待队列确实饱和时仍会拒绝新请求；背景单会话22的位置与24全局位仅保证至少另一会话有余量，并非任意数量会话的无限接纳。排队过期后不新启动业务；已开始的阻塞I/O仍持有全部许可直到实际结束。主动Stop不无限等待阻塞系统调用。原回执发布、结果未知、真实背压、远端接管／撤权与重连验收继续执行。

@@ -15,6 +15,7 @@ const RULES: &[(&str, &[&str])] = &[
     ("khor-network", &[]),
     ("khor-resource-graph", &["khor-trust"]),
     ("khor-workbench", &["khor-resource-graph"]),
+    ("khor-task-store", &["khor-workbench"]),
     (
         "khor-host",
         &[
@@ -24,12 +25,22 @@ const RULES: &[(&str, &[&str])] = &[
             "khor-network",
             "khor-resource-graph",
             "khor-workbench",
+            "khor-task-store",
         ],
     ),
     ("khor-text-stats", &["khor-runtime"]),
     (
         "khor-cli",
         &["khor-host", "khor-workbench", "khor-text-stats"],
+    ),
+    (
+        "khor-desktop",
+        &[
+            "khor-protocol",
+            "khor-host",
+            "khor-workbench",
+            "khor-text-stats",
+        ],
     ),
     ("khor-architecture", &[]),
 ];
