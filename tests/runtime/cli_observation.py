@@ -213,11 +213,27 @@ try:
     raw(beta,'original-pty-after-profile-replacement','profile-replacement-pty')
     wait(lambda:'BETA:received:original-pty-after-profile-replacement' in beta['history'].read_text())
     wait(lambda:not child_adapters(beta))
+    # Explicitly selecting the restored profile creates a NEW observation epoch.
+    old_binding=beta['binding']
+    response=op(beta,'CliObservationConfigure',request='explicit-reselect-BETA',expected=old_binding['id'],spec=beta['spec'])
+    assert response['ok'],response
+    confirmed=wait(lambda:(r:=op(beta,'CliObservationReceipt',request='explicit-reselect-BETA'))['ok'] and r['value']['state']=='configured' and r)
+    beta['binding']=confirmed['value']['binding'];assert beta['binding']['id']!=old_binding['id']
+    final_lease=opened(beta,'explicit-reselection')
+    wait(lambda:(r:=read(beta,final_lease))['ok'] and r['value']['kind']=='window' and r['value']['window']['state']=='ready')
+    record=runtime/'sessions'/beta['session']['id']/'cli-observation-v1.json';saved=record.read_bytes()
+    assert rpc({'CliObservationWithdraw':{'target':target(beta)}})['ok']
+    wait(lambda:not record.exists());record.write_bytes(saved);record.chmod(0o600)
+    assert read(beta,final_lease)['value']['kind']=='revoked'
+    assert rpc({'CliObservationOpen':{'target':target(beta),'reader':'restored-withdrawn-record'}})['value']['lease'] is None
+    raw(beta,'after-explicit-observer-withdrawal','after-explicit-observer-withdrawal')
+    wait(lambda:'BETA:received:after-explicit-observer-withdrawal' in beta['history'].read_text())
+    wait(lambda:not child_adapters(beta))
     for item, expected in [(alpha,['first-input','after-reader-kill','after-source-revocation']),
-                           (beta,['original-pty-after-profile-replacement'])]:
+                           (beta,['original-pty-after-profile-replacement','after-explicit-observer-withdrawal'])]:
         messages=[json.loads(line)['message']['content'] for line in item['history'].read_text().splitlines() if json.loads(line)['type']=='user']
         assert messages==[item['tag']+':initial-user']+expected, messages
-    result={'passed':True,'profiles':2,'same_native_id_isolated':True,'two_views_one_adapter':True,'old_close_cannot_stop_new':True,'reader_failure_keeps_pty_writable':True,'source_uncertainty_recovers':True,'source_replacement_does_not_revive':True,'revocation_does_not_stop_original_pty':True,'profile_identity_replacement_stays_retired':True}
+    result={'passed':True,'profiles':2,'same_native_id_isolated':True,'two_views_one_adapter':True,'old_close_cannot_stop_new':True,'reader_failure_keeps_pty_writable':True,'source_uncertainty_recovers':True,'source_replacement_does_not_revive':True,'revocation_does_not_stop_original_pty':True,'profile_identity_replacement_stays_retired':True,'withdrawn_epoch_never_revives':True}
 finally:
     errors=[]
     try:

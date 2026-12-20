@@ -154,6 +154,19 @@ pub(super) fn prepare(
         cwd,
     })
 }
+fn execution_matches(dir: &Path, session: &Session, start: &Start) -> Result<bool> {
+    let live: Session = load(&dir.join("session.json"))?;
+    Ok(live.id == session.id
+        && live.generation == session.generation
+        && live.host_pid == session.host_pid
+        && live.shell_pid == session.shell_pid
+        && live.endpoint.cookie == session.endpoint.cookie
+        && live.endpoint.port == session.endpoint.port
+        && live.endpoint.version == session.endpoint.version
+        && live.endpoint.generation == session.endpoint.generation
+        && live.endpoint.pid == session.endpoint.pid
+        && load::<Start>(&dir.join("start.json"))? == *start)
+}
 impl Stored {
     pub(super) fn evidence(&self, dir: &Path, session: &Session, start: &Start) -> Evidence {
         let result = (|| -> Result<bool> {
@@ -177,20 +190,7 @@ impl Stored {
             if current != *self {
                 return Ok(false);
             }
-            let live: Session = load(&dir.join("session.json"))?;
-            if live.id != session.id
-                || live.generation != session.generation
-                || live.host_pid != session.host_pid
-                || live.shell_pid != session.shell_pid
-                || live.endpoint.cookie != session.endpoint.cookie
-                || live.endpoint.port != session.endpoint.port
-                || live.endpoint.version != session.endpoint.version
-                || live.endpoint.generation != session.endpoint.generation
-                || live.endpoint.pid != session.endpoint.pid
-            {
-                return Ok(false);
-            }
-            if load::<Start>(&dir.join("start.json"))? != *start {
+            if !execution_matches(dir, session, start)? {
                 return Ok(false);
             }
             for path in [dir, Path::new(&self.spec.home), Path::new(&self.cwd_path)] {
@@ -227,7 +227,7 @@ impl Stored {
             Err(_) => Evidence::Unconfirmed,
         }
     }
-    pub(super) fn before_save(&self, dir: &Path, session: &Session) -> Result<()> {
+    pub(super) fn before_save(&self, dir: &Path, session: &Session, start: &Start) -> Result<()> {
         if DirectoryIdentity::capture(dir)? != self.directory
             || self.home.owner != self.directory.owner
             || DirectoryIdentity::capture(Path::new(&self.spec.home))? != self.home
@@ -235,6 +235,7 @@ impl Stored {
             || ProgramIdentity::capture(Path::new(&self.spec.program))? != self.program
             || DirectoryIdentity::capture(Path::new(&self.cwd_path))? != self.cwd
             || session.generation != self.binding.generation
+            || !execution_matches(dir, session, start)?
         {
             return fail("observation target changed before publication");
         }

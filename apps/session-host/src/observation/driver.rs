@@ -83,6 +83,7 @@ pub(super) fn ensure(shared: &Arc<Shared>) {
         };
         let now = Instant::now();
         if shared.stopped.load(Ordering::Acquire)
+            || state.publishing
             || !state.life.has_readers()
             || !state.life.fresh(now)
             || state.retry_after.is_some_and(|at| now < at)
@@ -126,6 +127,7 @@ fn current(shared: &Shared, config: &Stored, control: &Arc<Control>) -> bool {
 }
 fn state_current(state: &State, config: &Stored, control: &Arc<Control>) -> bool {
     !control.stopped.load(Ordering::Acquire)
+        && !state.publishing
         && state
             .config
             .as_ref()

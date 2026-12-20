@@ -18,11 +18,18 @@ use std::{
 };
 
 mod driver;
+struct Configuration {
+    spec: CliObservationSpec,
+    expected: Option<String>,
+    receipt: CliConfigurationReceipt,
+    candidate: Option<Arc<Stored>>,
+}
 struct State {
     life: Lifecycle,
     config: Option<Arc<Stored>>,
     pending: Option<String>,
-    receipts: BTreeMap<String, (CliObservationSpec, Option<String>, CliConfigurationReceipt)>,
+    publishing: bool,
+    receipts: BTreeMap<String, Configuration>,
     order: VecDeque<String>,
     log: Arc<buffer::Log>,
     revision: u64,
@@ -69,6 +76,7 @@ impl Service {
                 life: Lifecycle::new(session.id.clone()),
                 config: None,
                 pending: None,
+                publishing: false,
                 receipts: BTreeMap::new(),
                 order: VecDeque::new(),
                 log: Arc::new(buffer::Log::default()),
@@ -122,11 +130,11 @@ impl Service {
                     .state
                     .lock()
                     .map_err(|_| "observation unavailable")?;
-                if let Some((original, original_expected, receipt)) = state.receipts.get(&request) {
-                    if original != &spec || original_expected != &expected {
+                if let Some(original) = state.receipts.get(&request) {
+                    if original.spec != spec || original.expected != expected {
                         return fail("configuration request reused for another target");
                     }
-                    return Ok(Reply::yes(receipt));
+                    return Ok(Reply::yes(&original.receipt));
                 }
                 if state.pending.is_some() {
                     return fail("observation configuration temporarily busy; not accepted");
@@ -146,9 +154,15 @@ impl Service {
                     .map_err(|_| "observation metadata lane busy; not accepted")?;
                 state.pending = Some(request.clone());
                 state.order.push_back(request.clone());
-                state
-                    .receipts
-                    .insert(request, (spec, expected, receipt.clone()));
+                state.receipts.insert(
+                    request,
+                    Configuration {
+                        spec,
+                        expected,
+                        receipt: receipt.clone(),
+                        candidate: None,
+                    },
+                );
                 while state.order.len() > 32 {
                     if let Some(old) = state.order.pop_front() {
                         state.receipts.remove(&old);
@@ -169,7 +183,7 @@ impl Service {
                     state
                         .receipts
                         .get(&request)
-                        .map(|entry| entry.2.clone())
+                        .map(|entry| entry.receipt.clone())
                         .unwrap_or(CliConfigurationReceipt {
                             generation: self.shared.session.generation.clone(),
                             request,
@@ -240,6 +254,9 @@ impl Service {
                         .state
                         .lock()
                         .map_err(|_| "observation unavailable")?;
+                    if state.publishing {
+                        return Ok(Reply::yes(CliObservationReadReply::AuthorityUnconfirmed));
+                    }
                     if let Err(error) = state.life.touch(&target, &lease, Instant::now()) {
                         return Ok(Reply::yes(access_reply(error)));
                     }
@@ -285,6 +302,9 @@ impl Service {
                     .state
                     .lock()
                     .map_err(|_| "observation unavailable")?;
+                if state.publishing {
+                    return Ok(Reply::yes(CliObservationReadReply::AuthorityUnconfirmed));
+                }
                 if let Err(error) = state.life.touch(&target, &lease, Instant::now()) {
                     return Ok(Reply::yes(access_reply(error)));
                 }
@@ -332,6 +352,9 @@ impl Service {
                         })
                         .map_err(|_| "observation metadata lane busy; not accepted")?;
                     state.life.retire(&target.observation);
+                    for entry in state.receipts.values_mut() {
+                        entry.candidate = None;
+                    }
                     state.opens.clear();
                     state.provider = CliReadState::Revoked;
                     state.log = Arc::new(buffer::Log::default());
@@ -354,6 +377,9 @@ impl State {
         candidate: String,
         now: Instant,
     ) -> std::result::Result<Option<CliReaderLease>, AccessFailure> {
+        if self.publishing {
+            return Ok(None);
+        }
         if !valid_id(reader) {
             return Err(AccessFailure::Revoked);
         }
@@ -380,7 +406,33 @@ impl State {
         self.opens.remove(reader);
         Ok(Some(lease))
     }
+    fn install_configuration(
+        &mut self,
+        config: Arc<Stored>,
+        checked: Instant,
+    ) -> std::result::Result<Option<Arc<driver::Control>>, AccessFailure> {
+        self.life.install(config.binding.clone(), checked)?;
+        let old = self.child.take();
+        self.opens.clear();
+        self.config = Some(config.clone());
+        self.log = Arc::new(buffer::Log::default());
+        self.revision = self.revision.saturating_add(1);
+        self.provider = CliReadState::Starting;
+        self.provider_checked = None;
+        self.observed = None;
+        self.cursor = None;
+        self.retry_after = None;
+        if let Some(entry) = self.receipts.get_mut(&config.request) {
+            entry.receipt.state = CliConfigurationState::Configured;
+            entry.receipt.binding = Some(config.binding.clone());
+            entry.candidate = None;
+        }
+        Ok(old)
+    }
     fn phase(&self, now: Instant) -> CliReadState {
+        if self.publishing {
+            return CliReadState::Unconfirmed;
+        }
         if self.life.binding().is_none() {
             return if self.initializing {
                 CliReadState::Starting
@@ -478,6 +530,7 @@ fn metadata_loop(shared: Arc<Shared>, receive: mpsc::Receiver<MetadataWork>) {
             }
             _ => {}
         }
+        reconcile_configuration(&shared);
         check_source(&shared);
     }
 }
@@ -532,36 +585,57 @@ fn configure(
     expected: Option<String>,
     spec: CliObservationSpec,
 ) {
+    configure_checked(shared, request, expected, spec, |config| {
+        config.evidence(&shared.dir, &shared.session, &shared.start)
+    });
+}
+fn configure_checked(
+    shared: &Arc<Shared>,
+    request: String,
+    expected: Option<String>,
+    spec: CliObservationSpec,
+    confirm: impl FnOnce(&Stored) -> Evidence,
+) {
     let mut candidate = None;
     let mut publication_started = false;
-    let result = (|| -> Result<(Stored, Instant)> {
+    let mut changed = false;
+    let result = (|| -> Result<(Arc<Stored>, Instant)> {
         let existing = source::load_record(&shared.dir, &shared.session.generation)?;
         if existing.as_ref().map(|record| record.binding.id.clone()) != expected {
             return fail("observation changed since selection");
         }
-        let config = source::prepare(
+        let config = Arc::new(source::prepare(
             &shared.dir,
             &shared.session,
             &shared.start,
             request.clone(),
             spec,
-        )?;
-        config.before_save(&shared.dir, &shared.session)?;
+        )?);
+        config.before_save(&shared.dir, &shared.session, &shared.start)?;
         if shared.stopped.load(Ordering::Acquire) {
             return fail("original Host is closing");
         }
-        // The same single metadata worker owns all configuration publications.
         let fresh = source::load_record(&shared.dir, &shared.session.generation)?;
         if fresh.as_ref().map(|record| &record.binding)
             != existing.as_ref().map(|record| &record.binding)
         {
             return fail("observation changed before publication");
         }
-        candidate = Some(config.binding.clone());
+        // A new publication supersedes older deferred intents. An invalid
+        // prepublication command must not invalidate a still valid old reader.
+        if let Ok(mut state) = shared.state.lock() {
+            for entry in state.receipts.values_mut() {
+                entry.candidate = None;
+            }
+            state.publishing = true;
+        }
+        candidate = Some(config.clone());
         publication_started = true;
-        save(&source::path(&shared.dir), &config)?;
+        save(&source::path(&shared.dir), &*config)?;
         let checked = Instant::now();
-        if config.evidence(&shared.dir, &shared.session, &shared.start) != Evidence::Confirmed {
+        let evidence = confirm(&config);
+        changed = evidence == Evidence::Changed;
+        if evidence != Evidence::Confirmed {
             return fail("observation target could not be confirmed after publication");
         }
         Ok((config, checked))
@@ -569,34 +643,27 @@ fn configure(
     let mut old = None;
     if let Ok(mut state) = shared.state.lock() {
         state.pending = None;
+        state.publishing = false;
         match result {
             Ok((config, checked)) => {
-                let binding = config.binding.clone();
-                if state.life.install(binding.clone(), checked).is_ok() {
-                    old = state.child.take();
-                    state.opens.clear();
-                    state.config = Some(Arc::new(config));
-                    state.log = Arc::new(buffer::Log::default());
-                    state.revision = state.revision.saturating_add(1);
-                    state.provider = CliReadState::Starting;
-                    state.provider_checked = None;
-                    state.observed = None;
-                    state.cursor = None;
-                    state.retry_after = None;
-                    if let Some(receipt) = state.receipts.get_mut(&request) {
-                        receipt.2.state = CliConfigurationState::Configured;
-                        receipt.2.binding = Some(binding);
-                    }
+                if let Ok(previous) = state.install_configuration(config.clone(), checked) {
+                    old = previous;
+                } else if let Some(entry) = state.receipts.get_mut(&request) {
+                    entry.receipt.state = CliConfigurationState::Unknown;
+                    entry.receipt.binding = Some(config.binding.clone());
                 }
             }
             Err(_) => {
-                if let Some(receipt) = state.receipts.get_mut(&request) {
-                    receipt.2.state = if publication_started {
+                if let Some(entry) = state.receipts.get_mut(&request) {
+                    entry.receipt.state = if publication_started {
                         CliConfigurationState::Unknown
                     } else {
                         CliConfigurationState::Refused
                     };
-                    receipt.2.binding = candidate;
+                    entry.receipt.binding = candidate.as_ref().map(|config| config.binding.clone());
+                    if !changed {
+                        entry.candidate = candidate;
+                    }
                 }
             }
         }
@@ -605,6 +672,88 @@ fn configure(
         old.stop();
     }
 }
+fn reconcile_configuration(shared: &Arc<Shared>) {
+    let candidates: Vec<_> = {
+        let Ok(state) = shared.state.lock() else {
+            return;
+        };
+        if state.pending.is_some() {
+            return;
+        }
+        state
+            .receipts
+            .values()
+            .filter_map(|entry| entry.candidate.clone())
+            .collect()
+    };
+    if candidates.is_empty() {
+        return;
+    }
+    let Ok(current) = source::load_record(&shared.dir, &shared.session.generation) else {
+        return;
+    };
+    let selected = candidates
+        .iter()
+        .find(|candidate| {
+            current
+                .as_ref()
+                .is_some_and(|record| record == candidate.as_ref())
+        })
+        .cloned();
+    let started = Instant::now();
+    let evidence = selected
+        .as_ref()
+        .map(|candidate| candidate.evidence(&shared.dir, &shared.session, &shared.start));
+    let old = {
+        let Ok(mut state) = shared.state.lock() else {
+            return;
+        };
+        if state.pending.is_some() || shared.stopped.load(Ordering::Acquire) {
+            return;
+        }
+        // An observed different valid record, deletion, or changed source cannot
+        // be recovered by restoring an old file. The historical outcome stays
+        // unknown; this never fabricates not-accepted or repeats publication.
+        for candidate in &candidates {
+            let keep = selected
+                .as_ref()
+                .is_some_and(|selected| selected.binding == candidate.binding)
+                && evidence != Some(Evidence::Changed);
+            if !keep
+                && let Some(entry) = state.receipts.get_mut(&candidate.request)
+                && entry
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|value| value.binding == candidate.binding)
+            {
+                entry.candidate = None;
+            }
+        }
+        let Some(candidate) = selected else {
+            return;
+        };
+        if evidence != Some(Evidence::Confirmed) {
+            return;
+        }
+        if !state.receipts.get(&candidate.request).is_some_and(|entry| {
+            entry.receipt.state == CliConfigurationState::Unknown
+                && entry
+                    .candidate
+                    .as_ref()
+                    .is_some_and(|value| value.binding == candidate.binding)
+        }) {
+            return;
+        }
+        state
+            .install_configuration(candidate, started)
+            .ok()
+            .flatten()
+    };
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
 impl Drop for Service {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Release);
@@ -640,11 +789,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    #[test]
-    fn an_unsubscribed_source_is_retired_before_an_old_profile_can_return() {
+    fn configured() -> (Fixture, Service) {
         let root = std::env::temp_dir().join(format!("khor-cli-observer-{}", token().unwrap()));
         directory(&root);
-        let _fixture = Fixture(root.clone());
+        let fixture = Fixture(root.clone());
         let home = root.join("profile");
         directory(&home);
         let program = std::env::current_exe()
@@ -695,6 +843,13 @@ mod tests {
                 .lock()
                 .is_ok_and(|state| !state.initializing && state.life.fresh(Instant::now()))
         });
+        (fixture, service)
+    }
+    #[test]
+    fn an_unsubscribed_source_is_retired_before_an_old_profile_can_return() {
+        let (_fixture, service) = configured();
+        let root = service.shared.dir.clone();
+        let home = root.join("profile");
         assert!(!service.shared.state.lock().unwrap().life.has_readers());
         let old_home = root.join("original-profile");
         fs::rename(&home, &old_home).unwrap();
@@ -714,5 +869,230 @@ mod tests {
         assert_eq!(state.phase(Instant::now()), CliReadState::Revoked);
         assert!(!state.life.has_readers());
         assert!(state.child.is_none());
+    }
+    fn uncertain_publication(service: &Service) -> Arc<Stored> {
+        let original = service.shared.state.lock().unwrap().config.clone().unwrap();
+        let mut spec = original.spec.clone();
+        spec.native_id = "replacement-native".into();
+        let request = "uncertain-publication".to_owned();
+        let expected = Some(original.binding.id.clone());
+        {
+            let mut state = service.shared.state.lock().unwrap();
+            state.pending = Some(request.clone());
+            state.receipts.insert(
+                request.clone(),
+                Configuration {
+                    spec: spec.clone(),
+                    expected: expected.clone(),
+                    receipt: CliConfigurationReceipt {
+                        generation: original.binding.generation.clone(),
+                        request: request.clone(),
+                        state: CliConfigurationState::Pending,
+                        binding: None,
+                    },
+                    candidate: None,
+                },
+            );
+        }
+        configure_checked(&service.shared, request.clone(), expected, spec, |config| {
+            // A real incomplete metadata file makes post-publication authority
+            // unconfirmed, after the actual configuration was atomically saved.
+            fs::write(service.shared.dir.join("session.json"), b"{").unwrap();
+            let evidence = config.evidence(
+                &service.shared.dir,
+                &service.shared.session,
+                &service.shared.start,
+            );
+            assert_eq!(evidence, Evidence::Unconfirmed);
+            evidence
+        });
+        let state = service.shared.state.lock().unwrap();
+        let receipt = state.receipts.get(&request).unwrap();
+        assert_eq!(receipt.receipt.state, CliConfigurationState::Unknown);
+        receipt.candidate.clone().unwrap()
+    }
+    #[test]
+    fn an_uncertain_publication_is_confirmed_without_rewriting_or_replaying() {
+        let (_fixture, service) = configured();
+        let candidate = uncertain_publication(&service);
+        let path = source::path(&service.shared.dir);
+        let bytes = fs::read(&path).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        save(
+            &service.shared.dir.join("session.json"),
+            &service.shared.session,
+        )
+        .unwrap();
+        service.check();
+        until(|| {
+            service.shared.state.lock().is_ok_and(|state| {
+                state
+                    .receipts
+                    .get(&candidate.request)
+                    .is_some_and(|entry| entry.receipt.state == CliConfigurationState::Configured)
+            })
+        });
+        let state = service.shared.state.lock().unwrap();
+        assert_eq!(state.life.binding(), Some(&candidate.binding));
+        assert!(state.child.is_none());
+        drop(state);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    }
+    #[test]
+    fn withdrawing_before_reconciliation_never_adopts_the_restored_candidate() {
+        let (_fixture, service) = configured();
+        let original = service.shared.state.lock().unwrap().config.clone().unwrap();
+        let candidate = uncertain_publication(&service);
+        let reply = service
+            .handle(Op::CliObservationWithdraw {
+                target: CliObservationTarget {
+                    session: service.shared.session.id.clone(),
+                    generation: original.binding.generation.clone(),
+                    observation: original.binding.id.clone(),
+                    native_id: original.binding.native_id.clone(),
+                },
+            })
+            .unwrap();
+        assert!(reply.ok);
+        save(
+            &service.shared.dir.join("session.json"),
+            &service.shared.session,
+        )
+        .unwrap();
+        save(&source::path(&service.shared.dir), &*candidate).unwrap();
+        reconcile_configuration(&service.shared);
+        check_source(&service.shared);
+        let state = service.shared.state.lock().unwrap();
+        assert_eq!(state.life.binding(), Some(&original.binding));
+        assert_eq!(state.phase(Instant::now()), CliReadState::Revoked);
+        assert!(state.receipts[&candidate.request].candidate.is_none());
+        assert!(state.child.is_none());
+    }
+
+    #[test]
+    fn a_different_record_cancels_deferred_confirmation_even_if_the_candidate_returns() {
+        let (_fixture, service) = configured();
+        let candidate = uncertain_publication(&service);
+        let mut changed = (*candidate).clone();
+        changed.spec.native_id = "different-native".into();
+        changed.binding.native_id = changed.spec.native_id.clone();
+        save(&source::path(&service.shared.dir), &changed).unwrap();
+        reconcile_configuration(&service.shared);
+        save(
+            &service.shared.dir.join("session.json"),
+            &service.shared.session,
+        )
+        .unwrap();
+        save(&source::path(&service.shared.dir), &*candidate).unwrap();
+        reconcile_configuration(&service.shared);
+        check_source(&service.shared);
+        let state = service.shared.state.lock().unwrap();
+        assert_ne!(state.life.binding(), Some(&candidate.binding));
+        assert_eq!(
+            state.receipts[&candidate.request].receipt.state,
+            CliConfigurationState::Unknown
+        );
+        assert!(state.receipts[&candidate.request].candidate.is_none());
+        assert_eq!(state.phase(Instant::now()), CliReadState::Revoked);
+    }
+
+    #[test]
+    fn publication_does_not_expose_old_cached_content_or_hold_the_state_lock() {
+        let (_fixture, service) = configured();
+        check_source(&service.shared);
+        let original = service.shared.state.lock().unwrap().config.clone().unwrap();
+        let target = CliObservationTarget {
+            session: service.shared.session.id.clone(),
+            generation: original.binding.generation.clone(),
+            observation: original.binding.id.clone(),
+            native_id: original.binding.native_id.clone(),
+        };
+        let mut spec = original.spec.clone();
+        spec.native_id = "next-record".into();
+        let request = "publication-gate".to_owned();
+        let expected = Some(original.binding.id.clone());
+        let lease = {
+            let mut state = service.shared.state.lock().unwrap();
+            let lease = state
+                .life
+                .open(
+                    &target,
+                    "old-reader",
+                    "old-reader-token".into(),
+                    Instant::now(),
+                )
+                .unwrap();
+            Arc::make_mut(&mut state.log).push(CliTranscriptEvent::Notice {
+                message: "old private record".into(),
+            });
+            state.pending = Some(request.clone());
+            state.receipts.insert(
+                request.clone(),
+                Configuration {
+                    spec: spec.clone(),
+                    expected: expected.clone(),
+                    receipt: CliConfigurationReceipt {
+                        generation: original.binding.generation.clone(),
+                        request: request.clone(),
+                        state: CliConfigurationState::Pending,
+                        binding: None,
+                    },
+                    candidate: None,
+                },
+            );
+            lease
+        };
+        let foreground = &service;
+        configure_checked(&service.shared, request, expected, spec, |config| {
+            std::thread::scope(|scope| {
+                let (send, receive) = mpsc::channel();
+                scope.spawn(move || {
+                    send.send(foreground.handle(Op::CliObservationRead {
+                        target,
+                        lease,
+                        revision: None,
+                        cursor: None,
+                    }))
+                    .unwrap();
+                });
+                let reply = receive
+                    .recv_timeout(Duration::from_secs(1))
+                    .expect("publication blocked the foreground state lock")
+                    .unwrap();
+                assert!(reply.ok);
+                assert_eq!(reply.value["kind"], "authority_unconfirmed");
+            });
+            config.evidence(
+                &service.shared.dir,
+                &service.shared.session,
+                &service.shared.start,
+            )
+        });
+    }
+    #[test]
+    fn a_different_execution_is_refused_before_source_publication() {
+        let (_fixture, service) = configured();
+        let shared = &service.shared;
+        let original = shared.state.lock().unwrap().config.clone().unwrap();
+        let candidate = source::prepare(
+            &shared.dir,
+            &shared.session,
+            &shared.start,
+            "next-proposal".into(),
+            original.spec.clone(),
+        )
+        .unwrap();
+        let path = source::path(&shared.dir);
+        let bytes = fs::read(&path).unwrap();
+        let mut replacement = shared.session.clone();
+        replacement.generation = "different-execution".into();
+        save(&shared.dir.join("session.json"), &replacement).unwrap();
+        assert!(
+            candidate
+                .before_save(&shared.dir, &shared.session, &shared.start)
+                .is_err()
+        );
+        assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
