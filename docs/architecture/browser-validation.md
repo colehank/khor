@@ -2,7 +2,7 @@
 
 [边界](browser-egress.md) · [决策](../decisions/0015-browser-egress.md)
 
-本轮验证既有 Host 的私有租约、真实 Noq 出口、原生 WebKit 内容和按需控制桥。GPUI 同机入口已通过，物理跨机 GPUI 恢复尚未通过，不将其标为 P4.4 完成。所有身份、目录、服务和内容都是独占测试资源；受控 HTTP 目标只监听出口机器的 loopback。没有改系统代理、DNS/hosts、信任库或用户网络。
+本轮验证既有 Host 的私有租约、真实 Noq 出口、原生 WebKit 内容和按需控制桥。GPUI 同机入口与物理跨机的受控服务暂停／恢复已通过，物理换网尚未覆盖，不将其标为 P4.4 完成。所有身份、目录、服务和内容都是独占测试资源；受控 HTTP 目标只监听出口机器的 loopback。没有改系统代理、DNS/hosts、信任库或用户网络。
 
 ## 已执行样本
 
@@ -135,6 +135,38 @@ cargo test --locked -p khor-desktop --features browser,qa \
 
 物理跨机 GPUI 补验使用独占访问端身份和 Linux loopback 目标，两端严格指定 V3 `relay_only`。五次访问端 Host 启动中，四次在 `relay_registration/no_connected_relay_observed` 明确失败，一次只启动 Host 的探针在 2.883s ready、无直接 IP 广告后正常退出。没有发送页面 GET，未改投本机或其他出口。失败原因尚未确定；不能把只读启动成功当成 GPUI 跨机恢复完成。
 
+## GPUI 物理跨机的显式中继对照
+
+在保留上述失败证据后，经明确许可，停止自己的原服务，以新隔离身份显式配置源码 `vendor/iroh/src/defaults.rs` 中的 USW1 公共 V3；两端仍为 `relay_only`，没有运行中自动改投其他出口。产品二进制仍为冻结的 `7689f6d8a`，不是后续提示修复版。macOS 的真实 GPUI／打包 WebKit 访问独立 Linux 出口，目标只监听 Linux 自己的 loopback；[脱敏阶段计数](../../tests/browser/evidence/2026-12-21-peer-gui.json)。
+
+| 明确动作 | 界面结果 | Linux 目标累计 GET |
+|---|---|---:|
+| 首次选择出口并打开，9.417s | Ready | 1 |
+| 仅暂停自己持有的 C Host，用户 Retry | 出口未确认 | 1 |
+| 恢复 C 原 PID，只观察 | 仍未确认，没有自动加载 | 1 |
+| 用户 Retry，13.072s | Ready | 2 |
+| C 撤权后 Retry，4.685s | 出口未确认 | 2 |
+| 同身份重授后用原 scope Retry，1.679s | 原选择仍未确认 | 2 |
+| 关闭旧页，用户明确新选择 | 新 scope／Ready | 3 |
+
+A 原文本任务、Host 身份及 C 原 Host 进程保持，没有创建 Runtime Node。阶段计数来自 C 夹具 stdout，最终三次 GET 另存为 `target-count.json`；目标断言没有收到 Proxy-Authorization。仅生成自己 GPUI 控制窗口的 PNG，不是其他窗口或内容页面截图。时长是单轮单样本，不是性能分位数；暂停用 SIGSTOP／SIGCONT 作用于夹具直接拥有的子进程，不是物理 Wi-Fi 换网、丢包率或 Noq 底层恢复保证。退出时仅收尾自己创建的角色进程；正常工作区关闭的验证仍见同机样本。
+
+复跑仍先按前文在 A、C 各自初始化一次。网络配置、身份和规则目录均私有；只交换公有 A_ID 与 C 的 manifest。Linux C 使用有界交互模式，最多保留十五分钟，固定控制只能影响它直接创建的 Host：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" \
+  provider --accessor "$A_ID" --control
+```
+
+保持 stdin 打开，在 A 的新私有 GUI 角色目录显式运行；`LAB/data` 必须是前文初始化的同一目录，角色只启动一个访问 Host，不复制身份：
+
+```sh
+python3 tests/browser/desktop_peer.py --desktop "$DESKTOP_QA" --route "$ROUTE" \
+  --root "$LAB" --network "$NETWORK" --manifest "$MANIFEST"
+```
+
+每次只输入一条命令并等待对应输出。C 支持 `status`、`pause`、`resume`、`revoke`、`grant`、`stop`；A 支持 `status`、`retry`、`choose`、`capture`、`stop`。依照表格分别操作并核对 C 的计数；恢复 C 后先只观察，不能直接把下一次手工 Retry 当作自动恢复。`choose` 关闭旧页、重新核验并明确选择，`retry` 始终沿用原 scope。A 的只读队列围栏仅核实先前操作结果，不重发导航；任何失败都不得自动重跑页面命令。所有 GUI 动作经 QA 调用同一实现，未测试物理鼠标触达。收尾后确认自己的进程退出，再清除自己的临时身份，保留二进制及脱敏证据供独立复核。
+
 ## 尚未覆盖
 
-未执行物理换网、GPUI 入口的物理跨机恢复、任意网页／所有协议隔离、DNS 预取、本机与借网 localStorage 全路径隔离、四路跨机借网窗口、完整 WebKit XPC 预算／能耗／长稳、物理鼠标及完整无障碍验收；没有输出逐连接的路径诊断，前期中继结论依据显式隔离传输配置与成功业务。当前借网仍限定单 ASCII DNS origin、GET、无页面 JavaScript。撤权不能收回已经送达的页面数据；原号核实与原选择重接不意味着允许再次加载。按需入口不代表 P4.4 全部范围已经完成。
+未执行物理换网／中继切换后原连接恢复、任意网页／所有协议隔离、DNS 预取、本机与借网 localStorage 全路径隔离、四路跨机借网窗口、完整 WebKit XPC 预算／能耗／长稳、物理鼠标及完整无障碍验收；没有输出逐连接的路径诊断，中继结论依据显式隔离传输配置、无直接 IP 广告与成功业务。当前借网仍限定单 ASCII DNS origin、GET、无页面 JavaScript。撤权不能收回已经送达的页面数据；原号核实与原选择重接不意味着允许再次加载。按需入口不代表 P4.4 全部范围已经完成。

@@ -90,9 +90,33 @@ def main(args):
             stopped = threading.Event()
             signal.signal(signal.SIGTERM, lambda *_: stopped.set())
             signal.signal(signal.SIGINT, lambda *_: stopped.set())
-            stopped.wait()
+            if args.control:
+                # Only this fixture's Popen is signalled. These fixed controls
+                # never change routes, system networking or another process.
+                assert sys.platform == 'linux'
+                with selectors.DefaultSelector() as selector:
+                    selector.register(sys.stdin, selectors.EVENT_READ)
+                    deadline = time.monotonic() + 900
+                    while not stopped.is_set() and time.monotonic() < deadline:
+                        if not selector.select(1): continue
+                        command = sys.stdin.readline(64).strip()
+                        if not command or command == 'stop': break
+                        assert child.poll() is None
+                        if command == 'pause':
+                            child.send_signal(signal.SIGSTOP)
+                            _, state = os.waitpid(child.pid, os.WUNTRACED)
+                            assert os.WIFSTOPPED(state)
+                        elif command == 'resume': child.send_signal(signal.SIGCONT)
+                        elif command in ('revoke', 'grant'):
+                            run('grant-exit', data, exit_info['resource'], args.accessor, args.accessor,
+                                0 if command == 'revoke' else 600000)
+                        else: assert command == 'status', 'unsupported fixed provider control'
+                        print(json.dumps(dict(control=command, gets=server.gets, same_host=True,
+                                              child_alive=child.poll() is None)), flush=True)
+            else: stopped.wait()
             return dict(gets=server.gets)
         finally:
+            if args.control and child.poll() is None: child.send_signal(signal.SIGCONT)
             stop(child, log); server.shutdown(); server.server_close()
     assert sys.platform == 'darwin', 'consumer requires real macOS WebKit'
     assert len(os.fsencode(data)) < 85, 'choose a short private root for the Unix socket'
@@ -148,6 +172,7 @@ if __name__ == '__main__':
     parser.add_argument('--network', type=Path, required=True)
     commands = parser.add_subparsers(dest='command', required=True); commands.add_parser('init')
     command = commands.add_parser('provider'); command.add_argument('--accessor', required=True)
+    command.add_argument('--control', action='store_true', help='bounded Linux fixture stdin controls')
     command = commands.add_parser('consumer'); command.add_argument('--manifest', type=Path, required=True)
     command.add_argument('--probe', type=Path, required=True); command.add_argument('--original', type=Path)
     command.add_argument('--denied', action='store_true')
