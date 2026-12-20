@@ -16,6 +16,13 @@ actions!(
     shell_line_input,
     [
         Backspace,
+        TerminalEnter,
+        TerminalEscape,
+        TerminalTab,
+        TerminalUp,
+        TerminalDown,
+        TerminalInterrupt,
+        TerminalEof,
         Delete,
         Left,
         Right,
@@ -31,7 +38,31 @@ actions!(
     ]
 );
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalEvent {
+    Text(String),
+    Key(TerminalKey),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalKey {
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    Interrupt,
+    Eof,
+}
+impl gpui::EventEmitter<TerminalEvent> for LineInput {}
+
 pub struct LineInput {
+    terminal: bool,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
@@ -48,6 +79,7 @@ pub struct LineInput {
 impl LineInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            terminal: false,
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: "终端输入（单行）".into(),
@@ -60,6 +92,43 @@ impl LineInput {
             revision: 0,
             limit_rejected: false,
         }
+    }
+    pub fn terminal(cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(cx);
+        input.terminal = true;
+        input.placeholder = "终端输入 · 支持中文输入法".into();
+        input
+    }
+    fn terminal_key(&self, key: TerminalKey, cx: &mut Context<Self>) -> bool {
+        if self.terminal && self.marked_range.is_none() {
+            cx.emit(TerminalEvent::Key(key));
+            true
+        } else {
+            false
+        }
+    }
+    #[cfg(feature = "qa")]
+    pub fn terminal_test_key(&self, key: TerminalKey, window: &mut Window, cx: &mut Context<Self>) {
+        let action: Box<dyn gpui::Action> = match key {
+            TerminalKey::Enter => Box::new(TerminalEnter),
+            TerminalKey::Escape => Box::new(TerminalEscape),
+            TerminalKey::Tab => Box::new(TerminalTab),
+            TerminalKey::Up => Box::new(TerminalUp),
+            TerminalKey::Down => Box::new(TerminalDown),
+            TerminalKey::Interrupt => Box::new(TerminalInterrupt),
+            TerminalKey::Eof => Box::new(TerminalEof),
+            TerminalKey::Backspace => Box::new(Backspace),
+            TerminalKey::Delete => Box::new(Delete),
+            TerminalKey::Left => Box::new(Left),
+            TerminalKey::Right => Box::new(Right),
+            TerminalKey::Home => Box::new(Home),
+            TerminalKey::End => Box::new(End),
+        };
+        window.dispatch_action(action, cx);
+    }
+    #[cfg(feature = "qa")]
+    pub fn painted(&self) -> bool {
+        self.last_bounds.is_some()
     }
     pub fn text(&self) -> String {
         self.content.to_string()
@@ -79,6 +148,9 @@ impl LineInput {
         }
     }
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::Left, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
         } else {
@@ -87,6 +159,9 @@ impl LineInput {
     }
 
     fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::Right, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), window, cx);
         } else {
@@ -108,14 +183,23 @@ impl LineInput {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::Home, cx) {
+            return;
+        }
         self.move_to(0, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::End, cx) {
+            return;
+        }
         self.move_to(self.content.len(), window, cx);
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::Backspace, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
@@ -128,6 +212,9 @@ impl LineInput {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_key(TerminalKey::Delete, cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
@@ -181,7 +268,16 @@ impl LineInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace(['\r', '\n', '\t'], " "), window, cx);
+            if self.terminal {
+                self.replace_text_in_range(None, &text, window, cx);
+            } else {
+                self.replace_text_in_range(
+                    None,
+                    &text.replace(['\r', '\n', '\t'], " "),
+                    window,
+                    cx,
+                );
+            }
         }
     }
 
@@ -384,6 +480,20 @@ impl EntityInputHandler for LineInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.terminal {
+            // Composition is displayed locally; only the platform's committed
+            // text is emitted. Newlines/control bytes are explicit key actions.
+            if new_text.len() >= khor_protocol::CHUNK || new_text.chars().any(char::is_control) {
+                self.limit_rejected = true;
+                cx.notify();
+                return;
+            }
+            self.clear(window, cx);
+            if !new_text.is_empty() {
+                cx.emit(TerminalEvent::Text(new_text.to_owned()));
+            }
+            return;
+        }
         let single_line = new_text.replace(['\r', '\n', '\t'], " ");
         let new_text = single_line.as_str();
         if new_text.chars().any(char::is_control) {
@@ -711,9 +821,34 @@ impl Render for LineInput {
         div()
             .flex()
             .flex_col()
-            .key_context("ShellLineInput")
+            .key_context(if self.terminal {
+                "TerminalRawInput"
+            } else {
+                "ShellLineInput"
+            })
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
+            .on_action(cx.listener(|this, _: &TerminalEnter, _, cx| {
+                this.terminal_key(TerminalKey::Enter, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalEscape, _, cx| {
+                this.terminal_key(TerminalKey::Escape, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalTab, _, cx| {
+                this.terminal_key(TerminalKey::Tab, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalUp, _, cx| {
+                this.terminal_key(TerminalKey::Up, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalDown, _, cx| {
+                this.terminal_key(TerminalKey::Down, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalInterrupt, _, cx| {
+                this.terminal_key(TerminalKey::Interrupt, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalEof, _, cx| {
+                this.terminal_key(TerminalKey::Eof, cx);
+            }))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -767,6 +902,20 @@ impl Focusable for LineInput {
 
 pub fn install(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("enter", TerminalEnter, Some("TerminalRawInput")),
+        KeyBinding::new("escape", TerminalEscape, Some("TerminalRawInput")),
+        KeyBinding::new("tab", TerminalTab, Some("TerminalRawInput")),
+        KeyBinding::new("up", TerminalUp, Some("TerminalRawInput")),
+        KeyBinding::new("down", TerminalDown, Some("TerminalRawInput")),
+        KeyBinding::new("ctrl-c", TerminalInterrupt, Some("TerminalRawInput")),
+        KeyBinding::new("ctrl-d", TerminalEof, Some("TerminalRawInput")),
+        KeyBinding::new("backspace", Backspace, Some("TerminalRawInput")),
+        KeyBinding::new("delete", Delete, Some("TerminalRawInput")),
+        KeyBinding::new("left", Left, Some("TerminalRawInput")),
+        KeyBinding::new("right", Right, Some("TerminalRawInput")),
+        KeyBinding::new("home", Home, Some("TerminalRawInput")),
+        KeyBinding::new("end", End, Some("TerminalRawInput")),
+        KeyBinding::new("cmd-v", Paste, Some("TerminalRawInput")),
         KeyBinding::new("backspace", Backspace, Some("ShellLineInput")),
         KeyBinding::new("delete", Delete, Some("ShellLineInput")),
         KeyBinding::new("left", Left, Some("ShellLineInput")),
@@ -791,6 +940,46 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    #[gpui::test]
+    fn terminal_composition_emits_only_committed_unicode_and_rejects_multiline(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, cx| LineInput::terminal(cx));
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = events.clone();
+        let _subscription = window
+            .update(cx, |_, _, cx| {
+                cx.subscribe(&cx.entity(), move |_, _, event: &TerminalEvent, _| {
+                    observed.lock().unwrap().push(event.clone())
+                })
+            })
+            .unwrap();
+        window
+            .update(cx, |input, window, cx| {
+                input.replace_and_mark_text_in_range(None, "中文🙂", None, window, cx);
+                assert!(input.composing());
+                assert!(!input.terminal_key(TerminalKey::Enter, cx));
+            })
+            .unwrap();
+        assert!(events.lock().unwrap().is_empty());
+        window
+            .update(cx, |input, window, cx| {
+                input.replace_text_in_range(None, "中文🙂", window, cx)
+            })
+            .unwrap();
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![TerminalEvent::Text("中文🙂".into())]
+        );
+        window
+            .update(cx, |input, window, cx| {
+                assert!(input.text().is_empty());
+                input.replace_text_in_range(None, "one\ntwo", window, cx);
+                assert!(input.rejected());
+            })
+            .unwrap();
+        assert_eq!(events.lock().unwrap().len(), 1);
+    }
     #[gpui::test]
     fn ack_clears_only_the_sent_revision_and_keeps_new_typing(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| LineInput::new(cx));
