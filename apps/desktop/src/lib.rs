@@ -4,6 +4,7 @@ use khor_workbench::{Artifact, Task};
 use std::{fs::File, io::Read, path::Path, time::SystemTime};
 #[cfg(unix)]
 pub mod local_sessions;
+pub mod terminal_grid;
 pub mod text_output;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

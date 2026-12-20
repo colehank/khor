@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 mod appearance;
 #[cfg(target_os = "macos")]
+mod grid_output;
+#[cfg(target_os = "macos")]
 mod line_input;
 #[cfg(target_os = "macos")]
 mod macos;

@@ -23,7 +23,7 @@ def call(endpoint,op):
 class ControlledProxy:
     # Owned test-only transport; every admitted business request goes to the real Host.
     def __init__(self,endpoint):
-        self.endpoint=dict(endpoint);self.mode='on';self.stopped=False
+        self.endpoint=dict(endpoint);self.mode='on';self.stopped=False;self.counts={};self.counts_lock=threading.Lock()
         self.listener=socket.socket();self.listener.bind(('127.0.0.1',0));self.listener.listen(16);self.listener.settimeout(.1)
         self.port=self.listener.getsockname()[1];self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=8);self.capacity=threading.BoundedSemaphore(8)
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
@@ -42,7 +42,10 @@ class ControlledProxy:
                 count=struct.unpack('>I',exact(stream,4))[0]
                 if count>256*1024:raise RuntimeError('oversized test request')
                 request=json.loads(exact(stream,count));op=request['op']
-                reply={'ok':False,'value':'temporary read contention'} if self.mode=='read_busy' and isinstance(op,dict) and 'Read' in op else call(self.endpoint,op)
+                name=next(iter(op)) if isinstance(op,dict) else op
+                with self.counts_lock:self.counts[name]=self.counts.get(name,0)+1
+                busy=(self.mode=='read_busy' and name=='Read') or (self.mode=='offer_busy' and name in ('WriteOffer','TerminalInfo'))
+                reply={'ok':False,'value':'temporary lane overload; request not accepted'} if busy else call(self.endpoint,op)
                 data=json.dumps(reply).encode();stream.sendall(struct.pack('>I',len(data))+data)
         except (OSError,EOFError,ValueError):pass
         finally:self.capacity.release()
@@ -135,6 +138,21 @@ try:
     command(narrow,text='printf x >>effects.txt; printf OTHER-WINDOW',send=True);wait(lambda:effects(4));wait(lambda:not state(narrow)['input_bytes'])
     proxy.mode='on';wait(lambda:state(wide)['cursor']>before_cursor)
     time.sleep(.8);assert abs(state(wide)['scroll_y']+256)<1 and state(wide)['input_bytes']==len('live scroll draft'.encode())
+    # A real admission query refusal disables new writes, not the active view.
+    command(wide,text='printf BAD >>capacity-bad.txt',focus=True)
+    with proxy.counts_lock:offer_before=proxy.counts.get('WriteOffer',0)
+    proxy.mode='offer_busy'
+    wait(lambda:state(wide)['ready_sequence'] is None and state(narrow)['ready_sequence'] is None)
+    number=command(wide,grid=True);completed(wide,number);wait(lambda:not state(wide)['grid_loading'])
+    assert not state(wide)['grid_open'] and state(wide)['input_focused']
+    before=state(wide);command(wide,send=True);time.sleep(1.2);after=state(wide)
+    with proxy.counts_lock:busy_queries=proxy.counts.get('WriteOffer',0)-offer_before
+    assert busy_queries<=8
+    assert not after['retired'] and after['stream_confirmed'] and after['input_focused'] and after['input_bytes']==len('printf BAD >>capacity-bad.txt') and after['output_bytes']>=before['output_bytes'] and abs(after['scroll_y']+256)<1
+    assert not (root/'capacity-bad.txt').exists()
+    proxy.mode='on';wait(lambda:state(wide)['ready_sequence']);time.sleep(.4)
+    assert not (root/'capacity-bad.txt').exists() and state(wide)['input_focused']
+    command(wide,text='live scroll draft',focus=True)
     # A continuously unreachable Host expires old offers, preserving the draft.
     proxy.mode='off';time.sleep(2.2)
     assert not state(wide)['retired'] and state(wide)['ready_sequence'] is None and state(wide)['input_bytes']==len('live scroll draft'.encode())
@@ -250,5 +268,5 @@ finally:
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
     if errors:raise errors[0]
 for window in windows:subprocess.run([bins/'khor-desktop','--verify-image',window['image']],check=True,timeout=15)
-result={'passed':True,'native_windows':7,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True,'cold_requested_partial_record_recovers':True,'inactive_partial_keeps_draft':True,'inactive_replacement_clears_before_restoration':True,'manual_task_selection_cancels_late_startup':True,'empty_narrow_source_shows_waiting_and_revocation':True,'ordinary_partial_discovery_recovers_once':True,'persistent_bad_rows_stop_and_explicit_retry_recovers':True}
+result={'passed':True,'native_windows':7,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True,'capacity_refusal_keeps_draft_focus_and_backs_off_without_replay':True,'cold_requested_partial_record_recovers':True,'inactive_partial_keeps_draft':True,'inactive_replacement_clears_before_restoration':True,'manual_task_selection_cancels_late_startup':True,'empty_narrow_source_shows_waiting_and_revocation':True,'ordinary_partial_discovery_recovers_once':True,'persistent_bad_rows_stop_and_explicit_retry_recovers':True}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

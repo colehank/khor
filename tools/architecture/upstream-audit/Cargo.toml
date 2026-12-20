@@ -1,0 +1,12 @@
+# Audit-only registry baselines for precisely reviewed vendored crates.
+# This independent workspace is never linked into a Khor product.
+[package]
+name = "khor-upstream-advisory-audit"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+vte = { version = "=0.15.0", default-features = true, features = ["ansi"] }
