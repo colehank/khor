@@ -11,6 +11,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot, watch},
 };
+mod renderer;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -28,7 +29,11 @@ pub struct Configuration {
     pub selection: Selection,
     pub data: PathBuf,
     pub cache: PathBuf,
-    pub helper: PathBuf,
+    pub helper: Renderer,
+}
+pub enum Renderer {
+    Bundled,
+    Executable(PathBuf),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -49,6 +54,10 @@ pub struct State {
 pub enum Command {
     Navigate(String),
     Retry,
+    Focus,
+    /// QA-only read fence: reports state after preceding commands, without I/O.
+    #[cfg(feature = "qa")]
+    Barrier(oneshot::Sender<State>),
 }
 struct Permit;
 impl Permit {
@@ -205,6 +214,12 @@ async fn run(
         loop {
             let command = tokio::select! {biased; _=&mut done=>return Ok(()), command=commands.recv()=>command.ok_or("closed")?, };
             let url = match command {
+                #[cfg(feature = "qa")]
+                Command::Barrier(reply) => {
+                    let _ = reply.send(state.borrow().clone());
+                    continue;
+                }
+                Command::Focus => continue,
                 Command::Retry => state.borrow().url.clone(),
                 Command::Navigate(url) => url,
             };
@@ -221,7 +236,7 @@ async fn generation(
     done: &mut oneshot::Receiver<()>,
     state: &watch::Sender<State>,
 ) -> Result<()> {
-    khor_protocol::check_private_dir(&configuration.cache)
+    khor_protocol::private_dir(&configuration.cache)
         .map_err(|_| "invalid private browser cache")?;
     let original = parsed(&configuration.url)?;
     let borrowed = matches!(configuration.selection, Selection::Borrowed(_));
@@ -239,6 +254,9 @@ async fn generation(
         .prefix("browser-")
         .tempdir_in(&configuration.cache)
         .map_err(|_| "private browser cache unavailable")?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(temporary.path(), std::fs::Permissions::from_mode(0o700))
+        .map_err(|_| "private browser cache permissions unavailable")?;
     let mount = temporary
         .path()
         .file_name()
@@ -264,7 +282,8 @@ async fn generation(
     let mut sequence = 1u64;
     let mut ticket = format!("{mount}.{sequence}");
     let mut native_current = true;
-    let mut child = tokio::process::Command::new(&configuration.helper)
+    let executable = renderer::executable(&configuration.helper, temporary.path())?;
+    let mut child = tokio::process::Command::new(executable)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -279,13 +298,21 @@ async fn generation(
         .as_ref()
         .map(|l| serde_json::to_value(l.credentials()).map_err(|_| "invalid private proxy"))
         .transpose()?;
+    let exit_label = match &configuration.selection {
+        Selection::Local => "这台设备".to_owned(),
+        Selection::Borrowed(selected) => format!(
+            "{} · {}",
+            selected.exit.resource,
+            selected.exit.node.chars().take(8).collect::<String>()
+        ),
+    };
     let outcome = async {
         send(
             &mut input,
             &json!({
                 "action": "mount", "mode": if borrowed {"borrowed"} else {"local"},
                 "url": page.url(), "ticket": ticket, "proxy": proxy,
-                "scope": active.as_ref().map(BrowserLease::scope), "rulesDirectory": temporary.path()
+                "scope": active.as_ref().map(BrowserLease::scope), "rulesDirectory": temporary.path(), "exitLabel":exit_label
             }),
             done,
         ).await?;
@@ -325,7 +352,7 @@ async fn generation(
                 Wake::Closed | Wake::Command(None) => break,
                 Wake::Transport(Ok(status)) => {
                     state.send_modify(|s| s.transport = Some(status));
-                    if status.last == ProxyEvent::AccessBlocked {
+                    if matches!(status.last, ProxyEvent::AccessBlocked | ProxyEvent::Unconfirmed | ProxyEvent::TimedOut) {
                         native_current = false;
                         active = None;
                         page.observe_network(&navigation, Network::Unavailable);
@@ -385,6 +412,12 @@ async fn generation(
                 }
                 Wake::Command(command) => {
                     let url = match command.ok_or("closed")? {
+                        #[cfg(feature="qa")]
+                        Command::Barrier(reply)=>{let _=reply.send(state.borrow().clone());continue;},
+                        Command::Focus => {
+                            send(&mut input,&json!({"action":"focus","ticket":ticket}),done).await?;
+                            continue;
+                        }
                         Command::Navigate(_) if !native_current => continue,
                         Command::Navigate(url) => url,
                         Command::Retry => page.url().into(),
@@ -410,7 +443,7 @@ async fn generation(
                     let command = if remount {
                         json!({"action":"mount","mode":"borrowed","url":page.url(),"ticket":ticket,
                             "proxy":active.as_ref().map(|l|l.credentials()),"scope":active.as_ref().map(BrowserLease::scope),
-                            "rulesDirectory":temporary.path()})
+                            "rulesDirectory":temporary.path(),"exitLabel":exit_label})
                     } else {
                         json!({"action":"navigate","ticket":ticket,"url":page.url()})
                     };

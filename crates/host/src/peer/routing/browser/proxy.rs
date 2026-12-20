@@ -96,15 +96,7 @@ impl BrowserBinding {
     }
     /// An explicit view origin mapped to the already granted IP:port. Never resolves DNS.
     pub async fn proxy_for_authority(&self, authority: String) -> Result<BrowserProxy> {
-        let parsed = authority.parse::<hyper::http::uri::Authority>()?;
-        if authority.len() > 512
-            || !authority.is_ascii()
-            || authority.contains('@')
-            || parsed.host().is_empty()
-            || parsed.port_u16() != Some(self.exit.target.port())
-        {
-            return error("invalid browser origin authority");
-        }
+        self.check_authority(&authority)?;
         self.current().await?;
         let quota = self
             .host

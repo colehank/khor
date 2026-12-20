@@ -1,6 +1,7 @@
 //! One retained view of an existing local terminal. Navigation owns its lifetime.
 mod native;
 mod raw;
+mod records;
 use crate::{
     appearance::*,
     line_input::{LineInput, TerminalEvent},
@@ -40,6 +41,11 @@ pub struct SessionView {
         Entity<native::NativeView>,
         std::sync::Arc<std::sync::atomic::AtomicBool>,
     )>,
+    record_view: Option<(
+        Entity<records::RecordsView>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )>,
+    records_open: bool,
     transcript: Transcript,
     grid: Option<Grid>,
     grid_cursor: u64,
@@ -94,11 +100,18 @@ impl SessionView {
             let entity = cx.new(|cx| native::NativeView::new(handle, active.clone(), cx));
             (entity, active)
         });
+        let record_view = if native.is_none() {
+            let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let entity = cx.new(|cx| records::RecordsView::new(handle.clone(), active.clone(), cx));
+            Some((entity, active))
+        } else {
+            None
+        };
         let input = cx.new(LineInput::new);
         let updates = cx.observe(&input, |_, _, cx| cx.notify());
         let raw_input = cx.new(LineInput::terminal);
         let raw_updates = cx.subscribe(&raw_input, |this, _, event: &TerminalEvent, cx| {
-            if this.stream == StreamState::Revoked {
+            if this.stream == StreamState::Revoked || this.records_open {
                 return;
             }
             let bytes = match event {
@@ -119,6 +132,8 @@ impl SessionView {
         Self {
             handle,
             native,
+            record_view,
+            records_open: false,
             transcript: Transcript::default(),
             grid: None,
             grid_cursor: 0,
@@ -172,8 +187,19 @@ impl SessionView {
             native.update(cx, |native, cx| native.activate(window, cx));
             return;
         }
+        let was_active = self.active;
         self.active = true;
-        if self.stream != StreamState::Revoked {
+        if self.records_open {
+            if let Some((records, _)) = &self.record_view {
+                records.update(cx, |records, cx| {
+                    if !was_active {
+                        records.activate(window, cx);
+                    } else {
+                        records.refresh(window, cx);
+                    }
+                });
+            }
+        } else if self.stream != StreamState::Revoked {
             if self.grid_open && self.raw.has_controller() {
                 window.focus(&self.raw_input.read(cx).focus_handle(cx), cx);
             } else if self.grid_open {
@@ -224,6 +250,9 @@ impl SessionView {
             || self.sending
     }
     pub fn deactivate(&mut self) {
+        if let Some((_, active)) = &self.record_view {
+            active.store(false, std::sync::atomic::Ordering::Release);
+        }
         if let Some((_, active)) = &self.native {
             active.store(false, std::sync::atomic::Ordering::Release);
             return;
@@ -238,6 +267,9 @@ impl SessionView {
         if let Some((native, _)) = &self.native {
             native.update(cx, |native, cx| native.revoke(window, cx));
             return;
+        }
+        if let Some((records, _)) = &self.record_view {
+            records.update(cx, |records, cx| records.revoke(cx));
         }
         self.epoch = self.epoch.saturating_add(1);
         self.stream = StreamState::Revoked;
@@ -292,6 +324,44 @@ impl SessionView {
             }
             serde_json::json!({"columns":snapshot.columns,"rows":snapshot.rows.len(),"nonblank":nonblank,"wide":wide,"styled":styled,"cursor":cursor,"alternate":snapshot.alternate_screen,"display_offset":snapshot.display_offset})
         });
+    }
+    fn toggle_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.record_view.is_none() || self.grid_loading || self.stream == StreamState::Revoked {
+            return;
+        }
+        if !self.records_open
+            && (self.raw.unfinished() || self.raw.has_controller() || !self.raw_events.is_empty())
+        {
+            self.notice = "请先核实输入并交还控制权";
+            cx.notify();
+            return;
+        }
+        self.records_open = !self.records_open;
+        self.offer_epoch = self.offer_epoch.saturating_add(1);
+        self.offer = None;
+        self.offer_at = None;
+        if let Some((records, _)) = &self.record_view {
+            records.update(cx, |records, cx| {
+                if self.records_open {
+                    records.activate(window, cx);
+                } else {
+                    records.deactivate();
+                }
+            });
+        }
+        if !self.records_open {
+            self.offer_after = Instant::now();
+            window.focus(
+                &if self.grid_open {
+                    self.focus.clone()
+                } else {
+                    self.input.read(cx).focus_handle(cx)
+                },
+                cx,
+            );
+        }
+        self.refresh(window, cx);
+        cx.notify();
     }
     fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.grid_loading || self.stream == StreamState::Revoked {
@@ -444,6 +514,7 @@ impl SessionView {
     }
     fn refresh_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.grid_open
+            || self.records_open
             || self.offering
             || Instant::now() < self.offer_after
             || self.host_exited
@@ -476,6 +547,7 @@ impl SessionView {
                         .as_ref()
                         .map(|offer| (offer.sequence, offer.nonce.clone()));
                     if offer_epoch == this.offer_epoch
+                        && !this.records_open
                         && !this.grid_open
                         && !this.host_exited
                         && started.elapsed() <= Duration::from_millis(750)
@@ -522,6 +594,11 @@ impl SessionView {
         if self.handle.is_retired() {
             self.revoke(window, cx);
             return;
+        }
+        if self.records_open
+            && let Some((records, _)) = &self.record_view
+        {
+            records.update(cx, |records, cx| records.refresh(window, cx));
         }
         self.expire_offer(cx);
         self.refresh_offer(window, cx);
@@ -675,6 +752,9 @@ impl SessionView {
         }
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.records_open {
+            return;
+        }
         self.expire_offer(cx);
         if self.grid_open {
             return;
@@ -916,6 +996,14 @@ impl SessionView {
             native.update(cx, |native, cx| native.command(command, window, cx));
             return;
         }
+        if let Some(open) = command.get("records").and_then(|value| value.as_bool())
+            && open != self.records_open
+        {
+            self.toggle_records(window, cx);
+        }
+        if self.records_open {
+            return;
+        }
         use gpui::EntityInputHandler;
         if let Some(action) = command
             .get("controller_action")
@@ -1015,6 +1103,18 @@ impl SessionView {
         if let Some((native, _)) = &self.native {
             return native.read(cx).snapshot(window, cx);
         }
+        if self.records_open
+            && let Some((records, _)) = &self.record_view
+        {
+            let mut snapshot = records.read(cx).snapshot();
+            snapshot["session"] = self.handle.key().id.into();
+            snapshot["generation"] = self.handle.key().generation.into();
+            snapshot["input_bytes"] = self.input.read(cx).text().len().into();
+            snapshot["raw_input_bytes"] = self.raw_input.read(cx).text().len().into();
+            snapshot["host_pid"] = self.handle.host_pid().into();
+            snapshot["shell_pid"] = self.handle.shell_pid().into();
+            return snapshot;
+        }
         serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
@@ -1046,7 +1146,7 @@ impl Render for SessionView {
                     LIST_WIDTH
                 }
             });
-        if measured.is_none() {
+        if measured.is_none() && !self.records_open {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let font = window.text_system().resolve_font(&gpui::font("Menlo"));
@@ -1098,7 +1198,8 @@ impl Render for SessionView {
                     .child(format!(
                         "{} · {}",
                         status,
-                        if self.grid_open && self.grid.is_none() {
+                        if self.records_open { "记录只读 · 输入在终端" }
+                        else if self.grid_open && self.grid.is_none() {
                             "当前尺寸不支持网格"
                         } else if self.grid_open {
                             self.raw.label()
@@ -1112,28 +1213,21 @@ impl Render for SessionView {
                             "等待写入就绪"
                         }
                     ))
-                    .when(self.grid_open && !self.host_exited, |view| view.child(div().id("terminal-controller").p(px(GAP_IN)).on_click({let release=self.raw.has_controller();cx.listener(move |this, _, window, cx|this.request_control(release,window,cx))}).child(if self.raw.has_controller() { "交还控制权" } else { "取得控制权" })))
-                    .when(self.grid_open && self.raw.discardable(), |view|view.child(div().id("discard-raw-draft").p(px(GAP_IN)).on_click(cx.listener(|this,_,window,cx|this.discard_raw(window,cx))).child("丢弃保留输入")))
-                    .when(self.grid_open && self.raw.can_resume(), |view| view.child(div().id("resume-terminal-input").p(px(GAP_IN)).on_click(cx.listener(|this, _, window,cx|this.resume_raw(window,cx))).child(self.raw.resume_label())))
-                    .when(self.grid_open && !self.notice.is_empty(), |view|view.child(div().text_size(px(CAPTION)).child(self.notice)))
-                    .child(
-                        div()
-                            .id("terminal-view-mode")
-                            .p(px(GAP_IN))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_grid(window, cx)),
-                            )
-                            .child(if self.grid_loading {
-                                "确认终端尺寸…"
-                            } else if self.grid_open {
-                                "返回文本"
-                            } else {
-                                "终端网格"
-                            }),
-                    ),
+                    .when(!self.records_open && self.grid_open && !self.host_exited, |view| view.child(div().id("terminal-controller").p(px(GAP_IN)).on_click({let release=self.raw.has_controller();cx.listener(move |this, _, window, cx|this.request_control(release,window,cx))}).child(if self.raw.has_controller() { "交还控制权" } else { "取得控制权" })))
+                    .when(!self.records_open && self.grid_open && self.raw.discardable(), |view|view.child(div().id("discard-raw-draft").p(px(GAP_IN)).on_click(cx.listener(|this,_,window,cx|this.discard_raw(window,cx))).child("丢弃保留输入")))
+                    .when(!self.records_open && self.grid_open && self.raw.can_resume(), |view| view.child(div().id("resume-terminal-input").p(px(GAP_IN)).on_click(cx.listener(|this, _, window,cx|this.resume_raw(window,cx))).child(self.raw.resume_label())))
+                    .when(!self.records_open && self.grid_open && !self.notice.is_empty(), |view|view.child(div().text_size(px(CAPTION)).child(self.notice)))
+                    .child(div().min_w_0().flex().gap(px(GAP_IN))
+                        .when(!self.records_open, |view|view.child(div().id("terminal-view-mode").p(px(GAP_IN))
+                            .on_click(cx.listener(|this,_,window,cx|this.toggle_grid(window,cx)))
+                            .child(if self.grid_loading { "确认终端尺寸…" } else if self.grid_open { "返回文本" } else { "终端网格" })))
+                        .child(div().id("cli-records-mode").p(px(GAP_IN))
+                            .on_click(cx.listener(|this,_,window,cx|this.toggle_records(window,cx)))
+                            .child(if self.records_open { "返回终端" } else { "只读记录" }))),
             )
-            .child(if self.grid_open {
+            .child(if self.records_open {
+                div().flex_1().w_full().min_h_0().child(self.record_view.as_ref().expect("record view").0.clone()).into_any_element()
+            } else if self.grid_open {
                 div()
                     .id("terminal-grid")
                     .w_full()
@@ -1180,9 +1274,9 @@ impl Render for SessionView {
                 .px(px(GAP_ROW))
                 .into_any_element()
             })
-            .when(self.grid_open && self.raw.has_controller() && !self.host_exited, |view|view.child(div().flex_none().p(px(GAP_ROW)).child(self.raw_input.clone()).child(div().text_size(px(CAPTION)).child(self.notice))))
+            .when(!self.records_open && self.grid_open && self.raw.has_controller() && !self.host_exited, |view|view.child(div().flex_none().p(px(GAP_ROW)).child(self.raw_input.clone()).child(div().text_size(px(CAPTION)).child(self.notice))))
             .when(
-                self.stream != StreamState::Revoked && !self.grid_open,
+                self.stream != StreamState::Revoked && !self.grid_open && !self.records_open,
                 |view| {
                     view.child(
                         div()

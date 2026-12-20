@@ -1,7 +1,12 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
+#[path = "native_site.rs"]
+mod native_site;
 static VIEWS_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[cfg(all(target_os = "macos", feature = "browser"))]
+#[path = "native_windows.rs"]
+mod native_windows;
 
 #[tokio::test]
 async fn cancelled_record_keeps_prefix_and_oversize_is_rejected() {
@@ -54,7 +59,7 @@ for line in sys.stdin:
         selection: Selection::Local,
         data: root.path().join("unused"),
         cache: root.path().into(),
-        helper: helper.clone(),
+        helper: Renderer::Executable(helper.clone()),
     };
     let client = BrowserClient::start(config()).unwrap();
     let mut state = client.observe();
@@ -178,7 +183,13 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
     async fn emit(io: &mut tokio::net::unix::OwnedWriteHalf, value: Value) {
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
-    for failure in ["eof", "access_blocked", "native_unconfirmed"] {
+    for failure in [
+        "eof",
+        "access_blocked",
+        "unconfirmed",
+        "timed_out",
+        "native_unconfirmed",
+    ] {
         for retry in [false, true] {
             let root = tempfile::tempdir().unwrap();
             std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -197,8 +208,8 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 observed.lock().unwrap().push(value);
                 ready(&mut io).await;
                 lost.await.unwrap();
-                if failure == "access_blocked" {
-                    io.write_all(b"{\"active\":0,\"last\":\"access_blocked\"}\n")
+                if matches!(failure, "access_blocked" | "unconfirmed" | "timed_out") {
+                    io.write_all(format!("{}\n", json!({"active":0,"last":failure})).as_bytes())
                         .await
                         .unwrap();
                 }
@@ -255,7 +266,7 @@ while True:
                 selection: Selection::Borrowed(selected),
                 data: root.path().into(),
                 cache: root.path().into(),
-                helper,
+                helper: Renderer::Executable(helper),
             })
             .unwrap();
             let mut state = client.observe();

@@ -42,6 +42,8 @@ pub struct Options {
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
     pub session: Option<(String, String)>,
+    #[cfg(feature = "browser")]
+    pub browser: crate::browser_window::Settings,
     #[cfg(feature = "qa")]
     pub report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
@@ -54,6 +56,14 @@ pub struct Options {
     pub window_size: Option<(f32, f32)>,
 }
 struct Desktop {
+    #[cfg(feature = "browser")]
+    browser_settings: crate::browser_window::Settings,
+    #[cfg(feature = "browser")]
+    browser_window: Option<gpui::WindowHandle<crate::browser_window::BrowserWindow>>,
+    #[cfg(feature = "browser")]
+    browser_error: bool,
+    #[cfg(feature = "browser")]
+    browser_opening: bool,
     state: Workspace,
     source: Option<LocalSessions>,
     cursor: Option<DiscoveryCursor>,
@@ -95,6 +105,69 @@ struct Desktop {
     _appearance: Subscription,
 }
 impl Desktop {
+    #[cfg(all(feature = "browser", feature = "qa"))]
+    fn browser_qa(
+        &mut self,
+        command: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if command
+            .get("browser_action")
+            .and_then(|value| value.as_str())
+            == Some("close_workspace")
+        {
+            window.remove_window();
+            return true;
+        }
+        if command
+            .get("browser_action")
+            .and_then(|value| value.as_str())
+            == Some("show")
+        {
+            self.open_browser(cx);
+            return true;
+        }
+        self.browser_window.as_ref().is_some_and(|handle| {
+            handle
+                .update(cx, |view, window, cx| view.qa_command(command, window, cx))
+                .unwrap_or(false)
+        })
+    }
+    #[cfg(feature = "browser")]
+    fn open_browser(&mut self, cx: &mut Context<Self>) {
+        if self.browser_opening {
+            return;
+        }
+        if let Some(handle) = &self.browser_window
+            && crate::browser_window::focus(handle, cx)
+        {
+            return;
+        }
+        self.browser_opening = true;
+        self.browser_error = false;
+        let opening = crate::browser_window::open(self.browser_settings.clone(), cx);
+        cx.spawn(async move |weak, cx| {
+            let mut opened = opening.await.ok();
+            if weak
+                .update(cx, |this, cx| {
+                    this.browser_error = opened.is_none();
+                    this.browser_window = opened.take();
+                    this.browser_opening = false;
+                    cx.notify();
+                })
+                .is_err()
+            {
+                // The workspace may close during asynchronous native window
+                // creation. Finish cleanup even though its entity is gone.
+                if let Some(handle) = opened {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
     fn new(options: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -102,7 +175,22 @@ impl Desktop {
         let appearance = window.observe_window_appearance(move |_, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
+        #[cfg(feature = "browser")]
+        cx.on_release(|this, cx| {
+            if let Some(handle) = this.browser_window.take() {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
         let mut this = Self {
+            #[cfg(feature = "browser")]
+            browser_settings: options.browser,
+            #[cfg(feature = "browser")]
+            browser_window: None,
+            #[cfg(feature = "browser")]
+            browser_error: false,
+            #[cfg(feature = "browser")]
+            browser_opening: false,
             state: Workspace::default(),
             source: None,
             cursor: None,
@@ -184,6 +272,12 @@ impl Desktop {
                                         this.refresh_sessions(window, cx);
                                         this.command_serial = serial;
                                         cx.notify();
+                                    } else if command.get("browser_action").is_some() {
+                                        #[cfg(feature = "browser")]
+                                        if this.browser_qa(&command, window, cx) {
+                                            this.command_serial = serial;
+                                            cx.notify();
+                                        }
                                     } else if let Some(id) =
                                         command.get("select_task").and_then(|value| value.as_u64())
                                     {
@@ -683,6 +777,18 @@ impl Desktop {
                 _ => None,
             });
             let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            #[cfg(feature = "browser")]
+            let snapshot = {
+                let mut snapshot = snapshot;
+                snapshot["browser"] = self
+                    .browser_window
+                    .as_ref()
+                    .and_then(|handle| handle.read(cx).ok())
+                    .map(|view| view.qa_snapshot(cx))
+                    .unwrap_or(serde_json::Value::Null);
+                snapshot["browser_opening"] = self.browser_opening.into();
+                snapshot
+            };
             report.publish(snapshot);
         }
     }
@@ -1172,6 +1278,37 @@ impl Render for Desktop {
                                     },
                                 ),
                             )
+                            .children({
+                                #[cfg(feature = "browser")]
+                                {
+                                    Some(
+                                        div()
+                                            .id("open-browser")
+                                            .flex_none()
+                                            .h(px(CONTROL))
+                                            .px(px(GAP_IN))
+                                            .flex()
+                                            .items_center()
+                                            .rounded(px(RADIUS_SM))
+                                            .hover(|s| s.bg(colors.fill))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.open_browser(cx);
+                                            }))
+                                            .child(if self.browser_opening {
+                                                "正在打开浏览器"
+                                            } else if self.browser_error {
+                                                "浏览器暂不可用"
+                                            } else {
+                                                "浏览器"
+                                            })
+                                            .into_any_element(),
+                                    )
+                                }
+                                #[cfg(not(feature = "browser"))]
+                                {
+                                    None::<gpui::AnyElement>
+                                }
+                            })
                             .child(
                                 div()
                                     .id("refresh-node")
@@ -1222,6 +1359,8 @@ pub fn run(options: Options) {
             cx.set_window_appearance(Some(appearance));
         }
         crate::session_view::install(cx);
+        #[cfg(feature = "browser")]
+        crate::browser_window::install(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("cmd-r", RefreshNode, None),

@@ -3903,6 +3903,7 @@ dependencies = [
  "futures",
  "khor-protocol",
  "portable-pty",
+ "serde",
  "serde_json",
  "tokio-util",
 ]

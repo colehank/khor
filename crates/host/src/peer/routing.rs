@@ -15,8 +15,8 @@ pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod browser;
 pub use browser::{
-    BrowserAdmin, BrowserBinding, BrowserLease, BrowserOpen, BrowserProxy, BrowserStream,
-    ProxyCredentials, ProxyEvent, ProxyState,
+    BrowserAdmin, BrowserBinding, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen,
+    BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
 };
 mod journal;
 mod selected_terminal;

@@ -94,13 +94,20 @@ impl Admission {
             }
             | Op::WriteOffer { .. }
             | Op::TerminalInfo { .. } => (&self.metadata, false),
-            Op::Read { .. } | Op::NativeRead { .. } | Op::History { .. } => (&self.reads, true),
+            Op::Read { .. }
+            | Op::NativeRead { .. }
+            | Op::History { .. }
+            | Op::CliObservationRead { .. } => (&self.reads, true),
             Op::NativeWriteOffer { .. }
             | Op::NativeReceipt { .. }
             | Op::NativeCreateReceipt { .. }
             | Op::Receipt { .. }
             | Op::ReceiptOffered { .. }
-            | Op::CreateReceipt { .. } => (&self.metadata, false),
+            | Op::CreateReceipt { .. }
+            | Op::CliObservationInfo { .. }
+            | Op::CliObservationReceipt { .. }
+            | Op::CliObservationOpen { .. }
+            | Op::CliObservationClose { .. } => (&self.metadata, false),
             _ => (&self.foreground, false),
         };
         let scope = if read {
@@ -260,6 +267,68 @@ mod tests {
         drop(metadata);
         assert!(admission.groups.lock().unwrap().is_empty());
         assert_eq!(admission.connections.available_permits(), CONNECTIONS);
+    }
+    #[tokio::test]
+    async fn cli_projection_load_preserves_input_and_receipt_capacity() {
+        let admission = Admission::new();
+        let foreground = admission.foreground.execute.available_permits();
+        let mut snapshots = Vec::new();
+        for session in ["A", "A", "A", "B"] {
+            snapshots.push(
+                reserve(
+                    &admission,
+                    Op::CliObservationRead {
+                        target: khor_protocol::CliObservationTarget {
+                            session: session.into(),
+                            generation: "generation".into(),
+                            observation: "observation".into(),
+                            native_id: "native".into(),
+                        },
+                        lease: khor_protocol::CliReaderLease {
+                            reader: "view".into(),
+                            token: "token".into(),
+                        },
+                        revision: None,
+                        cursor: None,
+                    },
+                )
+                .await,
+            );
+        }
+        assert_eq!(admission.reads.execute.available_permits(), 0);
+        assert_eq!(admission.foreground.execute.available_permits(), foreground);
+        let input = tokio::time::timeout(
+            Duration::from_millis(100),
+            reserve(
+                &admission,
+                Op::InputOffered {
+                    session: "A".into(),
+                    generation: "generation".into(),
+                    request: "1".into(),
+                    offer: "offer".into(),
+                    intent: "user-intent".into(),
+                    bytes: vec![b'x'],
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        let receipt = tokio::time::timeout(
+            Duration::from_millis(100),
+            reserve(
+                &admission,
+                Op::ReceiptOffered {
+                    session: "A".into(),
+                    generation: "generation".into(),
+                    request: "1".into(),
+                    intent: "user-intent".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        drop((snapshots, input, receipt));
+        assert!(admission.groups.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn caller_timeout_does_not_release_running_work() {

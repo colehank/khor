@@ -11,6 +11,7 @@ struct BrowserCommand: Decodable {
     let proxy: BrowserProxyConfiguration?
     let scope: String?
     let rulesDirectory: String?
+    let exitLabel: String?
 }
 
 // All pipe I/O is nonblocking on one serial queue. At most one input command is
@@ -104,6 +105,12 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var binding: String?
     private var ticket = ""
+    private var active = false
+    private var source = ""
+    private var exitLabel = ""
+    private func title(_ status: String? = nil) {
+        window?.title = ([status, source, exitLabel, "Khor"].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
+    }
     init(_ pipe: BrowserPipe) { self.pipe = pipe }
     func command(_ command: BrowserCommand) {
         do {
@@ -122,19 +129,29 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
                     key = "local"; selected = .local(url)
                 } else { exit(2) }
                 guard binding == nil || binding == key else { exit(2) }
+                let label = command.exitLabel ?? (mode == "local" ? "这台设备" : "已授权出口")
+                guard label.utf8.count <= 256, !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { exit(2) }
+                exitLabel = label; source = url.host ?? "网页"
                 binding = key; controller?.close(); ticket = next
                 controller = try BrowserViewController(selection: selected, ticket: next, rulesDirectory: directory) { [weak self] in self?.event($0) }
+                active = true
                 if window == nil {
                     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-                    window?.contentViewController = controller
                     window?.isReleasedWhenClosed = false; window?.delegate = self
-                } else { window?.contentViewController = controller }
-                window?.title = "浏览器"; window?.orderFront(nil); controller?.start()
+                }
+                let size = window?.contentLayoutRect.size ?? NSSize(width: 800, height: 600)
+                window?.contentViewController = controller; window?.setContentSize(size)
+                window?.contentView?.layoutSubtreeIfNeeded()
+                title(); window?.orderFront(nil); controller?.start()
             case "navigate":
+                guard active else { return }
                 guard let controller = controller, let url = command.url, let next = command.ticket else { exit(2) }
                 try controller.navigate(to: url, ticket: next); ticket = next
             case "transport_lost":
-                guard command.ticket == ticket else { return }; controller?.transportLost()
+                guard command.ticket == ticket else { return }; active = false; controller?.transportLost()
+            case "focus":
+                guard command.ticket == ticket else { return }
+                window?.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
             case "close":
                 controller?.close(); controller = nil; pipe.finish()
             default: exit(2)
@@ -142,16 +159,27 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
         } catch { exit(2) }
     }
     private func event(_ event: BrowserViewEvent) {
+        switch event {
+        case .location(let observed, _), .loading(let observed), .loaded(let observed),
+             .emptyDocument(let observed), .siteError(let observed, _), .navigationError(let observed, _),
+             .navigationRequested(let observed, _), .exitUnconfirmed(let observed), .closed(let observed):
+            guard observed == ticket else { return }
+        }
+        switch event {
+        case .closed: break
+        case .exitUnconfirmed: active = false
+        default: guard active else { return }
+        }
         let value: [String: Any]
         switch event {
-        case .location(let ticket, let url): value = ["event": "location", "ticket": ticket, "url": url.absoluteString]
+        case .location(let ticket, let url): source = url.host ?? "网页"; title(); value = ["event": "location", "ticket": ticket, "url": url.absoluteString]
         case .loading(let ticket): value = ["event": "loading", "ticket": ticket]
-        case .loaded(let ticket): value = ["event": "loaded", "ticket": ticket]
-        case .emptyDocument(let ticket): value = ["event": "empty_document", "ticket": ticket]
-        case .siteError(let ticket, let code): value = ["event": "site_error", "ticket": ticket, "code": code]
-        case .navigationError(let ticket, let code): value = ["event": "navigation_error", "ticket": ticket, "code": code]
+        case .loaded(let ticket): title(); value = ["event": "loaded", "ticket": ticket]
+        case .emptyDocument(let ticket): title("没有文字内容"); value = ["event": "empty_document", "ticket": ticket]
+        case .siteError(let ticket, let code): title("站点返回 \(code)"); value = ["event": "site_error", "ticket": ticket, "code": code]
+        case .navigationError(let ticket, let code): title("网页未载入"); value = ["event": "navigation_error", "ticket": ticket, "code": code]
         case .navigationRequested(let ticket, let url): value = ["event": "navigation_requested", "ticket": ticket, "url": url.absoluteString]
-        case .exitUnconfirmed(let ticket): value = ["event": "exit_unconfirmed", "ticket": ticket]
+        case .exitUnconfirmed(let ticket): title("出口未确认"); value = ["event": "exit_unconfirmed", "ticket": ticket]
         case .closed(let ticket): value = ["event": "closed", "ticket": ticket]
         }
         pipe.send(value)
@@ -162,6 +190,10 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
 guard CommandLine.arguments.count == 1, #available(macOS 14.0, *) else { exit(2) }
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
+let parentPID = getppid()
+guard parentPID > 1 else { exit(2) }
+let parentExit = DispatchSource.makeProcessSource(identifier: parentPID, eventMask: .exit, queue: DispatchQueue.global())
+parentExit.setEventHandler { exit(0) }; parentExit.resume()
 let pipe = BrowserPipe()
 let owner = BrowserOwner(pipe)
 pipe.receive = { owner.command($0) }; pipe.start()

@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod admin;
 pub use admin::{BrowserAdmin, BrowserLease, BrowserOpen};
+mod choices;
+pub use choices::{BrowserChoice, BrowserChoices};
 mod proxy;
 pub use proxy::{BrowserProxy, ProxyCredentials, ProxyEvent, ProxyState};
 
@@ -141,6 +143,29 @@ impl PeerHost {
     }
 }
 impl BrowserBinding {
+    fn check_authority(&self, authority: &str) -> Result<()> {
+        let parsed = authority.parse::<hyper::http::uri::Authority>()?;
+        if authority.len() > 512
+            || !authority.is_ascii()
+            || authority.contains('@')
+            || parsed.host().is_empty()
+            || parsed.port_u16() != Some(self.exit.target.port())
+        {
+            return error("invalid browser origin authority");
+        }
+        Ok(())
+    }
+    fn origin_scope(&self, authority: &str) -> Result<String> {
+        self.check_authority(authority)?;
+        Ok(khor_protocol::digest(
+            format!(
+                "browser-origin-v1:{}:{}",
+                self.selection_scope(),
+                authority.to_ascii_lowercase()
+            )
+            .as_bytes(),
+        ))
+    }
     fn selection_scope(&self) -> String {
         khor_protocol::digest(
             format!("browser-selection-v1:{}:{}", self.scope, self.admission).as_bytes(),
