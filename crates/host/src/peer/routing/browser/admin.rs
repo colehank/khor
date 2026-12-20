@@ -12,6 +12,8 @@ use tokio::{
 };
 
 const UPGRADE: &str = "khor-browser-view-v1";
+#[cfg(test)]
+mod lifecycle_tests;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserOpen {
@@ -57,6 +59,10 @@ impl Drop for BrowserAdmin {
         {
             let _ = std::fs::remove_file(&self.path);
         }
+        // Unlink our socket before releasing ownership. A fork child can hold
+        // this same file description until exec despite CLOEXEC, so merely
+        // closing the parent's File can otherwise postpone lock release.
+        let _ = self._owner.unlock();
     }
 }
 impl BrowserAdmin {
