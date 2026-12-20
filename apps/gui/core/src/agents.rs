@@ -81,9 +81,14 @@ pub async fn session_recovery(
     home_id: &str,
     id: &str,
 ) -> Result<SessionRecovery, String> {
-    let node = Node::open(root.to_path_buf())?;
+    let read_root = root.to_path_buf();
+    let node = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
     let id = SessionId(id.to_owned());
-    let offer = node.session_recovery_on(home_id, &id).await?;
+    let result = node.session_recovery_on(home_id, &id).await;
+    node.check_async().await?;
+    let offer = result?;
     if offer.id != id || offer.home.hex() != home_id {
         return Err("recovery offer changed its session or execution home".to_owned());
     }
