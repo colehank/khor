@@ -102,6 +102,15 @@ fn redirected_indexes(mode: u8) {
         .unwrap()
         .decision;
     assert_ne!(da.id, db.id);
+    assert!(matches!(
+        store.approval_origin(&actor, &da.id),
+        Err(Error::NotVisible)
+    ));
+    assert_eq!(
+        store.approval_origin(&owner, &da.id).unwrap().manifest,
+        a.id
+    );
+
     let manifest_key = format!("prepare:{}", fingerprint(&(&actor, "first")).unwrap());
     let decision_key = format!(
         "decision-request:{}",
@@ -162,6 +171,10 @@ fn redirected_indexes(mode: u8) {
             Err(Error::Corrupt)
         ));
     }
+    assert!(matches!(
+        store.approval_origin(&owner, &da.id),
+        Err(Error::Corrupt)
+    ));
     assert!(matches!(
         store.approval_current(&actor, &da.id, &context),
         Err(Error::Corrupt)

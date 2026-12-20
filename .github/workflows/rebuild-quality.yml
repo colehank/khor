@@ -86,6 +86,7 @@ jobs:
           python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
           python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/approval.py --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
       # The legacy fixture uses a separate checkout/target and the unmodified library.
       - name: Read frozen P5.1 source for compatibility
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

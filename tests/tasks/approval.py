@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Real authenticated approval RPCs. No publish adapter or external effect is enabled."""
+import argparse
+import http.server
+import json
+import os
+from pathlib import Path
+import selectors
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'routing'))
+from egress import run
+
+
+def verify(route_bin, task_bin, parent):
+    root = Path(tempfile.mkdtemp(prefix='approvals-', dir=parent))
+    os.chmod(root, 0o700)
+    counts = []
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            counts.append(self.path)
+            data = b'private approved artifact'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        def log_message(self, *_):
+            pass
+    target = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Target)
+    threading.Thread(target=target.serve_forever, daemon=True).start()
+    processes, serial = [], 0
+    a,b,c = [root/name for name in ('a','b','c')]
+    aid,bid,cid = [run(route_bin,'init',home)['id'] for home in (a,b,c)]
+    for home,other in ((a,bid),(b,aid),(b,cid),(c,bid)):
+        run(route_bin,'pair',home,other)
+    run(task_bin,'init',b)
+    destination = f'127.0.0.1:{target.server_port}'
+    exit_info = run(route_bin,'publish-exit',c,'exit',destination)
+    def serve(binary,home,bind='127.0.0.1:0'):
+        nonlocal serial
+        serial += 1
+        process = subprocess.Popen([str(binary),'serve',str(home),bind],stdout=subprocess.PIPE,
+                                   stderr=(root/f'service-{serial}.log').open('w'),text=True)
+        processes.append(process)
+        ready = selectors.DefaultSelector()
+        ready.register(process.stdout,selectors.EVENT_READ)
+        assert ready.select(12), 'Host not ready'
+        line = process.stdout.readline()
+        ready.close()
+        assert line, 'Host exited before ready'
+        return process,json.loads(line)['addresses'][0]
+    def rpc(action,admin=False):
+        nonlocal serial
+        serial += 1
+        path = root/f'action-{serial}.json'
+        path.write_text(json.dumps(action)); os.chmod(path,0o600)
+        return run(task_bin,'admin',b,path) if admin else run(task_bin,'call',a,'127.0.0.1:0',bid,baddr,path)
+    def confirmed(action,admin=False):
+        reply = rpc(action,admin)
+        assert reply['state']=='confirmed',reply
+        return reply['value']
+    def coord(action,admin=False):
+        return rpc({'op':'coordination','action':action},admin)
+    def ok(action,admin=False):
+        reply = coord(action,admin)
+        assert reply['state']=='confirmed',reply
+        return reply['value']
+    def task(request):
+        payload = json.dumps({'route':choice,'path':'/artifact'}).encode()
+        definition = {'goal':'approval fixture','criteria':['exact artifact'],
+                      'input':{'bytes':list(payload),'source':None},
+                      'execution':{'node':bid,'capability':'http-get'}}
+        task = confirmed({'op':'submit','store':generation,'request':request,'definition':definition})['progress']['task']
+        accepted = confirmed({'op':'start','task':task,'revision':1,'request':request+'-run','operation':len(counts)+1})
+        deadline = time.monotonic()+12
+        while time.monotonic()<deadline:
+            result = confirmed({'op':'run','task':task,'run':accepted['run']['id']})
+            if result['phase']=='completed':
+                return task,result['artifacts'][0]['reference']
+            assert result['phase'] in ('pending','working'),result
+            time.sleep(.03)
+        raise AssertionError('real GET did not complete')
+    def prepare(task,artifact,request):
+        return {'op':'prepare','request':{'task':task,'revision':1,'artifact':artifact,'request':request,
+                'target':{'node':cid,'resource':'publisher','generation':'fixture-generation','capability':'fixture_publish'}}}
+    try:
+        _,caddr = serve(route_bin,c)
+        choice = run(route_bin,'publish-route',b,'route',cid,caddr,'exit',exit_info['generation'],destination)
+        bp,baddr = serve(task_bin,b)
+        run(route_bin,'grant-route',b,'route',aid,60000)
+        run(route_bin,'grant-exit',c,'exit',bid,aid,60000)
+        generation = confirmed({'op':'info'})['identity']['generation']
+        assert coord({'op':'initialize'})['state']=='denied'
+        assert ok({'op':'initialize'},True)['initialized']
+        task1,artifact = task('task-one')
+        original = prepare(task1,artifact,'original-manifest')
+        submitted = ok(original)
+        manifest = submitted['manifest']
+        assert submitted['applied']
+        assert not ok(original)['applied']
+        assert ok({'op':'manifest_lookup','request':'original-manifest'})['manifest']==manifest
+        approve = {'op':'approve','request':{'manifest':manifest['id'],'request':'original-decision','until':int(time.time())+25}}
+        assert coord(approve)['state']=='denied'
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        accepted = ok(approve)
+        assert accepted['applied'] and accepted['decision']['applicable']
+        assert not ok(approve)['applied']
+        decision = accepted['decision']['id']
+        assert ok({'op':'approval_lookup','request':'original-decision'})['id']==decision
+        changed = json.loads(json.dumps(approve)); changed['request']['until']-=1
+        assert coord(changed)['state']=='rejected'
+        # Native management discards the first response; only the original index is queried.
+        lost = {'op':'coordination','action':{'op':'approve','request':{'manifest':manifest['id'],
+                'request':'lost-decision','until':int(time.time())+20}}}
+        payload = json.dumps(lost).encode()
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+            connection.settimeout(5); connection.connect(str(b/'tasks'/'admin.sock'))
+            connection.sendall(b'POST /tasks HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: '+str(len(payload)).encode()+b'\r\n\r\n'+payload)
+            assert connection.recv(1)==b'H'
+        recovered = ok({'op':'approval_lookup','request':'lost-decision'},True)
+        assert recovered['applicable']
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':0},True)
+        assert not ok({'op':'approval','decision':decision})['applicable']
+        assert coord(approve)['state']=='denied'
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        assert not ok({'op':'approval','decision':decision})['applicable']
+        assert not ok(approve)['decision']['applicable']
+        confirmed({'op':'progress_access','task':task1,'allowed':False},True)
+        assert coord({'op':'manifest','manifest':manifest['id']})['state']=='denied'
+        assert not ok({'op':'approval','decision':recovered['id']},True)['applicable']
+        confirmed({'op':'progress_access','task':task1,'allowed':True},True)
+        assert not ok({'op':'manifest','manifest':manifest['id']})['applicable']
+        assert coord(original)['state']=='denied'
+        fresh = ok(prepare(task1,artifact,'fresh-manifest'))['manifest']
+        # Keep enough real TTL for the positive path; actual elapsed time proves expiry.
+        ok({'op':'grant_approver','manifest':fresh['id'],'device':aid,'ttl_seconds':6},True)
+        expiry = int(time.time())+3
+        short = ok({'op':'approve','request':{'manifest':fresh['id'],'request':'expires','until':expiry}})['decision']
+        assert short['applicable']
+        time.sleep(max(0,expiry-time.time())+.1)
+        assert not ok({'op':'approval','decision':short['id']},True)['applicable']
+        assert not ok({'op':'approval_lookup','request':'expires'})['applicable']
+        run(route_bin,'revoke',b,aid); run(route_bin,'pair',b,aid)
+        run(route_bin,'grant-route',b,'route',aid,60000)
+        assert coord({'op':'manifest','manifest':fresh['id']})['state']=='denied'
+        assert ok({'op':'manifest_lookup','request':'fresh-manifest'}) is None
+        assert not ok({'op':'approval','decision':short['id']},True)['applicable']
+        bp.kill(); bp.wait(timeout=8)
+        bp,again = serve(task_bin,b,baddr)
+        assert again==baddr
+        assert not ok({'op':'approval','decision':recovered['id']},True)['applicable']
+        assert counts==['/artifact']
+        print(json.dumps({'authenticated_devices':3,'business_gets':1,'publish_requests':0,
+                          'lost_approval_reply_original_query':True,'view_regrant_did_not_revive':True,
+                          'approval_regrant_did_not_revive':True,'expired_decision_denied':True,
+                          'repaired_admission_denied':True,'reopened_old_decision_applicable':False}))
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+                try: process.wait(timeout=8)
+                except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=8)
+        target.shutdown(); target.server_close()
+
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--route',type=Path,required=True)
+    parser.add_argument('--task',type=Path,required=True)
+    parser.add_argument('--root',type=Path,required=True)
+    args = parser.parse_args()
+    args.root.mkdir(parents=True,exist_ok=True)
+    verify(args.route.resolve(),args.task.resolve(),args.root.resolve())
