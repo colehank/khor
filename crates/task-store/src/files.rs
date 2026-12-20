@@ -8,7 +8,13 @@ pub(super) fn new_directory(path: &Path) -> Result<(), Error> {
         builder.mode(0o700);
     }
     builder.create(path).map_err(|_| Error::Storage)?;
-    check_directory(path)
+    check_directory(path)?;
+    // Persist the new directory entry, separately from syncing its later contents.
+    sync_directory(
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )
 }
 pub(super) fn check_directory(path: &Path) -> Result<(), Error> {
     let metadata = fs::symlink_metadata(path).map_err(|_| Error::Storage)?;

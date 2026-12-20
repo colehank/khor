@@ -15,6 +15,9 @@ const META: TableDefinition<&str, &[u8]> = TableDefinition::new("task_meta_v1");
 const VERSION: u32 = 1;
 const CAPACITY: u64 = 64 * 1024 * 1024;
 const TASKS: u64 = 10000;
+// An existing Head can grow by one byte when JSON true becomes false.
+// This space cannot be consumed by accepting or editing work.
+const CONTROL_RESERVE: u64 = TASKS;
 const MAX_ROW: usize = 128 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,13 @@ pub struct Submission {
     pub applied: bool,
     pub progress: Progress,
 }
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Usage {
+    pub tasks: u64,
+    pub logical_bytes: u64,
+    pub capacity: u64,
+    pub control_reserve: u64,
+}
 
 pub struct Store {
     db: Database,
@@ -72,6 +82,21 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn usage(&self, administrator: &Principal) -> Result<Usage, Error> {
+        administrator.validate()?;
+        if administrator.device != self.identity.node || administrator.admission != "owner" {
+            return Err(Error::NotVisible);
+        }
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
+        Ok(Usage {
+            tasks: budget.tasks,
+            logical_bytes: budget.bytes,
+            capacity: CAPACITY,
+            control_reserve: CONTROL_RESERVE,
+        })
+    }
     /// Only an explicitly new directory may be initialized. Partial initialization is preserved.
     pub fn initialize(path: &Path, owner: &str) -> Result<Self, Error> {
         if !valid_id(owner) {
@@ -139,7 +164,7 @@ impl Store {
             let previous: u64 = get(&meta, "epoch")?.ok_or(Error::Corrupt)?;
             epoch = previous.checked_add(1).ok_or(Error::Capacity)?;
             let budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-            if budget.tasks > TASKS || budget.bytes > CAPACITY {
+            if budget.tasks > TASKS || budget.bytes > CAPACITY + CONTROL_RESERVE {
                 return Err(Error::Corrupt);
             }
             insert_meta(&mut meta, "epoch", &epoch)?;
@@ -392,7 +417,13 @@ impl Store {
         head.view = allowed;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-        put(&mut records, &mut budget, &key, &head)?;
+        put_with_limit(
+            &mut records,
+            &mut budget,
+            &key,
+            &head,
+            CAPACITY + CONTROL_RESERVE,
+        )?;
         save_budget(&mut meta, &budget)?;
         drop(meta);
         drop(records);
@@ -466,6 +497,15 @@ fn put(
     key: &str,
     value: &impl Serialize,
 ) -> Result<(), Error> {
+    put_with_limit(table, budget, key, value, CAPACITY)
+}
+fn put_with_limit(
+    table: &mut redb::Table<'_, &'static str, &'static [u8]>,
+    budget: &mut Budget,
+    key: &str,
+    value: &impl Serialize,
+    limit: u64,
+) -> Result<(), Error> {
     let bytes = serde_json::to_vec(value).map_err(|_| Error::Invalid)?;
     if bytes.len() > MAX_ROW {
         return Err(Error::Capacity);
@@ -480,7 +520,7 @@ fn put(
         .checked_sub(old.unwrap_or(0))
         .and_then(|n| n.checked_add(cost))
         .ok_or(Error::Corrupt)?;
-    if budget.bytes > CAPACITY {
+    if budget.bytes > limit {
         return Err(Error::Capacity);
     }
     table
