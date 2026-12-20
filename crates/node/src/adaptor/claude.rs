@@ -1008,6 +1008,7 @@ impl Adaptor for Claude {
                 file.session_id.clone(),
                 at_ms,
                 Sighting {
+                    state_pending: false,
                     vendor_session_id: file.session_id,
                     title,
                     word,

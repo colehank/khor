@@ -581,43 +581,27 @@ fn attach(
     root: &Path,
     id: &str,
 ) -> Result<(khor_node::gui_host::Attached, Option<String>), String> {
-    let n = Node::open(root.to_path_buf())?;
-    let sid = SessionId(id.to_owned());
-    // **An ended conversation says so, in its own words** (UX-4, decided):
-    // its host is gone (`State::Failed` is a process that is over), and
-    // reaching for it answered a terminal's sentence from the far machine
-    // (「没有可连接的终端：tui/…」) or a command line's from this one.
-    // Read off the row both machines already share, so no wire changes.
-    if n.sessions()?.iter().any(|v| {
-        v.session.id == sid
-            && v.session
-                .state
-                .is_some_and(|stamp| stamp.state == khor_core::State::Failed)
-    }) {
-        return Err(khor_catalog::msg::chat_ended().into());
-    }
-    // **The fork is on the row, not on a flag** (`Node::far_machine`),
-    // the terminal's own rule one door over: a conversation born on
-    // another machine (the wizard's 在哪台) is reached through the pipe
-    // the resident binds onto its host, and what arrives is the same
-    // socket speaking the same frames — nothing below this line knows
-    // there is a network under it. The GUI host ignores the terminal
-    // size; 0×0 is what its own test clients send.
-    let far = n.far_machine(&sid)?;
-    let conn = match &far {
-        Some(machine) => {
-            let (addr, cookie) = crate::term::reach_blocking(root, machine, &sid)?;
-            khor_node::gui_host::connect_at(&addr, &cookie)?
+    khor_node::read_service::with_admitted_node(root, |n| {
+        let sid = SessionId(id.to_owned());
+        let (far, state) = n.interactive_route(&sid)?;
+        if state == Some(khor_core::State::Failed) || (far.is_none() && n.ending(&sid).is_some()) {
+            return Err(khor_catalog::msg::chat_ended().into());
         }
-        None => {
-            n.require_interactive_owner(&sid)?;
-            let dir = n
-                .session_dir(&sid)
-                .ok_or_else(|| khor_catalog::msg::no_such_session(id))?;
-            khor_node::gui_host::connect(&dir)?
-        }
-    };
-    Ok((conn, far))
+        let conn = match &far {
+            Some(machine) => {
+                let (addr, cookie) = crate::term::reach_blocking(root, machine, &sid)?;
+                khor_node::gui_host::connect_at(&addr, &cookie)?
+            }
+            None => {
+                n.require_interactive_owner(&sid)?;
+                let dir = n
+                    .session_dir(&sid)
+                    .ok_or_else(|| khor_catalog::msg::no_such_session(id))?;
+                khor_node::gui_host::connect(&dir)?
+            }
+        };
+        Ok((conn, far))
+    })
 }
 
 fn chat_of(root: &Path, id: &str, lease: &str) -> Result<Arc<Chat>, String> {

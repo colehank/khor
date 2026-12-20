@@ -1323,6 +1323,27 @@ impl LiveKind {
         } else {
             crate::session_content::refuse_control(id)?;
         }
+        // A current registered endpoint proves ownership without sweeping every
+        // vendor transcript. Keep the complete seating path for discovered muxes.
+        if let Some(dir) = self.dir(id)
+            && let Ok((meta, state)) = read_pair(&dir)
+            && (meta.id.is_empty() || meta.id == id.0)
+            && meta.child_owner.is_none()
+            && !face(&dir, &meta, &state).2
+        {
+            let resource = meta.kind == khor_core::kind::SHELL || id.0.starts_with("shell/");
+            if resource {
+                let hosted = crate::host::read_host_file(&dir)
+                    .is_ok_and(|host| crate::link::pid_running(host.host_pid));
+                let viewed = crate::host::read_view_file(&dir)
+                    .is_ok_and(|host| crate::link::pid_running(host.host_pid));
+                if hosted || viewed {
+                    return Ok(());
+                }
+            } else if self.owns_agent_endpoint(id, &crate::adaptor::Procs::snapshot()) {
+                return Ok(());
+            }
+        }
         let current = self.seated(&|_| 0, &|_| false);
         if current.input_owners.contains(id) {
             return Ok(());
@@ -2227,7 +2248,7 @@ impl LiveKind {
                 if guessed.contains(&&id) || other_reporter || native_claude {
                     let (state, unread) =
                         settle_done(sighting.word, sighting.at_ms, watermark(&id.0));
-                    out[seat].state = Some(StateStamp {
+                    out[seat].state = (!sighting.state_pending).then_some(StateStamp {
                         state,
                         at: Millis(sighting.at_ms.max(0) as u64),
                     });
@@ -2253,7 +2274,7 @@ impl LiveKind {
                 kind: Kind(kind.to_owned()),
                 title: sighting.title,
                 home: self.device,
-                state: Some(StateStamp {
+                state: (!sighting.state_pending).then_some(StateStamp {
                     state,
                     at: Millis(sighting.at_ms.max(0) as u64),
                 }),
@@ -2927,19 +2948,22 @@ impl LiveKind {
                 }
                 Form::Agent { from, mux } => {
                     let agent = out[from].clone();
-                    let Some(stamp) = agent.state else {
-                        continue;
-                    };
-                    let (state, unread) =
-                        settle_done(raw[from], stamp.at.0 as i64, watermark(&out[k].id.0));
+                    let reading = agent.state.map(|stamp| {
+                        let (state, unread) =
+                            settle_done(raw[from], stamp.at.0 as i64, watermark(&out[k].id.0));
+                        (
+                            StateStamp {
+                                state,
+                                at: stamp.at,
+                            },
+                            unread,
+                        )
+                    });
                     let r = &mut out[k];
                     r.kind = agent.kind;
                     r.category = agent.category;
-                    r.state = Some(StateStamp {
-                        state,
-                        at: stamp.at,
-                    });
-                    r.unread = unread;
+                    r.state = reading.map(|(stamp, _)| stamp);
+                    r.unread = reading.map_or(0, |(_, unread)| unread);
                     r.dead = false;
                     r.unbacked = false;
                     r.last = agent.last;

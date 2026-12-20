@@ -4945,6 +4945,72 @@ impl Node {
         self.close(id)
     }
 
+    /// Route an interactive attachment by its exact identity. A local
+    /// registry entry still has to pass ownership checks at the attach door;
+    /// absence is an error, never authority to guess a local endpoint.
+    pub fn interactive_route(
+        &self,
+        id: &SessionId,
+    ) -> Result<(Option<String>, Option<State>), String> {
+        // Ordinary local registry entries do not consult peer caches.
+        let observation = id.0.starts_with("observe/");
+        if !observation && self.live.claims(id) {
+            return Ok((None, None));
+        }
+        let mut reported = self.cached_peer_rows();
+        reported.sort_by_key(|(_, age, _)| *age);
+        let mut retained_observation = false;
+        if observation {
+            if let Some(record) = session_content::Observation::read(self.root(), id)? {
+                retained_observation = true;
+                let reference = record.reference;
+                if let Some((name, _, row)) = reported.iter().find(|(_, _, row)| {
+                    row.id == *id
+                        && row.home == reference.home
+                        && row.kind.0 == khor_core::kind::GUI
+                        && row.category.as_deref() == Some(reference.agent.as_str())
+                        && session_content::Observation::id(
+                            reference.home,
+                            reference.namespace,
+                            &reference.agent,
+                            &reference.native_id,
+                        ) == row.id
+                }) {
+                    if row.home != self.device() {
+                        return Ok((Some(name.clone()), row.state.map(|stamp| stamp.state)));
+                    }
+                }
+            }
+            if self.live.claims(id) {
+                return Ok((None, None));
+            }
+        }
+        if retained_observation {
+            return Err(msg::no_such_session(&id.0));
+        }
+        if let Some((name, _, row)) = reported.into_iter().find(|(_, _, row)| row.id == *id) {
+            let roster = self.roster_loaded()?;
+            if !listed(&roster.doc, &row) || row.home == self.device() {
+                return Err(msg::no_such_session(&id.0));
+            }
+            return Ok((Some(name), row.state.map(|stamp| stamp.state)));
+        }
+        // Discovered mux sessions have no registry until first attach. Keep
+        // their existing resolution; owned local sessions never enter it.
+        let view = self
+            .sessions()?
+            .into_iter()
+            .find(|view| view.session.id == *id)
+            .ok_or_else(|| msg::no_such_session(&id.0))?;
+        let state = view.session.state.map(|stamp| stamp.state);
+        if view.session.home == self.device() {
+            Ok((None, state))
+        } else {
+            let (machine, _) = view.source.ok_or_else(|| msg::no_such_session(&id.0))?;
+            Ok((Some(machine), state))
+        }
+    }
+
     /// Which machine this row lives on, when it is not this one.
     ///
     /// **The fork is on the row, not on a flag.** A person types one

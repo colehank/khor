@@ -1406,6 +1406,7 @@ impl Gathering {
                 category: khor_core::category::SHELL,
                 kind: khor_core::kind::SHELL,
                 sighting: Sighting {
+                    state_pending: false,
                     vendor_session_id: leaf_of(&self.session_id, self.created_secs),
                     title: self.title,
                     word,

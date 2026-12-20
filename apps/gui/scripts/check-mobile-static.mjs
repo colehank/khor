@@ -107,8 +107,8 @@ export function checkMobileSources(gui) {
   const QUICK = new Set([
     // Lists and documents on this machine's own disk.
     "workspaces", "tabs_list", "tabs_open", "tabs_go", "tabs_focus",
-    "tabs_close", "tabs_pin", "tabs_save", "tabs_reorder", "ws_rm", "ws_pin", "pin_account", "rename_account", "seen_snapshot",
-    "update_account", "remove_account", "seen", "rename_session",
+    "tabs_close", "tabs_pin", "tabs_save", "tabs_reorder", "ws_rm", "ws_pin", "pin_account", "rename_account",
+    "update_account", "remove_account", "rename_session",
     "rename_machine", "relays", "set_relays", "pin_session", "pin_device", "forget_device",
     "set_watch", "set_receive_dir", "face_choices", "restyle", "recents", "recent_visit", "forget_recent", "find",
     "machine_log", "import_candidates", "agents",
@@ -120,7 +120,7 @@ export function checkMobileSources(gui) {
     "set_lock_timeout", "unlock", "doctor_fix",
     // Attachment reads and leave only touch memory or interrupt a socket;
     // ordered writes are admitted by native_io and complete asynchronously.
-    "attachment_begin", "chat_poll", "chat_leave", "term_attach", "term_stream", "term_leave", "term_drop_progress",
+    "attachment_begin", "chat_poll", "chat_leave", "term_leave", "term_drop_progress",
     // Answers the build knows, or plain memory.
     "backend_probe", "read_diagnostics", // empty probe and bounded in-memory trace snapshot
     "console_catalog", // static command descriptors; no node/network work
@@ -150,6 +150,8 @@ export function checkMobileSources(gui) {
   // The ones that waited on the main thread on 2026-10-02, named so the
   // red says which: each must be `async`.
   const WAITS = [
+    // Session switches can wait on document receipts and terminal attachment.
+    "seen", "seen_snapshot", "term_attach", "term_stream",
     "term_open", "chat_open", "term_drop", "close_session", "usage", "agent_ask",
     "takeover", "takeover_term", "resume_session", "import_sessions",
     "session_recovery", "recover_session", "new_shell_run",

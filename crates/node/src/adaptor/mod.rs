@@ -79,6 +79,9 @@ pub struct Sighting {
     /// Already one of the six. An evidence state this adaptor cannot map
     /// never reaches here — it is counted instead ([`Sweep::unmapped`]).
     pub word: State,
+    /// Identity/liveness is known while a bounded state reader fills its prefix.
+    /// Consumers must publish no state stamp while this flag is set.
+    pub state_pending: bool,
     /// When the word became true, by the vendor's own clock.
     pub at_ms: i64,
     /// Every **live** process this row accounts for.

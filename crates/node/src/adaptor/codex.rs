@@ -967,14 +967,10 @@ impl Adaptor for Codex {
                 }
             };
             taken.push(&rollout.path);
-            let (word, at_ms) = last_word(&rollout.path)
-                // A transcript khor understands completely that records
-                // no turn: the session started and nothing has happened
-                // in it. That is 空闲, and it is a reading rather than a
-                // guess — the absence of turn events is itself the
-                // evidence.
-                .unwrap_or((State::Idle, rollout.started_ms));
+            let reading = discovered_state(&rollout.path, rollout.started_ms);
+            let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
             sweep.rows.push(Sighting {
+                state_pending: reading.is_none(),
                 vendor_session_id: meta.session_id.clone(),
                 title: title_of(meta.cwd.as_deref()),
                 word,
@@ -1021,12 +1017,13 @@ impl Codex {
                 sweep.unmapped += 1;
                 continue;
             };
-            let (word, at_ms) =
-                last_word(&rollout.path).unwrap_or((State::Idle, rollout.started_ms));
+            let reading = discovered_state(&rollout.path, rollout.started_ms);
+            let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
             if !meta.is_subagent {
                 sweep.terminal_threads.push(meta.session_id.clone());
             }
             sweep.rows.push(Sighting {
+                state_pending: reading.is_none(),
                 vendor_session_id: meta.session_id.clone(),
                 title: title_of(meta.cwd.as_deref()),
                 word,
@@ -1224,6 +1221,9 @@ impl<R: std::io::BufRead> std::io::Read for StateLine<'_, R> {
 struct StateCursor {
     metadata: std::fs::Metadata,
     upto: u64,
+    // Earlier bytes remain unknown until a bounded backward refresh finds
+    // the last state event or reaches the start of the rollout.
+    prefix: Option<u64>,
     word: Option<(State, Option<i64>)>,
     answer: Option<(State, Option<i64>)>,
     used: std::time::Instant,
@@ -1244,39 +1244,69 @@ fn same_rollout(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 }
 
 #[derive(Default)]
-struct StateCache(std::collections::HashMap<PathBuf, StateCursor>);
+struct StateCache {
+    cursors: std::collections::HashMap<PathBuf, StateCursor>,
+    last_read_succeeded: bool,
+}
 
 impl StateCache {
     fn read(&mut self, path: &Path) -> Option<(State, i64)> {
-        use std::io::{Read, Seek, SeekFrom};
+        self.last_read_succeeded = false;
+        self.read_inner(path)
+    }
+
+    fn read_inner(&mut self, path: &Path) -> Option<(State, i64)> {
+        use std::io::{BufRead, Read, Seek, SeekFrom};
         let mut file = std::fs::File::open(path).ok()?;
         let metadata = file.metadata().ok()?;
         let previous = self
-            .0
+            .cursors
             .get_mut(path)
             .filter(|c| same_rollout(&c.metadata, &metadata));
         if let Some(c) = previous.as_ref()
             && c.metadata.len() == metadata.len()
             && c.metadata.modified().ok() == metadata.modified().ok()
         {
-            let c = self.0.get_mut(path)?;
+            let c = self.cursors.get_mut(path)?;
             c.used = std::time::Instant::now();
             #[cfg(test)]
             {
                 c.scanned = 0;
             }
+            self.last_read_succeeded = true;
             return c
                 .answer
                 .and_then(|(w, at)| Some((w, at.or_else(|| mtime_ms(path))?)));
         }
-        // A shorter file, a replacement, or an in-place rewrite of equal
-        // length starts over. A growing file resumes at the last newline.
-        let (from, mut word) = previous
-            .filter(|c| metadata.len() > c.metadata.len())
-            .map_or((0, None), |c| (c.upto, c.word));
+        // Cold/open discovery reads a recent bounded window. A missing state
+        // stays unknown while an isolated background reader fills the prefix.
+        const WINDOW: u64 = 1024 * 1024;
+        let previous = previous.filter(|c| metadata.len() > c.metadata.len());
+        let end = metadata.len();
+        let incremental = previous.as_ref().filter(|c| end - c.upto <= WINDOW);
+        let from = incremental.map_or(end.saturating_sub(WINDOW), |c| c.upto);
+        let mut word = incremental.and_then(|c| c.word);
+        let mut prefix = incremental.and_then(|c| c.prefix);
         file.seek(SeekFrom::Start(from)).ok()?;
-        let mut reader = std::io::BufReader::new(file.take(metadata.len() - from));
+        let mut reader = std::io::BufReader::new(file.take(end - from));
         let mut upto = from;
+        if incremental.is_none() && from > 0 {
+            // Discard the first fragment without allocating a huge tool result.
+            loop {
+                let chunk = reader.fill_buf().ok()?;
+                if chunk.is_empty() {
+                    break;
+                }
+                let newline = chunk.iter().position(|b| *b == b'\n');
+                let consumed = newline.map_or(chunk.len(), |i| i + 1);
+                reader.consume(consumed);
+                upto += consumed as u64;
+                if newline.is_some() {
+                    break;
+                }
+            }
+            prefix = Some(from);
+        }
         let mut provisional = None;
         #[cfg(test)]
         let mut scanned = 0;
@@ -1323,23 +1353,30 @@ impl StateCache {
             upto += line.bytes;
         }
         let answer = provisional.or(word);
+        if word.is_some() {
+            prefix = None;
+        }
+        if from == 0 && incremental.is_none() {
+            prefix = None;
+        }
         // One process normally sees a handful of active threads. Old paths
         // must not turn a long-running registry into another unbounded cache.
-        if self.0.len() >= 256
-            && !self.0.contains_key(path)
+        if self.cursors.len() >= 256
+            && !self.cursors.contains_key(path)
             && let Some(old) = self
-                .0
+                .cursors
                 .iter()
                 .min_by_key(|(_, c)| c.used)
                 .map(|(p, _)| p.clone())
         {
-            self.0.remove(&old);
+            self.cursors.remove(&old);
         }
-        self.0.insert(
+        self.cursors.insert(
             path.to_owned(),
             StateCursor {
                 metadata,
                 upto,
+                prefix,
                 word,
                 answer,
                 used: std::time::Instant::now(),
@@ -1347,18 +1384,238 @@ impl StateCache {
                 scanned,
             },
         );
+        self.last_read_succeeded = true;
         answer.and_then(|(w, at)| Some((w, at.or_else(|| mtime_ms(path))?)))
     }
 }
 
-/// Serialize same-file refreshes across concurrent list/background callers.
-fn last_word(path: &Path) -> Option<(State, i64)> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<StateCache>> = std::sync::OnceLock::new();
-    CACHE
+#[derive(Default)]
+struct StateSlot {
+    cache: std::sync::Mutex<StateCache>,
+    scanning: std::sync::atomic::AtomicBool,
+}
+
+// The registry lock covers lookup only; each file has an independent cursor.
+fn state_cache(path: &Path) -> std::sync::Arc<StateSlot> {
+    type Slot = std::sync::Arc<StateSlot>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Slot>>> =
+        std::sync::OnceLock::new();
+    let mut entries = CACHE
         .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if !entries.contains_key(path) && entries.len() >= 256 {
+        if let Some(old) = entries
+            .iter()
+            .find(|(_, slot)| std::sync::Arc::strong_count(slot) == 1)
+            .map(|(path, _)| path.clone())
+        {
+            entries.remove(&old);
+        }
+    }
+    entries.entry(path.to_owned()).or_default().clone()
+}
+
+#[cfg(test)]
+fn last_word(path: &Path) -> Option<(State, i64)> {
+    state_cache(path)
+        .cache
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .read(path)
+}
+
+// Walk complete JSONL boundaries backwards using a fixed buffer. The newest
+// useful event usually precedes a large tool-result record; locating its start
+// requires reading bytes but never parsing all older history or buffering a line.
+fn newest_state_cursor(path: &Path) -> Option<StateCursor> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let end = metadata.len();
+    let mut offset = end;
+    let mut line_end = end;
+    let mut upto = None;
+    let mut provisional = None;
+    let mut word = None;
+    let mut buffer = [0u8; 64 * 1024];
+    'scan: while offset > 0 {
+        let start = offset.saturating_sub(buffer.len() as u64);
+        let len = (offset - start) as usize;
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut buffer[..len]).ok()?;
+        for index in (0..len).rev() {
+            if buffer[index] != b'\n' {
+                continue;
+            }
+            let after = start + index as u64 + 1;
+            upto.get_or_insert(after);
+            if after < line_end {
+                if let Some(event) = state_in_range(&mut file, after, line_end)? {
+                    if line_end == end && upto == Some(after) {
+                        provisional = Some(event);
+                    } else {
+                        word = Some(event);
+                        break 'scan;
+                    }
+                }
+                line_end = after;
+            }
+        }
+        offset = start;
+    }
+    if word.is_none() && line_end > 0 {
+        if let Some(event) = state_in_range(&mut file, 0, line_end)? {
+            if upto.is_none() {
+                provisional = Some(event);
+            } else {
+                word = Some(event);
+            }
+        }
+    }
+    let after = file.metadata().ok()?;
+    if after.len() < end
+        || (after.len() == end && after.modified().ok() != metadata.modified().ok())
+    {
+        return None;
+    }
+    Some(StateCursor {
+        metadata,
+        upto: upto.unwrap_or(0),
+        prefix: None,
+        word,
+        answer: provisional.or(word),
+        used: std::time::Instant::now(),
+        #[cfg(test)]
+        scanned: end - offset,
+    })
+}
+
+// Read just the discriminator first. Returning early from this visitor avoids
+// parsing megabytes of irrelevant response_item payload after its type field.
+fn state_in_range(
+    file: &mut std::fs::File,
+    start: u64,
+    end: u64,
+) -> Option<Option<(State, Option<i64>)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    struct EventKind<'a>(&'a mut Option<bool>);
+    impl<'de> serde::de::Visitor<'de> for EventKind<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("record object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "type" {
+                    *self.0 = Some(map.next_value::<String>()? == "event_msg");
+                    // A successful map visitor must consume its closing brace.
+                    // Abort explicitly after capturing the discriminator so a
+                    // large irrelevant payload is never traversed here.
+                    return Err(serde::de::Error::custom("state discriminator captured"));
+                }
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(())
+        }
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut reader = std::io::BufReader::new((&mut *file).take(end - start));
+    let mut decoder = serde_json::Deserializer::from_reader(&mut reader);
+    let mut captured = None;
+    let result = serde::de::Deserializer::deserialize_map(&mut decoder, EventKind(&mut captured));
+    if result.as_ref().is_err_and(serde_json::Error::is_io) {
+        return None;
+    }
+    if captured != Some(true) {
+        return Some(None);
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let reader = std::io::BufReader::new((&mut *file).take(end - start));
+    let record = match serde_json::from_reader::<_, StateRecord>(reader) {
+        Ok(record) if record.kind == "event_msg" => record,
+        Err(error) if error.is_io() => return None,
+        _ => return Some(None),
+    };
+    let Some(mut state) = word_of(&record.payload.kind) else {
+        return Some(None);
+    };
+    if matches!(
+        record.payload.kind.as_str(),
+        "turn_aborted" | "task_complete" | "turn_complete"
+    ) && record.payload.error.is_some()
+    {
+        state = State::Errored;
+    }
+    let at = record
+        .timestamp
+        .and_then(|time| time.parse::<jiff::Timestamp>().ok())
+        .map(|time| time.as_millisecond());
+    Some(Some((state, at)))
+}
+
+fn merge_state_prefix(cache: &mut StateCache, path: &Path, fresh: StateCursor) {
+    if cache.cursors.get(path).is_some_and(|current| {
+        current.prefix.is_some()
+            && same_rollout(&current.metadata, &fresh.metadata)
+            && (current.metadata.len() != fresh.metadata.len()
+                || current.metadata.modified().ok() == fresh.metadata.modified().ok())
+    }) {
+        // Retain the scanned snapshot even if this rollout grew meanwhile.
+        // The next foreground read validates and resumes its append cursor.
+        cache.cursors.insert(path.to_owned(), fresh);
+    }
+}
+
+fn fill_state_prefix(path: &Path, slot: &std::sync::Arc<StateSlot>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    if slot.scanning.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if RUNNING
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < 2).then_some(n + 1)
+        })
+        .is_err()
+    {
+        slot.scanning.store(false, Ordering::Release);
+        return;
+    }
+    let path = path.to_owned();
+    let worker_slot = slot.clone();
+    let result = std::thread::Builder::new()
+        .name("codex-state-prefix".into())
+        .spawn(move || {
+            if let Some(fresh) = newest_state_cursor(&path) {
+                let mut cache = worker_slot.cache.lock().unwrap_or_else(|p| p.into_inner());
+                merge_state_prefix(&mut cache, &path, fresh);
+            }
+            worker_slot.scanning.store(false, Ordering::Release);
+            RUNNING.fetch_sub(1, Ordering::AcqRel);
+        });
+    if result.is_err() {
+        slot.scanning.store(false, Ordering::Release);
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn discovered_state(path: &Path, started_ms: i64) -> Option<(State, i64)> {
+    let slot = state_cache(path);
+    let mut cache = slot.cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(word) = cache.read(path) {
+        return Some(word);
+    }
+    if !cache.last_read_succeeded {
+        return None;
+    }
+    let cursor = cache.cursors.get(path)?;
+    if cursor.prefix.is_none() {
+        return Some((State::Idle, started_ms));
+    }
+    drop(cache);
+    fill_state_prefix(path, &slot);
+    None
 }
 
 fn mtime_ms(path: &Path) -> Option<i64> {
@@ -2161,6 +2418,36 @@ mod current {
     }
 
     #[test]
+    fn a_pending_state_keeps_writer_identity_and_a_visible_unknown_row() {
+        use crate::adaptor::Discovery;
+        use crate::live::LiveKind;
+        let home = Home::new("pending-state-row");
+        let path = home.rollout(THREAD, "", "");
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        let _writer = home.writer(THREAD);
+        // Hold off the optional background fill to observe the cold answer.
+        let slot = state_cache(&path);
+        slot.scanning
+            .store(true, std::sync::atomic::Ordering::Release);
+        let codex = Codex::at(home.0.clone());
+        let sweep = codex.sweep(&Procs::default());
+        assert_eq!(sweep.terminal_threads, vec![THREAD.to_owned()]);
+        assert_eq!(sweep.rows.len(), 1);
+        assert!(sweep.rows[0].state_pending);
+        let base = home.0.parent().unwrap();
+        let kind = LiveKind::new(base.to_path_buf(), khor_core::DeviceId([9; 32])).discovering(
+            std::sync::Arc::new(Discovery::at(base).with_procs(Procs::default())),
+        );
+        let rows = kind.rows(|_| 0);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].state.is_none());
+        assert!(!rows[0].dead);
+        slot.scanning
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    #[test]
     fn a_writer_backed_row_updates_its_preview_state_and_unread_without_a_pid() {
         use crate::adaptor::Discovery;
         use crate::live::LiveKind;
@@ -2470,6 +2757,147 @@ mod current {
         assert_eq!(last_word(&path), Some((State::Done, expected)));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cold_state_read_is_bounded_on_a_multi_gigabyte_rollout() {
+        use std::io::{Seek, SeekFrom, Write};
+        let home = Home::new("state-sparse-tail");
+        let path = home.rollout(THREAD, "", "");
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(3 * 1024 * 1024 * 1024).unwrap();
+        file.seek(SeekFrom::End(0)).unwrap();
+        writeln!(
+            file,
+            "\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}"
+        )
+        .unwrap();
+        let mut cache = StateCache::default();
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
+        assert!(cache.cursors[&path].scanned <= 1024 * 1024);
+        assert!(cache.cursors[&path].prefix.is_none());
+    }
+
+    #[test]
+    fn unknown_prefix_is_not_idle_and_full_recovery_keeps_the_latest_event() {
+        use std::io::Write;
+        let home = Home::new("state-unknown-prefix");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        );
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        // The newest state itself is larger than the tail budget. A tail
+        // fragment must never override it with an older completion or Idle.
+        write!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"ignored\":\""
+        )
+        .unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        writeln!(file, "\"}}}}\ninvalid-record").unwrap();
+        let mut cache = StateCache::default();
+        assert_eq!(cache.read(&path), None);
+        assert!(cache.cursors[&path].prefix.is_some());
+        let recovered = newest_state_cursor(&path).unwrap();
+        assert_eq!(recovered.answer.unwrap().0, State::Done);
+        assert!(recovered.prefix.is_none());
+    }
+
+    #[test]
+    fn backward_state_scan_preserves_partial_and_invalid_record_semantics() {
+        let home = Home::new("state-reverse-lines");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n",
+        );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{{\"type\":\"response_item\",\"payload\":\"").unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024 + 17]).unwrap();
+        writeln!(file, "\"}}\ninvalid-record").unwrap();
+        write!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\"}}"
+        )
+        .unwrap();
+        let incomplete = newest_state_cursor(&path).unwrap();
+        assert_eq!(incomplete.answer.unwrap().0, State::Done);
+        write!(file, "}}").unwrap();
+        let provisional = newest_state_cursor(&path).unwrap();
+        assert_eq!(provisional.answer.unwrap().0, State::Busy);
+        assert_eq!(provisional.word.unwrap().0, State::Done);
+        writeln!(file, "invalid-after-object").unwrap();
+        let invalid = newest_state_cursor(&path).unwrap();
+        assert_eq!(invalid.answer.unwrap().0, State::Done);
+    }
+
+    #[test]
+    fn a_growing_rollout_reuses_a_completed_prefix_instead_of_rescanning_history() {
+        let home = Home::new("state-prefix-growth");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        writeln!(file).unwrap();
+        let mut cache = StateCache::default();
+        assert!(cache.read(&path).is_none());
+        let snapshot = newest_state_cursor(&path).unwrap();
+        let snapshot_end = snapshot.upto;
+        writeln!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\"}}}}"
+        )
+        .unwrap();
+        assert!(cache.read(&path).is_none());
+        merge_state_prefix(&mut cache, &path, snapshot);
+        assert_eq!(cache.read(&path).unwrap().0, State::Busy);
+        assert_eq!(
+            cache.cursors[&path].scanned,
+            file.metadata().unwrap().len() - snapshot_end
+        );
+        let old = newest_state_cursor(&path).unwrap();
+        writeln!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}"
+        )
+        .unwrap();
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
+        merge_state_prefix(&mut cache, &path, old);
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
+    }
+
+    #[test]
+    fn independent_rollouts_do_not_share_the_state_reader_lock() {
+        let home = Home::new("state-file-locks");
+        let first = home.0.join("one.jsonl");
+        let second = home.0.join("two.jsonl");
+        std::fs::write(
+            &second,
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        )
+        .unwrap();
+        let first_slot = state_cache(&first);
+        let _held = first_slot.cache.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || sender.send(discovered_state(&second, 0)).unwrap());
+        assert_eq!(
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .0,
+            State::Busy
+        );
+        worker.join().unwrap();
+    }
+
     #[test]
     fn state_cache_only_reads_new_bytes_and_revisits_partial_records() {
         use std::io::Write;
@@ -2481,13 +2909,13 @@ mod current {
         );
         let mut cache = StateCache::default();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        assert!(cache.0[&path].scanned > 0);
+        assert!(cache.cursors[&path].scanned > 0);
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
         assert_eq!(
-            cache.0[&path].scanned, 0,
+            cache.cursors[&path].scanned, 0,
             "unchanged files are not reparsed"
         );
-        let before = cache.0[&path].upto;
+        let before = cache.cursors[&path].upto;
         let tail = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}";
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -2496,11 +2924,11 @@ mod current {
         write!(f, "{tail}").unwrap();
         f.flush().unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        assert_eq!(cache.0[&path].upto, before);
+        assert_eq!(cache.cursors[&path].upto, before);
         writeln!(f, "}}").unwrap();
         f.flush().unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].scanned, tail.len() as u64 + 2);
+        assert_eq!(cache.cursors[&path].scanned, tail.len() as u64 + 2);
         // A complete JSON record without its final newline is still visible,
         // but its bytes remain uncommitted until the writer terminates it.
         write!(
@@ -2535,9 +2963,9 @@ mod current {
         f.flush().unwrap();
         let mut cache = StateCache::default();
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].upto, f.metadata().unwrap().len());
+        assert_eq!(cache.cursors[&path].upto, f.metadata().unwrap().len());
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].scanned, 0);
+        assert_eq!(cache.cursors[&path].scanned, 0);
     }
 
     #[test]
@@ -2557,7 +2985,7 @@ mod current {
         )
         .unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        let previous = cache.0[&path].metadata.modified().unwrap();
+        let previous = cache.cursors[&path].metadata.modified().unwrap();
         std::fs::write(
             &path,
             "{\"type\":\"event_msg\",\"payload\":{\"type\":\"turn_aborted\"}}\n",

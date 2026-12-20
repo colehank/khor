@@ -1725,18 +1725,19 @@ table had no way to say so. A helper that re-reads what the caller
 just read is a helper that costs more than it saves. */
 
 pub fn seen(root: &Path, id: &str, at_ms: Option<i64>) -> Result<(), String> {
-    let node = open(root)?;
     let id = SessionId(id.to_owned());
-    match at_ms {
+    khor_node::read_service::with_admitted_node(root, |node| match at_ms {
         Some(at) => node.seen_through(&id, at),
         None => node.seen(&id),
-    }
+    })
 }
 
 pub use khor_node::SeenMessage;
 
 pub fn seen_snapshot(root: &Path, id: &str, messages: &[SeenMessage]) -> Result<(), String> {
-    open(root)?.seen_snapshot(&SessionId(id.to_owned()), messages)
+    khor_node::read_service::with_admitted_node(root, |node| {
+        node.seen_snapshot(&SessionId(id.to_owned()), messages)
+    })
 }
 
 /// Names a session, for everyone; an empty title takes the name back so
