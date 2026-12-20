@@ -561,13 +561,22 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             // proof on this store. Retire the old registration and validate
             // the replacement entirely through the cold path.
             let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
-            if entries.get(&canonical).is_some_and(|entry| entry.id == *id) {
+            candidate = if entries.get(&canonical).is_some_and(|entry| entry.id == *id) {
                 entries.remove(&canonical);
                 epoch.fetch_add(1, Ordering::SeqCst);
-            }
+                None
+            } else {
+                // A new resident may already own the replacement. Validate
+                // that registration rather than stepping around it via cold.
+                entries.get(&canonical).and_then(|entry| {
+                    entry
+                        .node
+                        .upgrade()
+                        .map(|node| (entry.id, entry.anchor, node))
+                })
+            };
             drop(entries);
             epoch_at_open = epoch.load(Ordering::SeqCst);
-            candidate = None;
         }
         if let Some((id, registered_anchor, node)) = candidate {
             // Preserve ClientRead's existing lexical source-domain boundary.
@@ -580,9 +589,19 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                 };
                 if let Some(generation) = generation? {
                     if generation.authority.root == canonical
-                        && generation.authority.anchor == registered_anchor
-                        && generation.admitted
+                        && (registered_anchor.is_none() || generation.authority.anchor.is_some())
                     {
+                        // A settled, validated adoption may replace the root
+                        // without replacing the Node. Once any root is known,
+                        // its removal must never fall back to Legacy admission.
+                        if let Some(anchor) = generation.authority.anchor {
+                            let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(entry) =
+                                entries.get_mut(&canonical).filter(|entry| entry.id == id)
+                            {
+                                entry.anchor = Some(anchor);
+                            }
+                        }
                         read_trace::Span::event("read_service_hit", id);
                         let reader = Reader {
                             valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -880,6 +899,44 @@ mod tests {
         legacy.finish(Ok(())).unwrap();
         assert!(legacy.generation.authority.anchor.is_none());
         assert!(legacy.generation.admitted);
+    }
+
+    #[test]
+    fn settled_root_adoption_reuses_resident_and_retires_previous_results() {
+        let (directory, node) = fixture();
+        let _registration = register(&node).unwrap();
+        let old = open(directory.path()).unwrap();
+        let key = iroh::SecretKey::generate();
+        let bytes = khor_net::trust::genesis(
+            &key,
+            crate::now_ms(),
+            &[khor_net::trust::Member::device(node.device().0)],
+        );
+        let roster = khor_net::trust::verify_roster(&bytes, &key.public()).unwrap();
+        let loaded = node.devices_loaded().unwrap();
+        loaded.doc.put_roster("reader-adoption", &bytes).unwrap();
+        loaded
+            .doc
+            .set_cert(
+                node.device_str(),
+                roster.signed_cert(&node.device().0).unwrap(),
+            )
+            .unwrap();
+        let mut store = loaded.store;
+        store.flush(&loaded.doc).unwrap();
+        crate::doc_transfer_state::publish_anchor(
+            directory.path(),
+            format!("{}\n", key.public()).as_bytes(),
+        )
+        .unwrap();
+        assert!(old.check().is_err());
+        let adopted = open(directory.path()).unwrap();
+        assert!(Arc::ptr_eq(&adopted.node, &node));
+        assert!(adopted.generation.admitted);
+        adopted.check().unwrap();
+        with_admitted_node(directory.path(), |_| Ok(())).unwrap();
+        std::fs::remove_file(directory.path().join(".khor/root.pub")).unwrap();
+        assert!(open(directory.path()).is_err());
     }
 
     #[test]
