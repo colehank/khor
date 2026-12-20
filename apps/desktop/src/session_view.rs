@@ -40,6 +40,8 @@ pub struct SessionView {
     follow_on_reflow: bool,
     stream: StreamState,
     offer: Option<InputOffer>,
+    offer_at: Option<Instant>,
+    offering: bool,
     pending: Option<Pending>,
     discarded: Option<PendingReceipt>,
     sending: bool,
@@ -75,6 +77,8 @@ impl SessionView {
             follow_on_reflow: false,
             stream: StreamState::Loading,
             offer: None,
+            offer_at: None,
+            offering: false,
             pending: None,
             discarded: None,
             sending: false,
@@ -154,11 +158,85 @@ impl SessionView {
         self.notice = "此会话的访问已失效";
         cx.notify();
     }
+    fn offer_fresh(&self) -> bool {
+        self.offer.is_some()
+            && self
+                .offer_at
+                .is_some_and(|when| when.elapsed() <= Duration::from_millis(750))
+            && !self.host_exited
+            && self.stream != StreamState::Revoked
+            && !self.handle.is_retired()
+    }
+    fn expire_offer(&mut self, cx: &mut Context<Self>) {
+        if self.offer.is_some() && !self.offer_fresh() {
+            self.offer = None;
+            self.offer_at = None;
+            cx.notify();
+        }
+    }
+    fn refresh_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.offering || self.host_exited || self.stream == StreamState::Revoked {
+            return;
+        }
+        self.offering = true;
+        let handle = self.handle.clone();
+        let epoch = self.epoch;
+        let offer_epoch = self.offer_epoch;
+        let started = Instant::now();
+        let work = cx
+            .background_executor()
+            .spawn(async move { handle.write_offer() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    this.offering = false;
+                    if epoch != this.epoch {
+                        return;
+                    }
+                    if this.handle.is_retired() || matches!(result, Err(ReadFailure::Revoked)) {
+                        this.revoke(window, cx);
+                        return;
+                    }
+                    let previous = this
+                        .offer
+                        .as_ref()
+                        .map(|offer| (offer.sequence, offer.nonce.clone()));
+                    if offer_epoch == this.offer_epoch
+                        && !this.host_exited
+                        && started.elapsed() <= Duration::from_millis(750)
+                        && let Ok(offer) = result
+                    {
+                        this.offer = offer.offer.filter(|value| {
+                            offer.input_ready
+                                && value.sequence >= this.accepted_floor
+                                && !this.pending.as_ref().is_some_and(|pending| {
+                                    pending.receipt.request_id() == value.sequence.to_string()
+                                })
+                        });
+                        this.offer_at = Some(started);
+                    }
+                    this.expire_offer(cx);
+                    if previous
+                        != this
+                            .offer
+                            .as_ref()
+                            .map(|offer| (offer.sequence, offer.nonce.clone()))
+                    {
+                        cx.notify();
+                    }
+                })
+            });
+        })
+        .detach();
+    }
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.handle.is_retired() {
             self.revoke(window, cx);
             return;
         }
+        self.expire_offer(cx);
+        self.refresh_offer(window, cx);
         if !self.reading && self.stream == StreamState::Ended {
             self.reading = true;
             let handle = self.handle.clone();
@@ -187,46 +265,24 @@ impl SessionView {
             let handle = self.handle.clone();
             let cursor = self.transcript.cursor;
             let epoch = self.epoch;
-            let offer_epoch = self.offer_epoch;
-            let work = cx.background_executor().spawn(async move {
-                let output = handle.read_available(cursor);
-                let offer = if output
-                    .as_ref()
-                    .is_err_and(|failure| *failure == ReadFailure::Revoked)
-                {
-                    Err(ReadFailure::Revoked)
-                } else if output
-                    .as_ref()
-                    .is_ok_and(|outputs| outputs.last().is_some_and(|output| output.exited))
-                {
-                    Err(ReadFailure::Unconfirmed)
-                } else {
-                    handle.write_offer()
-                };
-                (output, offer)
-            });
+            let work = cx
+                .background_executor()
+                .spawn(async move { handle.read_available(cursor) });
             cx.spawn_in(window, async move |weak, cx| {
-                let (output, offer) = work.await;
+                let result = work.await;
                 let _ = cx.update(|window, app| {
                     weak.update(app, |this, cx| {
                         this.reading = false;
                         if epoch != this.epoch {
                             return;
                         }
-                        if this.handle.is_retired()
-                            || matches!(output, Err(ReadFailure::Revoked))
-                            || matches!(offer, Err(ReadFailure::Revoked))
-                        {
+                        if this.handle.is_retired() || matches!(result, Err(ReadFailure::Revoked)) {
                             this.revoke(window, cx);
                             return;
                         }
-                        let previous_stream = this.stream;
-                        let previous_offer = this
-                            .offer
-                            .as_ref()
-                            .map(|offer| (offer.sequence, offer.nonce.clone()));
+                        let previous = this.stream;
                         let mut changed = false;
-                        match output {
+                        match result {
                             Ok(outputs) => {
                                 let maximum = this
                                     .list_scroll
@@ -237,7 +293,7 @@ impl SessionView {
                                         (size.contents.height - size.item.height).max(px(0.))
                                     })
                                     .unwrap_or(px(0.));
-                                let following = this.scroll.offset().y + maximum >= -px(1.);
+                                let following = this.scroll.offset().y + maximum <= px(1.);
                                 let mut appended = false;
                                 for output in outputs {
                                     appended |= output.next > this.transcript.cursor;
@@ -266,28 +322,11 @@ impl SessionView {
                                 }
                             }
                         }
-                        // A transient metadata refusal leaves the previous independent offer intact.
-                        if offer_epoch == this.offer_epoch
-                            && let Ok(offer) = offer
-                        {
-                            this.offer = offer.offer.filter(|value| {
-                                offer.input_ready
-                                    && value.sequence >= this.accepted_floor
-                                    && !this.pending.as_ref().is_some_and(|pending| {
-                                        pending.receipt.request_id() == value.sequence.to_string()
-                                    })
-                            });
+                        if this.host_exited && this.offer.take().is_some() {
+                            this.offer_at = None;
+                            changed = true;
                         }
-                        if this.host_exited {
-                            this.offer = None;
-                        }
-                        changed |= previous_stream != this.stream
-                            || previous_offer
-                                != this
-                                    .offer
-                                    .as_ref()
-                                    .map(|offer| (offer.sequence, offer.nonce.clone()));
-                        if changed {
+                        if changed || previous != this.stream {
                             cx.notify();
                         }
                     })
@@ -300,6 +339,7 @@ impl SessionView {
         }
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.expire_offer(cx);
         if self.input.read(cx).composing() || self.sending || self.stream == StreamState::Revoked {
             return;
         }
@@ -563,7 +603,7 @@ impl SessionView {
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
             "stream_confirmed":matches!(self.stream,StreamState::Live|StreamState::Ended),"pending":self.pending.is_some(),
-            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().map(|offer|offer.sequence)})
+            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().filter(|_|self.offer_fresh()).map(|offer|offer.sequence)})
     }
 }
 impl Render for SessionView {
@@ -605,7 +645,7 @@ impl Render for SessionView {
             StreamState::Loading => "正在确认会话",
             StreamState::Live if self.transcript.gap => "已连接原宿主 · 较早输出已略去",
             StreamState::Live => "已连接原宿主",
-            StreamState::Stalled => "暂时无法确认，保留上次内容",
+            StreamState::Stalled => "输出暂不可用，保留内容",
             StreamState::Draining => "宿主已结束，正在读取余下输出",
             StreamState::Ended => "宿主已结束，保留记录",
             StreamState::Revoked => "此会话的访问已失效",
@@ -634,7 +674,7 @@ impl Render for SessionView {
                             "已结束"
                         } else if self.pending.is_some() {
                             "核实原请求"
-                        } else if self.offer.is_some() {
+                        } else if self.offer_fresh() {
                             "可发送"
                         } else {
                             "等待写入就绪"

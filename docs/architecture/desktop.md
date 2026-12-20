@@ -88,6 +88,12 @@ authority. A full scan removes only independently confirmed withdrawn records,
 never an unseen record from an incomplete scan. At most 16 view entities are
 cached; drafts and unresolved input protect a view from automatic eviction.
 
+Writer readiness is independently refreshed from the Host and expires after
+750ms without a new confirmation, measured conservatively from query start.
+Output and readiness each have at most one in-flight request per view; output
+contention cannot erase fresh independent writer confirmation. Neither cached
+readiness nor a receipt bypasses the write entry point's scoped authority check.
+
 Input uses the intent-bound Host offer and receipt from decision 0013. An offer
 is consumed locally before dispatch; accepted sequence floors and refresh epochs
 prevent old offers from returning. Unknown writes are never resent. The first

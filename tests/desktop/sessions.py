@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Owned native windows + real Shell. Input stays inside GPUI's native input handler."""
-import json,os,plistlib,signal,socket,struct,subprocess,sys,time
+import json,os,plistlib,signal,socket,struct,subprocess,sys,time,threading,concurrent.futures
 from pathlib import Path
 if not __debug__:raise RuntimeError('run without Python -O')
 bins,root=map(lambda value:Path(value).resolve(),sys.argv[1:3])
 root.mkdir(mode=0o700);os.umask(0o077);(root/'home').mkdir();runtime=root/'runtime'
-node=None;session=None;windows=[];serial=0;restores={}
+node=None;session=None;windows=[];serial=0;restores={};proxy=None;original_record=None
 def exact(stream,count):
     data=b''
     while len(data)<count:
@@ -20,6 +20,34 @@ def call(endpoint,op):
         count=struct.unpack('>I',exact(stream,4))[0]
         if count>8*1024*1024:raise RuntimeError('oversized reply')
         return json.loads(exact(stream,count))
+class ControlledProxy:
+    # Owned test-only transport; every admitted business request goes to the real Host.
+    def __init__(self,endpoint):
+        self.endpoint=dict(endpoint);self.mode='on';self.stopped=False
+        self.listener=socket.socket();self.listener.bind(('127.0.0.1',0));self.listener.listen(16);self.listener.settimeout(.1)
+        self.port=self.listener.getsockname()[1];self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=8);self.capacity=threading.BoundedSemaphore(8)
+        self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
+    def run(self):
+        while not self.stopped:
+            try:stream,_=self.listener.accept()
+            except socket.timeout:continue
+            except OSError:break
+            if not self.capacity.acquire(False):stream.close();continue
+            self.pool.submit(self.forward,stream)
+    def forward(self,stream):
+        try:
+            with stream:
+                stream.settimeout(3)
+                if self.mode=='off':return
+                count=struct.unpack('>I',exact(stream,4))[0]
+                if count>256*1024:raise RuntimeError('oversized test request')
+                request=json.loads(exact(stream,count));op=request['op']
+                reply={'ok':False,'value':'temporary read contention'} if self.mode=='read_busy' and isinstance(op,dict) and 'Read' in op else call(self.endpoint,op)
+                data=json.dumps(reply).encode();stream.sendall(struct.pack('>I',len(data))+data)
+        except (OSError,EOFError,ValueError):pass
+        finally:self.capacity.release()
+    def close(self):
+        self.stopped=True;self.listener.close();self.thread.join(timeout=5);self.pool.shutdown(wait=True)
 def wait(predicate,within=20):
     deadline=time.monotonic()+within
     while time.monotonic()<deadline:
@@ -63,6 +91,9 @@ try:
     endpoint=wait(lambda:json.loads((runtime/'node.json').read_text()))
     session=call(endpoint,{'Create':{'request':'native-window-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}})['value']
     scope={'session':session['id'],'generation':session['generation']}
+    record_path=runtime/'sessions'/session['id']/'session.json';original_record=record_path.read_bytes();record_value=json.loads(original_record)
+    proxy=ControlledProxy(record_value['endpoint']);record_value['endpoint']['port']=proxy.port
+    record_path.write_text(json.dumps(record_value));record_path.chmod(0o600)
     wide=launch('wide','820x600');narrow=launch('narrow','400x500')
     assert state(wide)['ready_sequence']==state(narrow)['ready_sequence']
     # Independent window intents compete for the same live offer; only one executes.
@@ -87,6 +118,17 @@ try:
     catchup_seconds=time.monotonic()-started;assert catchup_seconds<2.2
     number=command(wide,text='live scroll draft',focus=True,scroll_y=-256);completed(wide,number)
     wait(lambda:abs(state(wide)['scroll_y']+256)<1);time.sleep(.8);assert abs(state(wide)['scroll_y']+256)<1
+    # Output contention does not disable independently refreshed writer confirmation.
+    proxy.mode='read_busy'
+    wait(lambda:not state(wide)['stream_confirmed'] and state(wide)['ready_sequence'])
+    before_cursor=state(wide)['cursor'];wait(lambda:(state(narrow)['ready_sequence'] or 0)>=5)
+    command(narrow,text='printf x >>effects.txt; printf OTHER-WINDOW',send=True);wait(lambda:effects(4));wait(lambda:not state(narrow)['input_bytes'])
+    proxy.mode='on';wait(lambda:state(wide)['cursor']>before_cursor)
+    time.sleep(.8);assert abs(state(wide)['scroll_y']+256)<1 and state(wide)['input_bytes']==len('live scroll draft'.encode())
+    # A continuously unreachable Host expires old offers, preserving the draft.
+    proxy.mode='off';time.sleep(2.2)
+    assert not state(wide)['retired'] and state(wide)['ready_sequence'] is None and state(wide)['input_bytes']==len('live scroll draft'.encode())
+    proxy.mode='on';wait(lambda:state(wide)['ready_sequence'])
     # Partial scoped metadata preserves output, draft and focus; it is not revocation.
     command(wide,text='草稿保留',focus=True);wait(lambda:state(wide)['input_bytes']==len('草稿保留'.encode()))
     before=state(wide);record=runtime/'sessions'/session['id']/'session.json';restores[record]=record.read_bytes();record.write_text('{')
@@ -115,14 +157,22 @@ try:
     assert all(state(window)['retired'] for window in windows)
 finally:
     errors=[]
-    for path,data in restores.items():
-        try:path.write_bytes(data)
-        except Exception as error:errors.append(error)
-    if runtime.exists():runtime.chmod(0o700)
-    for window in windows:
-        try:stop_window(window)
-        except Exception as error:errors.append(error)
     try:
+        for path,data in restores.items():
+            try:path.write_bytes(data)
+            except Exception as error:errors.append(error)
+        try:
+            if runtime.exists():runtime.chmod(0o700)
+        except Exception as error:errors.append(error)
+        for window in windows:
+            try:stop_window(window)
+            except Exception as error:errors.append(error)
+        try:
+            if proxy:proxy.close()
+        except Exception as error:errors.append(error)
+        try:
+            if original_record is not None:(runtime/'sessions'/session['id']/'session.json').write_bytes(original_record)
+        except Exception as error:errors.append(error)
         if session:
             record=runtime/'sessions'/session['id']/'session.json'
             owned=json.loads(record.read_text())
@@ -148,5 +198,5 @@ finally:
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
     if errors:raise errors[0]
 for window in windows:subprocess.run([bins/'khor-desktop','--verify-image',window['image']],check=True,timeout=15)
-result={'passed':True,'native_windows':2,'same_offer_single_winner':True,'actual_effects':3,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True}
+result={'passed':True,'native_windows':2,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
