@@ -160,3 +160,5 @@ C 的精确本机代执行 grant 必须先通过，接单事务才可保存该�
 `upload.transport_accepted` 表示本地 Noq 接收的累计传输字节（含 HTTP 头），不是 C 接单或远端收到的证明；只有 C 的 `upload.body_read`、`body_verified`、`acceptance_durable` 分别表示接收、完整校验与接单落盘。成功仍以原操作业务回执为准。新诊断只增加字节计数，不打印正文、地址、凭据或原始参数。
 
 Linux 私有 tmpfs 的真实 Noq 样本：立即可用的 Full 正文，对端同一生产 HTTP 适配器每 800ms 最多读 4 KiB，B 最后一批本地接受约 5.62 秒、C 收齐 32768 字节约 6.41 秒、B 收结果约 6.44 秒。此配置的原生流控使发送端不能一次把全正文吞进本地缓冲；另有慢 producer 用例，二者分别记录。完全无正文进展约五秒取消，持续 1 KiB/800ms 的进展仍在约二十秒停止；中途撤权释放执行槽且不接单，错误长度在读取正文前拒绝。数据传输不创建新池、不增加四执行槽，不宣称获得尚未验收的 P2.4 断网恢复能力。物理 Mac/WSL 跨机结果由独立主审补验，此单机证据不替代它。
+
+普通 `p2p` 构建与 `task-fixture` 全特性构建分开验收：Rust 1.95 和 1.100 均执行 `cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route`。全特性通过不能替代普通组合。HTTP service 只将业务调用擦除为 `dyn Future + Send`，避免 Hyper 的具体 CONNECT future 层层展开；不调整全局编译限制、不新增任务或分配。原来的单次 Box、调度、取消、授权与截止保持不变。MSRV required job 显式保留上述普通构建，当前工具链的 Linux 和 controller required job 继续执行相同入口。

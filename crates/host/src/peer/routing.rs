@@ -248,9 +248,13 @@ impl PeerHost {
             let upgrade = upgrade.clone();
             let upload = upload.clone();
             async move {
-                // Separate the HTTP driver's layout from optional business
-                // futures; keep the non-desktop MSRV without a global limit.
-                let reply = match Box::pin(host.route_http(peer, request, upgrade, upload)).await {
+                // Erase the business future as well as fixing its allocation:
+                // Hyper's Send proof must not recursively expand the concrete
+                // route/CONNECT stack for each feature combination.
+                let business: Pin<
+                    Box<dyn std::future::Future<Output = Result<Response<Body>>> + Send + '_>,
+                > = Box::pin(host.route_http(peer, request, upgrade, upload));
+                let reply = match business.await {
                     Ok(reply) => reply,
                     Err(_) => response(StatusCode::FORBIDDEN, br#"{"state":"denied"}"#.to_vec()),
                 };

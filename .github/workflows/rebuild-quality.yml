@@ -190,6 +190,7 @@ jobs:
       - name: Test core without the desktop toolchain requirement
         run: |
           cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          cargo +1.95.0 build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           cargo +1.95.0 test --locked -p khor-host --features tasks
 
   desktop:
