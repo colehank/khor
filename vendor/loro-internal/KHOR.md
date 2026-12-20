@@ -40,3 +40,11 @@
 测：`cargo test -p khor-sync --test peers_memory`（不打补丁两项都红：1660 KB/轮、148035 KB）。
 
 上游议题草稿：`audit/loro-issue-peers.md`（负责人发）。上游修了就删掉这个目录和 patch 那一行。
+
+### 依赖 frontier 大于 block 目标（2026-12-21）
+
+`change_store::split_change_then_insert` 在1500个独立写者合并后的下一次本地写入，会因为
+change 的 dependency header 自身大于4KiB目标而做无符号减法下溢。每个 change 的分块预算
+现在至少为 header+64 字节，让第一笔 op/slice 有空间并保证进展；拆分后 header 只剩
+一个依赖。编码格式与操作/依赖内容不变。回归由 khor-sync 的
+`additive_device_refresh_imports_only_new_blocks_without_mutating_old_leases` 覆盖。
