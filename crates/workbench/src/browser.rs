@@ -52,6 +52,8 @@ impl Page {
         if !text(&view, 128) || !text(&url, 8192) {
             return None;
         }
+        // Keep the Rust 1.95 API; try_update is newer than the core MSRV.
+        #[allow(deprecated)]
         let mount = NEXT_MOUNT
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
