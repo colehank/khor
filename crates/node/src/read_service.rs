@@ -447,6 +447,7 @@ impl Drop for Joining {
 struct ColdTestHook {
     entered: std::sync::Barrier,
     release: std::sync::Barrier,
+    joined: Option<std::sync::Barrier>,
 }
 #[cfg(test)]
 fn cold_test_hooks() -> &'static Mutex<HashMap<PathBuf, Arc<ColdTestHook>>> {
@@ -491,10 +492,19 @@ fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
         },
         0,
     );
+    #[cfg(test)]
+    if !owner {
+        let hook = cold_test_hooks().lock().unwrap().get(canonical).cloned();
+        if let Some(hook) = hook
+            && let Some(joined) = &hook.joined
+        {
+            joined.wait();
+        }
+    }
     if owner {
         #[cfg(test)]
         {
-            let hook = cold_test_hooks().lock().unwrap().remove(canonical);
+            let hook = cold_test_hooks().lock().unwrap().get(canonical).cloned();
             if let Some(hook) = hook {
                 hook.entered.wait();
                 hook.release.wait();
@@ -533,8 +543,8 @@ pub fn open(root: &Path) -> Result<Reader, String> {
     read_trace::measure("read_service_open", || {
         let canonical = canonical_root(root)?;
         let epoch = epoch(&canonical)?;
-        let epoch_at_open = epoch.load(Ordering::SeqCst);
-        let candidate = services()
+        let mut epoch_at_open = epoch.load(Ordering::SeqCst);
+        let mut candidate = services()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&canonical)
@@ -544,6 +554,21 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                     .upgrade()
                     .map(|node| (entry.id, entry.anchor, node))
             });
+        if let Some((id, _, node)) = &candidate
+            && store_object(&canonical)? != node.initialized_store_object
+        {
+            // A replaced directory is a new store, not a failed authority
+            // proof on this store. Retire the old registration and validate
+            // the replacement entirely through the cold path.
+            let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
+            if entries.get(&canonical).is_some_and(|entry| entry.id == *id) {
+                entries.remove(&canonical);
+                epoch.fetch_add(1, Ordering::SeqCst);
+            }
+            drop(entries);
+            epoch_at_open = epoch.load(Ordering::SeqCst);
+            candidate = None;
+        }
         if let Some((id, registered_anchor, node)) = candidate {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
@@ -802,6 +827,7 @@ mod tests {
         let hook = Arc::new(ColdTestHook {
             entered: std::sync::Barrier::new(2),
             release: std::sync::Barrier::new(2),
+            joined: None,
         });
         cold_test_hooks()
             .lock()
@@ -811,6 +837,10 @@ mod tests {
         let worker = std::thread::spawn(move || open(&worker_root));
         hook.entered.wait();
         let registration = register(&node).unwrap();
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .remove(&canonical_root(&root).unwrap());
         hook.release.wait();
         let cold = worker.join().unwrap().unwrap();
         assert_eq!(cold.finish(Ok(42)).unwrap(), 42);
@@ -970,32 +1000,24 @@ mod tests {
         let links = tempfile::tempdir().unwrap();
         let link = links.path().join("home");
         std::os::unix::fs::symlink(first_directory.path(), &link).unwrap();
-        let held = crate::doc_transfer_state::RootPermit::acquire(&link).unwrap();
+        let canonical = canonical_root(first_directory.path()).unwrap();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            joined: None,
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical.clone(), hook.clone());
         let root = link.clone();
         let worker = std::thread::spawn(move || open(&root));
-        let key = (
-            canonical_root(first_directory.path()).unwrap(),
-            link.clone(),
-        );
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
-        let mut waiting = false;
-        while std::time::Instant::now() < until {
-            waiting = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some();
-            if waiting {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        hook.entered.wait();
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(second_directory.path(), &link).unwrap();
-        drop(held);
+        cold_test_hooks().lock().unwrap().remove(&canonical);
+        hook.release.wait();
         let result = worker.join().unwrap();
-        assert!(waiting);
         assert!(
             result
                 .err()
@@ -1006,39 +1028,27 @@ mod tests {
     #[test]
     fn cold_concurrent_readers_join_one_initialization_then_check_independently() {
         let (directory, _node) = fixture();
-        let held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
-        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let canonical = canonical_root(directory.path()).unwrap();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            joined: Some(std::sync::Barrier::new(2)),
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical.clone(), hook.clone());
         let mut workers = Vec::new();
-        for _ in 0..2 {
-            let (root, barrier) = (directory.path().to_path_buf(), barrier.clone());
-            workers.push(std::thread::spawn(move || {
-                barrier.wait();
-                open(&root)
-            }));
-        }
-        barrier.wait();
-        let key = (
-            canonical_root(directory.path()).unwrap(),
-            directory.path().to_path_buf(),
-        );
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
-        let mut joined = false;
-        while std::time::Instant::now() < until {
-            joined = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some_and(|opening| opening.users.load(Ordering::Relaxed) == 2);
-            if joined {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        drop(held);
+        let root = directory.path().to_path_buf();
+        workers.push(std::thread::spawn(move || open(&root)));
+        hook.entered.wait();
+        let root = directory.path().to_path_buf();
+        workers.push(std::thread::spawn(move || open(&root)));
+        hook.joined.as_ref().unwrap().wait();
+        cold_test_hooks().lock().unwrap().remove(&canonical);
+        hook.release.wait();
         let first = workers.remove(0).join().unwrap().unwrap();
         let second = workers.remove(0).join().unwrap().unwrap();
-        assert!(joined);
         assert!(Arc::ptr_eq(&first.node, &second.node));
         first.check().unwrap();
         second.check().unwrap();
