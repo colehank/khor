@@ -912,15 +912,21 @@ pub async fn pane_history(
 ) -> Result<PaneHistory, String> {
     use khor_node::adaptor::tmux::HistoryAnchor;
     let term = term_of(root, id, lease)?;
-    let n = Node::open(root.to_path_buf())?;
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
     let since = since.map(|a| HistoryAnchor {
         pane: a.pane,
         size: a.size as usize,
         tail: a.tail,
     });
-    let h = n
+    let result = n
         .pane_history(term.far.as_deref().unwrap_or(""), id, since)
-        .await?;
+        .await;
+    n.check_async().await?;
+    term_of(root, id, lease)?;
+    let h = result?;
     Ok(PaneHistory {
         pane: h.pane,
         alternate: h.alternate,

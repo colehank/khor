@@ -137,5 +137,11 @@ pub fn ws_pin(root: &Path, device: &str, path: &str, on: bool) -> Result<(), Str
 /// cannot answer refuses, and the face paints no time rather than a
 /// wrong one.
 pub async fn touched(root: &Path, machine: &str, path: &str) -> Result<i64, String> {
-    Node::open(root.to_path_buf())?.touched(machine, path).await
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
+    let result = n.touched(machine, path).await;
+    n.check_async().await?;
+    result
 }

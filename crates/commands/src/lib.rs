@@ -2183,7 +2183,8 @@ fn put_over(
 fn git(rest: &[String]) -> Result<(), String> {
     match rest {
         [word, machine, path] if word == "status" => {
-            let s = rt()?.block_on(node()?.git_status_on(machine, path))?;
+            let n = read_node()?;
+            let s = n.finish(rt()?.block_on(n.git_status_on(machine, path)))?;
             // The branch first and alone, because it is the one line
             // that is about the checkout rather than about a file — and
             // **nothing at all when there is no name to say**: a
@@ -2231,7 +2232,8 @@ fn git(rest: &[String]) -> Result<(), String> {
             Ok(())
         }
         [word, machine, path] if word == "diff" => {
-            let d = rt()?.block_on(node()?.git_diff_on(machine, path))?;
+            let n = read_node()?;
+            let d = n.finish(rt()?.block_on(n.git_diff_on(machine, path)))?;
             for h in &d.hunks {
                 // `at,lines` in the coordinates of the file as it is
                 // now, which is the half of a unified header that is
