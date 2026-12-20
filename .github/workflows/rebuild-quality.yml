@@ -255,8 +255,14 @@ jobs:
     steps:
       - name: Require every platform and minimum toolchain
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success,success,success,success'
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ["RESULTS"])
+          if not isinstance(results, list) or not results or any(result != "success" for result in results):
+              raise SystemExit("Required jobs did not all succeed: " + repr(results))
+          PY
 
   business_recovery:
     name: Real business recovery and bounded alternate paths
