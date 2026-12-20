@@ -3873,7 +3873,7 @@ fn routing_fixture(tag: &str) -> (Scratch, Node, SessionId, Session, String) {
 fn interactive_route_keeps_local_registry_ownership_over_a_conflicting_remote_report() {
     let (_root, node, local, mut reported, peer) = routing_fixture("route-local-conflict");
     reported.home = DeviceId([0xab; 32]);
-    reported.kind = Kind(khor_core::kind::GUI.into());
+    reported.kind = khor_core::Kind(khor_core::kind::GUI.into());
     reported.can_control = true;
     node.cache_peer_rows(&peer, "remote", &[reported]).unwrap();
     let shown = node
@@ -3894,7 +3894,7 @@ fn interactive_route_matches_remote_listing_and_forgetting_without_a_local_fallb
     let (_root, node, _local, mut row, peer) = routing_fixture("route-remote-listed");
     row.id = SessionId("tui/remote-route".into());
     row.home = DeviceId([0xab; 32]);
-    row.kind = Kind(khor_core::kind::GUI.into());
+    row.kind = khor_core::Kind(khor_core::kind::GUI.into());
     row.state.as_mut().unwrap().state = State::Failed;
     node.cache_peer_rows(&peer, "remote", &[row.clone()])
         .unwrap();
@@ -3909,7 +3909,7 @@ fn interactive_route_matches_remote_listing_and_forgetting_without_a_local_fallb
         node.interactive_route(&row.id).unwrap(),
         (Some("remote".into()), Some(State::Failed))
     );
-    row.kind = Kind(khor_core::kind::TUI.into());
+    row.kind = khor_core::Kind(khor_core::kind::TUI.into());
     node.cache_peer_rows(&peer, "remote", &[row.clone()])
         .unwrap();
     assert!(
@@ -3923,7 +3923,7 @@ fn interactive_route_matches_remote_listing_and_forgetting_without_a_local_fallb
         node.interactive_route(&row.id).is_err(),
         "an unimported remote row is not an interactive route"
     );
-    row.kind = Kind(khor_core::kind::GUI.into());
+    row.kind = khor_core::Kind(khor_core::kind::GUI.into());
     node.cache_peer_rows(&peer, "remote", &[row.clone()])
         .unwrap();
     node.forget_device("remote").unwrap();
@@ -3950,7 +3950,7 @@ fn interactive_route_replaces_retained_observation_only_with_its_exact_remote_gu
     let id = node.register_observation(observation).unwrap();
     row.id = id.clone();
     row.home = DeviceId([0xab; 32]);
-    row.kind = Kind(khor_core::kind::GUI.into());
+    row.kind = khor_core::Kind(khor_core::kind::GUI.into());
     row.category = Some("fixture-agent".into());
     node.cache_peer_rows(&peer, "remote", &[row.clone()])
         .unwrap();
@@ -3970,7 +3970,7 @@ fn interactive_route_replaces_retained_observation_only_with_its_exact_remote_gu
         match conflict {
             "category" => wrong.category = Some("other-agent".into()),
             "home" => wrong.home = DeviceId([0xcd; 32]),
-            _ => wrong.kind = Kind(khor_core::kind::TUI.into()),
+            _ => wrong.kind = khor_core::Kind(khor_core::kind::TUI.into()),
         }
         node.cache_peer_rows(&peer, "remote", &[wrong]).unwrap();
         let shown = node
