@@ -179,6 +179,9 @@ mod platform {
                                 }
                                 let state = state.lock().expect("writer state mutex");
                                 let receipt = state.receipts.get(&request).ok_or("receipt expired or unknown")?;
+                                if receipt.offered.as_ref().is_none_or(|binding|binding.intent!=intent) {
+                                    return Ok(input_refused(&session.generation,&request,&intent));
+                                }
                                 Ok(Reply::yes(receipt.offered_receipt(&request, &intent)?))
                             }
                             Op::Receipt { request, .. } => {
@@ -202,6 +205,10 @@ mod platform {
                                     .get(&request)
                                     .cloned();
                                 if let Some(old) = old {
+                                    if let Some((_, intent)) = &offered_input
+                                        && old.offered.as_ref().is_none_or(|binding| &binding.intent != intent) {
+                                        return Ok(input_refused(&session.generation, &request, intent));
+                                    }
                                     if old.legacy.digest != digest(&bytes)
                                         || old.legacy.generation != session.generation
                                     {
@@ -213,6 +220,10 @@ mod platform {
                                     };
                                 }
                                 if state.lock().expect("writer state mutex").busy {
+                                    if let Some((_,intent))=&offered_input
+                                        && request.parse::<u64>().is_ok_and(|number|number>highwater) {
+                                        return Ok(input_refused(&session.generation,&request,intent));
+                                    }
                                     return fail("input busy; request not accepted");
                                 }
                                 let sequence = request.parse::<u64>()?;
@@ -221,7 +232,7 @@ mod platform {
                                 }
                                 if let Some((offer, intent)) = &offered_input {
                                     if sequence.to_string() != request || !valid_id(intent) || offer != &current_offer || highwater.checked_add(1) != Some(sequence) {
-                                        return fail("writer offer changed or intent invalid; request not accepted");
+                                        return Ok(input_refused(&session.generation,&request,intent));
                                     }
                                     if state.lock().expect("writer state mutex").receipts.values().any(|record| record.offered.as_ref().is_some_and(|binding| &binding.intent == intent)) {
                                         return fail("intent already belongs to another sequence; query the original request");

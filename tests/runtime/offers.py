@@ -150,6 +150,28 @@ try:
     for value,intent in winners:
         delivered(value['sequence'],intent)
         assert not node_call({'Receipt':{**scope(),'request':str(value['sequence'])}})['ok']
+    # Once the Host has exited, damaged disk binding is uncertainty, never
+    # authoritative proof that an already executed input was not accepted.
+    stop_owned_hosts()
+    value,intent=winners[0]
+    record_path=runtime/'sessions'/session['id']/'receipts'/str(value['sequence'])
+    original=record_path.read_bytes();record=json.loads(original)
+    def replace_record(value):
+        staging=record_path.with_name(record_path.name+'.qa-new')
+        staging.write_text(json.dumps(value));staging.chmod(0o600);staging.replace(record_path)
+    try:
+        for damage in ('missing','different','invalid-state'):
+            changed=json.loads(original)
+            if damage=='missing':changed.pop('offered')
+            elif damage=='different':changed['offered']['intent']='unrelated-intent'
+            else:changed['offered']['state']='damaged'
+            replace_record(changed)
+            reply=query(value['sequence'],intent)
+            assert not reply['ok']
+            assert not isinstance(reply.get('value'),dict) or reply['value'].get('state')!='not_accepted'
+        replace_record(json.loads(original));delivered(value['sequence'],intent)
+    finally:
+        replace_record(json.loads(original))
     wait_effects(17)
 finally:
     try:stop_owned_hosts()
@@ -158,5 +180,5 @@ finally:
             if node.poll() is None:node.terminate()
             try:node.wait(timeout=10)
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
-result={'passed':True,'parallel_distinct_intents_single_winner':16,'actual_shell_effects':17,'legacy_aliases_rejected':32,'node_restart_retains_host':True,'final_receipts_bound_to_original_intent':True,'old_read_wire_has_no_offer':True}
+result={'passed':True,'parallel_distinct_intents_single_winner':16,'actual_shell_effects':17,'legacy_aliases_rejected':32,'node_restart_retains_host':True,'final_receipts_bound_to_original_intent':True,'old_read_wire_has_no_offer':True,'damaged_offline_receipts_remain_unknown':3}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
