@@ -1,0 +1,188 @@
+//! Browser intent and late-event guards. These values never grant network access.
+use crate::routing::Target;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Local,
+    Borrowed { target: Target, scope: String },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Checking,
+    Available,
+    Unavailable,
+    Revoked,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    Loading,
+    Ready,
+    Blank,
+    SiteError(u16),
+    ProxyError,
+    AccessDenied,
+    Closed,
+}
+/// Correlation only: an executor must still validate its current authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Navigation {
+    view: String,
+    revision: u64,
+    url: String,
+    exit: Exit,
+}
+pub struct Page {
+    view: String,
+    revision: u64,
+    url: String,
+    exit: Exit,
+    network: Network,
+    content: Content,
+}
+fn text(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+impl Page {
+    /// URL parsing and authenticated exit selection belong to the Host adapter.
+    pub fn new(view: String, url: String, exit: Exit) -> Option<Self> {
+        if !text(&view, 128) || !text(&url, 8192) {
+            return None;
+        }
+        Some(Self {
+            view,
+            revision: 1,
+            url,
+            exit,
+            network: Network::Checking,
+            content: Content::Loading,
+        })
+    }
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+    pub fn exit(&self) -> &Exit {
+        &self.exit
+    }
+    pub fn network(&self) -> Network {
+        self.network
+    }
+    pub fn content(&self) -> Content {
+        self.content
+    }
+    pub fn navigation(&self) -> Option<Navigation> {
+        (self.content != Content::Closed).then(|| Navigation {
+            view: self.view.clone(),
+            revision: self.revision,
+            url: self.url.clone(),
+            exit: self.exit.clone(),
+        })
+    }
+    /// Only an explicit user navigation/retry/exit change produces a new ticket.
+    pub fn navigate(&mut self, url: String, exit: Exit) -> Option<Navigation> {
+        if self.content == Content::Closed || !text(&url, 8192) {
+            return None;
+        }
+        self.revision = self.revision.checked_add(1)?;
+        self.url = url;
+        self.exit = exit;
+        self.network = Network::Checking;
+        self.content = Content::Loading;
+        self.navigation()
+    }
+    fn current(&self, navigation: &Navigation) -> bool {
+        self.content != Content::Closed && self.navigation().as_ref() == Some(navigation)
+    }
+    /// Transport updates retain the URL and cannot initiate navigation or mark it loaded.
+    pub fn observe_network(&mut self, navigation: &Navigation, network: Network) -> bool {
+        if !self.current(navigation) || self.network == Network::Revoked {
+            return false;
+        }
+        self.network = network;
+        match network {
+            Network::Revoked => self.content = Content::AccessDenied,
+            Network::Unavailable => self.content = Content::ProxyError,
+            _ => {}
+        }
+        true
+    }
+    /// Only native content observations may classify a completed load.
+    pub fn observe_content(&mut self, navigation: &Navigation, content: Content) -> bool {
+        if !self.current(navigation)
+            || matches!(self.network, Network::Unavailable | Network::Revoked)
+            || matches!(self.content, Content::ProxyError | Content::AccessDenied)
+            || !matches!(
+                content,
+                Content::Ready | Content::Blank | Content::SiteError(400..=599)
+            )
+        {
+            return false;
+        }
+        self.content = content;
+        true
+    }
+    pub fn close(&mut self) {
+        self.content = Content::Closed;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn borrowed(scope: &str) -> Exit {
+        Exit::Borrowed {
+            target: Target::new(
+                "c".into(),
+                "exit".into(),
+                "connect".into(),
+                "generation".into(),
+            ),
+            scope: scope.into(),
+        }
+    }
+    #[test]
+    fn recovery_keeps_the_page_and_requires_explicit_retry() {
+        let mut page = Page::new(
+            "view".into(),
+            "https://fixture/page".into(),
+            borrowed("original"),
+        )
+        .unwrap();
+        let original = page.navigation().unwrap();
+        assert!(page.observe_content(&original, Content::Ready));
+        assert!(page.observe_network(&original, Network::Unavailable));
+        assert_eq!(page.content(), Content::ProxyError);
+        assert!(!page.observe_content(&original, Content::Ready));
+        assert!(page.observe_network(&original, Network::Available));
+        assert_eq!(page.content(), Content::ProxyError);
+        assert!(!page.observe_content(&original, Content::Ready));
+        assert_eq!(page.url(), "https://fixture/page");
+        assert_eq!(page.exit(), &borrowed("original"));
+        let retry = page
+            .navigate(page.url().into(), page.exit().clone())
+            .unwrap();
+        assert_ne!(original, retry);
+        assert!(!page.observe_content(&original, Content::Ready));
+        assert!(page.observe_content(&retry, Content::Ready));
+    }
+    #[test]
+    fn exit_changes_revocation_and_close_reject_old_observations() {
+        let mut page = Page::new("view".into(), "http://fixture/".into(), borrowed("old")).unwrap();
+        let old = page.navigation().unwrap();
+        assert!(page.observe_network(&old, Network::Revoked));
+        assert!(!page.observe_network(&old, Network::Available));
+        assert!(!page.observe_content(&old, Content::Ready));
+        let fresh = page.navigate(page.url().into(), borrowed("new")).unwrap();
+        assert!(!page.observe_content(&old, Content::Blank));
+        assert!(page.observe_content(&fresh, Content::SiteError(503)));
+        let local = page.navigate(page.url().into(), Exit::Local).unwrap();
+        assert!(!page.observe_network(&fresh, Network::Unavailable));
+        assert!(page.observe_content(&local, Content::Blank));
+        page.close();
+        assert!(page.navigation().is_none());
+        assert!(!page.observe_content(&local, Content::Ready));
+        assert!(
+            page.navigate("http://fixture/".into(), Exit::Local)
+                .is_none()
+        );
+    }
+}
