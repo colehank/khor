@@ -38,6 +38,8 @@ CONNECT 使用 Hyper 标准升级和 Tokio 双向复制，支持半关闭。C �
 
 ## 可复现检查
 
+文件和 GET 正文的 HTTP wire 可协商标准 base64，避免十进制 JSON 数组在中继链路膨胀。CLI stdout 与 journal 始终保留 byte 数组。新客户端发送 `x-khor-binary-encoding: base64`，新服务回复 `binary_encoding: base64`；无头旧客户端得到旧格式，新客户端也兼容旧服务数组回复。未知 encoding 拒绝。32 KiB 原始限制和5秒请求截止保持原值。
+
 在单机私有隔离目录执行：
 
 ```sh

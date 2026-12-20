@@ -33,8 +33,19 @@ def verify(binary, root):
     os.chmod(root, 0o700)
     counts = []
     class Target(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         def do_GET(self):
             counts.append(self.path)
+            if self.path == "/max-chunked":
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for _ in range(8):
+                    self.wfile.write(b"1000\r\n" + b"\xff" * 4096 + b"\r\n")
+                    self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
             data = b"\xff" * (32768 if self.path == "/max" else 32769) if self.path in ("/max", "/over") else b"through-explicit-exit"
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
@@ -84,14 +95,17 @@ def verify(binary, root):
         assert call(4, "receipt", "/over")["state"] == "unknown"
         assert call(4, path="/over")["state"] == "unknown"
         assert counts == ["/controlled", "/max", "/over"]
+        segmented = call(5, path="/max-chunked")
+        assert segmented["state"] == "complete" and segmented["response"]["bytes"] == [255] * 32768
+        assert call(5,"receipt","/max-chunked") == segmented
         run(binary, "grant-route", b, "chosen", bid, 60000)
         request.write_text(json.dumps({"route": route, "request": 1, "path": "/local-owner"}))
         local = run(binary, "local-fetch", b, "127.0.0.1:0", request)
         assert local["state"] == "complete" and local["actor"] == bid
         assert run(binary, "local-receipt", b, "127.0.0.1:0", request) == local
-        assert counts == ["/controlled", "/max", "/over", "/local-owner"]
+        assert counts == ["/controlled", "/max", "/over", "/max-chunked", "/local-owner"]
         run(binary, "grant-route", b, "chosen", aid, 0)
-        assert call(5)["state"] == "denied" and len(counts) == 4
+        assert call(6)["state"] == "denied" and len(counts) == 5
         print(json.dumps({"roles": 3, "target_gets": len(counts), "self_only_not_delegated": True, "same_id_not_replayed": True, "revoked": True}))
     finally:
         for process in processes:

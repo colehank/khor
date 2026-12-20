@@ -16,7 +16,7 @@ khor-resource-graph.workspace = true
 khor-workbench.workspace = true
 
 [features]
-p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc"]
+p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
 
 [dependencies.tokio]
 version = "1"
@@ -59,4 +59,8 @@ optional = true
 
 [dependencies.libc]
 version = "0.2"
+optional = true
+
+[dependencies.base64]
+version = "0.22"
 optional = true

@@ -12,6 +12,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 mod policy;
 pub use policy::{ExitInfo, RouteInfo};
+mod binary;
 mod journal;
 mod selected_terminal;
 mod tunnel;
@@ -134,6 +135,21 @@ impl PeerHost {
         if request.method() == hyper::Method::CONNECT {
             return self.connect_http(peer, request, upgrade).await;
         }
+        let compact = match request.headers().get("x-khor-binary-encoding") {
+            None => false,
+            Some(value)
+                if value == "base64"
+                    && request
+                        .headers()
+                        .get_all("x-khor-binary-encoding")
+                        .iter()
+                        .count()
+                        == 1 =>
+            {
+                true
+            }
+            _ => return error("unsupported binary encoding"),
+        };
         if request.method() != hyper::Method::POST || request.uri().query().is_some() {
             return error("unsupported routing operation");
         }
@@ -168,7 +184,14 @@ impl PeerHost {
             } else {
                 outcome
             };
-            return Ok(response(StatusCode::OK, serde_json::to_vec(&outcome)?));
+            return Ok(response(
+                StatusCode::OK,
+                if compact {
+                    binary::encode_outcome(&outcome)?
+                } else {
+                    serde_json::to_vec(&outcome)?
+                },
+            ));
         }
         if path != "/file/read" {
             return error("unsupported routing operation");
@@ -192,7 +215,14 @@ impl PeerHost {
         })
         .await??;
         self.authorize(peer).await?;
-        Ok(response(StatusCode::OK, serde_json::to_vec(&chunk)?))
+        Ok(response(
+            StatusCode::OK,
+            if compact {
+                binary::encode_file(&chunk)?
+            } else {
+                serde_json::to_vec(&chunk)?
+            },
+        ))
     }
 
     pub(super) async fn serve_routing_connection(
@@ -341,7 +371,7 @@ impl RoutingClient {
                 return Ok(request.outcome(self.host.id, "unknown"));
             }
         };
-        let outcome: Outcome = match serde_json::from_slice(&bytes) {
+        let outcome: Outcome = match binary::decode_outcome(&bytes) {
             Ok(outcome) => outcome,
             Err(_) => return Ok(request.outcome(self.host.id, "unknown")),
         };
@@ -416,7 +446,7 @@ impl RoutingClient {
         let reply = self
             .request("/file/read", serde_json::to_vec(&request)?)
             .await?;
-        let chunk: catalog::sources::FileChunk = serde_json::from_slice(&reply)?;
+        let chunk = binary::decode_file(&reply)?;
         if chunk.node != self.connection.remote_id().to_string()
             || chunk.resource != resource
             || chunk.generation != generation
@@ -449,6 +479,7 @@ impl RoutingClient {
             let _driver = ScopedTask(tokio::spawn(driver));
             async {
                 let request = Request::post(path)
+                    .header("x-khor-binary-encoding", "base64")
                     .header("host", self.connection.remote_id().to_string())
                     .header("connection", "close")
                     .body(Full::new(Bytes::from(bytes)))?;
