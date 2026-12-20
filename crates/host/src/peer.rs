@@ -1,6 +1,7 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
 pub mod catalog;
+pub mod routing;
 pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
@@ -85,6 +86,13 @@ pub struct PeerHost {
     catalog_highwater: Arc<std::sync::Mutex<u64>>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
+    routing_io: Arc<Semaphore>,
+    routing_files: Arc<Semaphore>,
+    routing_flows: Arc<Semaphore>,
+    routing_checks: Arc<Semaphore>,
+    routing_endpoint: Option<Arc<DirectEndpoint>>,
+    routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
+    routing_owner: Option<Arc<std::fs::File>>,
 }
 impl PeerHost {
     pub fn initialize(path: &Path) -> Result<Self> {
@@ -107,6 +115,13 @@ impl PeerHost {
             catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,
+            routing_io: Arc::new(Semaphore::new(8)),
+            routing_files: Arc::new(Semaphore::new(4)),
+            routing_flows: Arc::new(Semaphore::new(4)),
+            routing_checks: Arc::new(Semaphore::new(4)),
+            routing_endpoint: None,
+            routing_epoch: Arc::new(std::sync::Mutex::new(None)),
+            routing_owner: None,
         })
     }
     pub fn with_network(mut self, network: NetworkConfig) -> Self {
@@ -263,6 +278,7 @@ impl PeerHost {
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
         // Guest views cannot retain all established service slots.
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
+        let routed = guests.clone();
         let mut tasks = JoinSet::new();
         tokio::pin!(shutdown);
         loop {
@@ -274,9 +290,14 @@ impl PeerHost {
                     let Ok(permit) = slots.clone().try_acquire_owned() else { incoming.refuse(); continue; };
                     let host = self.clone();
                     let guests = guests.clone();
+                    let routed = routed.clone();
                     tasks.spawn(async move {
                         let _permit = permit;
                         if let Ok(connection) = DirectEndpoint::handshake(incoming).await {
+                            let _routed = if connection.alpn() == khor_network::p2p::ROUTING_ALPN {
+                                let Ok(permit) = routed.try_acquire_owned() else { connection.close(1u32.into(),b"routing capacity reached"); return; };
+                                Some(permit)
+                            } else { None };
                             let _guest = if connection.alpn() == khor_network::p2p::SHARING_ALPN {
                                 let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
                                 Some(permit)
@@ -297,6 +318,9 @@ impl PeerHost {
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
         self.network.check_connection(connection)?;
         let peer = VerifiedPeer::of(connection);
+        if connection.alpn() == khor_network::p2p::ROUTING_ALPN {
+            return self.serve_routing_connection(connection, peer.id()).await;
+        }
         if connection.alpn() == khor_network::p2p::SHARING_ALPN {
             return self.serve_sharing_connection(connection, peer.id()).await;
         }

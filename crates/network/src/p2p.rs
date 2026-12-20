@@ -28,6 +28,7 @@ use std::{
 pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
 pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
+pub const ROUTING_ALPN: &[u8] = b"khor/routing/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn error<T>(message: &str) -> Result<T> {
@@ -201,6 +202,22 @@ impl DirectEndpoint {
             SHARING_ALPN.to_vec(),
         ]);
         self
+    }
+    pub fn enable_routing(self) -> Self {
+        self.endpoint.set_alpns(vec![
+            ALPN.to_vec(),
+            TERMINAL_ALPN.to_vec(),
+            SHARING_ALPN.to_vec(),
+            ROUTING_ALPN.to_vec(),
+        ]);
+        self
+    }
+    pub async fn connect_routing_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        self.connect_for(peer, address, ROUTING_ALPN).await
     }
     pub async fn connect_sharing(
         &self,
