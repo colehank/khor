@@ -32,6 +32,9 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Result<(Self, OpenedConnection)> {
+        Self::start_mode("auto_direct_relay").await
+    }
+    async fn start_mode(mode: &str) -> Result<(Self, OpenedConnection)> {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir()?;
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
@@ -46,19 +49,20 @@ impl Fixture {
         std::fs::write(
             &profile,
             serde_json::to_vec(&serde_json::json!({
-                "mode":"auto_direct_relay", "relay_url":url
+                "mode":mode, "relay_url":url
             }))?,
         )?;
         std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o600))?;
         let config = NetworkConfig::load(&profile)?;
         let a = PrivateStore::initialize(&directory.path().join("a"))?.identity()?;
         let b = PrivateStore::initialize(&directory.path().join("b"))?.identity()?;
-        let caller =
-            DirectEndpoint::bind_with(&a, Address::Ip("127.0.0.1:0".parse()?), config.clone())
-                .await?;
-        let serving = Arc::new(
-            DirectEndpoint::bind_with(&b, Address::Ip("127.0.0.1:0".parse()?), config).await?,
-        );
+        let bind = if mode == "relay_only" {
+            Address::Relay
+        } else {
+            Address::Ip("127.0.0.1:0".parse()?)
+        };
+        let caller = DirectEndpoint::bind_with(&a, bind, config.clone()).await?;
+        let serving = Arc::new(DirectEndpoint::bind_with(&b, bind, config).await?);
         let held = Arc::new(Notify::new());
         let delivered = Arc::new(Notify::new());
         let dispatches = Arc::new(AtomicU64::new(0));
@@ -121,7 +125,12 @@ impl Fixture {
                 while connections.join_next().await.is_some() {}
             })
         };
-        let connection = caller.connect(serving.id(), serving.addresses()[0]).await?;
+        let hint = if mode == "relay_only" {
+            Address::Relay
+        } else {
+            Address::Ip(serving.addresses()[0])
+        };
+        let connection = caller.connect_address(serving.id(), hint).await?;
         let fixture = Self {
             _directory: directory,
             relay,
@@ -256,6 +265,98 @@ async fn same_connection_healthy_stream_prevents_path_failure_guess() -> Result<
     assert!(
         connection.paths().iter().any(|p| p.id() == path),
         "healthy concurrent carrier was removed"
+    );
+    fixture.close(&connection).await
+}
+
+#[tokio::test]
+async fn strict_relay_activity_has_no_direct_probe_or_ip_socket() -> Result<()> {
+    let (fixture, connection) = Fixture::start_mode("relay_only").await?;
+    assert!(fixture.caller.addresses().is_empty());
+    assert!(connection.recovery.is_none());
+    let before = connection.stats().frame_tx.reach_out;
+    for _ in 0..32 {
+        connection.reprobe_after_activity(tokio::time::Instant::now() + WITHIN);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(connection.stats().frame_tx.reach_out, before);
+    fixture.close(&connection).await
+}
+
+#[tokio::test]
+async fn activity_request_cannot_change_a_healthy_ip_or_wrong_peer_or_expired_handle() -> Result<()>
+{
+    let (fixture, connection) = Fixture::start().await?;
+    assert!(
+        connection
+            .paths()
+            .iter()
+            .any(|p| p.is_selected() && matches!(p.remote_addr(), iroh::TransportAddr::Ip(_)))
+    );
+    connection.reprobe_after_activity(tokio::time::Instant::now() + WITHIN);
+    let path = connection
+        .paths()
+        .iter()
+        .find(|p| p.is_selected())
+        .unwrap()
+        .id();
+    assert!(
+        !fixture
+            .caller
+            .endpoint
+            .reprobe_direct_after_activity(
+                fixture.caller.id(),
+                connection.weak_handle(),
+                path,
+                WITHIN
+            )
+            .await
+    );
+    assert!(
+        !fixture
+            .caller
+            .endpoint
+            .reprobe_direct_after_activity(
+                connection.remote_id(),
+                connection.weak_handle(),
+                path,
+                Duration::ZERO
+            )
+            .await
+    );
+    assert!(
+        !fixture
+            .caller
+            .endpoint
+            .reprobe_direct_after_activity(
+                connection.remote_id(),
+                connection.weak_handle(),
+                path,
+                WITHIN
+            )
+            .await
+    );
+    assert_eq!(
+        connection
+            .recovery
+            .as_ref()
+            .unwrap()
+            .active_requests
+            .load(Ordering::Acquire),
+        0
+    );
+    connection.close(0u32.into(), b"closed before activity");
+    assert!(
+        !fixture
+            .caller
+            .endpoint
+            .reprobe_direct_after_activity(
+                connection.remote_id(),
+                connection.weak_handle(),
+                path,
+                WITHIN
+            )
+            .await
     );
     fixture.close(&connection).await
 }

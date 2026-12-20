@@ -1,5 +1,5 @@
-// Khor: bounded per-connection business-path recovery extension.
-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+// Khor: reviewed native extensions.
+// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
 //! Implements a socket that can change its communication path while in use, actively searching for the best way to communicate.
 //!
 //!
@@ -1375,6 +1375,38 @@ impl EndpointInner {
             .await
             .ok()?;
         rx.await.ok()
+    }
+
+    pub(crate) async fn reprobe_direct_after_activity(
+        &self,
+        id: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        relay_path: noq_proto::PathId,
+        expires: n0_future::time::Instant,
+    ) -> bool {
+        let (reply, rx) = oneshot::channel();
+        let Some(actor) = self.remote_actors.get(&id) else {
+            return false;
+        };
+        n0_future::time::timeout(
+            expires.saturating_duration_since(n0_future::time::Instant::now()),
+            async {
+                if actor
+                    .try_send(RemoteStateMessage::ActiveDirectProbe {
+                        connection,
+                        relay_path,
+                        expires,
+                        reply,
+                    })
+                    .is_err()
+                {
+                    return false;
+                }
+                rx.await.unwrap_or(false)
+            },
+        )
+        .await
+        .unwrap_or(false)
     }
 
     pub(crate) async fn prepare_alternative_path(

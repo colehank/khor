@@ -5,6 +5,7 @@ mod policy;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;
+mod reprobe;
 pub use recovery::{Exchange, RecoverySnapshot};
 mod store;
 use iroh::{
@@ -28,7 +29,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
@@ -86,6 +87,8 @@ pub struct AddressDiscoveryInfo {
     pub connection_reach_out_tx: u64,
     pub connection_path_challenge_tx: u64,
     pub connection_path_response_rx: u64,
+    pub active_direct_reprobe_requests: u64,
+    pub active_direct_reprobe_rounds_started: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -175,6 +178,14 @@ impl OpenedConnection {
                 connection_reach_out_tx: stats.frame_tx.reach_out,
                 connection_path_challenge_tx: stats.frame_tx.path_challenge,
                 connection_path_response_rx: stats.frame_rx.path_response,
+                active_direct_reprobe_requests: self
+                    .recovery
+                    .as_ref()
+                    .map_or(0, |r| r.active_requests.load(Ordering::Relaxed)),
+                active_direct_reprobe_rounds_started: self
+                    .recovery
+                    .as_ref()
+                    .map_or(0, |r| r.active_started.load(Ordering::Relaxed)),
             });
         }
         result
@@ -186,6 +197,7 @@ struct DeviceState {
     address: Option<SocketAddr>,
     changed: bool,
     isolated: Option<Arc<Outbound>>,
+    reprobe: reprobe::Activity,
 }
 type DeviceGate = Arc<Mutex<DeviceState>>;
 struct Outbound {
@@ -598,6 +610,7 @@ impl DirectEndpoint {
                 recovery: self.config.automatic().then(|| recovery::Recovery {
                     endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
                     probes: self.probes.clone(), closed: self.closed.clone(), alpn,
+                    active_requests: Arc::new(AtomicU64::new(0)), active_started: Arc::new(AtomicU64::new(0)),
                     stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
                 }),
                 config: self.config.clone(),
@@ -1083,6 +1096,7 @@ mod tests {
                     address: Some(*hint.ip_addrs().next().unwrap()),
                     changed: true,
                     isolated: Some(owner.clone()),
+                    reprobe: Default::default(),
                 })),
             );
             clients.push(Some(OpenedConnection {

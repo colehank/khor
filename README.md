@@ -2,7 +2,7 @@
 
 Khor 以用户任务为中心，在授权范围内协调设备、资源、智能体和插件。访问、执行与网络出口可以分别选择。
 
-重建分支已有本机 Unix Node、独立 PTY 宿主、稳定设备身份、认证终端、限时分享、显式自建 Relay 与持久任务。终端 CLI 在控制视图仍获授权时续期。输入与成果按原请求核实。图形客户端继续分批接入。P2.4 自动直连与已配置 Relay 的[业务恢复](docs/architecture/business-recovery.md)已接入固定单包候选并补单向故障、冷备用和连续故障回归，仍有独立实机恢复边界红例，尚未完成验收。[Peer Relay](docs/architecture/peer-relay.md) 已接显式双跳授权、真实终端 CLI、首连分段诊断与默认关闭的握手重叠试验，跨网成本仍须实测。自动参与选路、SSH 与移动端另行验收。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
+重建分支已有本机 Unix Node、独立 PTY 宿主、稳定设备身份、认证终端、限时分享、显式自建 Relay 与持久任务。终端 CLI 在控制视图仍获授权时续期。输入与成果按原请求核实。图形客户端继续分批接入。P2.4 自动直连与已配置 Relay 的[业务恢复](docs/architecture/business-recovery.md)已接入固定单包候选并补单向故障、冷备用和连续故障回归，仍有独立实机恢复边界红例，尚未完成验收。[活跃终端回探](docs/architecture/active-direct-reprobe.md)提供显式试用开关，默认策略与移动成本另验。[Peer Relay](docs/architecture/peer-relay.md) 已接显式双跳授权、真实终端 CLI、首连分段诊断与默认关闭的握手重叠试验，跨网成本仍须实测。自动参与选路、SSH 与移动端另行验收。原版应用保留在 [main](https://github.com/colehank/khor/tree/main)。
 
 ## 运行首个 Task
 

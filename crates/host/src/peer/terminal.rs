@@ -1430,10 +1430,22 @@ impl TerminalClient {
         Ok(reply)
     }
     pub async fn act(&mut self, action: Action) -> Result<Reply> {
-        let deadline = Instant::now() + REQUEST;
-        tokio::time::timeout(REQUEST, self.act_within(action, deadline)).await?
+        self.act_mode(action, false).await
     }
-    async fn act_within(&mut self, action: Action, deadline: Instant) -> Result<Reply> {
+    /// Explicit foreground activity. Passive refresh and idle renewal use act.
+    pub async fn act_foreground(&mut self, action: Action) -> Result<Reply> {
+        self.act_mode(action, true).await
+    }
+    async fn act_mode(&mut self, action: Action, foreground: bool) -> Result<Reply> {
+        let deadline = Instant::now() + REQUEST;
+        tokio::time::timeout(REQUEST, self.act_within(action, deadline, foreground)).await?
+    }
+    async fn act_within(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+    ) -> Result<Reply> {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
@@ -1498,6 +1510,10 @@ impl TerminalClient {
             self.writable = false;
         } else if readiness {
             self.writable = self.write_view && reply.value["writable"] == true;
+        }
+        if foreground && reply.ok && !detach {
+            // Idle renewal and passive/background readers never opt in.
+            self.connection.reprobe_after_activity(deadline.into());
         }
         if detach && reply.ok {
             self.scope = None;

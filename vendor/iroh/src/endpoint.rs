@@ -1,5 +1,5 @@
-// Khor: bounded per-connection business-path recovery extension.
-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+// Khor: reviewed native extensions.
+// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
 //! The [`Endpoint`] allows establishing connections to other iroh endpoints.
 //!
 //! The [`Endpoint`] is the main API interface to manage a local iroh endpoint.  It allows
@@ -1762,6 +1762,28 @@ impl Endpoint {
             n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(1500));
         self.inner
             .prepare_alternative_path(peer, connection, path, expires)
+            .await
+    }
+
+    /// Ask the existing NAT-traversal implementation to retry Direct on this
+    /// live client connection after foreground application activity. This only
+    /// uses authenticated candidates already exchanged on that connection.
+    /// It never closes a path, opens a new connection, or changes candidates.
+    /// `true` means a round started, not that a Direct path or delivery succeeded.
+    pub async fn reprobe_direct_after_activity(
+        &self,
+        peer: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        relay_path: noq_proto::PathId,
+        within: std::time::Duration,
+    ) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let expires =
+            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(500));
+        self.inner
+            .reprobe_direct_after_activity(peer, connection, relay_path, expires)
             .await
     }
 

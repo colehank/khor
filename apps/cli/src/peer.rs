@@ -33,10 +33,15 @@ async fn main() -> Result<()> {
     let mut network = None;
     let mut observe = false;
     let mut prefetch_peer_initial = false;
+    let mut active_reprobe = false;
     loop {
         match args.first().map(String::as_str) {
             Some("--prefetch-peer-initial") => {
                 prefetch_peer_initial = true;
+                args.remove(0);
+            }
+            Some("--active-direct-reprobe") => {
+                active_reprobe = true;
                 args.remove(0);
             }
             Some("--observe-network") => {
@@ -63,6 +68,12 @@ async fn main() -> Result<()> {
     }
     if prefetch_peer_initial && (!cfg!(feature = "peer-relay") || args[0] != "terminal-via") {
         return Err("--prefetch-peer-initial requires peer-relay terminal-via".into());
+    }
+    if active_reprobe && (args[0] != "terminal" || !network.as_ref().is_some_and(|n| n.automatic()))
+    {
+        return Err(
+            "--active-direct-reprobe requires an explicit auto_direct_relay terminal".into(),
+        );
     }
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
@@ -290,7 +301,12 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = match client.act(action).await {
+                    let outcome = if active_reprobe {
+                        client.act_foreground(action).await
+                    } else {
+                        client.act(action).await
+                    };
+                    let reply = match outcome {
                         Ok(reply) => reply,
                         Err(error) => {
                             if let Some(context) = client.failure_context() {
