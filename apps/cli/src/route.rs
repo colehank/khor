@@ -10,18 +10,35 @@ async fn main() -> Result<()> {
     use serde_json::json;
     use std::{path::Path, sync::Arc};
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let network = if args.first().is_some_and(|a| a == "--network") {
-        if args.len() < 4 {
-            return Err("--network requires a private config and command".into());
+    let mut network = None;
+    let mut active_reprobe = false;
+    loop {
+        match args.first().map(String::as_str) {
+            Some("--prefetch-peer-initial") => {
+                return Err("--prefetch-peer-initial requires khor-peer terminal-via".into());
+            }
+            Some("--active-direct-reprobe") => {
+                active_reprobe = true;
+                args.remove(0);
+            }
+            Some("--network") => {
+                if network.is_some() || args.len() < 4 {
+                    return Err("--network requires one private config and command".into());
+                }
+                network = Some(khor_host::peer::NetworkConfig::load(Path::new(&args[1]))?);
+                args.drain(..2);
+            }
+            _ => break,
         }
-        let network = khor_host::peer::NetworkConfig::load(Path::new(&args[1]))?;
-        args.drain(..2);
-        network
-    } else {
-        Default::default()
-    };
+    }
     if args.len() < 2 {
         return Err("khor-route init|id DATA; pair|revoke DATA PEER; serve DATA BIND [RUNTIME]; catalog DATA BIND DEVICE HINT; file DATA BIND DEVICE HINT RESOURCE GENERATION OFFSET [REVISION]; local-file DATA RESOURCE GENERATION OFFSET [REVISION]".into());
+    }
+    if active_reprobe && (args[0] != "terminal" || !network.as_ref().is_some_and(|n| n.automatic()))
+    {
+        return Err(
+            "--active-direct-reprobe requires an explicit auto_direct_relay terminal".into(),
+        );
     }
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
@@ -29,7 +46,7 @@ async fn main() -> Result<()> {
     } else {
         PeerHost::open(data)?
     }
-    .with_network(network)
+    .with_network(network.unwrap_or_default())
     .with_catalog(data)?;
     let value = match args[0].as_str() {
         "init" | "id" if args.len() == 2 => json!({"id":host.id().to_string()}),
@@ -173,7 +190,11 @@ async fn main() -> Result<()> {
                         terminal_input::Event::Eof => break,
                     };
                     let action = serde_json::from_slice(&line)?;
-                    let mut reply = terminal.act(action).await?;
+                    let mut reply = if active_reprobe {
+                        terminal.act_foreground(action).await?
+                    } else {
+                        terminal.act(action).await?
+                    };
                     if let Some(value) = reply.value.as_object_mut() {
                         value.remove("grant");
                     }

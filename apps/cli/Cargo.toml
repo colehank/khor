@@ -14,6 +14,7 @@ khor-workbench.workspace = true
 khor-text-stats.workspace = true
 
 [features]
+peer-relay = ["p2p", "khor-host/peer-relay", "dep:libc"]
 task-fixture = ["tasks", "khor-host/task-fixture"]
 p2p = ["khor-host/p2p", "dep:tokio", "dep:serde_json"]
 tasks = ["p2p", "khor-host/tasks", "dep:libc"]

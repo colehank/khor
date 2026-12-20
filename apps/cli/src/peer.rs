@@ -1,4 +1,6 @@
 //! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
+#[cfg(all(unix, feature = "peer-relay"))]
+mod peer_forward;
 #[cfg(unix)]
 mod terminal_input;
 #[cfg(unix)]
@@ -30,8 +32,18 @@ async fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let mut network = None;
     let mut observe = false;
+    let mut prefetch_peer_initial = false;
+    let mut active_reprobe = false;
     loop {
         match args.first().map(String::as_str) {
+            Some("--prefetch-peer-initial") => {
+                prefetch_peer_initial = true;
+                args.remove(0);
+            }
+            Some("--active-direct-reprobe") => {
+                active_reprobe = true;
+                args.remove(0);
+            }
             Some("--observe-network") => {
                 observe = true;
                 args.remove(0);
@@ -54,6 +66,15 @@ async fn main() -> Result<()> {
     if args.len() < 2 {
         return Err(usage.into());
     }
+    if prefetch_peer_initial && (!cfg!(feature = "peer-relay") || args[0] != "terminal-via") {
+        return Err("--prefetch-peer-initial requires peer-relay terminal-via".into());
+    }
+    if active_reprobe && (args[0] != "terminal" || !network.as_ref().is_some_and(|n| n.automatic()))
+    {
+        return Err(
+            "--active-direct-reprobe requires an explicit auto_direct_relay terminal".into(),
+        );
+    }
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
         PeerHost::initialize(data)?
@@ -74,6 +95,11 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    #[cfg(feature = "peer-relay")]
+    if peer_forward::handles(&args[0]) {
+        return peer_forward::run(host, &args, observe, process_started, prefetch_peer_initial)
+            .await;
+    }
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
         "pair" | "revoke" if args.len() == 3 => {
@@ -275,7 +301,12 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = match client.act(action).await {
+                    let outcome = if active_reprobe {
+                        client.act_foreground(action).await
+                    } else {
+                        client.act(action).await
+                    };
+                    let reply = match outcome {
                         Ok(reply) => reply,
                         Err(error) => {
                             if let Some(context) = client.failure_context() {

@@ -1,0 +1,191 @@
+diff --git a/src/endpoint.rs b/src/endpoint.rs
+index 9d9081959..ed9908f56 100644
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -1,2 +1,2 @@
+-// Khor: bounded per-connection business-path recovery extension.
+-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
++// Khor: reviewed native extensions.
++// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
+@@ -1767,0 +1768,22 @@ impl Endpoint {
++    /// Ask the existing NAT-traversal implementation to retry Direct on this
++    /// live client connection after foreground application activity. This only
++    /// uses authenticated candidates already exchanged on that connection.
++    /// It never closes a path, opens a new connection, or changes candidates.
++    /// `true` means a round started, not that a Direct path or delivery succeeded.
++    pub async fn reprobe_direct_after_activity(
++        &self,
++        peer: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        relay_path: noq_proto::PathId,
++        within: std::time::Duration,
++    ) -> bool {
++        if self.is_closed() {
++            return false;
++        }
++        let expires =
++            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(500));
++        self.inner
++            .reprobe_direct_after_activity(peer, connection, relay_path, expires)
++            .await
++    }
++
+diff --git a/src/socket.rs b/src/socket.rs
+index 37c212ef6..f090ca7e7 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -1,2 +1,2 @@
+-// Khor: bounded per-connection business-path recovery extension.
+-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
++// Khor: reviewed native extensions.
++// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
+@@ -1379,0 +1380,32 @@ impl EndpointInner {
++    pub(crate) async fn reprobe_direct_after_activity(
++        &self,
++        id: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        relay_path: noq_proto::PathId,
++        expires: n0_future::time::Instant,
++    ) -> bool {
++        let (reply, rx) = oneshot::channel();
++        let Some(actor) = self.remote_actors.get(&id) else {
++            return false;
++        };
++        n0_future::time::timeout(
++            expires.saturating_duration_since(n0_future::time::Instant::now()),
++            async {
++                if actor
++                    .try_send(RemoteStateMessage::ActiveDirectProbe {
++                        connection,
++                        relay_path,
++                        expires,
++                        reply,
++                    })
++                    .is_err()
++                {
++                    return false;
++                }
++                rx.await.unwrap_or(false)
++            },
++        )
++        .await
++        .unwrap_or(false)
++    }
++
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index 8b6b72719..1d045d7ae 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -1,2 +1,2 @@
+-// Khor: bounded per-connection business-path recovery extension.
+-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
++// Khor: reviewed native extensions.
++// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
+@@ -150,0 +151 @@ struct State {
++    last_activity_probe: Option<Instant>,
+@@ -201,0 +203 @@ impl RemoteStateActor {
++                last_activity_probe: None,
+@@ -391,0 +394,11 @@ impl RemoteStateActor {
++            RemoteStateMessage::ActiveDirectProbe {
++                connection,
++                relay_path,
++                expires,
++                reply,
++            } => {
++                let started = !reply.is_closed()
++                    && Instant::now() < expires
++                    && self.reprobe_direct_after_activity(connection, relay_path, expires);
++                let _ = reply.send(started);
++            }
+@@ -507,0 +521,56 @@ impl RemoteStateActor {
++    fn reprobe_direct_after_activity(
++        &mut self,
++        handle: crate::endpoint::WeakConnectionHandle,
++        relay_path: PathId,
++        expires: Instant,
++    ) -> bool {
++        let now = Instant::now();
++        if now >= expires
++            || self
++                .state
++                .last_activity_probe
++                .is_some_and(|at| now < at + HOLEPUNCH_ATTEMPTS_INTERVAL)
++            || self
++                .state
++                .last_holepunch
++                .as_ref()
++                .is_some_and(|at| now < at.when + HOLEPUNCH_ATTEMPTS_INTERVAL)
++        {
++            return false;
++        }
++        let Some(candidate) = handle.upgrade() else {
++            return false;
++        };
++        if candidate.remote_id() != self.state.endpoint_id
++            || candidate.close_reason().is_some()
++            || !candidate
++                .paths()
++                .iter()
++                .any(|p| p.id() == relay_path && p.is_selected())
++        {
++            return false;
++        }
++        let Some(state) = self.connections.get(&ConnId(candidate.stable_id())) else {
++            return false;
++        };
++        if state.recovery.is_some() || !state.paths.get(&relay_path).is_some_and(|p| p.is_relay()) {
++            return false;
++        }
++        let Some(conn) = state.handle.upgrade() else {
++            return false;
++        };
++        if !conn.side().is_client()
++            || conn.close_reason().is_some()
++            || conn
++                .get_remote_nat_traversal_addresses()
++                .map_or(true, |a| a.is_empty())
++            || self.state.local_candidates().is_empty()
++        {
++            return false;
++        }
++        // One peer-wide admission, regardless of how many of its connections
++        // request activity. Failure must not schedule a later idle retry.
++        self.state.last_activity_probe = Some(now);
++        self.state.do_holepunching_with_retry(conn, false)
++    }
++
+@@ -645,5 +714,8 @@ impl RemoteStateActor {
+-                eprintln!("{}",concat!(
+-                    "{\"native_path_guard\":{\"accepted\":false,\"reason\":\"",
+-                    $reason,
+-                    "\"}}"
+-                ));
++                eprintln!(
++                    "{}",
++                    concat!(
++                        "{\"native_path_guard\":{\"accepted\":false,\"reason\":\"",
++                        $reason,
++                        "\"}}"
++                    )
++                );
+@@ -1387,0 +1460,4 @@ impl State {
++        let _ = self.do_holepunching_with_retry(conn, true);
++    }
++
++    fn do_holepunching_with_retry(&mut self, conn: noq::Connection, retry: bool) -> bool {
+@@ -1407,0 +1484 @@ impl State {
++                true
+@@ -1419 +1496 @@ impl State {
+-                    Error::Multipath(_) | Error::NotEnoughAddresses => {
++                    Error::Multipath(_) | Error::NotEnoughAddresses if retry => {
+@@ -1425,0 +1503 @@ impl State {
++                    Error::Multipath(_) | Error::NotEnoughAddresses => {}
+@@ -1426,0 +1505 @@ impl State {
++                false
+@@ -1671,0 +1751,6 @@ pub(crate) enum RemoteStateMessage {
++    ActiveDirectProbe {
++        connection: crate::endpoint::WeakConnectionHandle,
++        relay_path: PathId,
++        expires: Instant,
++        reply: oneshot::Sender<bool>,
++    },

@@ -5,6 +5,7 @@ mod policy;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;
+mod reprobe;
 pub use recovery::{Exchange, RecoverySnapshot};
 mod store;
 use iroh::{
@@ -28,7 +29,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
@@ -36,6 +37,8 @@ pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
 pub const STATUS_PROGRESS_ALPN: &[u8] = b"khor/status-progress/1";
 pub const ROUTING_ALPN: &[u8] = b"khor/routing/1";
+#[cfg(feature = "peer-relay")]
+pub const PEER_RELAY_ALPN: &[u8] = b"khor/peer-relay/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn error<T>(message: &str) -> Result<T> {
@@ -84,6 +87,8 @@ pub struct AddressDiscoveryInfo {
     pub connection_reach_out_tx: u64,
     pub connection_path_challenge_tx: u64,
     pub connection_path_response_rx: u64,
+    pub active_direct_reprobe_requests: u64,
+    pub active_direct_reprobe_rounds_started: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -109,8 +114,17 @@ fn zero_recoveries(value: &u32) -> bool {
 fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
     connection.paths().iter().map(|path| {
         let stats=path.stats();
-        PathInfo{id:format!("{:?}",path.id()),kind:if path.is_relay(){"relay"}else if path.is_ip(){"ip"}else{"other"},selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
+        PathInfo{id:format!("{:?}",path.id()),kind:transport_kind(path.remote_addr()),selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
     }).collect()
+}
+fn transport_kind(address: &iroh::TransportAddr) -> &'static str {
+    match address {
+        iroh::TransportAddr::Relay(_) => "relay",
+        iroh::TransportAddr::Ip(_) => "ip",
+        #[cfg(feature = "peer-relay")]
+        iroh::TransportAddr::Custom(address) if carrier::is_address(address) => "peer_relay",
+        _ => "other",
+    }
 }
 
 pub struct OpenedConnection {
@@ -164,6 +178,14 @@ impl OpenedConnection {
                 connection_reach_out_tx: stats.frame_tx.reach_out,
                 connection_path_challenge_tx: stats.frame_tx.path_challenge,
                 connection_path_response_rx: stats.frame_rx.path_response,
+                active_direct_reprobe_requests: self
+                    .recovery
+                    .as_ref()
+                    .map_or(0, |r| r.active_requests.load(Ordering::Relaxed)),
+                active_direct_reprobe_rounds_started: self
+                    .recovery
+                    .as_ref()
+                    .map_or(0, |r| r.active_started.load(Ordering::Relaxed)),
             });
         }
         result
@@ -175,6 +197,7 @@ struct DeviceState {
     address: Option<SocketAddr>,
     changed: bool,
     isolated: Option<Arc<Outbound>>,
+    reprobe: reprobe::Activity,
 }
 type DeviceGate = Arc<Mutex<DeviceState>>;
 struct Outbound {
@@ -205,7 +228,79 @@ pub struct DirectEndpoint {
     isolation_slots: Arc<Semaphore>,
     isolated: std::sync::Mutex<Vec<Weak<Outbound>>>,
 }
+/// A narrow handle to the same configured endpoint, for Host's authorized
+/// second leg. It adds no socket, discovery service or independent policy.
+#[cfg(feature = "peer-relay")]
+#[derive(Clone)]
+pub struct PeerRelayDialer {
+    endpoint: Endpoint,
+    config: NetworkConfig,
+}
+#[cfg(feature = "peer-relay")]
+impl PeerRelayDialer {
+    pub async fn connect(&self, peer: DeviceId, address: Address) -> Result<Connection> {
+        let hint = match address {
+            Address::Relay => EndpointAddr::new(peer).with_relay_url(
+                self.config
+                    .relay_url()
+                    .ok_or("relay not configured")?
+                    .clone(),
+            ),
+            Address::Ip(ip) => {
+                self.config.check_address(address)?;
+                let hint = EndpointAddr::new(peer).with_ip_addr(ip);
+                if let Some(url) = self.config.relay_url() {
+                    hint.with_relay_url(url.clone())
+                } else {
+                    hint
+                }
+            }
+        };
+        let connection =
+            tokio::time::timeout(WITHIN, self.endpoint.connect(hint, PEER_RELAY_ALPN)).await??;
+        if connection.remote_id() != peer || self.endpoint.is_closed() {
+            connection.close(1u32.into(), b"forwarding identity changed");
+            return error("forwarding identity changed");
+        }
+        self.config.check_connection(&connection)?;
+        Ok(connection)
+    }
+}
 impl DirectEndpoint {
+    #[cfg(feature = "peer-relay")]
+    pub fn peer_relay_dialer(&self) -> PeerRelayDialer {
+        PeerRelayDialer {
+            endpoint: self.endpoint.clone(),
+            config: self.config.clone(),
+        }
+    }
+    #[cfg(feature = "peer-relay")]
+    pub fn enable_peer_relay(self, terminal: bool) -> Self {
+        let mut protocols = vec![PEER_RELAY_ALPN.to_vec()];
+        if terminal {
+            protocols.extend([
+                STATUS_PROGRESS_ALPN.to_vec(),
+                ALPN.to_vec(),
+                TERMINAL_ALPN.to_vec(),
+            ]);
+        }
+        self.endpoint.set_alpns(protocols);
+        self
+    }
+    #[cfg(feature = "peer-relay")]
+    pub async fn connect_peer_relay_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        // A relay hint in auto mode uses only its explicitly configured Relay.
+        // Binding still requires an explicit IP, and relay_only stays strict.
+        if matches!(address, Address::Relay) && self.config.relay_url().is_some() {
+            self.dial_relay(peer, PEER_RELAY_ALPN).await
+        } else {
+            self.connect_for(peer, address, PEER_RELAY_ALPN).await
+        }
+    }
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
         Self::bind_with(identity, Address::Ip(bind), NetworkConfig::default()).await
     }
@@ -515,6 +610,7 @@ impl DirectEndpoint {
                 recovery: self.config.automatic().then(|| recovery::Recovery {
                     endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
                     probes: self.probes.clone(), closed: self.closed.clone(), alpn,
+                    active_requests: Arc::new(AtomicU64::new(0)), active_started: Arc::new(AtomicU64::new(0)),
                     stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
                 }),
                 config: self.config.clone(),
@@ -683,12 +779,7 @@ async fn build_with_until(
     deadline: tokio::time::Instant,
 ) -> Result<Endpoint> {
     config.check_address(bind)?;
-    let transport = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(8u32.into())
-        .max_concurrent_uni_streams(0u32.into())
-        .stream_receive_window(if config.automatic() { 8192u32 } else { 4096u32 }.into())
-        .receive_window(32768u32.into())
-        .build();
+    let transport = stream_config(config.automatic());
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
@@ -794,6 +885,15 @@ async fn build_with_until(
         }
     }
     Ok(endpoint)
+}
+
+fn stream_config(automatic: bool) -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(8u32.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(if automatic { 8192u32 } else { 4096u32 }.into())
+        .receive_window(32768u32.into())
+        .build()
 }
 
 fn close_failed(endpoint: Endpoint) {
@@ -996,6 +1096,7 @@ mod tests {
                     address: Some(*hint.ip_addrs().next().unwrap()),
                     changed: true,
                     isolated: Some(owner.clone()),
+                    reprobe: Default::default(),
                 })),
             );
             clients.push(Some(OpenedConnection {

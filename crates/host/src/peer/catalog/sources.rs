@@ -211,11 +211,13 @@ impl PeerHost {
             .as_ref()
             .ok_or("catalog directory not configured")?;
         let _owner = khor_protocol::lock(&root.join("catalog-gateway.lock"))?;
+        let _forwarding = self.store.peer_relay_gateway_lock()?;
         self.store.update_record::<serde_json::Value>(|value| {
             let record: PairRecord = serde_json::from_value(value.clone())?;
             record.validate(self.id)?;
             let map = value.as_object_mut().ok_or("invalid pairing record")?;
             map.remove("admissions");
+            map.remove("forwarding");
             map.insert("version".into(), serde_json::json!(1));
             Ok(())
         })

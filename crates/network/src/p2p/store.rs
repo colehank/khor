@@ -139,6 +139,26 @@ impl PrivateStore {
         self.record_lock("sharing-gateway.lock")
     }
 
+    pub fn peer_relay_gateway_lock(&self) -> Result<File> {
+        self.record_lock("peer-relay-gateway.lock")
+    }
+
+    /// Eight fixed per-device slots shared by sessions and processes using this
+    /// data directory. No remote identifier becomes a lock filename.
+    pub fn peer_relay_slot(&self) -> Result<File> {
+        for slot in 0..8 {
+            match self.record_lock(&format!("peer-relay-slot-{slot}.lock")) {
+                Ok(file) => return Ok(file),
+                Err(error)
+                    if error
+                        .downcast_ref::<std::fs::TryLockError>()
+                        .is_some_and(|e| matches!(e, std::fs::TryLockError::WouldBlock)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        error("device peer relay capacity exhausted")
+    }
+
     /// A fixed session-lock namespace, never an arbitrary record filename.
     pub fn session_lock(&self, session: &str) -> Result<File> {
         if session.is_empty()
