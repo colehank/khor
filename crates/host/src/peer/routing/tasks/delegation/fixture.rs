@@ -27,16 +27,31 @@ fn parse(
     Ok(receipt)
 }
 pub(super) async fn lookup(
-    selected: &FixtureTarget,
+    worker: &super::super::execution::Worker,
+    peer: Option<DeviceId>,
+    observed: &EffectObservation,
     manifest: &Manifest,
     decision: &str,
 ) -> Result<Option<PublicationReceipt>> {
+    let selected = &observed.origin.target;
     target(selected, manifest)?;
     tokio::time::timeout(REQUEST, async {
+        let current = worker
+            .effect_observation(peer, manifest.clone(), decision.into())
+            .await?;
+        if current.access != observed.access || current.authorization != observed.authorization {
+            return Err(durable::Error::NotVisible.into());
+        }
         let stream = TcpStream::connect(selected.address).await?;
         let (mut sender, driver) =
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
         let _driver = ScopedTask(tokio::spawn(driver));
+        let current = worker
+            .effect_observation(peer, manifest.clone(), decision.into())
+            .await?;
+        if current.access != observed.access || current.authorization != observed.authorization {
+            return Err(durable::Error::NotVisible.into());
+        }
         let request = Request::get(format!("/receipt/{}", manifest.binding.operation))
             .header("host", "fixture")
             .header("connection", "close")
@@ -72,13 +87,12 @@ pub(super) async fn publish(
     {
         return Err(durable::Error::Invalid.into());
     }
+    worker.local_effect_permit(peer, origin).await?;
+    let trace = Trace::new(&origin.manifest, "publisher.connect.start");
     let stream = tokio::time::timeout(REQUEST, TcpStream::connect(origin.target.address)).await??;
+    trace.at("publisher.connect.complete");
     let (mut sender, driver) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     let _driver = ScopedTask(tokio::spawn(driver));
-    worker.local_effect_permit(peer, origin).await?;
-    worker
-        .remote_permit(authority, &origin.manifest, &origin.decision, false)
-        .await?;
     let request = Request::post("/publish")
         .header("host", "fixture")
         .header("connection", "close")
@@ -92,8 +106,20 @@ pub(super) async fn publish(
             &origin.manifest.binding.content_digest,
         )
         .body(Full::new(Bytes::from(bytes)))?;
+    trace.at("publisher.source_permit.start");
+    let remote = async {
+        worker
+            .remote_permit(authority, &origin.manifest, &origin.decision, false)
+            .await?;
+        trace.at("publisher.source_permit.complete");
+        Ok(())
+    };
+    remote_then_local(worker, peer, origin, remote).await?;
     let exchange = async {
+        // The request is already built: no logging or network wait separates the
+        // final local permission check from handing this one request to Hyper.
         let reply = sender.send_request(request).await?;
+        trace.at("publisher.response_headers");
         if reply.status() != StatusCode::OK && reply.status() != StatusCode::CREATED {
             return Err(durable::Error::NotReady.into());
         }
@@ -108,9 +134,28 @@ pub(super) async fn publish(
         tokio::select! {
             result=&mut exchange=>return result,
             _=tokio::time::sleep(CHECK)=> {
-                worker.local_effect_permit(peer,origin).await?;
-                worker.remote_permit(authority,&origin.manifest,&origin.decision,false).await?;
+                remote_then_local(worker,peer,origin,worker.remote_permit(authority,&origin.manifest,&origin.decision,false)).await?;
             }
         }
     }
 }
+
+// Local withdrawal stays responsive during a slow source callback. The last
+// local proof follows its answer; no further network wait precedes the POST.
+async fn remote_then_local(
+    worker: &super::super::execution::Worker,
+    peer: Option<DeviceId>,
+    origin: &EffectOrigin,
+    remote: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    tokio::pin!(remote);
+    loop {
+        tokio::select! {
+            result=&mut remote=>{result?;return worker.local_effect_permit(peer,origin).await;},
+            _=tokio::time::sleep(CHECK)=>worker.local_effect_permit(peer,origin).await?,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

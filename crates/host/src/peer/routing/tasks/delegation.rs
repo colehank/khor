@@ -10,6 +10,31 @@ mod effect;
 mod fixture;
 const JOB: Duration = Duration::from_secs(30);
 const CHECK: Duration = Duration::from_millis(250);
+// Explicit fixture builds alone emit stage events, never body, hint or credential.
+struct Trace {
+    start: std::time::Instant,
+    operation: String,
+}
+impl Trace {
+    fn new(manifest: &Manifest, stage: &str) -> Self {
+        let value = Self {
+            start: std::time::Instant::now(),
+            operation: manifest.binding.operation.clone(),
+        };
+        value.at(stage);
+        value
+    }
+    fn at(&self, stage: &str) {
+        #[cfg(feature = "task-fixture")]
+        eprintln!(
+            "{}",
+            json!({"delegation_operation":self.operation,"stage":stage,"elapsed_ms":self.start.elapsed().as_millis()})
+        );
+        #[cfg(not(feature = "task-fixture"))]
+        let _ = (&self.start, &self.operation, stage);
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectOffer {

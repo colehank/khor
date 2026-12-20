@@ -125,3 +125,16 @@ B/C 各最多 4 个接单/执行 owner job，与 P5.1 共享；数据库阻塞�
 Linux x86_64 私有 tmpfs、Rust 1.100.1 debug：直接连接与严格私有 Relay V3 两次完整流程均为三 Host、32768 字节成果、7 次输入 GET、6 次 POST、6 个实际效果；无 C 授权案例为零 POST。四个取消/截止屏障接单工作均在活 Host 中自行完成，每操作一 POST；执行前撤回清单案例零 POST。C 执行 grant 真实六秒到期后只读核实，不再执行。旧在途回执查询不能借用重授权限，后续新查询才取得原结果。原生三机分角色驱动在本机严格中继烟测中一 GET/一 POST，重复 dispatch 未增加 POST。
 
 样本只统计测试 fixture 的实际记录，未覆盖物理跨机时延、持久盘断电、第三方服务故障协议或长稳容量。物理三机和 CI 结论以独立验收为准，P3.2/P2.4 交叉恢复条件继续单列，不能由本样本替代。
+
+
+## 慢回调与接单收尾
+
+C 的精确本机代执行 grant 必须先通过，接单事务才可保存该清单的一条 Pending。它仍受同一容量/结果预留和四项 owner job 限制；配对、TCP 可达或任意决定摘要均不授予新的清单容量。无 grant 的请求在读既有操作之前拒绝，不产生操作记录。C 保存接单后才拨源端验证；源端不可达或明确拒绝时，尚未领取的操作私有收尾为 Denied，不能因一次回调失败丢掉恢复依据。若 C 根本没收到完整请求或接单不成立，没有记录仍是 unknown，不能把暂未观察到当作未执行证明。
+
+发布需要领取前与 TCP 就绪后的源许可。最后一次远端答复之后立即复核本机原主体/代次/grant，再向 Hyper 交付唯一 POST；其间不再等待网络或写诊断。远端慢应答期间，本机权限仍每 250ms 复核，撤权会取消等待。重新配对或重授不替旧在途请求取得新权限。已经交给对方的字节、已发生的效果与其回执不能撤回；核实原号不授予再次发送。
+
+回执区分两条路径：纯本地已有事实只在返回前向 B 核实一次只读许可；对外 GET 原回执仍须发送前的 B 只读许可和 C 本机权限，并在连接前、连接后核对本次权限摘要。拿到结果后可私有记录事实，释放前再次核实 B 和 C 的原权限。显式 C owner 原操作核实权仍只覆盖原号、原 B/admission，不允许发布或成果正文。无权调用者不能靠查回执驱动外部探查。自动核实与执行共享原三十秒 owner IO 截止，不在期限后延长执行槽。
+
+`task-fixture` 构建的 stderr 发出有界阶段 JSON：`delegation_operation`、固定 `stage` 和该阶段段落的 `elapsed_ms`。没有正文、地址、凭据或原始参数。B 的 executor_connect / executor_ready / execute_send 阶段，与 C 的 body_received / acceptance_durable / authority_connect / permit_before_claim / claimed / publisher.connect / publisher.source_permit / publisher.response_headers 可按原操作关联；source.permit 的 confirmed/denied/rejected/unknown 区分实际回调结果。没有 C body_received 不能归因成回调失败。普通构建不发这些测试适配器诊断。
+
+定向自动验收是 `cargo test --locked -p khor-host --all-features peer::routing::tasks::delegation::fixture::tests`。私有测试服务器使用真实认证 Noq/HTTP，只延后已经计算出的允许答复；它不修改生产环境。冻结 bf65 的原 publish 函数在同一夹具上复现撤权后仍发一 POST，新路径的有效控制一 POST、撤权/重授/重配零 POST。外部回执 GET 的慢回调中撤权重授，旧请求零 TCP 探查，新请求凭独立原号读取权仍可完成一次 GET。另覆盖八次无 grant 拒绝不创建记录、撤权后不能读既有结果、源端黑洞下 Pending 落盘再收尾 Denied。单机严格 Relay V3 与四个接单取消/截止屏障继续通过；这些分段证据不能替代物理三机复验。

@@ -87,10 +87,13 @@ impl Worker {
         target_hint: String,
     ) -> Result<()> {
         let origin = self.dispatch_origin(peer, manifest.clone()).await?;
+        let trace = Trace::new(&origin.manifest, "dispatch.accepted");
+        trace.at("dispatch.executor_connect.start");
         let client = self
             .host
             .delegation_client(origin.manifest.binding.target.node.parse()?, &target_hint)
             .await?;
+        trace.at("dispatch.executor_connect.complete");
         let info: Value = confirmed(client.task(&TaskAction::Info).await)?;
         if info.get("delegation").and_then(Value::as_u64) != Some(1)
             || info.get("fixture_publish").and_then(Value::as_bool) != Some(true)
@@ -107,6 +110,7 @@ impl Worker {
         if ready.get("ready").and_then(Value::as_bool) != Some(true) {
             return Err(durable::Error::NotVisible.into());
         }
+        trace.at("dispatch.executor_ready");
         let payload = self
             .blocking(move |store, host| {
                 let principal = host.task_principal(peer)?;
@@ -132,7 +136,14 @@ impl Worker {
         self.dispatch_allowed(peer, origin.manifest.id.clone())
             .await?;
         // Exactly one business send. Every subsequent request is the original receipt.
+        trace.at("dispatch.execute_send.start");
         let reply = client.task(&request).await;
+        trace.at(match reply.state.as_str() {
+            "confirmed" => "dispatch.execute_send.confirmed",
+            "denied" => "dispatch.execute_send.denied",
+            "rejected" => "dispatch.execute_send.rejected",
+            _ => "dispatch.execute_send.unknown",
+        });
         if let Ok(accepted) = confirmed::<DelegationSubmission>(reply) {
             if !matches(&accepted.status, &origin) {
                 return Err(durable::Error::Corrupt.into());
@@ -157,6 +168,7 @@ impl Worker {
                     DelegationPhase::Complete | DelegationPhase::Denied
                 ) {
                     self.record_dispatch(peer, &origin, status).await?;
+                    trace.at("dispatch.original_terminal_receipt");
                     return Ok(());
                 }
             }

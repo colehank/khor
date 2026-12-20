@@ -123,3 +123,8 @@ B 在原连接预检 C 的能力与窄授权后才领取精确成果、单次发
 严格 relay_only 的 callback hint 从实际 Endpoint 模式选择既有 `relay` 地址，不从空 IP 地址列表取第一项，也不启用另一传输。独占原生 Relay V3 红测曾在未修正的 WIP 上复现无法完成；修正后完整同机三 Host 的真实 GET、发布、撤回、过期、重启与原号核实通过，且分角色物理三机驱动也在该中继上通过。这里仍是同机进程证据，物理三机由独立验收另列。
 
 复现、各机命令、预期字段和明确限制见[委派执行验收](../architecture/delegation-validation.md)。required Linux gate 显式运行 `delegation.py`、`delegation_boundaries.py` 和 `delegation_relay.py`；故障注入仅加载自己创建的 Linux 子进程，生产没有测试环境开关。Windows 门继续运行可移植 Core，尚不宣称 Windows Host 或外部生产发布通过。
+
+
+### 慢回调边界修正
+
+C 的有界接单先验证精确本机 grant 并持久化 Pending，然后才等待 B 的当前许可。源端失败时未领取可确定收尾，不将未观察到当未执行。POST 最后的本机核验位于远端回来之后，慢回调期间仍复核本机权限；已送交对方的字节不能收回，原号核实绝不等于允许再次发布。纯本地事实减少一次串联回调，对外 GET 原回执仍在发送前及释放前检查权限，并拒绝旧请求借用重授权限。自动核实不超出原 owner IO 截止。定向真实认证回调负控及阶段诊断见[验收说明](../architecture/delegation-validation.md#慢回调与接单收尾)，物理三机仍由独立验收确认。

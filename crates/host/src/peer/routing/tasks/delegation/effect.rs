@@ -1,7 +1,7 @@
 use super::super::execution::Worker;
 use super::*;
 impl Worker {
-    async fn effect_observation(
+    pub(super) async fn effect_observation(
         &self,
         peer: Option<DeviceId>,
         manifest: Manifest,
@@ -29,15 +29,28 @@ impl Worker {
         decision: &str,
         receipt: bool,
     ) -> Result<()> {
-        let value: Value = confirmed(
-            client
-                .task(&action(DelegationAction::Permit {
-                    manifest: manifest.id.clone(),
-                    decision: decision.into(),
-                    receipt,
-                }))
-                .await,
-        )?;
+        let trace = Trace::new(
+            manifest,
+            if receipt {
+                "source.receipt_permit.start"
+            } else {
+                "source.effect_permit.start"
+            },
+        );
+        let reply = client
+            .task(&action(DelegationAction::Permit {
+                manifest: manifest.id.clone(),
+                decision: decision.into(),
+                receipt,
+            }))
+            .await;
+        trace.at(match reply.state.as_str() {
+            "confirmed" => "source.permit.confirmed",
+            "denied" => "source.permit.denied",
+            "rejected" => "source.permit.rejected",
+            _ => "source.permit.unknown",
+        });
+        let value: Value = confirmed(reply)?;
         if value.get("allowed").and_then(Value::as_bool) != Some(true) {
             return Err(durable::Error::NotVisible.into());
         }
@@ -54,20 +67,8 @@ impl Worker {
         let first = self
             .effect_observation(peer, manifest.clone(), decision.clone())
             .await?;
-        let client = if first.access == ReceiptAccess::Execution {
-            Some(
-                self.host
-                    .delegation_client(manifest.binding.task.node.parse()?, &authority_hint)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        if let Some(client) = &client {
-            self.remote_permit(client, &manifest, &decision, true)
-                .await?;
-        }
-        let mut status = first.origin.status;
+        let mut client = None;
+        let mut status = first.origin.status.clone();
         if status.phase == DelegationPhase::NeedsReconciliation {
             let principal = first.origin.principal.clone();
             let target = manifest.clone();
@@ -89,8 +90,18 @@ impl Worker {
                 let _slot = receipts
                     .try_acquire_owned()
                     .map_err(|_| durable::Error::Busy)?;
+                if first.access == ReceiptAccess::Execution {
+                    let source = self
+                        .host
+                        .delegation_client(manifest.binding.task.node.parse()?, &authority_hint)
+                        .await?;
+                    self.remote_permit(&source, &manifest, &decision, true)
+                        .await?;
+                    client = Some(source);
+                }
+                // Both permissions must be current before sending an external GET.
                 if let Some(receipt) =
-                    fixture::lookup(&first.origin.target, &manifest, &decision).await?
+                    fixture::lookup(self, peer, &first, &manifest, &decision).await?
                 {
                     let principal = first.origin.principal;
                     let target = manifest.clone();
@@ -111,9 +122,21 @@ impl Worker {
             #[cfg(not(feature = "task-fixture"))]
             let _ = receipts;
         }
-        if let Some(client) = &client {
-            self.remote_permit(client, &manifest, &decision, true)
-                .await?;
+        if first.access == ReceiptAccess::Execution {
+            if client.is_none() {
+                client = Some(
+                    self.host
+                        .delegation_client(manifest.binding.task.node.parse()?, &authority_hint)
+                        .await?,
+                );
+            }
+            self.remote_permit(
+                client.as_ref().ok_or(durable::Error::NotReady)?,
+                &manifest,
+                &decision,
+                true,
+            )
+            .await?;
         }
         let last = self.effect_observation(peer, manifest, decision).await?;
         if first.access != last.access || first.authorization != last.authorization {
@@ -160,10 +183,19 @@ impl Worker {
         manifest: Manifest,
         decision: String,
         bytes: Vec<u8>,
-        client: &RoutingClient,
+        address: &str,
     ) -> Result<()> {
-        self.remote_permit(client, &manifest, &decision, false)
+        let trace = Trace::new(&manifest, "executor.accepted");
+        trace.at("executor.authority_connect.start");
+        let client = self
+            .host
+            .delegation_client(manifest.binding.task.node.parse()?, address)
             .await?;
+        trace.at("executor.authority_connect.complete");
+        trace.at("executor.permit_before_claim.start");
+        self.remote_permit(&client, &manifest, &decision, false)
+            .await?;
+        trace.at("executor.permit_before_claim.complete");
         let target = manifest.clone();
         let id = decision.clone();
         let origin = self
@@ -178,10 +210,10 @@ impl Worker {
                 )?)
             })
             .await?;
-        // Check source authority again at the effect boundary, after durable claim.
-        self.remote_permit(client, &manifest, &decision, false)
-            .await?;
-        let receipt = fixture::publish(self, peer, &origin, client, bytes).await?;
+        trace.at("executor.claimed");
+        // The adapter checks source authority after TCP readiness and durable claim.
+        let receipt = fixture::publish(self, peer, &origin, &client, bytes).await?;
+        trace.at("executor.receipt_observed");
         self.blocking(move |store, host| {
             store.complete_delegated_effect(
                 &host.task_owner(),
@@ -256,71 +288,33 @@ impl PeerHost {
                         return;
                     }
                 };
-                let mut admission_attempted = false;
-                let acceptance = async {
-                    let target = manifest.clone();
-                    let original = principal.clone();
-                    worker
-                        .blocking(move |store, host| {
-                            if host.task_principal(Some(peer))? != original
-                                || !store.delegated_executor_ready(
-                                    &original,
-                                    &target,
-                                    host.task_now()?,
-                                )?
-                            {
-                                return Err(durable::Error::NotVisible.into());
-                            }
-                            Ok(())
-                        })
-                        .await?;
-                    let client = worker.host.delegation_client(peer, &address).await?;
-                    worker
-                        .remote_permit(&client, &manifest, &decision, false)
-                        .await?;
-                    let target = manifest.clone();
-                    let id = decision.clone();
-                    let original = principal.clone();
-                    admission_attempted = true;
-                    let accepted = worker
-                        .blocking(move |store, host| {
-                            if host.task_principal(Some(peer))? != original {
-                                return Err(durable::Error::NotVisible.into());
-                            }
-                            Ok(store.begin_delegated_effect(
-                                &original,
-                                &target,
-                                &id,
-                                host.task_now()?,
-                            )?)
-                        })
-                        .await?;
-                    Ok::<_, Box<dyn std::error::Error + Send + Sync>>((client, accepted))
-                };
-                // Never cancel durable acceptance: spawn_blocking can commit after
-                // cancellation. Only the answer receiver follows the caller deadline.
-                let (client, mut accepted) = match acceptance.await {
+                let acceptance_trace = Trace::new(&manifest, "executor.body_received");
+                let target = manifest.clone();
+                let id = decision.clone();
+                let original = principal.clone();
+                let accepted = worker
+                    .blocking(move |store, host| {
+                        if host.task_principal(Some(peer))? != original {
+                            return Err(durable::Error::NotVisible.into());
+                        }
+                        // Only an exact native executor grant may consume bounded space.
+                        // Durable acceptance must precede any source network callback.
+                        Ok(store.begin_delegated_effect(
+                            &original,
+                            &target,
+                            &id,
+                            host.task_now()?,
+                        )?)
+                    })
+                    .await;
+                let mut accepted = match accepted {
                     Ok(value) => value,
                     Err(error) => {
-                        if admission_attempted {
-                            let target = manifest.clone();
-                            let id = decision.clone();
-                            let _ = worker
-                                .blocking(move |store, host| {
-                                    store.settle_delegated_effect(
-                                        &host.task_owner(),
-                                        &principal,
-                                        &target,
-                                        &id,
-                                    )?;
-                                    Ok(())
-                                })
-                                .await;
-                        }
                         let _ = sender.send(Err(error));
                         return;
                     }
                 };
+                acceptance_trace.at("executor.acceptance_durable");
                 if !accepted.applied {
                     if accepted.status.receipt.is_some() {
                         match worker
@@ -344,18 +338,20 @@ impl PeerHost {
                     return;
                 }
                 let _ = sender.send(Ok(accepted));
-                let finished = tokio::time::timeout(
-                    JOB,
+                let deadline = tokio::time::Instant::now() + JOB;
+                let finished = tokio::time::timeout_at(
+                    deadline,
                     worker.run_effect(
                         Some(peer),
                         manifest.clone(),
                         decision.clone(),
                         bytes,
-                        &client,
+                        &address,
                     ),
                 )
                 .await;
                 if !matches!(finished, Ok(Ok(()))) {
+                    acceptance_trace.at("executor.execution_failed");
                     let target = manifest.clone();
                     let id = decision.clone();
                     let _ = worker
@@ -371,10 +367,21 @@ impl PeerHost {
                             Ok(())
                         })
                         .await;
+                    acceptance_trace.at("executor.failure_settled");
                     // Only a same-number, permission-checked read may recover a lost reply.
-                    let _ = worker
-                        .observed_status(Some(peer), manifest, decision, address, receipts)
+                    if tokio::time::Instant::now() < deadline {
+                        let _ = tokio::time::timeout_at(
+                            deadline,
+                            worker.observed_status(
+                                Some(peer),
+                                manifest,
+                                decision,
+                                address,
+                                receipts,
+                            ),
+                        )
                         .await;
+                    }
                 }
             });
         }
