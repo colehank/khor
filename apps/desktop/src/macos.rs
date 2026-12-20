@@ -1,9 +1,12 @@
 use crate::appearance::*;
+use crate::session_view::SessionView;
 use gpui::{
     App, AppContext, Context, FocusHandle, KeyBinding, Menu, MenuItem, PathPromptOptions,
     Subscription, TitlebarOptions, Window, WindowOptions, actions, div, prelude::*, px,
 };
+use khor_desktop::local_sessions::{DiscoveryCursor, LocalSessions, SessionHandle, SessionKey};
 use khor_desktop::{Connection, TaskState, Workspace, observe_node, task_from_file, text_summary};
+use std::collections::{BTreeMap, BTreeSet};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -13,8 +16,11 @@ actions!(khor_desktop, [NewTask, RefreshNode, Quit]);
 pub struct Options {
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
+    pub session: Option<(String, String)>,
     #[cfg(feature = "qa")]
     pub report: Option<crate::qa::Report>,
+    #[cfg(feature = "qa")]
+    pub commands: Option<PathBuf>,
     #[cfg(feature = "qa")]
     pub image: Option<crate::qa::Image>,
     #[cfg(feature = "qa")]
@@ -24,12 +30,28 @@ pub struct Options {
 }
 struct Desktop {
     state: Workspace,
+    source: Option<LocalSessions>,
+    cursor: Option<DiscoveryCursor>,
+    discovering: bool,
+    discovered: bool,
+    seen: BTreeSet<SessionKey>,
+    selection_epoch: u64,
+    session_notice: &'static str,
+    sessions: BTreeMap<SessionKey, SessionHandle>,
+    order: Vec<SessionKey>,
+    views: BTreeMap<SessionKey, gpui::Entity<SessionView>>,
+    active_session: Option<SessionKey>,
+    requested: Option<(String, String)>,
+    session_list_scroll: gpui::UniformListScrollHandle,
+
     node_root: PathBuf,
     focus: FocusHandle,
     last_observed: Option<Instant>,
     list_scroll: gpui::ScrollHandle,
     #[cfg(feature = "qa")]
     scrolled: bool,
+    #[cfg(feature = "qa")]
+    command_serial: u64,
     #[cfg(feature = "qa")]
     report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
@@ -48,12 +70,27 @@ impl Desktop {
         });
         let mut this = Self {
             state: Workspace::default(),
+            source: None,
+            cursor: None,
+            discovering: false,
+            discovered: false,
+            seen: BTreeSet::new(),
+            selection_epoch: 0,
+            session_notice: "",
+            sessions: BTreeMap::new(),
+            order: Vec::new(),
+            views: BTreeMap::new(),
+            active_session: None,
+            requested: options.session,
+            session_list_scroll: gpui::UniformListScrollHandle::new(),
             node_root: options.node_root,
             focus,
             last_observed: None,
             list_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "qa")]
             scrolled: false,
+            #[cfg(feature = "qa")]
+            command_serial: 0,
             #[cfg(feature = "qa")]
             report: options.report,
             #[cfg(feature = "qa")]
@@ -62,7 +99,63 @@ impl Desktop {
             glyph_pixels: None,
             _appearance: appearance,
         };
+        #[cfg(feature = "qa")]
+        if let Some(path) = options.commands {
+            let executor = cx.background_executor().clone();
+            cx.spawn_in(window, async move |weak, cx| {
+                loop {
+                    executor.timer(Duration::from_millis(50)).await;
+                    let path = path.clone();
+                    let command = executor
+                        .spawn(async move { khor_protocol::load::<serde_json::Value>(&path).ok() })
+                        .await;
+                    let keep = cx
+                        .update(|window, app| {
+                            weak.update(app, |this, cx| {
+                                if let Some(command) = command
+                                    && let Some(serial) =
+                                        command.get("serial").and_then(|value| value.as_u64())
+                                    && serial > this.command_serial
+                                {
+                                    if let Some(id) = command
+                                        .get("select_session")
+                                        .and_then(|value| value.as_str())
+                                    {
+                                        if let Some(key) =
+                                            this.order.iter().find(|key| key.id == id).cloned()
+                                        {
+                                            this.select_session(key, window, cx);
+                                            this.command_serial = serial;
+                                        }
+                                    } else if let Some(view) = this
+                                        .active_session
+                                        .as_ref()
+                                        .and_then(|key| this.views.get(key))
+                                        .cloned()
+                                    {
+                                        view.update(cx, |view, cx| {
+                                            view.command(&command, window, cx)
+                                        });
+                                        this.command_serial = serial;
+                                        cx.notify();
+                                    }
+                                }
+                                this.publish_report(window, cx);
+                                true
+                            })
+                        })
+                        .ok()
+                        .and_then(|value| value.ok())
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         this.refresh(cx);
+        this.discover(window, cx);
         for path in options.open_text {
             this.run_task(path, cx);
         }
@@ -77,6 +170,204 @@ impl Desktop {
         })
         .detach();
         this
+    }
+    fn select_session(&mut self, key: SessionKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(handle) = self.sessions.get(&key).cloned() else {
+            return;
+        };
+        self.selection_epoch = self.selection_epoch.saturating_add(1);
+        let epoch = self.selection_epoch;
+        let work = cx
+            .background_executor()
+            .spawn(async move { handle.validate() });
+        self.session_notice = "正在确认目标会话";
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    if epoch != this.selection_epoch {
+                        return;
+                    }
+                    if result == Err(khor_desktop::local_sessions::ReadFailure::Revoked) {
+                        if let Some(view) = this.views.get(&key) {
+                            view.update(cx, |view, cx| view.revoke(window, cx));
+                        }
+                        this.sessions.remove(&key);
+                        this.order.retain(|item| item != &key);
+                        this.session_notice = "目标会话的访问已失效";
+                        cx.notify();
+                        return;
+                    }
+                    if result.is_err() {
+                        this.session_notice = "暂时无法确认目标，保留当前页面";
+                        cx.notify();
+                        return;
+                    }
+                    if !this.views.contains_key(&key) && this.views.len() >= 16 {
+                        let evict = this
+                            .views
+                            .iter()
+                            .find(|(candidate, view)| {
+                                this.active_session.as_ref() != Some(*candidate)
+                                    && !view.read(cx).has_unfinished_input(cx)
+                            })
+                            .map(|(key, _)| key.clone());
+                        if let Some(evict) = evict {
+                            this.views.remove(&evict);
+                        } else {
+                            this.session_notice = "已有 16 个保留视图，请先处理草稿或未决输入";
+                            cx.notify();
+                            return;
+                        }
+                    }
+                    if let Some(old) = this
+                        .active_session
+                        .as_ref()
+                        .and_then(|key| this.views.get(key))
+                    {
+                        old.update(cx, |view, _| view.deactivate());
+                    }
+                    let Some(handle) = this.sessions.get(&key).cloned() else {
+                        return;
+                    };
+                    let view = this
+                        .views
+                        .entry(key.clone())
+                        .or_insert_with(|| cx.new(|cx| SessionView::new(handle, cx)))
+                        .clone();
+                    this.active_session = Some(key);
+                    this.session_notice = "";
+                    view.update(cx, |view, cx| view.activate(window, cx));
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn audit_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handles = self
+            .sessions
+            .iter()
+            .filter(|(key, _)| !self.seen.contains(*key) || self.views.contains_key(*key))
+            .map(|(key, handle)| (key.clone(), handle.clone()))
+            .collect::<Vec<_>>();
+        let work = cx.background_executor().spawn(async move {
+            handles
+                .into_iter()
+                .filter_map(|(key, handle)| {
+                    (handle.validate() == Err(khor_desktop::local_sessions::ReadFailure::Revoked))
+                        .then_some(key)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let withdrawn = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    for key in withdrawn {
+                        if let Some(view) = this.views.get(&key) {
+                            view.update(cx, |view, cx| view.revoke(window, cx));
+                        }
+                        this.sessions.remove(&key);
+                        this.order.retain(|item| item != &key);
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+    fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.discovering {
+            return;
+        }
+        if self.cursor.is_none() {
+            self.seen.clear();
+        }
+        self.discovering = true;
+        let root = self.node_root.clone();
+        let source = self.source.clone();
+        let cursor = self.cursor.take();
+        let requested = self.requested.clone();
+        let work = cx.background_executor().spawn(async move {
+            let source = source
+                .map(Ok)
+                .unwrap_or_else(|| LocalSessions::open(&root))?;
+            let target = requested.and_then(|(id, generation)| {
+                source
+                    .attach(&id)
+                    .ok()
+                    .filter(|handle| handle.key().generation == generation)
+            });
+            let mut cursor = cursor.map(Ok).unwrap_or_else(|| source.discovery())?;
+            let page = cursor.next_page()?;
+            Ok::<_, khor_desktop::local_sessions::ReadFailure>((source, cursor, page, target))
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    this.discovering = false;
+                    match result {
+                        Ok((source, cursor, page, target)) => {
+                            this.source = Some(source);
+                            this.cursor = Some(cursor);
+                            if let Some(handle) = target {
+                                let key = handle.key();
+                                if !this.sessions.contains_key(&key) {
+                                    this.order.push(key.clone());
+                                    this.sessions.insert(key.clone(), handle);
+                                }
+                                this.requested = None;
+                                this.select_session(key, window, cx);
+                            }
+                            if let Some(page) = page {
+                                this.discovered = page.complete;
+                                for handle in page.sessions {
+                                    let key = handle.key();
+                                    this.seen.insert(key.clone());
+                                    if !this.sessions.contains_key(&key) {
+                                        this.order.push(key.clone());
+                                        this.sessions.insert(key, handle);
+                                    }
+                                }
+                                if !page.finished {
+                                    this.discover(window, cx);
+                                } else {
+                                    this.cursor = None;
+                                    this.audit_sessions(window, cx);
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            this.cursor = None;
+                            this.discovered = false;
+                            this.audit_sessions(window, cx);
+                        }
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+    #[cfg(feature = "qa")]
+    fn publish_report(&mut self, window: &Window, cx: &App) {
+        if let Some(report) = self.report.as_mut() {
+            let viewport = window.viewport_size();
+            let active = self
+                .state
+                .tasks
+                .iter()
+                .find(|task| Some(task.id) == self.state.active_task);
+            let result = active.and_then(|task| match &task.state {
+                TaskState::Finished(artifact) => Some(artifact.content.clone()),
+                _ => None,
+            });
+            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"command_serial":self.command_serial,"view_count":self.views.len(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            report.publish(snapshot);
+        }
     }
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(generation) = self.state.begin_refresh() else {
@@ -139,28 +430,22 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::system(window.appearance());
+        let compact =
+            f32::from(window.viewport_size().width) < LIST_WIDTH + LIST_MIN + GAP_ROW * 4.;
         #[cfg(feature = "qa")]
-        if let Some(report) = self.report.as_mut() {
-            let viewport = window.viewport_size();
-            let active = self
-                .state
-                .tasks
-                .iter()
-                .find(|task| Some(task.id) == self.state.active_task);
-            let result = active.and_then(|task| match &task.state {
-                TaskState::Finished(artifact) => Some(artifact.content.clone()),
-                _ => None,
-            });
-            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item()});
-            report.publish(snapshot);
-        }
+        self.publish_report(window, cx);
         #[cfg(feature = "qa")]
         if self.state.connection != Connection::Loading
             && !self.state.refreshing
-            && self.state.tasks.iter().any(|task| {
-                Some(task.id) == self.state.active_task
-                    && matches!(task.state, TaskState::Finished(_))
-            })
+            && (self
+                .active_session
+                .as_ref()
+                .and_then(|key| self.views.get(key))
+                .is_some_and(|view| view.read(cx).snapshot(window, cx)["stream_confirmed"] == true)
+                || self.state.tasks.iter().any(|task| {
+                    Some(task.id) == self.state.active_task
+                        && matches!(task.state, TaskState::Finished(_))
+                }))
             && let Some(image_file) = self.image.take()
         {
             let dark = matches!(
@@ -217,7 +502,10 @@ impl Render for Desktop {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .min_h_0();
+            .min_h_0()
+            .when(self.state.tasks.is_empty(), |view| {
+                view.flex_none().h(px(0.))
+            });
         for task in &self.state.tasks {
             let id = task.id;
             let subtitle = match task.state {
@@ -225,15 +513,33 @@ impl Render for Desktop {
                 TaskState::Finished(_) => "已完成",
                 TaskState::Failed(_) => "未完成",
             };
-            let selected = self.state.active_task == Some(id);
+            let selected = self.active_session.is_none() && self.state.active_task == Some(id);
             list = list.child(
                 div()
                     .id(("task", id))
                     .px(px(GAP_ROW))
                     .py(px(GAP_IN))
-                    .bg(if selected { colors.fill } else { colors.canvas })
-                    .hover(|s| s.bg(colors.fill))
+                    .bg(if selected {
+                        colors.selected
+                    } else {
+                        colors.canvas
+                    })
+                    .hover(move |s| {
+                        s.bg(if selected {
+                            colors.selected
+                        } else {
+                            colors.fill
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(view) = this
+                            .active_session
+                            .as_ref()
+                            .and_then(|key| this.views.get(key))
+                        {
+                            view.update(cx, |view, _| view.deactivate());
+                        }
+                        this.active_session = None;
                         this.state.active_task = Some(id);
                         cx.notify();
                     }))
@@ -310,11 +616,14 @@ impl Render for Desktop {
             .bg(colors.canvas)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewTask, _, cx| this.choose_task(cx)))
-            .on_action(cx.listener(|this, _: &RefreshNode, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &RefreshNode, window, cx| {
+                this.refresh(cx);
+                this.discover(window, cx);
+            }))
             .child(
                 div()
-                    .w(px(LIST_WIDTH))
-                    .min_w(px(LIST_MIN))
+                    .w(px(if compact { PANE_HEAD } else { LIST_WIDTH }))
+                    .min_w(px(if compact { PANE_HEAD } else { LIST_MIN }))
                     .flex_shrink(1.)
                     .h_full()
                     .flex()
@@ -344,8 +653,96 @@ impl Render for Desktop {
                                     .border_color(colors.hairline)
                                     .hover(|s| s.bg(colors.fill))
                                     .on_click(cx.listener(|this, _, _, cx| this.choose_task(cx)))
-                                    .child("新建任务"),
+                                    .child(if compact { "+" } else { "新建任务" }),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(px(GAP_ROW))
+                            .py(px(GAP_IN))
+                            .text_size(px(CAPTION))
+                            .text_color(colors.muted)
+                            .child(if !self.session_notice.is_empty() {
+                                self.session_notice
+                            } else if self.discovering {
+                                "本机会话 · 继续发现中"
+                            } else if self.discovered {
+                                "本机会话"
+                            } else {
+                                "本机会话 · 可重试"
+                            })
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, window, cx| this.discover(window, cx)),
+                            ),
+                    )
+                    .child(
+                        gpui::uniform_list(
+                            "session-list",
+                            self.order.len(),
+                            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                let colors = Palette::system(window.appearance());
+                                range
+                                    .filter_map(|index| {
+                                        this.order.get(index).cloned().map(|key| {
+                                            let selected =
+                                                this.active_session.as_ref() == Some(&key);
+                                            let title = if compact {
+                                                format!("{}", index + 1)
+                                            } else {
+                                                this.sessions
+                                                    .get(&key)
+                                                    .map(|handle| {
+                                                        format!(
+                                                            "Shell · PID {}",
+                                                            handle.shell_pid()
+                                                        )
+                                                    })
+                                                    .unwrap_or_else(|| "Shell".into())
+                                            };
+                                            let short = if compact {
+                                                String::new()
+                                            } else {
+                                                key.id.chars().take(12).collect::<String>()
+                                            };
+                                            div()
+                                                .id(("session", index))
+                                                .px(px(GAP_ROW))
+                                                .py(px(GAP_IN))
+                                                .bg(if selected {
+                                                    colors.selected
+                                                } else {
+                                                    colors.canvas
+                                                })
+                                                .hover(move |s| {
+                                                    s.bg(if selected {
+                                                        colors.selected
+                                                    } else {
+                                                        colors.fill
+                                                    })
+                                                })
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.select_session(key.clone(), window, cx)
+                                                    },
+                                                ))
+                                                .child(div().truncate().child(title))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(CAPTION))
+                                                        .text_color(colors.muted)
+                                                        .child(short),
+                                                )
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.session_list_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .when(self.order.is_empty(), |view| view.flex_none().h(px(0.))),
                     )
                     .child(list)
                     .child(
@@ -353,7 +750,17 @@ impl Render for Desktop {
                             .p(px(GAP_ROW))
                             .border_t(px(HAIRLINE))
                             .border_color(colors.hairline)
-                            .child(node_details),
+                            .child(if compact {
+                                div()
+                                    .text_size(px(CAPTION))
+                                    .child(match self.state.connection {
+                                        Connection::Online => "在线",
+                                        Connection::Disconnected => "离线",
+                                        _ => "未知",
+                                    })
+                            } else {
+                                node_details
+                            }),
                     ),
             )
             .child(
@@ -373,7 +780,13 @@ impl Render for Desktop {
                             .justify_between()
                             .border_b(px(HAIRLINE))
                             .border_color(colors.hairline)
-                            .child(div().flex_1().min_w_0().truncate().child("任务"))
+                            .child(div().flex_1().min_w_0().truncate().child(
+                                if self.active_session.is_some() {
+                                    "Shell"
+                                } else {
+                                    "任务"
+                                },
+                            ))
                             .child(
                                 div()
                                     .id("refresh-node")
@@ -384,18 +797,34 @@ impl Render for Desktop {
                                     .items_center()
                                     .rounded(px(RADIUS_SM))
                                     .hover(|s| s.bg(colors.fill))
-                                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.refresh(cx);
+                                        this.discover(window, cx);
+                                    }))
                                     .child("刷新节点"),
                             ),
                     )
                     .child(
-                        div()
-                            .id("task-content")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .p(px(GAP_ROW * 2.))
-                            .child(body),
+                        if let Some(view) = self
+                            .active_session
+                            .as_ref()
+                            .and_then(|key| self.views.get(key))
+                        {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .child(view.clone())
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("task-content")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .p(px(GAP_ROW * 2.))
+                                .child(body)
+                                .into_any_element()
+                        },
                     ),
             )
     }
@@ -406,6 +835,7 @@ pub fn run(options: Options) {
         if let Some(appearance) = options.appearance {
             cx.set_window_appearance(Some(appearance));
         }
+        crate::session_view::install(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewTask, None),
             KeyBinding::new("cmd-r", RefreshNode, None),

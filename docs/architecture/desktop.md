@@ -64,3 +64,58 @@ metadata, Node stop/restart, retention of the active page, and scrolling through
 the original `lines=2 chars=7 bytes=11`; the UI displays `2 行 · 7 字符 · 11 B`.
 Dependency policy, full gates and core minimum-toolchain validation are recorded
 with the final candidate; this entry is not a release or distribution package.
+
+
+## Existing local Shell view (P4.2 first slice)
+
+`--session ID --session-generation GENERATION` explicitly attaches an existing
+local Runtime generation. Both arguments are required together. The desktop
+also discovers owned session records in resumable 512-record/250ms pages, with
+virtualized rows. Direct attachment is independent of the history directory size.
+The UI identifies each Shell by its real PID and a short session identifier.
+No click starts, recovers or replaces a Host or infers an agent identity.
+
+Each retained view owns its output, native single-line draft, composition,
+focus and scroll. A target is independently verified before a cached view is
+shown. Ordinary partial metadata or failed Node Ping retains the page; confirmed
+root/session identity or permission changes clear the affected content and
+cannot be undone by restoring old files. Completed views continue checking their
+authority. A full scan removes only independently confirmed withdrawn records,
+never an unseen record from an incomplete scan. At most 16 view entities are
+cached; drafts and unresolved input protect a view from automatic eviction.
+
+Input uses the intent-bound Host offer and receipt from decision 0013. An offer
+is consumed locally before dispatch; accepted sequence floors and refresh epochs
+prevent old offers from returning. Unknown writes are never resent. The first
+receipt reconciliation queries the same intent at 0/20/50/100ms, then single
+queries back off through 0.5/1/2/4/8 seconds. A live authoritative refusal permits
+a new explicit send. Disk conflict remains unknown. Delivery clears only the
+sent editor revision in the window context, preserving intervening typing.
+CR/LF/TAB paste becomes spaces; oversized/control-character edits are rejected
+whole and block sending the preceding draft. Closing the window does not stop
+its Shell. Window drafts and view preferences are not persisted in this slice.
+
+This is explicitly a **linear text view**, not a full terminal or agent GUI.
+The mature `vte` 0.15 parser handles escape/UTF-8 syntax; Unicode segmentation and
+width preserve graphemes when wrapping virtualized rows. Cursor-motion and
+alternate-screen semantics require the later real TUI view. Native input reuses
+the Apache-2.0 GPUI example at the pinned revision, including IME/UTF-16 handling.
+ACP messages, parsed CLI conversation records, full keyboard TUI, remote session
+navigation, and durable view preferences remain P4.2 follow-up work.
+
+An explicit QA build adds `--acceptance-commands PRIVATE_JSON_FILE`. It reads a
+bounded owned 0600 file in the background; serial-numbered commands act only on
+that application's active view via its native EntityInputHandler and normal
+submit path. It sends no global keyboard or mouse events. Reports contain state,
+counts and IDs, not draft/output contents or credentials. QA collection is
+independent of rendering. Normal builds reject this switch with exit code 2.
+
+```sh
+python3 tests/desktop/sessions.py OWNED_TARGET/debug NEW_PRIVATE_FIXTURE
+```
+
+The owned-window harness exercises two sizes on one real PTY, distinct intents,
+partial Node/scoped records, retained draft/focus, rejected paste, a 90KiB final
+window, and withdrawal of completed views. PNGs come only from the owned GPUI
+scene and are decoded after owned process cleanup. Native interactive testing is
+required in addition to unit/CI checks.

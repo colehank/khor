@@ -141,7 +141,7 @@ jobs:
         run: rustup show active-toolchain
       - name: Lint actual macOS GPUI code
         run: cargo clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings
-      - name: Test state, real tasks, and QA output protection
+      - name: Test retained sessions, native input, real tasks and QA protection
         run: cargo test --locked -p khor-desktop --all-features
       - name: Build ordinary desktop without QA writers
         run: |
@@ -151,6 +151,11 @@ jobs:
           test "$qa_exit_code" -eq 2
           test ! -e "$RUNNER_TEMP/forbidden-report"
           test ! -e "$RUNNER_TEMP/absent-node"
+          qa_exit_code=0
+          target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-commands "$RUNNER_TEMP/forbidden-command" || qa_exit_code=$?
+          test "$qa_exit_code" -eq 2
+          test ! -e "$RUNNER_TEMP/forbidden-command"
+          python3 -m py_compile tests/desktop/sessions.py
 
   gate:
     name: Rebuild quality gate
