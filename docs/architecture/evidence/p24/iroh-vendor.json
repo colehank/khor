@@ -9,7 +9,8 @@
   "audit_features": [
     "tls-ring-ml-kem",
     "fast-apple-datapath",
-    "unstable-net-report"
+    "unstable-net-report",
+    "unstable-custom-transports"
   ],
   "checksum": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
   "files": {

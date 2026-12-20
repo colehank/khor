@@ -1,4 +1,6 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
+#[cfg(feature = "peer-relay")]
+pub mod carrier;
 mod policy;
 mod recovery;
 #[cfg(test)]

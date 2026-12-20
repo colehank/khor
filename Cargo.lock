@@ -3681,7 +3681,10 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "iroh",
+ "iroh-base",
  "iroh-relay",
+ "n0-watcher",
+ "noq-udp",
  "rustix",
  "rustls",
  "serde",
