@@ -80,6 +80,22 @@ pub trait Doc: Sized {
     fn changes_since(&self, theirs: &VersionVector) -> Result<Vec<u8>, String>;
     fn snapshot(&self) -> Result<Vec<u8>, String>;
     fn merge_report(&self, bytes: &[u8]) -> Result<MergeReport, String>;
+    /// Import a pile with one CRDT materialization when supported. On failure
+    /// the caller replays individual blocks to identify damage precisely.
+    fn merge_batch(&self, blocks: &[Vec<u8>]) -> Result<MergeReport, String> {
+        let mut combined = MergeReport::default();
+        for bytes in blocks {
+            let report = self.merge_report(bytes)?;
+            combined.applied.extend(report.applied);
+            combined.pending.extend(report.pending);
+        }
+        Ok(combined)
+    }
+    /// Clone an immutable reader for additive refresh. Unsupported documents
+    /// retain the cold loader; a published Arc is never mutated.
+    fn fork_reader(&self, _peer: u64) -> Result<Option<Self>, String> {
+        Ok(None)
+    }
     /// Idempotent; ordinary block recovery may legitimately park pending ops
     /// until a later block supplies their dependencies.
     fn merge(&self, bytes: &[u8]) -> Result<(), String> {
@@ -1010,23 +1026,43 @@ fn read_blocks<D: Doc>(
         vanished: false,
     };
     let mut imported = 0;
+    let mut paths = Vec::new();
+    let mut payloads = Vec::new();
     for path in blocks(dir)? {
         if file_name(&path).is_some_and(|name| kept.contains(&name)) {
             continue;
         }
         imported += 1;
         match fs::read(&path) {
-            Ok(bytes) => match doc.merge_report(&bytes) {
-                Err(_) => result.broken.push(path),
-                Ok(report) => {
-                    remember_pending(&mut result.pending, &report);
-                    if let Some(name) = file_name(&path) {
-                        result.names.insert(name);
-                    }
-                }
-            },
+            Ok(bytes) => {
+                paths.push(path);
+                payloads.push(bytes);
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => result.vanished = true,
             Err(_) => result.broken.push(path),
+        }
+    }
+    match doc.merge_batch(&payloads) {
+        Ok(report) => {
+            remember_pending(&mut result.pending, &report);
+            result
+                .names
+                .extend(paths.iter().filter_map(|p| file_name(p)));
+        }
+        Err(_) => {
+            // Imports are idempotent, including partial batch success. Replay
+            // every block so errors and unresolved dependencies remain visible.
+            for (path, bytes) in paths.into_iter().zip(payloads) {
+                match doc.merge_report(&bytes) {
+                    Ok(report) => {
+                        remember_pending(&mut result.pending, &report);
+                        if let Some(name) = file_name(&path) {
+                            result.names.insert(name);
+                        }
+                    }
+                    Err(_) => result.broken.push(path),
+                }
+            }
         }
     }
     let mut reads = READS.lock().unwrap_or_else(|p| p.into_inner());
@@ -1280,9 +1316,44 @@ impl<D: Doc + 'static> SnapshotReader<D> {
             if snapshot_fingerprint(dir)? != *blocks || read_epoch(dir) != epoch {
                 return Err(SNAPSHOT_CHANGED.into());
             }
-            // Release the cache's old document before allocating a replacement.
+            // An additive publication can reuse decoded history. Fork first:
+            // leases holding the previous Arc must retain their exact snapshot.
+            let additive = slot.as_ref().filter(|old| {
+                old.directory == dir
+                    && old.epoch == epoch
+                    && old.object == object
+                    && old.peer == peer
+                    && old
+                        .blocks
+                        .iter()
+                        .all(|block| blocks.binary_search(block).is_ok())
+            });
+            let refreshed = match additive {
+                Some(old) => match old.doc.as_ref() {
+                    Some(doc) => doc.fork_reader(peer)?.map(|doc| (doc, old.blocks.clone())),
+                    None => None,
+                },
+                None => None,
+            };
             *slot = None;
-            let doc = std::sync::Arc::new(read_snapshot_from::<D>(dir, peer, blocks, epoch)?);
+            let doc = if let Some((doc, held)) = refreshed {
+                let kept = held.into_iter().map(|(name, _, _)| name).collect();
+                let imported = read_blocks(dir, &doc, &kept)?;
+                let version = doc.version();
+                if imported.vanished
+                    || !imported.broken.is_empty()
+                    || imported.names.len() + kept.len() != blocks.len()
+                    || imported
+                        .pending
+                        .iter()
+                        .any(|(writer, end)| version.get(writer).copied().unwrap_or(0) < *end)
+                {
+                    return Err(SNAPSHOT_CHANGED.into());
+                }
+                std::sync::Arc::new(doc)
+            } else {
+                std::sync::Arc::new(read_snapshot_from::<D>(dir, peer, blocks, epoch)?)
+            };
             let mut snapshot = ReadSnapshot {
                 directory: dir.to_path_buf(),
                 blocks: blocks.clone(),
@@ -1333,6 +1404,53 @@ mod snapshot_boundaries {
         writer.doc.upsert("first", "first", &[]).unwrap();
         writer.store.flush(&writer.doc).unwrap();
         (dir, writer)
+    }
+
+    #[test]
+    fn additive_device_refresh_imports_only_new_blocks_without_mutating_old_leases() {
+        let (dir, mut writer) = fixture("snapshot-additive");
+        // Many historical writers and a multi-megabyte table reproduce the
+        // expensive real device pile without copying any user's configuration.
+        for peer in 1..=1500 {
+            let remote = DeviceDoc::open(peer).unwrap();
+            remote
+                .upsert(&format!("device-{peer}"), &"x".repeat(2048), &[])
+                .unwrap();
+            writer.doc.merge(&remote.snapshot().unwrap()).unwrap();
+        }
+        writer.store.flush(&writer.doc).unwrap();
+        for i in 0..62 {
+            writer
+                .doc
+                .upsert("first", &format!("revision-{i}"), &[])
+                .unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        let old = reader.read(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        writer.doc.upsert("later", "later", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let new = reader.read(&dir, 0x777).unwrap();
+        let after = reads_of(&dir);
+        assert_eq!(after.1 - before.1, 1, "history was imported again");
+        assert!(old.get("later").is_none());
+        assert!(new.get("later").is_some());
+        assert_eq!(new.version(), writer.doc.version());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_failure_keeps_damage_and_pending_visible() {
+        let (dir, writer) = fixture("snapshot-batch-damage");
+        fs::write(dir.join(format!("broken.{EXT}")), b"damaged").unwrap();
+        assert!(read_snapshot::<DeviceDoc>(&dir, 0x777).is_err());
+        let loaded = load::<DeviceDoc>(&dir, 0x778).unwrap();
+        assert_eq!(loaded.broken.len(), 1);
+        assert!(loaded.doc.get("first").is_some());
+        drop(writer);
+        drop(loaded);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

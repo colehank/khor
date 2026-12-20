@@ -1145,6 +1145,19 @@ impl Doc for DeviceDoc {
         glue::merge_report(&self.inner, bytes)
     }
 
+    fn merge_batch(&self, blocks: &[Vec<u8>]) -> Result<crate::store::MergeReport, String> {
+        self.inner
+            .import_batch(blocks)
+            .map(glue::import_report)
+            .map_err(|e| e.to_string())
+    }
+
+    fn fork_reader(&self, peer: u64) -> Result<Option<Self>, String> {
+        let inner = self.inner.fork();
+        inner.set_peer_id(peer).map_err(|e| e.to_string())?;
+        Ok(Some(Self { inner }))
+    }
+
     /// Devices, not keys. A flat table has several keys per device, so
     /// counting keys would report the table as four times its size in
     /// the sync line humans read.
