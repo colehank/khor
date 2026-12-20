@@ -1,3 +1,5 @@
+// Khor: bounded per-connection business-path recovery extension.
+// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
 //! The [`Endpoint`] allows establishing connections to other iroh endpoints.
 //!
 //! The [`Endpoint`] is the main API interface to manage a local iroh endpoint.  It allows
@@ -1715,6 +1717,52 @@ impl Endpoint {
             return None;
         }
         self.inner.remote_info(endpoint_id).await
+    }
+
+    /// Validation prototype: caller proves application unresponsiveness independently.
+    pub async fn report_unresponsive_path(
+        &self,
+        peer: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        path: noq_proto::PathId,
+        transmitted_before: u64,
+        received: u64,
+        within: std::time::Duration,
+    ) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let expires =
+            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(500));
+        self.inner
+            .report_unresponsive_path(
+                peer,
+                connection,
+                path,
+                transmitted_before,
+                received,
+                expires,
+            )
+            .await
+    }
+
+    /// Validate an already-known alternative on one connection without
+    /// abandoning its current path or admitting any application operation.
+    pub async fn prepare_alternative_path(
+        &self,
+        peer: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        path: noq_proto::PathId,
+        within: std::time::Duration,
+    ) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let expires =
+            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(1500));
+        self.inner
+            .prepare_alternative_path(peer, connection, path, expires)
+            .await
     }
 
     // # Methods for less common state updates.

@@ -1,6 +1,8 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 mod policy;
 mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 pub use recovery::{Exchange, RecoverySnapshot};
 mod store;
 use iroh::{
@@ -91,6 +93,7 @@ fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
 }
 
 pub struct OpenedConnection {
+    delivery_progress: std::sync::atomic::AtomicU64,
     connection: Connection,
     // Keep this generation alive while a caller still uses its connection.
     _owner: Option<Arc<Outbound>>,
@@ -348,6 +351,7 @@ impl DirectEndpoint {
             }
             self.config.check_connection(&connection)?;
             Ok(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: None,
                 transport: TransportInfo {
@@ -460,6 +464,7 @@ impl DirectEndpoint {
                     .map_or_else(|| self.addresses(), |owner| owner.endpoint.bound_sockets()),
             };
             Ok(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: owner,
                 transport,
@@ -950,6 +955,7 @@ mod tests {
                 })),
             );
             clients.push(Some(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: Some(owner),
                 transport: TransportInfo {

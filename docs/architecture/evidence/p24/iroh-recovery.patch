@@ -1,0 +1,684 @@
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -0,0 +1,2 @@
++// Khor: bounded per-connection business-path recovery extension.
++// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+@@ -1719,0 +1722,46 @@
++    /// Validation prototype: caller proves application unresponsiveness independently.
++    pub async fn report_unresponsive_path(
++        &self,
++        peer: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: noq_proto::PathId,
++        transmitted_before: u64,
++        received: u64,
++        within: std::time::Duration,
++    ) -> bool {
++        if self.is_closed() {
++            return false;
++        }
++        let expires =
++            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(500));
++        self.inner
++            .report_unresponsive_path(
++                peer,
++                connection,
++                path,
++                transmitted_before,
++                received,
++                expires,
++            )
++            .await
++    }
++
++    /// Validate an already-known alternative on one connection without
++    /// abandoning its current path or admitting any application operation.
++    pub async fn prepare_alternative_path(
++        &self,
++        peer: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: noq_proto::PathId,
++        within: std::time::Duration,
++    ) -> bool {
++        if self.is_closed() {
++            return false;
++        }
++        let expires =
++            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(1500));
++        self.inner
++            .prepare_alternative_path(peer, connection, path, expires)
++            .await
++    }
++
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -0,0 +1,2 @@
++// Khor: bounded per-connection business-path recovery extension.
++// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+@@ -1352,0 +1355,70 @@
++    }
++
++    pub(crate) async fn prepare_alternative_path(
++        &self,
++        id: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: noq_proto::PathId,
++        expires: n0_future::time::Instant,
++    ) -> bool {
++        let (reply, rx) = oneshot::channel();
++        let Some(actor) = self.remote_actors.get(&id) else {
++            return false;
++        };
++        n0_future::time::timeout(
++            expires.saturating_duration_since(n0_future::time::Instant::now()),
++            async {
++                if actor
++                    .send(RemoteStateMessage::PreparePath {
++                        connection,
++                        path,
++                        expires,
++                        reply,
++                    })
++                    .await
++                    .is_err()
++                {
++                    return false;
++                }
++                rx.await.unwrap_or(false)
++            },
++        )
++        .await
++        .unwrap_or(false)
++    }
++
++    pub(crate) async fn report_unresponsive_path(
++        &self,
++        id: EndpointId,
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: noq_proto::PathId,
++        transmitted_before: u64,
++        received: u64,
++        expires: n0_future::time::Instant,
++    ) -> bool {
++        let (reply, rx) = oneshot::channel();
++        let Some(actor) = self.remote_actors.get(&id) else {
++            return false;
++        };
++        n0_future::time::timeout(
++            expires.saturating_duration_since(n0_future::time::Instant::now()),
++            async {
++                if actor
++                    .send(RemoteStateMessage::FailedPath {
++                        connection,
++                        path,
++                        transmitted_before,
++                        received,
++                        expires,
++                        reply,
++                    })
++                    .await
++                    .is_err()
++                {
++                    return false;
++                }
++                rx.await.unwrap_or(false)
++            },
++        )
++        .await
++        .unwrap_or(false)
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -0,0 +1,2 @@
++// Khor: bounded per-connection business-path recovery extension.
++// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+@@ -259,0 +262,19 @@
++            let recovery_at = self
++                .connections
++                .values()
++                .flat_map(|c| {
++                    [
++                        c.recovery
++                            .as_ref()
++                            .map(|r| r.probe_at.unwrap_or(r.expires).min(r.expires)),
++                        c.pending_preparation.as_ref().map(|p| p.expires),
++                    ]
++                    .into_iter()
++                    .flatten()
++                })
++                .min();
++            let recovery_timer = match recovery_at {
++                Some(when) => MaybeFuture::Some(time::sleep_until(when)),
++                None => MaybeFuture::None,
++            };
++            n0_future::pin!(recovery_timer);
+@@ -303,0 +325 @@
++                _ = &mut recovery_timer => { self.probe_recovery_paths(); }
+@@ -369,0 +392,28 @@
++            RemoteStateMessage::PreparePath {
++                connection,
++                path,
++                expires,
++                reply,
++            } => {
++                self.begin_path_preparation(connection, path, expires, reply);
++            }
++            RemoteStateMessage::FailedPath {
++                connection,
++                path,
++                transmitted_before,
++                received,
++                expires,
++                reply,
++            } => {
++                let allowed = !reply.is_closed() && Instant::now() < expires;
++                let _ = reply.send(
++                    allowed
++                        && self.report_unresponsive_path(
++                            connection,
++                            path,
++                            transmitted_before,
++                            received,
++                            expires,
++                        ),
++                );
++            }
+@@ -419,0 +470,4 @@
++                recovery: None,
++                recovery_generation: 0,
++                pending_preparation: None,
++                managed_paths: SmallVec::new(),
+@@ -451,0 +506,290 @@
++    }
++
++    fn begin_path_preparation(
++        &mut self,
++        handle: crate::endpoint::WeakConnectionHandle,
++        path: PathId,
++        expires: Instant,
++        reply: oneshot::Sender<bool>,
++    ) {
++        if reply.is_closed() || Instant::now() >= expires {
++            let _ = reply.send(false);
++            return;
++        }
++        let Some(candidate) = handle.upgrade() else {
++            let _ = reply.send(false);
++            return;
++        };
++        if candidate.remote_id() != self.state.endpoint_id || candidate.close_reason().is_some() {
++            let _ = reply.send(false);
++            return;
++        }
++        let Some(origin) = self.connections.get_mut(&ConnId(candidate.stable_id())) else {
++            let _ = reply.send(false);
++            return;
++        };
++        let Some(conn) = origin.handle.upgrade() else {
++            let _ = reply.send(false);
++            return;
++        };
++        let Some(bad) = origin.paths.get(&path) else {
++            let _ = reply.send(false);
++            return;
++        };
++        if !conn.side().is_client() {
++            let _ = reply.send(false);
++            return;
++        }
++        if origin.paths.iter().any(|(id, addr)| {
++            ((bad.is_ip() && addr.is_relay()) || (bad.is_relay() && addr.is_ip()))
++                && conn.path(*id).is_some_and(|p| p.status().is_ok())
++        }) {
++            let _ = reply.send(true);
++            return;
++        }
++        if origin
++            .pending_preparation
++            .as_ref()
++            .is_some_and(|p| !p.reply.is_closed() && Instant::now() < p.expires)
++        {
++            let _ = reply.send(false);
++            return;
++        }
++        if let Some(old) = origin.pending_preparation.take() {
++            let _ = old.reply.send(false);
++        }
++        let candidates: SmallVec<[transports::FourTuple; 2]> = self
++            .state
++            .paths
++            .addrs()
++            .filter(|a| {
++                (bad.is_ip() && a.is_relay())
++                    || (bad.is_relay() && matches!(a, transports::Addr::Ip(_)))
++            })
++            .take(2)
++            .cloned()
++            .map(transports::FourTuple::from_remote)
++            .collect();
++        origin.managed_paths.retain(|id| conn.path(*id).is_some());
++        let mut probe_ids = SmallVec::<[PathId; 2]>::new();
++        for addr in candidates {
++            if origin.managed_paths.len() >= 8 {
++                break;
++            }
++            let mapped = self.state.mapped_addrs.to_mapped_tuple(&addr);
++            let opening = conn.open_path(mapped, PathStatus::Backup);
++            if let Some(id) = opening.path_id() {
++                if id != path {
++                    if !origin.managed_paths.contains(&id) {
++                        origin.managed_paths.push(id);
++                    }
++                    if let Some(candidate) = conn.path(id) {
++                        let _ = candidate.ping();
++                    }
++                    if !probe_ids.contains(&id) {
++                        probe_ids.push(id);
++                    }
++                }
++            }
++            // No queued retry on CID/path-capacity exhaustion.
++        }
++        if probe_ids.is_empty() {
++            let _ = reply.send(false);
++            return;
++        }
++        origin.pending_preparation = Some(PendingPathPreparation {
++            handle,
++            path,
++            expires,
++            reply,
++            probe_ids,
++            generation: origin.recovery_generation,
++        });
++    }
++
++    fn finish_path_preparation(&mut self, pending: PendingPathPreparation) {
++        let ready = if !pending.reply.is_closed() && Instant::now() < pending.expires {
++            pending
++                .handle
++                .upgrade()
++                .filter(|c| c.remote_id() == self.state.endpoint_id && c.close_reason().is_none())
++                .and_then(|c| self.connections.get(&ConnId(c.stable_id())))
++                .is_some_and(|state| {
++                    state.recovery_generation == pending.generation
++                        && state.paths.contains_key(&pending.path)
++                        && state.handle.upgrade().is_some_and(|c| {
++                            pending.probe_ids.iter().any(|id| {
++                                state.paths.contains_key(id)
++                                    && c.path(*id).is_some_and(|p| p.status().is_ok())
++                            })
++                        })
++                })
++        } else {
++            false
++        };
++        // Preparation never closes a path. The caller must reconsider its
++        // actual business progress and authorization before reporting failure.
++        let _ = pending.reply.send(ready);
++    }
++
++    fn report_unresponsive_path(
++        &mut self,
++        handle: crate::endpoint::WeakConnectionHandle,
++        path_id: PathId,
++        transmitted_before: u64,
++        received: u64,
++        expires: Instant,
++    ) -> bool {
++        macro_rules! rejected {
++            ($reason:literal) => {{
++                eprintln!("{}",concat!(
++                    "{\"native_path_guard\":{\"accepted\":false,\"reason\":\"",
++                    $reason,
++                    "\"}}"
++                ));
++                return false;
++            }};
++        }
++        let Some(candidate) = handle.upgrade() else {
++            rejected!("weak_closed");
++        };
++        if candidate.remote_id() != self.state.endpoint_id || candidate.close_reason().is_some() {
++            rejected!("identity_or_connection_closed");
++        }
++        // The weak allocation identifies the original connection even after
++        // cancellation; a reused numeric stable_id cannot identify a new one.
++        let id = candidate.stable_id();
++        let Some(origin) = self.connections.get_mut(&ConnId(id)) else {
++            rejected!("connection_untracked");
++        };
++        let Some(conn) = origin.handle.upgrade() else {
++            rejected!("connection_handle_closed");
++        };
++        let Some(bad) = origin.paths.get(&path_id).cloned() else {
++            rejected!("path_not_registered");
++        };
++        let Some(path) = conn.path(path_id) else {
++            rejected!("path_closed");
++        };
++        // Scope to the operation's former carrier, even if peer preference
++        // changed while its data was outstanding. This counter is a native
++        // guard, not proof of delivery or of one specific application stream.
++        if !conn.side().is_client() {
++            rejected!("server_side");
++        }
++        if path.stats().frame_tx.stream <= transmitted_before {
++            rejected!("no_new_stream_transmission");
++        }
++        if path.stats().udp_rx.datagrams != received {
++            rejected!("received_datagrams_changed");
++        }
++        if Instant::now() >= expires {
++            rejected!("expired");
++        }
++        let Some(preferred) = origin.paths.iter().find_map(|(id, addr)| {
++            (addr != &bad && conn.path(*id).is_some_and(|p| p.status().is_ok()))
++                .then(|| addr.clone())
++        }) else {
++            rejected!("no_established_alternative");
++        };
++        let Some(generation) = origin.recovery_generation.checked_add(1) else {
++            rejected!("generation_exhausted");
++        };
++        // Snapshot every pre-existing duplicate at the proven failure, rather
++        // than judging a low-frequency healthy flow in a short sample window.
++        let original_progress = origin
++            .paths
++            .iter()
++            .filter(|(id, tuple)| **id != path_id && *tuple == &bad)
++            .take(8)
++            .filter_map(|(id, _)| conn.path(*id).map(|p| (*id, p.stats().frame_rx.stream)))
++            .collect();
++        if path.close().is_err() {
++            rejected!("close_refused");
++        }
++        origin.remove_path(&path_id, &conn);
++        let now = Instant::now();
++        origin.recovery_generation = generation;
++        origin.recovery = Some(ConnectionRecovery {
++            generation,
++            probe_ids: SmallVec::new(),
++            original: bad,
++            original_progress,
++            preferred,
++            probe_at: Some(now + Duration::from_secs(1)),
++            expires: now + Duration::from_secs(15),
++            probes: 0,
++            stream_activity: stream_activity(&conn),
++        });
++        // The shared peer preference is deliberately unchanged. Only the reported
++        // connection abandons its path; another connection may still use it.
++        self.apply_selected_path();
++        true
++    }
++
++    fn probe_recovery_paths(&mut self) {
++        let now = Instant::now();
++        let mut changed = false;
++        for state in self.connections.values_mut() {
++            if state
++                .pending_preparation
++                .as_ref()
++                .is_some_and(|p| now >= p.expires || p.reply.is_closed())
++            {
++                if let Some(pending) = state.pending_preparation.take() {
++                    let _ = pending.reply.send(false);
++                }
++            }
++            let Some(conn) = state.handle.upgrade() else {
++                continue;
++            };
++            let Some(recovery) = state.recovery.as_mut() else {
++                continue;
++            };
++            if now >= recovery.expires {
++                state.recovery = None;
++                changed = true;
++                continue;
++            }
++            if !recovery.probe_at.is_some_and(|when| now >= when) {
++                continue;
++            }
++            let activity = stream_activity(&conn);
++            // Two bounded probes also cover a still-pending operation with no
++            // working backup. Further probing requires actual STREAM activity.
++            let should_probe = recovery.probes < 2 || activity > recovery.stream_activity;
++            recovery.probes += 1;
++            recovery.stream_activity = activity;
++            recovery.probe_at = if recovery.probes < 3 {
++                Some(now + Duration::from_secs(if recovery.probes == 1 { 2 } else { 4 }))
++            } else {
++                None
++            };
++            let original = recovery.original.clone();
++            if should_probe {
++                // New path validation, not a business request and not a replay.
++                // The existing preferred backup remains Available while probing.
++                let mapped = self.state.mapped_addrs.to_mapped_tuple(&original);
++                state.managed_paths.retain(|id| conn.path(*id).is_some());
++                if state.managed_paths.len() >= 8 {
++                    continue;
++                }
++                // An existing path may be open but stuck, or still waiting for
++                // an old validation PTO. Only a fresh bounded validation gives
++                // this generation a new Established event. Never queue retries
++                // or retire the only available path to obtain a CID.
++                let opening = conn.open_path(mapped, PathStatus::Backup);
++                if let Some(path_id) = opening.path_id() {
++                    if !state.managed_paths.contains(&path_id) {
++                        state.managed_paths.push(path_id);
++                    }
++                    if let Some(recovery) = state.recovery.as_mut() {
++                        recovery.probe_ids.push(path_id);
++                    }
++                }
++                // CID exhaustion gets no unbounded queued retry in this experiment.
++            }
++        }
++        if changed {
++            self.select_path();
++        }
+@@ -596 +940,2 @@
+-                self.state
++                let established = self
++                    .state
+@@ -597,0 +943,92 @@
++                let current_probe = established.as_ref().is_some_and(|tuple| {
++                    conn_state.recovery.as_ref().is_some_and(|r| {
++                        &r.original == tuple
++                            && r.generation == conn_state.recovery_generation
++                            && r.probe_ids.contains(&path_id)
++                            && path.status().is_ok()
++                    })
++                });
++                // status() only reports the local scheduling role, not current
++                // health. A just-validated current-generation recovery path must
++                // not lose to an open duplicate that made no business progress.
++                let duplicate = established.as_ref().and_then(|tuple| {
++                    conn_state.paths.iter().find_map(|(other_id, other_tuple)| {
++                        (*other_id != path_id
++                            && other_tuple == tuple
++                            && (current_probe
++                                || conn_state.managed_paths.contains(&path_id)
++                                || conn_state.managed_paths.contains(other_id))
++                            && conn.path(*other_id).is_some_and(|p| p.status().is_ok()))
++                        .then_some(*other_id)
++                    })
++                });
++                if conn.side().is_client()
++                    && let Some(existing) = duplicate
++                {
++                    let old_progress = conn_state.recovery.as_ref().is_some_and(|r| {
++                        let before = r
++                            .original_progress
++                            .iter()
++                            .find(|(id, _)| *id == existing)
++                            .map_or(0, |(_, count)| *count);
++                        conn.path(existing)
++                            .is_some_and(|p| p.stats().frame_rx.stream > before)
++                    });
++                    let keep_new = current_probe && !old_progress;
++                    let (retiring, surviving) = if keep_new {
++                        (existing, path_id)
++                    } else {
++                        (path_id, existing)
++                    };
++                    if conn.path(retiring).is_some_and(|p| p.close().is_ok()) {
++                        conn_state.remove_path(&retiring, &conn);
++                        if keep_new
++                            && !conn_state.managed_paths.contains(&surviving)
++                            && conn_state.managed_paths.len() < 8
++                        {
++                            conn_state.managed_paths.push(surviving);
++                        }
++                        if let Some(pending) = conn_state.pending_preparation.as_mut() {
++                            for id in &mut pending.probe_ids {
++                                if *id == retiring {
++                                    *id = surviving;
++                                }
++                            }
++                        }
++                        // Both choices have fresh proof of the original tuple.
++                        // Keeping a working older path must also release the
++                        // recovery override, rather than waiting its full TTL.
++                        if current_probe {
++                            conn_state.recovery = None;
++                        }
++                        let pending = if conn_state
++                            .pending_preparation
++                            .as_ref()
++                            .is_some_and(|p| p.probe_ids.contains(&surviving))
++                        {
++                            conn_state.pending_preparation.take()
++                        } else {
++                            None
++                        };
++                        if let Some(pending) = pending {
++                            self.finish_path_preparation(pending);
++                        }
++                        self.select_path();
++                        return;
++                    }
++                }
++                if current_probe {
++                    conn_state.recovery = None;
++                }
++                let pending = if conn_state
++                    .pending_preparation
++                    .as_ref()
++                    .is_some_and(|p| p.probe_ids.contains(&path_id))
++                {
++                    conn_state.pending_preparation.take()
++                } else {
++                    None
++                };
++                if let Some(pending) = pending {
++                    self.finish_path_preparation(pending);
++                }
+@@ -697,0 +1135,5 @@
++            let selected = conn_state
++                .recovery
++                .as_ref()
++                .map(|r| &r.preferred)
++                .unwrap_or(&selected);
+@@ -714 +1156 @@
+-                    && path_fourtuple != &selected
++                    && path_fourtuple != selected
+@@ -735 +1177,2 @@
+-                self.state.set_path_status(*conn_id, &path, path_fourtuple);
++                self.state
++                    .set_path_status(*conn_id, &path, path_fourtuple, Some(selected));
+@@ -1020 +1463,7 @@
+-        self.set_path_status(conn_id, path, &network_path);
++        let selected = conn_state
++            .recovery
++            .as_ref()
++            .map(|r| &r.preferred)
++            .or(self.selected_path.as_ref())
++            .cloned();
++        self.set_path_status(conn_id, path, &network_path, selected.as_ref());
+@@ -1030,0 +1480 @@
++        selected: Option<&transports::FourTuple>,
+@@ -1032 +1482,5 @@
+-        let status = self.path_status_for_addr(network_path);
++        let status = if selected == Some(network_path) {
++            PathStatus::Available
++        } else {
++            PathStatus::Backup
++        };
+@@ -1069 +1523,10 @@
+-        let path_status = self.path_status_for_addr(open_4tuple);
++        let selected = conn_state
++            .recovery
++            .as_ref()
++            .map(|r| &r.preferred)
++            .or(self.selected_path.as_ref());
++        let path_status = if selected == Some(open_4tuple) {
++            PathStatus::Available
++        } else {
++            PathStatus::Backup
++        };
+@@ -1097,12 +1559,0 @@
+-    /// Returns the [`PathStatus`] for `addr`.
+-    ///
+-    /// Returns [`PathStatus::Available`] if `addr` is the currently-selected path,
+-    /// or [`PathStatus::Backup`] otherwise.
+-    fn path_status_for_addr(&self, addr: &transports::FourTuple) -> PathStatus {
+-        if Some(addr) == self.selected_path.as_ref() {
+-            PathStatus::Available
+-        } else {
+-            PathStatus::Backup
+-        }
+-    }
+-
+@@ -1220,0 +1672,14 @@
++    PreparePath {
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: PathId,
++        expires: Instant,
++        reply: oneshot::Sender<bool>,
++    },
++    FailedPath {
++        connection: crate::endpoint::WeakConnectionHandle,
++        path: PathId,
++        transmitted_before: u64,
++        received: u64,
++        expires: Instant,
++        reply: oneshot::Sender<bool>,
++    },
+@@ -1281,0 +1747,33 @@
++    recovery: Option<ConnectionRecovery>,
++    recovery_generation: u64,
++    pending_preparation: Option<PendingPathPreparation>,
++    // Preparation and recovery-created paths. Bounded independently of native quotas.
++    managed_paths: SmallVec<[PathId; 8]>,
++}
++
++#[derive(Debug)]
++struct PendingPathPreparation {
++    handle: crate::endpoint::WeakConnectionHandle,
++    path: PathId,
++    expires: Instant,
++    reply: oneshot::Sender<bool>,
++    probe_ids: SmallVec<[PathId; 2]>,
++    generation: u64,
++}
++
++#[derive(Debug)]
++struct ConnectionRecovery {
++    generation: u64,
++    probe_ids: SmallVec<[PathId; 3]>,
++    original: transports::FourTuple,
++    original_progress: SmallVec<[(PathId, u64); 8]>,
++    preferred: transports::FourTuple,
++    probe_at: Option<Instant>,
++    expires: Instant,
++    probes: u8,
++    stream_activity: u64,
++}
++
++fn stream_activity(conn: &noq::Connection) -> u64 {
++    let stats = conn.stats();
++    stats.frame_tx.stream.saturating_add(stats.frame_rx.stream)
+@@ -1316,0 +1815 @@
++        self.managed_paths.retain(|owned| owned != path_id);

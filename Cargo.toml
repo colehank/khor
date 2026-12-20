@@ -26,3 +26,6 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }

@@ -1,3 +1,5 @@
+// Khor: bounded per-connection business-path recovery extension.
+// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
 //! Implements a socket that can change its communication path while in use, actively searching for the best way to communicate.
 //!
 //!
@@ -1350,6 +1352,76 @@ impl EndpointInner {
             .await
             .ok()?;
         rx.await.ok()
+    }
+
+    pub(crate) async fn prepare_alternative_path(
+        &self,
+        id: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        path: noq_proto::PathId,
+        expires: n0_future::time::Instant,
+    ) -> bool {
+        let (reply, rx) = oneshot::channel();
+        let Some(actor) = self.remote_actors.get(&id) else {
+            return false;
+        };
+        n0_future::time::timeout(
+            expires.saturating_duration_since(n0_future::time::Instant::now()),
+            async {
+                if actor
+                    .send(RemoteStateMessage::PreparePath {
+                        connection,
+                        path,
+                        expires,
+                        reply,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return false;
+                }
+                rx.await.unwrap_or(false)
+            },
+        )
+        .await
+        .unwrap_or(false)
+    }
+
+    pub(crate) async fn report_unresponsive_path(
+        &self,
+        id: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        path: noq_proto::PathId,
+        transmitted_before: u64,
+        received: u64,
+        expires: n0_future::time::Instant,
+    ) -> bool {
+        let (reply, rx) = oneshot::channel();
+        let Some(actor) = self.remote_actors.get(&id) else {
+            return false;
+        };
+        n0_future::time::timeout(
+            expires.saturating_duration_since(n0_future::time::Instant::now()),
+            async {
+                if actor
+                    .send(RemoteStateMessage::FailedPath {
+                        connection,
+                        path,
+                        transmitted_before,
+                        received,
+                        expires,
+                        reply,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return false;
+                }
+                rx.await.unwrap_or(false)
+            },
+        )
+        .await
+        .unwrap_or(false)
     }
 
     /// Registers the connection in the `RemoteStateActor`.
