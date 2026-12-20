@@ -263,6 +263,7 @@ async fn generation(
     let mut navigation = page.navigation().ok_or("closed")?;
     let mut sequence = 1u64;
     let mut ticket = format!("{mount}.{sequence}");
+    let mut native_current = true;
     let mut child = tokio::process::Command::new(&configuration.helper)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -312,7 +313,8 @@ async fn generation(
             };
             let wake = match wake {
                 Wake::Native(Ok(event))
-                    if event.get("ticket").and_then(Value::as_str) == Some(&ticket)
+                    if native_current
+                    && event.get("ticket").and_then(Value::as_str) == Some(&ticket)
                     && event.get("event").and_then(Value::as_str) == Some("navigation_requested") => {
                     let url = event.get("url").and_then(Value::as_str).ok_or("invalid navigation")?;
                     Wake::Command(Some(Command::Navigate(url.into())))
@@ -324,12 +326,15 @@ async fn generation(
                 Wake::Transport(Ok(status)) => {
                     state.send_modify(|s| s.transport = Some(status));
                     if status.last == ProxyEvent::AccessBlocked {
+                        native_current = false;
+                        active = None;
                         page.observe_network(&navigation, Network::Unavailable);
                         observe(&page, state, Some(Problem::ExitUnconfirmed));
                         send(&mut input, &json!({"action":"transport_lost","ticket":ticket}), done).await?;
                     }
                 }
                 Wake::Transport(Err(_)) => {
+                    native_current = false;
                     active = None;
                     page.observe_network(&navigation, Network::Unavailable);
                     observe(&page, state, Some(Problem::ExitUnconfirmed));
@@ -344,8 +349,11 @@ async fn generation(
                 Wake::Native(Err(_)) => return Err("renderer protocol failed"),
                 Wake::Native(Ok(event)) => {
                     if event.get("ticket").and_then(Value::as_str) != Some(&ticket) { continue; }
+                    // Closing the current window remains valid after transport
+                    // loss. Every other queued observation/intent is retired.
+                    if event.get("event").and_then(Value::as_str) == Some("closed") { break; }
+                    if !native_current { continue; }
                     match event.get("event").and_then(Value::as_str) {
-                        Some("closed") => break,
                         Some("loaded") | Some("empty_document") => {
                             page.observe_network(&navigation, Network::Available);
                             let content = if event["event"] == "loaded" {Content::Ready} else {Content::Blank};
@@ -375,6 +383,7 @@ async fn generation(
                 }
                 Wake::Command(command) => {
                     let url = match command.ok_or("closed")? {
+                        Command::Navigate(_) if !native_current => continue,
                         Command::Navigate(url) => url,
                         Command::Retry => page.url().into(),
                     };
@@ -393,6 +402,8 @@ async fn generation(
                     navigation = page.navigate(url, page.exit().clone()).ok_or("invalid navigation")?;
                     sequence = sequence.checked_add(1).ok_or("navigation capacity")?;
                     ticket = format!("{mount}.{sequence}");
+                    native_current = true;
+                    if remount { state.send_modify(|s| s.transport = None); }
                     observe(&page, state, None);
                     let command = if remount {
                         json!({"action":"mount","mode":"borrowed","url":page.url(),"ticket":ticket,
